@@ -1234,6 +1234,14 @@ def progress_status_emission_contract(
     return fields
 
 
+def iteration_ledger_row(iteration: int | str, progress: str) -> str:
+    """One ledger-shaped row for tests that place observations in separate blocks."""
+    return (
+        f"| {iteration} | 1 | implementation | digest · {iteration} | — | — | — | "
+        f"guide | 0 | {progress} | none | none |"
+    )
+
+
 def rendered_ledger(progress: str) -> str:
     """One real iteration-ledger row whose Progress cell carries the display receipt."""
     return (
@@ -1242,7 +1250,7 @@ def rendered_ledger(progress: str) -> str:
         "exact entered(n) | exact target subset | Current guide | Round cost | "
         "Progress | Gate | Terminator |\n"
         "|---|---|---|---|---|---|---|---|---|---|---|---|\n"
-        f"| 0 | 1 | implementation | digest · 1 | — | — | — | guide | 0 | {progress} | none | none |\n"
+        f"{iteration_ledger_row(0, progress)}\n"
     )
 
 
@@ -1466,6 +1474,48 @@ class ProgressStatusDisplayTests(unittest.TestCase):
             )
             self.assertEqual(round_close.read_progress_cell(rendered_path), rendered)
             self.assertIn("read_progress_cell", fields["read-back"])
+
+    def test_the_reader_selects_the_newest_row_across_split_table_blocks(self) -> None:
+        from tools import round_close
+
+        older = "**ELI5:** the first table emitted this status"
+        newest = "**ELI5:** the later block emitted this status"
+        ledger = (
+            rendered_ledger(older)
+            + "\nA prose section separates the later observations.\n\n"
+            + iteration_ledger_row(20, newest)
+            + "\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            ledger_path = Path(directory) / "ledger.md"
+            ledger_path.write_text(ledger, encoding="utf-8")
+            self.assertEqual(round_close.read_progress_cell(ledger_path), newest)
+
+    def test_the_reader_ignores_non_iteration_rows_with_the_ledger_shape(self) -> None:
+        from tools import round_close
+
+        newest = "**ELI5:** the newest numeric observation"
+        noise = "**ELI5:** this summary is not an iteration"
+        ledger = (
+            rendered_ledger("**ELI5:** an older observation")
+            + "\nA prose section separates the later observations.\n\n"
+            + iteration_ledger_row(20, newest)
+            + "\n"
+            + iteration_ledger_row("Summary", noise)
+            + "\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            ledger_path = Path(directory) / "ledger.md"
+            ledger_path.write_text(ledger, encoding="utf-8")
+            self.assertEqual(round_close.read_progress_cell(ledger_path), newest)
+
+    def test_the_live_ledger_reads_its_newest_observation(self) -> None:
+        from tools import round_close
+
+        self.assertEqual(
+            round_close.read_progress_cell(ITERATION_LEDGER_PATH),
+            "**ELI5:** wave 1 of 1, 1 of 1 cards implemented, Codex implementing, verification owed",
+        )
 
     def test_removing_the_emission_mechanism_reddens(self) -> None:
         mutated = self.review_cycle.replace(
