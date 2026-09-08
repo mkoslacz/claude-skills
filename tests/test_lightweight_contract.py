@@ -3788,6 +3788,133 @@ class RepeatableArtifactTests(unittest.TestCase):
         )
 
 
+_LIFECYCLE_DIRECTORY_PREFIXES = (
+    "docs/audits/",
+    "docs/cycle-state/",
+    "docs/impl-guides/",
+)
+
+
+def _string_literal_fragments(node: ast.AST) -> list[str]:
+    """Every string constant reachable by walking `node`'s own expression tree.
+
+    Catches the two ways a committed path can carry a lifecycle-directory prefix
+    without ever presenting the whole value as one top-level `ast.Constant`: a
+    `+`-built path and an f-string's literal segments.
+    """
+    return [
+        child.value
+        for child in ast.walk(node)
+        if isinstance(child, ast.Constant) and isinstance(child.value, str)
+    ]
+
+
+def _lifecycle_directory_git_commits(
+    tree: ast.Module,
+) -> tuple[list[tuple[int, str]], list[int]]:
+    """Every module-level `git(...)` call that commits into a lifecycle directory.
+
+    Returns `(resolved, unresolved)`: `resolved` pairs a call's line with the exact
+    literal path it commits, read from a plain string-constant argument — the same
+    shape `docs/audits/operator-findings-20260908-0227-round-17-package.md#OP-07`'s own
+    `Read how` reads. `unresolved` names the lines whose argument only *contains* a
+    lifecycle-directory literal fragment (a `+`-built path or an f-string) — the exact
+    committed path cannot be read off the source there, so the caller must fail closed
+    on it rather than silently drop it the way that same `Read how`'s pairing does.
+    """
+    resolved: list[tuple[int, str]] = []
+    unresolved: list[int] = []
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "git"
+        ):
+            continue
+        for arg in node.args:
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                if arg.value.startswith(_LIFECYCLE_DIRECTORY_PREFIXES):
+                    resolved.append((node.lineno, arg.value))
+                continue
+            if any(
+                fragment.startswith(_LIFECYCLE_DIRECTORY_PREFIXES)
+                for fragment in _string_literal_fragments(arg)
+            ):
+                unresolved.append(node.lineno)
+    return resolved, unresolved
+
+
+def _write_text_string_constants(tree: ast.Module) -> list[tuple[int, str]]:
+    """`(lineno, value)` for every `*.write_text(<string constant>, ...)` call."""
+    return sorted(
+        (node.lineno, node.args[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "write_text"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    )
+
+
+def lifecycle_directory_fixture_defects(name: str, source: str) -> list[str]:
+    """Defects in `name`'s own committed lifecycle-directory fixture records.
+
+    A record a test fixture commits into `docs/audits/`, `docs/cycle-state/` or
+    `docs/impl-guides/` must be a shape the toolkit's own classifier
+    (`GUARD._classify_lifecycle`) derives a real role for — never `unknown` or
+    `ambiguous`, the shape `tests/test_codex_wave.py`'s round-record fixture shipped
+    before `IMPL-9` repaired it (`docs/audits/operator-findings-20260908-0227-round-17-package.md#OP-07`).
+    A commit this sweep cannot read at all — an assembled path, or a path with no
+    preceding literal body to pair it with — is failed by name instead of skipped, so
+    a future fixture cannot escape the check by interpolating its record.
+    """
+    tree = ast.parse(source)
+    resolved, unresolved = _lifecycle_directory_git_commits(tree)
+    writes = _write_text_string_constants(tree)
+    defects = [
+        f"{name}:{lineno}: commits into a lifecycle directory through an assembled "
+        "path (an f-string or a `+`-built value) this sweep cannot read"
+        for lineno in unresolved
+    ]
+    for lineno, path in resolved:
+        preceding = [body for line, body in writes if line < lineno]
+        if not preceding:
+            defects.append(
+                f"{name}:{lineno}: commits `{path}` with no preceding literal "
+                "`write_text` body this sweep can pair it with"
+            )
+            continue
+        role, _shape, reason = GUARD._classify_lifecycle(path, preceding[-1])
+        if role in (GUARD.StagedRole.UNKNOWN, GUARD.StagedRole.AMBIGUOUS):
+            defects.append(f"{name}:{lineno}: `{path}` classifies as {role} ({reason})")
+    return defects
+
+
+class LifecycleFixtureRoleTests(unittest.TestCase):
+    """OP-07/IMPL-9: a fixture's own committed lifecycle record must be a shape the
+    toolkit's classifier actually recognises, not merely a path the integration
+    boundary's bare directory-prefix test happens to admit.
+    """
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_no_tracked_test_module_commits_an_unclassifiable_lifecycle_record(
+        self,
+    ) -> None:
+        records = tracked_records("tests/*.py")
+        self.assertIsNotNone(records, "no Git work tree; cannot enumerate tests/*.py")
+        assert records is not None
+        names = narrow_or_skip(
+            self, sorted(records), kind="a tracked tests/*.py module"
+        )
+        defects: list[str] = []
+        for name in names:
+            source = (ROOT / name).read_text(encoding="utf-8")
+            defects.extend(lifecycle_directory_fixture_defects(name, source))
+        self.assertEqual(defects, [])
+
+
 class AllowlistContractTests(unittest.TestCase):
     """CR-28/CR-29: the operator's own standing-approval allowlist, read for the
     first time. `.claude/settings.json` is what Claude Code actually consults;

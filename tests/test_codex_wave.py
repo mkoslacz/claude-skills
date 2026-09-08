@@ -32,6 +32,18 @@ from tools.protected_runtime_record import ADAPTERS
 # an absolute path under the fixture root does not (`…-2320.md#IV-02`).
 SOCKET_NAME = "s"
 
+# IMPL-9: the wave's own integration record has to be a shape the toolkit's lifecycle
+# classifier (`references/finding_guard.py::_classify_lifecycle`) actually derives a role
+# for — a real implementation report over this fixture's own `IMPL-1` and `IMPL-2` cards
+# — never the bare `# round record` blob that only ever passed because
+# `tools/round_evidence.py::INTEGRATION_BOUNDARY` admits any name under
+# `docs/impl-guides/` regardless of what the artifact is (`…-2330.md#OP-07`). The path and
+# body are literal string constants at both write sites below (never a variable
+# reference) because the finding's own `Read how` pairs a committed record's path to the
+# nearest preceding `write_text` string constant by AST inspection — a variable would be
+# invisible to that reading and silently defeat the very check this repair adds.
+INTEGRATION_RECORD_PATH = "docs/impl-guides/report-impl-report-20260802-2330.md"
+
 
 def git(root: Path, *arguments: str) -> str:
     result = subprocess.run(
@@ -783,10 +795,29 @@ class CodexWaveCloseTests(unittest.TestCase):
         )
 
         integration_base = first["head"]
-        record = fixture.root / "docs" / "impl-guides" / "report.md"
+        record = (
+            fixture.root
+            / "docs"
+            / "impl-guides"
+            / "report-impl-report-20260802-2330.md"
+        )
         record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text("# round record\n", encoding="utf-8")
-        git(fixture.root, "add", "docs/impl-guides/report.md")
+        record.write_text(
+            "# Implementation Report — wave fixture\n\n"
+            "## Card results\n"
+            "| Card | Outcome | Evidence |\n"
+            "|---|---|---|\n"
+            "| `docs/impl-guides/guide.md#IMPL-1` | implemented | commit |\n"
+            "| `docs/impl-guides/guide.md#IMPL-2` | implemented | commit |\n\n"
+            "## Handoff\n"
+            "- Source: `docs/impl-guides/guide.md`\n"
+            "- Scope: `docs/impl-guides/guide.md#{IMPL-1,IMPL-2}`\n"
+            "- State: `implemented`\n"
+            "- Evidence: `abc123`\n"
+            "- Next: `none`\n",
+            encoding="utf-8",
+        )
+        git(fixture.root, "add", "docs/impl-guides/report-impl-report-20260802-2330.md")
         git(fixture.root, "commit", "--quiet", "-m", "docs: round record")
 
         retained = fixture.wave.directory / "wave-1-collected.json"
@@ -819,7 +850,7 @@ class CodexWaveCloseTests(unittest.TestCase):
         )
         self.assertEqual(
             sorted(path for worker in workers for path in worker["owned_paths"]),
-            ["a.py", "b.py", "docs/impl-guides/report.md"],
+            sorted(["a.py", "b.py", INTEGRATION_RECORD_PATH]),
         )
 
     def test_a_primary_checkout_past_the_wave_base_refuses_before_any_cherry_pick(
@@ -945,10 +976,29 @@ class CodexWaveCloseTests(unittest.TestCase):
             borrowed.model,
             borrowed.effort,
         )
-        record = fixture.root / "docs" / "impl-guides" / "report.md"
+        record = (
+            fixture.root
+            / "docs"
+            / "impl-guides"
+            / "report-impl-report-20260802-2330.md"
+        )
         record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text("# round record\n", encoding="utf-8")
-        git(fixture.root, "add", "docs/impl-guides/report.md")
+        record.write_text(
+            "# Implementation Report — wave fixture\n\n"
+            "## Card results\n"
+            "| Card | Outcome | Evidence |\n"
+            "|---|---|---|\n"
+            "| `docs/impl-guides/guide.md#IMPL-1` | implemented | commit |\n"
+            "| `docs/impl-guides/guide.md#IMPL-2` | implemented | commit |\n\n"
+            "## Handoff\n"
+            "- Source: `docs/impl-guides/guide.md`\n"
+            "- Scope: `docs/impl-guides/guide.md#{IMPL-1,IMPL-2}`\n"
+            "- State: `implemented`\n"
+            "- Evidence: `abc123`\n"
+            "- Next: `none`\n",
+            encoding="utf-8",
+        )
+        git(fixture.root, "add", "docs/impl-guides/report-impl-report-20260802-2330.md")
         git(fixture.root, "commit", "--quiet", "-m", "docs: round record")
         with self.assertRaises(subject.CodexWaveError) as mismatch:
             subject.close_integration(
