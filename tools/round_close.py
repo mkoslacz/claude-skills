@@ -20,6 +20,7 @@ own generated inputs.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import importlib.util
 import json
@@ -54,6 +55,17 @@ EVIDENCE_ROOT = Path("docs") / "cycle-state" / "evidence"
 #: takes more than one capture and two captures sharing an owner are refused as
 #: `writer {owner!r} is admitted by more than one collection` (`OP-01`).
 INTEGRATION_CAPTURE_OWNER = "orchestrator:integration"
+#: The report render's own capture owner.  A round takes the wave's integration
+#: capture *and* the report's, and `collect_receipts` refuses two receipts sharing
+#: an owner (`duplicate terminal worker receipt`), so the report's default must be
+#: a different string from `INTEGRATION_CAPTURE_OWNER` rather than the same literal
+#: typed twice (`OP-01`).
+REPORT_CAPTURE_OWNER = "orchestrator:report"
+#: The dispatcher argument the report's capture owner travels on.  `report` renders
+#: and commits in one call, and the capture is taken inside that commit by
+#: `tools/lifecycle_gate_dispatch.py`, so the owner can only reach it as a forwarded
+#: argument.
+DISPATCH_CAPTURE_OWNER_FLAG = "--capture-owner"
 REPORT_TEMPLATE_MARKER = "```markdown\n# Implementation Report"
 SUMMARY_BULLET = re.compile(r"^- \*\*(?P<label>[^*]+):\*\* ")
 CARD_HEADING = re.compile(r"^### (IMPL-\d+):", re.MULTILINE)
@@ -121,6 +133,28 @@ def _python() -> str:
 def _require_sha(value: str, *, label: str) -> str:
     if FULL_SHA.fullmatch(value) is None:
         raise RoundCloseError(f"{label} must be one full lowercase commit SHA")
+    return value
+
+
+def _require_capture_owner(value: str) -> str:
+    """The report's capture owner, refused before anything is written.
+
+    One collection admits one receipt per owner, so the report's owner cannot be
+    the wave's: `collect_receipts` appends ``duplicate terminal worker receipt``
+    and `merge_collections` refuses ``writer ... is admitted by more than one
+    collection``, both only once the launch they block has been paid for.
+    """
+
+    if not value or value.strip() != value or any(c.isspace() for c in value):
+        raise RoundCloseError(
+            "report --capture-owner must be one non-empty token without whitespace"
+        )
+    if value == INTEGRATION_CAPTURE_OWNER:
+        raise RoundCloseError(
+            f"report --capture-owner {value!r} is the wave's integration owner; a "
+            "round takes both captures and one collection admits one receipt per "
+            f"owner, so the report's owner must differ (default {REPORT_CAPTURE_OWNER!r})"
+        )
     return value
 
 
@@ -561,6 +595,27 @@ def _restore_refused_write(root: Path, relative: str, output: Path) -> None:
     output.unlink(missing_ok=True)
 
 
+def dispatcher_forwards_capture_owner(dispatcher: Path | None = None) -> bool:
+    """Whether `tools/lifecycle_gate_dispatch.py` registers the owner argument.
+
+    Read by AST off the shipped module rather than by substring, so a mention in a
+    comment or a docstring is not mistaken for a registered option.  `report` cannot
+    take its own capture — the dispatcher takes it inside the commit `--then-commit`
+    makes — so the owner is forwarded only where the dispatcher accepts it, and the
+    caller is told in the result when it is not.
+    """
+
+    path = dispatcher or TOOLKIT_ROOT / "tools" / "lifecycle_gate_dispatch.py"
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError):
+        return False
+    return any(
+        isinstance(node, ast.Constant) and node.value == DISPATCH_CAPTURE_OWNER_FLAG
+        for node in ast.walk(tree)
+    )
+
+
 def report(
     *,
     root: Path,
@@ -571,6 +626,7 @@ def report(
     capture_base: str,
     capture_output: Path,
     skill: Path,
+    capture_owner: str = REPORT_CAPTURE_OWNER,
 ) -> dict[str, Any]:
     """Validate before writing, write and stage, then run the report's own gate.
 
@@ -578,10 +634,17 @@ def report(
     itself — leaves the index and working tree exactly as it found them:
     nothing is staged and no partial output survives to block the next
     attempt's exclusive write (`OP-20`/`E-20`).
+
+    The capture the gate takes inside its own commit is owned by ``capture_owner``,
+    which must differ from the wave's `INTEGRATION_CAPTURE_OWNER`: a round takes
+    both captures, and `collect_receipts` refuses the second as a duplicate while
+    `merge_collections` refuses it as ``writer ... is admitted by more than one
+    collection`` — after the launch it blocks has already been paid for (`OP-01`).
     """
 
     root = root.resolve()
     _require_sha(capture_base, label="report --capture-base")
+    _require_capture_owner(capture_owner)
     if not message_file.exists():
         raise RoundCloseError(f"report/message-file: {message_file} does not exist")
     if not output.resolve().is_relative_to(root):
@@ -591,6 +654,21 @@ def report(
     template = report_template(skill)
     rendered = render_report(template, guide, facts)
     validate_facts_shapes(template, rendered)
+    forwarded = (
+        [DISPATCH_CAPTURE_OWNER_FLAG, capture_owner]
+        if dispatcher_forwards_capture_owner()
+        else []
+    )
+    if not forwarded:
+        print(
+            f"round_close/report: {DISPATCH_CAPTURE_OWNER_FLAG} is not registered by "
+            "tools/lifecycle_gate_dispatch.py, so the capture this run commits will "
+            f"carry {INTEGRATION_CAPTURE_OWNER!r} rather than {capture_owner!r}; it "
+            "collides with the wave's own integration capture and has to be replaced "
+            "by a fresh capture under a distinct owner before the round's collection "
+            "is merged",
+            file=sys.stderr,
+        )
     _write_exclusive(output, rendered, step="report/write")
     git(root, "report/stage", "add", "--", relative)
     try:
@@ -611,6 +689,7 @@ def report(
                 capture_base,
                 "--capture-output",
                 str(capture_output),
+                *forwarded,
             ],
         )
     except RoundCloseError:
@@ -622,6 +701,11 @@ def report(
         "report": relative,
         "cards": [str(entry["card"]) for entry in facts["cards"]],
         "committed_head": gate.strip().splitlines()[-1] if gate.strip() else None,
+        "capture_owner": capture_owner,
+        "capture_owner_forwarded": bool(forwarded),
+        "capture_owner_effective": (
+            capture_owner if forwarded else INTEGRATION_CAPTURE_OWNER
+        ),
     }
 
 
@@ -1072,6 +1156,14 @@ def _parser() -> argparse.ArgumentParser:
     rendered.add_argument(
         "--skill", type=Path, default=TOOLKIT_ROOT / "start-impl" / "SKILL.md"
     )
+    rendered.add_argument(
+        "--capture-owner",
+        default=REPORT_CAPTURE_OWNER,
+        help=(
+            "owner of the capture this render's commit takes; one owner per "
+            "collection, so it may not be the wave's integration owner"
+        ),
+    )
 
     stage = commands.add_parser("stage-row")
     stage.add_argument("--stages", type=Path, required=True)
@@ -1138,6 +1230,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 capture_base=args.capture_base,
                 capture_output=args.capture_output,
                 skill=args.skill,
+                capture_owner=args.capture_owner,
             )
         elif args.command == "stage-row":
             result = stage_row(

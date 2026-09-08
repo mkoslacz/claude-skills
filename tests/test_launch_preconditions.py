@@ -1320,6 +1320,128 @@ class RoundCloseCaptureOwnerTests(unittest.TestCase):
         integrate = parser.parse_args(["integrate", "--base", "0" * 40])
         self.assertEqual(round_close.INTEGRATION_CAPTURE_OWNER, integrate.capture_owner)
 
+    def report_arguments(self) -> list[str]:
+        return [
+            "report",
+            "--guide",
+            "guide.md",
+            "--facts",
+            "facts.json",
+            "--output",
+            "report.md",
+            "--message-file",
+            "message.txt",
+            "--capture-base",
+            "0" * 40,
+            "--capture-output",
+            "capture.json",
+        ]
+
+    def test_the_two_capture_sites_of_one_round_emit_distinct_owners(self) -> None:
+        """The card's own third test: a round takes the wave's integration capture
+        *and* the report's, one collection admits one receipt per owner, so the two
+        defaults may never be the same string. Re-hardcoding either literal reddens
+        here by name rather than at the launch the duplicate blocks."""
+        parser = round_close._parser()
+        wave = parser.parse_args(["integrate", "--base", "0" * 40]).capture_owner
+        rendered = parser.parse_args(self.report_arguments()).capture_owner
+        self.assertEqual(round_close.INTEGRATION_CAPTURE_OWNER, wave)
+        self.assertEqual(round_close.REPORT_CAPTURE_OWNER, rendered)
+        self.assertNotEqual(
+            wave,
+            rendered,
+            "both round-close capture sites would mint one colliding owner",
+        )
+
+    def test_the_report_refuses_the_owner_the_wave_capture_already_holds(self) -> None:
+        with self.assertRaises(round_close.RoundCloseError) as refusal:
+            round_close._require_capture_owner(round_close.INTEGRATION_CAPTURE_OWNER)
+        self.assertIn(round_close.INTEGRATION_CAPTURE_OWNER, str(refusal.exception))
+        self.assertIn(round_close.REPORT_CAPTURE_OWNER, str(refusal.exception))
+        self.assertEqual(
+            round_close.REPORT_CAPTURE_OWNER,
+            round_close._require_capture_owner(round_close.REPORT_CAPTURE_OWNER),
+        )
+
+    def test_an_empty_or_spaced_report_owner_is_refused_before_anything_is_written(
+        self,
+    ) -> None:
+        for value in ("", " ", "orchestrator report", " orchestrator:report"):
+            with (
+                self.subTest(owner=value),
+                self.assertRaises(round_close.RoundCloseError),
+            ):
+                round_close._require_capture_owner(value)
+
+    def test_the_report_owner_reaches_the_gate_as_the_argument_it_was_given(
+        self,
+    ) -> None:
+        """`report` cannot take its own capture — the dispatcher takes it inside the
+        commit `--then-commit` makes — so the owner has to travel as a forwarded
+        argument, and the run says so in its own result when the dispatcher does not
+        yet register the flag."""
+        report = next(
+            node
+            for node in ast.walk(self.module())
+            if isinstance(node, ast.FunctionDef) and node.name == "report"
+        )
+        self.assertEqual(
+            [],
+            [
+                node
+                for node in ast.walk(report)
+                if isinstance(node, ast.Constant)
+                and node.value == round_close.DISPATCH_CAPTURE_OWNER_FLAG
+            ],
+            "the dispatcher flag reaches the gate as the constant, never as a literal",
+        )
+        forwarded = [
+            node
+            for node in ast.walk(report)
+            if isinstance(node, ast.List)
+            and [element.id for element in node.elts if isinstance(element, ast.Name)]
+            == ["DISPATCH_CAPTURE_OWNER_FLAG", "capture_owner"]
+        ]
+        self.assertEqual(
+            1, len(forwarded), "one flag/owner pair, built from the two names"
+        )
+        starred = [
+            node
+            for call in ast.walk(report)
+            if isinstance(call, ast.List)
+            for node in call.elts
+            if isinstance(node, ast.Starred)
+        ]
+        self.assertTrue(starred, "the owner argument is spliced into the gate's argv")
+
+    def test_the_forwarding_is_read_off_the_dispatchers_own_registered_options(
+        self,
+    ) -> None:
+        """AST, never a substring: a dispatcher that only mentions the flag in a
+        comment or a docstring does not accept it, and forwarding it there would
+        refuse the whole render with `unrecognized arguments`."""
+        with tempfile.TemporaryDirectory() as directory:
+            mentioned = Path(directory) / "mentioned.py"
+            mentioned.write_text(
+                f'"""A docstring naming {round_close.DISPATCH_CAPTURE_OWNER_FLAG}."""\n'
+                f"# and a comment naming {round_close.DISPATCH_CAPTURE_OWNER_FLAG}\n",
+                encoding="utf-8",
+            )
+            self.assertFalse(round_close.dispatcher_forwards_capture_owner(mentioned))
+            registered = Path(directory) / "registered.py"
+            registered.write_text(
+                "import argparse\n"
+                "parser = argparse.ArgumentParser()\n"
+                f"parser.add_argument({round_close.DISPATCH_CAPTURE_OWNER_FLAG!r})\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(round_close.dispatcher_forwards_capture_owner(registered))
+            self.assertFalse(
+                round_close.dispatcher_forwards_capture_owner(
+                    Path(directory) / "absent.py"
+                )
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
