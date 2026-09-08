@@ -465,6 +465,53 @@ class ForeignRepositoryGateTests(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("code-review-report-v9.md", result.stdout + result.stderr)
 
+    def test_an_unadmitted_lifecycle_commit_is_refused_but_dispatcher_commit_passes(
+        self,
+    ) -> None:
+        """The hook closes F-94 at the bare commit boundary.
+
+        The dispatcher does not persist an admission marker: its own Git route
+        disables hooks with ``core.hooksPath=/dev/null``. That is the admitted
+        path this fixture exercises after proving that an ordinary commit of a
+        staged lifecycle artifact is refused by name.
+        """
+        hooks = self.repo / "hooks"
+        hooks.mkdir()
+        hook = hooks / "pre-commit"
+        shutil.copyfile(ROOT / "hooks" / "pre-commit", hook)
+        hook.chmod(0o755)
+        self.git("config", "core.hooksPath", "hooks")
+
+        path = "docs/impl-guides/stale-20260101-1100.md"
+        self.write(path, GUIDE)
+        self.git("add", "--", path)
+
+        refused = subprocess.run(
+            ["git", "commit", "-m", "an unrelated commit"],
+            cwd=self.repo,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(0, refused.returncode)
+        self.assertIn(path, refused.stdout + refused.stderr)
+
+        admitted = subprocess.run(
+            [
+                "git",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "commit",
+                "-m",
+                "dispatcher-admitted lifecycle commit",
+            ],
+            cwd=self.repo,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(0, admitted.returncode, admitted.stdout + admitted.stderr)
+
     def test_a_repository_configured_fsmonitor_never_executes(self) -> None:
         """CR-01: a target-controlled `core.fsmonitor` program must not run.
 

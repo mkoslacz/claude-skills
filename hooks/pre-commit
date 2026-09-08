@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Refuse lifecycle artifacts that reach an ordinary commit without the
+# dispatcher admission route. The dispatcher commits admitted work with
+# core.hooksPath=/dev/null, so it never reaches this hook and no marker is
+# needed. `git commit --no-verify` bypasses this guard, and a fresh clone has no
+# active hook until ./install.sh runs; this protects against accidental staged
+# lifecycle work, not deliberate bypasses.
+
+set -euo pipefail
+
+staged_paths="$(git -c core.fsmonitor=false -c core.hooksPath=/dev/null \
+  diff --cached --name-only --no-renames --diff-filter=ACDMRTUXB --)"
+
+offending_paths=()
+while IFS= read -r path; do
+  case "$path" in
+    docs/audits/*.md|docs/impl-guides/*.md|docs/plumbrule/audits/*.md|docs/plumbrule/impl-guides/*.md)
+      offending_paths+=("$path")
+      ;;
+  esac
+done <<< "$staged_paths"
+
+if ((${#offending_paths[@]})); then
+  echo "pre-commit: lifecycle path(s) were not admitted by lifecycle_gate_dispatch.py:" >&2
+  printf '  %s\n' "${offending_paths[@]}" >&2
+  echo "Run the dispatcher for the exact lifecycle path(s) before committing." >&2
+  echo "This guard is bypassed by --no-verify; a fresh clone has no hook until ./install.sh." >&2
+  exit 1
+fi
+
+exit 0

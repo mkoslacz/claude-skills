@@ -51,6 +51,14 @@ if [ "${#broken_refs[@]}" -gt 0 ]; then
   exit 1
 fi
 
+# The dispatcher admits lifecycle commits through its own Git subprocess, which
+# sets core.hooksPath=/dev/null. A commit that reaches this hook is therefore
+# outside that admitted route and is refused below. `--no-verify` bypasses this
+# safety net, and a fresh clone has no active hook until ./install.sh runs.
+if git -C "$REPO_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
+  git -C "$REPO_DIR" config --local core.hooksPath hooks
+fi
+
 total=0
 for SKILLS_DIR in "${TARGETS[@]}"; do
   echo "→ $SKILLS_DIR"
