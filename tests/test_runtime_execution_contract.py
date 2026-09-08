@@ -12567,5 +12567,111 @@ class IntegrationCaptureOrderingContractTests(unittest.TestCase):
                 )
 
 
+class IntegrationCaptureFreshnessContractTests(unittest.TestCase):
+    """EFF-01: admission refuses a collection left behind by later commits."""
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name) / "repo"
+        self.root.mkdir()
+        round_evidence.git(self.root, "init", "-q")
+        round_evidence.git(self.root, "config", "user.email", "test@example.invalid")
+        round_evidence.git(self.root, "config", "user.name", "fixture")
+        (self.root / "base").write_text("base\n", encoding="utf-8")
+        self.base = self.commit("base")
+
+    def commit(self, message: str) -> str:
+        round_evidence.git(self.root, "add", "-A")
+        round_evidence.git(self.root, "commit", "-qm", message)
+        return round_evidence.git(self.root, "rev-parse", "HEAD").decode().strip()
+
+    def native(self) -> Path:
+        path = Path(self.directory.name) / "worker.jsonl"
+        path.write_text(
+            "\n".join(
+                json.dumps(row)
+                for row in (
+                    {
+                        "type": "session_meta",
+                        "timestamp": "2026-09-05T10:00:00Z",
+                        "payload": {"session_id": "worker:A"},
+                    },
+                    {"type": "event_msg", "payload": {"type": "task_complete"}},
+                )
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    @staticmethod
+    def plan() -> str:
+        return (
+            "**Start profile:** default\n\n## Execution plan\n\n"
+            "### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream X: fixture** — IMPL-1 — files: "
+            "`code/a.py` — complexity: M — reasoning: high\n"
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_two_late_commits_refuse_then_fresh_capture_admits(self) -> None:
+        (self.root / "code").mkdir()
+        (self.root / "code" / "a.py").write_text("writer\n", encoding="utf-8")
+        worker_head = self.commit("worker output")
+        worker = round_evidence.capture(
+            self.root,
+            self.base,
+            agent="Agent 1",
+            runtime="codex",
+            record=self.native(),
+        )
+
+        (self.root / "docs" / "audits").mkdir(parents=True)
+        (self.root / "docs" / "audits" / "report.md").write_text(
+            "initial integration\n", encoding="utf-8"
+        )
+        initial_head = self.commit("initial integration")
+        integration = round_evidence.capture(
+            self.root,
+            worker_head,
+            integration_owner="orchestrator:integration",
+        )
+        collected = round_evidence.generate_round(
+            self.root, self.plan(), 1, [worker, integration], initial_head
+        )
+
+        (self.root / "docs" / "cycle-state").mkdir(parents=True)
+        (self.root / "docs" / "cycle-state" / "first.md").write_text(
+            "first later commit\n", encoding="utf-8"
+        )
+        self.commit("first later integration commit")
+        (self.root / "docs" / "cycle-state" / "second.md").write_text(
+            "second later commit\n", encoding="utf-8"
+        )
+        stale_head = self.commit("second later integration commit")
+
+        with self.assertRaisesRegex(
+            round_evidence.WorkerReceiptError,
+            "admitted tree changed paths differ from terminal writer union",
+        ):
+            round_evidence.admitted_probe(self.root, collected, stale_head)
+
+        refreshed_integration = round_evidence.capture(
+            self.root,
+            worker_head,
+            integration_owner="orchestrator:integration",
+        )
+        refreshed = round_evidence.generate_round(
+            self.root,
+            self.plan(),
+            1,
+            [worker, refreshed_integration],
+            stale_head,
+        )
+        admitted = round_evidence.admitted_probe(self.root, refreshed, stale_head)
+        self.assertEqual(admitted["expected_base"], stale_head)
+        self.assertEqual(admitted["writers"], refreshed["writers"])
+
+
 if __name__ == "__main__":
     unittest.main()

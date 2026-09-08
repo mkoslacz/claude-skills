@@ -816,6 +816,10 @@ def capture(
     record: Path | None = None,
     integration_owner: str | None = None,
 ) -> dict[str, Any]:
+    """Snapshot one writer's exact output at the current checkout state.
+
+    The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two. The admission reader compares the collected writer union with the checkout's current ``HEAD``; a stale collection is refused and must be re-captured after the last commit.
+    """
     before = tree(root, base)
     head = git(root, "rev-parse", "HEAD").decode().strip()
     git(root, "merge-base", "--is-ancestor", base, head)

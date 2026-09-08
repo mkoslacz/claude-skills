@@ -878,7 +878,10 @@ def close(
     inputs: CloseInputs,
     toolkit: Path = TOOLKIT_ROOT,
 ) -> dict[str, Any]:
-    """Run the closing steps in order, stopping at the first failing one."""
+    """Run the closing steps in order, stopping at the first failing one.
+
+    The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two. The captures passed to ``collect`` therefore describe the post-integration checkout; ``round_evidence.py`` refuses a stale collection at admission.
+    """
 
     run_dir = records_root / run_id
     launch_input = run_dir / LAUNCH_INPUT_NAME
