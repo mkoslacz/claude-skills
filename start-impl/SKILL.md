@@ -508,6 +508,8 @@ never once per wave.
 Allowed outcomes: `implemented`, `failed`, `skipped`, `blocked`. Include every requested card
 exactly once. An Evidence cell quoting a mapping literal must name, beside it, the same commit as
 this report's own `Result commit` — `render_report` refuses one naming no commit or a different one.
+Quote that literal whole: a cell that opens `{` and never closes it is refused too, so shorten a
+long reading by stating the elision as an elision rather than by cutting it mid-token.
 For a repair, `Verification feedback` must equal the admitted verification-chain head,
 `Previous verification-chain head` must equal that same feedback path, and the first pass records
 `none`,

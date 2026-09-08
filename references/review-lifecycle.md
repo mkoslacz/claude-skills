@@ -105,6 +105,10 @@ An Evidence cell that quotes a mapping literal (a pasted reading, `{...}`) must 
 span beside it, the same commit as the report's own `Result commit` label — `render_report` refuses
 a cell that quotes one naming no commit or a different one, so a reading copied from an earlier
 worktree can never ship unchallenged. Reader: `RoundCloseReportTests` in `tests/test_round_close.py`.
+That cell must also close the literal it opens: a cell cut mid-reading is refused rather than
+exempted, because truncation is the case where dating the reading matters most, and an elision is
+written as one. Reader: `card_result_cell_termination_errors` in
+`tests/test_report_content_contract.py`.
 
 A report sentence that asserts the state of another lifecycle artifact is a checkable claim about
 the tree the report is committed into, not prose, and must resolve there. Both halves are bound

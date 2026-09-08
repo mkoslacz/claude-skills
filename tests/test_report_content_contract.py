@@ -8162,6 +8162,17 @@ def register_claim_errors(
 CARD_READING_RULE_COMMIT = "020a5f3"  # round 17's own base — before this repair existed
 
 
+# --- OP-01 / F-88: an Evidence cell that opens a mapping literal and never closes it.
+#
+# Its own boundary, never `CARD_READING_RULE_COMMIT`, and that constant must not move:
+# rounds 17 and 18 already pass the commit-naming rule from `020a5f3`, and moving it
+# would silently un-sweep them. Their reports carry five unclosed cells between them
+# (round 17's `IMPL-2`, `IMPL-3`, `IMPL-4`, `IMPL-9`; round 18's `IMPL-2`) — immutable
+# committed artifacts, so this rule starts after both of them or it is permanently red
+# with no legal repair.
+CARD_CELL_TERMINATION_RULE_COMMIT = "26a9c53"  # round 19's own base
+
+
 CARD_RESULTS_HEADING = "## Card results"
 
 
@@ -8228,6 +8239,42 @@ def card_result_reading_errors(
                 f"this report's own `**Result commit:**` `{declared}` nor equal "
                 "to it"
             )
+    return errors
+
+
+def card_result_cell_termination_errors(
+    text: str, *, record: str | None = None, root: Path = ROOT
+) -> list[str]:
+    """Errors for a `## Card results` Evidence cell that opens a mapping literal and
+    never closes it (`OP-01`/`F-88`).
+
+    `card_result_reading_errors` above identifies its subject by a *matched* brace
+    pair, so a cell cut before its closing brace falls out of the check entirely —
+    deleting one character turned a refused cell into an accepted one, which made
+    truncating a defective cell the cheapest way to pass the guard that exists to
+    catch exactly that damage. A cut cell does not contain the reading it claims to
+    record, so it is refused here in its own right rather than exempted.
+
+    A cell with no brace at all stays unchecked, the same boundary the sibling reader
+    draws: most evidence is plain prose with no literal to terminate.
+    """
+    del record, root  # signature parity with its eight siblings; nothing is resolved
+    errors: list[str] = []
+    for line in _visible_section_lines(text, CARD_RESULTS_HEADING):
+        if not CARD_RESULTS_ROW.match(line):
+            continue
+        cells = table_row_cells(line)
+        if len(cells) < 3:
+            continue
+        card, evidence = cells[0].strip("` "), cells[-1]
+        open_brace, close_brace = evidence.find("{"), evidence.rfind("}")
+        if open_brace == -1 or close_brace > open_brace:
+            continue
+        errors.append(
+            f"{card}: the Evidence cell opens a mapping literal and never closes "
+            "it, so the reading it claims to copy is cut mid-token and records "
+            "nothing about any tree"
+        )
     return errors
 
 
@@ -8553,6 +8600,69 @@ class CardResultReadingBindingTests(unittest.TestCase):
                     f"{record}: a Card results Evidence cell quotes a mapping "
                     "literal naming no commit equal to this report's own Result "
                     "commit",
+                )
+
+
+class CardResultCellTerminationTests(unittest.TestCase):
+    """OP-01/F-88: an Evidence cell that opens a mapping literal closes it."""
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_an_unterminated_mapping_cell_is_refused_naming_the_card(self) -> None:
+        fixture = _card_result_fixture(
+            result_commit=f"`{'a' * 40}`",
+            evidence="reading re-run: {'unscoped_paths_by_card': {'IMPL-1': ['a.m",
+        )
+        errors = card_result_cell_termination_errors(fixture)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("docs/impl-guides/g.md#IMPL-1", errors[0])
+        self.assertIn("never closes it", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_terminated_mapping_cell_is_unflagged(self) -> None:
+        fixture = _card_result_fixture(
+            result_commit=f"`{'a' * 40}`",
+            evidence=f"reading re-run: `{'a' * 7}` — {{'x': 1}}",
+        )
+        self.assertEqual(card_result_cell_termination_errors(fixture), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_cell_with_no_mapping_literal_is_still_unchecked(self) -> None:
+        fixture = _card_result_fixture(
+            result_commit=f"`{'a' * 40}`",
+            evidence="reading re-run: ownership_guard_line 794, no braces here",
+        )
+        self.assertEqual(card_result_cell_termination_errors(fixture), [])
+
+
+class CardResultCellTerminationBindingTests(unittest.TestCase):
+    """OP-01/F-88: post-rule reports quote every mapping literal whole.
+
+    Its own boundary, for the reason `CARD_CELL_TERMINATION_RULE_COMMIT` records:
+    the five unclosed cells that measured this defect sit in the immutable round-17
+    and round-18 reports, so a boundary reaching them would be permanently red.
+    """
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        corpus = tracked_report_corpus(
+            CARD_CELL_TERMINATION_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
+        )
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {CARD_CELL_TERMINATION_RULE_COMMIT} does not "
+                "resolve here; the prospective boundary cannot be derived"
+            )
+        return corpus
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_post_rule_report_terminates_its_mapping_literals(self) -> None:
+        post, _ = self.reports()
+        for record, text in post:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    card_result_cell_termination_errors(text, record=record),
+                    [],
+                    f"{record}: a Card results Evidence cell opens a mapping "
+                    "literal and never closes it",
                 )
 
 

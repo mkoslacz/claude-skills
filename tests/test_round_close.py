@@ -857,6 +857,26 @@ class RoundCloseReportTests(unittest.TestCase):
         self.assertIn("quotes a mapping literal", message)
         self.assertIn("no commit", message)
 
+    def test_evidence_quoting_an_unterminated_mapping_literal_refuses(
+        self,
+    ) -> None:
+        # OP-01/F-88: the same reading with only its closing brace deleted used
+        # to sail through — the commit-naming branch above needs a matched pair,
+        # so truncating a defective cell further was the cheapest way to pass.
+        facts = self.facts(["IMPL-1"])
+        facts["cards"] = [
+            {
+                "card": "docs/impl-guides/guide.md#IMPL-1",
+                "outcome": "implemented",
+                "evidence": "reading re-run: {'ownership_guard_line': 424242",
+            }
+        ]
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            subject.render_report(self.template, self.guide, facts)
+        message = str(raised.exception)
+        self.assertIn("IMPL-1", message)
+        self.assertIn("unterminated mapping literal", message)
+
     def test_evidence_quoting_a_mapping_literal_naming_a_different_commit_refuses(
         self,
     ) -> None:

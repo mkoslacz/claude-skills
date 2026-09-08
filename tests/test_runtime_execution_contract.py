@@ -2263,12 +2263,63 @@ def _instruction_path(span: str) -> str:
     return span.split("::")[0].split(":")[0].strip()
 
 
+# `OP-02` (round-19 package): the four lookbehinds above inspect only what precedes the
+# verb, so the reader caught "no edit to `X`" and missed "Add no entry to `X`" — the
+# negation that follows the verb it negates. Citation had no handling at all: any listed
+# verb within 120 units of a backticked path claimed that path as a change obligation,
+# so "the floor cited verbatim to `D-42` of `docs/audits/…md`" required the register to
+# be edited. Both cost a correct instruction its exact referent: round 18's guide states
+# its prohibition with the fixture path deleted, and `tools/skill_payload_budget.py`
+# records its floor cited to a register it cannot name. The relation is therefore read
+# from the clause between the verb and the path — change, cite, or do not touch — and
+# the lookbehinds stay for the shape they already catch.
+# The negation must be the determiner the verb's own object takes, so it is read
+# immediately after the verb the span starts at — never anywhere in the clause. Round
+# 17's `IMPL-8` is the control: "Amend the writer-facing contract so the refusal is not
+# a surprise: `start-impl/SKILL.md`" carries `not` under a different verb, and it is a
+# true change obligation whose recorded defect must survive this repair.
+POST_VERB_NEGATION = re.compile(
+    r"^\S+\s+(?:no longer|no|not|never|nothing)\b", re.IGNORECASE
+)
+CITATION_CONNECTIVE = re.compile(
+    r"\b(?:cited(?:\s+verbatim)?\s+to|recorded\s+in|stated\s+in|named\s+in"
+    r"|sourced\s+to|per)\s*$",
+    re.IGNORECASE,
+)
+# A bare `of` introducing the path, immediately after a backticked span that is not
+# itself a repository path — `` `D-42` of `docs/audits/…md` ``, the shape a decision
+# register is cited by.
+CITED_SPAN_OF = re.compile(r"`([^`\n]*)`[,\s]*\bof\s*$", re.IGNORECASE)
+
+CHANGE_RELATION = "change"
+
+
+def modification_relation(lead: str, tracked: Collection[str]) -> str:
+    """`change`, `do-not-touch` or `cite`, read from the clause the verb governs.
+
+    `lead` is the matched span from the change verb up to (not including) the
+    backticked path it reaches — `MODIFICATION_TARGET.finditer`'s own `group(0)` with
+    that path trimmed off, never a second regex walking the instruction again.
+    """
+    if POST_VERB_NEGATION.search(lead):
+        return "do-not-touch"
+    if CITATION_CONNECTIVE.search(lead):
+        return "cite"
+    quoted = CITED_SPAN_OF.search(lead)
+    if quoted is not None and _instruction_path(quoted.group(1)) not in tracked:
+        return "cite"
+    return CHANGE_RELATION
+
+
 def required_modification_paths(block: str, tracked: Collection[str]) -> list[str]:
     """Tracked repository paths the card's own instruction requires it to change."""
     paths: list[str] = []
     instruction = card_subsection(block, "What to do")
     for match in MODIFICATION_TARGET.finditer(instruction):
         path = _instruction_path(match.group(1))
+        lead = match.group(0)[: -(len(match.group(1)) + 2)]
+        if modification_relation(lead, tracked) != CHANGE_RELATION:
+            continue
         if (
             REPOSITORY_PATH.fullmatch(path) is not None
             and path in tracked
@@ -10733,6 +10784,79 @@ class RequiredModificationPathTests(unittest.TestCase):
         if guides is None:
             self.skipTest("no Git work tree: the guide corpus cannot be partitioned")
         self.assertNotIn(self.MEASURED_GUIDE, guides)
+
+
+class ModificationRelationTests(unittest.TestCase):
+    """OP-02 (round-19 package): change, cite and do-not-touch are three relations.
+
+    One frame, the module's own `MODIFICATION_PATH_GUIDE_TEMPLATE`, with one numbered
+    step substituted — the same way the finding measured the defect, so the frame
+    cannot drift from the one the readers run over.
+    """
+
+    STEP = (
+        "1. Add a `--capture-owner` argument to "
+        "`tools/lifecycle_gate_dispatch.py`'s dispatch parser."
+    )
+    PROHIBITED = "tests/fixtures/runtime-execution/guide-plan-defect-baseline.json"
+    CITED = "docs/audits/operator-decisions-20260906-1254-round-9-walkthrough.md"
+
+    def framed(self, step: str) -> str:
+        return MODIFICATION_PATH_GUIDE_TEMPLATE.format(
+            target="tools/lifecycle_gate_dispatch.py", owned="tools/round_close.py"
+        ).replace(self.STEP, step)
+
+    def card(self, step: str) -> str:
+        return implementation_card_blocks(self.framed(step))[0][1]
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_prohibition_after_the_verb_requires_no_change(self) -> None:
+        """Round 18's `IMPL-2` step 5 verbatim: the negation follows the verb it
+        negates, which the four pre-verb lookbehinds cannot see."""
+        step = (
+            f"1. Add no entry to `{self.PROHIBITED}`, the boundary is the mechanism, "
+            "not a ceiling"
+        )
+        tracked = tracked_repository_paths()
+        self.assertIn(self.PROHIBITED, tracked)
+        self.assertEqual(required_modification_paths(self.card(step), tracked), [])
+        self.assertEqual(card_required_modification_path_defects(self.framed(step)), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_cited_path_requires_no_change(self) -> None:
+        """Round 18's `IMPL-3` step 1 verbatim: the register is the floor's source,
+        and a step that names it is not a step that edits it."""
+        step = (
+            "1. In `tools/skill_payload_budget.py`, beside `TARGET_BYTES`, add "
+            "`HEADROOM_FLOOR_BYTES = 500`, the floor cited verbatim to `D-42` of "
+            f"`{self.CITED}`, not chosen here"
+        )
+        tracked = tracked_repository_paths()
+        self.assertIn(self.CITED, tracked)
+        self.assertNotIn(
+            self.CITED, required_modification_paths(self.card(step), tracked)
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_genuine_change_step_still_derives_its_two_defects(self) -> None:
+        step = "1. Add a new argument to `tools/lifecycle_gate_dispatch.py` dispatch parser"
+        self.assertEqual(
+            len(card_required_modification_path_defects(self.framed(step))), 2
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_negation_under_another_verb_is_still_a_change_obligation(self) -> None:
+        """Round 17's `IMPL-8` is the control the repair must not suppress: its `not`
+        governs `a surprise`, not the path, and its recorded defect stays recorded."""
+        step = (
+            "1. Amend the writer-facing contract so the refusal is not a surprise: "
+            "`tools/lifecycle_gate_dispatch.py`"
+        )
+        tracked = tracked_repository_paths()
+        self.assertEqual(
+            required_modification_paths(self.card(step), tracked),
+            ["tools/lifecycle_gate_dispatch.py"],
+        )
 
 
 SOURCE_FINDING_GUIDE_TEMPLATE = """### IMPL-1: A card citing an operator finding

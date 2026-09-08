@@ -103,24 +103,12 @@ path. Its exact forms are:
 - `--source` does not replace the package-derived OP report. It adds the named original reports to
   the guide's source set, so their exact review refs remain available on overlapping cards.
 
-Optional second argument — minimum severity filter:
-- `critical` — only ❌ critical findings become cards
-- `medium` — ❌ critical + ⚠️ medium findings become cards
-- `low` (default) — all findings become cards (existing behavior)
-
-Optional flag — `--goal` (anywhere in the arguments):
-- In addition to the normal guide, emit a **goal handoff package** for Claude Code's built-in `/goal` command — so the implement → verify → re-plan loop runs autonomously until a verifiable end state.
-- Works with any source: a report path, `conversation`, or just a loose description in the chat.
-- Triggers **Step 7** below, which owns the procedure.
-
-Optional execution hint — `--runtime-profile promoted` (anywhere in the arguments):
-- Record one guide-level `**Start profile:** promoted` when the operator explicitly asks to begin
-  standard one rung up; otherwise record `default`. Keep it even with zero standard cards. Project
-  `**Starting profile:** promoted` only onto standard cards.
-- Never infer it from severity, importance, complexity, architecture, or a previous failure. The
-  runtime adapter handles failures independently.
-- Reject any other value. The guide records only the runtime-neutral profile; model selection stays
-  in `references/runtime-execution.md`.
+Optional arguments — the `critical` | `medium` | `low` severity filter, `--goal`, and
+`--runtime-profile promoted` — carry nine rules between them, held on demand in
+`references/impl-guide-areas-01-09.md`; read it when a run supplies any of the three. One rule is
+restated here because it is the one most often got wrong: project `**Starting profile:** promoted`
+onto standard cards only. Never infer it from severity, importance, complexity, architecture, or a
+previous failure.
 
 If no path argument, consider only reports carrying the lightweight `## Handoff` block with all
 five fields: Source, Scope, State, Evidence, and Next. Choose one only when the user's request and
@@ -346,6 +334,10 @@ derived, never typed: it covers every tracked path the card's `**Source:**` find
 cell names, one left out named with its reason; and where a scoped file's target bytes are asserted
 by a test module, that module is unioned in as well, derived by reading which tracked `tests/*.py`
 name that path, never from a written list.
+
+Say which of the three relations a step means, because only one is a change: a path a step merely
+cites as its source, or forbids touching, is not a required change and is unioned into neither
+`#### Scope` nor the agent line.
 
 A card delivering a prospective guide reader runs it first against the guide its boundary commit
 skips — the round's own — and records those defects; a boundary may not be that commit without the

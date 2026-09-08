@@ -460,7 +460,17 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
                     f"{actual}`"
                 )
         open_brace, close_brace = evidence.find("{"), evidence.rfind("}")
-        if open_brace != -1 and close_brace > open_brace:
+        if open_brace > -1 and close_brace <= open_brace:
+            # OP-01/F-88: an opening brace with no closing one is a cell cut
+            # mid-reading, and the commit-naming branch below skips it — so
+            # truncating a defective cell further used to be the cheapest way
+            # to pass. It is a refusal in its own right.
+            raise RoundCloseError(
+                f"report/cards: {card} evidence quotes an unterminated mapping "
+                "literal — the cell opens `{` and never closes it, so the "
+                "reading it copies is cut mid-token and records nothing"
+            )
+        if open_brace > -1 and close_brace > open_brace:
             named_match = READING_COMMIT_SPAN.search(evidence)
             named = named_match.group(1) if named_match is not None else None
             declared_match = READING_COMMIT_SPAN.search(
