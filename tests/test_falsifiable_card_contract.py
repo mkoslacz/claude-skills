@@ -4478,12 +4478,13 @@ def control_key_scope_corpus_defects(records: list[tuple[str, str]]) -> list[str
 # the repair and 1 after it, and the card could never close on its own reading.
 #
 # The instruction side is read narrowly on purpose. A literal counts as pinned only
-# where a retention word follows the backticked span inside the same instruction
-# sentence and within `PINNED_LITERAL_WINDOW` characters — the same bounded-window
-# shape `PINNED_INTEGER_WINDOW` above already uses. Measured over the 430 tracked
-# guides at the rule commit that window reports 3 defects across 2 guides, round-16
-# `IMPL-1` among them, while a window reaching backwards as well adds a third guide
-# whose sentence orders a *move* rather than a retention.
+# where a retention word governs the backticked span inside the same instruction
+# sentence and within `PINNED_LITERAL_WINDOW` characters on either side — the same
+# bounded-window shape `PINNED_INTEGER_WINDOW` above already uses. Measured over the
+# 430 tracked guides at the rule commit that window reports 3 defects across 2 guides,
+# round-16 `IMPL-1` among them. The backward direction is narrowed below to
+# state/identity markers so imperative retention verbs that govern a larger noun
+# phrase do not condemn existing guides.
 WHAT_TO_DO_HEADING = "#### What to do"
 PINNED_LITERAL_WINDOW = 40
 BACKTICKED_SPAN = re.compile(r"`([^`]+)`")
@@ -4491,6 +4492,13 @@ INSTRUCTION_SENTENCE = re.compile(r"(?<=[.:;])\s+")
 RETENTION_MARKER = re.compile(
     r"\b(?:unchanged|untouched|unedited|identical|stays?|remains?|keeps?|keeping|"
     r"defaulting|preserved?)\b",
+    re.IGNORECASE,
+)
+#: Before a literal, only state/identity markers are unambiguous. Imperative
+#: retention verbs stay forward-only because they may govern a larger noun phrase
+#: before the literal, as in "Keep the local names `open_brace`".
+PRECEDING_RETENTION_MARKER = re.compile(
+    r"\b(?:unchanged|untouched|unedited|identical|stays?|remains?|preserved?)\b",
     re.IGNORECASE,
 )
 
@@ -4540,9 +4548,10 @@ def _compared_string_constants(
 def _literals_ordered_unchanged(section: str) -> set[str]:
     """Every backticked literal *section* orders left in place.
 
-    A span counts only where a retention word follows it inside the same instruction
-    sentence and within `PINNED_LITERAL_WINDOW` characters, so a step that merely
-    names a symbol somewhere near an unrelated `Keep …` clause does not pin it.
+    A span counts only where a retention word governs it inside the same instruction
+    sentence and within `PINNED_LITERAL_WINDOW` characters before or after it, so a
+    step that merely names a symbol somewhere near an unrelated `Keep …` clause does
+    not pin it.
     """
 
     pinned: set[str] = set()
@@ -4550,15 +4559,26 @@ def _literals_ordered_unchanged(section: str) -> set[str]:
         for match in BACKTICKED_SPAN.finditer(sentence):
             window = sentence[match.end() : match.end() + PINNED_LITERAL_WINDOW]
             retention = RETENTION_MARKER.search(window)
-            if retention is None:
+            if retention is not None:
+                # The retention word must govern THIS literal. A clause boundary
+                # between the two hands the verb to another subject: "born under `X`
+                # and an established one keeps its root" pins nothing about `X`.
+                # Reading it as a pin is the verb-blindness family (F-87, F-90, F-92,
+                # F-93) aimed at this reader, and it refused a card whose key a
+                # correct repair then moved 0 -> 2 — the direct falsification of
+                # "no correct repair moves this key".
+                if not SUBJECT_BOUNDARY.search(window[: retention.start()]):
+                    pinned.add(match.group(1))
                 continue
-            # The retention word must govern THIS literal. A clause boundary between
-            # the two hands the verb to another subject: "born under `X` and an
-            # established one keeps its root" pins nothing about `X`. Reading it as a
-            # pin is the verb-blindness family (F-87, F-90, F-92, F-93) aimed at this
-            # reader, and it refused a card whose key a correct repair then moved
-            # 0 -> 2 — the direct falsification of "no correct repair moves this key".
-            if SUBJECT_BOUNDARY.search(window[: retention.start()]):
+
+            preceding = sentence[
+                max(0, match.start() - PINNED_LITERAL_WINDOW) : match.start()
+            ]
+            retentions = list(PRECEDING_RETENTION_MARKER.finditer(preceding))
+            if not retentions:
+                continue
+            retention = retentions[-1]
+            if SUBJECT_BOUNDARY.search(preceding[retention.end() :]):
                 continue
             pinned.add(match.group(1))
     return pinned
@@ -5689,6 +5709,33 @@ class PinnedLiteralKeyTests(unittest.TestCase):
             "stay identical."
         )
         self.assertEqual(pinned_literal_key_defects([("IMPL-1", card)]), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_retention_reader_holds_a_five_case_control_set(self) -> None:
+        self.assertEqual(
+            _literals_ordered_unchanged("Keep the literal `alpha.md` unchanged."),
+            {"alpha.md"},
+        )
+        self.assertEqual(
+            _literals_ordered_unchanged(
+                "`references/gate-depth.md` stays exactly as it is."
+            ),
+            {"references/gate-depth.md"},
+        )
+        self.assertEqual(
+            _literals_ordered_unchanged(
+                "Born under `docs/plumbrule/` and an established one keeps its root."
+            ),
+            set(),
+        )
+        self.assertEqual(
+            _literals_ordered_unchanged("Replace `delta.md` with the new value."),
+            set(),
+        )
+        self.assertEqual(
+            _literals_ordered_unchanged("Leave unchanged the literal `beta.md`."),
+            {"beta.md"},
+        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_step_ordering_the_literal_left_in_place_is_flagged(self) -> None:
