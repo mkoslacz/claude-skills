@@ -551,5 +551,48 @@
         "cards IMPL-02 and IMPL-05 declare an asymmetric dependency"
       ]
     }
+  },
+  "wave_gate_field": {
+    "version": 1,
+    "measured_at_commit": "29ffd1dc31f33fb0260b31f64227bd8ca5e75cfe",
+    "note": "Ceiling for the missing-field class returned by `wave_gate_record_defects` over the composed `docs/impl-guides/*-impl-report-*.md` scope after `02e008ef0d530d60a5dfeb0b31d98382a0132361`. The 12 recorded reports are immutable; a staged-new report has no adding commit and therefore uses an empty ceiling.",
+    "reports": {
+      "docs/impl-guides/merged-operator-findings-20260904-1913-1952-impl-guide-20260904-1955-impl-report-20260904-2020.md": [
+        "wave 1: the round record carries no wave gate exit status"
+      ],
+      "docs/impl-guides/merged-review-v6-impl-guide-20260903-2234-verify-report-20260904-0305-impl-guide-20260904-1204-impl-report-20260904-1845.md": [
+        "wave 1: the round record carries no wave gate exit status"
+      ],
+      "docs/impl-guides/merged-review-v7-impl-guide-20260904-1216-impl-report-20260904-1750.md": [
+        "wave 1: the round record carries no wave gate exit status"
+      ],
+      "docs/impl-guides/operator-findings-20260827-1604-node-runtime-support-impl-guide-20260827-1610-impl-report-20260904-1820.md": [
+        "wave 1: the round record carries no wave gate exit status"
+      ],
+      "docs/impl-guides/operator-findings-20260904-0559-guards-that-look-alive-impl-guide-20260904-0615-impl-report-20260904-1825.md": [
+        "wave 1: the round record carries no wave gate exit status"
+      ],
+      "docs/impl-guides/operator-findings-20260904-0800-gate-readers-run-whole-impl-guide-20260904-0820-impl-report-20260904-1835.md": [
+        "wave 1: the round record carries no wave gate exit status"
+      ],
+      "docs/impl-guides/operator-findings-20260904-1408-failure-register-impl-guide-20260904-1435-impl-report-20260904-1805-verify-report-20260904-1855.md": [
+        "wave 1: the round record carries no wave gate exit status"
+      ],
+      "docs/impl-guides/operator-findings-20260904-1408-failure-register-impl-guide-20260904-1435-impl-report-20260904-1805.md": [
+        "wave 1: the round record carries no wave gate exit status"
+      ],
+      "docs/impl-guides/operator-findings-20260904-1619-payload-target-impl-guide-20260904-1624-impl-report-20260904-1711.md": [
+        "wave 1: the round record carries no wave gate exit status"
+      ],
+      "docs/impl-guides/operator-findings-20260908-1112-round-21-package-impl-guide-20260908-1205-impl-report-20260908-1520.md": [
+        "wave 1: the round record carries no wave gate exit status"
+      ],
+      "docs/impl-guides/operator-findings-20260908-1112-round-21-package-impl-guide-20260908-1205-impl-report-20260908-1610.md": [
+        "wave 1: the round record carries no wave gate exit status"
+      ],
+      "docs/impl-guides/operator-findings-20260908-1720-round-23-package-impl-guide-20260908-1745-impl-report-20260908-1750.md": [
+        "wave 1: the round record carries no wave gate exit status"
+      ]
+    }
   }
 }

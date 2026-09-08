@@ -7,7 +7,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from tests.test_report_content_contract import tracked_report_corpus
+from tests.test_runtime_execution_contract import (
+    guide_plan_baseline_failures,
+    load_fixture,
+    trimmed_guide_plan_baseline,
+)
 from tools.worker_terminal_record import (
     SCHEMA,
     WorkerReceiptError,
@@ -823,6 +830,138 @@ class WaveGateRecordTests(unittest.TestCase):
         without = skill.replace(f"- **{self.field}:**", "- **Ownership tail:**", 1)
         with self.assertRaises(WaveGateFieldError):
             published_wave_gate_field(without)
+
+
+# --- OP-02: the wave-gate field reader reaches produced implementation reports -------
+#
+# The source report's exact role shape is `docs/impl-guides/*-impl-report-*.md`, not
+# the narrower end-of-name regex used by another report reader.  `tracked_report_corpus`
+# is the guide sweep's composed HEAD/index inventory: committed additions after this
+# rule's boundary plus guide-shaped paths staged as new.  The existing reader is asked
+# only for its missing-field class here.  Older reports that carry the field in a shape
+# the round-record parser cannot validate are not this card's subject; changing that
+# parser would widen the already-correct rule.
+WAVE_GATE_FIELD_RULE_COMMIT = "02e008ef0d530d60a5dfeb0b31d98382a0132361"
+WAVE_GATE_FIELD_REPORT_ROLE = re.compile(r"-impl-report-.*\.md$")
+WAVE_GATE_FIELD_BASELINE_KEY = "wave_gate_field"
+WAVE_GATE_FIELD_MISSING = "wave 1: the round record carries no wave gate exit status"
+WAVE_GATE_FIELD_FIXTURE = (
+    SKILL_ROOT
+    / "tests"
+    / "fixtures"
+    / "runtime-execution"
+    / "guide-plan-defect-baseline.json"
+)
+
+
+def live_wave_gate_field_sweep() -> dict[str, list[str]]:
+    """Read the missing-field class over the live post-rule report corpus."""
+    corpus = tracked_report_corpus(
+        WAVE_GATE_FIELD_RULE_COMMIT,
+        prefix="docs/impl-guides/",
+        role=WAVE_GATE_FIELD_REPORT_ROLE,
+        subtree="docs/impl-guides",
+        root=SKILL_ROOT,
+    )
+    if corpus is None:
+        raise unittest.SkipTest(
+            "no Git work tree, or the wave-gate field boundary cannot be derived"
+        )
+    field = published_wave_gate_field(START_IMPL.read_text(encoding="utf-8"))
+    live: dict[str, list[str]] = {}
+    for record, report in corpus[0]:
+        defects = wave_gate_record_defects(report, waves=1, field=field)
+        missing = [
+            defect
+            for defect in defects
+            if defect == WAVE_GATE_FIELD_MISSING and f"- **{field}:**" not in report
+        ]
+        if missing:
+            live[record] = missing
+    return live
+
+
+def wave_gate_field_ceiling() -> dict[str, list[str]]:
+    """Return the separate per-report ceiling mapping from the shared fixture."""
+    mapping = load_fixture(WAVE_GATE_FIELD_FIXTURE.name).get(
+        WAVE_GATE_FIELD_BASELINE_KEY
+    )
+    if not isinstance(mapping, dict):
+        raise AssertionError(
+            f"fixture has no object-valued {WAVE_GATE_FIELD_BASELINE_KEY} mapping"
+        )
+    reports = mapping.get("reports")
+    if not isinstance(reports, dict) or any(
+        not isinstance(record, str)
+        or not isinstance(defects, list)
+        or not all(isinstance(defect, str) for defect in defects)
+        for record, defects in reports.items()
+    ):
+        raise AssertionError("wave-gate field ceiling has malformed reports")
+    return reports
+
+
+def wave_gate_field_ceiling_failures(
+    live: dict[str, list[str]], recorded: dict[str, list[str]]
+) -> list[str]:
+    """Apply the existing multiplicity ceiling to the live missing-field defects."""
+    return [
+        failure
+        for record in sorted(live)
+        for failure in guide_plan_baseline_failures(
+            record, live[record], recorded.get(record, [])
+        )
+    ]
+
+
+class LiveWaveGateFieldTests(unittest.TestCase):
+    """The existing wave-gate reader is exercised against produced reports."""
+
+    def test_the_live_post_rule_reports_fit_their_per_report_ceiling(self) -> None:
+        live = live_wave_gate_field_sweep()
+        recorded = wave_gate_field_ceiling()
+        self.assertEqual(len(live), 12)
+        self.assertEqual(set(live), set(recorded))
+        self.assertEqual(
+            trimmed_guide_plan_baseline(recorded, live),
+            recorded,
+            "every recorded ceiling must still be produced by the live reader",
+        )
+        self.assertEqual(wave_gate_field_ceiling_failures(live, recorded), [])
+
+    def test_a_staged_new_report_without_the_field_is_refused(self) -> None:
+        record = "docs/impl-guides/synthetic-impl-report-20260908-9999.md"
+        report = "# Implementation Report — synthetic\n\n## Summary\n"
+        with mock.patch(
+            __name__ + ".tracked_report_corpus",
+            return_value=([(record, report)], []),
+        ):
+            live = live_wave_gate_field_sweep()
+        recorded = wave_gate_field_ceiling()
+        self.assertEqual(live, {record: [WAVE_GATE_FIELD_MISSING]})
+        self.assertEqual(recorded.get(record, []), [])
+        failures = wave_gate_field_ceiling_failures(live, recorded)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn(record, failures[0])
+
+    def test_a_report_with_the_field_is_not_refused(self) -> None:
+        record = "docs/impl-guides/synthetic-impl-report-20260908-9998.md"
+        field = published_wave_gate_field(START_IMPL.read_text(encoding="utf-8"))
+        report = f"# Implementation Report — synthetic\n\n- **{field}:** wave 1: 0\n"
+        with mock.patch(
+            __name__ + ".tracked_report_corpus",
+            return_value=([(record, report)], []),
+        ):
+            self.assertEqual(live_wave_gate_field_sweep(), {})
+
+    def test_a_pre_rule_report_is_out_of_scope(self) -> None:
+        record = "docs/impl-guides/synthetic-impl-report-20260808-9999.md"
+        report = "# Implementation Report — historical\n\n## Summary\n"
+        with mock.patch(
+            __name__ + ".tracked_report_corpus",
+            return_value=([], [(record, report)]),
+        ):
+            self.assertEqual(live_wave_gate_field_sweep(), {})
 
 
 # F-69's other half: the exclusion clause must name both the backgrounded-launch class and
