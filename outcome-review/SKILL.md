@@ -185,6 +185,14 @@ commit's longer prose merely mentions, or a file only one member of the pair own
 its own, which is what kept a sibling agent's own card id out of a commit that never changed a file
 the two cards actually share (`OP-13`).
 
+A measured run also records the corpus it searched, never only the hits it found: beside the count,
+the three figures it always records are `corpus:`, `shared-file arm:` and `subject arm:`. A run
+where both arms are structurally unable to fire — no concurrent pair shares a declared file, no
+commit subject names two cards — records those figures and says so out loud, exactly as a proxy
+owes a negative control: `0 collisions` over a corpus neither arm can reach is true and is not
+evidence that packing was checked and found sound. Measured over round 15's range: 486 concurrent
+pairs, **0** of them sharing a declared file (`OP-04`).
+
 Run it against the guide and the round's commit range, from the repository root:
 
 ```bash
@@ -223,12 +231,15 @@ log = subprocess.run(
     capture_output=True, text=True, check=True,
 ).stdout
 hits = []
+multi_card_commits = 0
 for entry in log.split("\x1e"):
     commit, _, subject = entry.partition("\x00")
     commit = commit.strip()
     if not commit:
         continue
     named = set(re.findall(r"IMPL-\d+", subject))
+    if len(named) > 1:
+        multi_card_commits += 1
     changed = None
     for first, second in pairs:
         if first in named and second in named:
@@ -249,6 +260,12 @@ for entry in log.split("\x1e"):
 print(f"{len(hits)} collisions" if hits else "0 collisions")
 for commit, (first, second) in hits:
     print(f"  {commit} {first}+{second}")
+shared_file_pairs = sum(
+    1 for first, second in pairs if owned.get(first, set()) & owned.get(second, set())
+)
+print(f"corpus: {len(pairs)} concurrent pairs")
+print(f"shared-file arm: {shared_file_pairs} pairs share a declared file")
+print(f"subject arm: {multi_card_commits} commits name two or more cards")
 PY
 ```
 
@@ -257,6 +274,10 @@ Record the result verbatim on the report's `- **Concurrent-pair collisions:**` l
 - **No per-wave agent card tags in the plan** — the reading records `unmeasurable - no per-wave agent card tags`, naming the two tags it wanted: the `### Guide execution wave N` headings and the `- **Agent n - ...** - IMPL-x, IMPL-y` card lists. It never records `0`, which would read as "no collisions" when nothing was measured at all.
 - **Tags present and no repair commit touching a concurrent pair** — the reading records `0 collisions`, which is a measurement and a different string from `unmeasurable`.
 - **Otherwise** — the count, then one line per collision naming the repair commit and the exact pair.
+- **Either measured shape** — the count line and its collision lines are followed by the three
+  corpus figures, which are part of the output and are recorded with it. Where `shared-file arm:`
+  and `subject arm:` are both `0`, say beside the verbatim output that neither arm could fire over
+  this range, so a later reader does not read the count as a checked-and-sound result.
 
 A repair commit touching two cards that ran in **different** waves is not a collision and is not
 reported; neither is one touching two cards the same agent ran in sequence.
@@ -386,7 +407,9 @@ prospective card plus the independent verification ref required by the shared li
 - **Routing receipt:** {source/open set; route/authority/capability/rung; expected base; started HEAD; workspace;
   execution/verdict owners; fallback/escalation}
 - **Concurrent-pair collisions:** {Step 6's output verbatim — `unmeasurable - no per-wave agent
-  card tags`, `0 collisions`, or the count and one line per collision}
+  card tags`, or a measured run: `0 collisions` or the count and one line per collision, followed by
+  the `corpus:`, `shared-file arm:` and `subject arm:` figures; where both arm figures are `0`, add
+  that neither arm could fire over this range}
 - **Cost vector:** {independent tokens, spend, wall clock, coordination; runtime-only token/spend
   may be literal `unavailable`; retain local counts, timings, and prompt/context bytes}
 

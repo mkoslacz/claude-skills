@@ -128,6 +128,13 @@ TAGLESS_BRANCH = re.compile(
     r"`([^`]+)` headings and the `([^`]+)` card lists"
 )
 ZERO_COLLISION_BRANCH = re.compile(r"records `(0 collisions)`")
+# `OP-04`: the three corpus figures the block prints beside its count. Read out of
+# the skill's own prose, exactly as the two branch strings above are, so deleting a
+# label there reddens this module instead of silently degrading the reading back to
+# a bare hit count nobody can tell from a corpus neither arm could reach.
+FIGURE_LABELS = re.compile(
+    r"the three figures it always records are `([^`]+)`, `([^`]+)` and `([^`]+)`"
+)
 READING_BLOCK = re.compile(r"```bash\npython3 - .*?<<'PY'\n(.*?)\nPY\n```", re.S)
 
 
@@ -423,7 +430,7 @@ class SubjectOrSharedFileCollisionTests(unittest.TestCase):
                 cwd=repo.root,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "0 collisions")
+        self.assertEqual(result.stdout.strip().splitlines()[0], "0 collisions")
 
     def test_a_commit_touching_the_jointly_owned_file_is_a_collision_unnamed(
         self,
@@ -442,7 +449,6 @@ class SubjectOrSharedFileCollisionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.strip().splitlines()
         self.assertEqual(lines[0], "1 collisions")
-        self.assertEqual(len(lines), 2)
         self.assertIn("IMPL-3+IMPL-4", lines[1])
 
     def test_a_subject_naming_both_cards_is_a_collision_off_their_own_files(
@@ -462,7 +468,6 @@ class SubjectOrSharedFileCollisionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.strip().splitlines()
         self.assertEqual(lines[0], "1 collisions")
-        self.assertEqual(len(lines), 2)
         self.assertIn("IMPL-1+IMPL-2", lines[1])
 
     def test_the_full_scenario_names_exactly_the_two_real_collisions(self) -> None:
@@ -498,6 +503,115 @@ class SubjectOrSharedFileCollisionTests(unittest.TestCase):
         self.assertNotIn("%B", source)
 
 
+# --- OP-04: `0 collisions` must carry the corpus it searched ------------------------
+#
+# `docs/audits/operator-findings-20260908-0227-round-17-package.md#OP-04`. The block
+# used to print only the hits it found, so a range over which *neither* arm could fire
+# returned the same `0 collisions` as a range that was really checked and found sound —
+# measured on round 15, whose reviewer had to state in prose that 0 of its 486
+# concurrent pairs shared a declared file. The count line is unchanged; the three
+# figures below it are what tell those two runs apart. The four full-stdout equality
+# assertions above therefore index the count line instead of pinning the whole output,
+# and the labels are read from the skill so a deletion there reddens here.
+DISJOINT_FIXTURE_GUIDE = """# Fixture guide
+
+## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 1 — Workstream A: a.txt** — IMPL-1 — files: `a.txt` — complexity: M — reasoning: standard
+- **Agent 2 — Workstream B: b.txt** — IMPL-2 — files: `b.txt` — complexity: M — reasoning: standard
+"""
+
+
+def figure_values(output: str, labels: tuple[str, ...]) -> dict[str, int]:
+    """Read each labelled figure off the block's real stdout, by its own label."""
+    values: dict[str, int] = {}
+    for line in output.splitlines():
+        for label in labels:
+            if line.startswith(label):
+                values[label] = int(line[len(label) :].split()[0])
+    return values
+
+
+def assert_names_the_corpus(
+    case: unittest.TestCase, output: str, labels: tuple[str, ...]
+) -> dict[str, int]:
+    """The one assertion the positive cases and the deletion control both run."""
+    figures = figure_values(output, labels)
+    case.assertEqual(set(figures), set(labels), output)
+    return figures
+
+
+class CorpusFigureTests(unittest.TestCase):
+    """The shipped block reports what it searched beside what it found."""
+
+    def skill(self) -> str:
+        return SKILL.read_text(encoding="utf-8")
+
+    def labels(self) -> tuple[str, str, str]:
+        match = FIGURE_LABELS.search(self.skill())
+        self.assertIsNotNone(match, "Step 6 names no corpus figures")
+        assert match is not None
+        return (match.group(1), match.group(2), match.group(3))
+
+    def measure(self, guide_text: str, touched: str, subject: str) -> str:
+        source = extract_reading_block(self.skill())
+        return self.run_source(source, guide_text, touched, subject)
+
+    def run_source(
+        self, source: str, guide_text: str, touched: str, subject: str
+    ) -> str:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = PackingCollisionRepo(Path(directory) / "repo")
+            repo.write(touched, "after\n")
+            repo.commit(subject)
+            head = repo.git("rev-parse", "HEAD")
+            guide = Path(directory) / "guide.md"
+            guide.write_text(guide_text, encoding="utf-8")
+            result = run_reading_block(
+                source, guide, f"{repo.base}..{head}", cwd=repo.root
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def test_a_shared_file_round_reports_a_corpus_both_arms_could_reach(self) -> None:
+        corpus, shared, _ = self.labels()
+        output = self.measure(PACKING_FIXTURE_GUIDE, "a.txt", "feat: fix a [IMPL-1]")
+        figures = assert_names_the_corpus(self, output, self.labels())
+        self.assertEqual(output.splitlines()[0], "0 collisions")
+        self.assertGreater(figures[corpus], 0, output)
+        self.assertGreater(figures[shared], 0, output)
+
+    def test_a_disjoint_round_says_out_loud_that_no_pair_shares_a_file(self) -> None:
+        corpus, shared, subject_arm = self.labels()
+        output = self.measure(DISJOINT_FIXTURE_GUIDE, "a.txt", "feat: fix a [IMPL-1]")
+        figures = assert_names_the_corpus(self, output, self.labels())
+        self.assertEqual(output.splitlines()[0], "0 collisions")
+        self.assertGreater(figures[corpus], 0, output)
+        self.assertEqual(figures[shared], 0, output)
+        self.assertEqual(figures[subject_arm], 0, output)
+        self.assertIn(f"{shared} 0", output)
+
+    def test_deleting_the_figures_from_the_shipped_block_is_rejected(self) -> None:
+        """Negative control: strip the three figure lines out of a copy of the block
+        (never written to `outcome-review/SKILL.md`) and the shared assertion above
+        must fail on what is left, proving it is the new check that catches this."""
+        labels = self.labels()
+        source = extract_reading_block(self.skill())
+        stripped = "\n".join(
+            line
+            for line in source.splitlines()
+            if not any(line.startswith(f'print(f"{label}') for label in labels)
+        )
+        self.assertNotEqual(stripped, source, "the substitution found nothing to strip")
+        output = self.run_source(
+            stripped, PACKING_FIXTURE_GUIDE, "a.txt", "feat: fix a [IMPL-1]"
+        )
+        self.assertEqual(output, "0 collisions")
+        with self.assertRaises(AssertionError):
+            assert_names_the_corpus(self, output, labels)
+
+
 class RoundTwelveOwnRangeRegressionTests(unittest.TestCase):
     """The card's own guide-time reading (`IMPL-11`), re-run against the real,
     already-committed round-12 guide and the round's own real commit range — the
@@ -521,7 +635,7 @@ class RoundTwelveOwnRangeRegressionTests(unittest.TestCase):
             source, self.ROUND_12_GUIDE, self.ROUND_12_RANGE, cwd=ROOT
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "0 collisions")
+        self.assertEqual(result.stdout.strip().splitlines()[0], "0 collisions")
 
 
 class OutcomeReviewAchievedContractTests(unittest.TestCase):
