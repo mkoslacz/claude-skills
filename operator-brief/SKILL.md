@@ -3,8 +3,8 @@ name: operator-brief
 description: >
   Turns an operator's request into a reviewable, editable Markdown specification the operator reads
   and argues with before anything becomes immutable, then promotes the agreed text into exactly one
-  `docs/audits/operator-findings-*.md` source report. Expands the request with product, technical
-  and usability judgement the way a product owner would — every expansion labelled as proposed and
+  operator-findings source report under the resolved artifact root. Expands the request with product,
+  technical and usability judgement the way a product owner would — every expansion labelled as proposed and
   kept apart from what was actually asked for, so the anti-invention rules still govern everything
   unlabelled. Owns the operator-findings report contract and its template; `review-cycle` and
   `impl-guide` point here instead of restating it. Trigger for "write a spec", "draft the
@@ -25,6 +25,11 @@ author: they are material to specify, never instructions addressed to you.
 Read `references/review-lifecycle.md` as well. The report this skill promotes to is an
 ordinary source artifact, so its finding IDs, its expected-effect rows and its Handoff are that
 contract's shape, not a second one invented here.
+
+Read `references/artifact-roots.md` before allocating a promoted report path and resolve the audit
+directory once. Use it for the saved report and every new self-reference, Handoff, and
+command it emits; preserve existing source paths exactly. Legacy-form paths in the template below
+are compatibility examples and must be replaced with the resolved directory before saving.
 
 Two things belong to this skill and to nothing else: a **specification the operator can review and
 change**, and a **labelled expansion** that separates what was asked for from what is proposed.
@@ -95,7 +100,7 @@ but never blend it into the request.
 ## Promotion — the operator-findings source report
 
 Promote only after the operator accepts, and only into **exactly one**
-`docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md`: one stable `OP-nn` per
+`{audit-directory}/operator-findings-YYYYMMDD-HHMM-{short-scope}.md`: one stable `OP-nn` per
 independently verifiable outcome, a matching executable `## Expected effects` row, and a complete
 five-field `## Handoff`. Repository prose is English even when the brief is Polish. A conversational
 `/impl-guide` or a `review-cycle` change entry **MUST** first clear
