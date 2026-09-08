@@ -8173,6 +8173,19 @@ CARD_READING_RULE_COMMIT = "020a5f3"  # round 17's own base — before this repa
 CARD_CELL_TERMINATION_RULE_COMMIT = "26a9c53"  # round 19's own base
 
 
+# --- IV-01: an Evidence cell whose mapping literal closes but the cell itself is
+# truncated — the residue of an upstream fixed-budget elision.
+#
+# Its own boundary, never `CARD_CELL_TERMINATION_RULE_COMMIT`: the measured instance
+# of *this* shape sits in round 19's own committed report (`IMPL-1`'s cell, cut after
+# `[True, False]}}` — all` closed), a descendant of `26a9c53`, so reusing that older
+# boundary would still sweep the very report this rule exists to exempt and leave the
+# corpus sweep permanently red with no legal repair. Rounds 13, 15 and 16 carry the
+# same shape in their own already-committed reports. This rule starts after all of
+# them, at the commit that added round 20's own guide.
+CARD_RESULT_TRUNCATION_RULE_COMMIT = "4551df2"  # round 20's own base
+
+
 CARD_RESULTS_HEADING = "## Card results"
 
 
@@ -8274,6 +8287,48 @@ def card_result_cell_termination_errors(
             f"{card}: the Evidence cell opens a mapping literal and never closes "
             "it, so the reading it claims to copy is cut mid-token and records "
             "nothing about any tree"
+        )
+    return errors
+
+
+def card_result_cell_truncation_errors(
+    text: str, *, record: str | None = None, root: Path = ROOT
+) -> list[str]:
+    """Errors for a `## Card results` Evidence cell whose mapping literal closes
+    but the cell itself is truncated — the residue of an upstream fixed-budget
+    elision (`IV-01`).
+
+    `card_result_cell_termination_errors` above only catches a cell cut *before*
+    its closing brace; once the mapping literal happens to close, that check is
+    silent even though everything after it — an elision marker, a closing clause
+    — was still cut away. The tell is exact and already in the bytes: this
+    module's own row template inserts exactly one separator space before the
+    closing pipe, so a raw row ending in two or more spaces there carries a
+    trailing space inside the cell itself, which is what a fixed-budget cut
+    leaves and a completed cell never does.
+
+    A cell with no mapping literal, or one that never closes, stays unchecked —
+    the same boundary the two siblings above draw; those are their own subject.
+    """
+    del record, root  # signature parity with its nine siblings; nothing is resolved
+    errors: list[str] = []
+    for line in _visible_section_lines(text, CARD_RESULTS_HEADING):
+        if not CARD_RESULTS_ROW.match(line):
+            continue
+        cells = table_row_cells(line)
+        if len(cells) < 3:
+            continue
+        card, evidence = cells[0].strip("` "), cells[-1]
+        open_brace, close_brace = evidence.find("{"), evidence.rfind("}")
+        if open_brace == -1 or close_brace <= open_brace:
+            continue
+        raw_cells = re.split(r"(?<!\\)\|", line.strip().strip("|"))
+        if len(raw_cells) < 3 or not re.search(r"\S {2,}$", raw_cells[-1]):
+            continue
+        errors.append(
+            f"{card}: the Evidence cell closes its mapping literal but ends in "
+            "two or more spaces before the row's closing pipe, the residue of "
+            "an upstream cut, so the reading it copies is truncated"
         )
     return errors
 
@@ -8663,6 +8718,87 @@ class CardResultCellTerminationBindingTests(unittest.TestCase):
                     [],
                     f"{record}: a Card results Evidence cell opens a mapping "
                     "literal and never closes it",
+                )
+
+
+class CardResultCellTruncationTests(unittest.TestCase):
+    """IV-01: a closed mapping literal's own cell is never itself cut short."""
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_cell_ending_in_two_trailing_spaces_is_refused_naming_the_card(
+        self,
+    ) -> None:
+        # The exact shape of round 19's own measured defect: the mapping literal
+        # closes cleanly, but the prose after it — an elision marker, a closing
+        # clause — was cut away by an upstream fixed-budget elision, leaving the
+        # cell's own trailing space to abut the row template's separator space.
+        fixture = _card_result_fixture(
+            result_commit=f"`{'a' * 40}`",
+            evidence="reading re-run: {'x': 1} — all ",
+        )
+        errors = card_result_cell_truncation_errors(fixture)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("docs/impl-guides/g.md#IMPL-1", errors[0])
+        self.assertIn("truncated", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_cleanly_terminated_mapping_cell_is_unflagged(self) -> None:
+        fixture = _card_result_fixture(
+            result_commit=f"`{'a' * 40}`",
+            evidence=f"reading re-run: `{'a' * 7}` — {{'x': 1}}",
+        )
+        self.assertEqual(card_result_cell_truncation_errors(fixture), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_an_unterminated_mapping_cell_stays_the_termination_readers_subject(
+        self,
+    ) -> None:
+        fixture = _card_result_fixture(
+            result_commit=f"`{'a' * 40}`",
+            evidence="reading re-run: {'unscoped_paths_by_card': {'IMPL-1': ['a.m ",
+        )
+        self.assertEqual(card_result_cell_truncation_errors(fixture), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_cell_with_no_mapping_literal_stays_unchecked(self) -> None:
+        # Round 17's own `IMPL-8` shape: two trailing spaces with no brace at all.
+        fixture = _card_result_fixture(
+            result_commit=f"`{'a' * 40}`",
+            evidence="reading re-run: ownership_guard_line 794, no braces here ",
+        )
+        self.assertEqual(card_result_cell_truncation_errors(fixture), [])
+
+
+class CardResultCellTruncationBindingTests(unittest.TestCase):
+    """IV-01: post-rule reports never quote a truncated mapping-literal cell.
+
+    Its own boundary, for the reason `CARD_RESULT_TRUNCATION_RULE_COMMIT` records:
+    the measured defect sits in round 19's own immutable report — a descendant of
+    `CARD_CELL_TERMINATION_RULE_COMMIT` — so reusing that boundary would still
+    condemn the very report this rule exists to exempt.
+    """
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        corpus = tracked_report_corpus(
+            CARD_RESULT_TRUNCATION_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
+        )
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {CARD_RESULT_TRUNCATION_RULE_COMMIT} does "
+                "not resolve here; the prospective boundary cannot be derived"
+            )
+        return corpus
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_post_rule_report_quotes_untruncated_mapping_cells(self) -> None:
+        post, _ = self.reports()
+        for record, text in post:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    card_result_cell_truncation_errors(text, record=record),
+                    [],
+                    f"{record}: a Card results Evidence cell closes its mapping "
+                    "literal but is itself cut short",
                 )
 
 

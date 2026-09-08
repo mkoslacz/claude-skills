@@ -470,6 +470,20 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
                 "literal — the cell opens `{` and never closes it, so the "
                 "reading it copies is cut mid-token and records nothing"
             )
+        if (
+            open_brace > -1
+            and close_brace > open_brace
+            and evidence != evidence.rstrip()
+        ):
+            # IV-01: the mapping literal closes, but the cell itself still ends
+            # in trailing whitespace — the row template below adds exactly one
+            # separator space of its own, so this is the residue an upstream
+            # fixed-budget elision leaves and a completed cell never has.
+            raise RoundCloseError(
+                f"report/cards: {card} evidence closes its mapping literal but "
+                "the cell itself ends in trailing whitespace, the residue of an "
+                "upstream cut, so the reading it copies is truncated"
+            )
         if open_brace > -1 and close_brace > open_brace:
             named_match = READING_COMMIT_SPAN.search(evidence)
             named = named_match.group(1) if named_match is not None else None
