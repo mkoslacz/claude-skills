@@ -25,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE_PATH = ROOT / "references" / "continuous-mode.md"
 SKILL_PATH = ROOT / "review-cycle" / "SKILL.md"
+PROGRESS_STATUS_PATH = ROOT / "progress-status" / "SKILL.md"
 SPECIFICATION_PATH = (
     ROOT / "docs" / "specs" / "continuous-mode-and-tier-honouring-20260904-0811.md"
 )
@@ -1108,6 +1109,44 @@ def operator_act_defects(skill_text: str, reference_text: str) -> list[str]:
     return defects
 
 
+class ProgressStatusFieldError(Exception):
+    """Raised when a needle names zero or more than one header field."""
+
+
+# `IMPL-4`: the header-field line shape `progress-status/SKILL.md`'s own output
+# template uses, e.g. `**Delegated implementer:** {...}`.
+PROGRESS_STATUS_FIELD = re.compile(r"^\*\*([^*]+):\*\*", re.MULTILINE)
+PROGRESS_TEMPLATE_FENCE_START = "```markdown\n# Progress"
+
+
+def progress_status_template(skill_text: str) -> str:
+    """The fenced ```markdown``` output-template block `progress-status/SKILL.md` ships."""
+    start = skill_text.index(PROGRESS_TEMPLATE_FENCE_START)
+    end = skill_text.index("\n```", start + len(PROGRESS_TEMPLATE_FENCE_START))
+    return skill_text[start:end]
+
+
+def published_progress_status_field(skill_text: str, needle: str) -> str:
+    """The one template header-field label containing `needle`, read from the shipped
+    file rather than typed here — the shape `published_wave_gate_field` uses in
+    `tests/test_worker_terminal_record.py` — so renaming the field in the skill moves
+    the reader's subject with it instead of disarming the reader.
+    """
+    template = progress_status_template(skill_text)
+    labels = [
+        match.group(1)
+        for match in PROGRESS_STATUS_FIELD.finditer(template)
+        if needle.lower() in match.group(1).lower()
+    ]
+    if len(labels) != 1:
+        raise ProgressStatusFieldError(
+            f"progress-status/SKILL.md's template publishes {len(labels)} header "
+            f"fields matching {needle!r}; the reader's subject is the one field the "
+            "template names"
+        )
+    return labels[0]
+
+
 class StepOwnershipTests(unittest.TestCase):
     """`OP-01`: every step of a round is a named tool or a documented operator act.
 
@@ -1234,6 +1273,85 @@ class StepOwnershipTests(unittest.TestCase):
             f"{row[0]!r}: a reason for a step the table no longer carries",
             operator_act_defects(mutated, self.reference),
         )
+
+
+class ProgressStatusDisplayTests(unittest.TestCase):
+    """`IMPL-4`: the display names the delegated implementer, agent tiers, and the
+
+    stage cadence that emits it. `progress-status/SKILL.md` extends its one existing
+    reader rather than growing a second one; this class pins the header-field set the
+    shipped template actually names — by reading the label out of the template, the
+    shape `published_wave_gate_field` uses in `tests/test_worker_terminal_record.py` —
+    so a rename in the skill moves the reader's subject rather than disarming it, and
+    checks `review-cycle/SKILL.md` for the after-each-stage rule the card asks for.
+    """
+
+    STAGE_PHRASES = (
+        "after each stage",
+        "after every stage",
+        "after each phase",
+        "after every phase",
+    )
+
+    def setUp(self) -> None:
+        self.progress_status = read(PROGRESS_STATUS_PATH)
+        self.review_cycle = read(SKILL_PATH)
+
+    def _emits_after_each_stage(self, text: str) -> bool:
+        lowered = text.lower()
+        return any(phrase in lowered for phrase in self.STAGE_PHRASES)
+
+    def test_the_template_names_the_delegated_implementer_and_agent_stats(self) -> None:
+        self.assertEqual(
+            published_progress_status_field(self.progress_status, "implementer"),
+            "Delegated implementer",
+        )
+        self.assertEqual(
+            published_progress_status_field(
+                self.progress_status, "implementation-agent"
+            ),
+            "Implementation-agent stats",
+        )
+        self.assertEqual(
+            published_progress_status_field(self.progress_status, "other-agent"),
+            "Other-agent stats",
+        )
+
+    def test_dropping_a_mandated_field_from_the_template_disarms_the_reader(
+        self,
+    ) -> None:
+        mutated = self.progress_status.replace(
+            "**Delegated implementer:**", "**Delegated runtime:**", 1
+        )
+        self.assertNotEqual(mutated, self.progress_status)
+        with self.assertRaises(ProgressStatusFieldError):
+            published_progress_status_field(mutated, "implementer")
+
+    def test_renaming_a_field_moves_the_readers_subject(self) -> None:
+        original = published_progress_status_field(self.progress_status, "implementer")
+        renamed = self.progress_status.replace(
+            "**Delegated implementer:**", "**Delegated implementer identity:**", 1
+        )
+        self.assertNotEqual(renamed, self.progress_status)
+        moved = published_progress_status_field(renamed, "implementer")
+        self.assertNotEqual(moved, original)
+        self.assertEqual(moved, "Delegated implementer identity")
+
+    def test_the_reading_at_guide_time_returns_true_for_all_three(self) -> None:
+        lowered = self.progress_status.lower()
+        self.assertIn("implementer", lowered)
+        self.assertIn("tier", lowered)
+        self.assertTrue(self._emits_after_each_stage(self.review_cycle))
+
+    def test_review_cycle_states_the_after_each_stage_rule(self) -> None:
+        self.assertTrue(self._emits_after_each_stage(self.review_cycle))
+
+    def test_removing_the_after_each_stage_rule_reddens(self) -> None:
+        mutated = self.review_cycle.replace(
+            "## Status after each stage", "## Status eventually", 1
+        )
+        self.assertNotEqual(mutated, self.review_cycle)
+        self.assertFalse(self._emits_after_each_stage(mutated))
 
 
 if __name__ == "__main__":

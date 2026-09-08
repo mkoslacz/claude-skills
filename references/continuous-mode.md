@@ -286,6 +286,34 @@ In this mode the gates carrying these questions defer into the decision register
 the run (`## Operator gates in continuous mode`). Deferring a question is not answering it, and no
 deferral turns an operator act into a tool's.
 
+## A toolkit refusal in a foreign repository
+
+**R13**'s own measured reason — `tools/lifecycle_gate_dispatch.py` refuses its whole plan on
+any untracked path anywhere in the tree — is one instance of a wider fact this reference has to state
+plainly: never blocking is a property this mode gives *one running conversation*, not a property of
+the toolkit installed on every host it reaches. A run in a foreign repository through
+`operator-brief`, `review-cycle`, any review skill, or `start-impl` still meets a toolkit refusal —
+a missing dependency, an unreadable index state, a host constraint that
+`references/worker-execution-protocol.md`'s `## Harness constraints` table has no carrier row for yet. This mode's non-blocking contract for that
+refusal has four clauses, each readable on its own:
+
+- **Routed around.** The defect is neither repaired in place nor silently ignored: the run takes the
+  refusal's own safe route where one is named, or skips the step it blocks, rather than the whole
+  conversation stopping on it.
+- **Reported.** The refusal is reported against the skill or tool that produced it, by name, so the
+  operator sees which surface failed rather than a bare error with no owner.
+- **Carded.** The defect is carded in the current round as an ordinary finding, through the same
+  source-report route every other finding takes — never a side channel and never a note that only
+  lives in a transcript.
+- **Continues.** The run continues past the refusal: work that does not depend on the failed step
+  proceeds in the same round, the way `R5` already continues past an unanswered operator question.
+
+Working around a defect never means suppressing it: a run that continues without carding the refusal
+is itself a defect of that run, exactly as `R14/P4`'s no-silencing rule already requires for a red
+gate. And a refusal that is the operator's own gate, not a toolkit defect, still stops the run under
+`## Operator gates in continuous mode` — this contract covers only defects the toolkit itself
+produces meeting a repository that is not its own.
+
 ## Reading this mode's own state
 
 - The open set is `python3 "<skill-dir>/references/finding_guard.py" open --root .`, recorded as

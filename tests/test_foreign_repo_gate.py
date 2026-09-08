@@ -41,6 +41,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GUARD_SOURCE = ROOT / "references" / "finding_guard.py"
 GUARD = load_guard("finding_guard_foreign_repo_gate")
 HARNESS_FIXTURE_ROOT = ROOT / "tests" / "fixtures" / "harness-constraints"
+CONTINUOUS_MODE_PATH = ROOT / "references" / "continuous-mode.md"
 
 REPORT = """# Code review report v1
 
@@ -1200,6 +1201,197 @@ class PlantedToolkitLookalikeTests(unittest.TestCase):
             "the fixture cannot discriminate: even a target-relative guard path "
             "left no sentinel, so the passing cases above measure nothing",
         )
+
+
+# `IMPL-6`: the foreign-repository non-blocking contract
+# `references/continuous-mode.md` `## A toolkit refusal in a foreign repository` adds — read
+# clause by clause, the shape `delegated_execution_defects` uses in
+# `tests/test_runtime_execution_contract.py`, so hollowing out any one clause reddens by name
+# instead of moving a count.
+FOREIGN_REPO_CONTRACT_HEADING = "## A toolkit refusal in a foreign repository"
+
+FOREIGN_REPO_CONTRACT_CLAUSES = (
+    (
+        "routed around",
+        "The defect is neither repaired in place nor silently ignored",
+    ),
+    (
+        "reported",
+        "The refusal is reported against the skill or tool that produced it",
+    ),
+    (
+        "carded",
+        "The defect is carded in the current round as an ordinary finding",
+    ),
+    (
+        "continues",
+        "The run continues past the refusal",
+    ),
+)
+
+
+def _section_body(text: str, heading: str) -> str:
+    """The body under `heading`, ending at the next `## ` heading."""
+    lines = text.splitlines()
+    starts = [index for index, line in enumerate(lines) if line == heading]
+    if len(starts) != 1:
+        return ""
+    start = starts[0]
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith("## ")
+        ),
+        len(lines),
+    )
+    return "\n".join(lines[start + 1 : end])
+
+
+def foreign_repo_non_blocking_defects(text: str) -> list[str]:
+    """One defect per clause of the foreign-repository non-blocking contract that is
+    missing or hollowed out — never a count, so removing one clause names that clause
+    rather than moving a total the way a route-around defect could otherwise hide
+    behind three that still pass.
+    """
+    body = _section_body(text, FOREIGN_REPO_CONTRACT_HEADING)
+    if not body.strip():
+        return [f"{FOREIGN_REPO_CONTRACT_HEADING}: the section is missing or empty"]
+    collapsed = " ".join(body.split())
+    return [
+        f"the foreign-repository contract omits the {label!r} clause"
+        for label, clause in FOREIGN_REPO_CONTRACT_CLAUSES
+        if " ".join(clause.split()) not in collapsed
+    ]
+
+
+class ForeignRepositoryNonBlockingTests(unittest.TestCase):
+    """`IMPL-6`: never blocking is stated as a toolkit contract, not left as a habit
+    of one conversation. This class reads `references/continuous-mode.md`'s own
+    non-blocking clauses one at a time, then meets a real toolkit refusal in a
+    foreign repository and shows the run routing around it rather than stopping —
+    a real refused disposition, re-measured, not merely asserted in prose.
+    """
+
+    def setUp(self) -> None:
+        self.reference = CONTINUOUS_MODE_PATH.read_text(encoding="utf-8")
+
+    def test_the_contract_states_all_four_clauses(self) -> None:
+        self.assertEqual(foreign_repo_non_blocking_defects(self.reference), [])
+
+    def test_removing_any_one_clause_names_that_clause(self) -> None:
+        for label, clause in FOREIGN_REPO_CONTRACT_CLAUSES:
+            with self.subTest(label=label):
+                mutated = self.reference.replace(clause, "", 1)
+                self.assertNotEqual(mutated, self.reference)
+                defects = foreign_repo_non_blocking_defects(mutated)
+                self.assertIn(
+                    f"the foreign-repository contract omits the {label!r} clause",
+                    defects,
+                )
+
+    def test_removing_the_whole_section_is_named_as_missing(self) -> None:
+        mutated = self.reference.replace(
+            f"\n{FOREIGN_REPO_CONTRACT_HEADING}\n", "\n## Renamed section\n", 1
+        )
+        self.assertNotEqual(mutated, self.reference)
+        self.assertEqual(
+            foreign_repo_non_blocking_defects(mutated),
+            [f"{FOREIGN_REPO_CONTRACT_HEADING}: the section is missing or empty"],
+        )
+
+
+class ForeignRepositoryNonBlockingFixtureTests(unittest.TestCase):
+    """The mechanical half of `IMPL-6`: a real foreign repository meeting the exact
+    refusal `references/continuous-mode.md`'s `R13` cites — an untracked path
+    anywhere in the tree refuses `derive_staged_gate_plan`'s whole output — with the
+    run then routed around it rather than stopped. Non-blocking here is measured,
+    not asserted: the same process derives a second, clean plan afterward.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if shutil.which("git") is None:
+            raise unittest.SkipTest("the foreign-repo gate needs git")
+
+    def setUp(self) -> None:
+        self.scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(self.scratch.cleanup)
+        self.repo = Path(self.scratch.name) / "foreign"
+        self.repo.mkdir(parents=True)
+        for args in (
+            ("init", "."),
+            ("config", "user.email", "gate@example.com"),
+            ("config", "user.name", "Gate"),
+            ("commit", "--allow-empty", "-m", "a foreign repo"),
+        ):
+            subprocess.run(
+                ["git", *args],
+                cwd=self.repo,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+        isolated = patch.dict(
+            os.environ,
+            {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull},
+        )
+        isolated.start()
+        self.addCleanup(isolated.stop)
+
+    def stage_report(self) -> None:
+        report = self.repo / "docs" / "audits" / "code-review-report-v1.md"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(REPORT, encoding="utf-8")
+        subprocess.run(
+            ["git", "add", "--", "docs/audits/code-review-report-v1.md"],
+            cwd=self.repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    def plan(self) -> object:
+        return GUARD.derive_staged_gate_plan(
+            self.repo, requested_paths=("docs/audits/code-review-report-v1.md",)
+        )
+
+    def test_an_untracked_path_refuses_the_whole_plan(self) -> None:
+        """The defect met, by name, before it is routed around."""
+        self.stage_report()
+        (self.repo / "docs" / "audits" / "unrelated-scratch.md").write_text(
+            "scratch\n", encoding="utf-8"
+        )
+
+        refused = self.plan()
+
+        self.assertEqual(refused.disposition, "refused")
+        self.assertFalse(refused.executable)
+        self.assertTrue(
+            any("untracked path" in reason for reason in refused.reasons),
+            refused.reasons,
+        )
+
+    def test_routing_around_the_refusal_lets_the_run_continue(self) -> None:
+        """`Continues`, measured: the same process derives a second, independent,
+        clean plan for the same requested path after meeting the refusal above —
+        the refusal did not leave the run, or this process, stopped.
+        """
+        self.stage_report()
+        scratch = self.repo / "docs" / "audits" / "unrelated-scratch.md"
+        scratch.write_text("scratch\n", encoding="utf-8")
+
+        refused = self.plan()
+        self.assertEqual(refused.disposition, "refused")
+
+        # Routed around: the untracked path is the one thing standing between this
+        # refusal and a clean plan, so removing it is the safe route the refusal
+        # itself names — never a repair of the report the plan was never about.
+        scratch.unlink()
+        resumed = self.plan()
+
+        self.assertTrue(resumed.executable, resumed.reasons)
+        self.assertIn(resumed.disposition, ("exact", "safe-superset"))
 
 
 if __name__ == "__main__":

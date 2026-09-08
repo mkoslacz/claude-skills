@@ -413,6 +413,19 @@ The four operator acts stay operator acts. When a run is continuous,
 `references/continuous-mode.md` `## What stays with the operator, and why` records why each is kept
 and only defers its question into the decision register; a deferral is never an answer.
 
+## Status after each stage
+
+After round preparation, `/impl-guide`, implementation, `/impl-verify`, repair, and
+`/outcome-review` — every stage this cycle drives, not only the ones that succeeded — print
+`progress-status`'s display for the current guide before moving to the next step. Extend the
+existing reader; a second reader parsing the same registers would be the duplicate state store
+`references/review-lifecycle.md` forbids. Every figure it prints is derived from the registers and
+the graph, never passed in from this run's own memory of what it just did — a caller-asserted number
+defeats the point of an independent after-the-fact read. This never substitutes for the terminal
+report or the iteration ledger: it is the one after-every-stage read a fresh session can also run
+without replaying the whole cycle, and printing it twice for one stage is not a defect — skipping it
+for a stage that ran is.
+
 ## Cycle plan format
 
 ```markdown

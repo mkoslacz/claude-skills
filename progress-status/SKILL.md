@@ -65,19 +65,49 @@ writes `### IMPL-nn — …`), print the candidates, and ask. Similar wording is
    that document's `**Source reports:**` list. A root is measured once a tracked
    `docs/audits/outcome-review-*.md` carries that root as its `**Source report:**` and the chain
    head as its `**Closing report:**`.
-7. **Print the header and the one table.** Write nothing.
+7. **Scope the cycle.** The cycle is the guide's `**Parent cycle:**` field (a cycle plan path); say
+   so when absent. Open — repository is the whole set `finding_guard.py open --root {root}` returns;
+   open — this cycle is the subset of that set rooted in the cycle plan's own source reports plus any
+   `IV-nn`/`EFF-nn` this chain admitted — never a guess from proximity.
+8. **Count round activity.** Cards taken this round are the newest implementation report's own
+   `## Card results` rows alone, never the cumulative union. Cards closed this cycle are the
+   cumulative `verified` count from step 4. Cards added this cycle are the `F-nn`, `EFF-nn`, and new
+   `OP-nn`/`IV-nn` refs `finding_guard.py open` shows entering since the First guide's own commit —
+   the same `entered(n)` reading `review-cycle/SKILL.md` `## Termination` element 1 defines, read
+   once here rather than re-derived.
+9. **Locate rounds done, running and planned.** Done is the count of chain implementation reports
+   carrying a newer verification report; running is 1 where the newest implementation report has
+   none yet, else 0; planned is every entry the decision register or cycle-state ledger names as
+   queued but not yet started. One line per round, each carrying its own one-line subject — the
+   guide's scope line for done/running, the register entry's own question for planned.
+10. **Read the delegated implementer and agent stats.** The delegated implementer is the newest
+    implementation report's `**Runtime and workspace mode:**` field. Implementation-agent stats tally
+    every chain implementation report's `**Reasoning tier applied:**` entries by (tier, model).
+    Other-agent stats tally the same field across every other report type in the chain —
+    verification, outcome — so the delegated share reads against the total rather than in isolation.
+11. **Print the header, the ELI5 line, and the one table.** Write nothing else.
 
-## Output — one fixed table, always these columns, always these five rows
+## Output — one fixed table, always these columns, always these eleven rows
+
+The display is exactly three parts, always in this order: **Header** (the `# Progress — …` title),
+**ELI5** (one plain-language line restating the table below — never a replacement for it), and
+**Value** (every header field, the table, and the tallies). Dropping any of the three is a malformed
+display, not a shorter one.
 
 ```markdown
 # Progress — {chain root stem}
 
+**ELI5:** {one plain-language line, e.g. "wave 2 of 3, 5 of 7 cards done, Codex implementing"} — a
+restatement, not a replacement.
 **Toolkit version:** {version}
 **Read at:** {commit SHA} — branch {branch}, worktree {clean|dirty}
 **Guide:** `{exact guide path}`
 **Chain root:** `{exact chain root path}`
 **Chain head:** `{exact newest verification report path | none}`
 **Card source:** {`finding_guard.py {command}` | `## Card results` ∪ `## Card verification`}
+**Delegated implementer:** {the newest implementation report's `Runtime and workspace mode` field, or `unavailable — no implementation report yet`}
+**Implementation-agent stats:** {tier × model counts tallied across the chain's implementation reports' `Reasoning tier applied` entries, e.g. `standard/sonnet-5: 4, promoted/opus-5: 1`, or `none recorded`}
+**Other-agent stats:** {the same tally across every other report type in the chain, so the delegated share reads against the total, or `none recorded`}
 
 | Level | Position | Done | Of | % | Read from | Unavailable — reason |
 |---|---|---:|---:|---:|---|---|
@@ -86,14 +116,22 @@ writes `### IMPL-nn — …`), print the candidates, and ask. Similar wording is
 | repair round | {n} of 5 | {rounds verified} | {rounds started} | {p}% | filename chain ∪ `**Previous verification-chain head:**` | — |
 | outcome round | `{chain head stem}` | {roots measured} | {roots in the goal doc} | {p}% | goal doc `**Source reports:**` ∪ outcome `**Closing report:**` | — |
 | cards | `{newest report naming a card}` | {cards attempted} | {cards in guide} | {p}% | `## Card results` ∪ `## Card verification` | — |
+| open — repository | `{repository root}` | {open refs, whole repository} | — | — | `finding_guard.py open --root {root}` | — |
+| open — this cycle | `{cycle scope name}` | {open refs rooted in this cycle} | {refs ever rooted in this cycle} | {p}% | source rows ∩ `finding_guard.py open` | — |
+| taken this round | `{newest implementation report stem}` | {cards attempted this round} | {cards in guide} | {p}% | newest report's own `## Card results` | — |
+| closed this cycle | `{chain head stem}` | {cards verified, cumulative} | {cards in guide} | {p}% | step 4's union, cumulative | — |
+| added this cycle | — | {F-nn + EFF-nn + new OP-nn/IV-nn count} | — | — | `entered(n)` since the First guide | — |
+| rounds | {done} done / {running} running / {planned} planned | {done} | {done + running + planned} | {p}% | delivery-round identity ∪ decision register | — |
+
+Rounds detail: {one line per round — `round {n}: {done | running | planned} — {its one-line subject}`}
 
 Card outcomes: implemented {a}, verified {b}, partial {c}, failed {d}, blocked {e}, skipped {f},
-not attempted {g}.
+not attempted {g}. Open IV: {h}. Open EFF: {i}.
 ```
 
 Rules the table keeps in every run, so two runs are comparable:
 
-- **All five rows, in that order, always.** A row dropped for having nothing to say is
+- **All eleven rows, in that order, always.** A row dropped for having nothing to say is
   indistinguishable from a row reading zero.
 - **`%` is `round(Done / Of * 100)`**, an integer. It reads `n/a` where `Of` is 0 and `—` where
   either side is unavailable.
@@ -115,13 +153,21 @@ Rules the table keeps in every run, so two runs are comparable:
   attempt — against the phase machine's bound of 5, and label the row as counted rather than read.
 - **`outcome round`.** A guide carrying no `**Goal doc:**`, or `none`, has no outcome queue and no
   denominator: `unavailable — this guide is outside a Goal package`.
+- **`open — this cycle`.** A guide carrying no `**Parent cycle:**` field has no cycle scope to subset
+  by: the row reads `unavailable — this guide is outside a Review Cycle`, distinct from
+  `open — repository` beside it, which always reads regardless.
+- **`Delegated implementer`, `Implementation-agent stats`, `Other-agent stats`.** Unavailable exactly
+  when the chain has no implementation report yet — `unavailable — no implementation report yet` for
+  the implementer, `none recorded` for both stats fields — never estimated from the guide's execution
+  plan, which names assigned tiers rather than launched ones.
 
 ## Edge cases
 
 - **A guide with no implementation report.** Every card is `not attempted`: the `plan` and `cards`
   rows read `0` of the card total at `0%`, the tally line carries the whole count under
-  `not attempted`, and the `repair round` row reads `0 of 5`. This is a derived zero, not an
-  unavailable row.
+  `not attempted`, and the `repair round` row reads `0 of 5`. `taken this round`, `closed this
+  cycle`, `added this cycle`, and `rounds` follow the same derived-zero rule. This is a derived zero,
+  not an unavailable row.
 - **Several verification reports for one guide.** Union them optimistically; never take the newest
   as authoritative and never average them.
 - **A card the guide added after a report was written.** It is `not attempted`, which is correct —
