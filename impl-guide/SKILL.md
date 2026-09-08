@@ -147,7 +147,7 @@ reading already returns its target changes no byte, and one that does not is rep
    evidence/conflict/assumption ledgers, deterministic web use/skip decision, and cleared gate
    decisions in the one ordinary report it specifies. If any material intake gate remains open,
    surface that gate and stop without an artifact. Only after that intake clears, save
-   `docs/audits/operator-findings-YYYYMMDD-HHMM.md` in the shape `operator-brief` owns — that
+   `{audit-directory}/operator-findings-YYYYMMDD-HHMM.md` in the shape `operator-brief` owns — that
    skill spells the `## Findings`, `## Expected effects` and `## Handoff` contract and its
    template — plus one matching execution-preview row.
    Run the lossless check, then use that file as the source. Do not silently summarize

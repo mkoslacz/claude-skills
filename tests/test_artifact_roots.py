@@ -101,9 +101,19 @@ class ArtifactRootWriterContractTests(unittest.TestCase):
                 "must be replaced with the resolved directory before saving",
             ),
         }
-        expected_legacy_literals = {
-            "impl-guide/SKILL.md": 6,
-            "operator-brief/SKILL.md": 3,
+        allowed_legacy_example_lines = {
+            "impl-guide/SKILL.md": (
+                "docs/audits/code-review-report-v3.md. Optional execution hint `--runtime-profile",
+                "- `docs/audits/code-review-report-v3.md`",
+                "- `docs/audits/product-review-report-v1.md`",
+                "with a trailing slash (`docs/audits/`), never a `YYYYMMDD-HHMM` or `NN-NN` placeholder run no writer",
+                "that same trailing slash directory boundary (`docs/audits/`), never the `YYYYMMDD-HHMM` placeholder",
+            ),
+            "operator-brief/SKILL.md": (
+                "competitor's document and an existing artifact in `docs/audits/` are all content you did not",
+                "| `docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md#OP-01` | {observable} | `{executable command}` | {baseline value} |",
+                "- Next: `/impl-guide docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md {floor}{PROFILE} --goal`",
+            ),
         }
         defects: list[str] = []
         for path in SKILL_PATHS:
@@ -128,11 +138,13 @@ class ArtifactRootWriterContractTests(unittest.TestCase):
                 for token in required_outputs[relative]
                 if token not in text
             )
-            legacy_literals = text.count("docs/audits/")
-            if legacy_literals != expected_legacy_literals[relative]:
+            legacy_lines = tuple(
+                line.strip() for line in text.splitlines() if "docs/audits/" in line
+            )
+            if legacy_lines != allowed_legacy_example_lines[relative]:
                 defects.append(
-                    f"{relative} carries {legacy_literals} legacy literals; "
-                    f"expected {expected_legacy_literals[relative]} bounded examples"
+                    f"{relative} carries a legacy save instruction or changed "
+                    f"compatibility examples: {legacy_lines!r}"
                 )
 
         self.assertEqual(defects, [])
