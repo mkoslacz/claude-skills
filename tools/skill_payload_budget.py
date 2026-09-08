@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from dataclasses import asdict, dataclass
+from decimal import Decimal
 from pathlib import Path
 
 # Raised 30,000 -> 33,000 on 2026-08-19 by IMPL-28 of
@@ -155,6 +157,17 @@ from pathlib import Path
 TARGET_BYTES = 48_000
 HARD_CAP_BYTES = 50_000
 
+# The rule every raise above states in prose, now executable (OP-04): the largest
+# surviving non-exempt skill x 1.10, rounded up to the next 1,000 B. `derived_target`
+# applies it on every run so the number justifying `TARGET_BYTES` stops being a
+# comment nothing re-derives.
+HEADROOM_RULE_MULTIPLIER = 1.10
+
+# The trigger `D-42` of this cycle's decision register states verbatim — "a value
+# under 500 B means this decision is due". It is cited, not chosen here: below this
+# much headroom the target is saturated and the decision it names is owed.
+HEADROOM_FLOOR_BYTES = 500
+
 # The one format a `TARGET_EXEMPTIONS` reason is allowed to record its figure in:
 # a thousands-separated integer immediately followed by " B" at the very start of
 # the string (e.g. "39,579 B measured 2026-08-03 ..."). `recorded_bytes` accepts
@@ -204,6 +217,51 @@ def measure(path: Path) -> Measurement:
         else "over-target"
     )
     return Measurement(path.parent.name, size, status)
+
+
+def binding_measurement(measurements: list[Measurement]) -> Measurement | None:
+    """The largest measurement the target actually binds.
+
+    Exempt skills are excluded because the target does not bind them: an
+    exemption lifts it for exactly that skill, so leaving one in would let a
+    waived file drive the re-derivation of the number it is waived from.
+    """
+    candidates = [item for item in measurements if item.skill not in TARGET_EXEMPTIONS]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: item.bytes)
+
+
+def derived_target(measurements: list[Measurement]) -> int:
+    """Re-apply this module's own recorded headroom rule to the live tree.
+
+    Largest non-exempt measurement x `HEADROOM_RULE_MULTIPLIER`, rounded up to
+    the next 1,000 B — the arithmetic all four raises above state in prose and
+    no run re-derived. An empty list returns 0 rather than raising: a root with
+    no skill in it is not a defect of this rule.
+    """
+    binding = binding_measurement(measurements)
+    if binding is None:
+        return 0
+    # Decimal, not binary float: 90_000 * 1.10 evaluates to 99000.00000000001 in
+    # float, which rounds the rule's answer up by a whole 1,000 B on any input
+    # whose product lands exactly on a boundary.
+    scaled = Decimal(binding.bytes) * Decimal(str(HEADROOM_RULE_MULTIPLIER))
+    return math.ceil(scaled / 1000) * 1000
+
+
+def headroom_shortfall(measurements: list[Measurement]) -> int:
+    """How far under `HEADROOM_FLOOR_BYTES` the live headroom sits, or 0.
+
+    The headroom is `TARGET_BYTES` minus the largest non-exempt measurement, and
+    the floor is D-42's own trigger. A positive result means that decision is
+    due; it never changes an exit status, because D-42 reserves a non-zero exit
+    for "overdue" rather than "due".
+    """
+    binding = binding_measurement(measurements)
+    if binding is None:
+        return 0
+    return max(0, HEADROOM_FLOOR_BYTES - (TARGET_BYTES - binding.bytes))
 
 
 def recorded_bytes(reason: str) -> int:
@@ -262,6 +320,20 @@ def main() -> int:
         if largest:
             print(f"largest: {largest.skill} ({largest.bytes} B)")
         print(f"target: {TARGET_BYTES} B | hard cap: {HARD_CAP_BYTES} B")
+        binding = binding_measurement(measurements)
+        if binding is not None and headroom_shortfall(measurements):
+            rule_target = derived_target(measurements)
+            unavailable = (
+                f", over the {HARD_CAP_BYTES} B hard cap, which has no waivers — "
+                "re-deriving the target is unavailable"
+                if rule_target > HARD_CAP_BYTES
+                else ""
+            )
+            print(
+                f"headroom: {binding.skill} leaves {TARGET_BYTES - binding.bytes} B under "
+                f"the {TARGET_BYTES} B target, under the {HEADROOM_FLOOR_BYTES} B floor; "
+                f"the recorded rule re-derives {rule_target} B{unavailable}"
+            )
         for skill in sorted(TARGET_EXEMPTIONS):
             print(f"exempt over target: {skill} — {TARGET_EXEMPTIONS[skill]}")
 

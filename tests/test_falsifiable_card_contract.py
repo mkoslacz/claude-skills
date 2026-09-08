@@ -4753,6 +4753,48 @@ def wall_clock_dod_defects(block: str) -> list[str]:
     return defects
 
 
+# IMPL-1 (round-18 package, OP-01): the sibling of `wall_clock_dod_defects` above.
+# That reader refuses a DoD bullet turning on host state; nothing refused one turning
+# on a gate this repository has never executed a job of. `CLAUDE.md` records every
+# `tests.yml` run concluding `failure` in the same second it starts with
+# `jobs.total_count: 0`, and `D-39` closed the diagnosis with Actions billing
+# unconfigured — so such a bullet can be neither satisfied nor scored, and a DoD
+# denominator counting it cannot separate work that fell short from work that could
+# not be measured. The alternation names the gate, case-sensitively for the acronym
+# so a word merely containing those two letters is not a hit.
+UNEXECUTED_GATE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:CI|(?i:continuous integration|github actions|tests\.yml))"
+    r"(?![A-Za-z0-9_])"
+)
+
+
+def unsatisfiable_gate_dod_defects(dod: str) -> list[str]:
+    """Every DoD bullet of *dod* conditioned on a gate that has never run a job.
+
+    Same shape as `wall_clock_dod_defects` above — a single-`str` reader, bound to
+    the card template and synthetic bullets rather than swept over the committed
+    corpus, where the retired bullet stands 488 times across 36 immutable artifacts
+    that a retroactive sweep would redden permanently.
+    """
+
+    if DOD_HEADING not in dod.splitlines():
+        return []
+    defects: list[str] = []
+    for bullet in joined_bullets(section_of_block(dod, DOD_HEADING)):
+        line = normalized(bullet)
+        match = UNEXECUTED_GATE.search(line)
+        if match is None:
+            continue
+        defects.append(
+            f"DoD bullet {line!r} turns on {match.group(0)}, a gate this repository "
+            "has never executed a job of — every recorded `tests.yml` run concludes "
+            "`failure` in the same second it starts with `jobs.total_count: 0` — so "
+            "the bullet can be neither satisfied nor scored; name the local gate "
+            "block this repository actually runs"
+        )
+    return defects
+
+
 @gate_scope(STAGED_ARTIFACT_SCOPE)
 class WallClockDoDTests(unittest.TestCase):
     """IMPL-4 / OP-07 — a DoD bullet never asserts a host wall-clock threshold.
@@ -4807,6 +4849,65 @@ class WallClockDoDTests(unittest.TestCase):
             "against",
             step,
         )
+
+
+@gate_scope(STAGED_ARTIFACT_SCOPE)
+class UnsatisfiableGateDoDTests(unittest.TestCase):
+    """IMPL-1 / OP-01 — a DoD bullet never turns on a gate that never runs a job.
+
+    Same two-half shape as `WallClockDoDTests` above. The template half reads the
+    live `impl-guide/SKILL.md` card template, whose fifth Definition-of-Done bullet
+    is what this round replaced (`staged-artifact`, the class default); the
+    mechanical half exercises `unsatisfiable_gate_dod_defects` against synthetic
+    bullets, each overriding the default with `whole-tree` because its subject is
+    the reader itself.
+
+    Scope, deliberately: the reader is never pointed at the committed corpus. The
+    retired bullet stands 488 times across 36 immutable artifacts, 19 of them
+    guides, so a sweep would redden the whole tree permanently and repair nothing.
+    """
+
+    CI_BULLET = "- [ ] Linting / CI passes\n"
+    WORKFLOW_BULLET = "- [ ] The `tests.yml` workflow is green at the result commit\n"
+    LOCAL_GATE_BULLET = "- [ ] Local gate block passes\n"
+
+    @staticmethod
+    def card(dod: str) -> str:
+        return "\n".join(["### IMPL-1: A fixture card", "", DOD_HEADING, "", dod, ""])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_ci_conditioned_bullet_is_flagged_and_quoted(self) -> None:
+        defects = unsatisfiable_gate_dod_defects(self.card(self.CI_BULLET))
+        self.assertEqual(len(defects), 1, defects)
+        self.assertIn(self.CI_BULLET.strip(), defects[0])
+        self.assertIn("never executed a job of", defects[0])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_workflow_conditioned_bullet_is_flagged(self) -> None:
+        defects = unsatisfiable_gate_dod_defects(self.card(self.WORKFLOW_BULLET))
+        self.assertEqual(len(defects), 1, defects)
+        self.assertIn("tests.yml", defects[0])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_local_gate_bullet_is_admitted(self) -> None:
+        """The control: the replacement bullet this round shipped is clean."""
+        self.assertEqual(
+            unsatisfiable_gate_dod_defects(self.card(self.LOCAL_GATE_BULLET)), []
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_block_carrying_no_dod_heading_reads_nothing(self) -> None:
+        self.assertEqual(unsatisfiable_gate_dod_defects(self.CI_BULLET), [])
+
+    def test_the_card_template_carries_no_unsatisfiable_gate_bullet(self) -> None:
+        """The template is the subject: every rendered card inherits its bullets."""
+        template = template_block("impl-guide", "card")
+        self.assertEqual(unsatisfiable_gate_dod_defects(template), [])
+        bullets = [
+            normalized(bullet)
+            for bullet in joined_bullets(section_of_block(template, DOD_HEADING))
+        ]
+        self.assertEqual(bullets[-1], "- [ ] Local gate block passes")
 
 
 @gate_scope(STAGED_ARTIFACT_SCOPE)

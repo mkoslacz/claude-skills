@@ -55,8 +55,10 @@ An undeclared test runs in BOTH gates, never neither.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import importlib
+import inspect
 import io
 import json
 import os
@@ -1019,6 +1021,13 @@ GUIDE_REMOVAL_RULE_BOUNDARY_COMMIT = "d5faab98b7dcb1ab346ce6a3fb939103da04cf7b"
 GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT = (
     "d885d8bdbadc1199c42ee02b3a02fdeaf8198c26"
 )
+# The producing base of the source-finding Scope-floor rule. It is the commit that adds
+# round 18's own guide, and `boundary_skipped_guide_defects` below is what makes that
+# admissible: the three defects that guide carries under the new reader are pinned by
+# `BoundarySkippedGuideTests`, so the artifact this boundary can never sweep is recorded
+# rather than invisible. Guides added after it, a staged-new guide included, must satisfy
+# `card_source_finding_path_defects`.
+GUIDE_SOURCE_FINDING_RULE_BOUNDARY_COMMIT = "27d449607cfd8d476a31c88c10edfa41792df442"
 # The 2026-08-17 recurrence, which is what separates prevention from detection: the
 # precondition fired and the wave was wasted anyway, because "stop" was the only
 # prescribed outcome. Pinned the way the first incident's commit is — the rule stays
@@ -2130,15 +2139,14 @@ def card_subsection(block: str, title: str) -> str:
     return match.group(1) if match is not None else ""
 
 
-def card_required_new_path_defects(guide: str) -> list[str]:
-    """Every path a card's own instruction requires it to create and does not declare.
+def agent_declared_paths_by_card(guide: str) -> dict[str, set[str] | None]:
+    """Each card's owning agent-line file set, `None` where the line is free prose.
 
-    One defect per missing side, named with the card and the path: absent from the
-    card's `#### Scope`, absent from its agent line, or both.
+    One derivation for the four instruction-derived path readers below, which
+    otherwise carried four byte-identical copies of it.
     """
-    plan = execution_plan_section(guide)
     declared_by_card: dict[str, set[str] | None] = {}
-    for entries in agent_entries_by_wave(plan).values():
+    for entries in agent_entries_by_wave(execution_plan_section(guide)).values():
         for entry in entries:
             files_field = AGENT_FILES_FIELD.search(entry)
             card_list = AGENT_CARD_LIST.search(entry)
@@ -2152,6 +2160,16 @@ def card_required_new_path_defects(guide: str) -> list[str]:
                 declared = set(found) if found else None
             for identifier in card_list.group(1).replace(" ", "").split(","):
                 declared_by_card[identifier] = declared
+    return declared_by_card
+
+
+def card_required_new_path_defects(guide: str) -> list[str]:
+    """Every path a card's own instruction requires it to create and does not declare.
+
+    One defect per missing side, named with the card and the path: absent from the
+    card's `#### Scope`, absent from its agent line, or both.
+    """
+    declared_by_card = agent_declared_paths_by_card(guide)
 
     defects: list[str] = []
     for identifier, block in implementation_card_blocks(guide):
@@ -2186,22 +2204,7 @@ def required_removal_paths(block: str) -> list[str]:
 
 def card_required_removal_path_defects(guide: str) -> list[str]:
     """Every required removal path missing from Scope or the owning agent line."""
-    plan = execution_plan_section(guide)
-    declared_by_card: dict[str, set[str] | None] = {}
-    for entries in agent_entries_by_wave(plan).values():
-        for entry in entries:
-            files_field = AGENT_FILES_FIELD.search(entry)
-            card_list = AGENT_CARD_LIST.search(entry)
-            if files_field is None or card_list is None:
-                continue
-            raw = files_field.group(1)
-            if _is_none_field(raw):
-                declared: set[str] | None = set()
-            else:
-                found = _backtick_paths(raw)
-                declared = set(found) if found else None
-            for identifier in card_list.group(1).replace(" ", "").split(","):
-                declared_by_card[identifier] = declared
+    declared_by_card = agent_declared_paths_by_card(guide)
 
     defects: list[str] = []
     for identifier, block in implementation_card_blocks(guide):
@@ -2278,22 +2281,7 @@ def required_modification_paths(block: str, tracked: Collection[str]) -> list[st
 def card_required_modification_path_defects(guide: str) -> list[str]:
     """Every required modification path missing from Scope or the owning agent line."""
     tracked = tracked_repository_paths()
-    plan = execution_plan_section(guide)
-    declared_by_card: dict[str, set[str] | None] = {}
-    for entries in agent_entries_by_wave(plan).values():
-        for entry in entries:
-            files_field = AGENT_FILES_FIELD.search(entry)
-            card_list = AGENT_CARD_LIST.search(entry)
-            if files_field is None or card_list is None:
-                continue
-            raw = files_field.group(1)
-            if _is_none_field(raw):
-                declared: set[str] | None = set()
-            else:
-                found = _backtick_paths(raw)
-                declared = set(found) if found else None
-            for identifier in card_list.group(1).replace(" ", "").split(","):
-                declared_by_card[identifier] = declared
+    declared_by_card = agent_declared_paths_by_card(guide)
 
     defects: list[str] = []
     for identifier, block in implementation_card_blocks(guide):
@@ -2311,6 +2299,121 @@ def card_required_modification_path_defects(guide: str) -> list[str]:
                     "omits it"
                 )
     return defects
+
+
+# `OP-02` (round-18 package): the three readers above derive a card's required paths
+# from the card's own instruction. None of them opens the finding the card cites, so a
+# `#### Scope` typed shorter than its source's own `Area` cell reaches nobody. Measured
+# on round 17's committed guide: `IMPL-8` granted two of `OP-06`'s five tracked names
+# and omitted three, its own steps enumerated all three in plain English, and the card
+# still verified `partial` with one of the omitted files byte-unchanged.
+SOURCE_REF_LINE = re.compile(r"(?m)^\*\*Source:\*\*\s*(\S+)\s*$")
+
+
+def card_source_finding_paths(block: str, tracked: Collection[str]) -> list[str]:
+    """Tracked paths named by the `Area` cell of the card's own `**Source:**` finding.
+
+    Empty by construction for the two shapes this reader must not judge: a ref whose
+    report is not on disk, and a findings table carrying no `Area` header — an `IV-nn`
+    verification table has none, and reading that column by position instead of by name
+    is how a card citing one would collect a neighbouring cell's text as paths.
+    """
+    match = SOURCE_REF_LINE.search(block)
+    if match is None or "#" not in match.group(1):
+        return []
+    report, identifier = match.group(1).rsplit("#", 1)
+    source = ROOT / report
+    if not source.is_file():
+        return []
+    header, rows = markdown_table(
+        section_by_title(source.read_text(encoding="utf-8"), "Findings"), "ID"
+    )
+    if "Area" not in header:
+        return []
+    column = header.index("Area")
+    cell = next(
+        (
+            row[column]
+            for row in rows
+            if row and row[0] == identifier and len(row) > column
+        ),
+        None,
+    )
+    if cell is None:
+        return []
+    return [path for path in dict.fromkeys(_backtick_paths(cell)) if path in tracked]
+
+
+def card_source_finding_path_defects(guide: str) -> list[str]:
+    """Every source-finding path missing from a card's Scope or its owning agent line.
+
+    A card whose `- Files:` field reads `none` is a record-only card that changes no
+    byte, so its Scope has no floor to meet and it is skipped rather than reported.
+    """
+    tracked = tracked_repository_paths()
+    declared_by_card = agent_declared_paths_by_card(guide)
+    defects: list[str] = []
+    for identifier, block in implementation_card_blocks(guide):
+        section = card_subsection(block, "Scope")
+        files_line = CARD_FILES_LINE.search(section)
+        if files_line is not None and _is_none_field(files_line.group(1)):
+            continue
+        scope = set(_backtick_paths(section))
+        line = declared_by_card.get(identifier)
+        for path in card_source_finding_paths(block, tracked):
+            if not _path_covered(path, scope):
+                defects.append(
+                    f"card {identifier}'s source finding names `{path}`, but its "
+                    "`#### Scope` omits it"
+                )
+            if line is not None and not _path_covered(path, line):
+                defects.append(
+                    f"card {identifier}'s source finding names `{path}`, but its "
+                    "agent line omits it"
+                )
+    return defects
+
+
+def boundary_skipped_guide_defects() -> dict[str, list[str]]:
+    """What the module's live guide readers report on each boundary-skipped guide.
+
+    A `*_BOUNDARY_COMMIT` set to a commit that itself adds a guide makes that guide the
+    one artifact its own sweep can never reach: `tracked_guides_added_after` drops it as
+    an ancestor of the boundary. Running the module's own single-`guide` readers over
+    exactly those guides is what turns that silence into a number a test can pin.
+
+    The constants are named here rather than derived by suffix, so this is the
+    module-level function that reads them; `BoundarySkippedGuideTests` derives the
+    complete set from the module and fails when one is missing from this tuple.
+    """
+    boundaries = (
+        GUIDE_START_PROFILE_BOUNDARY_COMMIT,
+        GUIDE_REMOVAL_RULE_BOUNDARY_COMMIT,
+        GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT,
+        GUIDE_SOURCE_FINDING_RULE_BOUNDARY_COMMIT,
+    )
+    additions = tracked_guide_additions()
+    if additions is None:
+        return {}
+    readers = [
+        function
+        for name, function in sorted(globals().items())
+        if inspect.isfunction(function)
+        and name.endswith("_defects")
+        and list(inspect.signature(function).parameters) == ["guide"]
+    ]
+    skipped: dict[str, list[str]] = {}
+    for boundary in boundaries:
+        resolved = git_lines("rev-parse", boundary)
+        if not resolved:
+            continue
+        commit = resolved[0].strip()
+        for path, adding in sorted(additions.items()):
+            if adding != commit:
+                continue
+            text = (ROOT / path).read_text(encoding="utf-8")
+            skipped[path] = [defect for reader in readers for defect in reader(text)]
+    return skipped
 
 
 def card_post_removal_wave_defects(guide: str) -> list[str]:
@@ -10630,6 +10733,252 @@ class RequiredModificationPathTests(unittest.TestCase):
         if guides is None:
             self.skipTest("no Git work tree: the guide corpus cannot be partitioned")
         self.assertNotIn(self.MEASURED_GUIDE, guides)
+
+
+SOURCE_FINDING_GUIDE_TEMPLATE = """### IMPL-1: A card citing an operator finding
+
+**Source:** {source}
+**Wave:** 1
+
+#### What to do
+
+1. Do what the finding asks, here.
+
+#### Scope
+- Files: {owned}
+- New files: none
+
+## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 1 — Workstream A: scope** — IMPL-1 — files: {owned} \
+— complexity: S — reasoning: standard
+"""
+
+
+class SourceFindingScopeFloorTests(unittest.TestCase):
+    """OP-02 (round-18 package): a card's Scope floor is derived, never typed.
+
+    The floor is every tracked path the card's own `**Source:**` finding names in its
+    `Area` cell. Round 17's `IMPL-8` granted two of five and verified `partial` with one
+    omitted file byte-unchanged, and the three readers that existed then all derive from
+    the card's own instruction, so none of them could see it.
+    """
+
+    MEASURED_GUIDE = (
+        "docs/impl-guides/operator-findings-20260908-0227-round-17-package-"
+        "impl-guide-20260908-0241.md"
+    )
+    BOUNDARY_GUIDE = (
+        "docs/impl-guides/operator-findings-20260908-0419-round-18-package-"
+        "impl-guide-20260908-0438.md"
+    )
+    SOURCE = "docs/audits/operator-findings-20260908-0419-round-18-package.md#OP-01"
+    AREA_PATHS = (
+        "impl-guide/SKILL.md",
+        "tests/test_falsifiable_card_contract.py",
+        "tests/test_runtime_execution_contract.py",
+    )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_omitted_area_path_names_both_missing_ownership_sides(self) -> None:
+        guide = SOURCE_FINDING_GUIDE_TEMPLATE.format(
+            source=self.SOURCE, owned="`impl-guide/SKILL.md`"
+        )
+        defects = card_source_finding_path_defects(guide)
+        for path in self.AREA_PATHS[1:]:
+            self.assertIn(
+                f"card IMPL-1's source finding names `{path}`, but its "
+                "`#### Scope` omits it",
+                defects,
+            )
+            self.assertIn(
+                f"card IMPL-1's source finding names `{path}`, but its agent line "
+                "omits it",
+                defects,
+            )
+        self.assertEqual(len(defects), 4, defects)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_scope_granting_every_area_path_is_clean(self) -> None:
+        owned = ", ".join(f"`{path}`" for path in self.AREA_PATHS)
+        guide = SOURCE_FINDING_GUIDE_TEMPLATE.format(source=self.SOURCE, owned=owned)
+        self.assertEqual(card_source_finding_path_defects(guide), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_record_only_card_has_no_scope_floor(self) -> None:
+        """A card whose `- Files:` reads `none` changes no byte, so it owes no path."""
+        guide = SOURCE_FINDING_GUIDE_TEMPLATE.format(source=self.SOURCE, owned="none")
+        self.assertEqual(card_source_finding_path_defects(guide), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_source_whose_table_has_no_area_column_is_not_judged(self) -> None:
+        """An `IV-nn` verification table carries no `Area` header, and reading that
+        column by position instead of by name is how such a card would collect a
+        neighbouring cell's text as repository paths."""
+        source = (
+            "docs/impl-guides/operator-findings-20260908-0227-round-17-package-"
+            "impl-guide-20260908-0241-verify-report-20260908-0355.md#IV-01"
+        )
+        guide = SOURCE_FINDING_GUIDE_TEMPLATE.format(source=source, owned="`a/b.py`")
+        self.assertEqual(card_source_finding_path_defects(guide), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_source_ref_naming_no_report_on_disk_is_not_judged(self) -> None:
+        guide = SOURCE_FINDING_GUIDE_TEMPLATE.format(
+            source="docs/audits/no-such-report.md#OP-01", owned="`a/b.py`"
+        )
+        self.assertEqual(card_source_finding_path_defects(guide), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_round_17_guide_carries_the_measured_scope_floor_defects(self) -> None:
+        guide = (ROOT / self.MEASURED_GUIDE).read_text(encoding="utf-8")
+        defects = card_source_finding_path_defects(guide)
+        for path in (
+            "tests/test_round_close.py",
+            "start-impl/SKILL.md",
+            "references/review-lifecycle.md",
+        ):
+            self.assertIn(
+                f"card IMPL-8's source finding names `{path}`, but its "
+                "`#### Scope` omits it",
+                defects,
+            )
+            self.assertIn(
+                f"card IMPL-8's source finding names `{path}`, but its agent line "
+                "omits it",
+                defects,
+            )
+        self.assertEqual(len(defects), 6, defects)
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_guide_after_the_rule_satisfies_the_source_finding_reader(
+        self,
+    ) -> None:
+        additions = tracked_guide_additions()
+        guides = tracked_guides_added_after(
+            GUIDE_SOURCE_FINDING_RULE_BOUNDARY_COMMIT, additions
+        )
+        if additions is None or guides is None:
+            self.skipTest(
+                "no Git work tree, or the source-finding boundary is unavailable"
+            )
+        subjects = narrowed_records(guides)
+        if staged_subject_paths() is not None and not subjects:
+            self.skipTest(empty_staged_subject_reason("post-source-finding guide"))
+        defects = []
+        for record in subjects:
+            guide = (ROOT / record).read_text(encoding="utf-8")
+            defects.extend(
+                f"{record}: {defect}"
+                for defect in card_source_finding_path_defects(guide)
+            )
+        self.assertEqual(defects, [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_boundary_guide_is_outside_the_prospective_sweep(self) -> None:
+        """The boundary is round 18's own guide-adding commit, which is legal only
+        because `BoundarySkippedGuideTests` pins what that guide carries."""
+        guides = tracked_guides_added_after(GUIDE_SOURCE_FINDING_RULE_BOUNDARY_COMMIT)
+        if guides is None:
+            self.skipTest("no Git work tree: the guide corpus cannot be partitioned")
+        self.assertNotIn(self.BOUNDARY_GUIDE, guides)
+
+
+class BoundarySkippedGuideTests(unittest.TestCase):
+    """OP-02 (round-18 package): what a boundary skips is recorded, not invisible.
+
+    Two of the module's boundary constants are set to a commit that itself adds a guide,
+    which makes that guide the one artifact its own sweep can never reach. Nothing read
+    those guides, so their live defects were nowhere — round 17's `IV-01` had to be
+    written by hand for exactly that reason. These figures are the record, and a repair
+    lands as a later card against the guide's own successor, never as an edit of an
+    immutable artifact.
+    """
+
+    ROUND_14_GUIDE = (
+        "docs/impl-guides/operator-findings-20260907-1545-round-14-package-"
+        "impl-guide-20260907-1549.md"
+    )
+    ROUND_17_GUIDE = (
+        "docs/impl-guides/operator-findings-20260908-0227-round-17-package-"
+        "impl-guide-20260908-0241.md"
+    )
+    ROUND_18_GUIDE = (
+        "docs/impl-guides/operator-findings-20260908-0419-round-18-package-"
+        "impl-guide-20260908-0438.md"
+    )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_each_boundary_skipped_guide_carries_its_recorded_defects(self) -> None:
+        skipped = boundary_skipped_guide_defects()
+        if not skipped:
+            self.skipTest("no Git work tree: guide additions cannot be resolved")
+        self.assertEqual(
+            sorted(skipped),
+            sorted((self.ROUND_14_GUIDE, self.ROUND_17_GUIDE, self.ROUND_18_GUIDE)),
+        )
+        self.assertEqual(skipped[self.ROUND_14_GUIDE], [])
+        self.assertEqual(len(skipped[self.ROUND_17_GUIDE]), 10)
+        self.assertEqual(len(skipped[self.ROUND_18_GUIDE]), 5)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_round_17_record_names_the_iv_01_pairs_and_the_creation_pairs(
+        self,
+    ) -> None:
+        skipped = boundary_skipped_guide_defects()
+        if not skipped:
+            self.skipTest("no Git work tree: guide additions cannot be resolved")
+        recorded = skipped[self.ROUND_17_GUIDE]
+        for side in ("`#### Scope` omits it", "agent line omits it"):
+            self.assertIn(
+                f"card IMPL-8 must change `start-impl/SKILL.md`, but its {side}",
+                recorded,
+            )
+            self.assertIn(
+                f"card IMPL-9 must create `docs/audits/`, but its {side}", recorded
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_round_18_record_names_its_own_scope_floor_defects(self) -> None:
+        skipped = boundary_skipped_guide_defects()
+        if not skipped:
+            self.skipTest("no Git work tree: guide additions cannot be resolved")
+        recorded = skipped[self.ROUND_18_GUIDE]
+        self.assertIn(
+            "card IMPL-1's source finding names "
+            "`tests/test_runtime_execution_contract.py`, but its `#### Scope` omits it",
+            recorded,
+        )
+        for side in ("`#### Scope` omits it", "agent line omits it"):
+            self.assertIn(
+                "card IMPL-4's source finding names "
+                f"`tests/test_report_content_contract.py`, but its {side}",
+                recorded,
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_every_boundary_constant_is_read_by_the_skipped_guide_reader(self) -> None:
+        """The tuple inside the reader is explicit so the module-level read is visible;
+        this is what stops it going stale when a fifth boundary ships."""
+        module = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+        function = next(
+            node
+            for node in module.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "boundary_skipped_guide_defects"
+        )
+        named = {
+            node.id
+            for node in ast.walk(function)
+            if isinstance(node, ast.Name) and node.id.endswith("_BOUNDARY_COMMIT")
+        }
+        declared = {
+            name
+            for name, value in globals().items()
+            if name.endswith("_BOUNDARY_COMMIT") and isinstance(value, str)
+        }
+        self.assertEqual(named, declared)
 
 
 class ModulesTailAdmissionTests(unittest.TestCase):

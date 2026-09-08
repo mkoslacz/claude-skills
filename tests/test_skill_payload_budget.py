@@ -11,10 +11,13 @@ from unittest import mock
 from tools import skill_payload_budget as budget
 from tools.skill_payload_budget import (
     HARD_CAP_BYTES,
+    HEADROOM_FLOOR_BYTES,
     TARGET_BYTES,
     TARGET_EXEMPTIONS,
     Measurement,
+    derived_target,
     discover,
+    headroom_shortfall,
     main,
     measure,
     recorded_bytes,
@@ -394,6 +397,13 @@ class TargetExemptionTests(unittest.TestCase):
         self.assertEqual(0, exit_code)
         self.assertNotIn("exempt over target:", out.getvalue())
         self.assertEqual("", err.getvalue())
+        # OP-04: the headroom re-derivation reports on stdout, on the live tree,
+        # without moving the exit status. Asserted here rather than only on a
+        # scratch root, so the branch that actually runs is the one under test.
+        headroom = [
+            line for line in out.getvalue().splitlines() if line.startswith("headroom:")
+        ]
+        self.assertEqual(1, len(headroom), out.getvalue())
 
     def test_main_reports_a_synthetic_exemption_and_fails_on_a_stale_entry(
         self,
@@ -418,6 +428,118 @@ class TargetExemptionTests(unittest.TestCase):
             self.assertEqual(1, exit_code)
             self.assertIn(f"stale exemption: {SYNTHETIC_EXEMPT_SKILL}", err.getvalue())
             self.assertIn('"status": "ok"', out.getvalue())
+
+
+class HeadroomRuleTests(unittest.TestCase):
+    """OP-04: the rule that produced `TARGET_BYTES` is re-derived, not recited.
+
+    Four raises above `TARGET_BYTES` state one arithmetic in prose — largest
+    surviving non-exempt skill x 1.10, rounded up to the next 1,000 B — and no
+    run ever performed it, so every figure justifying the target was a comment.
+    `derived_target` performs it, `headroom_shortfall` measures the live tree
+    against D-42's own 500 B trigger, and `main` reports both without touching
+    the exit status: D-42 reserves a non-zero exit for "overdue", not "due".
+    """
+
+    def skill(self, scratch: str, name: str, size: int) -> Path:
+        skill_dir = Path(scratch) / name
+        skill_dir.mkdir(exist_ok=True)
+        path = skill_dir / "SKILL.md"
+        path.write_bytes(b"x" * size)
+        return path
+
+    def run_main(self, root: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch("sys.argv", ["skill_payload_budget.py", "--root", root]),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            exit_code = main()
+        return exit_code, out.getvalue(), err.getvalue()
+
+    def test_derived_target_rounds_the_rule_up_to_the_next_thousand(self) -> None:
+        for size, expected in ((100, 1_000), (30_000, 33_000), (47_981, 53_000)):
+            with self.subTest(size=size):
+                self.assertEqual(
+                    expected, derived_target([Measurement("solo-skill", size, "ok")])
+                )
+
+    def test_derived_target_excludes_an_exempt_skill_from_the_maximum(self) -> None:
+        """An exemption lifts the target for its skill, so it cannot set it."""
+        measurements = [
+            Measurement(SYNTHETIC_EXEMPT_SKILL, 90_000, "exempt-over-target"),
+            Measurement("bound-skill", 30_000, "ok"),
+        ]
+        with mock.patch.dict(
+            TARGET_EXEMPTIONS,
+            {SYNTHETIC_EXEMPT_SKILL: SYNTHETIC_EXEMPT_REASON},
+            clear=True,
+        ):
+            self.assertEqual(33_000, derived_target(measurements))
+        # The control: the same 90,000 B skill drives the rule once it is not exempt.
+        with mock.patch.dict(TARGET_EXEMPTIONS, {}, clear=True):
+            self.assertEqual(99_000, derived_target(measurements))
+
+    def test_derived_target_returns_zero_for_an_empty_list(self) -> None:
+        self.assertEqual(0, derived_target([]))
+
+    def test_headroom_shortfall_is_zero_at_or_above_the_floor(self) -> None:
+        at_floor = TARGET_BYTES - HEADROOM_FLOOR_BYTES
+        self.assertEqual(0, headroom_shortfall([Measurement("s", at_floor, "ok")]))
+        self.assertEqual(0, headroom_shortfall([Measurement("s", 100, "ok")]))
+        self.assertEqual(0, headroom_shortfall([]))
+
+    def test_headroom_shortfall_is_the_exact_distance_below_the_floor(self) -> None:
+        one_under = TARGET_BYTES - HEADROOM_FLOOR_BYTES + 1
+        self.assertEqual(1, headroom_shortfall([Measurement("s", one_under, "ok")]))
+        self.assertEqual(
+            HEADROOM_FLOOR_BYTES - 19,
+            headroom_shortfall([Measurement("s", TARGET_BYTES - 19, "ok")]),
+        )
+
+    def test_main_prints_no_headroom_line_when_the_floor_is_clear(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            self.skill(scratch, "small-skill", 100)
+            exit_code, out, err = self.run_main(scratch)
+        self.assertEqual(0, exit_code, err)
+        self.assertNotIn("headroom:", out)
+        self.assertEqual("", err)
+
+    def test_main_prints_one_headroom_line_when_the_floor_is_breached(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            self.skill(scratch, "saturated-skill", TARGET_BYTES - 1)
+            exit_code, out, err = self.run_main(scratch)
+        self.assertEqual(0, exit_code, err)
+        self.assertEqual("", err)
+        lines = [line for line in out.splitlines() if line.startswith("headroom:")]
+        self.assertEqual(1, len(lines), out)
+        self.assertIn("saturated-skill", lines[0])
+        self.assertIn(f"1 B under the {TARGET_BYTES} B target", lines[0])
+        self.assertIn(f"{HEADROOM_FLOOR_BYTES} B floor", lines[0])
+        self.assertIn("53000 B", lines[0])
+        self.assertIn(f"{HARD_CAP_BYTES} B hard cap", lines[0])
+
+    def test_the_json_rendering_carries_no_headroom_line(self) -> None:
+        """A stray line here breaks two committed tests by parse error."""
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch(
+                "sys.argv",
+                ["skill_payload_budget.py", "--root", str(ROOT), "--json"],
+            ),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            exit_code = main()
+        self.assertEqual(0, exit_code, err.getvalue())
+        self.assertNotIn("headroom:", out.getvalue())
+        json.loads(out.getvalue())
+
+    def test_the_live_tree_cannot_re_derive_the_target_under_the_hard_cap(self) -> None:
+        """The fact that makes a fifth raise unavailable, measured not asserted."""
+        live = [measure(path) for path in discover(ROOT)]
+        self.assertGreater(derived_target(live), HARD_CAP_BYTES)
 
 
 if __name__ == "__main__":

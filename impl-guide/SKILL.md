@@ -333,23 +333,23 @@ An agent line's `files:` field is the union of its cards' `- Files:`, `- New fil
 removal paths, a trailing-slash directory admitted as a prefix; a line naming fewer paths than that
 union is a plan defect.
 
-A card's `- New files:` list is derived from the card's own instruction, never from what is on disk,
-and it is unioned into that agent line **before any existence filter** — filtering a card's paths
-against the tree drops exactly the path the card exists to create, which is how one round's wave-3
-collection was refused for a file its own `#### What to do` required while its `#### Scope` and its
-agent line both omitted it. A required new path absent from either is a plan defect, named with the
-card and the path.
-
-A path a card's own `#### What to do` requires it to delete or remove is derived from that
-instruction and unioned into both the card's `#### Scope` and its agent line before any existence
-filter, exactly as `New files`; a required removal path absent from either is a plan defect named
-with the card and the path.
+A card's `- New files:` list and any path its own `#### What to do` requires deleted or removed are
+derived from the card's own instruction, not from what is on disk, and unioned into both the card's
+`#### Scope` and its agent line **before any existence filter** — filtering a card's paths against
+the tree drops the path the card exists to create, as one round's wave-3 collection was refused for
+a file its `#### Scope` and agent line both omitted. A required path absent from either is a plan
+defect naming the card and the path.
 
 A tracked path a card's own `#### What to do` requires it to change is derived from that
-instruction and unioned into the card's `#### Scope` and its agent line too — the finding's
-`Files` cell is the starting set, never the answer; and where a scoped file's target bytes are
-asserted by a test module, that module is unioned in as well, derived by reading which tracked
-`tests/*.py` name that path, never from a written list.
+instruction and unioned into the card's `#### Scope` and its agent line too — that Scope floor is
+derived, never typed: it covers every tracked path the card's `**Source:**` finding's own `Area`
+cell names, one left out named with its reason; and where a scoped file's target bytes are asserted
+by a test module, that module is unioned in as well, derived by reading which tracked `tests/*.py`
+name that path, never from a written list.
+
+A card delivering a prospective guide reader runs it first against the guide its boundary commit
+skips — the round's own — and records those defects; a boundary may not be that commit without the
+record.
 
 File ownership and the dependency graph define workstreams first. Tier and start profile remain
 one exact pair per agent, but whether that pair creates a wave boundary depends on the resolved
@@ -500,7 +500,7 @@ Follow the pattern in: [existing code that does something similar, if any]
 - [ ] [Specific, verifiable criterion]
 - [ ] Existing tests pass
 - [ ] New tests cover the change
-- [ ] Linting / CI passes
+- [ ] Local gate block passes
 
 #### Edge cases
 Both this list and `#### Test scenarios` state claims that can be contradicted, never situations to
