@@ -4494,6 +4494,10 @@ RETENTION_MARKER = re.compile(
     re.IGNORECASE,
 )
 
+#: A clause boundary between a literal and a retention word. Past one the verb
+#: belongs to another subject and pins nothing about the literal before it.
+SUBJECT_BOUNDARY = re.compile(r"\b(?:and|or|but|while|whereas)\b|[;:]")
+
 
 def _string_operands(node: ast.expr) -> set[str]:
     """Every string constant *node* contributes as one side of a comparison — the
@@ -4545,8 +4549,18 @@ def _literals_ordered_unchanged(section: str) -> set[str]:
     for sentence in INSTRUCTION_SENTENCE.split(normalized(section)):
         for match in BACKTICKED_SPAN.finditer(sentence):
             window = sentence[match.end() : match.end() + PINNED_LITERAL_WINDOW]
-            if RETENTION_MARKER.search(window):
-                pinned.add(match.group(1))
+            retention = RETENTION_MARKER.search(window)
+            if retention is None:
+                continue
+            # The retention word must govern THIS literal. A clause boundary between
+            # the two hands the verb to another subject: "born under `X` and an
+            # established one keeps its root" pins nothing about `X`. Reading it as a
+            # pin is the verb-blindness family (F-87, F-90, F-92, F-93) aimed at this
+            # reader, and it refused a card whose key a correct repair then moved
+            # 0 -> 2 — the direct falsification of "no correct repair moves this key".
+            if SUBJECT_BOUNDARY.search(window[: retention.start()]):
+                continue
+            pinned.add(match.group(1))
     return pinned
 
 
