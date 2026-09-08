@@ -72,7 +72,26 @@ GITLINK_MODE = "160000"
 _UNSAFE_FILTER_NAME = re.compile(r"[=\s\x00-\x1f\x7f]")
 HANDOFF_FIELDS = {"Source", "Scope", "State", "Evidence", "Next"}
 DECISION_HEADING = "## Finding decisions"
-DECISION_ROOT = "docs/audits/"
+# The two roots a lifecycle artifact may physically sit under, and the one
+# identity it has either way. A repository the toolkit newly enters puts its
+# artifacts under `docs/plumbrule/`, where they stop competing with the
+# project's own documentation; a repository that already carries them under the
+# bare `docs/` keeps them there, because every committed artifact is immutable
+# and a physical move would rewrite the 900 frozen artifacts that cite them.
+# Both roots resolve and neither is rewritten: `_canonical_artifact_path` folds
+# the toolkit root onto the bare one for *identity only*, so a ref written
+# either way names the same finding while every path this module hands to a
+# subprocess stays the real one on disk.
+ARTIFACT_KINDS = ("audits", "impl-guides")
+TOOLKIT_ROOT = "docs/plumbrule/"
+ARTIFACT_ROOTS = tuple(
+    f"{prefix}{kind}/" for prefix in ("docs/", TOOLKIT_ROOT) for kind in ARTIFACT_KINDS
+)
+ARTIFACT_PATHSPECS = tuple(root.rstrip("/") for root in ARTIFACT_ROOTS)
+BARE_ARTIFACT_ROOTS = tuple(f"docs/{kind}/" for kind in ARTIFACT_KINDS)
+ARTIFACT_PATH_PART = r"docs/(?:plumbrule/)?(?:audits|impl-guides)/"
+DECISION_ROOTS = ("docs/audits/", f"{TOOLKIT_ROOT}audits/")
+DECISION_ROOT = DECISION_ROOTS[0]
 DISCHARGE_WORD = "discharged"
 LANDED_WORD = "landed"
 DECISION_WORDS = {"rejected", DISCHARGE_WORD, LANDED_WORD}
@@ -84,6 +103,16 @@ LANDED_FIELDS = ("delivery commit", "read how", "value at decision")
 # deleted report-accuracy ledger that was never the hole.
 COMMIT_TOKEN = re.compile(r"^[0-9a-f]{7,40}$")
 DISCHARGE_FIELD = "convergence evidence"
+# The outcomes that say a card actually ran and stopped somewhere short of
+# `verified`. `not checked` is deliberately absent: it is an abstention and
+# settles nothing, the same reading `_one_card_discharge` and
+# `_silent_downgrades` already take of it.
+TERMINAL_OUTCOMES = frozenset({"partial", "failed", "blocked"})
+# A guide's own minute stamp, read from the END of the basename. A guide whose
+# stem carries an earlier stamp — `operator-findings-20260906-1952-round-12-
+# package-impl-guide-20260906-2147.md` has two — must not be ordered by its
+# source's stamp, so this anchors rather than searching like `REPORT_STAMP`.
+PLAN_STAMP = re.compile(r"-(\d{8})-(\d{4})\.md$")
 EFFECT_FIELDS = ("observable", "read how", "value at emission")
 # `PR` remains permanent: product-review parses target repositories that may
 # still carry `PR-nn` rows, so this vocabulary stays a superset of every class
@@ -125,13 +154,13 @@ ATTEMPTED_CARD_SUBSET = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 BACKTICK_REF = re.compile(
-    rf"`(?P<path>docs/(?:audits|impl-guides)/[^`]+\.md)#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})`"
+    rf"`(?P<path>{ARTIFACT_PATH_PART}[^`]+\.md)#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})`"
 )
 PLAIN_REF = re.compile(
-    rf"(?P<path>docs/(?:audits|impl-guides)/[^\s,;|)]+\.md)#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})"
+    rf"(?P<path>{ARTIFACT_PATH_PART}[^\s,;|)]+\.md)#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})"
 )
 GROUPED_REF = re.compile(
-    r"`(?P<path>docs/(?:audits|impl-guides)/[^`]+\.md)#\{(?P<ids>[^}]+)\}`"
+    rf"`(?P<path>{ARTIFACT_PATH_PART}[^`]+\.md)#\{{(?P<ids>[^}}]+)\}}`"
 )
 # The abbreviated form: a source ref that repeats only the ID, taking its path
 # from a full ref earlier on the same reader-visible line. It is deliberately
@@ -235,6 +264,35 @@ class Artifact:
     def active(self) -> bool:
         return set(self.handoff) == HANDOFF_FIELDS
 
+    @property
+    def ref_path(self) -> str:
+        """The path every ref to this artifact resolves to, under either root."""
+
+        return _canonical_artifact_path(self.path)
+
+
+def _canonical_artifact_path(path: str) -> str:
+    """The identity of a lifecycle path, folding the toolkit root onto the bare one.
+
+    Identity only. Nothing here reaches a subprocess, a pathspec or the
+    filesystem: those all take the real path, because that is where the file
+    actually is. The fold is what makes a citation resolve under either root
+    without rewriting a single committed byte — `docs/audits/x.md#OP-01` and
+    `docs/plumbrule/audits/x.md#OP-01` are the same finding, and a repository
+    carrying both roots names each of its artifacts exactly once.
+
+    Only the two artifact kinds fold. `docs/plumbrule/README.md` is not a
+    lifecycle path and must not become `docs/README.md`, which is a real file
+    in many projects.
+    """
+
+    if not path.startswith(TOOLKIT_ROOT):
+        return path
+    remainder = path[len(TOOLKIT_ROOT) :]
+    if remainder.startswith(tuple(f"{kind}/" for kind in ARTIFACT_KINDS)):
+        return f"docs/{remainder}"
+    return path
+
 
 class Compared(NamedTuple):
     """The three quantities a base comparison actually has, kept apart.
@@ -272,7 +330,7 @@ class Analysis:
     @property
     def findings(self) -> set[str]:
         return {
-            f"{artifact.path}#{finding}"
+            f"{artifact.ref_path}#{finding}"
             for artifact in self.artifacts
             if artifact.active
             for finding in artifact.findings
@@ -1024,7 +1082,7 @@ def _pattern_refs(text: str) -> list[_Ref]:
             start, end = match.span()
             if any(start < other_end and other < end for other, other_end in taken):
                 continue
-            path = match.group("path")
+            path = _canonical_artifact_path(match.group("path"))
             if pattern is GROUPED_REF:
                 ids = [item.strip() for item in match.group("ids").split(",")]
                 refs = tuple(
@@ -1106,7 +1164,7 @@ def _scan_refs(text: str, *, continuations: bool = True) -> _RefScan:
         start, end = match.span()
         if any(start < other_end and other < end for other, other_end in spans):
             continue
-        if match.group("lead").startswith(("docs/audits/", "docs/impl-guides/")):
+        if match.group("lead").startswith(ARTIFACT_ROOTS):
             continue
         problems.append(
             f"`{match.group(0)}` names a path finding_guard cannot resolve — it "
@@ -1385,7 +1443,7 @@ def _parse_cards(lines: list[str], artifact: Artifact) -> None:
             artifact.errors.append(f"{card_id}: {problem}")
         if not sources:
             artifact.errors.append(f"{card_id} has no exact source finding reference")
-        artifact.cards.append(Card(f"{artifact.path}#{card_id}", sources))
+        artifact.cards.append(Card(f"{artifact.ref_path}#{card_id}", sources))
     card_ids = [card.key.rsplit("#", 1)[1] for card in artifact.cards]
     duplicates = sorted(card for card in set(card_ids) if card_ids.count(card) > 1)
     if duplicates:
@@ -1622,7 +1680,7 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
     cannot converge is the reason cell's job, and no checker reads it, exactly as
     with `Confirmed by` and `Revisit when`.
     """
-    if DECISION_HEADING in lines and not artifact.path.startswith(DECISION_ROOT):
+    if DECISION_HEADING in lines and not artifact.path.startswith(DECISION_ROOTS):
         artifact.errors.append(
             f"{DECISION_HEADING}: an operator decision report lives under "
             f"{DECISION_ROOT}; {artifact.path} does not, so this section closes "
@@ -1818,7 +1876,7 @@ def _parse_effects(lines: list[str], artifact: Artifact) -> None:
         artifact.errors.append(
             f"## Expected effects: duplicate rows: {', '.join(duplicates)}"
         )
-    emitted = {f"{artifact.path}#{finding}" for finding in artifact.findings}
+    emitted = {f"{artifact.ref_path}#{finding}" for finding in artifact.findings}
     foreign = sorted(set(artifact.effects) - emitted)
     if foreign:
         artifact.errors.append(
@@ -1898,6 +1956,13 @@ def _discover(root: Path) -> tuple[list[Path], list[str]]:
     all; a target byte-identical to legitimate content is rejected too, since
     the guard cannot tell a benign symlink from a mutable escape hatch.
 
+    Both artifact roots are walked: the bare `docs/<kind>/` a repository the
+    toolkit already lives in keeps, and the `docs/plumbrule/<kind>/` a
+    repository it newly enters is born under. A repository carrying both is
+    legal and discovers both. What is refused is a *collision* — two files
+    whose canonical identity is the same, one under each root — because a ref
+    resolves to one finding and two files cannot both be it.
+
     There is no second, retained-out side. A path-part retention boundary
     (`archive`) and its fixpoint re-admission pass lived here and were removed:
     every route into it is refused by this module's own immutability guard. An
@@ -1912,7 +1977,7 @@ def _discover(root: Path) -> tuple[list[Path], list[str]]:
     """
     paths: list[Path] = []
     errors: list[str] = []
-    for directory in (root / "docs/audits", root / "docs/impl-guides"):
+    for directory in (root / spec for spec in ARTIFACT_PATHSPECS):
         if not directory.is_dir():
             continue
         for path in directory.rglob("*.md"):
@@ -1924,6 +1989,17 @@ def _discover(root: Path) -> tuple[list[Path], list[str]]:
                 )
                 continue
             paths.append(path)
+    seen: dict[str, str] = {}
+    for found in sorted(paths):
+        posix = found.relative_to(root).as_posix()
+        identity = _canonical_artifact_path(posix)
+        first = seen.setdefault(identity, posix)
+        if first != posix:
+            errors.append(
+                f"{posix}: {first} already holds the identity {identity}; an "
+                "artifact resolves under either root, so the same name under both "
+                "is one finding claimed by two files — keep one"
+            )
     return sorted(paths), sorted(errors)
 
 
@@ -2128,7 +2204,7 @@ def _scope_ref_mismatch(
 def _is_zero_card_cycle_plan(artifact: Artifact) -> bool:
     """Recognise a cycle plan whose Handoff Scope is planning context only."""
 
-    return artifact.path.startswith(
+    return artifact.ref_path.startswith(
         "docs/impl-guides/review-cycle-delivery-"
     ) and not any(
         (
@@ -2377,6 +2453,83 @@ def _one_card_discharge(
     return []
 
 
+def _plan_stamp(guide: str) -> str | None:
+    """A guide's own minute stamp as a sortable string, or `None` when it has none."""
+
+    match = PLAN_STAMP.search(guide)
+    return f"{match[1]}{match[2]}" if match else None
+
+
+def _abandoned_findings(
+    planned: Mapping[str, list[str]], outcomes: Mapping[str, set[str]]
+) -> set[str]:
+    """Findings whose every planning card ran, stopped short, and was left there.
+
+    Measured as `…-1150-unclosable-finding.md#OP-01`: the operator decided the
+    work behind `…-flow-speed-gaps.md#OP-10` should not be done, and no closure
+    word could execute that decision. Five cards across five committed,
+    immutable guides plan the finding and none ever recorded `verified`, so
+    `rejected` was refused for conflicting with planned work, `discharged` wants
+    a `verified` card there is none of, `landed` wants a delivery commit for
+    work that was never done, and `verified` wants a DoD the operator has
+    decided must not be satisfied. The finding was held open in perpetuity by
+    its own abandoned cards.
+
+    The repair is to narrow what "actively planned" means rather than to mint a
+    fifth decision word. The vocabulary's own rule is that a new word needs a
+    measured failure no existing word can carry, and `rejected` carries this one
+    exactly — the operator decided against work nothing is still doing — once
+    the graph stops calling an abandoned card a live plan. A word would also
+    have to be learned, written correctly, and re-derived; this is the same
+    `rejected` row with a truer reading of the conflict beneath it.
+
+    Two derivations, both from the graph and neither from the row:
+
+    **Supersession.** A guide planning this finding is superseded when another
+    guide *planning the same finding* carries a strictly later minute stamp.
+    Lineage is the finding's own planning chain, never age: a newer guide that
+    does not plan the finding contributes no stamp and supersedes nothing, and
+    an unstamped guide neither supersedes nor is superseded. Superseded cards
+    are exempt because the plan for that finding demonstrably moved on; the
+    guide that took it over is judged on its own.
+
+    **Terminal, non-verified.** Every card that is *not* superseded must carry
+    at least one `TERMINAL_OUTCOMES` outcome. A card with no recorded outcome,
+    or only `not checked`, is work still in flight and keeps the finding open —
+    which is what makes "a finding with one terminal card and one card in a live
+    guide stays open" true.
+
+    A `verified` outcome anywhere disqualifies the finding outright, before
+    either derivation: work that landed is closed by the verification, and this
+    route may never take it back.
+
+    It narrows the conflict rule, so it reaches `landed` as well as `rejected`.
+    That is the same notion in both — what an active guide still plans — and
+    carving it to one word would need its own reason. `landed`'s own bar is
+    untouched and is the stronger of the two.
+    """
+
+    abandoned: set[str] = set()
+    for finding, card_refs in planned.items():
+        if any("verified" in outcomes.get(card_ref, set()) for card_ref in card_refs):
+            continue
+        stamps = {
+            card_ref: _plan_stamp(card_ref.rsplit("#", 1)[0]) for card_ref in card_refs
+        }
+        dated = [stamp for stamp in stamps.values() if stamp is not None]
+        latest = max(dated) if dated else None
+        live = [
+            card_ref
+            for card_ref, stamp in stamps.items()
+            if latest is None or stamp is None or stamp >= latest
+        ]
+        if live and all(
+            outcomes.get(card_ref, set()) & TERMINAL_OUTCOMES for card_ref in live
+        ):
+            abandoned.add(finding)
+    return abandoned
+
+
 def _strip_decisions(artifact: Artifact, refused: Iterable[str]) -> None:
     """Drop refused refs from `artifact.decisions` — the one mutation point.
 
@@ -2442,7 +2595,7 @@ def analyze(root: Path) -> Analysis:
         ]
     )
     finding_keys = {
-        f"{artifact.path}#{finding}"
+        f"{artifact.ref_path}#{finding}"
         for artifact in active
         for finding in artifact.findings
     }
@@ -2463,6 +2616,9 @@ def analyze(root: Path) -> Analysis:
     for artifact in active:
         for card_ref, outcome in artifact.verifications.items():
             outcomes[card_ref].add(outcome)
+    # Findings whose whole planning set ran and stopped short of `verified`. A
+    # decision row may close one: the cards are abandoned, not live work.
+    abandoned = _abandoned_findings(planned, outcomes)
     for artifact in active:
         errors.extend(
             f"{artifact.path}: {error}" for error in _validate_scope(artifact)
@@ -2493,10 +2649,15 @@ def analyze(root: Path) -> Analysis:
         # lifecycle exists to prevent, so the conflict is an error on both sides.
         # A `discharged` row is the one declared exception, and it buys the
         # exemption only by re-deriving below what it claims about the graph.
+        # `_abandoned_findings` is not a second exception but a truer reading of
+        # the rule's own word: a card every guide left terminal and non-verified
+        # is not work an active guide plans.
         conflicted = [
             finding_ref
             for finding_ref in artifact.decisions
-            if finding_ref in planned and finding_ref not in artifact.discharges
+            if finding_ref in planned
+            and finding_ref not in artifact.discharges
+            and finding_ref not in abandoned
         ]
         errors.extend(
             f"{artifact.path}: decision on {finding_ref} conflicts with "
@@ -3023,9 +3184,7 @@ def _artifact_from_text(path: str, content: str) -> tuple[Artifact, str]:
 
 
 def _lifecycle_path(path: str) -> bool:
-    return path.endswith(".md") and path.startswith(
-        ("docs/audits/", "docs/impl-guides/")
-    )
+    return path.endswith(".md") and path.startswith(ARTIFACT_ROOTS)
 
 
 def _named_lifecycle_role(path: str) -> StagedRole | None:
@@ -3334,7 +3493,7 @@ def _tracked_artifacts(root: Path) -> tuple[set[str], list[str]]:
     comparison even able to reach", which is the number `check` reports and the
     number the non-vacuity rule tests.
     """
-    listed = _git(root, "ls-files", "-z", "--", "docs/audits", "docs/impl-guides")
+    listed = _git(root, "ls-files", "-z", "--", *ARTIFACT_PATHSPECS)
     if isinstance(listed, str):
         return set(), [listed]
     if listed.returncode:
@@ -3420,8 +3579,7 @@ def _changed_paths(
         "--end-of-options",
         base,
         "--",
-        "docs/audits",
-        "docs/impl-guides",
+        *ARTIFACT_PATHSPECS,
         config=config,
     )
     if isinstance(changed, str):
@@ -3436,8 +3594,7 @@ def _changed_paths(
         "-z",
         "--untracked-files=all",
         "--",
-        "docs/audits",
-        "docs/impl-guides",
+        *ARTIFACT_PATHSPECS,
         config=config,
     )
     if isinstance(status, str):
@@ -3729,9 +3886,7 @@ def _nested_repositories(root: Path) -> tuple[list[str], list[str]]:
     the guard's business and is never listed here, because the pathspec is
     the same two directories every other call site uses.
     """
-    listed = _git(
-        root, "ls-files", "-z", "--stage", "--", "docs/audits", "docs/impl-guides"
-    )
+    listed = _git(root, "ls-files", "-z", "--stage", "--", *ARTIFACT_PATHSPECS)
     if isinstance(listed, str):
         return [], [listed]
     if listed.returncode:
@@ -3895,7 +4050,7 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     errors.extend(
         f"{path}: a nested Git repository under a guarded tree brings "
         "configuration this guard cannot reach; move it outside "
-        "docs/audits/ and docs/impl-guides/"
+        f"{' and '.join(ARTIFACT_ROOTS)}"
         for path in nested
     )
     filter_config, filter_errors = _declared_filter_drivers(root)
@@ -3970,7 +4125,7 @@ def finding_severity(analysis: Analysis, finding_ref: str) -> str:
 
     path, _, finding = finding_ref.rpartition("#")
     for artifact in analysis.artifacts:
-        if artifact.path == path and artifact.active:
+        if artifact.ref_path == path and artifact.active:
             return artifact.severities.get(finding) or UNKNOWN_CELL
     return UNKNOWN_CELL
 
@@ -4266,10 +4421,150 @@ def _print_gate_plan(plan: StagedGatePlan) -> None:
     )
 
 
+class Migration(NamedTuple):
+    """What `migrate` would do, and the first thing that stops it.
+
+    `moved` is empty whenever `refusals` is not: the whole move is decided
+    before the first rename, because a half-migrated corpus is worse than an
+    unmigrated one.
+    """
+
+    moved: tuple[tuple[str, str], ...]
+    refusals: tuple[str, ...]
+
+
+def _committed_artifacts(root: Path) -> tuple[list[str], list[str]]:
+    """Lifecycle artifact paths the repository holds at HEAD, `--root`-relative.
+
+    No HEAD is not an error here: a repository with no commit has no committed
+    citation to break, which is precisely the repository this migration exists
+    to serve.
+    """
+
+    head = _git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD")
+    if isinstance(head, str):
+        return [], [head]
+    if head.returncode:
+        return [], []
+    listed = _git(
+        root,
+        "ls-tree",
+        "-r",
+        "--name-only",
+        "-z",
+        "--full-tree",
+        "--end-of-options",
+        "HEAD",
+        "--",
+        *ARTIFACT_PATHSPECS,
+    )
+    if isinstance(listed, str):
+        return [], [listed]
+    if listed.returncode:
+        return [], [f"cannot list committed artifacts: {listed.stderr.strip()}"]
+    return [record for record in listed.stdout.split("\0") if record], []
+
+
+def _first_committed_citation(
+    root: Path, committed: Sequence[str], moving: set[str]
+) -> tuple[str | None, list[str]]:
+    """The first committed ref naming a path this migration would move.
+
+    Ordered by citing path and then by position in it, so the same corpus names
+    the same citation on every run and on every machine. The subject is the
+    committed blob rather than the working tree: what cannot be repaired after
+    a move is the text Git has already frozen.
+
+    The raw cited path is what matters, never the canonical one — a committed
+    ref already written as `docs/plumbrule/audits/x.md` names where the file is
+    *going* and the move makes it right, while `docs/audits/x.md` names where it
+    is now and the move makes it wrong. Reading the canonical form here would
+    conflate the two and refuse the migration it is meant to allow.
+
+    The scan is the raw committed bytes, with no reader-visible masking: a path
+    named inside a fenced example goes just as stale as one named in a live row,
+    and for an operation that moves files the wider reading is the safe one.
+    """
+
+    errors: list[str] = []
+    for citing in sorted(committed):
+        blob = _git(root, "show", "--end-of-options", f"HEAD:{citing}")
+        if isinstance(blob, str):
+            errors.append(blob)
+            continue
+        if blob.returncode:
+            errors.append(f"cannot read {citing} at HEAD: {blob.stderr.strip()}")
+            continue
+        found = sorted(
+            (match.start(), match.group("path"), match.group(0))
+            for pattern in (GROUPED_REF, BACKTICK_REF, PLAIN_REF)
+            for match in pattern.finditer(blob.stdout)
+            if match.group("path") in moving
+        )
+        if found:
+            return f"{citing} cites {found[0][2]}", errors
+    return None, errors
+
+
+def migrate_to_toolkit_root(root: Path) -> Migration:
+    """Move this repository's artifacts under `docs/plumbrule/`, or say why not.
+
+    Opt-in and nothing else's business: no skill, no gate and no other command
+    in this module calls it, so an ordinary run never moves a file. It is the
+    escape for the repository that adopted the toolkit before the toolkit had
+    its own root, and it is honest about the repositories it cannot serve —
+    every committed lifecycle artifact is immutable, so a committed citation of
+    a path that moves can never be repaired, and the migration refuses rather
+    than leaving a frozen ref pointing at nothing.
+
+    The whole move is decided first and executed second, so a half-migrated
+    corpus is impossible. A destination that is already occupied needs no check
+    of its own: the occupying file is an artifact under the toolkit root with
+    the moving file's identity, which is exactly the collision `_discover`
+    refuses above, and a second check here would only restate it worse.
+    """
+
+    discovered, discover_errors = _discover(root)
+    if discover_errors:
+        return Migration((), tuple(discover_errors))
+    moving = sorted(
+        relative
+        for relative in (path.relative_to(root).as_posix() for path in discovered)
+        if relative.startswith(BARE_ARTIFACT_ROOTS)
+    )
+    if not moving:
+        return Migration((), ())
+    committed, listing_errors = _committed_artifacts(root)
+    if listing_errors:
+        return Migration((), tuple(listing_errors))
+    citation, scan_errors = _first_committed_citation(root, committed, set(moving))
+    if scan_errors:
+        return Migration((), tuple(scan_errors))
+    if citation is not None:
+        return Migration(
+            (),
+            (
+                f"a committed citation would be rewritten: {citation}. Every "
+                "committed lifecycle artifact is immutable, so that ref can never "
+                "be repaired; this repository keeps its existing root and both "
+                "roots resolve",
+            ),
+        )
+    planned = tuple(
+        (relative, f"{TOOLKIT_ROOT}{relative[len('docs/') :]}") for relative in moving
+    )
+    for source, destination in planned:
+        target = root / destination
+        target.parent.mkdir(parents=True, exist_ok=True)
+        (root / source).rename(target)
+    return Migration(planned, ())
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "command", choices=("check", "open", "closed", "cards", "gate-plan")
+        "command",
+        choices=("check", "open", "closed", "cards", "gate-plan", "migrate"),
     )
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument(
@@ -4358,6 +4653,25 @@ def main() -> int:
     if args.paths:
         print("ERROR: --path is accepted only by gate-plan", file=sys.stderr)
         return 1
+    if args.command == "migrate":
+        if args.base is not None:
+            print(
+                "ERROR: migrate moves files and does not accept --base",
+                file=sys.stderr,
+            )
+            return 1
+        migration = migrate_to_toolkit_root(root)
+        if migration.refusals:
+            for refusal in migration.refusals:
+                print(f"ERROR: {refusal}", file=sys.stderr)
+            return 1
+        for source, destination in migration.moved:
+            print(f"{source} -> {destination}")
+        print(
+            f"finding guard: migrated {len(migration.moved)} artifacts to "
+            f"{TOOLKIT_ROOT}; stage the moves and commit them yourself"
+        )
+        return 0
     observer = _MarkdownReadObserver() if args.observer_json else None
     previous_observer = _MARKDOWN_READ_OBSERVER
     _MARKDOWN_READ_OBSERVER = observer

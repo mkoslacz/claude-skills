@@ -25,6 +25,27 @@ exclusion: carry-forward is reviewer procedure until a dropped row triggers guar
 `## Expected effects` adds no closure: `verified` and a confirmed decision row remain the only two,
 and an unmet effect opens a new finding rather than mutating an earlier outcome.
 
+## Artifact roots
+
+A lifecycle artifact lives under one of two roots, and the checker resolves a cited path against
+both. In a repository the toolkit **newly enters**, artifacts are born under `docs/plumbrule/` —
+`docs/plumbrule/audits/`, `docs/plumbrule/impl-guides/` — so they stop sitting beside the project's
+own documentation, where a reader who does not know the skillset cannot tell them apart. A
+repository that **already carries** them under the bare `docs/audits/` and `docs/impl-guides/`
+keeps them exactly where they are: every committed lifecycle artifact is immutable, and here that
+meant 26,595 path citations across 900 frozen artifacts a physical move would have had to rewrite.
+
+Neither root is rewritten and neither is preferred at read time. `docs/audits/x.md#OP-01` and
+`docs/plumbrule/audits/x.md#OP-01` are the same identity, so a citation written before a
+repository migrated still resolves after it. A repository carrying both roots is legal and both are
+discovered; what is refused is the same basename under both, because one identity cannot be two
+files.
+
+Migration is opt-in and belongs to no skill: `python3 <resolved-toolkit>/references/finding_guard.py
+migrate --root {target-repository}` is the only thing that moves a file, and it refuses the instant
+a committed citation would be rewritten, naming the first one. An ordinary run of any skill moves
+nothing.
+
 ## Artifact names
 
 A lifecycle artifact's basename is `{scope-stem}-{role}-YYYYMMDD-HHMM.md`. `{role}` is `impl-guide`,
@@ -231,6 +252,19 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
   yours too.
 - A rejection closes only work no active guide plans. Overriding a live card would turn the escape
   hatch into a silent way to drop planned work, so such a row is an error.
+- **Abandoned planning is not active planning.** A finding every one of whose planning cards ran
+  and stopped short of `verified` is closable by an operator decision, because nothing is still
+  doing that work. The checker derives it and never reads it from the row: a guide planning the
+  finding is superseded when another guide *planning that same finding* carries a strictly later
+  minute stamp — the finding's own planning chain, never age, so a newer guide that does not plan it
+  supersedes nothing and an unstamped guide neither supersedes nor is superseded — and every card
+  that is not superseded must carry a `partial`, `failed` or `blocked` outcome. A card with no
+  recorded outcome, or only `not checked`, is work in flight and keeps the finding open. A
+  `verified` outcome anywhere disqualifies the finding outright: the verification already closed it
+  and no decision row takes that back. This narrows the rule above rather than excepting it, so it
+  reaches `landed` on the same terms; `discharged` remains the only declared exception. Measured on
+  `docs/audits/operator-findings-20260908-1150-unclosable-finding.md#OP-01`, where five cards across
+  five immutable guides held one finding open in perpetuity and every closure word refused it.
 - `discharged` is that rule's one exception and is narrower than it: the finding's planned work
   already landed, and one remaining card cannot legally reach `verified` — a DoD naming text inside
   a committed, immutable report, say. It carries its evidence in a mandatory sixth cell,

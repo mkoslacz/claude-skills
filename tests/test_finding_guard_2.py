@@ -4520,3 +4520,249 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                     [state for state, _, _ in GUARD.open_findings(analysis)],
                     ["unplanned", "unplanned"],
                 )
+
+
+# --- IMPL-8: a finding every guide abandoned ---------------------------------
+#
+# Stamped names throughout, because supersession is derived from a guide's own
+# minute stamp and an unstamped guide is deliberately outside the rule.
+
+ABANDONED_SOURCE = """# Review holding one abandoned finding
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| OP-01 | medium | carded four rounds, never verified |
+| OP-02 | low | planned by an unrelated later guide |
+
+## Handoff
+- Source: `operator request`
+- Scope: `OP-01, OP-02`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/abandoned-20260101-0900.md`
+"""
+
+ABANDONED_GUIDE = """# Guide {stamp}
+
+### IMPL-01: Do the thing
+**Source:** `docs/audits/abandoned-20260101-0900.md#{finding}`
+
+## Handoff
+- Source: `docs/audits/abandoned-20260101-0900.md`
+- Scope: `docs/audits/abandoned-20260101-0900.md#{finding}`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/abandoned-impl-guide-{stamp}.md`
+"""
+
+ABANDONED_VERIFICATION = """# Verification of {stamp}
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/abandoned-impl-guide-{stamp}.md#IMPL-01` | {outcome} | test:x |
+
+## Handoff
+- Source: `docs/impl-guides/abandoned-impl-guide-{stamp}.md`
+- Scope: `docs/impl-guides/abandoned-impl-guide-{stamp}.md#IMPL-01`
+- State: `{outcome}`
+- Evidence: `test:suite`
+- Next: `none`
+"""
+
+ABANDONED_DECISION = """# Operator decision
+
+## Finding decisions
+| Finding | Decision | Confirmed by | Reason | Revisit when |
+|---|---|---|---|---|
+| `docs/audits/abandoned-20260101-0900.md#OP-01` | rejected | operator, session 2026-09-08 | four rounds carded it and none ever verified; the work should not be done | a third party needs the capability |
+
+## Handoff
+- Source: `docs/audits/abandoned-20260101-0900.md`
+- Scope: `docs/audits/abandoned-20260101-0900.md#OP-01`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+CONFLICT_ERROR = "a rejection closes only work no active guide plans"
+
+
+@test_level(E2E_LEVEL)
+class AbandonedPlanningTests(_FindingGuardSupport, unittest.TestCase):
+    """IMPL-8: an operator decision can retire a finding every guide left terminal.
+
+    Measured as `…-1150-unclosable-finding.md#OP-01`. Each test writes the same
+    shape as that case — an earlier guide with no verification at all, a later
+    guide that recorded a non-`verified` outcome — and changes exactly one thing.
+    """
+
+    SOURCE_PATH = "docs/audits/abandoned-20260101-0900.md"
+    FINDING = f"{SOURCE_PATH}#OP-01"
+
+    def plan(self, root: Path, stamp: str, finding: str = "OP-01") -> None:
+        self.write(
+            root,
+            f"docs/impl-guides/abandoned-impl-guide-{stamp}.md",
+            ABANDONED_GUIDE.format(stamp=stamp, finding=finding),
+        )
+
+    def verify(self, root: Path, stamp: str, outcome: str) -> None:
+        self.write(
+            root,
+            f"docs/impl-guides/abandoned-verify-report-{stamp}.md",
+            ABANDONED_VERIFICATION.format(stamp=stamp, outcome=outcome),
+        )
+
+    def abandoned_corpus(self, root: Path) -> None:
+        """Four superseded plans with no verification, and a fifth that failed."""
+        self.write(root, self.SOURCE_PATH, ABANDONED_SOURCE)
+        for stamp in ("20260101-1151", "20260101-1244", "20260101-1818"):
+            self.plan(root, stamp)
+        self.plan(root, "20260101-1905")
+        self.plan(root, "20260106-2147")
+        self.verify(root, "20260106-2147", "failed")
+        self.write(
+            root, "docs/audits/operator-decisions-20260103-1000.md", ABANDONED_DECISION
+        )
+
+    def conflicts(self, analysis: object) -> list[str]:
+        return [error for error in analysis.errors if CONFLICT_ERROR in error]
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_finding_every_guide_left_terminal_is_retired_by_a_decision_row(
+        self,
+    ) -> None:
+        """The measured case: five planning cards, none ever `verified`.
+
+        Four of the five guides recorded no outcome at all, exactly as
+        `…-1151.md` and `…-1905.md` did; they are exempt because a later guide
+        planning the same finding took the work over. The one guide nothing
+        supersedes recorded `failed`, which is the terminal, non-verified state
+        the rule is about.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.abandoned_corpus(root)
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(self.conflicts(analysis), [])
+            self.assertEqual(analysis.errors, [])
+            self.assertIn(self.FINDING, analysis.decided)
+            self.assertNotIn(
+                self.FINDING,
+                [ref for _state, ref, _detail in GUARD.open_findings(analysis)],
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_card_in_a_guide_nothing_supersedes_and_nothing_verified_keeps_it_open(
+        self,
+    ) -> None:
+        """One card still in flight is enough, and it is the newest guide's card.
+
+        The corpus is the closing one plus a later plan with no verification.
+        That plan supersedes every other, carries no recorded outcome, and is
+        therefore live work — so the decision row is refused exactly as before.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.abandoned_corpus(root)
+            self.plan(root, "20260201-1000")
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(len(self.conflicts(analysis)), 1, analysis.errors)
+            self.assertIn(
+                "docs/impl-guides/abandoned-impl-guide-20260201-1000.md#IMPL-01",
+                self.conflicts(analysis)[0],
+            )
+            self.assertNotIn(self.FINDING, analysis.decided)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_verified_card_anywhere_refuses_the_route(self) -> None:
+        """`verified` disqualifies outright — including on a superseded guide.
+
+        The outcome is recorded against `…-1818`, which four later guides
+        supersede, so this is the direction that would be easiest to lose: the
+        check runs before supersession is considered, never after it.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.abandoned_corpus(root)
+            self.verify(root, "20260101-1818", "verified")
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(len(self.conflicts(analysis)), 1, analysis.errors)
+            self.assertNotIn(self.FINDING, analysis.decided)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_supersession_is_the_finding_s_own_planning_chain_and_not_age(
+        self,
+    ) -> None:
+        """A newer guide that plans something else takes part in nothing.
+
+        The corpus is the closing one plus a guide two months later that plans
+        `OP-02` and never touches `OP-01`. Reading supersession off corpus age
+        would make that unrelated guide the yardstick, leave no `OP-01` card at
+        or past it, and refuse a decision the finding's own planning chain
+        admits.
+
+        Measured while walking this card: an age-based derivation was green
+        against the first version of this test, because that version asserted a
+        *refusal* and over-refusing is what age-reading does. Asserting the
+        admission is what discriminates the two readings.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.abandoned_corpus(root)
+            self.plan(root, "20260301-1000", finding="OP-02")
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertIn(self.FINDING, analysis.decided)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_only_not_checked_is_an_abstention_and_keeps_the_finding_open(
+        self,
+    ) -> None:
+        """`not checked` settles nothing, the reading every other route already takes."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, self.SOURCE_PATH, ABANDONED_SOURCE)
+            self.plan(root, "20260101-1151")
+            self.verify(root, "20260101-1151", "not checked")
+            self.write(
+                root,
+                "docs/audits/operator-decisions-20260103-1000.md",
+                ABANDONED_DECISION,
+            )
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(len(self.conflicts(analysis)), 1, analysis.errors)
+            self.assertNotIn(self.FINDING, analysis.decided)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_route_closes_nothing_no_decision_row_names(self) -> None:
+        """The mechanism admits; it never closes on its own.
+
+        The same abandoned corpus without the decision report leaves the finding
+        open, which is what separates "retirable" from "retired".
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.abandoned_corpus(root)
+            (root / "docs/audits/operator-decisions-20260103-1000.md").unlink()
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(analysis.decided, set())
+            self.assertIn(
+                self.FINDING,
+                [ref for _state, ref, _detail in GUARD.open_findings(analysis)],
+            )

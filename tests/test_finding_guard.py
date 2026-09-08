@@ -7026,6 +7026,324 @@ class GateScopeDeclarationTests(unittest.TestCase):
         self.assertIn(CORPUS_SWEEP_SCOPE, str(refusal.exception))
 
 
+@test_level(E2E_LEVEL)
+class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
+    """IMPL-5: an artifact resolves under either root, and the move is opt-in.
+
+    A repository the toolkit newly enters is born under `docs/plumbrule/`; one
+    that already carries its artifacts under the bare `docs/` keeps them, because
+    every committed artifact is immutable. The four scenarios the card names are
+    one test each, and the two migration outcomes are the last two.
+    """
+
+    TOOLKIT = "docs/plumbrule"
+
+    def under_toolkit_root(self, root: Path) -> None:
+        """The same fixture, written under the toolkit root and cited under the bare one."""
+
+        self.write(root, f"{self.TOOLKIT}/audits/review.md", SOURCE)
+        self.write(root, f"{self.TOOLKIT}/impl-guides/guide.md", GUIDE)
+        self.write(root, f"{self.TOOLKIT}/impl-guides/impl.md", IMPLEMENTATION)
+        self.write(root, f"{self.TOOLKIT}/impl-guides/verify.md", VERIFICATION)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_repository_holding_only_the_toolkit_root_resolves_every_citation(
+        self,
+    ) -> None:
+        """The unit scenario: the file moved, the citation did not.
+
+        Every `**Source:**`, Scope and outcome ref in this fixture still names
+        `docs/audits/…` and `docs/impl-guides/…`, exactly as a committed,
+        immutable report would after a migration. Nothing was rewritten, so the
+        graph must be identical to the one the bare root produces — which the
+        last assertion states as an equality rather than as two counts.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.under_toolkit_root(root)
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                analysis.findings,
+                {"docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"},
+            )
+            self.assertEqual(
+                set(analysis.cards),
+                {
+                    "docs/impl-guides/guide.md#IMPL-01",
+                    "docs/impl-guides/guide.md#IMPL-02",
+                },
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_repository_holding_only_the_bare_root_is_unchanged(self) -> None:
+        """The established repository, which is this one: nothing about it moves."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.complete_fixture(root)
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                analysis.findings,
+                {"docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"},
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_repository_holding_both_roots_discovers_both_without_doubling_one(
+        self,
+    ) -> None:
+        """Both roots are walked; the same name under both is one identity too many.
+
+        The legal half puts the source under the toolkit root and the delivery
+        chain under the bare one, which is what a half-migrated repository looks
+        like. The refused half is the collision: two files claiming one ref.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, f"{self.TOOLKIT}/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(root, "docs/impl-guides/impl.md", IMPLEMENTATION)
+            self.write(root, "docs/impl-guides/verify.md", VERIFICATION)
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(len(analysis.findings), 2)
+            self.assertEqual(len(analysis.cards), 2)
+
+            self.write(root, "docs/audits/review.md", SOURCE)
+            collided = GUARD.analyze(root)
+
+            self.assertTrue(
+                any(
+                    "already holds the identity docs/audits/review.md" in error
+                    for error in collided.errors
+                ),
+                collided.errors,
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_ref_written_under_either_root_names_the_same_finding(self) -> None:
+        """The other direction: the citation moved, the file did not.
+
+        A guide authored in a migrated repository writes its refs under
+        `docs/plumbrule/`, and it must still name a source that physically sits
+        at the bare root — otherwise the two roots resolve only when the writer
+        happened to pick the one the file is under, which is not resolution.
+
+        Measured while walking this card: narrowing the ref pattern back to the
+        bare root alone left every other test here green, because they all cite
+        in bare form. This is the assertion that reddens on it.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(
+                root,
+                "docs/plumbrule/impl-guides/guide.md",
+                "# Guide written after a migration\n"
+                "\n"
+                "### IMPL-01: First\n"
+                "**Source:** `docs/plumbrule/audits/review.md#CR-01`\n"
+                "\n"
+                "## Handoff\n"
+                "- Source: `docs/plumbrule/audits/review.md`\n"
+                "- Scope: `docs/plumbrule/audits/review.md#CR-01`\n"
+                "- State: `planned`\n"
+                "- Evidence: `uncommitted`\n"
+                "- Next: `/start-impl docs/plumbrule/impl-guides/guide.md`\n",
+            )
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                analysis.cards["docs/impl-guides/guide.md#IMPL-01"].sources,
+                ("docs/audits/review.md#CR-01",),
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_migration_refuses_and_names_the_first_committed_citation(
+        self,
+    ) -> None:
+        """The established repository's honest answer, and it moves nothing.
+
+        `docs/audits/review.md` is read first and cites nothing under the roots;
+        the guide is next and its `**Source:**` ref is the first citation a move
+        would strand. Naming it is the whole value of the refusal — an operator
+        who is told only "no" cannot check the claim.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.complete_fixture(root)
+            self.git(root, "add", "-A")
+            self.git(root, "commit", "-qm", "artifacts")
+
+            code, stderr = self.run_guard_in_process(root, "migrate")
+
+            self.assertEqual(code, 1, stderr)
+            self.assertIn("docs/impl-guides/guide.md cites", stderr)
+            self.assertIn("docs/audits/review.md#CR-01", stderr)
+            self.assertTrue((root / "docs/audits/review.md").is_file())
+            self.assertFalse((root / self.TOOLKIT).exists())
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_migration_succeeds_where_no_committed_citation_would_move(
+        self,
+    ) -> None:
+        """The repository the toolkit newly enters: nothing is frozen yet, so it moves."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.complete_fixture(root)
+
+            code, stderr = self.run_guard_in_process(root, "migrate")
+
+            self.assertEqual(code, 0, stderr)
+            for relative in (
+                "audits/review.md",
+                "impl-guides/guide.md",
+                "impl-guides/impl.md",
+                "impl-guides/verify.md",
+            ):
+                with self.subTest(relative=relative):
+                    self.assertTrue((root / self.TOOLKIT / relative).is_file())
+                    self.assertFalse((root / "docs" / relative).exists())
+
+            analysis = GUARD.analyze(root)
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(len(analysis.findings), 2)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_every_other_migration_refusal_stops_before_a_rename(self) -> None:
+        """The three remaining ways to say no, and none of them moves anything.
+
+        A discovery error is not a migration input. An already-occupied
+        destination needs no check of its own — the occupying file is an
+        artifact carrying the moving file's identity, so `_discover`'s collision
+        refusal reaches it first, which is why this asserts that message rather
+        than one the migration would have had to restate. And `--base` names a
+        commit for a command that compares nothing.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.complete_fixture(root)
+            (root / "docs/audits/link.md").symlink_to(root / "docs/audits/review.md")
+
+            refused = GUARD.migrate_to_toolkit_root(root)
+
+            self.assertTrue(
+                any("symlinked artifact" in error for error in refused.refusals),
+                refused.refusals,
+            )
+            self.assertEqual(refused.moved, ())
+            (root / "docs/audits/link.md").unlink()
+
+            self.write(root, f"{self.TOOLKIT}/impl-guides/impl.md", IMPLEMENTATION)
+            occupied = GUARD.migrate_to_toolkit_root(root)
+
+            self.assertEqual(occupied.moved, ())
+            self.assertTrue(
+                any(
+                    "already holds the identity docs/impl-guides/impl.md" in error
+                    for error in occupied.refusals
+                ),
+                occupied.refusals,
+            )
+            self.assertTrue((root / "docs/impl-guides/guide.md").is_file())
+
+            code, stderr = self.run_guard_in_process(root, "migrate", "--base", "HEAD")
+            self.assertEqual(code, 1)
+            self.assertIn("does not accept --base", stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_git_that_cannot_answer_refuses_rather_than_migrating_blind(
+        self,
+    ) -> None:
+        """The two reads the refusal rests on, each wedged in turn.
+
+        Whether a committed citation exists is derived from `ls-tree` and
+        `show`. A migration that could not run either has not established that
+        no citation would be stranded, and moving files on that silence is the
+        one outcome worse than refusing — so each wedge must refuse, and the
+        bare root must still hold every artifact afterwards.
+        """
+        for subcommand in ("ls-tree", "show"):
+            with (
+                self.subTest(subcommand=subcommand),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.init_git(root)
+                self.complete_fixture(root)
+                self.git(root, "add", "-A")
+                self.git(root, "commit", "-qm", "artifacts")
+
+                code, stderr = self.run_guard_in_process(
+                    root, "migrate", wedge=self.wedged_git(subcommand)
+                )
+
+                self.assertEqual(code, 1, stderr)
+                self.assertIn("timed out", stderr)
+                self.assertTrue((root / "docs/audits/review.md").is_file())
+                self.assertFalse((root / self.TOOLKIT).exists())
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_repository_already_under_the_toolkit_root_has_nothing_to_move(
+        self,
+    ) -> None:
+        """Idempotence, and the reason it is not a special case.
+
+        Nothing sits under a bare root, so the planned move is empty and the run
+        succeeds having done nothing — the answer a second invocation must give.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.under_toolkit_root(root)
+
+            migration = GUARD.migrate_to_toolkit_root(root)
+
+            self.assertEqual((migration.moved, migration.refusals), ((), ()))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_no_ordinary_command_moves_a_file(self) -> None:
+        """The migration is never implicit — the edge case, read as a measurement.
+
+        `check`, `open` and `cards` are the commands every skill actually runs.
+        Running all three and then finding the tree byte-identical is what makes
+        "opt-in" a fact rather than a claim about call sites.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.complete_fixture(root)
+            before = sorted(
+                path.relative_to(root).as_posix()
+                for path in (root / "docs").rglob("*.md")
+            )
+
+            for command in ("check", "open", "cards"):
+                with self.subTest(command=command):
+                    code, stderr = self.run_guard_in_process(root, command)
+                    self.assertEqual(code, 0, stderr)
+
+            self.assertEqual(
+                sorted(
+                    path.relative_to(root).as_posix()
+                    for path in (root / "docs").rglob("*.md")
+                ),
+                before,
+            )
+            self.assertFalse((root / self.TOOLKIT).exists())
+
+
 # --- IMPL-24 repair: re-export what IMPL-5's shard split moved -----------------------
 #
 # `IV-02` (`…-2147-verify-report-20260907-0845.md`): `IMPL-5`'s shard split moved
