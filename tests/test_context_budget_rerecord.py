@@ -328,19 +328,30 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         self.assertIn(f"{target:,}", "\n".join(result["defects"]))
 
     def test_newly_owed_acknowledgement_refuses(self):
-        # Below 10% of the ceiling, while still above the separate 1.10 floor.
-        # `review` rather than `experience`: since a mandatory-path file grew enough to
-        # put `experience` under the line in the live tree, that family is already owed
-        # at base and cannot demonstrate becoming *newly* owed. `review` still starts
-        # above the fraction, so growing it under the line is the case this test is for.
-        ceiling = self.budget["families"]["review"]["ceiling_bytes"]
+        # Below 10% of the ceiling, while still above the separate 1.10 floor. Pick
+        # whichever family currently has the largest live headroom share, derived from
+        # `self.live.maxima` and `self.budget`, so a family already under the line in
+        # the live tree — which cannot demonstrate becoming *newly* owed — is never the
+        # one a hard-coded name would remove by crossing the line itself.
+        family = max(
+            self.budget["families"],
+            key=lambda name: (
+                (
+                    self.budget["families"][name]["ceiling_bytes"]
+                    - self.live.maxima[name][0]
+                )
+                / self.budget["families"][name]["ceiling_bytes"]
+            ),
+        )
+        ceiling = self.budget["families"][family]["ceiling_bytes"]
+        skill = self.live.maxima[family][1]
         size = ceiling * 9 // 10 + 1
         self.grow(
-            "redo-code-review/SKILL.md",
-            size - self.live.maxima["review"][0],
+            f"{skill}/SKILL.md",
+            size - self.live.maxima[family][0],
             align=False,
         )
-        self.assert_refused(contains=f"review has {ceiling - size:,} B of headroom")
+        self.assert_refused(contains=f"{family} has {ceiling - size:,} B of headroom")
 
     def test_old_since_refuses_instead_of_rewriting_attribution(self):
         result = self.assert_refused(
@@ -411,21 +422,29 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         self.assert_refused(contains="context ledger publishes no figures for `review`")
 
     def test_existing_acknowledgement_is_not_silently_rewritten(self):
-        # No family currently sits below the headroom_rule_fraction, so first grow the
-        # maximum skill until its family does, then record a matching acknowledgement —
-        # mirroring the fixed state `design` used to carry before it left the fixture —
-        # before the one extra byte that makes the recorded figure stale.
-        self.grow("redo-code-review/SKILL.md", 29_890, align=False)
+        # Derived, not tuned: grow `review` to 5% headroom — half the fixture's
+        # `headroom_rule_fraction` — so it sits below the line regardless of where the
+        # live tree's own maximum currently is, then record an acknowledgement that is
+        # deliberately one byte off that headroom before the extra byte that makes the
+        # recorded figure stale.
+        ceiling = self.budget["families"]["review"]["ceiling_bytes"]
+        target = ceiling * 19 // 20
+        self.grow(
+            "redo-code-review/SKILL.md",
+            target - self.live.maxima["review"][0],
+            align=False,
+        )
+        stale = ceiling - target + 1
         self.edit_budget(
             lambda budget: budget["families"]["review"].__setitem__(
                 "headroom_acknowledgement",
-                "20,000 B — test-only acknowledgement pinned to this family's "
+                f"{stale:,} B — test-only acknowledgement pinned to this family's "
                 "live headroom.",
             )
         )
         self.grow("redo-code-review/SKILL.md", 1, align=False)
         self.assert_refused(
-            contains="review's headroom_acknowledgement leads with 20,000 B"
+            contains=f"review's headroom_acknowledgement leads with {stale:,} B"
         )
 
     def test_missing_or_duplicate_literal_anchor_refuses(self):

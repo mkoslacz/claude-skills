@@ -56,6 +56,7 @@ from tests.test_review_cycle_phase_contract import CONTRACT as PHASE_CONTRACT
 from tests.test_skill_behaviour import (
     findings_emitters,
     invocation_text,
+    load_fixture,
     mandatory_references,
     skill_texts,
 )
@@ -5761,6 +5762,127 @@ class SpecificationTwoCommitRouteTests(unittest.TestCase):
             "references/review-lifecycle.md carries no `### Staged role gate` section",
             specification_commit_route_defects(self.brief(), "# nothing here\n"),
         )
+
+
+def literal_skill_growth_defects(source: str, own_skills: frozenset[str]) -> list[str]:
+    """`tests/test_context_budget_rerecord.py`'s `self.grow` calls must derive their
+    byte counts from the live tree, never hand-tune one against a named skill file — a
+    tuned literal is exercised by accident of today's tree and stops being exercised
+    the moment the tree's own maxima move past it (round 18 `OP-03`, `F-83`). Walks the
+    same shape the finding's own `Read how` cell does: a `self.grow(...)` call whose
+    first two positional arguments are both literal constants, the first a path whose
+    leading segment names a real skill and the second a literal `int`.
+
+    A magnitude of exactly 1 (or -1) is exempt: it is the round's own surviving
+    residual (round 18 `OP-03` step 6, `test_existing_acknowledgement_is_not_...`'s
+    "one extra byte that makes the recorded figure stale"), a structural one-byte nudge
+    rather than a value tuned to land inside a specific margin window — it is not
+    "hand-tuned" in the sense the finding names, because it works identically at any
+    starting size instead of only within a window today's tree happens to sit in. Any
+    other literal magnitude is exactly the class the finding describes and is flagged.
+    """
+    tree = ast.parse(source)
+    offenders: list[str] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.FunctionDef) and node.name.startswith("test_")):
+            continue
+        for call in ast.walk(node):
+            if not (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and call.func.attr == "grow"
+                and len(call.args) > 1
+            ):
+                continue
+            path_arg, count_arg = call.args[0], call.args[1]
+            if not (
+                isinstance(path_arg, ast.Constant)
+                and isinstance(path_arg.value, str)
+                and isinstance(count_arg, ast.Constant)
+                and isinstance(count_arg.value, int)
+                and abs(count_arg.value) > 1
+            ):
+                continue
+            if path_arg.value.split("/")[0] in own_skills:
+                offenders.append(node.name)
+    return sorted(set(offenders))
+
+
+class ContextBudgetGrowLiteralAuditTests(unittest.TestCase):
+    """The reader that makes round 18 `OP-03`'s repair durable: a hand-tuned
+    `self.grow` literal against a named skill file is refused by class, not caught
+    once and left to recur the next time the tree's maxima move."""
+
+    def own_skills(self) -> frozenset[str]:
+        families = load_fixture("families.json")["families"]
+        return frozenset(
+            skill for spec in families.values() for skill in spec["skills"]
+        )
+
+    def module_source(self) -> str:
+        return (ROOT / "tests" / "test_context_budget_rerecord.py").read_text(
+            encoding="utf-8"
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_live_module_carries_no_hand_tuned_skill_growth(self) -> None:
+        self.assertEqual(
+            literal_skill_growth_defects(self.module_source(), self.own_skills()), []
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_reintroduced_literal_is_named(self) -> None:
+        skill = sorted(self.own_skills())[0]
+        source = (
+            "class T:\n"
+            "    def test_reintroduced(self):\n"
+            f"        self.grow('{skill}/SKILL.md', 29_890, align=False)\n"
+        )
+        self.assertEqual(
+            literal_skill_growth_defects(source, self.own_skills()),
+            ["test_reintroduced"],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_one_byte_exemption_is_tight(self) -> None:
+        skill = sorted(self.own_skills())[0]
+
+        def source_for(count: int) -> str:
+            return (
+                "class T:\n"
+                "    def test_pinned(self):\n"
+                f"        self.grow('{skill}/SKILL.md', {count}, align=False)\n"
+            )
+
+        own = self.own_skills()
+        self.assertEqual(literal_skill_growth_defects(source_for(1), own), [])
+        self.assertEqual(literal_skill_growth_defects(source_for(-1), own), [])
+        self.assertEqual(
+            literal_skill_growth_defects(source_for(2), own), ["test_pinned"]
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_derived_growth_call_is_not_flagged(self) -> None:
+        skill = sorted(self.own_skills())[0]
+        source = (
+            "class T:\n"
+            "    def test_derived(self):\n"
+            "        self.grow(\n"
+            f"            '{skill}/SKILL.md',\n"
+            "            target - self.live.maxima['x'][0],\n"
+            "            align=False,\n"
+            "        )\n"
+        )
+        self.assertEqual(literal_skill_growth_defects(source, self.own_skills()), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_literal_count_against_a_non_skill_path_is_not_flagged(self) -> None:
+        source = (
+            "class T:\n"
+            "    def test_mandatory_path(self):\n"
+            "        self.grow('references/review-lifecycle.md', 19)\n"
+        )
+        self.assertEqual(literal_skill_growth_defects(source, self.own_skills()), [])
 
 
 if __name__ == "__main__":
