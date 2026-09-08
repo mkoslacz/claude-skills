@@ -506,7 +506,8 @@ never once per wave.
 | `docs/impl-guides/{guide}.md#IMPL-02` | failed | exact blocker |
 
 Allowed outcomes: `implemented`, `failed`, `skipped`, `blocked`. Include every requested card
-exactly once.
+exactly once. An Evidence cell quoting a mapping literal must name, beside it, the same commit as
+this report's own `Result commit` — `render_report` refuses one naming no commit or a different one.
 For a repair, `Verification feedback` must equal the admitted verification-chain head,
 `Previous verification-chain head` must equal that same feedback path, and the first pass records
 `none`,

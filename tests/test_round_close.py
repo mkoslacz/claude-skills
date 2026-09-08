@@ -834,6 +834,62 @@ class RoundCloseReportTests(unittest.TestCase):
         )
         self.assertIn("a commit", rendered)
 
+    def test_evidence_quoting_a_mapping_literal_without_a_commit_refuses(
+        self,
+    ) -> None:
+        # IMPL-4 (round 18): round 16's report quoted a reading like
+        # `{'ownership_guard_line': 424242}` with no commit naming it, and
+        # nothing refused. The card dict is a literal, not a mutation, so
+        # IV-01's own AST reader (a tracked `tests/*.py` file building an
+        # `evidence` cell that quotes a mapping literal) finds it.
+        facts = self.facts(["IMPL-1"])
+        facts["cards"] = [
+            {
+                "card": "docs/impl-guides/guide.md#IMPL-1",
+                "outcome": "implemented",
+                "evidence": "reading re-run: {'ownership_guard_line': 424242}",
+            }
+        ]
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            subject.render_report(self.template, self.guide, facts)
+        message = str(raised.exception)
+        self.assertIn("IMPL-1", message)
+        self.assertIn("quotes a mapping literal", message)
+        self.assertIn("no commit", message)
+
+    def test_evidence_quoting_a_mapping_literal_naming_a_different_commit_refuses(
+        self,
+    ) -> None:
+        facts = self.facts(["IMPL-1"])
+        facts["summary"]["Result commit"] = "`abc1234`"
+        facts["cards"] = [
+            {
+                "card": "docs/impl-guides/guide.md#IMPL-1",
+                "outcome": "implemented",
+                "evidence": "reading re-run: {'x': 1} at `deadbee`",
+            }
+        ]
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            subject.render_report(self.template, self.guide, facts)
+        message = str(raised.exception)
+        self.assertIn("`deadbee`", message)
+        self.assertIn("`abc1234`", message)
+
+    def test_evidence_quoting_a_mapping_literal_naming_the_report_s_own_commit_is_accepted(
+        self,
+    ) -> None:
+        facts = self.facts(["IMPL-1"])
+        facts["summary"]["Result commit"] = "`abc1234567`"
+        facts["cards"] = [
+            {
+                "card": "docs/impl-guides/guide.md#IMPL-1",
+                "outcome": "implemented",
+                "evidence": "reading re-run: {'x': 1} at `abc1234`",
+            }
+        ]
+        rendered = subject.render_report(self.template, self.guide, facts)
+        self.assertIn("{'x': 1} at `abc1234`", rendered)
+
 
 class RoundCloseFactsShapeTests(unittest.TestCase):
     """IMPL-4: the Card walk header and Handoff Source shapes are pinned.

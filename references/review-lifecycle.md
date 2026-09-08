@@ -101,6 +101,11 @@ An implementation report contains one compact row per attempted card:
 
 Allowed implementation outcomes: `implemented`, `failed`, `skipped`, `blocked`.
 
+An Evidence cell that quotes a mapping literal (a pasted reading, `{...}`) must name, in a backtick
+span beside it, the same commit as the report's own `Result commit` label — `render_report` refuses
+a cell that quotes one naming no commit or a different one, so a reading copied from an earlier
+worktree can never ship unchallenged. Reader: `RoundCloseReportTests` in `tests/test_round_close.py`.
+
 A report sentence that asserts the state of another lifecycle artifact is a checkable claim about
 the tree the report is committed into, not prose, and must resolve there. Both halves are bound
 separately, because they are two different artifacts: a failure-register row id the report claims
