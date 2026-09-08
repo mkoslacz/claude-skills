@@ -446,8 +446,10 @@ def collect_record_paths(
 ) -> list[Path]:
     """Return the record files named, from explicit paths or one directory.
 
-    Nothing is discovered beyond the directory the caller named: there is no
-    search for which round a record belongs to.
+    Directory discovery keeps generic runtime ``.jsonl`` records while
+    excluding the launcher's sibling ``-events.jsonl`` stream.  Nothing is
+    discovered beyond the directory the caller named: there is no search for
+    which round a record belongs to.
     """
 
     paths: list[Path] = []
@@ -458,7 +460,14 @@ def collect_record_paths(
     if directory is not None:
         if not directory.is_dir():
             raise TierHonouringError(f"records directory does not exist: {directory}")
-        paths.extend(sorted(directory.glob("*.jsonl")))
+        paths.extend(
+            sorted(
+                path
+                for path in directory.iterdir()
+                if path.name.endswith(".jsonl")
+                and not path.name.endswith("-events.jsonl")
+            )
+        )
     unique: list[Path] = []
     seen: set[Path] = set()
     for path in paths:

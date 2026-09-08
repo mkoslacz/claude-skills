@@ -463,6 +463,23 @@ class CodexWaveTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(prepared.agents[0].record.read_text()), outcomes[0])
 
+    def test_record_directory_excludes_codex_events_but_keeps_other_jsonl_records(
+        self,
+    ) -> None:
+        fixture = WaveFixture(self)
+        fixture.records.mkdir()
+        native = fixture.records / "agent-1-native.jsonl"
+        events = fixture.records / "agent-1-events.jsonl"
+        other_runtime = fixture.records / "agent-2.jsonl"
+        for path in (native, events, other_runtime):
+            path.write_text("{}\n", encoding="utf-8")
+
+        paths = tier_honouring.collect_record_paths(
+            directory=fixture.records, explicit=()
+        )
+
+        self.assertEqual(paths, [native, other_runtime])
+
     def test_pre_start_failure_does_not_abandon_a_started_peer(self) -> None:
         fixture = WaveFixture(self)
         prepared = subject.prepare_wave(
@@ -782,6 +799,152 @@ class CloseFixture:
 
 class CodexWaveCloseTests(unittest.TestCase):
     """IMPL-8: the closing half of a wave is this tool, not a rewritten script."""
+
+    def test_a_self_launched_wave_closes_through_integration(self) -> None:
+        """Regression for
+        ``docs/impl-guides/operator-findings-20260908-1112-round-21-package-impl-guide-20260908-1205-verify-report-20260908-1633.md#IV-01``.
+        """
+
+        fixture = WaveFixture(self)
+
+        class Client:
+            def __init__(
+                self, _path: Path, _timeout: float, _barrier: Any, log: Any
+            ) -> None:
+                self.log = log
+                self.thread_id: str | None = None
+                self.turn_id: str | None = None
+
+            def initialize(self) -> None:
+                self.log.write('{"type":"initialized"}\n')
+                self.log.flush()
+
+            def close(self) -> None:
+                pass
+
+        def run_fake(
+            client: Client, *, model: str, effort: str, **_: Any
+        ) -> tuple[dict[str, Any], int]:
+            label = Path(client.log.name).name.removesuffix("-events.jsonl")
+            client.thread_id = f"thread-{label}"
+            client.turn_id = f"turn-{label}"
+            client.log.write('{"type":"turn/completed"}\n')
+            client.log.flush()
+            rollout_path = fixture.directory / f"{label}-rollout.jsonl"
+            assert client.thread_id is not None
+            rollout(rollout_path, client.thread_id, model, effort)
+            return (
+                {
+                    "threadId": client.thread_id,
+                    "path": str(rollout_path),
+                    "status": "completed",
+                },
+                0,
+            )
+
+        with (
+            redirect_stdout(io.StringIO()),
+            patch.object(
+                subject, "read_live_catalogue", return_value=seven_model_catalogue()
+            ),
+            patch.object(subject, "_WaveAppServer", Client),
+            patch.object(subject, "run_thread", side_effect=run_fake),
+        ):
+            launched = subject.execute_wave(
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.records,
+                worktrees=fixture.worktrees,
+                socket_path=fixture.directory / "unused.sock",
+                timeout=5,
+                prompt_files=fixture.prompts[:2],
+            )
+        self.assertEqual(
+            sorted(path.name for path in fixture.records.glob("*-events.jsonl")),
+            ["agent-1-events.jsonl", "agent-2-events.jsonl"],
+        )
+
+        ownership = round_evidence.plan_ownership(
+            fixture.guide.read_text(encoding="utf-8"), 1
+        )
+        messages: list[Path] = []
+        for row in launched["agents"]:
+            filename = ownership[row["agent"]][0]
+            worktree = Path(row["worktree"])
+            (worktree / filename).write_text(
+                f"# {filename}\n# {row['agent']} returned this\n",
+                encoding="utf-8",
+            )
+            message = (
+                fixture.directory / f"{row['agent'].replace(' ', '-')}-message.txt"
+            )
+            message.write_text(f"feat: {filename} fixture output\n", encoding="utf-8")
+            messages.append(message)
+
+        first = subject.close_wave(
+            root=fixture.root,
+            guide=fixture.guide,
+            wave=1,
+            base=fixture.base,
+            records=fixture.records,
+            worktrees=fixture.worktrees,
+            message_files=messages,
+        )
+        integration_base = first["head"]
+        record = (
+            fixture.root
+            / "docs"
+            / "impl-guides"
+            / "report-impl-report-20260802-2332.md"
+        )
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(
+            "# Implementation Report — self-launched wave fixture\n\n"
+            "## Card results\n"
+            "| Card | Outcome | Evidence |\n"
+            "|---|---|---|\n"
+            "| `docs/impl-guides/guide.md#IMPL-1` | implemented | commit |\n"
+            "| `docs/impl-guides/guide.md#IMPL-2` | implemented | commit |\n\n"
+            "## Handoff\n"
+            "- Source: `docs/impl-guides/guide.md`\n"
+            "- Scope: `docs/impl-guides/guide.md#{IMPL-1,IMPL-2}`\n"
+            "- State: `implemented`\n"
+            "- Evidence: `abc123`\n"
+            "- Next: `none`\n",
+            encoding="utf-8",
+        )
+        git(fixture.root, "add", "docs/impl-guides/report-impl-report-20260802-2332.md")
+        git(fixture.root, "commit", "--quiet", "-m", "docs: self-launched round record")
+
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = subject.main(
+                [
+                    "close",
+                    "--guide",
+                    str(fixture.guide),
+                    "--wave",
+                    "1",
+                    "--base",
+                    fixture.base,
+                    "--root",
+                    str(fixture.root),
+                    "--records",
+                    str(fixture.records),
+                    "--worktrees",
+                    str(fixture.worktrees),
+                    "--integration",
+                    "--integration-base",
+                    integration_base,
+                ]
+            )
+
+        self.assertEqual(code, 0, err.getvalue())
+        second = json.loads(out.getvalue())
+        self.assertEqual(second["wave_gate_exit"], 0)
+        self.assertEqual(second["tier_honouring_exit"], 0)
 
     def test_a_two_writer_wave_closes_through_the_tool_end_to_end(self) -> None:
         fixture = CloseFixture(self)
