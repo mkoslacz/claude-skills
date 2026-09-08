@@ -954,6 +954,46 @@ class RoundEvidenceTests(unittest.TestCase):
             ),
         )
 
+    DECLARED_ONLY = "ops/declared-only.txt"
+
+    def test_a_declaration_reaches_the_collection_it_widens(self) -> None:
+        # OP-05 (round-17 package): the fourth boundary source came from argv and was
+        # written into no artifact, so the same fixture round produced byte-identical
+        # canonical JSON with and without a load-bearing declaration. The differential
+        # this test runs is the finding's own reading: the two collections must differ,
+        # and the declared path must be readable back under `integration_declaration`.
+        plan, snapshots, _, admitted = self.two_commit_fixture()
+        wide = evidence.generate_round(
+            self.root, plan, 1, snapshots, admitted, None, None, [self.DECLARED_ONLY]
+        )
+        plain = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        self.assertNotEqual(
+            evidence.canonical_json(wide), evidence.canonical_json(plain)
+        )
+        self.assertEqual(wide["integration_declaration"], [self.DECLARED_ONLY])
+        # The declaration is recorded as passed, whether or not a writer produced it:
+        # an unused declaration is the one a reviewer most needs to see.
+        self.assertNotIn(
+            self.DECLARED_ONLY,
+            [path for row in wide["receipts"] for path in row["actual_changed_paths"]],
+        )
+        self.assertIn(
+            self.DECLARED_ONLY,
+            evidence.integration_boundary(
+                evidence.plan_ownership(plan, 1), [self.DECLARED_ONLY]
+            ),
+        )
+
+    def test_no_declaration_leaves_the_collection_key_absent(self) -> None:
+        # The mirror, and what keeps the four-key `collect` assertion above exact: a
+        # round declaring nothing carries no `integration_declaration` at all.
+        plan, snapshots, _, admitted = self.two_commit_fixture()
+        plain = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        self.assertNotIn("integration_declaration", plain)
+        self.assertEqual(
+            set(plain), {"manifest", "terminal_records", "receipts", "writers"}
+        )
+
     def test_the_reference_names_every_source_the_boundary_unions(self) -> None:
         # IMPL-5 (…-0007), the repair round. That card's step 3 put the widening
         # in `references/review-lifecycle.md` so it would be reviewable text; the

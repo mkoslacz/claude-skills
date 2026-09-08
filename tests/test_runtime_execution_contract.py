@@ -1011,6 +1011,14 @@ GUIDE_BASENAME = re.compile(r"-impl-guide-(\d{8})-(\d{4})\.md$")
 # committed at this boundary is their immutable measured fixture; guides added after
 # it, including a staged-new guide with no adding commit yet, must satisfy both readers.
 GUIDE_REMOVAL_RULE_BOUNDARY_COMMIT = "d5faab98b7dcb1ab346ce6a3fb939103da04cf7b"
+# The producing base of the modification-ownership rule, kept separate from the removal
+# boundary above on purpose: round 16's guide is committed, immutable, and carries the
+# breaches this rule measures, so appending the new reader to the removal sweep would
+# redden on artifacts nobody may edit. Guides added after this boundary, a staged-new
+# guide included, must satisfy `card_required_modification_path_defects`.
+GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT = (
+    "d885d8bdbadc1199c42ee02b3a02fdeaf8198c26"
+)
 # The 2026-08-17 recurrence, which is what separates prevention from detection: the
 # precondition fired and the wave was wasted anyway, because "stop" was the only
 # prescribed outcome. Pinned the way the first incident's commit is — the rule stays
@@ -2208,6 +2216,98 @@ def card_required_removal_path_defects(guide: str) -> list[str]:
             if line is not None and not _path_covered(path, line):
                 defects.append(
                     f"card {identifier} must remove `{path}`, but its agent line "
+                    "omits it"
+                )
+    return defects
+
+
+# `OP-03` (round-17 package): creation and removal were the only two path kinds derived
+# from a card's own instruction, so a card could be handed a `#### Scope` its own
+# `#### What to do` cannot be executed inside — and no reader could see it. Measured on
+# round 16's committed guide: the two readers above report 0 defects while 5 of its 10
+# cards name a tracked repository path in `#### What to do` that their own `#### Scope`
+# does not cover, two of `IMPL-1`'s unambiguously ("Make `impl-verify/SKILL.md:385`
+# route its pre-launch check …", "Add a `--capture-owner` argument to
+# `tools/lifecycle_gate_dispatch.py`'s dispatch parser"). Modification is therefore the
+# third instruction-derived kind, read exactly as the other two are.
+#
+# The intervening text may carry a backticked span that is not a path — `--capture-owner`
+# sits between the verb and the module in the second measured case — so a non-path span
+# does not break the run between a change verb and the path it introduces. A tracked
+# path is the whole subject: an untracked name in an instruction is a creation, which
+# `CREATION_TARGET` above already owns.
+MODIFICATION_TARGET = re.compile(
+    r"(?<!no )(?<!not )(?<!never )(?<!nothing )"
+    r"\b(?:add|adds|adding|amend|amends|change|changes|edit|edits|extend|extends|"
+    r"give|gives|make|makes|modify|modifies|parameterise|parameterize|replace|"
+    r"replaces|rewrite|rewrites|update|updates)\b"
+    r"(?:[^`\n.;—]|`[^`/\n]*`){0,120}?`([^`\n]*/[^`\n]*)`",
+    re.IGNORECASE,
+)
+
+
+def tracked_repository_paths() -> frozenset[str]:
+    """Every path `git ls-files` reports, empty outside a Git work tree."""
+    return frozenset(git_lines("ls-files", "-z") or ())
+
+
+def _instruction_path(span: str) -> str:
+    """A backticked instruction target reduced to the repository path it names.
+
+    Instructions address a file by line (`impl-verify/SKILL.md:385`) or by symbol
+    (`tools/round_close.py::integrate`); both are the same path to a `#### Scope`.
+    """
+    return span.split("::")[0].split(":")[0].strip()
+
+
+def required_modification_paths(block: str, tracked: Collection[str]) -> list[str]:
+    """Tracked repository paths the card's own instruction requires it to change."""
+    paths: list[str] = []
+    instruction = card_subsection(block, "What to do")
+    for match in MODIFICATION_TARGET.finditer(instruction):
+        path = _instruction_path(match.group(1))
+        if (
+            REPOSITORY_PATH.fullmatch(path) is not None
+            and path in tracked
+            and path not in paths
+        ):
+            paths.append(path)
+    return paths
+
+
+def card_required_modification_path_defects(guide: str) -> list[str]:
+    """Every required modification path missing from Scope or the owning agent line."""
+    tracked = tracked_repository_paths()
+    plan = execution_plan_section(guide)
+    declared_by_card: dict[str, set[str] | None] = {}
+    for entries in agent_entries_by_wave(plan).values():
+        for entry in entries:
+            files_field = AGENT_FILES_FIELD.search(entry)
+            card_list = AGENT_CARD_LIST.search(entry)
+            if files_field is None or card_list is None:
+                continue
+            raw = files_field.group(1)
+            if _is_none_field(raw):
+                declared: set[str] | None = set()
+            else:
+                found = _backtick_paths(raw)
+                declared = set(found) if found else None
+            for identifier in card_list.group(1).replace(" ", "").split(","):
+                declared_by_card[identifier] = declared
+
+    defects: list[str] = []
+    for identifier, block in implementation_card_blocks(guide):
+        scope = set(_backtick_paths(card_subsection(block, "Scope")))
+        line = declared_by_card.get(identifier)
+        for path in required_modification_paths(block, tracked):
+            if not _path_covered(path, scope):
+                defects.append(
+                    f"card {identifier} must change `{path}`, but its "
+                    "`#### Scope` omits it"
+                )
+            if line is not None and not _path_covered(path, line):
+                defects.append(
+                    f"card {identifier} must change `{path}`, but its agent line "
                     "omits it"
                 )
     return defects
@@ -9364,6 +9464,43 @@ class ExecutionPlanTierTests(unittest.TestCase):
             with self.assertRaises(AssertionError, msg=clause):
                 self.assert_card_format_binds_context_and_dod(relocated)
 
+    # IMPL-2 (round-17 package, OP-03): modification joins creation and removal as the
+    # third instruction-derived path kind. Its clause lives in the agent-line section,
+    # before `## IMPLEMENTATION CARD FORMAT` and beside the two derivation sentences it
+    # extends, so it is deliberately **not** an entry in
+    # `CARD_FORMAT_PROVENANCE_CLAUSES` above — that reader slices the card-format span
+    # and a clause outside it fails by construction. It carries the same
+    # presence-plus-mutation pair here instead.
+    SCOPE_MODIFICATION_CLAUSES = (
+        "A tracked path a card's own `#### What to do` requires it to change is "
+        "derived from that instruction and unioned into the card's `#### Scope` and "
+        "its agent line too",
+        "where a scoped file's target bytes are asserted by a test module, that "
+        "module is unioned in as well, derived by reading which tracked `tests/*.py` "
+        "name that path, never from a written list",
+    )
+
+    def assert_agent_line_derives_a_modification(self, planner: str) -> None:
+        prose = " ".join(planner.split())
+        for clause in self.SCOPE_MODIFICATION_CLAUSES:
+            self.assertIn(
+                clause,
+                prose,
+                "the agent-line section must derive a required modification path "
+                "from the card's own instruction, and union in the module that pins "
+                f"the scoped file's bytes; missing: {clause!r}",
+            )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_agent_line_section_derives_a_required_modification_path(self) -> None:
+        planner = self.planner()
+        self.assert_agent_line_derives_a_modification(planner)
+        for clause in self.SCOPE_MODIFICATION_CLAUSES:
+            with self.assertRaises(AssertionError, msg=clause):
+                self.assert_agent_line_derives_a_modification(
+                    self.without_clause(planner, clause)
+                )
+
     # IMPL-3 (round-16 package, OP-03): the fourth provenance clause above obliges
     # a card to name a `corpus-sweep`'s module in its own DoD, but that obligation
     # is satisfiable only while some `GATE_COMMANDS` module still declares one. This
@@ -10368,6 +10505,131 @@ class RequiredRemovalPathTests(unittest.TestCase):
                 )
             )
         self.assertEqual(defects, [])
+
+
+MODIFICATION_PATH_GUIDE_TEMPLATE = """### IMPL-1: A card that changes a file
+
+**Wave:** 1
+
+#### What to do
+
+1. Add a `--capture-owner` argument to `{target}`'s dispatch parser.
+
+#### Scope
+- Files: `{owned}`
+- New files: none
+
+## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 1 — Workstream A: dispatch** — IMPL-1 — files: `{owned}` \
+— complexity: S — reasoning: standard
+"""
+
+
+class RequiredModificationPathTests(unittest.TestCase):
+    """OP-03 (round-17 package): a card's Scope must reach the bytes it must change."""
+
+    MEASURED_GUIDE = (
+        "docs/impl-guides/operator-findings-20260907-2340-round-16-package-"
+        "impl-guide-20260908-0007.md"
+    )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_undeclared_modification_names_both_missing_ownership_sides(
+        self,
+    ) -> None:
+        guide = MODIFICATION_PATH_GUIDE_TEMPLATE.format(
+            target="tools/lifecycle_gate_dispatch.py", owned="tools/round_close.py"
+        )
+        self.assertEqual(
+            card_required_modification_path_defects(guide),
+            [
+                "card IMPL-1 must change `tools/lifecycle_gate_dispatch.py`, but its "
+                "`#### Scope` omits it",
+                "card IMPL-1 must change `tools/lifecycle_gate_dispatch.py`, but its "
+                "agent line omits it",
+            ],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_path_the_scope_and_agent_line_grant_is_not_a_defect(self) -> None:
+        guide = MODIFICATION_PATH_GUIDE_TEMPLATE.format(
+            target="tools/lifecycle_gate_dispatch.py",
+            owned="tools/lifecycle_gate_dispatch.py",
+        )
+        self.assertEqual(card_required_modification_path_defects(guide), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_untracked_name_is_a_creation_and_not_this_readers_business(
+        self,
+    ) -> None:
+        guide = MODIFICATION_PATH_GUIDE_TEMPLATE.format(
+            target="tools/no_such_module_here.py", owned="tools/round_close.py"
+        )
+        self.assertEqual(card_required_modification_path_defects(guide), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_negated_instruction_names_no_modification(self) -> None:
+        """`No entry in X is needed` is the shape a planner uses to say a path is
+        deliberately untouched; reading it as a change obligation would oblige every
+        such card to grant a file nothing edits."""
+        guide = MODIFICATION_PATH_GUIDE_TEMPLATE.format(
+            target="tools/lifecycle_gate_dispatch.py", owned="tools/round_close.py"
+        ).replace(
+            "1. Add a `--capture-owner` argument to "
+            "`tools/lifecycle_gate_dispatch.py`'s dispatch parser.",
+            "1. Widen the parser here only; no edit to "
+            "`tools/lifecycle_gate_dispatch.py` is needed.",
+        )
+        self.assertEqual(card_required_modification_path_defects(guide), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_round_16_guide_carries_the_measured_modification_defect(self) -> None:
+        guide = (ROOT / self.MEASURED_GUIDE).read_text(encoding="utf-8")
+        defects = card_required_modification_path_defects(guide)
+        for path in ("impl-verify/SKILL.md", "tools/lifecycle_gate_dispatch.py"):
+            self.assertIn(
+                f"card IMPL-1 must change `{path}`, but its `#### Scope` omits it",
+                defects,
+            )
+            self.assertIn(
+                f"card IMPL-1 must change `{path}`, but its agent line omits it",
+                defects,
+            )
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_guide_after_the_rule_satisfies_the_modification_reader(self) -> None:
+        additions = tracked_guide_additions()
+        guides = tracked_guides_added_after(
+            GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT, additions
+        )
+        if additions is None or guides is None:
+            self.skipTest(
+                "no Git work tree, or the modification-rule boundary is unavailable"
+            )
+        subjects = narrowed_records(guides)
+        if staged_subject_paths() is not None and not subjects:
+            self.skipTest(empty_staged_subject_reason("post-modification-rule guide"))
+        defects = []
+        for record in subjects:
+            guide = (ROOT / record).read_text(encoding="utf-8")
+            defects.extend(
+                f"{record}: {defect}"
+                for defect in card_required_modification_path_defects(guide)
+            )
+        self.assertEqual(defects, [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_round_16_guide_is_outside_the_prospective_sweep(self) -> None:
+        """The measured fixture is immutable, so the boundary must exclude it — the
+        sweep above would otherwise be permanently red with no legal repair."""
+        guides = tracked_guides_added_after(
+            GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT
+        )
+        if guides is None:
+            self.skipTest("no Git work tree: the guide corpus cannot be partitioned")
+        self.assertNotIn(self.MEASURED_GUIDE, guides)
 
 
 class ModulesTailAdmissionTests(unittest.TestCase):

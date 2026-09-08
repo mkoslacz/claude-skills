@@ -4391,6 +4391,195 @@ def control_key_scope_corpus_defects(records: list[tuple[str, str]]) -> list[str
     return defects
 
 
+# OP-01 (round-17 package): a card's reading was checked for every property except the
+# one that decides whether the card can ever be closed — that a correct repair moves
+# it. `control_key_scope_defects` above reads a `control`-named key against its own
+# siblings; nothing read any key against the card's own instructions. Round 16 paid
+# three cards for the gap, and `IMPL-1` is the shape this reader names: its reading
+# counted the literal `orchestrator:integration` in `tools/round_close.py` while its
+# own step 4 ordered that same literal left in place ("defaulting there to
+# `orchestrator:integration` so the wave path is unchanged"), so the key read 1 before
+# the repair and 1 after it, and the card could never close on its own reading.
+#
+# The instruction side is read narrowly on purpose. A literal counts as pinned only
+# where a retention word follows the backticked span inside the same instruction
+# sentence and within `PINNED_LITERAL_WINDOW` characters — the same bounded-window
+# shape `PINNED_INTEGER_WINDOW` above already uses. Measured over the 430 tracked
+# guides at the rule commit that window reports 3 defects across 2 guides, round-16
+# `IMPL-1` among them, while a window reaching backwards as well adds a third guide
+# whose sentence orders a *move* rather than a retention.
+WHAT_TO_DO_HEADING = "#### What to do"
+PINNED_LITERAL_WINDOW = 40
+BACKTICKED_SPAN = re.compile(r"`([^`]+)`")
+INSTRUCTION_SENTENCE = re.compile(r"(?<=[.:;])\s+")
+RETENTION_MARKER = re.compile(
+    r"\b(?:unchanged|untouched|unedited|identical|stays?|remains?|keeps?|keeping|"
+    r"defaulting|preserved?)\b",
+    re.IGNORECASE,
+)
+
+
+def _string_operands(node: ast.expr) -> set[str]:
+    """Every string constant *node* contributes as one side of a comparison — the
+    constant itself, or the elements of a literal container compared against."""
+
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return {node.value}
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return {value for element in node.elts for value in _string_operands(element)}
+    return set()
+
+
+def _compared_string_constants(
+    node: ast.expr, assignments: dict[str, ast.expr], seen: frozenset[str]
+) -> set[str]:
+    """Every string constant *node* compares against, following the payload's own
+    module-level assignments one name at a time.
+
+    A reading rarely compares inline: round-16 `IMPL-1` counts through a lambda bound
+    to `OW`, so the comparison lives in that lambda's body rather than in the printed
+    key's own expression. *seen* bounds the walk on a self-referential assignment.
+    """
+
+    literals: set[str] = set()
+    for inner in ast.walk(node):
+        if isinstance(inner, ast.Compare):
+            for operand in [inner.left, *inner.comparators]:
+                literals |= _string_operands(operand)
+        elif (
+            isinstance(inner, ast.Name)
+            and inner.id in assignments
+            and inner.id not in seen
+        ):
+            literals |= _compared_string_constants(
+                assignments[inner.id], assignments, seen | {inner.id}
+            )
+    return literals
+
+
+def _literals_ordered_unchanged(section: str) -> set[str]:
+    """Every backticked literal *section* orders left in place.
+
+    A span counts only where a retention word follows it inside the same instruction
+    sentence and within `PINNED_LITERAL_WINDOW` characters, so a step that merely
+    names a symbol somewhere near an unrelated `Keep …` clause does not pin it.
+    """
+
+    pinned: set[str] = set()
+    for sentence in INSTRUCTION_SENTENCE.split(normalized(section)):
+        for match in BACKTICKED_SPAN.finditer(sentence):
+            window = sentence[match.end() : match.end() + PINNED_LITERAL_WINDOW]
+            if RETENTION_MARKER.search(window):
+                pinned.add(match.group(1))
+    return pinned
+
+
+def pinned_literal_key_defects(blocks: list[tuple[str, str]]) -> list[str]:
+    """One entry per guide-time reading key comparing a literal the card pins.
+
+    *blocks* is `(card ID, block)` pairs, the shape `card_blocks` returns and the
+    signature `control_key_scope_defects` above takes; this reader consumes the same
+    cell through `card_reading_command`. Where that one asks whether a `control` key
+    is independent of its siblings, this one asks the forward question no reader asked
+    before: can a correct repair move this key at all? A key whose compared literal a
+    `#### What to do` or `#### Definition of Done` step requires to remain cannot, so
+    the defect is the **card**'s — repaired by reading a key the card does move, never
+    by weakening the step. A card with no reading, no printed dict, or no instruction
+    section contributes nothing.
+    """
+
+    defects: list[str] = []
+    for card_id, block in blocks:
+        command = card_reading_command(block)
+        if command is None:
+            continue
+        try:
+            argv = shlex.split(command)
+        except ValueError:
+            continue
+        payload = _dash_c_payload(argv)
+        if payload is None:
+            continue
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            try:
+                tree = ast.parse(payload)
+            except SyntaxError:
+                continue
+        headings = block.splitlines()
+        pinned = _literals_ordered_unchanged(
+            "\n".join(
+                section_of_block(block, heading)
+                for heading in (WHAT_TO_DO_HEADING, DOD_HEADING)
+                if heading in headings
+            )
+        )
+        if not pinned:
+            continue
+        assignments: dict[str, ast.expr] = {}
+        for statement in ast.walk(tree):
+            if isinstance(statement, ast.Assign):
+                for target in statement.targets:
+                    if isinstance(target, ast.Name):
+                        assignments.setdefault(target.id, statement.value)
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "print"
+            ):
+                continue
+            for argument in node.args:
+                if not isinstance(argument, ast.Dict):
+                    continue
+                for key, value in zip(argument.keys, argument.values, strict=True):
+                    if not (
+                        isinstance(key, ast.Constant) and isinstance(key.value, str)
+                    ):
+                        continue
+                    compared = _compared_string_constants(
+                        value, assignments, frozenset()
+                    )
+                    defects.extend(
+                        f"{card_id}:{key.value} compares {literal!r}, which this "
+                        "card's own instructions order left in place; no correct "
+                        "repair moves this key"
+                        for literal in sorted(compared & pinned)
+                    )
+    return defects
+
+
+# The same split the control-key rule above already carries: `pinned_literal_key_defects`
+# is unconditional on any block handed to it, while the corpus sweep binds only guides
+# whose adding commit is not an ancestor of this rule's own boundary. That boundary is
+# `d885d8b`, round 17's base — the tree carrying the round-16 guide this rule measures.
+# A guide added at or before it is a pre-rule fixture (round-16 `IMPL-1` is the one that
+# must be flagged), and every guide added after it is swept and must be clean. Without
+# the split the first whole-tree run would redden on committed immutable guides,
+# including the very card the finding measures. The post-rule set is therefore empty at
+# the rule commit itself and grows with the next round, so the sweep below carries no
+# non-emptiness floor; the synthetic-guide test beside it is what proves the sweep
+# mechanism reddens rather than measuring nothing.
+PINNED_LITERAL_RULE_COMMIT = "d885d8b"
+
+
+def pinned_literal_key_corpus_defects(records: list[tuple[str, str]]) -> list[str]:
+    """`path#card:key …` for every pinned-literal reading key across a guide corpus.
+
+    *records* is `(path, text)` pairs. Same single-mechanism shape as
+    `control_key_scope_corpus_defects` above: the live post-rule sweep and its own
+    fixture test share this one function rather than a second copy of the idea.
+    """
+
+    defects: list[str] = []
+    for path, text in records:
+        defects.extend(
+            f"{path}#{defect}"
+            for defect in pinned_literal_key_defects(card_blocks(text))
+        )
+    return defects
+
+
 def _selects_from_a_population(
     node: ast.expr, assignments: dict[str, ast.expr], seen: frozenset[str]
 ) -> bool:
@@ -5222,6 +5411,193 @@ class ControlKeyScopeTests(unittest.TestCase):
                 "docs/impl-guides/synthetic-fixture-impl-guide-99990101-0000.md#"
                 "IMPL-1:control_glob_present_today"
             ],
+        )
+
+
+@gate_scope(STAGED_ARTIFACT_SCOPE)
+class PinnedLiteralKeyTests(unittest.TestCase):
+    """OP-01 (round-17 package) — a reading key the card's own steps forbid moving.
+
+    Two halves, the same shape as `ControlKeyScopeTests` above. The prose half (no
+    override, the class default) reads the live `references/review-lifecycle.md` for
+    the forward half of the discrimination obligation and `impl-guide/SKILL.md` for
+    the planner's per-key check. The mechanical half exercises
+    `pinned_literal_key_defects` against round 16's own `IMPL-1`, held by exact
+    committed path rather than as an inlined fixture string — the file is immutable
+    lifecycle evidence, read as data and never edited — against the round-8 guide and
+    round 16's other nine cards as the negative controls that must stay unflagged, and
+    against synthetic cards for the two ways a mention is not a pin. Each reader test
+    overrides the default with `whole-tree`, because its subject is the reader itself.
+    """
+
+    ROUND_16_GUIDE = (
+        ROOT
+        / "docs"
+        / "impl-guides"
+        / "operator-findings-20260907-2340-round-16-package-impl-guide-20260908-0007.md"
+    )
+    ROUND_8_GUIDE = (
+        ROOT
+        / "docs"
+        / "impl-guides"
+        / "operator-findings-20260906-0828-round-8-boundary-package-impl-guide-20260906-0836.md"
+    )
+    ROUND_16_DEFECT = (
+        "IMPL-1:hardcoded_owner_literals compares 'orchestrator:integration', which "
+        "this card's own instructions order left in place; no correct repair moves "
+        "this key"
+    )
+    SYNTHETIC_READING = (
+        '`python3 -c "import pathlib;'
+        "t=pathlib.Path('tools/round_close.py').read_text();"
+        "print({'owner_present':'orchestrator:integration' in t})\"`"
+        " — run from the repository root."
+    )
+
+    def card(self, instruction: str) -> str:
+        """A minimal card whose reading compares one literal *instruction* names."""
+
+        return "\n".join(
+            [
+                "### IMPL-1: A synthetic card",
+                "",
+                READING_HEADING,
+                "",
+                self.SYNTHETIC_READING,
+                "",
+                WHAT_TO_DO_HEADING,
+                "",
+                instruction,
+                "",
+            ]
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_round_16_fixture_cell_is_flagged(self) -> None:
+        blocks = card_blocks(self.ROUND_16_GUIDE.read_text(encoding="utf-8"))
+        self.assertEqual(pinned_literal_key_defects(blocks), [self.ROUND_16_DEFECT])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_round_8_guides_cells_are_clean(self) -> None:
+        blocks = card_blocks(self.ROUND_8_GUIDE.read_text(encoding="utf-8"))
+        self.assertEqual(pinned_literal_key_defects(blocks), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_step_ordering_the_literal_replaced_is_not_flagged(self) -> None:
+        card = self.card(
+            "1. Replace every occurrence of `orchestrator:integration` in "
+            "`tools/round_close.py` with the new argument value."
+        )
+        self.assertEqual(pinned_literal_key_defects([("IMPL-1", card)]), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_retention_word_beyond_the_window_does_not_pin_the_literal(self) -> None:
+        card = self.card(
+            "1. Replace `orchestrator:integration` in `tools/round_close.py` with the "
+            "new argument value, and rename the sibling constant so the two names "
+            "stay identical."
+        )
+        self.assertEqual(pinned_literal_key_defects([("IMPL-1", card)]), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_step_ordering_the_literal_left_in_place_is_flagged(self) -> None:
+        card = self.card(
+            "1. Rename the owner everywhere except `tools/round_close.py`, defaulting "
+            "there to `orchestrator:integration` so the wave path is unchanged."
+        )
+        self.assertEqual(
+            pinned_literal_key_defects([("IMPL-1", card)]),
+            [
+                "IMPL-1:owner_present compares 'orchestrator:integration', which this "
+                "card's own instructions order left in place; no correct repair moves "
+                "this key"
+            ],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_round_16_guide_is_classified_pre_rule(self) -> None:
+        before = _paths_added_before(
+            PINNED_LITERAL_RULE_COMMIT, "docs/impl-guides/*-impl-guide-*.md"
+        )
+        if before is None:
+            self.skipTest(
+                "no Git work tree: pre/post-rule guides cannot be partitioned"
+            )
+        record = self.ROUND_16_GUIDE.relative_to(ROOT).as_posix()
+        self.assertIn(
+            record,
+            before,
+            "the round-16 guide is no longer classified pre-rule, so the boundary "
+            "moved and the sweep now condemns an immutable committed artifact",
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_every_post_rule_guide_is_swept_and_clean(self) -> None:
+        records = tracked_records("docs/impl-guides/*-impl-guide-*.md")
+        if records is None:
+            self.skipTest("no Git work tree: the guide corpus cannot be derived")
+        before = _paths_added_before(
+            PINNED_LITERAL_RULE_COMMIT, "docs/impl-guides/*-impl-guide-*.md"
+        )
+        if before is None:
+            self.skipTest(
+                "no Git work tree: pre/post-rule guides cannot be partitioned"
+            )
+        post = [record for record in records if record not in before]
+        sources = [
+            (record, (ROOT / record).read_text(encoding="utf-8")) for record in post
+        ]
+        self.assertEqual(pinned_literal_key_corpus_defects(sources), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_post_rule_guide_pinning_its_own_key_reddens_the_sweep(self) -> None:
+        """Falsification: the sweep mechanism itself, not only the underlying
+        `pinned_literal_key_defects`, reddens on a synthetic post-rule guide whose
+        step orders the literal its own reading compares left in place — which is
+        what keeps the empty post-rule set above from being a vacuous pass."""
+        card = self.card(
+            "1. Rename the owner everywhere except `tools/round_close.py`, defaulting "
+            "there to `orchestrator:integration` so the wave path is unchanged."
+        )
+        defects = pinned_literal_key_corpus_defects(
+            [("docs/impl-guides/synthetic-fixture-impl-guide-99990101-0000.md", card)]
+        )
+        self.assertEqual(
+            defects,
+            [
+                "docs/impl-guides/synthetic-fixture-impl-guide-99990101-0000.md#"
+                "IMPL-1:owner_present compares 'orchestrator:integration', which this "
+                "card's own instructions order left in place; no correct repair moves "
+                "this key"
+            ],
+        )
+
+    def test_review_lifecycle_states_the_forward_half_of_discrimination(self) -> None:
+        rule = normalized(LIFECYCLE.read_text(encoding="utf-8"))
+        self.assertIn(
+            "the author also names the tree the *repair* produces — the same command "
+            "returns a value different from the recorded one once the repair lands, "
+            "and the recorded one again if the repair is reverted",
+            rule,
+        )
+        self.assertIn(
+            "A reading that samples a set the repair legitimately **widens** reports "
+            "the success as a failure",
+            rule,
+        )
+        self.assertIn(
+            "A reading whose key the card's own instruction **pins** cannot move at "
+            "all",
+            rule,
+        )
+
+    def test_impl_guide_obliges_the_planner_to_check_every_printed_key(self) -> None:
+        step = normalized(IMPL_GUIDE_SKILL.read_text(encoding="utf-8"))
+        self.assertIn(
+            "Check every key the reading prints against the card's own `#### What to "
+            "do` and `#### Definition of Done`: a key whose value a step orders left "
+            "unchanged is a defect of the **card**",
+            step,
         )
 
 

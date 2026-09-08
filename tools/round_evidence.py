@@ -158,8 +158,10 @@ def integration_boundary(
     boundary that admits neither them nor an explicit declaration blocks every
     round, which is what it did the first time it ran. The re-record's targets
     are derived from the tool that writes them rather than listed here, so the
-    boundary moves with the tool. Anything beyond that is `declared`: reviewable
-    text the round carries in its own evidence, exactly as an agent line is.
+    boundary moves with the tool. Anything beyond that is `declared`, and
+    `generate_round` records it in the collection under `integration_declaration`;
+    that key, not this argument, is what a later reader has. A declaration that
+    reaches the boundary without reaching the collection widens admission silently.
     """
     return sorted(
         {path for boundaries in ownership.values() for path in boundaries}
@@ -888,6 +890,15 @@ def generate_round(
     }
     if closed_norm:
         result["closed"] = closed_norm
+    # OP-05 (round-17 package): the declaration is the one boundary source that came
+    # from argv and survived nowhere, so a retained collection could not say what
+    # widened its own admission. It is recorded exactly as `closed` above is, taken
+    # from the argument as passed and independent of whether any writer produced those
+    # paths — an unused declaration is precisely the one a reviewer most needs to see.
+    # The key stays conditional because `tests/test_round_evidence.py` asserts the
+    # exact four-key result of a `collect` run carrying no declaration.
+    if declared:
+        result["integration_declaration"] = sorted({str(path) for path in declared})
     return result
 
 
@@ -1049,8 +1060,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         help=(
             "one path the unnamed integration writer is declared to carry "
             "beyond the wave's agent lines, the lifecycle directories and the "
-            "context re-record's own outputs; reviewable exactly as an agent "
-            "line is, and repeatable"
+            "context re-record's own outputs; recorded in the collection under "
+            "`integration_declaration`, and repeatable"
         ),
     )
     collection.add_argument(

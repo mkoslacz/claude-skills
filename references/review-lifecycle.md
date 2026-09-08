@@ -301,6 +301,15 @@ carries a worked findings row and its matching effects row.
   by the time `outcome-review` reads the row the report is immutable, so the broken reader can never
   be repaired in place — carry the corrected reader forward on the finding that supersedes it.
   Executing it is the author's obligation, not the checker's, and it adds no cell.
+  That demonstration has a **forward half** the backward one never supplies: the author also names
+  the tree the *repair* produces — the same command returns a value different from the recorded one
+  once the repair lands, and the recorded one again if the repair is reverted. Two measured shapes
+  fail exactly there. A reading that samples a set the repair legitimately **widens** reports the
+  success as a failure: round 16's `IMPL-5` (F-80) read `False` *because* the repair worked. A
+  reading whose key the card's own instruction **pins** cannot move at all: round 16's `IMPL-1`
+  (F-81) counted a literal its own step ordered left in place, and read 1 before and 1 after. Such a
+  row is inadmissible for the same reason a whole-graph count is — no correct repair moves it — and
+  it adds no cell to the four-cell table either.
 - A `Value at emission` whose command exited non-zero or printed nothing is a **refusal**, not a
   value: the cell records what the reading returned, so `(exit 1, no stdout)` or an empty cell
   leaves `outcome-review` nothing to compare against, and every later reader re-derives the
@@ -441,8 +450,9 @@ The integration writer's boundary has exactly **four** sources, and `integration
 3. the context re-record's own outputs, which `context_rerecord_targets()` **derives** from
    `tools/context_budget_rerecord.py`'s own `OUTPUTS` declaration instead of listing them here;
 4. whatever else that round declares by exact path through the repeatable `--integration-path`
-   argument of `round_evidence.py collect` — reviewable in the round's own evidence exactly as an
-   agent line is.
+   argument of `round_evidence.py collect` — which widens the boundary **only** when that round's
+   collection records it under `integration_declaration`. A retained collection that widened its
+   boundary while recording no declaration is not admissible evidence of its own ownership result.
 
 The third source is derived rather than listed because `start-impl` mandates the context-budget
 re-record before the verdict run (`F-46`) and that re-record writes paths no agent line grants: a
@@ -456,6 +466,14 @@ writer exempted from the check is how identical bytes came to be refused under a
 admitted under `orchestrator:integration`. A correction that widens this boundary owes this
 paragraph the same edit — round 16 added sources 3 and 4 to the code and left the text saying there
 were two, which is the same defect the named constant exists to prevent.
+
+Deriving a past round's declaration afterwards is not a substitute for that record, because the
+third source above is deliberately live-derived from `tools/context_budget_rerecord.py`'s own
+`OUTPUTS`: which paths a past round declared therefore changes whenever that tool changes. Measured
+on round 16, whose capture was admitted with `--integration-path tests/test_codex_wave.py` and whose
+retained collection carries the string `integration-path` zero times, the re-derivation under
+today's declaration set returns exactly `['tests/test_codex_wave.py']` — an answer that moves with
+the tool rather than with the round.
 
 Every plan includes `finding_guard.py check`. Staged role plans use code-owned readers;
 executable takes full integration; mixed roles de-duplicate. Safe unknown/ambiguous input takes

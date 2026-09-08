@@ -345,6 +345,12 @@ instruction and unioned into both the card's `#### Scope` and its agent line bef
 filter, exactly as `New files`; a required removal path absent from either is a plan defect named
 with the card and the path.
 
+A tracked path a card's own `#### What to do` requires it to change is derived from that
+instruction and unioned into the card's `#### Scope` and its agent line too — the finding's
+`Files` cell is the starting set, never the answer; and where a scoped file's target bytes are
+asserted by a test module, that module is unioned in as well, derived by reading which tracked
+`tests/*.py` name that path, never from a written list.
+
 File ownership and the dependency graph define workstreams first. Tier and start profile remain
 one exact pair per agent, but whether that pair creates a wave boundary depends on the resolved
 launch call. Compose in this order:
@@ -471,7 +477,10 @@ observation that says who reads which observable. If no matching row exists, wri
 `source carries no expected-effect row`. A reading key named `control` must read something
 outside the card's own scope of changes, so the repair cannot move it — never the exact
 expression, or a subexpression of it, that one of the reading's own observable keys already
-computes, and never its plain negation either. The negative control a source finding's own
+computes, and never its plain negation either. Check every key the reading prints against the
+card's own `#### What to do` and `#### Definition of Done`: a key whose value a step orders left
+unchanged is a defect of the **card**, repaired by reading a key the card does move, never by
+weakening the step. The negative control a source finding's own
 `Read how` cell declares (a different input, re-executed at verification to prove the reading
 is not vacuous) is a separate mechanism from this key: a declared negative control is never
 itself a printed dict key.
