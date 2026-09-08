@@ -7088,6 +7088,156 @@ class WholeTreeReadingPreconditionTests(unittest.TestCase):
         )
 
 
+WHOLE_TREE_FIGURE_PATTERN = re.compile(
+    r"\bRan\s+(?P<count>\d+)\s+tests\s+in\s+"
+    r"(?P<seconds>\d+(?:\.\d+)?)s\s+across\s+"
+    r"(?P<modules>\d+)\s+modules\b"
+)
+
+
+WHOLE_TREE_FIGURE_AGREEMENT_RULE_COMMIT = "29ffd1dc31f33fb0260b31f64227bd8ca5e75cfe"
+
+
+def whole_tree_figure_agreement_errors(text: str) -> list[str]:
+    """Errors when both report locations carry different whole-tree figures."""
+    final = _report_field_value(text, FINAL_TESTS_LINE)
+    evidence_values = _section_field_values(text, "## Handoff", HANDOFF_EVIDENCE_FIELD)
+    if final is None or len(evidence_values) != 1:
+        return []
+
+    final_match = WHOLE_TREE_FIGURE_PATTERN.search(final)
+    evidence_match = WHOLE_TREE_FIGURE_PATTERN.search(evidence_values[0])
+    if final_match is None or evidence_match is None:
+        return []
+
+    labels = (
+        ("count", "test count"),
+        ("seconds", "wall clock"),
+        ("modules", "module count"),
+    )
+    mismatches = [
+        f"{label}: Final tests has {final_match.group(name)!r}, "
+        f"Handoff Evidence has {evidence_match.group(name)!r}"
+        for name, label in labels
+        if final_match.group(name) != evidence_match.group(name)
+    ]
+    if not mismatches:
+        return []
+    return [
+        "the whole-tree figure in `Final tests` disagrees with the Handoff "
+        f"`Evidence` figure ({'; '.join(mismatches)})"
+    ]
+
+
+def _whole_tree_figure_agreement_fixture(
+    *, final: str | None = None, evidence: str | None = None
+) -> str:
+    """One report carrying optional whole-tree figures in both locations."""
+    lines = ["# Implementation Report — fixture", "", "## Summary"]
+    if final is not None:
+        lines.append(f"- **Final tests:** {final}")
+    lines.extend(("", "## Handoff"))
+    if evidence is not None:
+        lines.append(f"- Evidence: `{evidence}`")
+    return "\n".join(lines)
+
+
+class WholeTreeFigureAgreementTests(unittest.TestCase):
+    """OP-03: one run has one whole-tree figure in both report locations."""
+
+    FIGURE = "Ran 3377 tests in 240.4s across 56 modules (0 failed)"
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_different_test_count_is_refused(self) -> None:
+        errors = whole_tree_figure_agreement_errors(
+            _whole_tree_figure_agreement_fixture(
+                final=self.FIGURE,
+                evidence="Ran 3378 tests in 240.4s across 56 modules (0 failed)",
+            )
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("test count", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_different_wall_clock_is_refused(self) -> None:
+        errors = whole_tree_figure_agreement_errors(
+            _whole_tree_figure_agreement_fixture(
+                final=self.FIGURE,
+                evidence="Ran 3377 tests in 283.7s across 56 modules (0 failed)",
+            )
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("wall clock", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_different_module_count_is_refused(self) -> None:
+        errors = whole_tree_figure_agreement_errors(
+            _whole_tree_figure_agreement_fixture(
+                final=self.FIGURE,
+                evidence="Ran 3377 tests in 240.4s across 57 modules (0 failed)",
+            )
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("module count", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_matching_whole_tree_figures_are_admitted(self) -> None:
+        self.assertEqual(
+            whole_tree_figure_agreement_errors(
+                _whole_tree_figure_agreement_fixture(
+                    final=self.FIGURE, evidence=self.FIGURE
+                )
+            ),
+            [],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_figure_present_in_only_one_location_is_admitted(self) -> None:
+        self.assertEqual(
+            whole_tree_figure_agreement_errors(
+                _whole_tree_figure_agreement_fixture(final=self.FIGURE)
+            ),
+            [],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_no_whole_tree_figures_are_admitted(self) -> None:
+        self.assertEqual(
+            whole_tree_figure_agreement_errors(
+                _whole_tree_figure_agreement_fixture(final=None, evidence=self.FIGURE)
+            ),
+            [],
+        )
+
+
+class WholeTreeFigureAgreementBindingTests(unittest.TestCase):
+    """Prospective reports agree without sweeping immutable pre-rule offenders."""
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        corpus = tracked_report_corpus(
+            WHOLE_TREE_FIGURE_AGREEMENT_RULE_COMMIT,
+            role=IMPLEMENTATION_REPORT_ROLE,
+        )
+        if corpus is None:
+            self.skipTest(
+                "no Git work tree, or "
+                f"{WHOLE_TREE_FIGURE_AGREEMENT_RULE_COMMIT} does not resolve here; "
+                "the prospective boundary cannot be derived"
+            )
+        return corpus
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_post_rule_report_agrees_on_the_whole_tree_figure(self) -> None:
+        post, _ = self.reports()
+        for record, text in post:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    whole_tree_figure_agreement_errors(text),
+                    [],
+                    f"{record}: Final tests and Handoff Evidence disagree",
+                )
+
+
 # --- IMPL-53 repair: re-export what IMPL-5's shard split moved -----------------------
 #
 # `IV-02` (`…-2147-verify-report-20260907-0845.md`): `IMPL-5`'s shard split moved 16
