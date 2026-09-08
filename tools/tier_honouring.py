@@ -427,7 +427,7 @@ def read_record(path: Path, runtime: str) -> LaunchRecord:
         launch = read_launch_coordinates(runtime, path)
     except ProtectedAdmissionError as error:
         raise TierHonouringError(
-            f"cannot read launch record {path.name}: {error}"
+            f"cannot read launch record {path.name}: {error}; retry with explicit --record <path> arguments to select readable records"
         ) from error
     description = _sidecar_description(path)
     return LaunchRecord(

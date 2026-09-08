@@ -731,7 +731,7 @@ def declare(
         raise RoundEvidenceError(
             "launch calls do not cover the card subset exactly"
             if cards is not None
-            else "launch calls do not cover the guide wave exactly"
+            else "launch calls do not cover the guide wave exactly; retry with --cards <card ids> to declare only the affected agents"
         )
     if len(calls) != len(plan):
         raise RoundEvidenceError("duplicate launch call")
@@ -956,7 +956,7 @@ def generate_round(
         raise RoundEvidenceError(
             "captures do not cover the card subset exactly once"
             if cards is not None
-            else "captures do not cover every wave agent exactly once"
+            else "captures do not cover every wave agent exactly once; retry with --cards <card ids> to collect only the affected agents"
         )
     owners = [snapshot["owner"] for snapshot in snapshots]
     if len(owners) != len(set(owners)):

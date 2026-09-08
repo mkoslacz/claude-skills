@@ -143,6 +143,37 @@ class RoundEvidenceTests(unittest.TestCase):
             ["worker:B"],
         )
 
+    def test_incomplete_launch_refusal_names_cards_repair(self) -> None:
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(
+            guide(("Agent 1", "IMPL-1", "a.py"), ("Agent 2", "IMPL-2", "b.py"))
+        )
+        call = {
+            "agent": "Agent 2",
+            "runtime": "claude",
+            "record": "agent-2.jsonl",
+            "arguments": {"model": "claude-opus-5", "effort": "medium"},
+        }
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError,
+            r"do not cover the guide wave exactly.*--cards",
+        ):
+            evidence.declare(plan, 1, [call], Path(self.directory.name) / "d0.json")
+
+    def test_incomplete_capture_refusal_names_cards_repair(self) -> None:
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(
+            guide(("Agent 1", "IMPL-1", "a.py"), ("Agent 2", "IMPL-2", "b.py"))
+        )
+        (self.root / "b.py").write_text("B")
+        head = self.commit("B")
+        snapshot = self.capture(agent="Agent 2", owner="worker:B")
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError,
+            r"do not cover every wave agent exactly once.*--cards",
+        ):
+            evidence.generate_round(self.root, plan.read_text(), 1, [snapshot], head)
+
     def native(self, owner: str = "worker:A", *, terminal: bool = True) -> Path:
         path = Path(self.directory.name) / f"{owner.replace(':', '-')}.jsonl"
         records = [

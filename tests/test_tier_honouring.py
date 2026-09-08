@@ -888,9 +888,11 @@ class UnassignedAndRefusalTests(TierHonouringFixture):
     def test_an_unreadable_launch_record_refuses(self) -> None:
         path = self.records / "broken.jsonl"
         path.write_text("not json\n", encoding="utf-8")
-        with self.assertRaises(TIER.TierHonouringError) as raised:
+        with self.assertRaisesRegex(
+            TIER.TierHonouringError,
+            r"cannot read launch record broken\.jsonl:.*--record",
+        ):
             TIER.read_record(path, self.RUNTIME)
-        self.assertIn("broken.jsonl", str(raised.exception))
 
     def test_an_absent_guide_refuses(self) -> None:
         status, _, err = self.run_cli(
