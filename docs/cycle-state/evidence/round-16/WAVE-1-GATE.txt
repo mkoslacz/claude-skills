@@ -1,0 +1,1 @@
+wave 1: 0 — tools/worker_terminal_record.py over generated inputs (round_evidence.py collect; 5 writer captures plus one integration capture base , with tests/test_codex_wave.py declared via --integration-path), base 0f38834, head 9fd7acced24cd47ff2af4b8fc819058bf9545719.
