@@ -55,7 +55,10 @@ class OperatorIntakeResearchContractTests(unittest.TestCase):
         """
         route = section(read(IMPL_GUIDE_PATH), "### Step 1: Parse the source report")
         intake = "`references/operator-intake-research.md`"
-        direct_op = "save\n   `docs/audits/operator-findings-YYYYMMDD-HHMM.md`"
+        # The save destination resolves through `references/artifact-roots.md` rather than
+        # naming the legacy root, so the ordering is pinned on the resolved form. The
+        # `before_clear` assertion above still forbids the bare legacy literal.
+        direct_op = "save\n   `{audit-directory}/operator-findings-YYYYMMDD-HHMM.md`"
 
         self.assertIn(
             "For `conversation` or a loose description in chat, **MUST** first read and complete",

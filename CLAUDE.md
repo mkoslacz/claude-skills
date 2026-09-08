@@ -254,7 +254,7 @@ Local vault availability never implies MCP/network health.
   `references/protected-delivery-evidence.md#whole-block-evidence-reuse`, whose live-input rule
   reruns the block, plus `start-impl`'s "Run the **full tier**". The Python whole-tree rule is
   unchanged.
-- A guide execution wave is bounded by four **wave relations** that file ownership cannot see, and
+- A guide execution wave is bounded by five **wave relations** that file ownership cannot see, and
   never by tier: a card's test reads a file it does not own; a card records a measurement over
   another card's bytes; a card extends an artifact a sibling creates this round; and a card's edit
   moves a value recorded elsewhere. The third puts both cards in the **same agent**, never a later
