@@ -5821,12 +5821,32 @@ def _calls_headroom_shortfall(call: ast.Call) -> bool:
     return isinstance(func, ast.Attribute) and func.attr == "headroom_shortfall"
 
 
+def _shortfall_guard_name(test: ast.expr, shortfall_names: set[str]) -> str | None:
+    """The shortfall condition name if `test` is either a bare `Name` in
+    `shortfall_names`, or a `BoolOp` (e.g. `is not None and`) one of whose
+    operands is such a `Name` — the narrowing conjunction `mypy` requires
+    (`if binding is not None and shortfall:`). Returns `None` for a bare
+    `Name` that is not a shortfall name and for a `BoolOp` none of whose
+    operands is one, so an unrelated conditional is never a match; widening
+    to any `BoolOp` regardless of its operands would match those too, which
+    is a defect, not a fix.
+    """
+    if isinstance(test, ast.Name) and test.id in shortfall_names:
+        return test.id
+    if isinstance(test, ast.BoolOp):
+        for operand in test.values:
+            if isinstance(operand, ast.Name) and operand.id in shortfall_names:
+                return operand.id
+    return None
+
+
 def unexercised_warning_branch_defects(source: str) -> list[str]:
     """F-91's own shape, stated so it is refusable before it ships rather than
     caught once: a `test_` function assigns a shortfall from a
-    `headroom_shortfall(...)` call, guards an `assertIn` behind a bare
-    `if <that name>:`, and then asserts that same condition variable inside
-    the `assertIn`'s own f-string. That was round 19's repair of
+    `headroom_shortfall(...)` call, guards an `assertIn` behind `if <that
+    name>:` or a `BoolOp` conjunction naming it (the `is not None and`
+    narrowing `mypy` requires), and then asserts that same condition variable
+    inside the `assertIn`'s own f-string. That was round 19's repair of
     `TargetExemptionTests.test_main_reports_no_exemption_when_the_list_is_empty`:
     the guard was reachable, but the string it asserted (`f"{shortfall:,} B"`)
     is never what `main` prints, so the branch was wrong on top of being
@@ -5852,13 +5872,11 @@ def unexercised_warning_branch_defects(source: str) -> list[str]:
         if not shortfall_names:
             continue
         for branch in ast.walk(node):
-            if not (
-                isinstance(branch, ast.If)
-                and isinstance(branch.test, ast.Name)
-                and branch.test.id in shortfall_names
-            ):
+            if not isinstance(branch, ast.If):
                 continue
-            condition_name = branch.test.id
+            condition_name = _shortfall_guard_name(branch.test, shortfall_names)
+            if condition_name is None:
+                continue
             for call in ast.walk(branch):
                 if not (
                     isinstance(call, ast.Call)
@@ -5998,6 +6016,37 @@ class UnexercisedWarningBranchAuditTests(unittest.TestCase):
             "the target',\n"
             "                headroom[0],\n"
             "            )\n"
+        )
+        self.assertEqual(unexercised_warning_branch_defects(source), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_reintroduced_conjunction_offender_is_named(self) -> None:
+        # IV-03: the narrowing conjunction `mypy` forces (`binding is not
+        # None and shortfall`) is a `BoolOp`, not a bare `Name` — the shape
+        # the live guard in `test_skill_payload_budget.py` actually uses.
+        source = (
+            "class T:\n"
+            "    def test_reintroduced(self):\n"
+            "        binding = budget.binding_measurement(measurements)\n"
+            "        shortfall = budget.headroom_shortfall(measurements)\n"
+            "        if binding is not None and shortfall:\n"
+            "            self.assertIn(f'{shortfall:,} B', headroom[0])\n"
+        )
+        self.assertEqual(
+            unexercised_warning_branch_defects(source), ["test_reintroduced"]
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_conjunction_without_the_guard_name_is_not_flagged(self) -> None:
+        # Edge case: widening to any `BoolOp` would match unrelated
+        # conditionals; only a conjunction naming the shortfall variable
+        # itself is a guard.
+        source = (
+            "class T:\n"
+            "    def test_unrelated(self):\n"
+            "        shortfall = budget.headroom_shortfall(measurements)\n"
+            "        if other and unrelated:\n"
+            "            self.assertIn(f'{shortfall:,} B', headroom[0])\n"
         )
         self.assertEqual(unexercised_warning_branch_defects(source), [])
 
