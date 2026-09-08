@@ -135,7 +135,7 @@ The three-part block above is the rendered display: its `# Progress — …` hea
 and value block. When `review-cycle` emits it after a stage, the caller prints the block and passes
 its one-line `**ELI5:**` status to the round record's existing `Progress` cell through the existing
 `python3 <resolved-toolkit>/tools/round_close.py observe` invocation's `--progress` argument. That
-cell is the durable emission receipt. Its read-back uses `tools/round_close.py`'s
+cell is the durable emission receipt. Its read-back uses `<resolved-toolkit>/tools/round_close.py`'s
 `read_progress_cell` and accepts only that non-empty `**ELI5:**` line; prose describing the same
 numbers is not an emission. This skill remains read-only and does not create a second display
 artifact or state store.
