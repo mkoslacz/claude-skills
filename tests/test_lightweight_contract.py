@@ -28,6 +28,7 @@ import shlex
 import subprocess
 import tomllib
 import unittest
+from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -41,9 +42,13 @@ from tests.contract_support import (
     tracked_records,
 )
 from tests.gate_scope import (
+    BEHAVIOURAL_SUBJECT,
     CORPUS_SWEEP_SCOPE,
+    PROSE_CONTRACT_SUBJECT,
     STAGED_ARTIFACT_SCOPE,
     WHOLE_TREE_SCOPE,
+    assertion_subject,
+    declared_assertion_subject,
     gate_scope,
     gate_scope_load_tests,
     narrow_to_staged_subject,
@@ -6049,6 +6054,328 @@ class UnexercisedWarningBranchAuditTests(unittest.TestCase):
             "            self.assertIn(f'{shortfall:,} B', headroom[0])\n"
         )
         self.assertEqual(unexercised_warning_branch_defects(source), [])
+
+
+# OP-01 (round-23 package): a prose-presence assertion can pin a vocabulary or
+# exact wording, but it cannot enforce an action the toolkit performs.  The rule is
+# prospective: this base is the exact HEAD the card started from, so assertions
+# already present there are data the reader subtracts, never a legacy corpus it
+# condemns.  A changed or additional assertion has no such exemption.
+PROSE_ASSERTION_RULE_BASE = "c13f6706d479022c482ee8327bc3607196bdaced"
+_PROSE_PRESENCE_METHODS = frozenset(
+    {"assertIn", "assertNotIn", "assertRegex", "assertNotRegex"}
+)
+_PROSE_TEXT_LOADERS = frozenset(
+    {
+        "active_instruction_markdown",
+        "invocation_text",
+        "markdown_blocks",
+        "read_text",
+        "skill_texts",
+    }
+)
+
+
+def _call_leaf_name(call: ast.Call) -> str | None:
+    """The source-level leaf name of one call, without executing it."""
+
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return None
+
+
+def _prose_helper_names(owner: ast.Module | ast.ClassDef) -> set[str]:
+    """Direct local helpers that read instruction text."""
+
+    return {
+        function.name
+        for function in owner.body
+        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+        if any(
+            isinstance(node, ast.Call) and _call_leaf_name(node) in _PROSE_TEXT_LOADERS
+            for node in ast.walk(function)
+        )
+    }
+
+
+def _function_reads_prose(
+    function: ast.FunctionDef | ast.AsyncFunctionDef,
+    top_helpers: set[str],
+    method_helpers: set[str],
+) -> bool:
+    """Whether a test reads instruction text directly or through a local helper."""
+
+    for node in ast.walk(function):
+        if not isinstance(node, ast.Call):
+            continue
+        if _call_leaf_name(node) in _PROSE_TEXT_LOADERS:
+            return True
+        if isinstance(node.func, ast.Name) and node.func.id in top_helpers:
+            return True
+        if (
+            isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id in {"self", "cls"}
+            and node.func.attr in method_helpers
+        ):
+            return True
+    return False
+
+
+def _is_prose_presence_call(call: ast.Call) -> bool:
+    """The bounded syntax this reader governs: literal membership/regex over prose."""
+
+    if not (
+        isinstance(call.func, ast.Attribute)
+        and call.func.attr in _PROSE_PRESENCE_METHODS
+        and len(call.args) >= 2
+    ):
+        return False
+    if call.func.attr in {"assertIn", "assertNotIn"}:
+        needle = call.args[0]
+    else:
+        needle = call.args[1]
+    return bool(_string_literal_fragments(needle))
+
+
+def _decorated_assertion_subject(decorators: list[ast.expr]) -> str | None:
+    """Read a literal/constant `assertion_subject(...)` decorator from source."""
+
+    for decorator in decorators:
+        if not (
+            isinstance(decorator, ast.Call)
+            and _call_leaf_name(decorator) == "assertion_subject"
+            and len(decorator.args) == 1
+        ):
+            continue
+        value = decorator.args[0]
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            return value.value
+        if isinstance(value, ast.Name):
+            if value.id == "PROSE_CONTRACT_SUBJECT":
+                return PROSE_CONTRACT_SUBJECT
+            if value.id == "BEHAVIOURAL_SUBJECT":
+                return BEHAVIOURAL_SUBJECT
+    return None
+
+
+def _prose_presence_assertions(source: str) -> list[tuple[str, str, str, int]]:
+    """`(test name, call fingerprint, effective subject, line)` records in source."""
+
+    tree = ast.parse(source)
+    top_helpers = _prose_helper_names(tree)
+    records: list[tuple[str, str, str, int]] = []
+    for class_node in (node for node in tree.body if isinstance(node, ast.ClassDef)):
+        class_subject = _decorated_assertion_subject(class_node.decorator_list)
+        method_helpers = _prose_helper_names(class_node)
+        for function in (
+            node
+            for node in class_node.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name.startswith("test_")
+        ):
+            subject = (
+                _decorated_assertion_subject(function.decorator_list)
+                or class_subject
+                or BEHAVIOURAL_SUBJECT
+            )
+            if not _function_reads_prose(function, top_helpers, method_helpers):
+                continue
+            records.extend(
+                (
+                    f"{class_node.name}.{function.name}",
+                    ast.dump(call, include_attributes=False),
+                    subject,
+                    call.lineno,
+                )
+                for call in ast.walk(function)
+                if isinstance(call, ast.Call) and _is_prose_presence_call(call)
+            )
+    return records
+
+
+def prose_presence_assertion_defects(
+    path: str, current_source: str, baseline_source: str
+) -> list[str]:
+    """Name new prose-presence assertions that still default to behavioural."""
+
+    baseline = Counter(
+        (test_name, fingerprint)
+        for test_name, fingerprint, _subject, _line in _prose_presence_assertions(
+            baseline_source
+        )
+    )
+    defects: list[str] = []
+    for test_name, fingerprint, subject, line in _prose_presence_assertions(
+        current_source
+    ):
+        key = (test_name, fingerprint)
+        if baseline[key]:
+            baseline[key] -= 1
+            continue
+        if subject != PROSE_CONTRACT_SUBJECT:
+            defects.append(
+                f"{path}:{line}: {test_name} adds a prose-presence assertion but "
+                "declares no `prose-contract`; undeclared assertions are behavioural "
+                "and must exercise the toolkit action"
+            )
+    return defects
+
+
+def _baseline_test_source(path: str) -> str | None:
+    """The exact pre-rule blob, empty for a test path added after the base."""
+
+    shown = subprocess.run(
+        ["git", "-C", str(ROOT), "show", f"{PROSE_ASSERTION_RULE_BASE}:{path}"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if shown.returncode == 0:
+        return shown.stdout
+    missing = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(ROOT),
+            "cat-file",
+            "-e",
+            f"{PROSE_ASSERTION_RULE_BASE}^{{commit}}",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return "" if missing.returncode == 0 else None
+
+
+class ProseAssertionSubjectTests(unittest.TestCase):
+    """OP-01: text contracts are declared; action contracts exercise behaviour."""
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_lifecycle_contract_names_the_rule_and_its_measured_basis(self) -> None:
+        lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
+            encoding="utf-8"
+        )
+        for phrase in (
+            "an executable that fails closed",
+            "omission is detectable in the round record",
+            "it is not enforced",
+            "F-35",
+            "F-98",
+            "F-101",
+            "F-103",
+            "F-104",
+            "F-105",
+            "EFF-01",
+            "EFF-02",
+            "EFF-03",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, lifecycle)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_prose_contract_declaration_and_the_behavioural_default_are_distinct(
+        self,
+    ) -> None:
+        class Undeclared(unittest.TestCase):
+            def test_rule(self) -> None:
+                pass
+
+        class Declared(unittest.TestCase):
+            @assertion_subject(PROSE_CONTRACT_SUBJECT)
+            def test_vocabulary(self) -> None:
+                pass
+
+        self.assertEqual(
+            declared_assertion_subject(Undeclared("test_rule")), BEHAVIOURAL_SUBJECT
+        )
+        self.assertEqual(
+            declared_assertion_subject(Declared("test_vocabulary")),
+            PROSE_CONTRACT_SUBJECT,
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_new_action_sentence_is_refused_by_test_name(self) -> None:
+        source = (
+            "class ActionRuleTests(unittest.TestCase):\n"
+            "    def test_capture_happens_before_delegation(self):\n"
+            "        text = Path('start-impl/SKILL.md').read_text()\n"
+            "        self.assertIn('capture before delegation', text)\n"
+        )
+        defects = prose_presence_assertion_defects("tests/test_action.py", source, "")
+        self.assertEqual(len(defects), 1)
+        self.assertIn(
+            "ActionRuleTests.test_capture_happens_before_delegation", defects[0]
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_same_assertion_is_accepted_as_a_declared_vocabulary_contract(
+        self,
+    ) -> None:
+        source = (
+            "class VocabularyTests(unittest.TestCase):\n"
+            "    @assertion_subject(PROSE_CONTRACT_SUBJECT)\n"
+            "    def test_outcome_vocabulary(self):\n"
+            "        text = Path('references/review-lifecycle.md').read_text()\n"
+            "        self.assertRegex(text, 'verified|partial|failed')\n"
+        )
+        self.assertEqual(
+            prose_presence_assertion_defects("tests/test_vocabulary.py", source, ""),
+            [],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_existing_prose_presence_assertion_is_outside_the_prospective_rule(
+        self,
+    ) -> None:
+        source = (
+            "class ExistingTests(unittest.TestCase):\n"
+            "    def test_old_sentence(self):\n"
+            "        text = Path('start-impl/SKILL.md').read_text()\n"
+            "        self.assertIn('old sentence', text)\n"
+        )
+        self.assertEqual(
+            prose_presence_assertion_defects("tests/test_existing.py", source, source),
+            [],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_behavioural_output_assertion_is_not_mistaken_for_source_prose(
+        self,
+    ) -> None:
+        source = (
+            "class BehaviourTests(unittest.TestCase):\n"
+            "    def test_action_runs(self):\n"
+            "        result = run_action()\n"
+            "        self.assertIn('done', result.stdout)\n"
+        )
+        self.assertEqual(
+            prose_presence_assertion_defects("tests/test_behaviour.py", source, ""),
+            [],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_live_post_rule_assertion_set_is_clean(self) -> None:
+        records = tracked_records("tests/test*.py")
+        if records is None:
+            self.skipTest("no Git work tree; cannot derive the prospective test set")
+        defects: list[str] = []
+        for path in records:
+            baseline = _baseline_test_source(path)
+            if baseline is None:
+                self.skipTest(
+                    f"the prospective base {PROSE_ASSERTION_RULE_BASE} does not resolve"
+                )
+            defects.extend(
+                prose_presence_assertion_defects(
+                    path, (ROOT / path).read_text(encoding="utf-8"), baseline
+                )
+            )
+        self.assertEqual(defects, [])
 
 
 if __name__ == "__main__":

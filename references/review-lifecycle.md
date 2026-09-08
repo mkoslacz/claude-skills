@@ -25,6 +25,25 @@ exclusion: carry-forward is reviewer procedure until a dropped row triggers guar
 `## Expected effects` adds no closure: `verified` and a confirmed decision row remain the only two,
 and an unmet effect opens a new finding rather than mutating an earlier outcome.
 
+## Action-rule enforcement
+
+A rule governing an action the toolkit performs has exactly three dispositions:
+
+1. it is enforced by an executable that fails closed;
+2. its omission is detectable in the round record, and the missing record blocks the round; or
+3. it is not enforced.
+
+A prose-presence assertion is evidence only when the text itself is the subject — for example, a
+pinned vocabulary or byte-exact contract wording — and declares `prose-contract` through
+`tests/gate_scope.py`. An undeclared assertion is behavioural and must exercise the toolkit action;
+the assertion cannot turn that action into enforcement by finding its instruction sentence.
+
+This boundary is grounded in the six measured failure rows `F-35`, `F-98`, `F-101`, `F-103`,
+`F-104`, and `F-105` in
+`docs/cycle-state/review-cycle-delivery-20260904-2130-failures-20260904-2130.md`, plus the three
+failed effects `EFF-01`, `EFF-02`, and `EFF-03` in
+`docs/audits/outcome-review-operator-findings-20260908-1112-round-21-package-20260908-1655.md`.
+
 ## Artifact roots
 
 A lifecycle artifact lives under one of two roots, and the checker resolves a cited path against

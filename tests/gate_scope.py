@@ -38,6 +38,14 @@ refused by name as a lost worker.
 incomplete migration safe and a wrong one visible: a module's census, not a promise,
 is what reports how far it got.
 
+### The orthogonal assertion-subject axis
+
+`assertion_subject(...)` declares whether a test's subject is exact text
+(`prose-contract`) or toolkit behaviour (`behavioural`). A prose-presence assertion
+cannot enforce behaviour: behavioural tests exercise the action instead. An
+undeclared test reads as `behavioural`, so an incomplete migration cannot silently
+turn an action rule into a text contract; a prospective reader can name the mismatch.
+
 ### The orthogonal architecture-level axis
 
 `test_level(...)` declares a second, independent attribute — `unit`, `integration`
@@ -287,6 +295,50 @@ def sweeping_the_whole_corpus() -> bool:
     """
 
     return staged_subject_paths() is None
+
+
+### The orthogonal assertion-subject axis (round-23 `OP-01`)
+#
+# A presence assertion over instruction text is legitimate only when that exact text
+# is the subject: a pinned vocabulary or byte-exact contract wording.  Behavioural is
+# the fail-safe default; omission can never opt an action rule into prose enforcement.
+
+PROSE_CONTRACT_SUBJECT = "prose-contract"
+BEHAVIOURAL_SUBJECT = "behavioural"
+ASSERTION_SUBJECTS = frozenset({PROSE_CONTRACT_SUBJECT, BEHAVIOURAL_SUBJECT})
+ASSERTION_SUBJECT_ATTRIBUTE = "contract_assertion_subject"
+UNDECLARED_ASSERTION_SUBJECT = BEHAVIOURAL_SUBJECT
+
+
+def assertion_subject[Subject](subject_name: str) -> Callable[[Subject], Subject]:
+    """Declare whether a test asserts exact prose or exercises behaviour.
+
+    A method declaration overrides its class declaration. Unknown names fail at
+    import, while omission resolves to `UNDECLARED_ASSERTION_SUBJECT` in
+    `declared_assertion_subject` rather than silently becoming a prose contract.
+    """
+
+    if subject_name not in ASSERTION_SUBJECTS:
+        raise ValueError(
+            f"unknown assertion subject {subject_name!r}; "
+            f"declare one of {sorted(ASSERTION_SUBJECTS)}"
+        )
+
+    def declare(subject: Subject) -> Subject:
+        setattr(subject, ASSERTION_SUBJECT_ATTRIBUTE, subject_name)
+        return subject
+
+    return declare
+
+
+def declared_assertion_subject(test: unittest.TestCase) -> str:
+    """The method's subject, else its class's, else behavioural (fail-safe)."""
+
+    method = getattr(type(test), test._testMethodName, None)
+    declared = getattr(method, ASSERTION_SUBJECT_ATTRIBUTE, None)
+    if declared is None:
+        declared = getattr(type(test), ASSERTION_SUBJECT_ATTRIBUTE, None)
+    return str(declared) if declared is not None else UNDECLARED_ASSERTION_SUBJECT
 
 
 ### The orthogonal architecture-level axis (`tests-review-report-v1.md#CR-02`)
