@@ -6124,7 +6124,127 @@ def _function_reads_prose(
     return False
 
 
-def _is_prose_presence_call(call: ast.Call) -> bool:
+def _literal_string_sequence(node: ast.AST) -> tuple[str, ...] | None:
+    """Resolve a tuple/list made only of string constants."""
+
+    if not isinstance(node, (ast.Tuple, ast.List)):
+        return None
+    values: list[str] = []
+    for element in node.elts:
+        if not isinstance(element, ast.Constant) or not isinstance(element.value, str):
+            return None
+        values.append(element.value)
+    return tuple(values)
+
+
+def _syntax_parents(root: ast.AST) -> dict[int, ast.AST]:
+    """Map each node to its syntactic parent for bounded scope lookup."""
+
+    return {
+        id(child): parent
+        for parent in ast.walk(root)
+        for child in ast.iter_child_nodes(parent)
+    }
+
+
+def _literal_sequence_bindings(
+    function: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> dict[str, tuple[str, ...]]:
+    """Read unambiguous literal-sequence names assigned in this function."""
+
+    bindings: dict[str, tuple[str, ...]] = {}
+    rejected: set[str] = set()
+    parents = _syntax_parents(function)
+
+    def in_nested_scope(node: ast.AST) -> bool:
+        current = parents.get(id(node))
+        while current is not None and current is not function:
+            if isinstance(
+                current,
+                (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef),
+            ):
+                return True
+            current = parents.get(id(current))
+        return False
+
+    for node in ast.walk(function):
+        if in_nested_scope(node):
+            continue
+        assignments: list[ast.Name] = []
+        value: ast.AST | None = None
+        if isinstance(node, ast.Assign):
+            assignments = [
+                target for target in node.targets if isinstance(target, ast.Name)
+            ]
+            value = node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            assignments = [node.target]
+            value = node.value
+        if value is None:
+            continue
+        sequence = _literal_string_sequence(value)
+        for target in assignments:
+            if target.id in rejected:
+                continue
+            if sequence is None or (
+                target.id in bindings and bindings[target.id] != sequence
+            ):
+                rejected.add(target.id)
+                bindings.pop(target.id, None)
+            else:
+                bindings[target.id] = sequence
+    return bindings
+
+
+def _resolved_loop_bindings(
+    call: ast.Call,
+    parents: dict[int, ast.AST],
+    local_sequences: dict[str, tuple[str, ...]],
+) -> dict[str, tuple[str, ...]]:
+    """Resolve only literal loop/comprehension targets enclosing ``call``."""
+
+    bindings: dict[str, tuple[str, ...]] = {}
+    seen: set[str] = set()
+
+    def target_name(target: ast.AST) -> str | None:
+        return target.id if isinstance(target, ast.Name) else None
+
+    def sequence_for(iterable: ast.AST) -> tuple[str, ...] | None:
+        literal = _literal_string_sequence(iterable)
+        if literal is not None:
+            return literal
+        if isinstance(iterable, ast.Name):
+            return local_sequences.get(iterable.id)
+        return None
+
+    current = parents.get(id(call))
+    while current is not None:
+        generators: list[ast.comprehension] = []
+        if isinstance(current, (ast.For, ast.AsyncFor)):
+            name = target_name(current.target)
+            if name is not None and name not in seen:
+                seen.add(name)
+                resolved = sequence_for(current.iter)
+                if resolved is not None:
+                    bindings[name] = resolved
+        elif isinstance(
+            current, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+        ):
+            generators = list(reversed(current.generators))
+        for generator in generators:
+            name = target_name(generator.target)
+            if name is not None and name not in seen:
+                seen.add(name)
+                resolved = sequence_for(generator.iter)
+                if resolved is not None:
+                    bindings[name] = resolved
+        current = parents.get(id(current))
+    return bindings
+
+
+def _is_prose_presence_call(
+    call: ast.Call, resolved_bindings: dict[str, tuple[str, ...]] | None = None
+) -> bool:
     """The bounded syntax this reader governs: literal membership/regex over prose."""
 
     if not (
@@ -6137,7 +6257,13 @@ def _is_prose_presence_call(call: ast.Call) -> bool:
         needle = call.args[0]
     else:
         needle = call.args[1]
-    return bool(_string_literal_fragments(needle))
+    if _string_literal_fragments(needle):
+        return True
+    return (
+        isinstance(needle, ast.Name)
+        and resolved_bindings is not None
+        and bool(resolved_bindings.get(needle.id))
+    )
 
 
 def _decorated_assertion_subject(decorators: list[ast.expr]) -> str | None:
@@ -6183,6 +6309,8 @@ def _prose_presence_assertions(source: str) -> list[tuple[str, str, str, int]]:
             )
             if not _function_reads_prose(function, top_helpers, method_helpers):
                 continue
+            parents = _syntax_parents(function)
+            local_sequences = _literal_sequence_bindings(function)
             records.extend(
                 (
                     f"{class_node.name}.{function.name}",
@@ -6191,7 +6319,10 @@ def _prose_presence_assertions(source: str) -> list[tuple[str, str, str, int]]:
                     call.lineno,
                 )
                 for call in ast.walk(function)
-                if isinstance(call, ast.Call) and _is_prose_presence_call(call)
+                if isinstance(call, ast.Call)
+                and _is_prose_presence_call(
+                    call, _resolved_loop_bindings(call, parents, local_sequences)
+                )
             )
     return records
 
@@ -6327,6 +6458,67 @@ class ProseAssertionSubjectTests(unittest.TestCase):
             prose_presence_assertion_defects("tests/test_vocabulary.py", source, ""),
             [],
         )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_literal_loop_sequence_is_seen_as_a_prose_presence_assertion(
+        self,
+    ) -> None:
+        prefix = (
+            "import pathlib, unittest\n"
+            "class LoopTests(unittest.TestCase):\n"
+            "    def test_phrases(self):\n"
+            "        lifecycle = pathlib.Path('references/review-lifecycle.md').read_text()\n"
+        )
+        for sequence in (
+            "('the rule is stated',)",
+            "['the rule is stated']",
+        ):
+            with self.subTest(sequence=sequence):
+                source = (
+                    prefix
+                    + f"        for phrase in {sequence}:\n"
+                    + "            self.assertIn(phrase, lifecycle)\n"
+                )
+                defects = prose_presence_assertion_defects("tests/t.py", source, "")
+                self.assertEqual(len(defects), 1)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_local_literal_sequence_and_comprehension_are_resolved(self) -> None:
+        source = (
+            "import pathlib, unittest\n"
+            "class LoopTests(unittest.TestCase):\n"
+            "    def test_local_sequence(self):\n"
+            "        lifecycle = pathlib.Path('references/review-lifecycle.md').read_text()\n"
+            "        phrases = ('the rule is stated',)\n"
+            "        for phrase in phrases:\n"
+            "            self.assertIn(phrase, lifecycle)\n"
+            "    def test_comprehension(self):\n"
+            "        lifecycle = pathlib.Path('references/review-lifecycle.md').read_text()\n"
+            "        checks = [self.assertIn(phrase, lifecycle)\n"
+            "                  for phrase in ('the rule is stated',)]\n"
+        )
+        defects = prose_presence_assertion_defects("tests/t.py", source, "")
+        self.assertEqual(len(defects), 2)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_unresolvable_loop_sequence_is_left_alone(self) -> None:
+        prefix = (
+            "import pathlib, unittest\n"
+            "class LoopTests(unittest.TestCase):\n"
+            "    def test_phrases(self):\n"
+            "        lifecycle = pathlib.Path('references/review-lifecycle.md').read_text()\n"
+        )
+        for loop in (
+            "        for phrase in phrases:\n",
+            "        for phrase in build_phrases():\n",
+        ):
+            with self.subTest(loop=loop):
+                source = (
+                    prefix + loop + "            self.assertIn(phrase, lifecycle)\n"
+                )
+                self.assertEqual(
+                    prose_presence_assertion_defects("tests/t.py", source, ""), []
+                )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_existing_prose_presence_assertion_is_outside_the_prospective_rule(
