@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType, ModuleType
 from typing import Any, Protocol
@@ -307,6 +307,31 @@ def _staged_subject_json(staged_paths: Sequence[str]) -> str:
         ):
             raise DispatchRefused(f"staged subject path is not safe to bind: {path!r}")
     return json.dumps(sorted(set(staged_paths)), separators=(",", ":"))
+
+
+def _with_staged_source_proxy_reader(plan: Any) -> Any:
+    """Add the staged source sweep that runs ``proxy_reading_defects``.
+
+    The planner's role map stays the source of the ordinary gate set. Source
+    reports also need the falsifiability reader, though, because that reader's
+    staged test is the only caller that checks each report row's proxy reading.
+    Enriching the executable plan here keeps the check prospective and leaves
+    the committed planner contract unchanged.
+    """
+
+    if (
+        not plan.executable
+        or GateId.FALSIFIABILITY_READER in plan.gates
+        or not any(item.role.value == StagedRole.SOURCE.value for item in plan.evidence)
+    ):
+        return plan
+    gates = list(plan.gates)
+    insert_at = next(
+        (index for index, gate in enumerate(gates) if gate is GateId.REPORT_READER),
+        len(gates),
+    )
+    gates.insert(insert_at, GateId.FALSIFIABILITY_READER)
+    return replace(plan, gates=tuple(gates))
 
 
 def commands_for_gate_ids(
@@ -645,7 +670,9 @@ def dispatch_staged(
     requested_paths: Sequence[str] | None = None,
     runner: Run = subprocess.run,
 ) -> tuple[GatePlan, tuple[Any, ...]]:
-    plan = derive_staged_gate_plan(root, requested_paths)
+    plan = _with_staged_source_proxy_reader(
+        derive_staged_gate_plan(root, requested_paths)
+    )
     return plan, dispatch_plan(root, plan, runner)
 
 
@@ -935,7 +962,7 @@ def _commit_gated_plan(
         raise DispatchRefused(f"CAPTURE_OUTPUT_EXISTS: {capture_output}")
     if not capture_output.parent.is_dir():
         raise DispatchRefused(f"CAPTURE_OUTPUT_PARENT_MISSING: {capture_output}")
-    after = derive_staged_gate_plan(root, paths)
+    after = _with_staged_source_proxy_reader(derive_staged_gate_plan(root, paths))
     if not after.executable:
         raise DispatchRefused("commit subject changed: " + "; ".join(after.reasons))
     before_blobs = [(item.path, item.blob) for item in plan.evidence]
@@ -1092,7 +1119,7 @@ def main() -> int:
     if args.internal_node_integration:
         return _internal_node(root)
 
-    plan = derive_staged_gate_plan(root, args.paths)
+    plan = _with_staged_source_proxy_reader(derive_staged_gate_plan(root, args.paths))
     print(_plan_json(plan))
     if not plan.executable:
         return 1

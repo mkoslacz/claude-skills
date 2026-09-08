@@ -3733,6 +3733,82 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
 
 
 @gate_scope(STAGED_ARTIFACT_SCOPE)
+class StagedSourceProxyReadingTests(unittest.TestCase):
+    """IMPL-3 / OP-03 — staged source reports run the proxy reader prospectively."""
+
+    AUDIT_ROOTS = ("docs/audits/", "docs/plumbrule/audits/")
+
+    @classmethod
+    def staged_source_reports(cls) -> tuple[str, ...] | None:
+        staged = staged_subject_paths()
+        if staged is None:
+            return None
+        return tuple(
+            path
+            for path in sorted(staged)
+            if path.endswith(".md")
+            and path.startswith(cls.AUDIT_ROOTS)
+            and (ROOT / path).is_file()
+        )
+
+    def test_staged_source_reports_have_no_undeclared_proxy_readings(self) -> None:
+        reports = self.staged_source_reports()
+        if reports is None:
+            self.skipTest("the staged gate has no bound subject")
+        if not reports:
+            self.skipTest(
+                "the staged subject names no readable source report under an audit root"
+            )
+        defects = [
+            f"{path}: {defect}"
+            for path in reports
+            for defect in proxy_reading_defects(
+                (ROOT / path).read_text(encoding="utf-8")
+            )
+        ]
+        self.assertEqual(
+            defects,
+            [],
+            "staged source report carries an undeclared proxy reading",
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_dispatcher_adds_this_reader_to_a_source_role_plan(self) -> None:
+        from references import finding_guard
+        from tools import lifecycle_gate_dispatch as dispatch
+
+        plan = finding_guard.StagedGatePlan(
+            "exact",
+            (
+                dispatch.GateId.LOSSLESS,
+                dispatch.GateId.FINDING_READER,
+                dispatch.GateId.REPORT_READER,
+            ),
+            (
+                finding_guard.StagedPathEvidence(
+                    "docs/audits/review.md",
+                    "A",
+                    finding_guard.StagedRole.SOURCE,
+                    "handoff+findings+effects",
+                    "source report",
+                ),
+            ),
+        )
+
+        enriched = dispatch._with_staged_source_proxy_reader(plan)
+
+        self.assertEqual(
+            enriched.gates,
+            (
+                dispatch.GateId.LOSSLESS,
+                dispatch.GateId.FINDING_READER,
+                dispatch.GateId.FALSIFIABILITY_READER,
+                dispatch.GateId.REPORT_READER,
+            ),
+        )
+
+
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class SubjectReadingReadsTheFindingTests(unittest.TestCase):
     """IMPL-6 / OP-06 (`docs/audits/operator-findings-20260906-1952-round-12-
     package.md#OP-06`) — a `Read how` reads the finding's own subject, never a
