@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
 import io
 import json
 import tempfile
@@ -951,6 +953,121 @@ class RoundEvidenceTests(unittest.TestCase):
                 evidence.plan_ownership(plan, 1), ["tests/test_codex_wave.py"]
             ),
         )
+
+    def test_the_reference_names_every_source_the_boundary_unions(self) -> None:
+        # IMPL-5 (…-0007), the repair round. That card's step 3 put the widening
+        # in `references/review-lifecycle.md` so it would be reviewable text; the
+        # same round's integration correction then added two more sources to
+        # `integration_boundary` and left the reference saying there were two —
+        # the very defect a named constant exists to prevent, reopened. Every
+        # name below is derived from the shipped function and the module's own
+        # CLI flags rather than typed here, so a fifth source reddens this test
+        # until the reference names that one too.
+        reference = (ROOT / "references" / "review-lifecycle.md").read_text(
+            encoding="utf-8"
+        )
+        function = ast.parse(inspect.getsource(evidence.integration_boundary))
+        union = next(
+            node
+            for node in ast.walk(function)
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr)
+        )
+        operands: list[ast.expr] = []
+
+        def flatten(node: ast.expr) -> None:
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+                flatten(node.left)
+                flatten(node.right)
+            else:
+                operands.append(node)
+
+        flatten(union)
+        parameters = {
+            argument.arg
+            for definition in ast.walk(function)
+            if isinstance(definition, ast.FunctionDef)
+            for argument in definition.args.args
+        }
+        # Every operand must name something a reader can look up: a module-level
+        # global or one of the function's own parameters. An inline literal
+        # source would widen the boundary under no name at all.
+        for operand in operands:
+            self.assertTrue(
+                {node.id for node in ast.walk(operand) if isinstance(node, ast.Name)}
+                & (set(vars(evidence)) | parameters),
+                f"a widening source at line {operand.lineno} of"
+                " `integration_boundary` carries no global or parameter name,"
+                " so `references/review-lifecycle.md` cannot name it",
+            )
+        named = sorted(
+            {
+                node.id
+                for operand in operands
+                for node in ast.walk(operand)
+                if isinstance(node, ast.Name) and node.id in vars(evidence)
+            }
+        )
+        # A source reaching the function as a parameter has no global to name,
+        # so its reviewable identity is the CLI flag that fills it. That flag is
+        # followed — never chosen by how a flag happens to be spelled, since
+        # `--integration-owner` names the capture's writer and widens nothing:
+        # from the `integration_boundary(...)` call inside `generate_round`, to
+        # the position that argument holds in `generate_round`'s own signature,
+        # to the `args.<dest>` the CLI passes there.
+        module = ast.parse(Path(evidence.__file__).read_text(encoding="utf-8"))
+        functions = {
+            node.name: node
+            for node in ast.walk(module)
+            if isinstance(node, ast.FunctionDef)
+        }
+        supplier = functions["generate_round"]
+        positions = [argument.arg for argument in supplier.args.args]
+        widening = next(
+            node
+            for node in ast.walk(supplier)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "integration_boundary"
+        )
+        passed = [
+            node.id
+            for node in widening.args
+            if isinstance(node, ast.Name) and node.id in positions
+        ]
+        invocation = next(
+            node
+            for node in ast.walk(module)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "generate_round"
+        )
+        flags = sorted(
+            {
+                "--" + node.attr.replace("_", "-")
+                for name in passed
+                for node in [invocation.args[positions.index(name)]]
+                if isinstance(node, ast.Attribute)
+            }
+        )
+        declared_flags = {
+            argument.value
+            for node in ast.walk(module)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "add_argument"
+            for argument in node.args
+            if isinstance(argument, ast.Constant) and isinstance(argument.value, str)
+        }
+        self.assertTrue(named)
+        self.assertTrue(flags)
+        self.assertLessEqual(set(flags), declared_flags)
+        for source in named + flags:
+            self.assertIn(
+                source,
+                reference,
+                f"`integration_boundary` widens by {source!r} and"
+                " `references/review-lifecycle.md` never names it",
+            )
 
     def test_rewriting_the_writer_capture_to_integrator_bytes_is_not_laundered(
         self,

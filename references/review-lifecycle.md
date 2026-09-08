@@ -430,14 +430,32 @@ remains and an uncommitted specification would refuse the report's own gate too.
 
 Commit exactly what this gate passed and nothing else: never commit while foreign or unrelated work is staged, and re-derive the plan immediately before committing, because a path added, removed or re-staged since the gate — an integrator repair to a writer's file included — is its own staged gate and its own commit.
 
-A round's collection measures guide ownership for **every** writer, the integration writer included:
-its boundary is the union of that wave's agent-line files cells, widened only by the round's own
-record — `docs/audits/`, `docs/cycle-state/` and `docs/impl-guides/`, the explicit
-`INTEGRATION_BOUNDARY` constant in `tools/round_evidence.py`. Any other path an integration capture
-carries is refused by name, and the repair is to add it to an agent line, never to widen that
-constant: the property is that every byte in a round's admitted diff was produced by a writer some
-card's agent line grants the path to, and an unnamed writer exempted from the check is how identical
-bytes came to be refused under an agent's name and admitted under `orchestrator:integration`.
+A round's collection measures guide ownership for **every** writer, the integration writer included.
+The integration writer's boundary has exactly **four** sources, and `integration_boundary` in
+`tools/round_evidence.py` is where all four meet:
+
+1. the union of that wave's agent-line files cells — the round's own admitted plan;
+2. the round's own record — `docs/audits/`, `docs/cycle-state/` and `docs/impl-guides/`, the
+   explicit `INTEGRATION_BOUNDARY` constant, which no card ever grants because no writer produces
+   those paths;
+3. the context re-record's own outputs, which `context_rerecord_targets()` **derives** from
+   `tools/context_budget_rerecord.py`'s own `OUTPUTS` declaration instead of listing them here;
+4. whatever else that round declares by exact path through the repeatable `--integration-path`
+   argument of `round_evidence.py collect` — reviewable in the round's own evidence exactly as an
+   agent line is.
+
+The third source is derived rather than listed because `start-impl` mandates the context-budget
+re-record before the verdict run (`F-46`) and that re-record writes paths no agent line grants: a
+boundary admitting neither them nor an explicit declaration blocks every round, which is what it did
+the first time it ran. Deriving them from the writing tool's own declaration keeps the boundary
+moving with that tool rather than going stale against it, and an unimportable tool widens nothing —
+it refuses. Any path outside all four is refused by name, and the repair is to add it to an agent
+line or to declare it, never to widen the constant: the property is that every byte in a round's
+admitted diff was produced by a writer some card's agent line grants the path to, and an unnamed
+writer exempted from the check is how identical bytes came to be refused under an agent's name and
+admitted under `orchestrator:integration`. A correction that widens this boundary owes this
+paragraph the same edit — round 16 added sources 3 and 4 to the code and left the text saying there
+were two, which is the same defect the named constant exists to prevent.
 
 Every plan includes `finding_guard.py check`. Staged role plans use code-owned readers;
 executable takes full integration; mixed roles de-duplicate. Safe unknown/ambiguous input takes
