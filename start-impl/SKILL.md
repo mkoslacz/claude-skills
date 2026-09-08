@@ -191,6 +191,10 @@ later.
 
 These two rules bias toward caution over speed; for a trivial single-card run, use judgment.
 
+**Rationale lives in gated artifacts, not comments — the writer rule.** Rationale explaining a
+decision belongs in the guide, the implementation report, or the decision row — the artifacts that
+are re-read and gated — never in a comment block no gate reads again.
+
 ## PARALLEL EXECUTION
 
 **Follow the execution plan from the impl-guide.** If it says guide execution wave 1 has 3 parallel
@@ -585,6 +589,8 @@ card whose named artifact is neither present nor deviated may not be recorded `i
 [Omit this section if nothing personal was discovered.]
 
 ## Follow-up
+
+The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two.
 
 Before any verifier launch, the orchestrator runs `python3 <resolved-toolkit>/tools/round_evidence.py admitted-state --probe …` against current HEAD with the round's collection; it must exit 0, and a refusal is repaired by a capture to HEAD and a re-collect before launch, never discovered by the verifier.
 

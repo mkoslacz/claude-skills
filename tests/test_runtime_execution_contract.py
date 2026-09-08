@@ -12484,5 +12484,88 @@ class ProbeResultsReportTests(unittest.TestCase):
                 )
 
 
+# --- OP-01 (round 21): the integration capture must sequence with the round's commits ---
+#
+# `docs/audits/operator-findings-20260908-1112-round-21-package.md#OP-01` measured round 20
+# paying for this twice in one round: `F-95` captured the integration state right after the
+# context re-record, then let the implementation report and stage row land above it, so
+# `round_evidence.py admitted-state --probe` refused at `472b235`; `F-96` had the outcome
+# review's admission return `BLOCKED` on writer provenance because `af74806` and `491a6b0`
+# carried no terminal-evidence writer. Both files describing the integration capture must
+# state, in one sentence, that it is taken after every orchestrator commit the delegation it
+# feeds will run above, and that a further capture is owed before each admission-requiring
+# delegation of the round. Both copies are asserted as a pair, in the shape of
+# `gate_repetition_defects` in `tests/test_lightweight_contract.py`: deleting the sentence
+# from either file must redden by name.
+INTEGRATION_CAPTURE_ORDERING_FILES = ("start-impl/SKILL.md", "impl-verify/SKILL.md")
+INTEGRATION_CAPTURE_ORDERING_SENTENCE = (
+    "The integration capture is taken after every orchestrator commit the delegation "
+    "it feeds will run above, and a further integration capture is owed before each "
+    "admission-requiring delegation of the round, so a round with a verification and "
+    "an outcome review takes two."
+)
+
+
+def integration_capture_ordering_defects(texts: Mapping[str, str]) -> list[str]:
+    """Defects in the integration-capture ordering and per-delegation rule.
+
+    Soft wraps are collapsed first, exactly as `gate_repetition_defects` does: both
+    copies wrap, and a Markdown soft wrap is one line to a reader.
+    """
+    defects: list[str] = []
+    for name in INTEGRATION_CAPTURE_ORDERING_FILES:
+        if name not in texts:
+            defects.append(
+                f"{name} omits the integration-capture ordering and per-delegation "
+                "obligation"
+            )
+            continue
+        collapsed = " ".join(texts[name].split())
+        if INTEGRATION_CAPTURE_ORDERING_SENTENCE not in collapsed:
+            defects.append(
+                f"{name} omits the integration-capture ordering and per-delegation "
+                "obligation"
+            )
+    return defects
+
+
+class IntegrationCaptureOrderingContractTests(unittest.TestCase):
+    """OP-01 (round 21): the capture sequences with commits, once per admission-requiring delegation.
+
+    Fixtures: round 20's `F-95` (captured too early, refused at `472b235`) and `F-96`
+    (outcome-review admission `BLOCKED` on writer provenance for `af74806`/`491a6b0`).
+    """
+
+    def shipped(self) -> dict[str, str]:
+        return {
+            name: (ROOT / name).read_text(encoding="utf-8")
+            for name in INTEGRATION_CAPTURE_ORDERING_FILES
+        }
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_both_skill_files_state_the_ordering_and_per_delegation_obligation(
+        self,
+    ) -> None:
+        self.assertEqual(integration_capture_ordering_defects(self.shipped()), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_removing_the_sentence_from_each_file_names_only_that_file(self) -> None:
+        shipped = self.shipped()
+        for name in INTEGRATION_CAPTURE_ORDERING_FILES:
+            with self.subTest(name=name):
+                mutated = dict(shipped)
+                collapsed = " ".join(mutated[name].split())
+                mutated[name] = collapsed.replace(
+                    INTEGRATION_CAPTURE_ORDERING_SENTENCE, "", 1
+                )
+                self.assertEqual(
+                    integration_capture_ordering_defects(mutated),
+                    [
+                        f"{name} omits the integration-capture ordering and "
+                        "per-delegation obligation"
+                    ],
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

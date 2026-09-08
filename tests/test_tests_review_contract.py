@@ -18,6 +18,7 @@ from __future__ import annotations
 import glob
 import os
 import re
+import statistics
 import unittest
 from pathlib import Path
 
@@ -27,6 +28,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL_PATH = ROOT / "tests-review" / "SKILL.md"
 AREAS_PATH = ROOT / "references" / "tests-review-areas.md"
 SEVERITY_MAPPING = ROOT / "references" / "severity-mapping.md"
+CODE_REVIEW_AREAS_PATH = ROOT / "references" / "review-areas.md"
+START_IMPL_SKILL_PATH = ROOT / "start-impl" / "SKILL.md"
 
 # The mechanism this skill must stay outside of, copied from the two constants
 # `tests/test_skill_behaviour.py` derives its review-area families from. A
@@ -1318,6 +1321,163 @@ class TestsLensContainmentTests(unittest.TestCase):
             with self.subTest(skill=skill):
                 size = (ROOT / skill / "SKILL.md").stat().st_size
                 self.assertLess(size, skill_payload_budget.TARGET_BYTES)
+
+
+# --- IMPL-7 / `#OP-07` (round 21): area 1's comment rule reads a derived threshold --------
+#
+# `docs/audits/operator-findings-20260908-1112-round-21-package.md#OP-07` measured
+# `references/review-areas.md` carrying 24 areas, exactly one executable reading, one
+# area stating the comment-explains-why rule, and zero thresholds derived from the
+# target repository — the comment rule existed but nothing read it. Area 16's four
+# absolute literals stay untouched (out of scope for this card); area 1's own
+# threshold must instead be read against the target repository's own median, never
+# an absolute ratio this toolkit carries.
+AREA_16_ABSOLUTE_LITERALS = (">500 LOC", ">1000 LOC", ">50 lines", "20+ exports")
+
+
+def comment_density_lens_defects(areas_text: str) -> list[str]:
+    """`#OP-07`: area 1 reads a comment-density threshold derived from the target.
+
+    Refuses an area whose threshold is a literal number this toolkit carries
+    rather than one derived from the target repository under review — the same
+    distinction `gate_scope_lens_defects` draws for the gate set, applied here to
+    area 1 of the code-review areas file rather than to the tests-review lens
+    file both live beside.
+    """
+    section = subject(areas_text, "1. Code Quality & Clean Code")
+    if not section:
+        return [
+            "references/review-areas.md has no `### 1. Code Quality & Clean Code` "
+            "subject"
+        ]
+    defects: list[str] = []
+    if re.search(r"target repository's own", section, re.I) is None:
+        defects.append(
+            "area 1 no longer reads its comment-density threshold against the "
+            "target repository's own median"
+        )
+    if re.search(r"never an absolute ratio", section, re.I) is None:
+        defects.append(
+            "area 1 no longer refuses an absolute ratio for its comment-density "
+            "threshold"
+        )
+    defects.extend(
+        f"area 1 carries {literal!r}, a literal toolkit constant that belongs to "
+        "area 16, rather than a threshold derived from the target repository"
+        for literal in AREA_16_ABSOLUTE_LITERALS
+        if literal in section
+    )
+    return defects
+
+
+def comment_ratio_outliers(ratios: dict[str, float]) -> list[str]:
+    """Files whose comment-to-code ratio sits at or past twice the repository's own median.
+
+    Judged against the repository's *own* distribution, never an absolute number:
+    the same ratio is an outlier in one repository and unremarkable in another
+    whose median already sits twice as high. A file with no code lines never
+    reaches `ratios` at all — the caller excludes it before this runs, so an
+    empty or all-zero distribution produces no finding rather than a division by
+    zero.
+    """
+    if not ratios:
+        return []
+    median = statistics.median(ratios.values())
+    if not median:
+        return []
+    return sorted(name for name, ratio in ratios.items() if ratio >= 2 * median)
+
+
+class CommentDensityLensTests(unittest.TestCase):
+    """IMPL-7 / `#OP-07`: area 1's comment rule, mechanical half and text half."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.areas = CODE_REVIEW_AREAS_PATH.read_text(encoding="utf-8")
+
+    def test_area_1_carries_no_defect(self) -> None:
+        self.assertEqual([], comment_density_lens_defects(self.areas))
+
+    def test_removing_the_target_derivation_is_caught(self) -> None:
+        mutated = self.areas.replace("target repository's own", "the repository's", 1)
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = comment_density_lens_defects(mutated)
+        self.assertTrue(any("target repository's own" in d for d in defects), defects)
+
+    def test_removing_the_absolute_ratio_refusal_is_caught(self) -> None:
+        mutated = self.areas.replace("never an absolute ratio", "at ratio 2.0", 1)
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = comment_density_lens_defects(mutated)
+        self.assertTrue(any("absolute ratio" in d for d in defects), defects)
+
+    def test_an_area_16_literal_planted_in_area_1_is_refused(self) -> None:
+        """The one answer this reader exists to refuse: a toolkit constant."""
+        mutated = self.areas.replace(
+            "never an absolute ratio:", "never an absolute ratio (flag >500 LOC):", 1
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = comment_density_lens_defects(mutated)
+        self.assertTrue(any(">500 LOC" in d for d in defects), defects)
+
+    def test_area_16s_own_literals_are_untouched(self) -> None:
+        """Out of scope for this card: area 16's four thresholds stay exactly as they are."""
+        section = subject(self.areas, "16. File Size & Bloat")
+        for literal in AREA_16_ABSOLUTE_LITERALS:
+            with self.subTest(literal=literal):
+                self.assertIn(literal, section)
+
+    def test_a_file_at_twice_its_repositorys_median_is_reported(self) -> None:
+        ratios = {"a.py": 0.1, "b.py": 0.1, "c.py": 0.2}
+        self.assertEqual(comment_ratio_outliers(ratios), ["c.py"])
+
+    def test_the_same_file_in_a_repository_whose_median_is_twice_as_high_is_not(
+        self,
+    ) -> None:
+        # Same file, same 0.2 ratio — but this repository's other files carry it
+        # too, so the median doubles and 0.2 is no longer twice of anything.
+        ratios = {"a.py": 0.2, "b.py": 0.2, "c.py": 0.2}
+        self.assertEqual(comment_ratio_outliers(ratios), [])
+
+    def test_a_repository_with_no_ratios_produces_no_finding(self) -> None:
+        """A file with no code lines is excluded before this runs — never a ZeroDivisionError."""
+        self.assertEqual(comment_ratio_outliers({}), [])
+
+    def test_a_genuine_why_block_past_the_threshold_is_not_a_defect(self) -> None:
+        """`#OP-07`'s edge case: legitimacy, not length alone, is the verdict."""
+        section = subject(self.areas, "1. Code Quality & Clean Code")
+        self.assertIn("legitimate, not as a defect", section)
+
+
+# --- IMPL-7 / `#OP-07` (round 21): rationale belongs to a gated artifact, not a comment ---
+RATIONALE_WRITER_RULE_SENTENCE = (
+    "Rationale explaining a decision belongs in the guide, the implementation "
+    "report, or the decision row — the artifacts that are re-read and gated — "
+    "never in a comment block no gate reads again."
+)
+
+
+def rationale_writer_rule_defects(text: str) -> list[str]:
+    """`#OP-07`: `start-impl/SKILL.md` states where decision rationale belongs."""
+    if RATIONALE_WRITER_RULE_SENTENCE not in collapse(text):
+        return ["start-impl/SKILL.md omits the rationale-placement writer rule"]
+    return []
+
+
+class RationaleWriterRuleTests(unittest.TestCase):
+    """IMPL-7 / `#OP-07`: rationale lives in re-read artifacts, not a dead comment."""
+
+    def test_the_rule_is_present(self) -> None:
+        text = START_IMPL_SKILL_PATH.read_text(encoding="utf-8")
+        self.assertEqual([], rationale_writer_rule_defects(text))
+
+    def test_removing_the_rule_is_caught(self) -> None:
+        text = START_IMPL_SKILL_PATH.read_text(encoding="utf-8")
+        mutated = collapse(text).replace(RATIONALE_WRITER_RULE_SENTENCE, "", 1)
+        self.assertNotEqual(mutated, collapse(text), "the mutation did not apply")
+        self.assertEqual(
+            rationale_writer_rule_defects(mutated),
+            ["start-impl/SKILL.md omits the rationale-placement writer rule"],
+        )
 
 
 if __name__ == "__main__":

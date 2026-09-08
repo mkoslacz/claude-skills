@@ -382,6 +382,8 @@ Emit exactly one canonical lower-case `json` fence with `schema`
 `direct-protected-admission-v1`, following `references/runtime-execution.md`; no prose,
 implementation metadata, inherited setting, or default substitutes a field.
 
+The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two.
+
 Before any verifier launch, the orchestrator runs `python3 <resolved-toolkit>/tools/round_evidence.py admitted-state --probe …` against current HEAD with the round's collection; it must exit 0, and a refusal is repaired by a capture to HEAD and a re-collect before launch, never discovered by the verifier.
 Run that check through `python3 <resolved-toolkit>/tools/launch_preconditions.py --expected-base <HEAD> --admission-collection <the round's collection JSON>`, which reads the same refusal beside the base-commit and disjoint-ownership preconditions, and emit no verifier launch while it exits non-zero.
 
