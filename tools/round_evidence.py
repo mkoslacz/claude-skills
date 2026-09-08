@@ -19,7 +19,8 @@ import re
 import stat
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -33,7 +34,12 @@ from tools.launch_preconditions import (
     installed_codex_version,
     resolve_codex_pair,
 )
-from tools.protected_runtime_record import ADAPTERS, ProtectedAdmissionError, _instant
+from tools.protected_runtime_record import (
+    ADAPTERS,
+    NativeAdapter,
+    ProtectedAdmissionError,
+    _instant,
+)
 from tools.worker_terminal_record import (
     FULL_SHA,
     WorkerReceiptError,
@@ -347,9 +353,153 @@ def append_failure_row(
 CANONICAL_CLAUDE_MODEL_ID = re.compile(r"^claude-[a-z]+-\d+(-\d+)?$")
 
 
+# The capability floor `references/runtime-execution.md` states as a declared
+# property of the runtime rather than of the turn: implementation and probes may
+# be delegated to any registered runtime; guide authoring, verification and
+# review never leave the orchestrator's own runtime.
+DELEGABLE_CAPABILITIES = ("implementation", "probe")
+ORCHESTRATOR_ONLY_CAPABILITIES = ("guide-authoring", "verification", "review")
+CAPABILITIES = DELEGABLE_CAPABILITIES + ORCHESTRATOR_ONLY_CAPABILITIES
+
+
+@dataclass(frozen=True)
+class RuntimeEntry:
+    """One registered runtime and every property a launch reads about it.
+
+    This replaces the literal comparisons this module made against one runtime's
+    name. A literal ``!= "codex"`` is a two-valued assumption: an unregistered
+    third runtime is not refused by it, it silently takes the other branch —
+    which is the orchestrator's own harness. Reading a declared property instead
+    means a name nobody registered reaches no branch at all.
+
+    Adding a runtime is an advisory section in ``references/runtime-execution.md``
+    plus a native adapter plus one row in :data:`RUNTIME_REGISTRY`.
+    """
+
+    name: str
+    label: str
+    adapter: NativeAdapter
+    advisory_section: str
+    catalogue_probe: str | None
+    sandboxes: tuple[str, ...]
+    capabilities: frozenset[str]
+    pair_source: str
+    binary_name: str | None = None
+    thread_client: str | None = None
+    pair_resolver: Callable[[str, str, Mapping[str, Any]], tuple[str, str]] | None = (
+        None
+    )
+
+
+def _orchestrator_entry(name: str) -> RuntimeEntry:
+    """The orchestrating harness: it reads its pair from the call's own arguments."""
+
+    return RuntimeEntry(
+        name=name,
+        label="Claude",
+        adapter=ADAPTERS[name],
+        advisory_section="## Advisory calibration",
+        catalogue_probe=None,
+        sandboxes=(),
+        capabilities=frozenset(CAPABILITIES),
+        pair_source="arguments",
+    )
+
+
+RUNTIME_REGISTRY: Mapping[str, RuntimeEntry] = {
+    "claude": _orchestrator_entry("claude"),
+    "claude-code": _orchestrator_entry("claude-code"),
+    "codex": RuntimeEntry(
+        name="codex",
+        label="Codex",
+        adapter=ADAPTERS["codex"],
+        advisory_section="### Delegated Codex CLI calibration",
+        catalogue_probe="model/list",
+        sandboxes=("read-only", "workspace-write"),
+        capabilities=frozenset(DELEGABLE_CAPABILITIES),
+        pair_source="argv",
+        binary_name="codex",
+        thread_client="codex_thread.py",
+        pair_resolver=resolve_codex_pair,
+    ),
+}
+
+
+def registered_runtime(name: object) -> RuntimeEntry:
+    """Look one runtime up by name; an unregistered name is refused by name.
+
+    Every route in this module reads its branch off the returned entry. There is
+    no default entry and no nearest match: a name the registry does not carry
+    ends the read here, naming itself and what is registered.
+    """
+
+    known = ", ".join(sorted(RUNTIME_REGISTRY))
+    if not isinstance(name, str) or not name:
+        raise RoundEvidenceError(
+            f"UNREGISTERED_RUNTIME: launch call names no runtime; registered: {known}"
+        )
+    entry = RUNTIME_REGISTRY.get(name)
+    if entry is None:
+        raise RoundEvidenceError(
+            f"UNREGISTERED_RUNTIME: {name!r} is not a registered runtime; "
+            f"registered: {known}"
+        )
+    return entry
+
+
+def resolve_delegated_pair(
+    runtime: str, tier: str, profile: str, catalogue: Mapping[str, Any]
+) -> tuple[str, str]:
+    """Resolve one plan tier and start profile on *runtime*'s own advisory section.
+
+    The generalisation of ``resolve_codex_pair``: the registry says which
+    resolver reads which section of ``references/runtime-execution.md``, and that
+    resolver keeps its contract-and-catalogue derivation intact. No model id and
+    no effort list is written here — the section and the live catalogue are read,
+    so adding a runtime stays a Markdown section plus an adapter.
+
+    ``tier`` is this parameter's name in the card specifying the signature; the
+    module-level ``tier_honouring`` import is not reached from this body.
+    """
+
+    entry = registered_runtime(runtime)
+    if entry.pair_resolver is None:
+        raise RoundEvidenceError(
+            f"UNRESOLVED_DELEGATED_PAIR: {entry.name!r} resolves its pair from the "
+            "launch call's own selectors, not from a catalogue"
+        )
+    return entry.pair_resolver(tier, profile, catalogue)
+
+
+def admit_capability(runtime: object, capability: str) -> RuntimeEntry:
+    """Admit *capability* on *runtime* against the declared capability floor.
+
+    Implementation and probes may be delegated to any registered runtime; guide
+    authoring, verification and review never leave the orchestrator's own
+    runtime. The floor is the runtime's own declared capability set, so a
+    registered non-orchestrator runtime refuses a verification and admits an
+    implementation without either being named again here.
+    """
+
+    if capability not in CAPABILITIES:
+        raise RoundEvidenceError(
+            f"UNKNOWN_CAPABILITY: {capability!r} is not a declared capability; "
+            f"declared: {', '.join(CAPABILITIES)}"
+        )
+    entry = registered_runtime(runtime)
+    if capability not in entry.capabilities:
+        raise RoundEvidenceError(
+            f"CAPABILITY_NOT_DELEGABLE: {capability!r} never leaves the "
+            f"orchestrator's own runtime; {entry.name!r} carries "
+            f"{', '.join(sorted(entry.capabilities))}"
+        )
+    return entry
+
+
 def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
     """Read explicit selectors from the actual call, with no config-file fallback."""
-    if call.get("runtime") != "codex":
+    entry = registered_runtime(call.get("runtime"))
+    if entry.pair_source == "arguments":
         params = call.get("arguments", {})
         pair = (params.get("model"), params.get("effort"))
         model = pair[0]
@@ -369,12 +519,23 @@ def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
     else:
         argv = call.get("argv", [])
         if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
-            raise RoundEvidenceError("Codex call must carry its exact exec argv")
-        is_exec = len(argv) > 1 and Path(argv[0]).name == "codex" and argv[1] == "exec"
-        is_thread = len(argv) > 1 and Path(argv[1]).name == "codex_thread.py"
+            raise RoundEvidenceError(
+                f"{entry.label} call must carry its exact exec argv"
+            )
+        is_exec = (
+            len(argv) > 1
+            and entry.binary_name is not None
+            and Path(argv[0]).name == entry.binary_name
+            and argv[1] == "exec"
+        )
+        is_thread = (
+            len(argv) > 1
+            and entry.thread_client is not None
+            and Path(argv[1]).name == entry.thread_client
+        )
         if not (is_exec or is_thread):
             raise RoundEvidenceError(
-                "Codex call must carry its exact exec argv or thread client argv"
+                f"{entry.label} call must carry its exact exec argv or thread client argv"
             )
         models = [
             argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg in {"-m", "--model"}
@@ -391,7 +552,7 @@ def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
         )
         if len(models) != 1 or len(efforts) != 1:
             raise RoundEvidenceError(
-                "Codex launch must pin model and effort exactly once"
+                f"{entry.label} launch must pin model and effort exactly once"
             )
         pair = (models[0], efforts[0])
     if any(not isinstance(value, str) or not value for value in pair):
@@ -402,11 +563,12 @@ def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
 def launch_degradation_reason(call: Mapping[str, Any]) -> str | None:
     """Read one wrapper flag without letting transported evidence rewrite it."""
 
-    if call.get("runtime") != "codex":
+    entry = registered_runtime(call.get("runtime"))
+    if entry.pair_source != "argv":
         return None
     argv = call.get("argv", [])
     if not isinstance(argv, list) or not all(isinstance(arg, str) for arg in argv):
-        raise RoundEvidenceError("Codex call must carry its exact argv")
+        raise RoundEvidenceError(f"{entry.label} call must carry its exact argv")
     values = [
         argv[index + 1]
         for index, arg in enumerate(argv[:-1])
@@ -414,16 +576,18 @@ def launch_degradation_reason(call: Mapping[str, Any]) -> str | None:
     ]
     if argv[-1:] == ["--degradation-reason"] or len(values) > 1:
         raise RoundEvidenceError(
-            "Codex launch must carry at most one complete degradation reason"
+            f"{entry.label} launch must carry at most one complete degradation reason"
         )
     transported = call.get("degradation_reason")
     if values and transported is not None and transported != values[0]:
         raise RoundEvidenceError(
-            "Codex degradation reason differs from the launch argv"
+            f"{entry.label} degradation reason differs from the launch argv"
         )
     reason = values[0] if values else transported
     if reason is not None and (not isinstance(reason, str) or not reason.strip()):
-        raise RoundEvidenceError("Codex degradation reason must be non-empty text")
+        raise RoundEvidenceError(
+            f"{entry.label} degradation reason must be non-empty text"
+        )
     return reason
 
 
@@ -438,12 +602,13 @@ def read_calls(path: Path) -> list[Mapping[str, Any]]:
     if not isinstance(calls, list) or not all(isinstance(c, dict) for c in calls):
         raise RoundEvidenceError("launch calls must be an array of objects")
     for call in calls:
-        if call.get("runtime") != "codex":
+        entry = registered_runtime(call.get("runtime"))
+        if entry.pair_source != "argv":
             continue
         recorded = call.get("launcher")
         if not isinstance(recorded, dict) or recorded.get("argv") != call.get("argv"):
             raise RoundEvidenceError(
-                "Codex calls require the launcher's own recorded argv"
+                f"{entry.label} calls require the launcher's own recorded argv"
             )
         argv = call.get("argv")
         binary = recorded.get("binary")
@@ -453,7 +618,7 @@ def read_calls(path: Path) -> list[Mapping[str, Any]]:
             or not all(isinstance(a, str) for a in argv)
             or not isinstance(binary, str)
             or not Path(binary).is_absolute()
-            or Path(binary).name != "codex"
+            or Path(binary).name != entry.binary_name
             or not recorded.get("version")
         ):
             raise RoundEvidenceError(
@@ -461,11 +626,11 @@ def read_calls(path: Path) -> list[Mapping[str, Any]]:
             )
         if recorded.get("route") == "exec":
             valid = argv[:2] == [binary, "exec"]
-        elif recorded.get("route") == "app-server":
+        elif recorded.get("route") == "app-server" and entry.thread_client:
             valid = (
                 Path(argv[0]).is_absolute()
                 and Path(argv[1]).resolve()
-                == Path(__file__).with_name("codex_thread.py").resolve()
+                == Path(__file__).with_name(entry.thread_client).resolve()
             )
         else:
             valid = False
@@ -477,7 +642,7 @@ def read_calls(path: Path) -> list[Mapping[str, Any]]:
         reason = launch_degradation_reason(call)
         if recorded.get("degradation_reason") != reason:
             raise RoundEvidenceError(
-                "recorded Codex degradation reason differs from the launch"
+                f"recorded {entry.label} degradation reason differs from the launch"
             )
     return list(calls)
 
@@ -575,12 +740,15 @@ def declare(
         call = next(call for call in calls if call["agent"] == agent.name)
         if agent.assigned_tier is None or not agent.cards:
             raise RoundEvidenceError("agent has no single assigned tier or cards")
+        # A declaration is an implementation launch, so the capability floor is
+        # read here: the entry it returns is what routes every branch below.
+        entry = admit_capability(call.get("runtime"), "implementation")
         model, effort = launch_pair(call)
         resolution_reason: str | None = None
-        if call.get("runtime") == "codex":
+        if entry.catalogue_probe is not None:
             catalogue = json.loads(Path(call["catalogue"]).read_text())
-            resolved_model, resolved_effort = resolve_codex_pair(
-                agent.assigned_tier, agent.start_profile, catalogue
+            resolved_model, resolved_effort = resolve_delegated_pair(
+                entry.name, agent.assigned_tier, agent.start_profile, catalogue
             )
             recorded = call.get("launcher")
             version = (
@@ -590,7 +758,7 @@ def declare(
             )
             if recorded and version != recorded["version"]:
                 raise RoundEvidenceError(
-                    "recorded Codex version changed before dispatch"
+                    f"recorded {entry.label} version changed before dispatch"
                 )
             codex_preflight(version, catalogue, resolved_model, resolved_effort)
             reason = launch_degradation_reason(call)
@@ -609,7 +777,7 @@ def declare(
             else:
                 codex_preflight(version, catalogue, model, effort)
                 resolution_reason = f"degraded: {reason}"
-        if call.get("runtime") not in ADAPTERS or not call.get("record"):
+        if not call.get("record"):
             raise RoundEvidenceError("launch call lacks runtime or native record path")
         agents.append(
             {
@@ -662,13 +830,15 @@ def capture(
         if (
             not (agent or integration_owner)
             or runtime is None
-            or runtime not in ADAPTERS
+            or runtime not in RUNTIME_REGISTRY
             or record is None
         ):
             raise RoundEvidenceError(
                 "worker capture requires agent, runtime and native return"
             )
-        writers = ADAPTERS[runtime].read_writers(record)["writers"]
+        # A capture reads what a writer implemented, so it is admitted as one.
+        adapter = admit_capability(runtime, "implementation").adapter
+        writers = adapter.read_writers(record)["writers"]
         if len(writers) != 1:
             raise RoundEvidenceError(
                 "native return must identify exactly one terminal writer"
@@ -999,7 +1169,9 @@ def admitted_state(
     cross-wave repair's own per-wave collections, merged here into the one
     writer union a round produces at most once.
     """
-    launch = ADAPTERS[runtime].read_verifier(native)
+    # The capability floor, live: an admission reads a *verifier's* own native
+    # record, and verification never leaves the orchestrator's own runtime.
+    launch = admit_capability(runtime, "verification").adapter.read_verifier(native)
     head = git(root, "rev-parse", "HEAD").decode().strip()
     writers = collection_reaches(root, merge_collections(collected), head)
     return {
@@ -1030,7 +1202,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     snapshot.add_argument("--root", type=Path, required=True)
     snapshot.add_argument("--expected-base", required=True)
     snapshot.add_argument("--agent")
-    snapshot.add_argument("--runtime", choices=tuple(ADAPTERS))
+    snapshot.add_argument("--runtime", choices=tuple(RUNTIME_REGISTRY))
     snapshot.add_argument("--record", type=Path)
     snapshot.add_argument("--integration-owner")
     collection = commands.add_parser("collect")
@@ -1097,7 +1269,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     admission.add_argument("--probe", action="store_true")
     admission.add_argument("--head")
-    admission.add_argument("--runtime", choices=tuple(ADAPTERS))
+    admission.add_argument("--runtime", choices=tuple(RUNTIME_REGISTRY))
     admission.add_argument("--native", type=Path)
     admission.add_argument("--execution-owner")
     admission.add_argument("--verdict-owner")

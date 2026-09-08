@@ -571,6 +571,25 @@ actually run and its exit status; the claim-set rule still requires the orchestr
 every returned value. Delegated briefs assign targeted tests the sandbox can execute and leave
 the whole-tree command to the orchestrator.
 
+### Delegated capability floor
+
+What may be delegated is a **declared property of the runtime**, not of the dispatching turn: it is
+read from the registered runtime's own capability set, never from what a turn asks for. Five
+clauses, and no sixth:
+
+- **Implementation may be delegated to any registered runtime.**
+- **Probes may be delegated to any registered runtime.**
+- **Guide authoring never leaves the orchestrator's own runtime.**
+- **Verification never leaves the orchestrator's own runtime.**
+- **Review never leaves the orchestrator's own runtime.**
+
+The floor is therefore read once, off the runtime, rather than restated at every dispatch site.
+`RUNTIME_REGISTRY` in `tools/round_evidence.py` carries one entry per registered runtime — its
+launch adapter, the advisory section above that resolves its pair, its catalogue probe, its sandbox
+vocabulary and exactly this capability set — and `admit_capability` is where a launch reads it. An
+**unregistered** runtime name reaches no branch at all: it is refused by name, never routed to the
+orchestrator's own harness the way a literal comparison against one runtime's name routed it.
+
 ## Step 1 — detect the runtime
 
 Step 1 answers the orchestrating half of the axis above and only that half: it identifies

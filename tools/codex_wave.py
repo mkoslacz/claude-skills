@@ -59,10 +59,16 @@ class RequestClient(Protocol):
 
 @dataclass(frozen=True)
 class WaveAgent:
-    """One shared-reader plan row and its original execution-plan bullet."""
+    """One shared-reader plan row, its plan bullet, and its place in the wave.
+
+    ``position`` is 1-based and read from the *whole* wave, never from a narrowed
+    ``--cards`` subset, so the worktree, record and log a repair of one agent
+    uses are the ones the whole-wave launch gave that same agent.
+    """
 
     plan: tier.PlanAgent
     entry: str
+    position: int
 
 
 @dataclass(frozen=True)
@@ -94,8 +100,19 @@ class PreparedWave:
     agents: tuple[PreparedAgent, ...]
 
 
-def read_wave_agents(guide: str, wave: int) -> tuple[WaveAgent, ...]:
-    """Read one wave through ``tier_honouring``'s sole agent-line reader."""
+def read_wave_agents(
+    guide: str, wave: int, cards: Sequence[str] | None = None
+) -> tuple[WaveAgent, ...]:
+    """Read one wave through ``tier_honouring``'s sole agent-line reader.
+
+    *cards* narrows the reading to the agents owning any of them, through the
+    ``round_evidence.wave_card_subset`` selector a declaration and a collection
+    already read — never a second selector of this module's own. A card no agent
+    of the wave owns is refused there, by name. ``None`` keeps the whole wave, so
+    a subset naming every card of the wave behaves exactly as the whole-wave form
+    does. The completeness check below runs on the whole wave first: a repair
+    narrows a wave that reads completely, it does not excuse one that does not.
+    """
 
     if wave < 1:
         raise CodexWaveError("CODEX_WAVE_NUMBER: wave must be positive")
@@ -107,7 +124,7 @@ def read_wave_agents(guide: str, wave: int) -> tuple[WaveAgent, ...]:
         agent.name: agent for agent in tier.read_plan(guide) if agent.wave == wave
     }
     result: list[WaveAgent] = []
-    for entry in entries:
+    for position, entry in enumerate(entries, start=1):
         name = tier.AGENT_NAME.match(entry)
         if name is None:
             raise CodexWaveError(
@@ -123,12 +140,34 @@ def read_wave_agents(guide: str, wave: int) -> tuple[WaveAgent, ...]:
             raise CodexWaveError(
                 f"CODEX_WAVE_AGENT_UNREADABLE: {normalized} has no tier or cards"
             )
-        result.append(WaveAgent(agent, entry))
+        result.append(WaveAgent(agent, entry, position))
     if not result or len(result) != len(agents):
         raise CodexWaveError(
             f"CODEX_WAVE_EMPTY: guide has no complete agents in wave {wave}"
         )
-    return tuple(result)
+    if cards is None:
+        return tuple(result)
+    try:
+        selected = {
+            agent.name
+            for agent in round_evidence.wave_card_subset(
+                [wave_agent.plan for wave_agent in result], cards, wave
+            )
+        }
+    except round_evidence.RoundEvidenceError as error:
+        raise CodexWaveError(f"CODEX_WAVE_CARDS: {error}") from error
+    return tuple(agent for agent in result if agent.plan.name in selected)
+
+
+def parse_cards(value: str | None) -> tuple[str, ...] | None:
+    """Read the comma-separated ``--cards`` value; absent stays the whole wave."""
+
+    if value is None:
+        return None
+    cards = tuple(card.strip() for card in value.split(",") if card.strip())
+    if not cards:
+        raise CodexWaveError("CODEX_WAVE_CARDS: --cards names no card")
+    return cards
 
 
 def read_model_catalogue(client: RequestClient) -> dict[str, Any]:
@@ -255,13 +294,14 @@ def prepare_wave(
     worktrees: Path,
     sandbox: str = "workspace-write",
     prompt_files: Sequence[Path] = (),
+    cards: Sequence[str] | None = None,
 ) -> PreparedWave:
     """Cut N worktrees and declare N exact app-server calls before dispatch."""
 
     root = root.resolve()
     guide = guide.resolve()
     _validate_source(root, base)
-    wave_agents = read_wave_agents(guide.read_text(encoding="utf-8"), wave)
+    wave_agents = read_wave_agents(guide.read_text(encoding="utf-8"), wave, cards)
     prompts = _read_prompts(prompt_files, wave_agents)
     if sandbox not in {"read-only", "workspace-write"}:
         raise CodexWaveError(f"CODEX_WAVE_SANDBOX: unsupported sandbox {sandbox!r}")
@@ -288,16 +328,13 @@ def prepare_wave(
 
     prepared: list[PreparedAgent] = []
     calls: list[dict[str, Any]] = []
-    for index, (agent, pair) in enumerate(
-        zip(wave_agents, resolved, strict=True), start=1
-    ):
-        label = _agent_label(index)
+    for agent, pair, prompt in zip(wave_agents, resolved, prompts, strict=True):
+        label = _agent_label(agent.position)
         worktree = worktrees / label
         _cut_worktree(root, worktree, base)
         context = records / f"{label}-launch-context.json"
         record = records / f"{label}-native.jsonl"
         log = records / f"{label}-events.jsonl"
-        prompt = prompts[index - 1]
         model, effort = pair
         argv = (
             str(Path(sys.executable).resolve()),
@@ -361,7 +398,7 @@ def prepare_wave(
 
     _write_json(calls_path, calls)
     round_evidence.declare(
-        guide, wave, round_evidence.read_calls(calls_path), declaration_path
+        guide, wave, round_evidence.read_calls(calls_path), declaration_path, cards
     )
     return PreparedWave(
         guide=guide,
@@ -528,13 +565,14 @@ def execute_wave(
     timeout: float = 3600,
     sandbox: str = "workspace-write",
     prompt_files: Sequence[Path] = (),
+    cards: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Read one catalogue, prepare the whole wave, launch it, and summarize it."""
 
     root = root.resolve()
     guide = guide.resolve()
     _validate_source(root, base)
-    agents = read_wave_agents(guide.read_text(encoding="utf-8"), wave)
+    agents = read_wave_agents(guide.read_text(encoding="utf-8"), wave, cards)
     _read_prompts(prompt_files, agents)
     path = control_socket() if socket_path is None else socket_path
     catalogue = read_live_catalogue(path, min(timeout, 30))
@@ -548,6 +586,7 @@ def execute_wave(
         worktrees=worktrees,
         sandbox=sandbox,
         prompt_files=prompt_files,
+        cards=cards,
     )
     outcomes = launch_wave(prepared, socket_path=path, timeout=timeout)
     return {
@@ -623,7 +662,6 @@ def _tree_change(root: Path, base: str, head: str) -> dict[str, str | None]:
 
 def _capture_writer(
     agent: WaveAgent,
-    index: int,
     *,
     base: str,
     records: Path,
@@ -632,7 +670,7 @@ def _capture_writer(
 ) -> tuple[Path, dict[str, Any]]:
     """Capture one launched agent's worktree at the launcher's own coordinates."""
 
-    label = _agent_label(index)
+    label = _agent_label(agent.position)
     worktree = (worktrees / label).resolve()
     snapshot = round_evidence.capture(
         worktree,
@@ -671,6 +709,7 @@ def close_wave(
     worktrees: Path,
     message_files: Sequence[Path],
     runtime: str = "codex",
+    cards: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Commit each writer's captured bytes in its own worktree, then cherry-pick.
 
@@ -685,19 +724,16 @@ def close_wave(
     """
 
     root, guide = root.resolve(), guide.resolve()
-    agents = read_wave_agents(guide.read_text(encoding="utf-8"), wave)
+    agents = read_wave_agents(guide.read_text(encoding="utf-8"), wave, cards)
     if len(message_files) != len(agents):
         raise CodexWaveError(
             "CODEX_WAVE_CLOSE_MESSAGES: pass one --message-file per agent in plan order"
         )
     _require_wave_base(root, base)
     writers: list[ClosedWriter] = []
-    for index, (agent, message) in enumerate(
-        zip(agents, message_files, strict=True), start=1
-    ):
+    for agent, message in zip(agents, message_files, strict=True):
         worktree, snapshot = _capture_writer(
             agent,
-            index,
             base=base,
             records=records,
             worktrees=worktrees,
@@ -761,6 +797,7 @@ def close_integration(
     integration_base: str,
     integration_owner: str = "orchestrator:integration",
     runtime: str = "codex",
+    cards: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Capture the integrator, collect the round, then run both wave gates.
 
@@ -775,7 +812,7 @@ def close_integration(
 
     root, guide = root.resolve(), guide.resolve()
     text = guide.read_text(encoding="utf-8")
-    agents = read_wave_agents(text, wave)
+    agents = read_wave_agents(text, wave, cards)
     if _git(root, "status", "--porcelain"):
         raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
     head = _git(root, "rev-parse", "HEAD")
@@ -788,20 +825,19 @@ def close_integration(
     snapshots = [
         _capture_writer(
             agent,
-            index,
             base=base,
             records=records,
             worktrees=worktrees,
             runtime=runtime,
         )[1]
-        for index, agent in enumerate(agents, start=1)
+        for agent in agents
     ]
     snapshots.append(
         round_evidence.capture(
             root, integration_base, integration_owner=integration_owner
         )
     )
-    collected = round_evidence.generate_round(root, text, wave, snapshots, head)
+    collected = round_evidence.generate_round(root, text, wave, snapshots, head, cards)
     inventory = round_evidence.git(
         root, "diff", "--name-status", "--no-renames", "-z", base, head, "--"
     )
@@ -843,6 +879,10 @@ def close_integration(
             str(records),
             "--wave",
             str(wave),
+            # The comparison narrows with the launch: `tier_honouring` publishes
+            # this flag, so a repair's declaration is not read against agents no
+            # record of this invocation covers.
+            *(("--cards", ",".join(cards)) if cards is not None else ()),
         ),
     )
     if honouring.returncode:
@@ -1040,6 +1080,13 @@ def _parser() -> argparse.ArgumentParser:
         default="workspace-write",
     )
     parser.add_argument("--timeout", type=float, default=3600)
+    parser.add_argument(
+        "--cards",
+        help=(
+            "comma-separated card ids: launch only the wave agents owning them "
+            "(a repair); omitted launches the whole wave"
+        ),
+    )
     parser.add_argument("--output", type=Path)
     return parser
 
@@ -1075,6 +1122,13 @@ def _close_parser() -> argparse.ArgumentParser:
         help="repeat once per plan-order agent; the producing commit's message",
     )
     close.add_argument("--runtime", choices=tuple(ADAPTERS), default="codex")
+    close.add_argument(
+        "--cards",
+        help=(
+            "comma-separated card ids: close only the wave agents owning them; "
+            "pass the same value the launch was given"
+        ),
+    )
     close.add_argument(
         "--integration",
         action="store_true",
@@ -1112,6 +1166,7 @@ def _close_main(argv: Sequence[str]) -> int:
             or args.guide
             or args.wave
             or args.base
+            or args.cards
         ):
             parser.error("close --prune takes no other close argument")
         try:
@@ -1136,6 +1191,7 @@ def _close_main(argv: Sequence[str]) -> int:
         parser.error("close needs --records and --worktrees")
     guide = args.guide if args.guide.is_absolute() else args.root / args.guide
     try:
+        cards = parse_cards(args.cards)
         result = (
             close_integration(
                 root=args.root,
@@ -1147,6 +1203,7 @@ def _close_main(argv: Sequence[str]) -> int:
                 integration_base=args.integration_base,
                 integration_owner=args.integration_owner,
                 runtime=args.runtime,
+                cards=cards,
             )
             if args.integration
             else close_wave(
@@ -1158,6 +1215,7 @@ def _close_main(argv: Sequence[str]) -> int:
                 worktrees=args.worktrees,
                 message_files=args.message_file,
                 runtime=args.runtime,
+                cards=cards,
             )
         )
         if args.output is not None:
@@ -1201,6 +1259,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             timeout=args.timeout,
             sandbox=args.sandbox,
             prompt_files=args.prompt_file,
+            cards=parse_cards(args.cards),
         )
         if args.output is not None:
             _write_json(args.output, result)

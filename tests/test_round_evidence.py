@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from tools import round_evidence as evidence
 from tools import tier_honouring as tier
+from tools.launch_preconditions import resolve_codex_pair
 from tools.protected_runtime_record import (
     ProtectedAdmissionError,
     _cli as protected_cli,
@@ -1807,6 +1808,181 @@ class RoundEvidenceTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()) as captured, self.assertRaises(SystemExit):
             evidence.main(["admitted-state", *common])
         self.assertIn("--runtime, --native", captured.getvalue())
+
+
+class RuntimeRegistryTests(unittest.TestCase):
+    """IMPL-3: the delegation route reads a registry, not a two-valued literal."""
+
+    def test_an_unregistered_runtime_is_refused_by_name_not_routed(self) -> None:
+        # The whole point of the registry: `!= "codex"` sent an unregistered
+        # third runtime down the branch that means the orchestrator's own
+        # harness. Every route that used to make that comparison now refuses.
+        for call in (
+            {"runtime": "gemini", "arguments": {"model": "claude-opus-5", "e": "x"}},
+            {"runtime": "", "arguments": {"model": "claude-opus-5"}},
+            {"arguments": {"model": "claude-opus-5", "effort": "xhigh"}},
+        ):
+            for reader in (evidence.launch_pair, evidence.launch_degradation_reason):
+                with (
+                    self.subTest(call=call, reader=reader.__name__),
+                    self.assertRaisesRegex(
+                        evidence.RoundEvidenceError, "UNREGISTERED_RUNTIME"
+                    ),
+                ):
+                    reader(call)
+        with self.assertRaises(evidence.RoundEvidenceError) as caught:
+            evidence.registered_runtime("gemini")
+        message = str(caught.exception)
+        self.assertIn("'gemini'", message)
+        for name in evidence.RUNTIME_REGISTRY:
+            self.assertIn(name, message)
+
+    def test_a_one_entry_registry_still_refuses_an_unregistered_name(self) -> None:
+        # Edge case: refusal is not "no alternative branch exists" — it is the
+        # absence of an entry, which holds when exactly one entry is registered.
+        only = {"codex": evidence.RUNTIME_REGISTRY["codex"]}
+        with patch.object(evidence, "RUNTIME_REGISTRY", only):
+            self.assertIs(evidence.registered_runtime("codex"), only["codex"])
+            with self.assertRaisesRegex(
+                evidence.RoundEvidenceError, "UNREGISTERED_RUNTIME: 'claude'"
+            ):
+                evidence.registered_runtime("claude")
+
+    def test_every_entry_declares_the_properties_a_launch_reads(self) -> None:
+        contract = (ROOT / "references/runtime-execution.md").read_text()
+        for name, entry in evidence.RUNTIME_REGISTRY.items():
+            with self.subTest(runtime=name):
+                self.assertEqual(entry.name, name)
+                self.assertIn(entry.advisory_section, contract)
+                self.assertIn(entry.pair_source, ("arguments", "argv"))
+                self.assertTrue(entry.capabilities <= set(evidence.CAPABILITIES))
+                self.assertTrue(entry.capabilities)
+                self.assertTrue(hasattr(entry.adapter, "read_writers"))
+                for sandbox in entry.sandboxes:
+                    self.assertIn(sandbox, ("read-only", "workspace-write"))
+
+    def test_resolve_delegated_pair_refuses_an_unregistered_runtime(self) -> None:
+        catalogue = seven_model_catalogue()
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "UNREGISTERED_RUNTIME: 'gemini'"
+        ):
+            evidence.resolve_delegated_pair("gemini", "high", "default", catalogue)
+        # It never falls back to the orchestrator's own pair, and the runtime
+        # that resolves from the launch call rather than a catalogue says so.
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "UNRESOLVED_DELEGATED_PAIR"
+        ):
+            evidence.resolve_delegated_pair("claude", "high", "default", catalogue)
+        self.assertEqual(
+            evidence.resolve_delegated_pair("codex", "high", "default", catalogue),
+            resolve_codex_pair("high", "default", catalogue),
+        )
+
+    def test_the_capability_floor_refuses_verification_and_admits_implementation(
+        self,
+    ) -> None:
+        # The floor's own edge case: one registered non-orchestrator runtime,
+        # refused for verification and admitted for implementation.
+        for capability in evidence.DELEGABLE_CAPABILITIES:
+            with self.subTest(capability=capability):
+                self.assertIs(
+                    evidence.admit_capability("codex", capability),
+                    evidence.RUNTIME_REGISTRY["codex"],
+                )
+        for capability in evidence.ORCHESTRATOR_ONLY_CAPABILITIES:
+            with self.subTest(capability=capability):
+                with self.assertRaisesRegex(
+                    evidence.RoundEvidenceError, "CAPABILITY_NOT_DELEGABLE"
+                ):
+                    evidence.admit_capability("codex", capability)
+                self.assertIs(
+                    evidence.admit_capability("claude", capability),
+                    evidence.RUNTIME_REGISTRY["claude"],
+                )
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "UNKNOWN_CAPABILITY: 'deployment'"
+        ):
+            evidence.admit_capability("claude", "deployment")
+
+    def test_an_admission_refuses_a_verifier_record_from_a_delegated_runtime(
+        self,
+    ) -> None:
+        # The floor live rather than only unit-tested: `admitted_state` reads a
+        # *verifier's* own native record, so a delegated one is refused there.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        verifier = Path(directory.name) / "verifier.jsonl"
+        verifier.write_text(json.dumps({"model": "m", "effort": "high"}))
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "CAPABILITY_NOT_DELEGABLE: 'verification'"
+        ):
+            evidence.admitted_state(ROOT, {}, "codex", verifier, "exec", "verdict")
+
+
+# IMPL-3: the capability floor is declared text in the runtime contract, and each
+# of its five clauses is read on its own so hollowing out any one of them reddens
+# by name. `tests/test_codex_wave.py` reads the three orchestrator-only clauses
+# through this same reader; the two delegable clauses are read below.
+CAPABILITY_FLOOR_HEADING = "### Delegated capability floor"
+CAPABILITY_FLOOR_CLAUSES = {
+    "implementation delegation": (
+        "**Implementation may be delegated to any registered runtime.**"
+    ),
+    "probe delegation": "**Probes may be delegated to any registered runtime.**",
+    "guide-authoring floor": (
+        "**Guide authoring never leaves the orchestrator's own runtime.**"
+    ),
+    "verification floor": (
+        "**Verification never leaves the orchestrator's own runtime.**"
+    ),
+    "review floor": "**Review never leaves the orchestrator's own runtime.**",
+}
+
+
+def capability_floor_defect(text: str, clause: str) -> str | None:
+    """Read one named capability-floor clause out of the contract's own section."""
+
+    if clause not in CAPABILITY_FLOOR_CLAUSES:
+        raise KeyError(clause)
+    if CAPABILITY_FLOOR_HEADING not in text:
+        return f"the {CAPABILITY_FLOOR_HEADING!r} section is missing"
+    body = text.split(CAPABILITY_FLOOR_HEADING, 1)[1]
+    body = body.split("\n## ", 1)[0]
+    if " ".join(CAPABILITY_FLOOR_CLAUSES[clause].split()) not in " ".join(body.split()):
+        return f"the capability floor omits the {clause}"
+    return None
+
+
+def runtime_contract_text() -> str:
+    return (ROOT / "references/runtime-execution.md").read_text(encoding="utf-8")
+
+
+class CapabilityFloorTextTests(unittest.TestCase):
+    """One reader per delegable clause; the floor's other three live next door."""
+
+    def assert_clause_is_load_bearing(self, clause: str) -> None:
+        text = runtime_contract_text()
+        self.assertIsNone(capability_floor_defect(text, clause))
+        hollowed = text.replace(
+            CAPABILITY_FLOOR_CLAUSES[clause], "delegation is decided per turn"
+        )
+        self.assertNotEqual(hollowed, text)
+        self.assertEqual(
+            capability_floor_defect(hollowed, clause),
+            f"the capability floor omits the {clause}",
+        )
+
+    def test_implementation_may_be_delegated_to_any_registered_runtime(self) -> None:
+        self.assert_clause_is_load_bearing("implementation delegation")
+
+    def test_probes_may_be_delegated_to_any_registered_runtime(self) -> None:
+        self.assert_clause_is_load_bearing("probe delegation")
+
+    def test_a_missing_floor_section_is_named_rather_than_passed(self) -> None:
+        self.assertEqual(
+            capability_floor_defect("no floor here", "probe delegation"),
+            f"the {CAPABILITY_FLOOR_HEADING!r} section is missing",
+        )
 
 
 if __name__ == "__main__":

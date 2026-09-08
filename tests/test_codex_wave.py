@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import redirect_stderr, redirect_stdout, suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +21,11 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 from tests.test_launch_preconditions import launch_fixture, seven_model_catalogue
+from tests.test_round_evidence import (
+    CAPABILITY_FLOOR_CLAUSES,
+    capability_floor_defect,
+    runtime_contract_text,
+)
 from tools import codex_wave as subject, context_packet, round_evidence, tier_honouring
 from tools.protected_runtime_record import ADAPTERS
 
@@ -691,9 +696,18 @@ def rollout(path: Path, owner: str, model: str, effort: str) -> Path:
 class CloseFixture:
     """A prepared two-writer wave whose agents have returned uncommitted output."""
 
-    def __init__(self, case: unittest.TestCase) -> None:
+    def __init__(
+        self, case: unittest.TestCase, cards: Sequence[str] | None = None
+    ) -> None:
         self.case = case
+        self.cards = cards
         self.wave = WaveFixture(case)
+        text = self.wave.guide.read_text(encoding="utf-8")
+        agents = subject.read_wave_agents(text, 1, cards)
+        # A repair's briefs follow the agents it selected, and each agent's own
+        # owned path comes from the plan rather than a positional literal, so a
+        # subset writes the bytes its own agent line admits.
+        ownership = round_evidence.plan_ownership(text, 1)
         self.prepared = subject.prepare_wave(
             root=self.wave.root,
             guide=self.wave.guide,
@@ -702,18 +716,19 @@ class CloseFixture:
             catalogue=seven_model_catalogue(),
             records=self.wave.records,
             worktrees=self.wave.worktrees,
-            prompt_files=self.wave.prompts[:2],
+            prompt_files=[self.wave.prompts[agent.position - 1] for agent in agents],
+            cards=cards,
         )
         self.messages: list[Path] = []
-        for index, (agent, filename) in enumerate(
-            zip(self.prepared.agents, ("a.py", "b.py"), strict=True), start=1
-        ):
+        for agent in self.prepared.agents:
+            label = f"agent-{agent.wave_agent.position}"
+            filename = ownership[agent.wave_agent.plan.name][0]
             (agent.worktree / filename).write_text(
                 f"# {filename}\n# {agent.wave_agent.plan.name} returned this\n",
                 encoding="utf-8",
             )
-            rollout(agent.record, f"worker:agent-{index}", agent.model, agent.effort)
-            message = self.wave.directory / f"agent-{index}-message.txt"
+            rollout(agent.record, f"worker:{label}", agent.model, agent.effort)
+            message = self.wave.directory / f"{label}-message.txt"
             message.write_text(
                 f"feat: {agent.wave_agent.plan.cards[0]} fixture output\n",
                 encoding="utf-8",
@@ -743,6 +758,7 @@ class CloseFixture:
             str(self.wave.records),
             "--worktrees",
             str(self.wave.worktrees),
+            *(("--cards", ",".join(self.cards)) if self.cards is not None else ()),
             *extra,
         ]
 
@@ -1174,6 +1190,165 @@ class CodexWavePruneTests(unittest.TestCase):
         ).splitlines()
         self.assertNotIn("worktree-wf_equivalent", remaining_branches)
         self.assertIn("worktree-wf_unique", remaining_branches)
+
+
+class CodexWaveCardSubsetTests(unittest.TestCase):
+    """IMPL-3: a repair launches one agent of a wave, not the wave.
+
+    Before this, `codex_wave.py` had no `--cards` while `round_evidence.py` and
+    `tier_honouring.py` both published one, so one failed writer cost the whole
+    wave and the standing workaround was to relaunch every agent (`F-62`).
+    """
+
+    def test_the_reader_narrows_through_the_existing_selector_and_refuses_by_name(
+        self,
+    ) -> None:
+        fixture = WaveFixture(self)
+        text = fixture.guide.read_text(encoding="utf-8")
+        whole = subject.read_wave_agents(text, 1)
+        self.assertEqual(
+            [
+                agent.plan.name
+                for agent in subject.read_wave_agents(text, 1, ["IMPL-2"])
+            ],
+            ["Agent 2"],
+        )
+        # Positions are the whole wave's, so a repair of Agent 2 keeps the
+        # worktree, record and log names the whole-wave launch gave it.
+        self.assertEqual(
+            [agent.position for agent in subject.read_wave_agents(text, 1, ["IMPL-2"])],
+            [2],
+        )
+        # Edge case: naming every card of the wave is the whole-wave form.
+        self.assertEqual(subject.read_wave_agents(text, 1, ["IMPL-1", "IMPL-2"]), whole)
+        with self.assertRaisesRegex(
+            subject.CodexWaveError, r"CODEX_WAVE_CARDS.*outside wave 1: \['IMPL-9'\]"
+        ):
+            subject.read_wave_agents(text, 1, ["IMPL-9"])
+        # The selector is `round_evidence`'s, not a second one written here.
+        original = round_evidence.wave_card_subset
+        with patch.object(
+            round_evidence, "wave_card_subset", wraps=original
+        ) as selector:
+            subject.read_wave_agents(text, 1, ["IMPL-2"])
+        self.assertEqual(selector.call_count, 1)
+        self.assertIsNone(subject.parse_cards(None))
+        self.assertEqual(subject.parse_cards(" IMPL-1 , IMPL-2 "), ("IMPL-1", "IMPL-2"))
+        with self.assertRaisesRegex(subject.CodexWaveError, "names no card"):
+            subject.parse_cards(" , ")
+
+    def test_a_single_agent_subset_declares_and_collects_without_the_second(
+        self,
+    ) -> None:
+        fixture = CloseFixture(self, cards=("IMPL-2",))
+        self.assertEqual(
+            [agent.wave_agent.plan.name for agent in fixture.prepared.agents],
+            ["Agent 2"],
+        )
+        self.assertEqual(
+            sorted(path.name for path in fixture.wave.worktrees.iterdir()), ["agent-2"]
+        )
+        declaration = json.loads(
+            fixture.prepared.declaration.read_text(encoding="utf-8")
+        )
+        self.assertEqual([row["agent"] for row in declaration["agents"]], ["Agent 2"])
+
+        first = fixture.producing_commits()
+        self.assertEqual([row["agent"] for row in first["writers"]], ["Agent 2"])
+        self.assertEqual([row["changed_paths"] for row in first["writers"]], [["b.py"]])
+        self.assertEqual(
+            git(fixture.root, "rev-list", "--count", f"{fixture.base}..HEAD"), "1"
+        )
+
+        integration_base = first["head"]
+        record = (
+            fixture.root
+            / "docs"
+            / "impl-guides"
+            / "report-impl-report-20260802-2331.md"
+        )
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(
+            "# Implementation Report — card subset fixture\n\n"
+            "## Card results\n"
+            "| Card | Outcome | Evidence |\n"
+            "|---|---|---|\n"
+            "| `docs/impl-guides/guide.md#IMPL-2` | implemented | commit |\n\n"
+            "## Handoff\n"
+            "- Source: `docs/impl-guides/guide.md`\n"
+            "- Scope: `docs/impl-guides/guide.md#{IMPL-2}`\n"
+            "- State: `implemented`\n"
+            "- Evidence: `abc123`\n"
+            "- Next: `none`\n",
+            encoding="utf-8",
+        )
+        git(fixture.root, "add", "docs/impl-guides/report-impl-report-20260802-2331.md")
+        git(fixture.root, "commit", "--quiet", "-m", "docs: subset round record")
+
+        second = fixture.run("--integration", "--integration-base", integration_base)
+        self.assertEqual(second["wave_gate_exit"], 0)
+        self.assertEqual(second["tier_honouring_exit"], 0)
+        self.assertEqual(
+            {row["owner"]: row["terminal_state"] for row in second["receipts"]},
+            {"worker:agent-2": "complete", "orchestrator:integration": "complete"},
+        )
+        workers = second["collected"]["manifest"]["workers"]
+        self.assertEqual(
+            [worker["cards"] for worker in workers if worker.get("role") is None],
+            [["IMPL-2"]],
+            "the collection covers exactly the subset's own agent",
+        )
+
+    def test_close_prune_still_refuses_every_other_close_argument(self) -> None:
+        with redirect_stderr(io.StringIO()) as captured, self.assertRaises(SystemExit):
+            subject.main(["close", "--prune", "--cards", "IMPL-1"])
+        self.assertIn(
+            "close --prune takes no other close argument", captured.getvalue()
+        )
+
+
+class CapabilityFloorContractTests(unittest.TestCase):
+    """IMPL-3: the three clauses that never leave the orchestrator's own runtime.
+
+    `tests/test_round_evidence.py` owns the reader and the two delegable clauses;
+    each clause here is read on its own, so hollowing out one reddens by name.
+    """
+
+    def assert_clause_is_load_bearing(self, clause: str) -> None:
+        text = runtime_contract_text()
+        self.assertIsNone(capability_floor_defect(text, clause))
+        hollowed = text.replace(
+            CAPABILITY_FLOOR_CLAUSES[clause], "delegation is decided per turn"
+        )
+        self.assertNotEqual(hollowed, text)
+        self.assertEqual(
+            capability_floor_defect(hollowed, clause),
+            f"the capability floor omits the {clause}",
+        )
+
+    def test_guide_authoring_never_leaves_the_orchestrators_own_runtime(self) -> None:
+        self.assert_clause_is_load_bearing("guide-authoring floor")
+
+    def test_verification_never_leaves_the_orchestrators_own_runtime(self) -> None:
+        self.assert_clause_is_load_bearing("verification floor")
+
+    def test_review_never_leaves_the_orchestrators_own_runtime(self) -> None:
+        self.assert_clause_is_load_bearing("review floor")
+
+    def test_the_registry_declares_exactly_the_capabilities_the_floor_states(
+        self,
+    ) -> None:
+        # The text and the code-owned registry are one floor, not two: a
+        # delegated runtime carries the delegable clauses and nothing else.
+        codex = round_evidence.RUNTIME_REGISTRY["codex"]
+        self.assertEqual(codex.capabilities, set(round_evidence.DELEGABLE_CAPABILITIES))
+        self.assertEqual(
+            round_evidence.RUNTIME_REGISTRY["claude"].capabilities,
+            set(round_evidence.CAPABILITIES),
+        )
+        self.assertEqual(
+            len(CAPABILITY_FLOOR_CLAUSES), len(round_evidence.CAPABILITIES)
+        )
 
 
 if __name__ == "__main__":
