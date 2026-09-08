@@ -6075,7 +6075,14 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         baseline = load_fixture(GUIDE_PLAN_BASELINE_FIXTURE.name)
         self.assertEqual(
             set(baseline),
-            {"version", "measured_at_commit", "note", "guides", "wave_dependency"},
+            {
+                "version",
+                "measured_at_commit",
+                "note",
+                "guides",
+                "wave_dependency",
+                "wave_gate_field",
+            },
             "guide-plan baseline fixture has unexpected top-level fields",
         )
         # `wave_dependency` is the second reader's own mapping, with its own
