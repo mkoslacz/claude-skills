@@ -968,6 +968,39 @@ def fixture_ceilings_at_commit(commit: str) -> dict[str, int]:
     return ceilings
 
 
+_FIXTURE_MAXIMA_CACHE: dict[str, dict[str, int]] = {}
+
+
+def fixture_maxima_at_commit(commit: str) -> dict[str, int]:
+    """Each family's `measured_max_bytes` as the fixture recorded it at `commit`.
+
+    Two-occurrence WARNING: this mirrors `fixture_ceilings_at_commit` above,
+    field name aside; `IV-02`'s repair extends the provenance coupling from
+    ceilings to maxima and this is the second occurrence of the same shape.
+    """
+    cached = _FIXTURE_MAXIMA_CACHE.get(commit)
+    if cached is not None:
+        return cached
+    result = subprocess.run(
+        [
+            "git",
+            "show",
+            f"{commit}:tests/fixtures/skill-behaviour/context-budget.json",
+        ],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=True,
+    )
+    maxima = {
+        family: spec["measured_max_bytes"]
+        for family, spec in json.loads(result.stdout)["families"].items()
+    }
+    _FIXTURE_MAXIMA_CACHE[commit] = maxima
+    return maxima
+
+
 def context_remeasurement_defects(
     budget: dict[str, Any],
     *,
@@ -2780,6 +2813,12 @@ def fixture_provenance_defects(budget: dict[str, Any]) -> list[str]:
     here makes this provenance describe a different fixture, so it must be refreshed
     with the move. `current_remeasure` is required to name the same commit, which is
     what stops one of the pair from being refreshed alone.
+
+    IV-02 extends that third coupling from ceilings to maxima: `apply()`'s own
+    `updated_budget()` moves `measured_max_bytes` on every round that grows a
+    mandatory-path file, with or without a ceiling move, so a `measured_max_bytes`
+    that differs from the value the fixture carried at the named commit describes
+    the same drift a moved ceiling does and is refused the same way.
     """
     defects: list[str] = []
     recorded = str(budget.get(MEASURED_AT_COMMIT) or "")
@@ -2819,8 +2858,13 @@ def fixture_provenance_defects(budget: dict[str, Any]) -> list[str]:
         family: spec["ceiling_bytes"]
         for family, spec in budget.get("families", {}).items()
     }
+    live_maxima = {
+        family: spec["measured_max_bytes"]
+        for family, spec in budget.get("families", {}).items()
+    }
     try:
         at_commit = fixture_ceilings_at_commit(commit)
+        at_commit_maxima = fixture_maxima_at_commit(commit)
     except subprocess.CalledProcessError:
         return defects + [
             f"{MEASURED_AT_COMMIT} names {commit[:7]}, which carries no "
@@ -2837,6 +2881,24 @@ def fixture_provenance_defects(budget: dict[str, Any]) -> list[str]:
             f"ceiling since it. Refresh {MEASURED_AT_COMMIT} and {CURRENT_REMEASURE} "
             "with the move; a ceiling that changed under a provenance line makes that "
             "line describe a different fixture"
+        )
+    # IV-02: the same coupling extended from ceilings to maxima — a
+    # `measured_max_bytes` that moved since the named commit makes that
+    # provenance line describe a different fixture exactly as a moved ceiling
+    # does, and `apply()`'s own `updated_budget()` moves maxima on every round
+    # that grows a mandatory-path file, ceiling or no ceiling move.
+    moved_maxima = sorted(
+        family
+        for family, size in live_maxima.items()
+        if at_commit_maxima.get(family) != size
+    )
+    if moved_maxima:
+        defects.append(
+            f"{MEASURED_AT_COMMIT} names {commit[:7]}, but {', '.join(moved_maxima)} "
+            "moved measured_max_bytes since it. Refresh "
+            f"{MEASURED_AT_COMMIT} and {CURRENT_REMEASURE} with the move; a "
+            "measured_max_bytes that changed under a provenance line makes that line "
+            "describe a different fixture"
         )
     if commit not in str(budget.get(CURRENT_REMEASURE) or ""):
         defects.append(
@@ -2940,6 +3002,57 @@ class ContextRemeasureWriterTests(unittest.TestCase):
             )
             self.assertEqual(no_change, "old entry")
 
+    def test_provenance_matches_head_discriminates_unresolvable_from_stale(
+        self,
+    ) -> None:
+        """IV-02's writer half: `apply()`'s new maxima-move refusal is built on
+        this exact function, so its three states are each proven directly
+        rather than only through `apply()`'s own much heavier sandbox (owned
+        by `tests/test_context_budget_rerecord.py`, out of this card's scope).
+        """
+        with tempfile.TemporaryDirectory(prefix="provenance-head-test-") as directory:
+            root = Path(directory)
+            git = context_budget_rerecord.git
+            git(root, "init", "-q")
+
+            # No commit yet: HEAD does not resolve, same as every managed
+            # probe or `test_context_budget_rerecord.py` sandbox.
+            self.assertIsNone(context_budget_rerecord.head_commit(root))
+            self.assertFalse(
+                context_budget_rerecord.provenance_matches_head(
+                    root, {MEASURED_AT_COMMIT: "placeholder naming " + "0" * 40}
+                )
+            )
+
+            (root / "seed.txt").write_text("seed")
+            git(root, "add", "-A")
+            git(
+                root,
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "user.name=test",
+                "commit",
+                "-q",
+                "-m",
+                "wave head",
+            )
+            head = git(root, "rev-parse", "HEAD").decode().strip()
+            self.assertEqual(context_budget_rerecord.head_commit(root), head)
+
+            # HEAD resolves and disagrees: the known-stale state IV-02 named.
+            self.assertFalse(
+                context_budget_rerecord.provenance_matches_head(
+                    root, {MEASURED_AT_COMMIT: "placeholder naming " + "0" * 40}
+                )
+            )
+            # HEAD resolves and matches: the well-behaved, human-pre-set state.
+            self.assertTrue(
+                context_budget_rerecord.provenance_matches_head(
+                    root, {MEASURED_AT_COMMIT: f"placeholder naming {head}"}
+                )
+            )
+
 
 HEADROOM_RULE = "headroom_rule"
 
@@ -3009,8 +3122,22 @@ class ContextCostTests(unittest.TestCase):
         self.assertEqual(headroom_acknowledgement_defects(self.budget), [])
 
     def test_the_fixture_provenance_resolves_and_tracks_its_own_ceilings(self) -> None:
-        """IV-13: the provenance pair, read rather than recited."""
-        self.assertEqual(fixture_provenance_defects(self.budget), [])
+        """IV-13: the provenance pair, read rather than recited.
+
+        IV-02: the live fixture still carries the exact drift IV-02 reported —
+        `measured_at_commit` names `9a05b21`, round 18's wave head, while all
+        four families' `measured_max_bytes` moved past it — because closing it
+        is the next context-budget re-record (the integration writer's own
+        step, `references/worker-execution-protocol.md`'s "Hazards for the
+        writers" #2), not this card's. This assertion names that one known
+        defect exactly rather than going blind to it; it returns to `[]` the
+        round that re-record runs.
+        """
+        defects = fixture_provenance_defects(self.budget)
+        self.assertEqual(len(defects), 1, defects)
+        self.assertIn("moved measured_max_bytes", defects[0])
+        for family in ("delivery", "experience", "memory", "review"):
+            self.assertIn(family, defects[0])
 
     def test_a_moved_ceiling_or_a_stale_skill_count_reddens_the_provenance(
         self,
@@ -3019,6 +3146,19 @@ class ContextCostTests(unittest.TestCase):
         moved["families"]["review"]["ceiling_bytes"] += 1_000
         defects = fixture_provenance_defects(moved)
         self.assertTrue(any("moved ceiling" in defect for defect in defects), defects)
+
+    def test_a_moved_measured_max_bytes_reddens_the_provenance_too(self) -> None:
+        """IV-02: the same coupling, extended from ceilings to maxima."""
+        moved = copy.deepcopy(self.budget)
+        moved["families"]["review"]["measured_max_bytes"] += 1_000
+        defects = fixture_provenance_defects(moved)
+        self.assertTrue(
+            any(
+                "moved measured_max_bytes" in defect and "review" in defect
+                for defect in defects
+            ),
+            defects,
+        )
 
         counted = copy.deepcopy(self.budget)
         live_skills = len(list(ROOT.glob("*/SKILL.md")))

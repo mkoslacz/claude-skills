@@ -283,31 +283,48 @@ def component_clause(before: Measurement, live: Measurement) -> str:
     )
 
 
+def head_commit(root: Path) -> str | None:
+    """Current `HEAD`, or `None` where it does not resolve (no commit yet —
+    every managed-probe/test sandbox here, not just an edge case)."""
+    try:
+        return git(root, "rev-parse", "HEAD").decode().strip()
+    except subprocess.CalledProcessError:
+        return None
+
+
+def provenance_matches_head(root: Path, budget: dict[str, Any]) -> bool:
+    """True only once `measured_at_commit` already names the current `HEAD`.
+
+    This is the precondition `regenerate_current_remeasure` was already built
+    on — the wave head a human sets it to before running `apply`, exactly as
+    round 18's own provenance did before its own follow-up commit renamed it
+    to the integration commit.
+    """
+    head = head_commit(root)
+    if head is None:
+        return False
+    commits = set(
+        BEHAVIOUR.PROVENANCE_COMMIT.findall(str(budget.get(MEASURED_AT_COMMIT) or ""))
+    )
+    return commits == {head}
+
+
 def regenerate_current_remeasure(
     root: Path, budget: dict[str, Any], before: Measurement, live: Measurement
 ) -> str:
     """Append this round's own component clause, derived from measurement.
 
-    Only once `measured_at_commit` already names the current `HEAD` — the wave
-    head a human sets it to before running `apply`, exactly as round 18's own
-    provenance did before its own follow-up commit renamed it to the integration
-    commit — does `before` (this round's own starting point) correspond to what
-    that field will describe once this round's own commit exists. Anywhere else
-    (no commit yet, as in every sandbox here, or a provenance still describing an
+    Only once `measured_at_commit` already names the current `HEAD` does
+    `before` (this round's own starting point) correspond to what that field
+    will describe once this round's own commit exists. Anywhere else (no
+    commit yet, as in every sandbox here, or a provenance still describing an
     older round) the field is left exactly as it already reads, same as every
     round before this one recorded it by hand.
     """
     entry = str(budget.get(CURRENT_REMEASURE) or "")
     if before.maxima == live.maxima:
         return entry
-    try:
-        head = git(root, "rev-parse", "HEAD").decode().strip()
-    except subprocess.CalledProcessError:
-        return entry
-    commits = set(
-        BEHAVIOUR.PROVENANCE_COMMIT.findall(str(budget.get(MEASURED_AT_COMMIT) or ""))
-    )
-    if commits != {head}:
+    if not provenance_matches_head(root, budget):
         return entry
     clause = component_clause(before, live)
     return f"{entry.rstrip()}  ||  {clause}" if clause else entry
@@ -457,6 +474,23 @@ def apply(root: Path, since: str | None, allow_handover: bool) -> list[str]:
     )
     commit = git(root, "rev-parse", "--verify", f"{since}^{{commit}}").decode().strip()
     before, live = measure_commit(root, commit), measure(root)
+    # IV-02: a moved maximum with a known-stale (not merely unknowable)
+    # provenance is exactly what left round 19's `measured_at_commit` naming
+    # round 18's wave head while all four families' `measured_max_bytes` had
+    # already moved past it. Refuse only where `HEAD` actually resolves and
+    # disagrees — never where it cannot resolve at all, as in every managed
+    # probe or test sandbox here, which `regenerate_current_remeasure`
+    # already treats the same way for its own narrative.
+    if (
+        before.maxima != live.maxima
+        and head_commit(root) is not None
+        and not provenance_matches_head(root, budget)
+    ):
+        raise Refusal(
+            f"{MEASURED_AT_COMMIT} does not name the current HEAD; refusing to "
+            "move measured_max_bytes while leaving that provenance line stale "
+            "(IV-02) — advance it to the wave head first"
+        )
     updated = updated_budget(budget, before, live, allow_handover)
     updated[CURRENT_REMEASURE] = regenerate_current_remeasure(
         root, budget, before, live
