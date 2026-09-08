@@ -35,6 +35,7 @@ if __package__ in {None, ""}:
 from tools import context_packet, round_evidence, tier_honouring as tier
 from tools.codex_thread import AppServer, DaemonError, control_socket, run_thread
 from tools.launch_preconditions import (
+    admission_breaches,
     codex_preflight,
     installed_codex_version,
     resolve_codex_pair,
@@ -566,12 +567,21 @@ def execute_wave(
     sandbox: str = "workspace-write",
     prompt_files: Sequence[Path] = (),
     cards: Sequence[str] | None = None,
+    admission_collections: Sequence[Path] = (),
 ) -> dict[str, Any]:
     """Read one catalogue, prepare the whole wave, launch it, and summarize it."""
 
     root = root.resolve()
     guide = guide.resolve()
     _validate_source(root, base)
+    breaches = (
+        admission_breaches(root, admission_collections) if admission_collections else []
+    )
+    if breaches:
+        paths = ", ".join(str(path) for path in admission_collections)
+        raise CodexWaveError(
+            f"CODEX_WAVE_ADMISSION: collection {paths}: {'; '.join(breaches)}"
+        )
     agents = read_wave_agents(guide.read_text(encoding="utf-8"), wave, cards)
     _read_prompts(prompt_files, agents)
     path = control_socket() if socket_path is None else socket_path
@@ -597,6 +607,10 @@ def execute_wave(
         "catalogue": str(prepared.catalogue),
         "calls": str(prepared.calls),
         "declaration": str(prepared.declaration),
+        "admission": {
+            "status": "fresh" if admission_collections else "not-required",
+            "collections": [str(path) for path in admission_collections],
+        },
         "agents": [
             {
                 "agent": agent.wave_agent.plan.name,
@@ -1087,6 +1101,17 @@ def _parser() -> argparse.ArgumentParser:
             "(a repair); omitted launches the whole wave"
         ),
     )
+    parser.add_argument(
+        "--admission-collection",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="PATH",
+        help=(
+            "a round-evidence collection this delegation requires; repeat for "
+            "each collection, or omit when the launch needs no admission"
+        ),
+    )
     parser.add_argument("--output", type=Path)
     return parser
 
@@ -1260,6 +1285,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             sandbox=args.sandbox,
             prompt_files=args.prompt_file,
             cards=parse_cards(args.cards),
+            admission_collections=args.admission_collection,
         )
         if args.output is not None:
             _write_json(args.output, result)

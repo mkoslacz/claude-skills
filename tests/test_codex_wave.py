@@ -20,7 +20,11 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from tests.test_launch_preconditions import launch_fixture, seven_model_catalogue
+from tests.test_launch_preconditions import (
+    FIXTURE_GUIDE as ADMISSION_GUIDE,
+    launch_fixture,
+    seven_model_catalogue,
+)
 from tests.test_round_evidence import (
     CAPABILITY_FLOOR_CLAUSES,
     capability_floor_defect,
@@ -88,6 +92,14 @@ def repository_fixture(directory: Path) -> tuple[Path, Path, str]:
     return root, guide, git(root, "rev-parse", "HEAD")
 
 
+def complete_wave(
+    prepared: subject.PreparedWave, **_kwargs: Any
+) -> tuple[dict[str, str], ...]:
+    """A socket-free terminal result after a test reaches the agent launch."""
+
+    return tuple({"terminal_state": "complete"} for _agent in prepared.agents)
+
+
 class CatalogueClient:
     def __init__(self) -> None:
         self.requests: list[tuple[str, Mapping[str, Any]]] = []
@@ -127,6 +139,39 @@ class WaveFixture:
                 prefix + f"\nFixture brief {index + 1}.\n", encoding="utf-8"
             )
             self.prompts.append(path)
+
+    def admission_collection(self) -> Path:
+        """A real writer collection reaching this fixture repository's HEAD."""
+
+        previous = self.base
+        (self.root / "code").mkdir()
+        (self.root / "code" / "a.py").write_text("# writer\n", encoding="utf-8")
+        git(self.root, "add", "code/a.py")
+        git(self.root, "commit", "--quiet", "-m", "writer")
+        self.base = git(self.root, "rev-parse", "HEAD")
+        record = rollout(
+            self.directory / "admission-agent.jsonl",
+            "worker:admission",
+            "gpt-5.6-luna",
+            "max",
+        )
+        snapshot = round_evidence.capture(
+            self.root,
+            previous,
+            agent="Agent 1",
+            runtime="codex",
+            record=record,
+        )
+        payload = round_evidence.generate_round(
+            self.root,
+            ADMISSION_GUIDE,
+            1,
+            [snapshot],
+            self.base,
+        )
+        path = self.directory / "admission-collection.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
 
 
 class WaveServer:
@@ -412,6 +457,118 @@ class CodexWaveTests(unittest.TestCase):
             [("model/list", {}), ("model/list", {"cursor": "page-2"})],
         )
         self.assertEqual(catalogue, seven_model_catalogue())
+
+    def test_a_stale_collection_refuses_before_catalogue_or_agent_launch(self) -> None:
+        fixture = WaveFixture(self)
+        collection = fixture.admission_collection()
+        (fixture.root / "code" / "a.py").write_text(
+            "# after collection\n", encoding="utf-8"
+        )
+        git(fixture.root, "add", "code/a.py")
+        git(fixture.root, "commit", "--quiet", "-m", "after collection")
+        current = git(fixture.root, "rev-parse", "HEAD")
+
+        error = io.StringIO()
+        with (
+            patch.object(
+                subject, "read_live_catalogue", return_value=seven_model_catalogue()
+            ) as catalogue,
+            patch.object(subject, "launch_wave", side_effect=complete_wave) as launch,
+            redirect_stderr(error),
+            redirect_stdout(io.StringIO()),
+        ):
+            code = subject.main(
+                [
+                    "--guide",
+                    str(fixture.guide),
+                    "--wave",
+                    "1",
+                    "--base",
+                    current,
+                    "--root",
+                    str(fixture.root),
+                    "--records",
+                    str(fixture.records),
+                    "--worktrees",
+                    str(fixture.worktrees),
+                    "--prompt-file",
+                    str(fixture.prompts[0]),
+                    "--prompt-file",
+                    str(fixture.prompts[1]),
+                    "--admission-collection",
+                    str(collection),
+                ]
+            )
+
+        self.assertEqual(code, 1)
+        self.assertIn("CODEX_WAVE_ADMISSION", error.getvalue())
+        self.assertIn("admission is stale", error.getvalue())
+        self.assertIn(str(collection), error.getvalue())
+        self.assertIn("'code/a.py'", error.getvalue())
+        catalogue.assert_not_called()
+        launch.assert_not_called()
+        self.assertFalse(fixture.records.exists())
+        self.assertFalse(fixture.worktrees.exists())
+
+    def test_a_fresh_collection_reaches_the_launch_and_is_reported(self) -> None:
+        fixture = WaveFixture(self)
+        collection = fixture.admission_collection()
+
+        with (
+            patch.object(
+                subject, "read_live_catalogue", return_value=seven_model_catalogue()
+            ),
+            patch.object(subject, "launch_wave", side_effect=complete_wave) as launch,
+        ):
+            result = subject.execute_wave(
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.records,
+                worktrees=fixture.worktrees,
+                socket_path=fixture.directory / "unused.sock",
+                timeout=2,
+                prompt_files=fixture.prompts[:2],
+                admission_collections=[collection],
+            )
+
+        launch.assert_called_once()
+        self.assertEqual(
+            result["admission"],
+            {"status": "fresh", "collections": [str(collection)]},
+        )
+
+    def test_a_launch_naming_no_collection_still_reaches_the_agents(self) -> None:
+        fixture = WaveFixture(self)
+
+        with (
+            patch.object(subject, "admission_breaches") as admission,
+            patch.object(
+                subject, "read_live_catalogue", return_value=seven_model_catalogue()
+            ),
+            patch.object(subject, "launch_wave", side_effect=complete_wave) as launch,
+        ):
+            result = subject.execute_wave(
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.records,
+                worktrees=fixture.worktrees,
+                socket_path=fixture.directory / "unused.sock",
+                timeout=2,
+                sandbox="read-only",
+                prompt_files=fixture.prompts[:2],
+            )
+
+        launch.assert_called_once()
+        admission.assert_not_called()
+        prepared = launch.call_args.args[0]
+        self.assertEqual({agent.sandbox for agent in prepared.agents}, {"read-only"})
+        self.assertEqual(
+            result["admission"], {"status": "not-required", "collections": []}
+        )
 
     def test_one_agent_keeps_its_sandbox_and_writes_one_context_and_record(
         self,
