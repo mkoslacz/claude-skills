@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE_PATH = ROOT / "references" / "continuous-mode.md"
@@ -1147,6 +1149,72 @@ def published_progress_status_field(skill_text: str, needle: str) -> str:
     return labels[0]
 
 
+class ProgressStatusEmissionError(Exception):
+    """Raised when the cycle has no mechanically observable status emission."""
+
+
+EMISSION_FIELD = re.compile(r"^\*\*Emission (sink|command):\*\* (.+)$", re.MULTILINE)
+
+
+def progress_status_emission_contract(
+    review_cycle_text: str, progress_status_text: str
+) -> dict[str, str]:
+    """Read the declared emission sink and command, then bind them to live shapes.
+
+    The old reading looked for a phrase in `review-cycle/SKILL.md`, so its heading was
+    enough to report an emission that never happened. This reader follows the round
+    record's existing `Progress` column and the executable that writes it, while the
+    template supplies the one-line status value passed to that executable.
+    """
+    fields = dict(EMISSION_FIELD.findall(review_cycle_text))
+    if set(fields) != {"sink", "command"}:
+        raise ProgressStatusEmissionError(
+            "review-cycle/SKILL.md must publish one Emission sink and one Emission command"
+        )
+    if "Progress" not in fields["sink"] or "iteration ledger" not in fields["sink"]:
+        raise ProgressStatusEmissionError(
+            "the emission sink must be the iteration ledger's Progress cell"
+        )
+    command = fields["command"]
+    for needle in ("tools/round_close.py", "observe", "--progress"):
+        if needle not in command:
+            raise ProgressStatusEmissionError(
+                f"the emission command does not name {needle!r}"
+            )
+    template = progress_status_template(progress_status_text)
+    if "**ELI5:**" not in template:
+        raise ProgressStatusEmissionError(
+            "the emission command has no rendered status line to record"
+        )
+    ledger_header = next(
+        (
+            line
+            for line in review_cycle_text.splitlines()
+            if line.startswith(PIPE + " Iter ") and "Progress" in line
+        ),
+        None,
+    )
+    if ledger_header is None:
+        raise ProgressStatusEmissionError(
+            "the round record no longer publishes a Progress column"
+        )
+    return fields
+
+
+def progress_cell(ledger_text: str) -> str:
+    """Read the last iteration-ledger row's Progress cell by the published header."""
+    header, rows = parse_pipe_table(ledger_text)
+    try:
+        index = header.index("Progress")
+    except ValueError as error:
+        raise ProgressStatusEmissionError(
+            "the round record has no Progress column"
+        ) from error
+    if not rows:
+        raise ProgressStatusEmissionError("the round record has no observation row")
+    return rows[-1][index]
+
+
 class StepOwnershipTests(unittest.TestCase):
     """`OP-01`: every step of a round is a named tool or a documented operator act.
 
@@ -1276,30 +1344,17 @@ class StepOwnershipTests(unittest.TestCase):
 
 
 class ProgressStatusDisplayTests(unittest.TestCase):
-    """`IMPL-4`: the display names the delegated implementer, agent tiers, and the
+    """`IMPL-4`: the display is emitted into a real round-record field.
 
-    stage cadence that emits it. `progress-status/SKILL.md` extends its one existing
-    reader rather than growing a second one; this class pins the header-field set the
-    shipped template actually names — by reading the label out of the template, the
-    shape `published_wave_gate_field` uses in `tests/test_worker_terminal_record.py` —
-    so a rename in the skill moves the reader's subject rather than disarming it, and
-    checks `review-cycle/SKILL.md` for the after-each-stage rule the card asks for.
+    `progress-status/SKILL.md` extends its one existing reader rather than growing a
+    second one. The emission reader follows the iteration ledger's `Progress` cell and
+    the existing `round_close.py observe --progress` writer, so a heading or a sentence
+    in `review-cycle/SKILL.md` cannot satisfy it by itself.
     """
-
-    STAGE_PHRASES = (
-        "after each stage",
-        "after every stage",
-        "after each phase",
-        "after every phase",
-    )
 
     def setUp(self) -> None:
         self.progress_status = read(PROGRESS_STATUS_PATH)
         self.review_cycle = read(SKILL_PATH)
-
-    def _emits_after_each_stage(self, text: str) -> bool:
-        lowered = text.lower()
-        return any(phrase in lowered for phrase in self.STAGE_PHRASES)
 
     def test_the_template_names_the_delegated_implementer_and_agent_stats(self) -> None:
         self.assertEqual(
@@ -1337,21 +1392,96 @@ class ProgressStatusDisplayTests(unittest.TestCase):
         self.assertNotEqual(moved, original)
         self.assertEqual(moved, "Delegated implementer identity")
 
-    def test_the_reading_at_guide_time_returns_true_for_all_three(self) -> None:
-        lowered = self.progress_status.lower()
-        self.assertIn("implementer", lowered)
-        self.assertIn("tier", lowered)
-        self.assertTrue(self._emits_after_each_stage(self.review_cycle))
+    def test_the_reading_at_guide_time_follows_the_round_record_emission(self) -> None:
+        fields = progress_status_emission_contract(
+            self.review_cycle, self.progress_status
+        )
+        self.assertIn("Progress", fields["sink"])
+        self.assertIn("round_close.py", fields["command"])
 
-    def test_review_cycle_states_the_after_each_stage_rule(self) -> None:
-        self.assertTrue(self._emits_after_each_stage(self.review_cycle))
-
-    def test_removing_the_after_each_stage_rule_reddens(self) -> None:
+    def test_removing_the_emission_mechanism_reddens(self) -> None:
         mutated = self.review_cycle.replace(
-            "## Status after each stage", "## Status eventually", 1
+            "**Emission command:** the existing `python3 <resolved-toolkit>/tools/round_close.py observe` invocation uses its `--progress {ELI5 status line}` argument to record the rendered status line in that cell.\n",
+            "",
+            1,
         )
         self.assertNotEqual(mutated, self.review_cycle)
-        self.assertFalse(self._emits_after_each_stage(mutated))
+        with self.assertRaises(ProgressStatusEmissionError):
+            progress_status_emission_contract(mutated, self.progress_status)
+
+    def test_removing_only_the_after_each_stage_sentence_does_not_fake_an_emission(
+        self,
+    ) -> None:
+        mutated = self.review_cycle.replace(
+            "After round preparation, `/impl-guide`, implementation, `/impl-verify`, repair, and\n",
+            "When the cycle reaches a stage,\n",
+            1,
+        )
+        self.assertNotEqual(mutated, self.review_cycle)
+        progress_status_emission_contract(mutated, self.progress_status)
+
+    def test_a_heading_without_the_emission_command_is_not_observable(self) -> None:
+        mutated = self.review_cycle.replace(
+            "**Emission command:** the existing `python3 <resolved-toolkit>/tools/round_close.py observe` invocation uses its `--progress {ELI5 status line}` argument to record the rendered status line in that cell.\n",
+            "",
+            1,
+        )
+        self.assertIn("## Status after each stage", mutated)
+        with self.assertRaises(ProgressStatusEmissionError):
+            progress_status_emission_contract(mutated, self.progress_status)
+
+    def test_round_close_observe_writes_the_rendered_status_to_the_progress_cell(
+        self,
+    ) -> None:
+        from tools import round_close
+
+        progress_line = "**ELI5:** wave 1 of 1, 0 of 0 cards done"
+        ledger = (
+            "# Iteration ledger\n\n"
+            "| Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | "
+            "exact entered(n) | exact target subset | Current guide | Round cost | "
+            "Progress | Gate | Terminator |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ledger_path = root / "ledger.md"
+            ledger_path.write_text(ledger, encoding="utf-8")
+            with patch.object(
+                round_close,
+                "open_refs",
+                return_value=("docs/audits/source.md#OP-01",),
+            ):
+                first = round_close.observe(
+                    root=root,
+                    ledger=ledger_path,
+                    iteration=0,
+                    delivery_round=1,
+                    phase="implementation",
+                    guide="docs/impl-guides/example.md",
+                    target_subset=(),
+                    round_cost="0",
+                    progress=progress_line,
+                    gate="none",
+                    terminator="none",
+                    previous=None,
+                )
+                repeated_line = "**ELI5:** the same stage emitted the display again"
+                round_close.observe(
+                    root=root,
+                    ledger=ledger_path,
+                    iteration=1,
+                    delivery_round=1,
+                    phase="implementation",
+                    guide="docs/impl-guides/example.md",
+                    target_subset=(),
+                    round_cost="0",
+                    progress=repeated_line,
+                    gate="none",
+                    terminator="none",
+                    previous=Path(first["snapshot"]),
+                )
+            self.assertEqual(progress_cell(ledger_path.read_text()), repeated_line)
 
 
 if __name__ == "__main__":

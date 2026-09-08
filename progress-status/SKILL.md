@@ -129,6 +129,14 @@ Card outcomes: implemented {a}, verified {b}, partial {c}, failed {d}, blocked {
 not attempted {g}. Open IV: {h}. Open EFF: {i}.
 ```
 
+## Emission when driven by `review-cycle`
+
+The three-part block above is the rendered display. When `review-cycle` emits it after a stage, the
+caller prints the block and passes its one-line `**ELI5:**` status to the round record's existing
+`Progress` cell through the existing `python3 <resolved-toolkit>/tools/round_close.py observe`
+invocation's `--progress` argument. That cell is the durable emission receipt; this skill remains
+read-only and does not create a second display artifact or state store.
+
 Rules the table keeps in every run, so two runs are comparable:
 
 - **All eleven rows, in that order, always.** A row dropped for having nothing to say is
