@@ -32,6 +32,11 @@ from tools.launch_preconditions import (
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL_PATH = ROOT / "tools" / "launch_preconditions.py"
+CODEX_LAUNCHER_TEST_TIMEOUT_SECONDS = (
+    launch_preconditions.CODEX_VERSION_PROBE_TIMEOUT_SECONDS
+    * (1 + launch_preconditions.CODEX_VERSION_PROBE_RETRY_FACTOR)
+    + 5
+)
 
 
 def seven_model_catalogue() -> dict[str, object]:
@@ -294,6 +299,80 @@ def probe_launch_fixture(directory: Path) -> tuple[Path, Path]:
     return binary, context
 
 
+class CodexVersionProbeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.executable = Path("fixture-codex").resolve()
+        self.command = [str(self.executable), "--version"]
+
+    def test_one_expired_attempt_retries_with_a_wider_configurable_bound(
+        self,
+    ) -> None:
+        with patch.object(
+            launch_preconditions.subprocess,
+            "run",
+            side_effect=(
+                subprocess.TimeoutExpired(self.command, 1.0),
+                subprocess.CompletedProcess(self.command, 0, "codex-cli 9.9.9\n", ""),
+            ),
+        ) as run:
+            self.assertEqual(
+                launch_preconditions.installed_codex_version(
+                    self.executable, probe_timeout=1.0
+                ),
+                "codex-cli 9.9.9",
+            )
+
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(
+            [call.kwargs["timeout"] for call in run.call_args_list], [1.0, 2.0]
+        )
+
+    def test_two_expired_attempts_are_still_a_named_failure(self) -> None:
+        with (
+            patch.object(
+                launch_preconditions.subprocess,
+                "run",
+                side_effect=(
+                    subprocess.TimeoutExpired(self.command, 1.0),
+                    subprocess.TimeoutExpired(self.command, 2.0),
+                ),
+            ) as run,
+            self.assertRaisesRegex(
+                ValueError,
+                "DELEGATED_MODEL_UNREACHABLE.*timed out after 2 attempts",
+            ) as raised,
+        ):
+            launch_preconditions.installed_codex_version(
+                self.executable, probe_timeout=1.0
+            )
+
+        self.assertEqual(run.call_count, 2)
+        self.assertIsInstance(raised.exception.__cause__, subprocess.TimeoutExpired)
+
+    def test_a_nonzero_probe_result_fails_without_retry(self) -> None:
+        result = subprocess.CompletedProcess(self.command, 1, "", "unavailable")
+        with (
+            patch.object(
+                launch_preconditions.subprocess, "run", return_value=result
+            ) as run,
+            self.assertRaisesRegex(ValueError, "DELEGATED_MODEL_UNREACHABLE"),
+        ):
+            launch_preconditions.installed_codex_version(
+                self.executable, probe_timeout=1.0
+            )
+        run.assert_called_once()
+
+    def test_a_nonpositive_configured_bound_is_refused_before_the_probe(self) -> None:
+        with (
+            patch.object(launch_preconditions.subprocess, "run") as run,
+            self.assertRaisesRegex(ValueError, "probe timeout must be positive"),
+        ):
+            launch_preconditions.installed_codex_version(
+                self.executable, probe_timeout=0.0
+            )
+        run.assert_not_called()
+
+
 class ManagedCodexLauncherTests(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -396,7 +475,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=CODEX_LAUNCHER_TEST_TIMEOUT_SECONDS,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         executed = json.loads(result.stdout)
@@ -470,7 +549,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=CODEX_LAUNCHER_TEST_TIMEOUT_SECONDS,
             )
 
     def test_a_guide_less_probe_context_records_a_probe_and_declares_no_wave(
@@ -595,7 +674,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             ],
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=CODEX_LAUNCHER_TEST_TIMEOUT_SECONDS,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         executed = json.loads(result.stdout)
@@ -639,7 +718,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             ],
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=CODEX_LAUNCHER_TEST_TIMEOUT_SECONDS,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         executed = json.loads(result.stdout)

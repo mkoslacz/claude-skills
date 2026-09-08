@@ -63,6 +63,13 @@ RUNTIME_EXECUTION_CONTRACT = (
 # Minimum observed working CLI; the adapter records both version observations.
 MINIMUM_CODEX_VERSION = (0, 153, 3)
 
+# Keep the fast-path bound that catches a genuinely wedged version probe, but do
+# not treat one scheduler-starved window as proof that Codex is unavailable.
+# Callers can lower or raise the base for their own envelope; the one retry is
+# wider and the persistent-hang path remains bounded.
+CODEX_VERSION_PROBE_TIMEOUT_SECONDS = 10.0
+CODEX_VERSION_PROBE_RETRY_FACTOR = 2.0
+
 _MULTI_AGENT_CONFIG = "features.multi_agent=true"
 
 # `references/runtime-execution.md` `## Delegated execution` routes a probe — a
@@ -431,15 +438,36 @@ def resolved_codex_path() -> Path:
     return path.resolve()
 
 
-def installed_codex_version(executable: Path | None = None) -> str:
+def installed_codex_version(
+    executable: Path | None = None,
+    *,
+    probe_timeout: float = CODEX_VERSION_PROBE_TIMEOUT_SECONDS,
+) -> str:
     executable = resolved_codex_path() if executable is None else executable.resolve()
-    result = subprocess.run(
-        [str(executable), "--version"],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-    )
+    if probe_timeout <= 0:
+        raise ValueError(
+            "DELEGATED_MODEL_UNREACHABLE: codex-cli version probe timeout "
+            "must be positive"
+        )
+    timeouts = (probe_timeout, probe_timeout * CODEX_VERSION_PROBE_RETRY_FACTOR)
+    result: subprocess.CompletedProcess[str] | None = None
+    for attempt, timeout in enumerate(timeouts, start=1):
+        try:
+            result = subprocess.run(
+                [str(executable), "--version"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout,
+            )
+            break
+        except subprocess.TimeoutExpired as error:
+            if attempt == len(timeouts):
+                raise ValueError(
+                    "DELEGATED_MODEL_UNREACHABLE: installed codex-cli version "
+                    f"probe timed out after {len(timeouts)} attempts"
+                ) from error
+    assert result is not None
     if result.returncode:
         raise ValueError(
             "DELEGATED_MODEL_UNREACHABLE: installed codex-cli version is unreadable"
