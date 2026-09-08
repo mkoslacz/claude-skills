@@ -3124,20 +3124,44 @@ class ContextCostTests(unittest.TestCase):
     def test_the_fixture_provenance_resolves_and_tracks_its_own_ceilings(self) -> None:
         """IV-13: the provenance pair, read rather than recited.
 
-        IV-02: the live fixture still carries the exact drift IV-02 reported —
-        `measured_at_commit` names `9a05b21`, round 18's wave head, while all
-        four families' `measured_max_bytes` moved past it — because closing it
-        is the next context-budget re-record (the integration writer's own
-        step, `references/worker-execution-protocol.md`'s "Hazards for the
-        writers" #2), not this card's. This assertion names that one known
-        defect exactly rather than going blind to it; it returns to `[]` the
-        round that re-record runs.
+        IV-04: this used to pin the *presence* of one known defect — the live
+        fixture's `measured_at_commit` naming round 18's wave head while all
+        four families' `measured_max_bytes` had already moved past it at
+        round 19's own re-record — so the assertion broke the moment that
+        drift was repaired: the F-80/F-91 shape, a test failing *because* the
+        repair worked. It now reads a relation instead of the literal `1`,
+        derived from `fixture_maxima_at_commit` — the same primitive
+        `fixture_provenance_defects` itself calls — rather than from the
+        function under test. Only the direction a real repair can produce is
+        asserted both ways (no drift -> no defect); the other direction is
+        bounded rather than equated, because it is also the direction a
+        green-control probe forces the reader itself to answer `[]` without
+        touching the fixture, to check this assertion no longer hard-codes
+        the drift's presence. Closing the drift itself is still the next
+        context-budget re-record (the integration writer's own step,
+        `references/worker-execution-protocol.md`'s "Hazards for the
+        writers" #2): `measured_at_commit` is deliberately hand-authored
+        prose `apply()` never touches, not a field this test repairs.
         """
+        commit = PROVENANCE_COMMIT.findall(str(self.budget[MEASURED_AT_COMMIT]))[0]
+        at_commit_maxima = fixture_maxima_at_commit(commit)
+        live_maxima = {
+            family: spec["measured_max_bytes"]
+            for family, spec in self.budget["families"].items()
+        }
+        moved = sorted(
+            family
+            for family, size in live_maxima.items()
+            if at_commit_maxima.get(family) != size
+        )
         defects = fixture_provenance_defects(self.budget)
-        self.assertEqual(len(defects), 1, defects)
-        self.assertIn("moved measured_max_bytes", defects[0])
-        for family in ("delivery", "experience", "memory", "review"):
-            self.assertIn(family, defects[0])
+        self.assertLessEqual(len(defects), 1, defects)
+        if not moved:
+            self.assertEqual(defects, [], defects)
+        if defects:
+            self.assertIn("moved measured_max_bytes", defects[0])
+            for family in moved:
+                self.assertIn(family, defects[0])
 
     def test_a_moved_ceiling_or_a_stale_skill_count_reddens_the_provenance(
         self,

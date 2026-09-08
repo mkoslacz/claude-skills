@@ -382,6 +382,19 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         )
         self.assertNotIn("previous_measured_max_skill", spec[writer.RECEIPT])
 
+    def test_stale_provenance_with_a_resolved_head_refuses(self):
+        # IV-02: every other sandbox in this module leaves `HEAD` unresolved
+        # (a fresh `git init` with no commit), so the guard's `head_commit(root)
+        # is not None` half never fires anywhere else here. Give this one
+        # sandbox an actual commit — its hash cannot be one of the 40-hex
+        # commits `measured_at_commit` already names, so it disagrees by
+        # construction — and confirm the guard refuses once a maximum moves.
+        writer.git(self.root, "config", "user.email", "budget@example.com")
+        writer.git(self.root, "config", "user.name", "Budget Test")
+        writer.git(self.root, "commit", "--allow-empty", "-q", "-m", "resolvable head")
+        self.grow()
+        self.assert_refused(contains="does not name the current HEAD")
+
     def test_component_off_maximum_path_refuses(self):
         self.edit_budget(
             lambda budget: budget["families"]["review"][writer.RECEIPT][
