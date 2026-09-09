@@ -630,7 +630,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         self.assertEqual(calls[0]["provenance"], "verification")
         self.assertEqual(calls[0]["orchestrator_runtime"], "codex")
         self.assertEqual(calls[0]["execution_runtime"], "codex")
-        self.assertNotIn("agent", calls[0])
+        self.assertEqual(set(calls[0]).intersection({"agent"}), set())
         self.assertFalse((directory / "tier-resolution.json").exists())
 
     def test_a_cross_host_verifier_refuses_before_recording_a_call(self) -> None:
@@ -1110,7 +1110,7 @@ class HeadResolutionTests(unittest.TestCase):
         self.assertFalse(is_clean(self.repo))
         final_head, note = resolve_head(self.repo, second)
         self.assertEqual(final_head, first)
-        self.assertIn("base mismatch", note or "")
+        self.assertEqual(note, f"base mismatch: expected {second}, HEAD is {first}")
         self.assertEqual((self.repo / "a.txt").read_text(), "uncommitted edit")
         self.assertNotEqual(final_head, second)
 

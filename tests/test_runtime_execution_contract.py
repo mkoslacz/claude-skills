@@ -11936,7 +11936,7 @@ class ReadingAtGuideTimeScopeTests(unittest.TestCase):
             ["IMPL-1", "IMPL-7", "IMPL-8"],
         )
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_round_23_defects_live_in_the_shared_composed_scope_ceiling(self) -> None:
         additions = tracked_guide_additions()
         guides = tracked_guides_added_after(
@@ -12031,7 +12031,7 @@ class GuideTimeSourceFindingFloorTests(unittest.TestCase):
             [],
         )
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_round_23_op_04_is_read_at_its_adding_commit(self) -> None:
         additions = tracked_guide_additions()
         snapshot = indexed_lifecycle_snapshot()
@@ -12049,7 +12049,7 @@ class GuideTimeSourceFindingFloorTests(unittest.TestCase):
         )
         matching = [defect for defect in defects if self.ROUND_23_OMISSION in defect]
         self.assertEqual(len(matching), 1, defects)
-        self.assertIn("at or above guide floor `medium`", matching[0])
+        self.assertEqual(matching[0].split(", ")[1], "at or above guide floor `medium`")
 
 
 IMPORT_RELATION_GUIDE_TEMPLATE = """## Execution plan

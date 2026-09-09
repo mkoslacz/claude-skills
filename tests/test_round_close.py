@@ -1449,9 +1449,11 @@ class SplitRegisterTests(unittest.TestCase):
                     identity=0,
                     step="observe",
                 )
-                self.assertIn(
-                    "| 25 | **ELI5:** iteration 25 |\n| 26 | **ELI5:** iteration 26 |\n\n## Tail",
+                self.assertEqual(
                     self.register.read_text(),
+                    before.replace(
+                        "\n\n## Tail", "\n| 26 | **ELI5:** iteration 26 |\n\n## Tail"
+                    ),
                 )
 
     def test_stage_register_uses_final_matching_block_and_global_identity(self) -> None:

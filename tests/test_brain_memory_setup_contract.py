@@ -28,6 +28,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.gate_scope import assertion_subject
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = ROOT / "brain-memory" / "setup" / "setup.sh"
@@ -841,6 +843,7 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
                 with self.subTest(skill=skill, phrase=phrase):
                     self.assertIn(phrase, text)
 
+    @assertion_subject("prose-contract")
     def test_both_skills_select_a_profile_only_after_qualification(self) -> None:
         for skill in self.SKILLS:
             text = self.normalized(self.read(f"{skill}/SKILL.md"))
@@ -854,6 +857,7 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
                     text,
                 )
 
+    @assertion_subject("prose-contract")
     def test_the_injected_pointer_block_applies_the_selective_gate(self) -> None:
         setup = self.read("brain-memory/setup/setup.sh")
         block = setup[setup.index(POINTER_START) : setup.index(POINTER_END)]
@@ -872,6 +876,7 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
             with self.subTest(kept=kept):
                 self.assertIn(kept, block)
 
+    @assertion_subject("prose-contract")
     def test_both_session_start_hooks_apply_the_same_selective_gate(self) -> None:
         for template in ("claude-session-start.sh", "codex-session-start.sh"):
             text = self.read(f"brain-memory/setup/templates/{template}")
@@ -891,6 +896,7 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
         # version number is spelled out anywhere in this test body.
         self.assertRegex(MANAGED_MARKER, LIB_MARKER_PATTERN)
 
+    @assertion_subject("prose-contract")
     def test_the_marker_check_is_derived_rather_than_pinned_to_one_version(
         self,
     ) -> None:

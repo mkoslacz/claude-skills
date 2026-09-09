@@ -9547,8 +9547,14 @@ class CardResultReadingTests(unittest.TestCase):
         )
         errors = card_result_reading_errors(partial)
         self.assertEqual(len(errors), 1, errors)
-        self.assertIn("'tools/round_evidence.py'", errors[0])
-        self.assertIn("'tools/wave_driver.py'", errors[0])
+        self.assertEqual(
+            errors,
+            [
+                f"{ROUND23_GUIDE}#IMPL-6: mapping output 1 disagrees with the guide reading's complete "
+                "key set; missing ['tools/round_evidence.py', 'tools/wave_driver.py'], "
+                "unexpected []"
+            ],
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_report_cell_rules_begin_after_the_existing_boundary(self) -> None:

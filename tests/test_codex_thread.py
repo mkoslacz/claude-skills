@@ -476,7 +476,7 @@ class CodexThreadTests(unittest.TestCase):
         call = round_evidence.read_calls(self.directory / "verifier-calls.json")[0]
         self.assertEqual(call["argv"], command + ["--socket", SOCKET_NAME])
         self.assertEqual(call["provenance"], "verification")
-        self.assertNotIn("agent", call)
+        self.assertEqual(set(call).intersection({"agent"}), set())
         self.assertFalse((self.directory / "tier-resolution.json").exists())
 
     def test_cross_host_verifier_refuses_before_log_or_daemon_launch(self):

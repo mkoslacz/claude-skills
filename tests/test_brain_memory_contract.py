@@ -23,6 +23,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+
+from tests.gate_scope import assertion_subject
 from typing import NamedTuple
 
 
@@ -1297,6 +1299,7 @@ session_contract_cutover: 2026-07-24-1720
                 self.assertNotIn("thin", values)
                 self.assertNotIn("durable", values)
 
+    @assertion_subject("prose-contract")
     def test_both_skills_apply_profiles_only_to_qualifying_tasks(self) -> None:
         for skill in ("brain-memory", "session-wrap-up"):
             with self.subTest(skill=skill):

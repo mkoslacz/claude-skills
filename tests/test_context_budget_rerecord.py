@@ -511,7 +511,9 @@ class ContextBudgetRerecordTests(unittest.TestCase):
             baseline_budget[writer.MEASURED_AT_COMMIT],
         )
         self.assertEqual(interim_budget[writer.CURRENT_REMEASURE], baseline_current)
-        self.assertIn("Concurrent operator note.", claude.read_text())
+        self.assertEqual(
+            claude.read_text().splitlines().count("Concurrent operator note."), 1
+        )
         self.assertIn(
             staged_guide,
             writer.git(self.root, "diff", "--cached", "--name-only").decode().split(),
@@ -520,9 +522,12 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         before_refusal = self.snapshot()
         status, uncommitted = self.invoke("apply", "--advance-provenance")
         self.assertEqual(status, 2, uncommitted)
-        self.assertIn(
-            "commit the context-budget outputs",
-            "\n".join(uncommitted["defects"]),
+        self.assertEqual(
+            uncommitted["defects"],
+            [
+                "the interim fixture and module mirror differ from HEAD; commit the "
+                "context-budget outputs before the final --advance-provenance pass"
+            ],
         )
         self.assertEqual(self.snapshot(), before_refusal)
 
