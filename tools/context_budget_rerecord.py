@@ -281,7 +281,18 @@ def component_clause(before: Measurement, live: Measurement) -> str:
     for skill, current_paths in live.paths.items():
         previous_paths = before.paths.get(skill, {})
         for path in current_paths.keys() | previous_paths.keys():
-            was, now = _bytes_at(before, path), _bytes_at(live, path)
+            # Membership stays per-skill, so a claim is only ever made about a
+            # path on that skill's own mandatory list. Only the `was` size falls
+            # back to the all-skills lookup `narrative_component_defects` uses,
+            # and only where this skill did not read the path before: the file
+            # may already have existed under another skill, and reporting 0 for
+            # it is what made `apply` refuse its own output for ever.
+            now = current_paths.get(path, 0)
+            was = (
+                previous_paths[path]
+                if path in previous_paths
+                else _bytes_at(before, path)
+            )
             if was != now:
                 sizes[path] = (was, now)
     return "; ".join(
