@@ -27,8 +27,8 @@ from markdown_it.common.utils import normalizeReference
 SCHEMA_VERSION = 1
 PROTOCOL_PATH = "references/worker-execution-protocol.md"
 RECOVERY_CONTRACT = (
-    "a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git merge "
-    "--ff-only <base> and PROCEEDS; only a divergent or dirty tree stops."
+    "When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise STOP "
+    "and report blocked. Never run Git recovery or discard work."
 )
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")

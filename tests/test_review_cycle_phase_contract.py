@@ -3011,8 +3011,8 @@ class ContractShapeTests(unittest.TestCase):
         )
         self.assertIn("dla próby {N + 1} po {N}-tym verify", goal_loop)
         recovery = (
-            "a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git "
-            "merge --ff-only <base> and PROCEEDS; only a divergent or dirty tree stops."
+            "When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise "
+            "STOP and report blocked. Never run Git recovery or discard work."
         )
         self.assertIn(recovery, WORKER_PROTOCOL.read_text(encoding="utf-8"))
         self.assertIn("tools/context_packet.py full-prefix", start_impl)

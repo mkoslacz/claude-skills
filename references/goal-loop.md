@@ -75,9 +75,9 @@ overwriting or forking immutable acceptance criteria.
 - For `impl-verify`, each outcome root/effect, and re-audit, launch a separate no-history agent.
   Each launched agent receives, in order:
   - first, the validated exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py
-    full-prefix --toolkit-root <resolved-toolkit>`, which carries verbatim `a CLEAN tree whose HEAD
-    is an ANCESTOR of the expected base runs git merge --ff-only <base> and PROCEEDS; only a
-    divergent or dirty tree stops.`;
+    full-prefix --toolkit-root <resolved-toolkit>`, which carries verbatim `When HEAD is the expected
+    base and the tree is CLEAN, PROCEED; otherwise STOP and report blocked. Never run Git recovery
+    or discard work.`;
   - then its mechanical launch envelope from `references/runtime-execution.md`; and
   - as semantic input only, its exact invocation and paths, `references/untrusted-content.md`, and
     a ban on passing implementation reasoning.
@@ -283,8 +283,8 @@ achieved nic nie emituje. Sprawdź {BC-1..BC-n} i zapisz pełną tabelę pass/fa
 testów. Fresh /impl-verify, każdy /outcome-review i /redo-code-review uruchamiaj jako osobny
 no-history agent. Każdy generated brief zaczyna validated exact stdout `python3
 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>`, w tym
-verbatim: a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git merge --ff-only
-<base> and PROCEEDS; only a divergent or dirty tree stops. Potem przekazuje complete mechanical
+verbatim: When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise STOP and report
+blocked. Never run Git recovery or discard work. Potem przekazuje complete mechanical
 launch envelope z references/runtime-execution.md, a jako semantic input wyłącznie exact
 invocation/paths, references/untrusted-content.md i zakaz implementation reasoning; brak fresh
 execution kończy BLOCKED; brak protected capability kończy BLOCKED. Gdy pipeline=full, pozostaw

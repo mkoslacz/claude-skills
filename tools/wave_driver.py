@@ -470,10 +470,8 @@ def render_brief(
         prefix,
         f"# {agent.label} — wave {wave} of the guide `{guide_path}`\n",
         "## Mandatory HEAD precondition\n"
-        f"Run `git rev-parse HEAD` first and report it. Expected base commit: `{base}`. "
-        f"If it differs, run `git merge --ff-only {base}` and report the new HEAD; if "
-        "that fails, stop and report `blocked`. Never rebase, reset or check out "
-        "anything else.\n",
+        "Run `git rev-parse HEAD` first, then `git status --porcelain`, and report both. "
+        f"Expected base commit: `{base}`. {context_packet.RECOVERY_CONTRACT}\n",
         "## You do not commit\n"
         "You are a delegated writer in your own git worktree. Leave every change "
         "uncommitted in your working tree; the orchestrator re-measures your bytes and "

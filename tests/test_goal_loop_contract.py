@@ -2149,8 +2149,8 @@ PROTECTED_ADMISSION_FIELDS = (
     "escalation",
 )
 RECOVERY_SENTENCE = (
-    "a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git merge "
-    "--ff-only <base> and PROCEEDS; only a divergent or dirty tree stops."
+    "When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise STOP "
+    "and report blocked. Never run Git recovery or discard work."
 )
 
 
@@ -2171,9 +2171,10 @@ def protected_admission_contract_defects(
     defects.extend(
         f"protected admission omits {fragment}"
         for fragment in (
-            "immutable pre-recovery `started_head`",
-            "proven clean ancestor",
-            "`recovered_head == head == expected_base`",
+            "immutable `started_head` equals `expected_base`",
+            "a mismatch never reaches admission",
+            "`started_head == head == expected_base`",
+            "mechanical `recovery_action` is `none`",
             "`head_tree == index_tree`",
             "fresh unique run's semantic inputs exactly equal",
             "separate mechanical envelope",
@@ -2387,12 +2388,8 @@ def protected_admission_envelope_defects(
             if mechanical.get(field) != envelope.get(field)
         )
     started = envelope.get("started_head")
-    if started != expected and not (
-        mechanical.get("started_clean") is True
-        and mechanical.get("ancestor_proven") is True
-        and mechanical.get("recovery_action") == "git merge --ff-only <base>"
-    ):
-        defects.append("clean-ancestor recovery proof missing")
+    if started != expected:
+        defects.append("started HEAD does not equal expected base")
     if mechanical.get("recovery_contract") != RECOVERY_SENTENCE:
         defects.append("recovery contract mismatch")
     if envelope.get("head_tree") != envelope.get("index_tree"):
@@ -2418,10 +2415,7 @@ def protected_admission_envelope_defects(
         defects.append("started tree was not clean")
     if mechanical.get("ancestor_proven") is not True:
         defects.append("started HEAD ancestry is not proven")
-    expected_recovery_action = (
-        "none" if started == expected else "git merge --ff-only <base>"
-    )
-    if mechanical.get("recovery_action") != expected_recovery_action:
+    if mechanical.get("recovery_action") != "none":
         defects.append("recovery action does not match started HEAD")
     run_id = envelope.get("no_history_run_id")
     if not isinstance(run_id, str) or not run_id or run_id in prior_run_ids:
@@ -2717,9 +2711,34 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
             "not-clean-at-start": lambda value: value[
                 "mechanical_launch_envelope"
             ].update(started_clean=False),
+            "clean-ancestor-mismatch": lambda value: (
+                value.update(started_head="5" * 40),
+                value["mechanical_launch_envelope"].update(
+                    started_head="5" * 40,
+                    started_clean=True,
+                    ancestor_proven=True,
+                    recovery_action="none",
+                ),
+            ),
+            "ahead-head-mismatch": lambda value: (
+                value.update(started_head="6" * 40),
+                value["mechanical_launch_envelope"].update(
+                    started_head="6" * 40,
+                    ancestor_proven=False,
+                    recovery_action="none",
+                ),
+            ),
+            "divergent-head-mismatch": lambda value: (
+                value.update(started_head="7" * 40),
+                value["mechanical_launch_envelope"].update(
+                    started_head="7" * 40,
+                    ancestor_proven=False,
+                    recovery_action="none",
+                ),
+            ),
             "wrong-recovery-action": lambda value: value[
                 "mechanical_launch_envelope"
-            ].update(recovery_action="git merge --ff-only <base>"),
+            ].update(recovery_action="git reset --hard <base>"),
             "missing-owner": lambda value: (
                 value.update(execution_owner=None, verdict_owner=None),
                 value["mechanical_launch_envelope"].update(
@@ -2732,11 +2751,18 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
             with self.subTest(predicate=name):
                 candidate = copy.deepcopy(control)
                 mutation(candidate)
-                self.assertTrue(
-                    protected_admission_envelope_defects(
-                        candidate, prior_run_ids=frozenset({"old-run"})
-                    )
+                before_read = copy.deepcopy(candidate)
+                defects = protected_admission_envelope_defects(
+                    candidate, prior_run_ids=frozenset({"old-run"})
                 )
+                self.assertTrue(defects)
+                self.assertEqual(
+                    before_read,
+                    candidate,
+                    "the stop reader changed or discarded the worker's state",
+                )
+                if name.endswith("head-mismatch") or name == "clean-ancestor-mismatch":
+                    self.assertIn("started HEAD does not equal expected base", defects)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_protected_measurement_class_and_capability_is_exact(self) -> None:
@@ -2840,7 +2866,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
     def test_missing_capability_and_recovery_are_explicit_blockers(self) -> None:
         for old, new in (
             ("Missing/stale capability", "Optional capability"),
-            (RECOVERY_SENTENCE, "stop on every mismatch"),
+            (RECOVERY_SENTENCE, "proceed after changing HEAD"),
         ):
             with self.subTest(mutation=old):
                 mutated = self.runtime.replace(old, new, 1)
@@ -3011,9 +3037,9 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                 condition_offset = self.goal.index("## Condition-string template")
                 raw_fragment = {
                     RECOVERY_SENTENCE: (
-                        "a CLEAN tree whose HEAD is an ANCESTOR of the expected base "
-                        "runs git merge --ff-only\n<base> and PROCEEDS; only a "
-                        "divergent or dirty tree stops."
+                        "When HEAD is the expected base and the tree is CLEAN, "
+                        "PROCEED; otherwise STOP and report\nblocked. Never run Git "
+                        "recovery or discard work."
                     ),
                     "complete mechanical launch envelope": (
                         "complete mechanical\nlaunch envelope"

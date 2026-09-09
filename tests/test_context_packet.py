@@ -904,6 +904,16 @@ class LosslessContextPacketTests(unittest.TestCase):
             prefix,
         )
         self.assertIn(context_packet.RECOVERY_CONTRACT, prefix)
+        self.assertIn("otherwise STOP", context_packet.RECOVERY_CONTRACT)
+        self.assertIn("Never run Git recovery", context_packet.RECOVERY_CONTRACT)
+        self.assertIn("discard work", context_packet.RECOVERY_CONTRACT)
+        for rejected in (
+            "git merge --ff-only",
+            "git reset --hard",
+            "git checkout --detach",
+        ):
+            with self.subTest(rejected=rejected):
+                self.assertNotIn(rejected, context_packet.RECOVERY_CONTRACT)
         self.assertNotIn(str(self.root), prefix)
         self.assertNotIn(self.commit, prefix)
 

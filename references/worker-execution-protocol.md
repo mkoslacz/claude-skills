@@ -19,15 +19,15 @@ target repository and current working directory. That prefix names this canonica
 its SHA-256 digest before any task-specific content and
 contains this recovery contract verbatim:
 
-a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git merge --ff-only <base> and PROCEEDS; only a divergent or dirty tree stops.
+When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise STOP and report blocked. Never run Git recovery or discard work.
 
 The prefix bootstrap orders the worker to recompute this digest, read this canonical file in full,
 and block a missing file or mismatch before work. The caller also validates the prefix against the
-active installed protocol before launch. After any
-permitted clean-ancestor recovery in the separate target checkout, the worker recomputes the
-protocol digest from the same resolved toolkit installation and reads this file in full before
-work. The target commit never claims to contain toolkit protocol files. A missing file or mismatch
-blocks; prompt-prefix caching is optional and never an admission dependency.
+active installed protocol before launch. Because a mismatched HEAD blocks, no repository-state
+change precedes that bootstrap. The launcher provisions the exact-base checkout; the worker
+never repairs a stale checkout in its sandbox. The target commit never claims to contain toolkit protocol files.
+A missing file or mismatch blocks; prompt-prefix caching is optional and never an admission
+dependency.
 
 `full-prefix` emits the path/digest prefix followed by this file's exact bytes. This is full-route
 transport from the canonical file, not a copied procedure. The path/digest-only `prefix` command
@@ -41,7 +41,7 @@ Build it with `python3 <resolved-toolkit>/tools/context_packet.py build --root <
 --commit <expected-base> --request <exact-path#ID> [--request <exact-path#ID> ...]`. Before launch,
 the caller passes that stdout on stdin to `python3 <resolved-toolkit>/tools/context_packet.py verify
 --root <target-repository> --commit <expected-base> --request <same-exact-path#ID> [--request
-<same-exact-path#ID> ...]`; trusted request order must match. After recovery,
+<same-exact-path#ID> ...]`; trusted request order must match. After confirming the exact base,
 the worker repeats that validation from its own checkout. Only `decision: packet` admits the
 inventory's integrity; it does not admit repository-default routing. Complete original reads are
 the launch route and the packet only ever accompanies them.

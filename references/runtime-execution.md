@@ -129,9 +129,11 @@ fallback
 escalation
 ```
 
-The immutable pre-recovery `started_head` equals `expected_base` or is its proven clean ancestor;
-only the latter fast-forwards. `recovered_head == head == expected_base`, `head_tree == index_tree`,
-all three dirty-path sets are empty, and cwd/Git-dir identify the physical checkout. The fresh
+The immutable `started_head` equals `expected_base`; a mismatch never reaches admission.
+`recovered_head` remains the schema field for compatibility but equals the unchanged
+`started_head == head == expected_base`, the mechanical `recovery_action` is `none`,
+`head_tree == index_tree`, all three dirty-path sets are empty, and cwd/Git-dir identify the
+physical checkout. The fresh
 unique run's semantic inputs exactly equal the current package's ordered invocation and complete
 ordered path tuple plus the untrusted-content rule and ban on implementation reasoning; a merely
 nonempty, wrong-actor, or truncated tuple blocks. Its separate mechanical envelope carries base/recovery, routing,
@@ -402,7 +404,7 @@ that repair and does not replace it. Once protected measurement starts, the chec
 Every generated worker prompt's mechanical envelope carries this exact sentence verbatim:
 
 ```text
-a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git merge --ff-only <base> and PROCEEDS; only a divergent or dirty tree stops.
+When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise STOP and report blocked. Never run Git recovery or discard work.
 ```
 
 ## Orchestrating runtime and execution runtime
@@ -870,26 +872,23 @@ before running a gate. A bound-kill is not a gate failure.
 
 ## Isolated workspace
 
-Each agent gets its own checkout, so agents may share file scope. That worktree is provisioned from
-a possibly stale ref — measured at 30 of 54 agents in one session — so reading its own HEAD and
-performing the clean-ancestor fast-forward is the normal first step, not an exception. It does not
-exist before launch, so it has no pre-launch workspace check. A provisioning harness may cut that
-worktree from a remote tracking ref such as `origin/main` while the guide names a local commit, so a
-base mismatch is the expected case here and not an anomaly.
+Each agent gets its own checkout, so agents may share file scope. The worktree must be provisioned at
+the expected base before launch. A provisioning harness may otherwise cut it from a stale
+remote tracking ref — measured at 30 of 54 agents in one session — while the guide names a newer
+local commit. Because the delegated sandbox cannot update linked-worktree Git administration, that
+mismatch is a provisioning defect the worker reports blocked, never a recovery it attempts.
 
 Every agent prompt must carry the `## Mandatory HEAD precondition` block below and both verbatim
-blocks of this section — first the fast-forward recovery, phrased for the agent that runs it, then
-the isolated setup/commit rule:
+blocks of this section — first the exact-base stop rule, phrased for the agent that runs it, then the
+isolated setup/commit rule:
 
 That commit block is carried only for a harness-managed card worker. It is not carried for a
 delegated execution runtime: that runtime never commits, even when its checkout is isolated.
 
-> Report `git rev-parse HEAD` as your first action, before any work. If it already equals the
-> expected base, proceed. Otherwise run `git status --porcelain`; only empty output is **clean**.
-> Then run `git merge-base --is-ancestor HEAD <expected base>`; when that succeeds, run
-> `git merge --ff-only <expected base>`, report the new HEAD, and **proceed** — a clean ancestor is
-> the expected starting state, not a fault, and stopping there wastes the wave. Only a **divergent
-> or dirty** tree **stops** and reports the mismatch.
+> Report `git rev-parse HEAD` as your first action, before any work, then report
+> `git status --porcelain`. **Proceed** only when HEAD equals the expected base and the status output
+> is empty. Any mismatch — including a clean ancestor or a divergent/ahead HEAD — or a **dirty** tree
+> **stops** and reports `blocked`; do not run a recovery command or discard work.
 
 > A fresh worktree materializes tracked files only. Gitignored build inputs such as `node_modules`,
 > virtualenvs, and caches do not come with it. The launch brief names the project's own install
@@ -1014,17 +1013,20 @@ directory-redirection flag (`-C`), so every command handed to an agent is plain 
    before launch. For isolated work, no agent workspace exists until launch; the agent's first
    action there is plain `git rev-parse HEAD`, run inside and reporting its own workspace rather
    than the shared checkout. `tools/launch_preconditions.py` enforces the existing-workspace path.
-3. On a mismatch, run `git status --porcelain`; only an empty result is **clean**. Then run
-   `git merge-base --is-ancestor HEAD <expected base>`; when it succeeds, run
-   `git merge --ff-only <expected base>`, report the new HEAD, and proceed. A **divergent or dirty**
-   tree **stops** until its base is resolved and **never** recovers automatically. These are wrapped
-   continuations of this one recovery step, not shell substitution or sub-steps.
+3. The worker proceeds only when its reported HEAD equals the expected base and
+   `git status --porcelain` is empty. Any mismatch — a clean ancestor, divergent/ahead HEAD, or
+   unresolved value — and any **dirty** tree **stops** and reports `blocked`. The worker runs no
+   repository-state recovery command and discards no work; the orchestrator must provision a new
+   exact-base checkout before retrying.
 
 Why mandatory, not just detected: in the 2026-08-02 attempt two of three agents sat at
 `8c86eae` — a lineage-era commit missing the guide and `references/finding_guard.py` — and noticed
-only because they looked. On 2026-08-17 it recurred: detection fired, yet three of four workstreams
-still wasted 547,175 subagent tokens because the procedure only said "stop"; the fourth fast-forwarded
-a clean tree and finished. A stale base produces plausible work against the wrong code.
+only because they looked. On 2026-08-17 it recurred and three of four workstreams wasted 547,175
+subagent tokens. The 2026-09-09 linked-worktree measurement pinned in
+`tests/test_runtime_execution_contract.py` then showed every candidate state-changing command
+refused on Git-administration locks under the delegated sandbox. Exact-base provisioning therefore
+belongs before launch; a stale base produces plausible work against the wrong code and cannot be
+repaired safely by the writer.
 
 ## What the implementation report and verification report must record
 

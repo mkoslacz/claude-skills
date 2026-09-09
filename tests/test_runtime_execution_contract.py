@@ -1040,7 +1040,50 @@ SECOND_INCIDENT_EVIDENCE = "547,175 subagent tokens"
 PRE_DISPATCH_STEP = re.compile(
     r"\bbefore launching\b[^.]{0,120}?\borchestrator\b", re.IGNORECASE
 )
-AUTHORISED_RECOVERY = re.compile(r"merge\s+--ff-only")
+WORKER_BASE_MISMATCH_STOP = re.compile(
+    r"any mismatch\b.*?\b(?:stops?|blocked)\b", re.IGNORECASE | re.DOTALL
+)
+
+# IMPL-2 (round 27): literal output from this card's 2026-09-09 measurement in
+# the active linked worktree under `workspace-write`.  The expected base is a
+# same-tree child of `started_head`, supplied from a temporary object directory;
+# `git merge-base --is-ancestor HEAD <expected base>` exited 0 before each
+# candidate.  Each command was issued alone.  All three failed before moving
+# HEAD, and the source worktree remained clean.
+WORKSPACE_WRITE_RECOVERY_MEASUREMENT = {
+    "started_head": "9ef3905b3270a3a32aea544ac200e7b5f7d4fe28",
+    "expected_base": "a199af195db908dad75df9a161492d9f494fcb41",
+    "ancestor_proof_exit": 0,
+    "head_after": "9ef3905b3270a3a32aea544ac200e7b5f7d4fe28",
+    "status_after": "",
+    "candidates": (
+        (
+            "git merge --ff-only a199af195db908dad75df9a161492d9f494fcb41",
+            128,
+            "",
+            "fatal: update_ref failed for ref 'ORIG_HEAD': cannot lock ref "
+            "'ORIG_HEAD': Unable to create "
+            "'/Users/botmateusz/workspaces/claude/claude-skills/.git/worktrees/"
+            "agent-23/ORIG_HEAD.lock': Operation not permitted\n",
+        ),
+        (
+            "git reset --hard a199af195db908dad75df9a161492d9f494fcb41",
+            128,
+            "",
+            "fatal: Unable to create '/Users/botmateusz/workspaces/claude/"
+            "claude-skills/.git/worktrees/agent-23/index.lock': Operation not "
+            "permitted\n",
+        ),
+        (
+            "git checkout --detach a199af195db908dad75df9a161492d9f494fcb41",
+            128,
+            "",
+            "fatal: Unable to create '/Users/botmateusz/workspaces/claude/"
+            "claude-skills/.git/worktrees/agent-23/index.lock': Operation not "
+            "permitted\n",
+        ),
+    ),
+}
 
 # --- what the canonical worker protocol tells a wave agent to run -------------------
 #
@@ -8269,10 +8312,12 @@ class RuntimeExecutionContractTests(unittest.TestCase):
     def test_isolated_workspace_owns_stale_base_and_build_input_setup(self) -> None:
         isolated_body = section_body(self.runtime_reference(), "## Isolated workspace")
         isolated = " ".join(re.sub(r"(?m)^> ?", "", isolated_body).split())
-        self.assertIn("possibly stale ref", isolated)
+        self.assertIn("expected base before launch", isolated)
         self.assertIn("30 of 54 agents", isolated)
-        self.assertIn("normal first step, not an exception", isolated)
-        self.assertIn("does not exist before launch", isolated)
+        self.assertIn("remote tracking ref", isolated)
+        self.assertIn("provisioning defect", isolated)
+        self.assertIn("reports blocked", isolated)
+        self.assertIn("never a recovery it attempts", isolated)
         self.assertIn("materializes tracked files only", isolated)
         self.assertIn("Gitignored build inputs", isolated)
         for build_input in ("`node_modules`", "virtualenvs", "caches"):
@@ -8293,12 +8338,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
 
     def isolated_blocks(self, text: str | None = None) -> list[str]:
-        """The verbatim block quotes an isolated agent's prompt must carry.
-
-        `text` defaults to the shipped reference; IMPL-4 (2026-09-04) passes a
-        constructed variant so the recovery-block negative control below can read
-        the same extraction the live test reads, without writing a file.
-        """
+        """The verbatim block quotes an isolated agent's prompt must carry."""
         blocks: list[str] = []
         current: list[str] = []
         for line in section_body(
@@ -8314,219 +8354,121 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             blocks.append("\n".join(current))
         return blocks
 
-    def clean_ancestor_ff_only_sentences(self, recovery: str) -> list[str]:
-        """The recovery block's sentence(s) that name the fast-forward merge.
-
-        IV-07/IMPL-4 (2026-09-04): factored out so
-        `test_isolated_workspace_carries_the_agent_facing_recovery_block` and its
-        negative control `test_recovery_block_proceed_anchor_rejects_the_wrong_iv23_occurrence`
-        evaluate one expression rather than two copies that can drift the way IV-23's
-        own recorded `Read how` drifted from what the guard actually anchors on: that
-        recipe mutates the first lowercase `proceed` in
-        `references/runtime-execution.md` (offset 51736, line 696, inside `## Step 2`),
-        not this recovery block's own `report the new HEAD, and **proceed** —`
-        sentence (line 871).
-        """
-        sentences = re.split(r"(?<=\.)\s+", " ".join(recovery.split()))
-        return [s for s in sentences if "merge --ff-only" in s]
-
-    def recovery_block(self, text: str | None = None) -> str:
-        """The single verbatim fast-forward recovery block an isolated agent gets.
-
-        Raises via `self.fail` (not a bare `assert`) so a mutated text that stops
-        carrying exactly one recovery block fails loudly and names the count.
-        """
+    def mismatch_stop_blocks(self, text: str | None = None) -> list[str]:
+        """The exact-base stop blocks an isolated agent receives."""
         blocks = self.isolated_blocks(text)
-        recoveries = [b for b in blocks if AUTHORISED_RECOVERY.search(b)]
-        if len(recoveries) != 1:
-            self.fail(
-                "expected exactly one recovery block carrying "
-                f"'merge --ff-only'; found {len(recoveries)} in {blocks}"
-            )
-        return recoveries[0].replace("*", "")
+        return [
+            block.replace("*", "")
+            for block in blocks
+            if WORKER_BASE_MISMATCH_STOP.search(block)
+        ]
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_isolated_workspace_carries_the_agent_facing_recovery_block(self) -> None:
-        """OP-04 (…-1713): the one recovery the agent was never given.
-
-        Measured three times, most recently at 468,184 subagent tokens for zero cards,
-        because `## Isolated workspace` mandated only the commit rule while the
-        fast-forward recovery sat in `## Mandatory HEAD precondition`, addressed to the
-        orchestrator. The two blocks are asserted separately below, so removing either
-        one reddens rather than being covered by the other's presence.
-        """
+    def test_isolated_workspace_carries_the_agent_facing_exact_base_stop(self) -> None:
+        """IMPL-2: a sandboxed writer stops instead of attempting a Git state write."""
         blocks = self.isolated_blocks()
-        recoveries = [b for b in blocks if AUTHORISED_RECOVERY.search(b)]
+        stop_blocks = self.mismatch_stop_blocks()
         self.assertEqual(
             1,
-            len(recoveries),
-            "`## Isolated workspace` must carry exactly one verbatim fast-forward "
-            f"recovery block for the agent; found {len(recoveries)} in {blocks}",
+            len(stop_blocks),
+            "`## Isolated workspace` must carry exactly one exact-base stop block; "
+            f"found {len(stop_blocks)} in {blocks}",
         )
-        recovery = recoveries[0].replace("*", "")
-        for command in (
+        stop = stop_blocks[0]
+        for required in (
             "`git rev-parse HEAD`",
             "`git status --porcelain`",
-            "`git merge-base --is-ancestor HEAD <expected base>`",
-            "`git merge --ff-only <expected base>`",
+            "Proceed only when HEAD equals the expected base",
+            "clean ancestor",
+            "divergent/ahead HEAD",
+            "dirty",
+            "stops",
+            "reports `blocked`",
+            "do not run a recovery command",
+            "discard work",
         ):
-            with self.subTest(recovery_command=command):
-                self.assertIn(command, recovery)
-        # IV-23: a bare `\bproceed\b` over the whole block was satisfied by the
-        # HEAD-already-equal branch's own `proceed`, so flipping the clean-ancestor
-        # branch to `halt` reddened nothing.  Anchor on the sentence that carries
-        # `merge --ff-only`: that branch must tell the agent to proceed itself.
-        # IV-07/IMPL-4 (2026-09-04): this expression is factored into
-        # `clean_ancestor_ff_only_sentences` so the negative control below
-        # (`test_recovery_block_proceed_anchor_rejects_the_wrong_iv23_occurrence`)
-        # evaluates the identical predicate rather than a copy that can drift.
-        ff_only = self.clean_ancestor_ff_only_sentences(recovery)
-        self.assertEqual(
-            1,
-            len(ff_only),
-            "the recovery must state the fast-forward in exactly one sentence; "
-            f"found {len(ff_only)} in {recovery!r}",
-        )
-        self.assertRegex(
-            ff_only[0],
-            r"\bproceed\b",
-            "the clean-ancestor branch must itself tell the agent to proceed, not "
-            "merely to stop; a `proceed` elsewhere in the block does not discharge "
-            f"it. Got: {ff_only[0]}",
-        )
-        for refusal in ("divergent", "dirty"):
-            with self.subTest(refusal=refusal):
-                self.assertRegex(recovery, rf"\b{refusal}\b")
-        self.assertRegex(recovery, r"\bstops?\b")
-        # The sandbox refuses both of these, so the pasted block must not carry them.
-        self.assertNotIn("$(", recovery)
-        self.assertNotIn("git -C", recovery)
+            with self.subTest(required=required):
+                self.assertIn(required, stop)
+        for rejected in (
+            "git merge --ff-only",
+            "git reset --hard",
+            "git checkout --detach",
+        ):
+            with self.subTest(rejected=rejected):
+                self.assertNotIn(rejected, stop)
+        self.assertNotIn("$(", stop)
+        self.assertNotIn("git -C", stop)
 
         commit_rules = [b for b in blocks if "impl-save/" in b]
         self.assertEqual(
             1,
             len(commit_rules),
             "the isolated setup/commit block must still be present beside the "
-            f"recovery; found {len(commit_rules)} in {blocks}",
+            f"base stop; found {len(commit_rules)} in {blocks}",
         )
         self.assertNotIn(
             "impl-save/",
-            recovery,
-            "the recovery and the commit rule must be two independent blocks",
+            stop,
+            "the base stop and commit rule must be two independent blocks",
         )
         section = " ".join(
             section_body(self.runtime_reference(), "## Isolated workspace").split()
         )
         self.assertIn("remote tracking ref", section)
-        self.assertIn("expected case here and not an anomaly", section)
+        self.assertIn("provisioning defect", section)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_recovery_block_proceed_anchor_rejects_the_wrong_iv23_occurrence(
-        self,
-    ) -> None:
-        """IV-07 (merged-review-v6): the negative control IV-23's own recipe never had.
-
-        `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-23`
-        recorded its `Read how` as a whole-file first-occurrence replace,
-        `t.replace('proceed','**halt**',1)`, over `references/runtime-execution.md`.
-        The FIRST lowercase `proceed` in the shipped file sits at character offset 51736,
-        line 696, inside `## Step 2` — nowhere near the recovery block this finding is
-        about, whose own `report the new HEAD, and **proceed** —` sentence is at line
-        871 (re-measured after IMPL-13's `### Generated round inputs` addition). Both line
-        numbers are re-derived below from the shipped text itself
-        (never hard-coded past the `assertEqual` that pins them), so a future edit to
-        the document reddens this test instead of letting it silently compare the same
-        occurrence twice — see the docstring of `isolated_blocks`.
-
-        This test cannot edit that recipe: it lives inside a committed, immutable
-        verification report. What it supplies instead is the missing half of a proper
-        negative control: it runs the exact predicate
-        `test_isolated_workspace_carries_the_agent_facing_recovery_block` anchors on
-        (`clean_ancestor_ff_only_sentences`, via `recovery_block`) against two texts
-        built from the shipped document —
-
-        - mutating the *unrelated* Step 2 occurrence the broken recipe actually hits
-          must leave the recovery block's own predicate accepting;
-        - mutating the recovery block's own occurrence must make it reject.
-
-        A naive whole-block `\\bproceed\\b` search cannot tell these apart — the
-        HEAD-already-equal branch ("If it already equals the expected base, proceed.")
-        carries its own `proceed` regardless of which occurrence was mutated, which is
-        exactly the failure `#IMPL-21`'s sentence-level anchor was written to close.
-        That whole-block check is demonstrated failing to discriminate below too, so
-        this test does not merely repeat the anchored assertion under another name.
-        """
+    def test_exact_base_stop_negative_control_rejects_mismatch_proceed(self) -> None:
+        """The live reader must reject a clause that lets a mismatched worker proceed."""
         text = self.runtime_reference()
-        first_offset = text.find("proceed")
-        first_line = text[:first_offset].count("\n") + 1
-        recovery_sentence = "report the new HEAD, and **proceed** —"
-        recovery_lines = [
-            n
-            for n, line in enumerate(text.splitlines(), 1)
-            if recovery_sentence in line
-        ]
-        # Pin the two readings IV-07 recorded, so this test fails loudly (rather than
-        # comparing the same occurrence to itself) the moment either one moves.
+        live = "**stops** and reports `blocked`; do not run a recovery command or discard work."
+        permissive = "**proceeds** after changing HEAD."
+        self.assertEqual(1, text.count(live), "the mutation target must be unique")
+        self.assertEqual(1, len(self.mismatch_stop_blocks(text)))
         self.assertEqual(
-            (52881, 715, [890]),
-            (first_offset, first_line, recovery_lines),
-            "IV-07's recorded offsets moved; this negative control's two "
-            "constructed texts must be re-derived, not assumed",
-        )
-
-        # Text A: mutate the occurrence IV-23's broken recipe actually hits. The
-        # recovery block is untouched, so the anchored predicate must still accept.
-        unrelated_mutation = text.replace("proceed", "**halt**", 1)
-        recovery_a = self.recovery_block(unrelated_mutation)
-        ff_only_a = self.clean_ancestor_ff_only_sentences(recovery_a)
-        self.assertEqual(1, len(ff_only_a), ff_only_a)
-        self.assertRegex(
-            ff_only_a[0],
-            r"\bproceed\b",
-            "mutating the unrelated `## Step 2` occurrence must not touch the "
-            f"recovery block's own sentence; got {ff_only_a[0]!r}",
-        )
-
-        # Text B: mutate the recovery block's own occurrence. The anchored
-        # predicate must reject — this is the control the recorded recipe lacked.
-        recovery_mutation = text.replace(
-            recovery_sentence, recovery_sentence.replace("proceed", "**halt**"), 1
-        )
-        recovery_b = self.recovery_block(recovery_mutation)
-        ff_only_b = self.clean_ancestor_ff_only_sentences(recovery_b)
-        self.assertEqual(1, len(ff_only_b), ff_only_b)
-        self.assertNotRegex(
-            ff_only_b[0],
-            r"\bproceed\b",
-            "mutating the recovery block's own clean-ancestor sentence must be "
-            f"rejected by the anchored predicate; got {ff_only_b[0]!r}",
-        )
-
-        # A whole-block `\bproceed\b` search — the pre-#IMPL-21 predicate — accepts
-        # in BOTH cases, because the HEAD-already-equal branch's own `proceed`
-        # survives text B's mutation untouched. This is why the anchored,
-        # sentence-scoped predicate above is the one that must carry the check.
-        self.assertRegex(recovery_a, r"\bproceed\b")
-        self.assertRegex(
-            recovery_b,
-            r"\bproceed\b",
-            "a whole-block search must still find the HEAD-already-equal branch's "
-            "own `proceed`, which is exactly why it cannot discriminate",
+            [],
+            self.mismatch_stop_blocks(text.replace(live, permissive, 1)),
+            "the same reader used by the live assertion accepted mismatch proceed",
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_the_findings_own_reader_now_returns_true(self) -> None:
-        """OP-04's expected effect, run exactly as the report wrote it (`False` then)."""
-        text = self.runtime_reference()
-        observed = text.split("## Isolated workspace")[1].split(
-            "## Shared working directory"
-        )[0]
-        self.assertIn(
-            "ff-only",
-            observed,
-            "the finding's own reader must reach the recovery block; a heading "
-            "mention earlier in the file silently truncates this split",
+    def test_isolated_workspace_reader_excludes_unexecutable_candidates(self) -> None:
+        """IMPL-2's observable: the worker-facing section names no rejected command."""
+        observed = section_body(self.runtime_reference(), "## Isolated workspace")
+        self.assertRegex(observed, WORKER_BASE_MISMATCH_STOP)
+        for rejected in (
+            "git merge --ff-only",
+            "git reset --hard",
+            "git checkout --detach",
+        ):
+            with self.subTest(rejected=rejected):
+                self.assertNotIn(rejected, observed)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_workspace_write_measurement_rejected_every_candidate(self) -> None:
+        """The decision is pinned to the card's literal linked-worktree measurement."""
+        measurement = WORKSPACE_WRITE_RECOVERY_MEASUREMENT
+        self.assertNotEqual(measurement["started_head"], measurement["expected_base"])
+        self.assertEqual(0, measurement["ancestor_proof_exit"])
+        self.assertEqual(measurement["started_head"], measurement["head_after"])
+        self.assertEqual("", measurement["status_after"])
+        self.assertEqual(
+            [
+                "git merge --ff-only",
+                "git reset --hard",
+                "git checkout --detach",
+            ],
+            [
+                " ".join(command.split()[:3])
+                for command, _, _, _ in measurement["candidates"]
+            ],
         )
+        for command, exit_code, stdout, stderr in measurement["candidates"]:
+            with self.subTest(command=command):
+                self.assertEqual(128, exit_code)
+                self.assertEqual("", stdout)
+                self.assertIn("Operation not permitted", stderr)
+                self.assertRegex(stderr, r"(?:ORIG_HEAD|index)\.lock")
 
     def cross_invocation_body(self) -> str:
         return section_body(self.runtime_reference(), CROSS_INVOCATION_HEADING)
@@ -8694,21 +8636,10 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(STALE_BASE_COMMIT, precondition)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_the_head_precondition_prescribes_pre_dispatch_verification_and_recovery(
+    def test_the_head_precondition_prescribes_pre_dispatch_verification_and_stop(
         self,
     ) -> None:
-        """OP-01 (…-2339): detection is not prevention, and "stop" is not recovery.
-
-        The sibling test above pins only that agents must *look*. It stayed green
-        through the 2026-08-17 recurrence, in which the check fired, three of four
-        workstreams stopped, and the wave was re-dispatched at 547,175 subagent
-        tokens — while the fourth agent recovered unaided by fast-forwarding a clean
-        ancestor. Both halves added for that finding are pinned here, each on its own
-        assertion, so removing either one reddens this test: the orchestrator's
-        verification *before* an agent is launched, and the single authorised
-        recovery afterwards. Order is asserted too — a recovery step that ran before
-        the pre-dispatch check would be a different procedure.
-        """
+        """IMPL-2: pre-dispatch proof precedes an exact-base worker stop."""
         precondition = section_body(
             self.runtime_reference(), "## Mandatory HEAD precondition"
         )
@@ -8726,41 +8657,40 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "exactly one step must have the orchestrator verify an agent's base "
             f"before that agent is launched; found {len(verifications)} in {steps}",
         )
-        recoveries = [
+        stops = [
             index
             for index, step in enumerate(steps)
-            if AUTHORISED_RECOVERY.search(step)
+            if WORKER_BASE_MISMATCH_STOP.search(step.replace("*", ""))
         ]
         self.assertEqual(
-            len(recoveries),
+            len(stops),
             1,
-            "exactly one step must carry the authorised fast-forward recovery; found "
-            f"{len(recoveries)} in {steps}",
+            "exactly one step must stop every mismatched or dirty worker; found "
+            f"{len(stops)} in {steps}",
         )
         self.assertLess(
             verifications[0],
-            recoveries[0],
-            "the pre-dispatch verification must come before the recovery it exists "
-            "to make unnecessary",
+            stops[0],
+            "the pre-dispatch verification must come before the worker stop",
         )
 
-        recovery = steps[recoveries[0]].replace("*", "")
-        for element in ("clean", "ancestor"):
-            with self.subTest(precondition_of_recovery=element):
-                self.assertRegex(recovery, rf"\b{element}\b")
-        for element in ("divergent", "dirty", "never"):
+        stop = steps[stops[0]].replace("*", "")
+        for element in ("clean", "ancestor", "divergent", "ahead", "dirty", "blocked"):
             with self.subTest(refusal=element):
-                self.assertRegex(recovery, rf"\b{element}\b")
+                self.assertRegex(stop, rf"\b{element}\b")
         self.assertRegex(
-            recovery, r"\bstops?\b", "a divergent or dirty tree must still stop"
+            stop, r"\bstops?\b", "every mismatched or dirty tree must stop"
         )
-        for command in (
-            "`git status --porcelain`",
-            "`git merge-base --is-ancestor HEAD <expected base>`",
-            "`git merge --ff-only <expected base>`",
+        self.assertIn("`git status --porcelain`", stop)
+        self.assertIn("runs no repository-state recovery command", stop)
+        self.assertIn("discards no work", stop)
+        for rejected in (
+            "git merge --ff-only",
+            "git reset --hard",
+            "git checkout --detach",
         ):
-            with self.subTest(recovery_command=command):
-                self.assertIn(command, recovery)
+            with self.subTest(rejected=rejected):
+                self.assertNotIn(rejected, precondition)
         collapsed = " ".join(precondition.split())
         self.assertIn("Before launching work in any mode", collapsed.replace("*", ""))
         self.assertIn("verbatim stdout of `git rev-parse HEAD`", collapsed)
@@ -8772,9 +8702,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("sandbox refuses command substitution", collapsed)
         self.assertIn("directory-redirection flag (`-C`)", collapsed)
         self.assertIn("plain and single-purpose", collapsed)
-        # Detection alone was already documented, already guarded, and already
-        # insufficient; the recurrence is the evidence for the recovery half.
-        self.assertIn(SECOND_INCIDENT_EVIDENCE, precondition)
+        self.assertIn(SECOND_INCIDENT_EVIDENCE, collapsed)
+        self.assertIn("linked-worktree measurement", collapsed)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_worker_protocol_scopes_every_testing_instruction(self) -> None:

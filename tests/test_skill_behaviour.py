@@ -108,7 +108,13 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NotRequired, TypedDict
 
 from tests.support import load_guard
-from tools import context_budget_rerecord, context_packet, review_route_plan
+from tools import (
+    context_budget_rerecord,
+    context_packet,
+    review_route_plan,
+    tier_honouring,
+    wave_driver,
+)
 from tools.skill_payload_budget import TARGET_BYTES
 
 
@@ -7070,7 +7076,7 @@ def agent_brief_defects(skills: dict[str, str], reference_text: str) -> dict[str
 def worker_recovery_brief_defects(
     skills: dict[str, str], protocol_text: str
 ) -> dict[str, str]:
-    """Every derived launch brief transports the one executable recovery sentence."""
+    """Every derived launch brief transports the one exact-base stop sentence."""
     defects: dict[str, str] = {}
     protocol_has_recovery = context_packet.RECOVERY_CONTRACT in protocol_text
     for skill, text in sorted(skills.items()):
@@ -7193,7 +7199,7 @@ class DetachedLaunchBoundaryTests(unittest.TestCase):
 
 
 class AgentRecoveryBriefTests(unittest.TestCase):
-    """B6: implementation and protected no-history launches share exact recovery."""
+    """B6: implementation and protected no-history launches share exact base handling."""
 
     def invocation_texts(self) -> dict[str, str]:
         texts = skill_texts()
@@ -7217,7 +7223,7 @@ class AgentRecoveryBriefTests(unittest.TestCase):
         protocol = read(REFERENCES / "worker-execution-protocol.md")
         texts = self.invocation_texts()
         broken_protocol = protocol.replace(
-            context_packet.RECOVERY_CONTRACT, "STOP on every base mismatch", 1
+            context_packet.RECOVERY_CONTRACT, "proceed after changing HEAD", 1
         )
         self.assertEqual(
             set(worker_recovery_brief_defects(texts, broken_protocol)),
@@ -7246,6 +7252,46 @@ class AgentRecoveryBriefTests(unittest.TestCase):
                         set(worker_recovery_brief_defects(mutated, protocol)),
                         {skill},
                     )
+
+    def test_wave_driver_tail_stops_without_a_git_state_change(self) -> None:
+        plan = tier_honouring.PlanAgent(
+            name="Agent 2",
+            wave=1,
+            cards=("IMPL-2",),
+            assigned_tier="high",
+            start_profile="default",
+            stated_tier="high",
+        )
+        agent = wave_driver.WaveAgent(
+            plan=plan,
+            entry=(
+                "- **Agent 2 — Workstream B — worker recovery clause** — IMPL-2 "
+                "— files: `tools/context_packet.py` — complexity: M — reasoning: high"
+            ),
+            files=("tools/context_packet.py",),
+        )
+        brief = wave_driver.render_brief(
+            guide_path=Path("docs/impl-guides/guide.md"),
+            guide="### IMPL-2: worker recovery clause\n\nCard body.\n",
+            wave=1,
+            base="a" * 40,
+            agent=agent,
+            prefix="stable-prefix\n",
+        )
+        head_rule = brief.split("## Mandatory HEAD precondition\n", 1)[1].split(
+            "## You do not commit\n", 1
+        )[0]
+        self.assertIn("`git rev-parse HEAD` first", head_rule)
+        self.assertIn("`git status --porcelain`", head_rule)
+        self.assertIn("Expected base commit: `" + "a" * 40 + "`", head_rule)
+        self.assertIn(context_packet.RECOVERY_CONTRACT, head_rule)
+        for rejected in (
+            "git merge --ff-only",
+            "git reset --hard",
+            "git checkout --detach",
+        ):
+            with self.subTest(rejected=rejected):
+                self.assertNotIn(rejected, head_rule)
 
 
 class ReadOnlyAgentClassTests(unittest.TestCase):
@@ -10051,8 +10097,8 @@ class StableWorkerProtocolTests(unittest.TestCase):
     def test_recovery_propagates_through_the_executable_prefix(self) -> None:
         self.assertEqual(
             context_packet.RECOVERY_CONTRACT,
-            "a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git "
-            "merge --ff-only <base> and PROCEEDS; only a divergent or dirty tree stops.",
+            "When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise "
+            "STOP and report blocked. Never run Git recovery or discard work.",
         )
         self.assertIn(context_packet.RECOVERY_CONTRACT, self.protocol)
         self.assertIn("emit", " ".join(self.start.split()))
