@@ -20,6 +20,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from tests.gate_scope import assertion_subject
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -757,6 +759,7 @@ class IterationLedgerContractTests(unittest.TestCase):
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject("prose-contract")
     def test_the_ledger_prose_names_the_guard_and_the_separate_artifact(self) -> None:
         # The explanatory prose sits after the fence closes, in the same `## Cycle
         # plan format` section as the template — read the whole file rather than
