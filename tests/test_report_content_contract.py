@@ -8289,10 +8289,14 @@ IMPOSSIBILITY_CLAIM = re.compile(
     re.IGNORECASE,
 )
 FALSIFYING_COMMAND = re.compile(
-    r"`(?:"
+    r"(?:"
+    r"(?:falsifying\s+command|falsify(?:ing)?\s+with|re-?test(?:\s+command)?)"
+    r"\s*:?\s*`[^`\n]+`"
+    r"|`(?:"
     r"(?:python(?:3)?|git|rg|grep|bash|sh|npm|node|pytest|uv)\s+[^`\n]+"
     r"|(?:\.?\.?/)?[\w./-]+\.py\s+[^`\n]+"
-    r")`",
+    r")`"
+    r")",
     re.IGNORECASE,
 )
 LITERAL_COMMAND_RESULT = re.compile(
@@ -9132,6 +9136,11 @@ class FailureRegisterImpossibilityEvidenceTests(unittest.TestCase):
             '`python3 -c "print(\'reachable\')"`; stdout: "reachable"; exit 0.'
         )
         self.assertEqual(failure_register_claim_errors(measured), [])
+        non_python = self.row(
+            "The capability is unavailable. Falsifying command: `make verify`; "
+            "stderr: `missing target`; exit 2."
+        )
+        self.assertEqual(failure_register_claim_errors(non_python), [])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_missing_command_and_missing_output_are_refused_separately(self) -> None:
