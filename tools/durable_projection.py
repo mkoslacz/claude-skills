@@ -20,6 +20,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from tools.protected_runtime_record import (
     RUNTIME_COST_RECEIPT_SCHEMA,
     RuntimeCostReceiptError,

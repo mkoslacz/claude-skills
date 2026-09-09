@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -225,6 +226,32 @@ class DurableProjectionTests(unittest.TestCase):
         )
         projection = project_artifact(root, "docs/report.md", commit)
         self.assertEqual(projection["cost_vector"]["coordination"]["launches"], 13)
+
+    def test_published_script_projects_from_a_foreign_working_directory(self) -> None:
+        root, commit, _ = self._committed_fixture(
+            manual="- **Cost vector:** launches 1\n"
+        )
+        script = Path(__file__).resolve().parents[1] / "tools" / "durable_projection.py"
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(script),
+                "--root",
+                str(root),
+                "--artifact",
+                "docs/report.md",
+                "--commit",
+                commit,
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        projection = json.loads(result.stdout)
+        self.assertEqual(set(PROJECTION_FIELDS), set(projection))
+        self.assertEqual(13, projection["cost_vector"]["coordination"]["launches"])
 
     def test_manual_cost_vector_without_receipt_is_refused(self) -> None:
         root, _, _ = self._committed_fixture(manual="- **Cost vector:** launches 1\n")
