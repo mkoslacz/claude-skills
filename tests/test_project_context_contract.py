@@ -312,7 +312,9 @@ class LearnProjectProcedureTests(unittest.TestCase):
             "docs/context/inherited-context-audit-YYYYMMDD-HHMM.md", self.skill
         )
         self.assertIn("`## Claim verdicts`", self.skill)
-        self.assertIn("not a `## Findings` table under a lifecycle audit root", self.skill)
+        self.assertIn(
+            "not a `## Findings` table under a lifecycle audit root", self.skill
+        )
         self.assertIn("write no empty audit", self.skill)
         for verdict in ("CONFIRMED", "PARTLY_WRONG", "WRONG", "UNVERIFIABLE"):
             with self.subTest(record_verdict=verdict):
