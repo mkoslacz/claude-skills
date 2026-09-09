@@ -82,6 +82,7 @@ from tests.gate_scope import (
     STAGED_ARTIFACT_SCOPE,
     STAGED_SUBJECT_ENVIRONMENT,
     WHOLE_TREE_SCOPE,
+    assertion_subject,
     declared_gate_scopes,
     gate_scope,
     gate_scope_load_tests,
@@ -8309,6 +8310,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("a bound-kill is not a gate failure", collapsed_launch)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject("prose-contract")
     def test_isolated_workspace_owns_stale_base_and_build_input_setup(self) -> None:
         isolated_body = section_body(self.runtime_reference(), "## Isolated workspace")
         isolated = " ".join(re.sub(r"(?m)^> ?", "", isolated_body).split())
@@ -8364,6 +8366,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         ]
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject("prose-contract")
     def test_isolated_workspace_carries_the_agent_facing_exact_base_stop(self) -> None:
         """IMPL-2: a sandboxed writer stops instead of attempting a Git state write."""
         blocks = self.isolated_blocks()
@@ -8432,6 +8435,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject("prose-contract")
     def test_isolated_workspace_reader_excludes_unexecutable_candidates(self) -> None:
         """IMPL-2's observable: the worker-facing section names no rejected command."""
         observed = section_body(self.runtime_reference(), "## Isolated workspace")
@@ -8636,6 +8640,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(STALE_BASE_COMMIT, precondition)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject("prose-contract")
     def test_the_head_precondition_prescribes_pre_dispatch_verification_and_stop(
         self,
     ) -> None:

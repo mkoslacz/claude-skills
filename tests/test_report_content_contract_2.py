@@ -769,7 +769,7 @@ class IterationLedgerContractTests(unittest.TestCase):
         # Where the rows go instead, and the naming convention that makes the file
         # itself never collide with a same-day rerun.
         self.assertIn(
-            "docs/impl-guides/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md",
+            "{implementation-guide-directory}/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md",
             normalized,
         )
         self.assertIn("minute-stamped", normalized)

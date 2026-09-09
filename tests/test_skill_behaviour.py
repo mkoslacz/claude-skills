@@ -6610,7 +6610,12 @@ BACKTICKED_TOKEN = re.compile(r"`([^`\n]+)`")
 # of hand-written enumeration that let CR-04 through, and it silently misses
 # `learn-project`, whose whole job is reading a project it never calls a "repository".
 PATH_SHAPED = re.compile(
-    r"^[~.]?/?[\w.*@-]+(?:/[\w.*@{}-]*)+$"
+    # A skill that resolves its destination through `references/artifact-roots.md`
+    # names `{audit-directory}/…` rather than the literal root (round 27 `IMPL-4`).
+    # That is still a path the operator did not author, so the leading segment
+    # admits the resolved placeholder; dropping it silently un-obligated three
+    # review skills that still fan agents over a target application.
+    r"^[~.]?/?[\w.*@{}-]+(?:/[\w.*@{}-]*)+$"
     r"|^[\w.-]+\.(?:md|json|ts|js|py|toml|yml|yaml|txt|lock|sh|fig)$"
 )
 # `untrusted-content.md` puts `CLAUDE.md` and `references/` on the operator's side in
