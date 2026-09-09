@@ -1694,13 +1694,24 @@ def all_words(text: str) -> set[str]:
     return set(WORD.findall(text.lower()))
 
 
+#: A path in a brief is an argument, not intent. Round 27's root migration took
+#: `docs/audits/` out of six descriptions, which left `guides` at frequency 1 —
+#: held only by `open-threads` — and a brief naming
+#: `docs/impl-guides/checkout-impl-guide.md` then scored `open-threads` at 0.529
+#: of the winner purely through that path, over the 0.5 claim threshold (`F-125`).
+#: Routing reads what the operator wants done, so the path is removed before
+#: tokenising; measured over the whole fixture this leaves `omissions` and
+#: `false_claims` at 0 and moves `strongest_competitor_ratio` 0.529 -> 0.482.
+PATH_RUN = re.compile(r"[\w.-]*/[\w./-]*")
+
+
 def rank_skills(brief: str, corpus: dict[str, set[str]]) -> list[tuple[str, float]]:
     """Skills ranked by inverse-description-frequency overlap with the brief."""
     frequency: dict[str, int] = {}
     for words in corpus.values():
         for word in words:
             frequency[word] = frequency.get(word, 0) + 1
-    brief_tokens = tokens(brief)
+    brief_tokens = tokens(PATH_RUN.sub(" ", brief))
     scored = [
         (skill, sum(1.0 / frequency[word] for word in brief_tokens & words))
         for skill, words in corpus.items()
