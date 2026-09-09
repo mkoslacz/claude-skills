@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import functools
 import importlib
 import inspect
 import io
@@ -76,7 +77,7 @@ from typing import Any, NamedTuple, cast
 
 from markdown_it import MarkdownIt
 
-from references import scratch_workspace
+from references import finding_guard, scratch_workspace
 from tests.gate_scope import (
     CORPUS_SWEEP_SCOPE,
     STAGED_ARTIFACT_SCOPE,
@@ -180,6 +181,13 @@ GUIDE_PLAN_BASELINE_MEASURED_AT_COMMIT = "7caa24a1df736bde07e37f52c1731486a9e38a
 # guides it holds post-date the plan mapping's measurement entirely.
 GUIDE_WAVE_DEPENDENCY_BASELINE_MEASURED_AT_COMMIT = (
     "1b6aba4370186a887d1718b4438395aa8d681663"
+)
+# The three guide-content readers added to the dependency sweep share its subject
+# derivation but retain independent ceilings.  This commit is the last committed
+# guide corpus measured when those cells were introduced; a staged-new guide can
+# never enter any of the mappings because it has no adding commit.
+GUIDE_CONTENT_READER_BASELINE_MEASURED_AT_COMMIT = (
+    "c39821c7e9684ef059e495cf3c77f9761aa79334"
 )
 PROTECTED_ADMISSION_HEADING = "## Protected independent admission"
 LAUNCHED_ADMISSION_PHRASES = (
@@ -2289,6 +2297,246 @@ def reading_at_guide_time_scope_defects(guide: str) -> list[str]:
     return defects
 
 
+def guide_time_source_finding_floor_defects(
+    guide: str,
+    *,
+    open_findings: Mapping[str, str],
+    source_texts: Mapping[str, str],
+) -> list[str]:
+    """Source findings open when the guide was added need a floor disposition.
+
+    The finding/severity grammar already has one public reader in the report-contract
+    module.  Importing it lazily avoids a module cycle: that module imports public
+    runtime helpers while test discovery is loading.  More importantly, the caller
+    supplies the open set from the guide's own adding commit.  A finding closed by a
+    later report therefore cannot disappear from this historical reading, while a
+    narrow repair is not forced to re-card findings already closed when it is written.
+    """
+    from tests.test_report_content_contract_2 import guide_floor_coverage_errors
+
+    return guide_floor_coverage_errors(
+        guide,
+        open_findings=open_findings,
+        source_texts=source_texts,
+    )
+
+
+class PythonPlanOwner(NamedTuple):
+    """One execution-plan agent and the wave in which it owns Python files."""
+
+    wave: int
+    agent: str
+
+
+AGENT_NUMBER = re.compile(r"^- \*\*Agent\s+(\d+)\b")
+
+
+def _owned_python_files(
+    root: Path,
+    declared: str,
+    available: Collection[str] | None = None,
+) -> set[str]:
+    """Existing Python files denoted by one exact, directory, or glob ownership path."""
+    relative = Path(declared)
+    if relative.is_absolute() or ".." in relative.parts:
+        return set()
+    if available is not None:
+        prefix = declared.rstrip("/") + "/"
+        return {
+            path
+            for path in available
+            if path.endswith(".py")
+            and (
+                path == declared
+                or path.startswith(prefix)
+                or (
+                    any(character in declared for character in "*?[")
+                    and Path(path).match(declared)
+                )
+            )
+        }
+    candidates: list[Path]
+    if any(character in declared for character in "*?["):
+        candidates = list(root.glob(declared))
+    else:
+        candidate = root / relative
+        candidates = [candidate] if candidate.exists() else []
+
+    files: set[str] = set()
+    for candidate in candidates:
+        expanded = candidate.rglob("*.py") if candidate.is_dir() else (candidate,)
+        for path in expanded:
+            if path.is_file() and path.suffix == ".py":
+                files.add(path.relative_to(root).as_posix())
+    return files
+
+
+def _python_module_name(path: str) -> tuple[str, bool]:
+    """Return the importable module name and whether ``path`` is a package file."""
+    parts = list(Path(path).with_suffix("").parts)
+    package = bool(parts and parts[-1] == "__init__")
+    if package:
+        parts.pop()
+    return ".".join(parts), package
+
+
+def _ast_import_modules(tree: ast.Module, importer: str, package: bool) -> list[str]:
+    """Module-scope imports, preserving repeated base and submodule candidates.
+
+    Imports under module-level control flow execute while the module loads, so ``if``
+    and ``try`` bodies remain in the graph. A function or class body executes in a
+    different scope and is pruned. For ``from package import member`` both candidates
+    survive: ``package`` preserves a function/attribute import, while
+    ``package.member`` resolves when the member is itself one of the known modules.
+    """
+    imported: list[str] = []
+    importer_parts = importer.split(".") if importer else []
+    package_parts = importer_parts if package else importer_parts[:-1]
+
+    pending: list[ast.AST] = list(reversed(tree.body))
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Import):
+            imported.extend(alias.name for alias in node.names)
+            continue
+        if isinstance(
+            node,
+            (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda),
+        ):
+            continue
+        if not isinstance(node, ast.ImportFrom):
+            children = list(ast.iter_child_nodes(node))
+            pending.extend(reversed(children))
+            continue
+        if node.level:
+            ascend = node.level - 1
+            if ascend > len(package_parts):
+                continue
+            base_parts = package_parts[: len(package_parts) - ascend]
+        else:
+            base_parts = []
+        if node.module:
+            if node.level:
+                base_parts.extend(node.module.split("."))
+            else:
+                base_parts = node.module.split(".")
+        base = ".".join(base_parts)
+        if base:
+            imported.append(base)
+            imported.extend(
+                f"{base}.{alias.name}" for alias in node.names if alias.name != "*"
+            )
+    return imported
+
+
+def cross_owner_import_relation_defects(
+    guide: str,
+    *,
+    root: Path = ROOT,
+    python_texts: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Python import edges whose importing plan owner is not in a later wave.
+
+    Relation 1 is derived from executable structure, not a card's prose: agent-line
+    ``files:`` ownership is expanded against ``root``, each owned Python test module is
+    parsed with ``ast``, and an import reaching a different owner requires the importer
+    to run after that dependency. New files that do not exist at guide time contribute
+    no invented edge. Two owners in the same wave and invalid Python fail closed because
+    both make the relation impossible to derive safely; serial ownership in different
+    waves remains valid and is compared as separate ownership events.
+    """
+    owners_by_path: dict[str, set[PythonPlanOwner]] = {}
+    available = None if python_texts is None else python_texts.keys()
+    for wave, entries in agent_entries_by_wave(execution_plan_section(guide)).items():
+        for position, entry in enumerate(entries, start=1):
+            number = AGENT_NUMBER.search(entry)
+            owner = PythonPlanOwner(
+                wave,
+                number.group(1) if number is not None else f"{wave}.{position}",
+            )
+            files_field = AGENT_FILES_FIELD.search(entry)
+            if files_field is None or _is_none_field(files_field.group(1)):
+                continue
+            for declared in _backtick_paths(files_field.group(1)):
+                for path in _owned_python_files(root, declared, available):
+                    owners_by_path.setdefault(path, set()).add(owner)
+
+    conflicting_paths: set[str] = set()
+    defects: list[str] = []
+    for path, owners in sorted(owners_by_path.items()):
+        for wave in sorted({owner.wave for owner in owners}):
+            parallel = sorted(owner for owner in owners if owner.wave == wave)
+            if len(parallel) <= 1:
+                continue
+            conflicting_paths.add(path)
+            defects.append(
+                f"`{path}` has multiple execution-plan owners in wave {wave}: "
+                + ", ".join(f"agent {owner.agent}" for owner in parallel)
+            )
+    usable_owners = {
+        path: owners
+        for path, owners in owners_by_path.items()
+        if path not in conflicting_paths
+    }
+    modules: dict[str, set[str]] = {}
+    module_shapes: dict[str, tuple[str, bool]] = {}
+    for path in usable_owners:
+        module, package = _python_module_name(path)
+        if not module:
+            continue
+        modules.setdefault(module, set()).add(path)
+        module_shapes[path] = (module, package)
+
+    edges: list[tuple[str, PythonPlanOwner, str, PythonPlanOwner]] = []
+    for importer, importer_owners in sorted(usable_owners.items()):
+        importer_name = Path(importer).name
+        if not (
+            "tests" in Path(importer).parts
+            or importer_name.startswith("test_")
+            or importer_name.endswith("_test.py")
+        ):
+            continue
+        shape = module_shapes.get(importer)
+        if shape is None:
+            continue
+        try:
+            source = (
+                (root / importer).read_text(encoding="utf-8")
+                if python_texts is None
+                else python_texts[importer]
+            )
+            tree = ast.parse(source)
+        except (OSError, SyntaxError, UnicodeDecodeError) as error:
+            defects.append(
+                f"cannot derive relation 1 from `{importer}`: {type(error).__name__}"
+            )
+            continue
+        module, package = shape
+        for imported in _ast_import_modules(tree, module, package):
+            targets = modules.get(imported, set())
+            if len(targets) != 1:
+                continue
+            target = next(iter(targets))
+            if target == importer:
+                continue
+            edges.extend(
+                (importer, importer_owner, target, target_owner)
+                for importer_owner in importer_owners
+                for target_owner in usable_owners[target]
+                if target_owner != importer_owner
+                and importer_owner.wave <= target_owner.wave
+            )
+
+    for importer, importer_owner, target, target_owner in sorted(edges):
+        defects.append(
+            f"agent {importer_owner.agent} in wave {importer_owner.wave} owns "
+            f"`{importer}`, which imports `{target}` owned by agent "
+            f"{target_owner.agent} in wave {target_owner.wave}; relation 1 requires "
+            "the importer to run later"
+        )
+    return defects
+
+
 def agent_declared_paths_by_card(guide: str) -> dict[str, set[str] | None]:
     """Each card's owning agent-line file set, `None` where the line is free prose.
 
@@ -3437,6 +3685,223 @@ def tracked_guides_added_after(
         for path, adding_commit in additions.items()
         if adding_commit not in ancestor_commits
     )
+
+
+class IndexedLifecycleSnapshot(NamedTuple):
+    """Index-authoritative lifecycle bytes and their immutable adding commits."""
+
+    artifacts: tuple[finding_guard.Artifact, ...]
+    source_texts: dict[str, str]
+    adding_commits: dict[str, str | None]
+
+
+def _indexed_lifecycle_texts() -> dict[str, str] | None:
+    """Read all stage-0 lifecycle Markdown blobs in one ``cat-file`` transaction."""
+    records = git_lines(
+        "ls-files",
+        "--stage",
+        "-z",
+        "--",
+        "docs/audits",
+        "docs/impl-guides",
+    )
+    if records is None:
+        return None
+    entries: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for record in records:
+        metadata, separator, path = record.partition("\t")
+        fields = metadata.split()
+        if not separator or len(fields) != 3:
+            return None
+        mode, object_id, stage = fields
+        if stage != "0" or mode not in {"100644", "100755"} or not path.endswith(".md"):
+            continue
+        if path in seen:
+            return None
+        seen.add(path)
+        entries.append((object_id, path))
+    if not entries:
+        return {}
+
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), "cat-file", "--batch"],
+        input="".join(f"{object_id}\n" for object_id, _path in entries).encode("ascii"),
+        check=False,
+        capture_output=True,
+    )
+    if result.returncode:
+        return None
+    output = result.stdout
+    offset = 0
+    texts: dict[str, str] = {}
+    for expected, path in entries:
+        header_end = output.find(b"\n", offset)
+        if header_end < 0:
+            return None
+        header = output[offset:header_end].split()
+        if len(header) != 3:
+            return None
+        try:
+            actual = header[0].decode("ascii")
+            object_type = header[1].decode("ascii")
+            size = int(header[2])
+        except (UnicodeDecodeError, ValueError):
+            return None
+        content_start = header_end + 1
+        content_end = content_start + size
+        if (
+            actual != expected
+            or object_type != "blob"
+            or content_end >= len(output)
+            or output[content_end : content_end + 1] != b"\n"
+        ):
+            return None
+        try:
+            texts[path] = output[content_start:content_end].decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        offset = content_end + 1
+    return texts if offset == len(output) else None
+
+
+@functools.lru_cache(maxsize=1)
+def indexed_lifecycle_snapshot() -> IndexedLifecycleSnapshot | None:
+    """Parse the exact index corpus once for historical guide-time open readings."""
+    texts = _indexed_lifecycle_texts()
+    log = git_lines(
+        "log",
+        "--diff-filter=A",
+        "--format=%H",
+        "--name-only",
+        "-z",
+        "--",
+        "docs/audits",
+        "docs/impl-guides",
+    )
+    if texts is None or log is None:
+        return None
+
+    committed: dict[str, str] = {}
+    commit: str | None = None
+    for record in log:
+        if re.fullmatch(r"[0-9a-f]{40}", record):
+            commit = record
+        elif commit is not None:
+            committed[record.strip("\n")] = commit
+
+    artifacts = tuple(
+        finding_guard._artifact_from_text(path, text)[0]
+        for path, text in sorted(texts.items())
+    )
+    source_texts = {
+        finding_guard._canonical_artifact_path(path): text
+        for path, text in texts.items()
+    }
+    additions = {path: committed.get(path) for path in texts}
+    return IndexedLifecycleSnapshot(artifacts, source_texts, additions)
+
+
+def _open_findings_in_reachable_snapshot(
+    snapshot: IndexedLifecycleSnapshot, reachable: Collection[str] | None
+) -> dict[str, str]:
+    """Open findings after filtering immutable artifacts to reachable additions."""
+    artifacts = [
+        artifact
+        for artifact in snapshot.artifacts
+        if reachable is None or snapshot.adding_commits.get(artifact.path) in reachable
+    ]
+    analysis = finding_guard.Analysis(artifacts, [])
+    return {
+        ref: finding_guard.finding_severity(analysis, ref)
+        for _state, ref, _evidence in finding_guard.open_findings(analysis)
+    }
+
+
+def guide_time_open_findings(
+    snapshot: IndexedLifecycleSnapshot, adding_commit: str | None
+) -> dict[str, str] | None:
+    """Open findings in the index corpus as of one guide's own adding commit."""
+    if adding_commit is None:
+        reachable = None
+    else:
+        ancestors = git_lines("rev-list", adding_commit)
+        if ancestors is None:
+            return None
+        reachable = set("\n".join(ancestors).split())
+    return _open_findings_in_reachable_snapshot(snapshot, reachable)
+
+
+@functools.lru_cache(maxsize=128)
+def _python_texts_at_revision(
+    revision: str, declared_paths: tuple[str, ...]
+) -> tuple[tuple[str, str], ...] | None:
+    """Owned Python bytes at one immutable guide commit, fetched in one batch."""
+    tree_paths = git_lines("ls-tree", "-r", "-z", "--name-only", revision, "--")
+    if tree_paths is None:
+        return None
+    available = set(tree_paths)
+    selected = sorted(
+        {
+            path
+            for declared in declared_paths
+            for path in _owned_python_files(ROOT, declared, available)
+        }
+    )
+    if not selected:
+        return ()
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), "cat-file", "--batch"],
+        input="".join(f"{revision}:{path}\n" for path in selected).encode("utf-8"),
+        check=False,
+        capture_output=True,
+    )
+    if result.returncode:
+        return None
+    output = result.stdout
+    offset = 0
+    texts: list[tuple[str, str]] = []
+    for path in selected:
+        header_end = output.find(b"\n", offset)
+        if header_end < 0:
+            return None
+        header = output[offset:header_end].split()
+        if len(header) != 3 or header[1] != b"blob":
+            return None
+        try:
+            size = int(header[2])
+        except ValueError:
+            return None
+        content_start = header_end + 1
+        content_end = content_start + size
+        if content_end >= len(output) or output[content_end : content_end + 1] != b"\n":
+            return None
+        try:
+            text = output[content_start:content_end].decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        texts.append((path, text))
+        offset = content_end + 1
+    return tuple(texts) if offset == len(output) else None
+
+
+def guide_python_texts_at_revision(guide: str, revision: str) -> dict[str, str] | None:
+    """Python source for all plan-owned paths at the guide's adding commit."""
+    declared = tuple(
+        sorted(
+            {
+                path
+                for entries in agent_entries_by_wave(
+                    execution_plan_section(guide)
+                ).values()
+                for entry in entries
+                if (field := AGENT_FILES_FIELD.search(entry)) is not None
+                for path in _backtick_paths(field.group(1))
+            }
+        )
+    )
+    texts = _python_texts_at_revision(revision, declared)
+    return None if texts is None else dict(texts)
 
 
 def table_rows(body: str) -> dict[str, str]:
@@ -6125,6 +6590,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                 "note",
                 "guides",
                 "wave_dependency",
+                "reading_scope",
+                "source_finding_floor",
+                "cross_owner_import",
                 "wave_gate_field",
             },
             "guide-plan baseline fixture has unexpected top-level fields",
@@ -6274,6 +6742,129 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     record, live_by_guide[record], recorded_guides.get(record, [])
                 )
                 self.assertEqual(failures, [], "\n".join(failures))
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_post_rule_guide_stays_inside_its_content_reader_ceilings(
+        self,
+    ) -> None:
+        """Three guide readers share the dependency sweep's composed subject scope.
+
+        Each reader retains its own measured ceiling.  Whole-corpus execution proves
+        every recorded line is still live; staged execution narrows only the subjects,
+        so a staged-new guide still has the empty ceiling its missing adding commit
+        requires.  Source coverage is evaluated at each guide's adding commit, which
+        preserves an omission after later work closes the finding and admits a narrow
+        repair when its other source findings were already closed before guide time.
+        """
+        additions = tracked_guide_additions()
+        guides = tracked_guides_added_after(
+            GUIDE_START_PROFILE_BOUNDARY_COMMIT, additions
+        )
+        snapshot = indexed_lifecycle_snapshot()
+        if additions is None or guides is None or snapshot is None:
+            self.skipTest(
+                "no Git/index lifecycle corpus, or the guide-header boundary is "
+                "unavailable"
+            )
+        subjects = narrowed_records(guides)
+        if not subjects:
+            self.skipTest(
+                empty_staged_subject_reason("guide inside the post-rule composed scope")
+            )
+
+        document = load_fixture(GUIDE_PLAN_BASELINE_FIXTURE.name)
+        texts = {
+            record: (ROOT / record).read_text(encoding="utf-8") for record in subjects
+        }
+        open_by_commit: dict[str | None, dict[str, str]] = {}
+        source_live: dict[str, list[str]] = {}
+        for record in subjects:
+            commit = additions[record]
+            if commit not in open_by_commit:
+                derived = guide_time_open_findings(snapshot, commit)
+                if derived is None:
+                    self.fail(
+                        f"cannot derive guide-time open findings at {commit!r} for "
+                        f"{record}"
+                    )
+                open_by_commit[commit] = derived
+            source_live[record] = guide_time_source_finding_floor_defects(
+                texts[record],
+                open_findings=open_by_commit[commit],
+                source_texts=snapshot.source_texts,
+            )
+
+        import_live: dict[str, list[str]] = {}
+        for record in subjects:
+            commit = additions[record]
+            historical_texts = (
+                None
+                if commit is None
+                else guide_python_texts_at_revision(texts[record], commit)
+            )
+            if commit is not None and historical_texts is None:
+                self.fail(
+                    f"cannot read plan-owned Python files at {commit} for {record}"
+                )
+            import_live[record] = cross_owner_import_relation_defects(
+                texts[record], python_texts=historical_texts
+            )
+
+        live_readings = {
+            "reading_scope": {
+                record: reading_at_guide_time_scope_defects(texts[record])
+                for record in subjects
+            },
+            "source_finding_floor": source_live,
+            "cross_owner_import": import_live,
+        }
+        for reader, live_by_guide in live_readings.items():
+            with self.subTest(reader=reader):
+                baseline = document.get(reader)
+                self.assertIsInstance(baseline, dict)
+                assert isinstance(baseline, dict)
+                self.assertEqual(
+                    set(baseline),
+                    {"version", "measured_at_commit", "note", "guides"},
+                    f"{reader} baseline has unexpected fields",
+                )
+                measured_at = baseline.get("measured_at_commit")
+                self.assertEqual(
+                    measured_at,
+                    GUIDE_CONTENT_READER_BASELINE_MEASURED_AT_COMMIT,
+                    f"{reader} baseline must retain its historical measurement commit",
+                )
+                recorded = baseline.get("guides")
+                self.assertIsInstance(recorded, dict)
+                assert isinstance(recorded, dict)
+                if sweeping_the_whole_corpus():
+                    measured_ancestors = git_lines("rev-list", str(measured_at))
+                    if measured_ancestors is None:
+                        self.fail(
+                            f"baseline measured_at_commit {measured_at!r} cannot be "
+                            "resolved"
+                        )
+                    fixture_errors = guide_plan_baseline_fixture_errors(
+                        baseline, guides, additions, measured_ancestors
+                    )
+                    self.assertEqual(fixture_errors, [], "\n".join(fixture_errors))
+                    self.assertGreater(
+                        len(recorded),
+                        0,
+                        f"the {reader} ceiling cannot be empty for its measured "
+                        "legacy defects",
+                    )
+                    self.assertEqual(
+                        trimmed_guide_plan_baseline(recorded, live_by_guide),
+                        recorded,
+                        f"every recorded {reader} ceiling must still be produced by "
+                        "the live reader",
+                    )
+                for record in subjects:
+                    failures = guide_plan_baseline_failures(
+                        record, live_by_guide[record], recorded.get(record, [])
+                    )
+                    self.assertEqual(failures, [], "\n".join(failures))
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_guide_subject_derivation_admits_a_staged_new_guide(self) -> None:
@@ -11340,36 +11931,270 @@ class ReadingAtGuideTimeScopeTests(unittest.TestCase):
             ["IMPL-1", "IMPL-7", "IMPL-8"],
         )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_live_composed_scope_is_prospective_and_old_defects_stay_out(self) -> None:
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_round_23_defects_live_in_the_shared_composed_scope_ceiling(self) -> None:
         additions = tracked_guide_additions()
         guides = tracked_guides_added_after(
-            GUIDE_READING_SCOPE_RULE_BOUNDARY_COMMIT, additions
+            GUIDE_START_PROFILE_BOUNDARY_COMMIT, additions
         )
         if additions is None or guides is None:
             self.skipTest(
-                "no Git work tree, or the reading-scope boundary is unavailable"
+                "no Git work tree, or the shared guide boundary is unavailable"
             )
-        subjects = narrowed_records(guides)
-        if staged_subject_paths() is not None and not subjects:
-            self.skipTest(empty_staged_subject_reason("post-reading-scope guide"))
-        defects: list[str] = []
-        for record in subjects:
-            guide = (ROOT / record).read_text(encoding="utf-8")
-            defects.extend(
-                f"{record}: {defect}"
-                for defect in reading_at_guide_time_scope_defects(guide)
-            )
+        baseline = load_fixture(GUIDE_PLAN_BASELINE_FIXTURE.name)["reading_scope"]
+        live = reading_at_guide_time_scope_defects(
+            (ROOT / self.ROUND_23_GUIDE).read_text(encoding="utf-8")
+        )
         self.assertEqual(
             {
-                "boundary_in_scope": self.ROUND_25_GUIDE in guides,
-                "live_defects": defects,
+                "round_23_in_scope": self.ROUND_23_GUIDE in guides,
+                "round_25_in_scope": self.ROUND_25_GUIDE in guides,
+                "recorded": baseline["guides"].get(self.ROUND_23_GUIDE),
             },
             {
-                "boundary_in_scope": False,
-                "live_defects": [],
+                "round_23_in_scope": True,
+                "round_25_in_scope": True,
+                "recorded": live,
             },
         )
+
+
+SOURCE_FLOOR_GUIDE_TEMPLATE = """# Implementation Guide
+
+**Source:** `{source}`
+**Severity filter:** medium
+
+## Triage notes
+
+{triage}
+
+### IMPL-1: The carried finding
+
+**Source:** {card_source}
+"""
+
+
+class GuideTimeSourceFindingFloorTests(unittest.TestCase):
+    """IV-08: coverage is frozen at the guide's own source/open moment."""
+
+    SOURCE = "docs/audits/operator-findings-20990101-0000-source.md"
+    MEDIUM_ONE = f"{SOURCE}#OP-01"
+    MEDIUM_TWO = f"{SOURCE}#OP-02"
+    LOW = f"{SOURCE}#OP-03"
+    ROUND_23_GUIDE = ReadingAtGuideTimeScopeTests.ROUND_23_GUIDE
+    ROUND_23_SOURCE = "docs/audits/operator-findings-20260908-1720-round-23-package.md"
+    ROUND_23_OMISSION = f"{ROUND_23_SOURCE}#OP-04"
+
+    def guide(self, *, omitted: bool = False) -> str:
+        triage = (
+            "**Deliberately not carded here, and named so the absence is not read "
+            f"as completion.** `{self.MEDIUM_TWO}`"
+            if omitted
+            else "Every eligible source finding needs a disposition."
+        )
+        return SOURCE_FLOOR_GUIDE_TEMPLATE.format(
+            source=self.SOURCE,
+            triage=triage,
+            card_source=self.MEDIUM_ONE,
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_floor_omission_is_refused_and_an_exact_deliberate_omission_passes(
+        self,
+    ) -> None:
+        source = (
+            "## Findings\n\n"
+            "| ID | Severity | Finding |\n"
+            "|---|---|---|\n"
+            "| OP-01 | medium | carried |\n"
+            "| OP-02 | medium | omitted |\n"
+            "| OP-03 | low | below floor |\n"
+        )
+        inputs = {
+            "open_findings": {
+                self.MEDIUM_ONE: "medium",
+                self.MEDIUM_TWO: "medium",
+                self.LOW: "low",
+            },
+            "source_texts": {self.SOURCE: source},
+        }
+        defects = guide_time_source_finding_floor_defects(self.guide(), **inputs)
+        self.assertEqual(len(defects), 1, defects)
+        self.assertIn(self.MEDIUM_TWO, defects[0])
+        self.assertEqual(
+            guide_time_source_finding_floor_defects(self.guide(omitted=True), **inputs),
+            [],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_round_23_op_04_is_read_at_its_adding_commit(self) -> None:
+        additions = tracked_guide_additions()
+        snapshot = indexed_lifecycle_snapshot()
+        if additions is None or snapshot is None:
+            self.skipTest("no Git/index lifecycle corpus")
+        open_findings = guide_time_open_findings(
+            snapshot, additions[self.ROUND_23_GUIDE]
+        )
+        if open_findings is None:
+            self.skipTest("the round-23 adding commit cannot be resolved")
+        defects = guide_time_source_finding_floor_defects(
+            (ROOT / self.ROUND_23_GUIDE).read_text(encoding="utf-8"),
+            open_findings=open_findings,
+            source_texts=snapshot.source_texts,
+        )
+        matching = [defect for defect in defects if self.ROUND_23_OMISSION in defect]
+        self.assertEqual(len(matching), 1, defects)
+        self.assertIn("at or above guide floor `medium`", matching[0])
+
+
+IMPORT_RELATION_GUIDE_TEMPLATE = """## Execution plan
+
+### Guide execution wave {importer_wave} (parallel)
+- **Agent 1 — importer** — IMPL-1 — files: `pkg/test_a.py` — complexity: S — reasoning: economy
+
+### Guide execution wave {target_wave} (parallel)
+- **Agent 2 — dependency** — IMPL-2 — files: `pkg/b.py` — complexity: S — reasoning: economy
+
+#### Test scenarios
+
+{prose}
+"""
+
+
+class CrossOwnerImportRelationTests(unittest.TestCase):
+    """IV-02 (round 25): relation 1 follows Python AST edges, not card prose."""
+
+    @staticmethod
+    def guide(importer_wave: int, target_wave: int, prose: str = "") -> str:
+        return IMPORT_RELATION_GUIDE_TEMPLATE.format(
+            importer_wave=importer_wave,
+            target_wave=target_wave,
+            prose=prose,
+        )
+
+    @staticmethod
+    def implementation_guide() -> str:
+        return CrossOwnerImportRelationTests.guide(1, 1).replace(
+            "pkg/b.py", "pkg/implementation.py"
+        )
+
+    @staticmethod
+    def implementation_defect() -> str:
+        return (
+            "agent 1 in wave 1 owns `pkg/test_a.py`, which imports "
+            "`pkg/implementation.py` owned by agent 2 in wave 1; relation 1 "
+            "requires the importer to run later"
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_same_wave_cross_owner_import_is_refused_from_the_ast(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "pkg").mkdir()
+            (root / "pkg" / "test_a.py").write_text(
+                "from .b import VALUE\n", encoding="utf-8"
+            )
+            (root / "pkg" / "b.py").write_text("VALUE = 1\n", encoding="utf-8")
+            self.assertEqual(
+                cross_owner_import_relation_defects(self.guide(1, 1), root=root),
+                [
+                    "agent 1 in wave 1 owns `pkg/test_a.py`, which imports `pkg/b.py` "
+                    "owned by agent 2 in wave 1; relation 1 requires the importer "
+                    "to run later"
+                ],
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_later_importer_passes_and_card_prose_cannot_invent_an_edge(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "pkg").mkdir()
+            importer = root / "pkg" / "test_a.py"
+            (root / "pkg" / "b.py").write_text("VALUE = 1\n", encoding="utf-8")
+            importer.write_text("import pkg.b\n", encoding="utf-8")
+            self.assertEqual(
+                cross_owner_import_relation_defects(self.guide(2, 1), root=root),
+                [],
+            )
+            importer.write_text("VALUE = 2\n", encoding="utf-8")
+            guide = self.guide(
+                1,
+                1,
+                prose="The test imports `pkg/b.py` while exercising `pkg/test_a.py`.",
+            )
+            self.assertEqual(cross_owner_import_relation_defects(guide, root=root), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_from_import_candidates_resolve_modules_without_losing_the_base(
+        self,
+    ) -> None:
+        cases = (
+            "from pkg import implementation as subject\n",
+            "from . import implementation\n",
+            "from pkg.implementation import build\n",
+        )
+        for source in cases:
+            with (
+                self.subTest(source=source),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                (root / "pkg").mkdir()
+                (root / "pkg" / "test_a.py").write_text(source, encoding="utf-8")
+                (root / "pkg" / "implementation.py").write_text(
+                    "def build(): return 1\n", encoding="utf-8"
+                )
+                self.assertEqual(
+                    cross_owner_import_relation_defects(
+                        self.implementation_guide(), root=root
+                    ),
+                    [self.implementation_defect()],
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_module_if_and_try_imports_count_but_function_bodies_do_not(self) -> None:
+        source = """if True:
+    import pkg.implementation
+try:
+    from pkg import implementation
+except ImportError:
+    pass
+def deferred_test_helper():
+    import pkg.implementation
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "pkg").mkdir()
+            (root / "pkg" / "test_a.py").write_text(source, encoding="utf-8")
+            (root / "pkg" / "implementation.py").write_text(
+                "VALUE = 1\n", encoding="utf-8"
+            )
+            self.assertEqual(
+                cross_owner_import_relation_defects(
+                    self.implementation_guide(), root=root
+                ),
+                [self.implementation_defect(), self.implementation_defect()],
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_serial_shared_file_ownership_is_compared_per_wave(self) -> None:
+        guide = """## Execution plan
+
+### Guide execution wave 1 (sequential)
+- **Agent 1 — dependency** — IMPL-1 — files: `pkg/b.py` — complexity: S — reasoning: economy
+
+### Guide execution wave 2 (sequential)
+- **Agent 2 — first importer edit** — IMPL-2 — files: `pkg/test_a.py` — complexity: S — reasoning: economy
+
+### Guide execution wave 3 (sequential)
+- **Agent 3 — second importer edit** — IMPL-3 — files: `pkg/test_a.py` — complexity: S — reasoning: economy
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "pkg").mkdir()
+            (root / "pkg" / "test_a.py").write_text("import pkg.b\n", encoding="utf-8")
+            (root / "pkg" / "b.py").write_text("VALUE = 1\n", encoding="utf-8")
+            self.assertEqual(cross_owner_import_relation_defects(guide, root=root), [])
 
 
 class BoundarySkippedGuideTests(unittest.TestCase):
