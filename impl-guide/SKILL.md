@@ -84,25 +84,20 @@ Step 7 without duplicating a guide/goal-doc or parsing either input as source fi
 
 ### Validated implementation-readiness package
 
-The package route is explicit and fail-closed; a JSON file is never treated as an ordinary report
-path. Its exact forms are:
+The package route remains explicit and fail-closed; a JSON file is never treated as an ordinary report
+path. Its contract surface is:
 
 ```text
 /impl-guide --package-root {exact-prototype-root} --package {relative-package-path} [critical|medium|low] [--goal]
 /impl-guide --package-root {exact-prototype-root} --package {relative-package-path} --source {exact-active-report-path} [--source {exact-active-report-path}]... [critical|medium|low] [--goal]
 ```
 
-- `--package-root` and `--package` occur exactly once together. The root is the exact directory
-  containing `prototype.json`; the package path is a contained, relative path selected by the
-  operator, so a custom configured output is supported without discovery.
-- The first form is **package-only**. The second is **package-plus-reviews**: `--source` is
-  repeatable, exact, and names only active report paths. A package path supplied positionally, a
-  missing root, an omitted package path, or discovered report/package path is rejected rather than
-  guessed.
-- A package is technical specification evidence, never a review, lifecycle, or effect source. It
-  becomes plannable only through the ordinary `OP-nn` report emitted by the admission route below.
-- `--source` does not replace the package-derived OP report. It adds the named original reports to
-  the guide's source set, so their exact review refs remain available on overlapping cards.
+The first form is **package-only**. The second is **package-plus-reviews**. `--package-root` and
+`--package` occur exactly once together; a custom configured output is supported without discovery.
+A package path supplied positionally, a missing root, or a discovered report/package path is
+rejected. When either form is supplied, read Rules 10-15 moved to
+`references/impl-guide-areas-10-18.md`; they own containment, exact `--source` behavior, package
+authority, and preservation of review refs.
 
 Optional arguments — the `critical` | `medium` | `low` severity filter, `--goal`, and
 `--runtime-profile promoted` — carry nine rules between them, held on demand in
@@ -121,12 +116,9 @@ actionable rows into a new operator findings report so the new guide never point
 
 ### Package-admission route (only with `--package-root` and `--package`)
 
-When the explicit package form is used, read
-`references/prototype-implementation-package.md` and complete its deterministic validator gate
-before allocating an operator-findings path, reading package-derived specification rows, or making
-cards. A pass emits the ordinary OP report first; package-only continues with that OP report, while
-package-plus-reviews continues with that OP report and every exact `--source` report. A stopped
-package gate creates no cards and does not fall back to planning only the optional reviews.
+When the explicit package form is used, read Rules 16-18 moved to
+`references/impl-guide-areas-10-18.md`; they own validator ordering, the successful OP route, and
+the stopped route. A stopped package gate does not fall back to planning only the optional reviews.
 
 ### Blocked-round re-carding route (only when the prior round's verification was blocked)
 

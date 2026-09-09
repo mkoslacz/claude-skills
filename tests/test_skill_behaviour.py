@@ -9386,16 +9386,95 @@ class OperatorFindingsEffectsObligationTests(unittest.TestCase):
         self.assertNotIn("impl-guide", findings_emitters(skill_texts()))
 
 
+IMPL_GUIDE_PACKAGE_AREAS = "impl-guide-areas-10-18.md"
+IMPL_GUIDE_PACKAGE_MOVED_DETAIL = (
+    "containing `prototype.json`; the package path is a contained, relative path",
+    "`--source` is repeatable, exact, and names only active report paths",
+    "technical specification evidence, never a review, lifecycle, or effect source",
+    "`--source` does not replace the package-derived OP report",
+    "before allocating an operator-findings path",
+    "A pass emits the ordinary OP report first",
+    "A stopped package gate creates no cards",
+)
+
+
+class ImplGuidePackageAreaSplitTests(unittest.TestCase):
+    """IMPL-3: package-route detail is reachable without staying inline."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.guide = read(skill_files()["impl-guide"])
+        path = REFERENCES / IMPL_GUIDE_PACKAGE_AREAS
+        cls.areas = read(path) if path.exists() else ""
+
+    def test_input_site_cites_the_moved_input_rules(self) -> None:
+        body = " ".join(
+            markdown_subsection(
+                self.guide, "### Validated implementation-readiness package"
+            ).split()
+        )
+        self.assertIn(
+            f"Rules 10-15 moved to `references/{IMPL_GUIDE_PACKAGE_AREAS}`", body
+        )
+
+    def test_procedure_site_cites_the_moved_admission_rules(self) -> None:
+        body = " ".join(
+            markdown_subsection(
+                self.guide,
+                "### Package-admission route (only with `--package-root` and `--package`)",
+            ).split()
+        )
+        self.assertIn(
+            f"Rules 16-18 moved to `references/{IMPL_GUIDE_PACKAGE_AREAS}`", body
+        )
+
+    def test_the_package_reference_tiles_rules_10_through_18_once(self) -> None:
+        numbers = [
+            int(value)
+            for value in re.findall(r"^(\d{1,2})\.", self.areas, re.MULTILINE)
+        ]
+        self.assertEqual(numbers, list(range(10, 19)))
+
+    def test_the_package_reference_is_reachable_but_on_demand(self) -> None:
+        named = set(REFERENCE.findall(self.guide))
+        mandatory = mandatory_references(self.guide)
+        self.assertEqual(
+            (IMPL_GUIDE_PACKAGE_AREAS in named, IMPL_GUIDE_PACKAGE_AREAS in mandatory),
+            (True, False),
+        )
+
+    def test_every_moved_detail_lives_in_the_reference_not_inline(self) -> None:
+        self.assertEqual(
+            {
+                "missing_from_reference": [
+                    detail
+                    for detail in IMPL_GUIDE_PACKAGE_MOVED_DETAIL
+                    if detail not in self.areas
+                ],
+                "still_inline": [
+                    detail
+                    for detail in IMPL_GUIDE_PACKAGE_MOVED_DETAIL
+                    if detail in self.guide
+                ],
+            },
+            {"missing_from_reference": [], "still_inline": []},
+        )
+
+
 class ImplementationPackageAdmissionBehaviourTests(unittest.TestCase):
     """IMPL-10: the package route crosses into lifecycle only through an OP report."""
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.guide = read(skill_files()["impl-guide"])
+        path = REFERENCES / IMPL_GUIDE_PACKAGE_AREAS
+        cls.package_areas = read(path) if path.exists() else ""
         cls.admission = read(REFERENCES / "prototype-implementation-package.md")
         cls.intake = read(REFERENCES / "operator-intake-research.md")
         cls.prose = re.sub(
-            r"\s+", " ", "\n".join((cls.guide, cls.admission, cls.intake))
+            r"\s+",
+            " ",
+            "\n".join((cls.guide, cls.package_areas, cls.admission, cls.intake)),
         )
 
     def test_validated_package_is_an_optional_rooted_route_not_a_discovered_report(
