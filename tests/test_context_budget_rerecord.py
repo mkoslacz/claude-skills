@@ -82,7 +82,12 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         output = io.StringIO()
         target = root or self.root
         args = [command, "--root", str(target), "--json", *extra]
-        if command == "apply" and target != ROOT and "--since" not in extra:
+        if (
+            command == "apply"
+            and target != ROOT
+            and "--since" not in extra
+            and "--advance-provenance" not in extra
+        ):
             args.extend(("--since", self.head))
         with redirect_stdout(output), redirect_stderr(output):
             status = writer.main(args)
@@ -90,6 +95,59 @@ class ContextBudgetRerecordTests(unittest.TestCase):
 
     def snapshot(self):
         return {path: (self.root / path).read_bytes() for path in writer.OUTPUTS}
+
+    def commit(self, message, *paths):
+        writer.git(self.root, "add", "--", *(paths or (".",)))
+        writer.git(
+            self.root,
+            "-c",
+            "user.email=budget@example.com",
+            "-c",
+            "user.name=Budget Test",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        )
+        return writer.git(self.root, "rev-parse", "HEAD").decode().strip()
+
+    def restore_measurement_inputs_from_recorded_provenance(self):
+        """Build a committed, internally aligned baseline from real repository bytes.
+
+        The live root is allowed to be between a code commit and its context re-record,
+        which is precisely the state this test exercises. Its already-stale working
+        bytes cannot also be the throwaway repository's starting control, so the
+        control comes from the resolvable commit the copied fixture itself records.
+        """
+        budget = json.loads((self.root / writer.FIXTURE).read_bytes())
+        (commit,) = behaviour.PROVENANCE_COMMIT.findall(
+            str(budget[writer.MEASURED_AT_COMMIT])
+        )
+        for path in [
+            *self.root.glob("*/SKILL.md"),
+            *self.root.glob("references/*.md"),
+            self.root / writer.FAMILIES,
+        ]:
+            path.unlink()
+        names = writer.git(
+            self.root, "ls-tree", "-r", "-z", "--name-only", commit
+        ).split(b"\0")
+        for raw in names:
+            if not raw:
+                continue
+            path = raw.decode()
+            if not writer._is_measurement_input(path):
+                continue
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(writer.git(self.root, "show", f"{commit}:{path}"))
+        self.align_acknowledgements()
+        measured = writer.measure(self.root).maxima
+        recorded = {
+            family: (spec["measured_max_bytes"], spec["measured_max_skill"])
+            for family, spec in budget["families"].items()
+        }
+        self.assertEqual(measured, recorded)
 
     def edit_budget(self, mutate):
         path = self.root / writer.FIXTURE
@@ -401,6 +459,141 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         writer.git(self.root, "commit", "--allow-empty", "-q", "-m", "resolvable head")
         self.grow()
         self.assert_refused(contains="does not name the current HEAD")
+
+    def test_explicit_provenance_advance_uses_two_real_committed_git_passes(self):
+        self.restore_measurement_inputs_from_recorded_provenance()
+        baseline_budget = json.loads((self.root / writer.FIXTURE).read_bytes())
+        baseline_current = baseline_budget[writer.CURRENT_REMEASURE]
+        baseline_ceilings = {
+            family: spec["ceiling_bytes"]
+            for family, spec in baseline_budget["families"].items()
+        }
+        baseline = self.commit("aligned context baseline")
+
+        self.grow("references/runtime-execution.md", count=19, align=False)
+        self.grow("redo-code-review/SKILL.md", count=17, align=False)
+        code_head = self.commit(
+            "two real mandatory-path movers",
+            "references/runtime-execution.md",
+            "redo-code-review/SKILL.md",
+        )
+        self.assertNotEqual(code_head, baseline)
+
+        # Neither path contributes measurement bytes. The explicit route must leave
+        # both admissible while it insists that every actual measurement input is at
+        # HEAD.
+        claude = self.root / "CLAUDE.md"
+        claude.write_text(claude.read_text() + "\nConcurrent operator note.\n")
+        staged_guide = "docs/impl-guides/staged-impl-guide-20260909-2200.md"
+        guide = self.root / staged_guide
+        guide.parent.mkdir(parents=True, exist_ok=True)
+        guide.write_text("# Staged guide\n")
+        writer.git(self.root, "add", "--", staged_guide)
+
+        status, interim = self.invoke("apply", "--advance-provenance")
+        self.assertEqual(status, 0, interim)
+        self.assertEqual(set(interim["changed_paths"]), set(writer.OUTPUTS))
+        self.assertEqual(
+            interim["provenance"],
+            {
+                "state": "interim_requires_output_commit",
+                "verified": False,
+                "head": code_head,
+                "next_action": (
+                    "Commit the changed context-budget outputs, then rerun apply "
+                    "--advance-provenance to derive and verify their committed HEAD."
+                ),
+            },
+        )
+        interim_budget = json.loads((self.root / writer.FIXTURE).read_bytes())
+        self.assertEqual(
+            interim_budget[writer.MEASURED_AT_COMMIT],
+            baseline_budget[writer.MEASURED_AT_COMMIT],
+        )
+        self.assertEqual(interim_budget[writer.CURRENT_REMEASURE], baseline_current)
+        self.assertIn("Concurrent operator note.", claude.read_text())
+        self.assertIn(
+            staged_guide,
+            writer.git(self.root, "diff", "--cached", "--name-only").decode().split(),
+        )
+
+        before_refusal = self.snapshot()
+        status, uncommitted = self.invoke("apply", "--advance-provenance")
+        self.assertEqual(status, 2, uncommitted)
+        self.assertIn(
+            "commit the context-budget outputs",
+            "\n".join(uncommitted["defects"]),
+        )
+        self.assertEqual(self.snapshot(), before_refusal)
+
+        writer.git(self.root, "reset", "-q", "HEAD", "--", staged_guide)
+        output_head = self.commit("interim context-budget outputs", *writer.OUTPUTS)
+        status, final = self.invoke("apply", "--advance-provenance")
+        self.assertEqual(status, 0, final)
+        self.assertEqual(final["changed_paths"], [writer.FIXTURE])
+        self.assertEqual(
+            final["provenance"],
+            {
+                "state": "final_verified",
+                "verified": True,
+                "head": output_head,
+                "next_action": None,
+            },
+        )
+
+        final_budget = json.loads((self.root / writer.FIXTURE).read_bytes())
+        self.assertEqual(
+            {
+                family: spec["ceiling_bytes"]
+                for family, spec in final_budget["families"].items()
+            },
+            baseline_ceilings,
+        )
+        self.assertTrue(
+            final_budget[writer.CURRENT_REMEASURE].startswith(
+                baseline_current + "  ||  "
+            )
+        )
+        self.assertIn(output_head, final_budget[writer.MEASURED_AT_COMMIT])
+        self.assertIn(output_head, final_budget[writer.CURRENT_REMEASURE])
+        self.assertIn(baseline, final_budget[writer.CURRENT_REMEASURE])
+        self.assertGreaterEqual(
+            len(
+                [
+                    path
+                    for path, (was, now) in writer.component_claims(
+                        final_budget[writer.CURRENT_REMEASURE]
+                    ).items()
+                    if was != now
+                ]
+            ),
+            2,
+        )
+        self.assertEqual(writer.check(self.root), [])
+        with writer.reader_at(self.root):
+            self.assertEqual(behaviour.fixture_provenance_defects(final_budget), [])
+
+        self.commit("final verified provenance", writer.FIXTURE)
+        status, repeated = self.invoke("apply", "--advance-provenance")
+        self.assertEqual(status, 0, repeated)
+        self.assertEqual(repeated["changed_paths"], [])
+        self.assertEqual(repeated["provenance"]["state"], "final_verified")
+        self.assertTrue(repeated["provenance"]["verified"])
+
+    def test_explicit_provenance_advance_refuses_a_dirty_measurement_input(self):
+        self.restore_measurement_inputs_from_recorded_provenance()
+        self.commit("aligned context baseline")
+        self.grow("references/runtime-execution.md", count=19, align=False)
+        before = self.snapshot()
+        status, result = self.invoke("apply", "--advance-provenance")
+        self.assertEqual(status, 2, result)
+        self.assertEqual(result["changed_paths"], [])
+        self.assertFalse(result["provenance"]["verified"])
+        self.assertIn(
+            "dirty inputs: references/runtime-execution.md",
+            "\n".join(result["defects"]),
+        )
+        self.assertEqual(self.snapshot(), before)
 
     def test_component_off_maximum_path_refuses(self):
         self.edit_budget(

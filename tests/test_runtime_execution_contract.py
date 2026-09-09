@@ -805,14 +805,17 @@ ROUND_DELIVERY_CONTRACT_CLAUSES = (
     (
         "context-budget integration paragraph",
         "start-impl/SKILL.md",
-        "When mandatory-path prose changed, run `python3 "
-        "<resolved-toolkit>/tools/context_budget_rerecord.py apply` before the whole-tree run. Declare "
-        "its three outputs — "
+        "When mandatory-path prose changed, commit those inputs, then run `python3 "
+        "<resolved-toolkit>/tools/context_budget_rerecord.py apply --advance-provenance` "
+        "before the whole-tree run. Declare its three outputs — "
         "`tests/fixtures/skill-behaviour/context-budget.json`, "
         "`tests/test_skill_behaviour.py`, and `CLAUDE.md` — in the integration "
-        "writer's owned set, then "
-        "run `python3 <resolved-toolkit>/tools/context_budget_rerecord.py check` immediately before "
-        "committing.",
+        "writer's owned set. If the tool requires an output commit, commit its generated "
+        "outputs and repeat that same command: the second pass derives provenance from "
+        "the existing commit, never a future SHA. This intermediate state is not verified. "
+        "Never hand-edit the fixture; require the final verified result and run "
+        "`python3 <resolved-toolkit>/tools/context_budget_rerecord.py check` before the "
+        "final output commit.",
     ),
     (
         "card-carrying receipt scope",

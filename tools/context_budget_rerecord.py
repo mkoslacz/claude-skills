@@ -55,6 +55,7 @@ class Behaviour(Protocol):
     def green_control_context_remeasurement_defects(
         self, budget: dict[str, Any]
     ) -> list[str]: ...
+    def fixture_provenance_defects(self, budget: dict[str, Any]) -> list[str]: ...
     def mandated_delivery_round_defects(self, budget: dict[str, Any]) -> list[str]: ...
     def headroom_acknowledgement_defects(self, budget: dict[str, Any]) -> list[str]: ...
     def headroom_rule_defects(self, budget: dict[str, Any]) -> list[str]: ...
@@ -101,6 +102,17 @@ def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
 class Measurement:
     maxima: dict[str, tuple[int, str]]
     paths: dict[str, dict[str, int]]
+
+
+@dataclass(frozen=True)
+class ProvenanceApplyResult:
+    """One explicit provenance pass and whether its output is final."""
+
+    changed_paths: list[str]
+    state: str
+    verified: bool
+    head: str
+    next_action: str | None
 
 
 def measure(root: Path) -> Measurement:
@@ -336,6 +348,157 @@ def provenance_matches_head(root: Path, budget: dict[str, Any]) -> bool:
     return commits == {head}
 
 
+def _is_measurement_input(path: str) -> bool:
+    """Whether one repository path contributes bytes or family membership."""
+    parts = Path(path).parts
+    return path == FAMILIES or (
+        len(parts) == 2
+        and (
+            parts[1] == "SKILL.md"
+            or (parts[0] == "references" and parts[1].endswith(".md"))
+        )
+    )
+
+
+def dirty_measurement_inputs(root: Path) -> list[str]:
+    """Tracked and untracked measurement inputs that differ from ``HEAD``.
+
+    Provenance may only name a committed tree whose measured inputs are the live
+    inputs. Other worktree state is outside that claim: in particular an operator's
+    concurrent ``CLAUDE.md`` edit and a staged implementation guide remain admissible.
+    """
+    tracked = git(root, "diff", "--name-only", "-z", "HEAD", "--").split(b"\0")
+    untracked = git(
+        root, "ls-files", "--others", "--exclude-standard", "-z", "--"
+    ).split(b"\0")
+    return sorted(
+        {
+            raw.decode("utf-8")
+            for raw in (*tracked, *untracked)
+            if raw and _is_measurement_input(raw.decode("utf-8"))
+        }
+    )
+
+
+def _paths_differ_from_head(root: Path, paths: tuple[str, ...]) -> bool:
+    result = subprocess.run(
+        ["git", "diff", "--quiet", "HEAD", "--", *paths],
+        cwd=root,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if result.returncode not in (0, 1):
+        raise subprocess.CalledProcessError(
+            result.returncode, result.args, output=result.stdout, stderr=result.stderr
+        )
+    return result.returncode == 1
+
+
+def _budget_at_commit(root: Path, commit: str) -> dict[str, Any]:
+    return cast(
+        dict[str, Any],
+        json.loads(git(root, "show", f"{commit}:{FIXTURE}").decode("utf-8")),
+    )
+
+
+def _fixture_commit_before(root: Path, commit: str) -> str:
+    try:
+        previous = (
+            git(root, "log", "-n", "1", "--format=%H", f"{commit}^", "--", FIXTURE)
+            .decode()
+            .strip()
+        )
+    except subprocess.CalledProcessError as error:
+        raise Refusal(f"{commit[:7]} has no resolvable parent") from error
+    if not previous:
+        raise Refusal(f"no commit touched {FIXTURE} before {commit[:7]}")
+    return previous
+
+
+def _recorded_maxima(budget: dict[str, Any]) -> dict[str, tuple[int, str]]:
+    return {
+        family: (spec["measured_max_bytes"], spec["measured_max_skill"])
+        for family, spec in budget["families"].items()
+    }
+
+
+def _recorded_ceilings(budget: dict[str, Any]) -> dict[str, int]:
+    return {
+        family: spec["ceiling_bytes"] for family, spec in budget["families"].items()
+    }
+
+
+def _installed_skills_at_commit(root: Path, commit: str) -> int:
+    paths = git(root, "ls-tree", "-r", "--name-only", commit).decode().splitlines()
+    return sum(
+        1
+        for path in paths
+        if len(Path(path).parts) == 2 and Path(path).name == "SKILL.md"
+    )
+
+
+def _provenance_verification_defects(
+    root: Path, budget: dict[str, Any], live: Measurement
+) -> list[str]:
+    defects = check(root, live)
+    with reader_at(root):
+        defects.extend(BEHAVIOUR.fixture_provenance_defects(budget))
+    return defects
+
+
+def _advanced_provenance_budget(
+    root: Path, budget: dict[str, Any], head: str
+) -> dict[str, Any]:
+    """Advance the pair to a commit that already carries the recorded maxima.
+
+    The window is Git-derived: the previous commit touching the fixture through the
+    committed ``head``. A minimum of two real moving components retains the existing
+    mutation-reader floor; this command cannot turn an empty or one-file observation
+    into new provenance.
+    """
+    previous = _fixture_commit_before(root, head)
+    previous_budget = _budget_at_commit(root, previous)
+    if _recorded_ceilings(previous_budget) != _recorded_ceilings(budget):
+        raise Refusal(
+            "--advance-provenance cannot ratify a ceiling change; the previous "
+            "fixture commit and current HEAD must carry identical ceilings"
+        )
+    before = measure_commit(root, previous)
+    measured = measure_commit(root, head)
+    if measured.maxima != _recorded_maxima(budget):
+        raise Refusal(
+            f"current HEAD {head[:7]} does not carry the fixture's recorded maxima; "
+            "commit the interim context-budget outputs first"
+        )
+    maximum_skills = frozenset(skill for _, skill in measured.maxima.values())
+    clause = component_clause(before, measured, maximum_skills)
+    claims = component_claims(clause)
+    movers = [path for path, (was, now) in claims.items() if was != now]
+    if len(movers) < 2:
+        raise Refusal(
+            "--advance-provenance requires at least two measured mandatory-path "
+            f"movers in the actual {previous[:7]}..{head[:7]} Git window; found "
+            f"{len(movers)}"
+        )
+
+    date = git(root, "show", "-s", "--format=%cs", head).decode().strip()
+    installed = _installed_skills_at_commit(root, head)
+    entry = (
+        f"{date} tool-owned context remeasurement from {previous} to {head}: {clause}"
+    )
+    updated = copy.deepcopy(budget)
+    updated[MEASURED_AT_COMMIT] = (
+        f"{date} context budget measured on the committed tree of {head} — "
+        f"{installed} installed skills. This commit already carries the recorded "
+        "maxima and unchanged ceilings; the newest current_remeasure entry derives "
+        "its complete component window from Git."
+    )
+    retained = str(updated.get(CURRENT_REMEASURE) or "").rstrip()
+    updated[CURRENT_REMEASURE] = f"{retained}  ||  {entry}" if retained else entry
+    return updated
+
+
 def regenerate_current_remeasure(
     root: Path, budget: dict[str, Any], before: Measurement, live: Measurement
 ) -> str:
@@ -507,7 +670,13 @@ def render_ledger(text: str, budget: dict[str, Any]) -> str:
     return text
 
 
-def apply(root: Path, since: str | None, allow_handover: bool) -> list[str]:
+def apply(
+    root: Path,
+    since: str | None,
+    allow_handover: bool,
+    *,
+    allow_pending_provenance: bool = False,
+) -> list[str]:
     with (root / FIXTURE).open(encoding="utf-8") as stream:
         budget = json.load(stream)
     since = (
@@ -526,6 +695,7 @@ def apply(root: Path, since: str | None, allow_handover: bool) -> list[str]:
         before.maxima != live.maxima
         and head_commit(root) is not None
         and not provenance_matches_head(root, budget)
+        and not allow_pending_provenance
     ):
         raise Refusal(
             f"{MEASURED_AT_COMMIT} does not name the current HEAD; refusing to "
@@ -533,8 +703,10 @@ def apply(root: Path, since: str | None, allow_handover: bool) -> list[str]:
             "(IV-02) — advance it to the wave head first"
         )
     updated = updated_budget(budget, before, live, allow_handover)
-    updated[CURRENT_REMEASURE] = regenerate_current_remeasure(
-        root, budget, before, live
+    updated[CURRENT_REMEASURE] = (
+        str(budget.get(CURRENT_REMEASURE) or "")
+        if allow_pending_provenance
+        else regenerate_current_remeasure(root, budget, before, live)
     )
     with reader_at(root):
         delivery = BEHAVIOUR.mandated_delivery_round()
@@ -576,6 +748,90 @@ def apply(root: Path, since: str | None, allow_handover: bool) -> list[str]:
     return changed
 
 
+def apply_with_provenance(root: Path, allow_handover: bool) -> ProvenanceApplyResult:
+    """Run one explicit pass of the two-commit provenance transition.
+
+    Pass one measures a clean code ``HEAD`` and writes the normal three outputs while
+    deliberately retaining the old provenance pair. Those bytes are interim and are
+    never described as verified. Once their commit exists, pass two can name that
+    actual commit, derive its predecessor window, update only the provenance pair, and
+    run every ordinary writer check plus the fixture's provenance reader.
+    """
+    head = head_commit(root)
+    if head is None:
+        raise Refusal(
+            "--advance-provenance requires a repository with a committed HEAD"
+        )
+    dirty = dirty_measurement_inputs(root)
+    if dirty:
+        raise Refusal(
+            "--advance-provenance requires every measurement input committed at "
+            f"HEAD; dirty inputs: {', '.join(dirty)}"
+        )
+
+    with (root / FIXTURE).open(encoding="utf-8") as stream:
+        budget = cast(dict[str, Any], json.load(stream))
+    live = measure(root)
+    if _recorded_maxima(budget) != live.maxima:
+        changed = apply(
+            root,
+            None,
+            allow_handover,
+            allow_pending_provenance=True,
+        )
+        if not changed:
+            raise Refusal(
+                "--advance-provenance found moved maxima but produced no interim "
+                "context-budget outputs"
+            )
+        return ProvenanceApplyResult(
+            changed,
+            "interim_requires_output_commit",
+            False,
+            head,
+            "Commit the changed context-budget outputs, then rerun apply "
+            "--advance-provenance to derive and verify their committed HEAD.",
+        )
+
+    ordinary_defects = check(root, live)
+    if ordinary_defects:
+        raise Refusal("\n".join(ordinary_defects))
+    with reader_at(root):
+        provenance_defects = BEHAVIOUR.fixture_provenance_defects(budget)
+    if not provenance_defects:
+        return ProvenanceApplyResult([], "final_verified", True, head, None)
+
+    if _paths_differ_from_head(root, (FIXTURE, MODULE)):
+        raise Refusal(
+            "the interim fixture and module mirror differ from HEAD; commit the "
+            "context-budget outputs before the final --advance-provenance pass"
+        )
+    head_budget = _budget_at_commit(root, head)
+    if _recorded_maxima(head_budget) != _recorded_maxima(budget) or _recorded_ceilings(
+        head_budget
+    ) != _recorded_ceilings(budget):
+        raise Refusal(
+            f"current HEAD {head[:7]} does not carry the working fixture's maxima "
+            "and ceilings; commit the interim context-budget outputs first"
+        )
+
+    updated = _advanced_provenance_budget(root, budget, head)
+    original = (root / FIXTURE).read_bytes()
+    proposed = (json.dumps(updated, indent=2, ensure_ascii=True) + "\n").encode()
+    changed = [] if proposed == original else [FIXTURE]
+    try:
+        if changed:
+            (root / FIXTURE).write_bytes(proposed)
+        defects = _provenance_verification_defects(root, updated, live)
+        if defects:
+            raise Refusal("self-check: " + "\n".join(defects))
+    except Exception:
+        if changed:
+            (root / FIXTURE).write_bytes(original)
+        raise
+    return ProvenanceApplyResult(changed, "final_verified", True, head, None)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("check", "apply"))
@@ -584,14 +840,36 @@ def main(argv: list[str] | None = None) -> int:
         "--since", help="Increment from this commit; default: fixture's last commit"
     )
     parser.add_argument("--allow-handover", action="store_true")
+    parser.add_argument(
+        "--advance-provenance",
+        action="store_true",
+        help=(
+            "run the explicit two-pass provenance transition; derives HEAD and its "
+            "fixture window from Git, so it cannot be combined with --since"
+        ),
+    )
     parser.add_argument("--round-label", help="Round annotation in stdout only")
     parser.add_argument("--guide", help="Guide annotation in stdout only")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     changed: list[str] = []
+    provenance: ProvenanceApplyResult | None = None
     try:
+        if args.advance_provenance and args.command != "apply":
+            raise Refusal("--advance-provenance is only valid with apply")
+        if args.advance_provenance and args.since is not None:
+            raise Refusal(
+                "--advance-provenance derives HEAD and the previous fixture commit "
+                "from Git; do not combine it with --since"
+            )
         if args.command == "apply":
-            changed = apply(args.root.resolve(), args.since, args.allow_handover)
+            if args.advance_provenance:
+                provenance = apply_with_provenance(
+                    args.root.resolve(), args.allow_handover
+                )
+                changed = provenance.changed_paths
+            else:
+                changed = apply(args.root.resolve(), args.since, args.allow_handover)
             defects: list[str] = []
         else:
             defects = check(args.root.resolve())
@@ -614,12 +892,35 @@ def main(argv: list[str] | None = None) -> int:
         "changed_paths": changed,
         "defects": defects,
     }
+    if args.advance_provenance:
+        result["provenance"] = (
+            {
+                "state": provenance.state,
+                "verified": provenance.verified,
+                "head": provenance.head,
+                "next_action": provenance.next_action,
+            }
+            if provenance is not None
+            else {
+                "state": "refused",
+                "verified": False,
+                "head": None,
+                "next_action": None,
+            }
+        )
     if args.round_label or args.guide:
         result.update(round_label=args.round_label, guide=args.guide)
     if args.json:
         print(json.dumps(result, indent=2))
     elif defects:
         print("\n".join(defects), file=sys.stderr)
+    elif provenance is not None and not provenance.verified:
+        print(
+            "context budget: interim outputs written; provenance is not verified. "
+            + str(provenance.next_action)
+        )
+    elif provenance is not None:
+        print(f"context budget: provenance verified; {len(changed)} files changed")
     else:
         print(f"context budget: {args.command} OK; {len(changed)} files changed")
     return status
