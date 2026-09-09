@@ -1185,9 +1185,8 @@ def _last_row(register: Path, header: str, *, step: str) -> list[str]:
     row = [cell.strip() for cell in lines[end - 1].strip().strip("|").split("|")]
     width = len(lines[start].strip().strip("|").split("|"))
     if len(row) != width:
-        raise RoundCloseError(
-            f"{step}: the last register row does not match its header"
-        )
+        kind = "iteration-ledger" if header == LEDGER_HEADER else "register"
+        raise RoundCloseError(f"{step}: the last {kind} row does not match its header")
     return row
 
 
