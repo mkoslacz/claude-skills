@@ -1549,9 +1549,22 @@ class ProgressStatusDisplayTests(unittest.TestCase):
     def test_the_live_ledger_reads_its_newest_observation(self) -> None:
         from tools import round_close
 
+        # Read the current ledger's expectation independently of the production
+        # selector. A fixed sentence would forbid the next legitimate observation.
+        header, body = parse_pipe_table(
+            ITERATION_LEDGER_PATH.read_text(encoding="utf-8")
+        )
+        self.assertEqual(header[0], "Iter")
+        observations = [
+            row for row in body if len(row) == len(header) and row[0].isdigit()
+        ]
+        self.assertTrue(observations, "the live ledger has no numeric observations")
+        newest = max(observations, key=lambda row: int(row[0]))
+        expected = newest[header.index("Progress")]
+        self.assertEqual(expected.split()[0], "**ELI5:**")
+        self.assertGreater(len(expected.split()), 1)
         self.assertEqual(
-            round_close.read_progress_cell(ITERATION_LEDGER_PATH),
-            "**ELI5:** wave 1 of 1, 1 of 1 cards implemented, Codex implementing, verification owed",
+            round_close.read_progress_cell(ITERATION_LEDGER_PATH), expected
         )
 
     def test_removing_the_emission_mechanism_reddens(self) -> None:
