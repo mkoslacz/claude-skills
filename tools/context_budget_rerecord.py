@@ -266,7 +266,9 @@ def narrative_component_defects(root: Path, budget: dict[str, Any]) -> list[str]
     return defects
 
 
-def component_clause(before: Measurement, live: Measurement) -> str:
+def component_clause(
+    before: Measurement, live: Measurement, skills: frozenset[str] | None = None
+) -> str:
     """Render every real mandatory-path byte change as a `path +N B (from -> to)`
     claim, so a regenerated `current_remeasure` entry states arithmetic measured
     rather than typed."""
@@ -277,8 +279,15 @@ def component_clause(before: Measurement, live: Measurement) -> str:
     # round 27's `references/artifact-roots.md` did, rendering `0 -> 2,011`
     # against a measured `1,834 -> 2,011` and making `apply` refuse its own
     # output for ever. The generator and its checker must read alike.
+    # Only a skill that carries some family's maximum can explain a family's
+    # movement, and `narrative_component_defects` checks every claim against
+    # that maximum skill's own path. Claiming a non-maximum member's growth —
+    # `conversion-review/SKILL.md` under `experience`, whose maximum is
+    # `legal-review` — is refused there as `off legal-review's path` (`F-127`).
     sizes: dict[str, tuple[int, int]] = {}
     for skill, current_paths in live.paths.items():
+        if skills is not None and skill not in skills:
+            continue
         previous_paths = before.paths.get(skill, {})
         for path in current_paths.keys() | previous_paths.keys():
             # Membership stays per-skill, so a claim is only ever made about a
@@ -344,7 +353,13 @@ def regenerate_current_remeasure(
         return entry
     if not provenance_matches_head(root, budget):
         return entry
-    clause = component_clause(before, live)
+    # The LIVE maxima, not the recorded ones: after a handover the family's
+    # maximum changes hands, and `narrative_component_defects` checks each
+    # claim against the skill that holds it *now*. Scoping by the recorded
+    # maximum keeps the outgoing skill's own growth in the clause and the
+    # guard then refuses it as `off <new maximum>'s path` (`F-127`).
+    maxima = frozenset(skill for _, skill in live.maxima.values())
+    clause = component_clause(before, live, maxima)
     return f"{entry.rstrip()}  ||  {clause}" if clause else entry
 
 
@@ -399,15 +414,23 @@ def updated_budget(
         record = spec[RECEIPT]
         components = record["component_deltas"]
         current_paths = live.paths[skill]
+        # The recorded receipt describes the maximum that held the family when it
+        # was written, so its components are validated against *that* skill's own
+        # path. On a handover the incoming skill has never read them, and checking
+        # the outgoing receipt against the incoming path refuses a receipt that was
+        # correct when recorded — `F-127`, measured as `conversion-review/SKILL.md
+        # (+554 B) off legal-review's path` while `legal-review` was taking over.
+        recorded_paths = live.paths.get(recorded[1], current_paths)
         for path, delta in components.items():
             handover = re.fullmatch(
                 rf"the {re.escape(family)} maximum changing hands from [a-z0-9-]+ to [a-z0-9-]+",
                 path,
             )
-            if not handover and path not in current_paths:
+            if not handover and path not in recorded_paths:
                 raise Refusal(
-                    f"{family}: component {path} ({delta:+,} B) off {skill}'s path "
-                    f"({current_paths.get(path, 0)} B); maxima {recorded[0]:,} -> {size:,} B"
+                    f"{family}: component {path} ({delta:+,} B) off {recorded[1]}'s "
+                    f"path ({recorded_paths.get(path, 0)} B); maxima "
+                    f"{recorded[0]:,} -> {size:,} B"
                 )
         previous_paths = before.paths.get(skill, {})
         for path in sorted(previous_paths.keys() | current_paths.keys()):
