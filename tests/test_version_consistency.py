@@ -154,7 +154,7 @@ SYNTHETIC_BUDGET_EXEMPTION = "synthetic-budget-region-entry"
 # state` names both commands, so a whole-file search passes on exactly the defect this
 # exists to catch.
 RELEASE_GATE_MARKERS = (
-    "is the release gate until a `tests.yml` run reports `jobs.total_count > 0`",
+    "The published local block is the permanent release gate.",
     "gh api repos/:owner/:repo/actions/workflows/tests.yml/runs",
     "never whole-account `gh run list`",
 )
@@ -897,7 +897,7 @@ class VersionConsistencyTests(unittest.TestCase):
     def test_every_gate_document_states_the_release_gate(self) -> None:
         # CR-01: no `tests.yml` run has ever produced a job, and none of the three
         # documents a contributor reads said so. Green local gates are the release gate
-        # until that changes, and this is the test that reddens when the statement goes.
+        # permanently under operator decision D5; this test reddens when the statement goes.
         self.assertEqual(
             release_gate_defects(ROOT),
             {},

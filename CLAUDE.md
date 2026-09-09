@@ -360,9 +360,10 @@ git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=err
 Diff `tools/concurrent_test_run.py`'s own failing-record-set block against the previous integration
 commit's block before trusting an unchanged count — a count is not a reading.
 
-**No CI run has ever executed this block.** Every recorded `.github/workflows/tests.yml` run
-concludes `failure` in the same second it started with zero jobs, so the block above
-is the release gate until a `tests.yml` run reports `jobs.total_count > 0`.
+**The published local block is the permanent release gate.** The operator confirmed on
+2026-09-09 that GitHub Actions billing for this private repository is unpaid. No CI run has
+executed this block: recorded `.github/workflows/tests.yml` runs fail immediately with zero jobs.
+The Python-matrix and force-push-exemption questions have no executing CI subject under this policy.
 Read CI workflow-scoped with `gh api repos/:owner/:repo/actions/workflows/tests.yml/runs`,
 never whole-account `gh run list`, which counts `Dependabot Updates` successes alongside this
 workflow's own failures.
@@ -531,17 +532,12 @@ guard.
   record is `state: active`. Every recorded `tests.yml` run concludes `failure` in the same second it
   started, with jobs `total_count: 0` and the check suite's `latest_check_runs_count: 0`;
   check-runs for HEAD is 0. Workflow-scoped, 0 of the newest 40 `tests.yml` runs concluded
-  success. **Actions billing on this private repo is a still-unconfirmed hypothesis, not a
-  measured cause.** Confirming it needs `gh api /users/mkoslacz/settings/billing/actions`, which
-  returns `404` with `needs the "user" scope` under the active token's `gist, read:org, repo,
-  workflow` scopes; unblocking it needs an operator running `gh auth refresh -h github.com -s
-  user`, which has not been run. What the current token DOES reach: Actions is `enabled: true`
-  with `allowed_actions: all`, the workflow's own record is `state: active` (so neither Actions
-  nor the workflow is disabled), and `Dependabot Updates` concludes `success` on this same repo
-  while every `tests.yml` run concludes `failure`. The `tests.yml` workflow record's `name` is its
-  own path (`.github/workflows/tests.yml`) even though the file declares `name: tests`, while
-  `Dependabot Updates`'s record carries a real name — evidence GitHub has never parsed this
-  workflow's `name:` at all. Re-read CI with the workflow-scoped `gh api
+  success. **The operator confirmed on 2026-09-09 that Actions billing on this private repository
+  is unpaid** (`D-61` in the cycle decision register). This is operator-confirmed cause, not an
+  independently measured billing response. The published local gate block is the permanent release
+  gate; the operator settled the Python-matrix and force-push-exemption questions on the same fact
+  that no CI runs them. No authentication refresh, payment or visibility change is required or
+  proposed. Re-read workflow state with the workflow-scoped `gh api
   repos/:owner/:repo/actions/workflows/tests.yml/runs`, never the whole-account `gh run list
   --limit 40 --json conclusion` — that command counts `Dependabot Updates` successes alongside
   `tests.yml` failures and reads 6 successes when `tests.yml` itself has 0. **Green local gates
