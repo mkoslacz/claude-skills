@@ -217,12 +217,38 @@ class DurableProjectionTests(unittest.TestCase):
         with self.assertRaises(ProjectionRefused):
             project_artifact(root, "docs/missing.md", commit)
 
-    def test_manual_cost_vector_is_refused(self) -> None:
+    def test_manual_cost_vector_with_valid_receipt_uses_only_receipt_values(
+        self,
+    ) -> None:
         root, commit, _ = self._committed_fixture(
             manual="- **Cost vector:** launches 1\n"
         )
+        projection = project_artifact(root, "docs/report.md", commit)
+        self.assertEqual(projection["cost_vector"]["coordination"]["launches"], 13)
+
+    def test_manual_cost_vector_without_receipt_is_refused(self) -> None:
+        root, _, _ = self._committed_fixture(manual="- **Cost vector:** launches 1\n")
+        artifact = root / "docs" / "report.md"
+        text = artifact.read_text()
+        start = text.index("```json")
+        end = text.index("```", start + len("```json")) + len("```")
+        artifact.write_text(text[:start] + text[end:])
+        self._git(root, "add", "docs/report.md")
+        self._git(root, "commit", "-q", "-m", "remove receipt")
+        commit = self._git(root, "rev-parse", "HEAD")
         with self.assertRaises(ProjectionRefused):
             project_artifact(root, "docs/report.md", commit)
+
+    def test_manual_cost_vector_with_stale_digest_is_refused(self) -> None:
+        root, _, _ = self._committed_fixture(manual="- **Cost vector:** launches 1\n")
+        artifact = root / "docs" / "report.md"
+        artifact.write_text(artifact.read_text().replace("launches 1", "launches 99"))
+        self._git(root, "add", "docs/report.md")
+        self._git(root, "commit", "-q", "-m", "change bullet without receipt digest")
+        with self.assertRaises(ProjectionRefused):
+            project_artifact(
+                root, "docs/report.md", self._git(root, "rev-parse", "HEAD")
+            )
 
 
 if __name__ == "__main__":

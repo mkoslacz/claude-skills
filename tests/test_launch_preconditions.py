@@ -979,8 +979,7 @@ class ParseOwnershipTests(unittest.TestCase):
 
 
 class HeadResolutionTests(unittest.TestCase):
-    """The Mandatory HEAD precondition's one authorised recovery, against real git
-    repositories built fresh per test."""
+    """The read-only HEAD comparison, against real repositories built per test."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -999,18 +998,25 @@ class HeadResolutionTests(unittest.TestCase):
         _commit(self.repo, "a.txt", "a")
         self.assertFalse(resolves_to_commit(self.repo, "0" * 40))
 
-    def test_a_clean_ancestor_tree_fast_forwards(self) -> None:
+    def test_a_clean_ancestor_tree_reports_mismatch_without_writing(self) -> None:
         first = _commit(self.repo, "a.txt", "a")
         second = _commit(self.repo, "b.txt", "b")
         _git(self.repo, "checkout", "-q", first)
         self.assertEqual(head_sha(self.repo), first)
+        before_tree = _git(self.repo, "write-tree").stdout
+        before_status = _git(self.repo, "status", "--porcelain").stdout
         final_head, note = resolve_head(self.repo, second)
-        self.assertEqual(final_head, second)
+        self.assertEqual(final_head, first)
         self.assertIsNotNone(note)
         assert note is not None
         self.assertIn(first, note)
         self.assertIn(second, note)
-        self.assertEqual(head_sha(self.repo), second)
+        self.assertIn("base mismatch", note)
+        self.assertEqual(head_sha(self.repo), first)
+        self.assertEqual(_git(self.repo, "write-tree").stdout, before_tree)
+        self.assertEqual(_git(self.repo, "status", "--porcelain").stdout, before_status)
+        self.assertFalse((self.repo / ".git" / "ORIG_HEAD").exists())
+        self.assertFalse((self.repo / "b.txt").exists())
 
     def test_a_dirty_ancestor_tree_does_not_auto_recover(self) -> None:
         first = _commit(self.repo, "a.txt", "a")
@@ -1020,7 +1026,8 @@ class HeadResolutionTests(unittest.TestCase):
         self.assertFalse(is_clean(self.repo))
         final_head, note = resolve_head(self.repo, second)
         self.assertEqual(final_head, first)
-        self.assertIsNone(note)
+        self.assertIn("base mismatch", note or "")
+        self.assertEqual((self.repo / "a.txt").read_text(), "uncommitted edit")
         self.assertNotEqual(final_head, second)
 
     def test_a_divergent_tree_does_not_auto_recover(self) -> None:
@@ -1035,7 +1042,7 @@ class HeadResolutionTests(unittest.TestCase):
         self.assertFalse(is_ancestor(self.repo, divergent_head, expected_base))
         final_head, note = resolve_head(self.repo, divergent_head)
         self.assertEqual(final_head, expected_base)
-        self.assertIsNone(note)
+        self.assertIn("base mismatch", note or "")
         self.assertNotEqual(final_head, divergent_head)
 
 
@@ -1122,7 +1129,7 @@ class MainCliInProcessTests(unittest.TestCase):
         self.assertNotIn("base mismatch", err)
         self.assertNotIn(actual_head, err)
 
-    def test_a_fast_forward_recovery_still_exits_zero_and_reports_the_move(
+    def test_an_ancestor_mismatch_refuses_without_moving_head(
         self,
     ) -> None:
         first = _commit(self.repo, "a.txt", "a")
@@ -1131,11 +1138,11 @@ class MainCliInProcessTests(unittest.TestCase):
         code, _, err = self.run_main(
             ["--expected-base", second, "--root", str(self.repo)]
         )
-        self.assertEqual(code, 0, err)
-        self.assertIn("fast-forwarded", err)
+        self.assertEqual(code, 1, err)
+        self.assertIn("base mismatch", err)
         self.assertIn(first, err)
         self.assertIn(second, err)
-        self.assertEqual(head_sha(self.repo), second)
+        self.assertEqual(head_sha(self.repo), first)
 
 
 class ShippedEntryPointSubprocessTests(unittest.TestCase):

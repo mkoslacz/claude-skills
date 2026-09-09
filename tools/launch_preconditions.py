@@ -9,9 +9,8 @@ existing shared/sequential workspace in the orchestrator's pre-dispatch run:
 1. **Disjoint ownership** — no path is claimed by more than one agent's declared
    file list.
 2. **The base commit** — that existing workspace already sits on the expected base.
-   The one authorised recovery from the reference this tool implements: a clean tree
-   whose HEAD is an ancestor of the expected base fast-forwards (`git merge
-   --ff-only`) and proceeds; a divergent or dirty tree stops. Isolated agent
+   This is a comparison only: any mismatch stops without changing HEAD, the index
+   or the working tree. The orchestrator provisions an exact-base checkout. Isolated agent
    workspaces do not exist before launch; their prompts carry the copied post-launch
    HEAD/recovery block instead of routing through this pre-dispatch tool.
 3. **Admission freshness** — every collection named by `--admission-collection`
@@ -709,25 +708,11 @@ def resolves_to_commit(root: Path, revision: str) -> bool:
 
 
 def resolve_head(root: Path, expected_base: str) -> tuple[str, str | None]:
-    """(final HEAD, a fast-forward note or None) implementing the reference's one
-    authorised recovery. Returns the HEAD unresolved and no note when the tree
-    already sits on `expected_base`, when it cannot be recovered automatically
-    (dirty or divergent), or when the attempted fast-forward itself fails —
-    the caller compares the returned HEAD against `expected_base` either way,
-    so a failed or skipped recovery still surfaces as a base mismatch.
-    """
+    """Return the observed HEAD and its mismatch, without mutating the checkout."""
     actual = head_sha(root)
     if actual == expected_base:
         return actual, None
-    if not is_clean(root):
-        return actual, None
-    if not is_ancestor(root, actual, expected_base):
-        return actual, None
-    merge = _git(root, "merge", "--ff-only", expected_base)
-    if merge.returncode != 0:
-        return actual, None
-    new_head = head_sha(root)
-    return new_head, f"fast-forwarded {actual} -> {new_head}"
+    return actual, f"base mismatch: expected {expected_base}, HEAD is {actual}"
 
 
 def admission_breaches(root: Path, collections: Sequence[Path]) -> list[str]:
@@ -826,19 +811,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         breaches += 1
     else:
-        final_head, recovery_note = resolve_head(args.root, args.expected_base)
-        if recovery_note:
-            print(recovery_note, file=sys.stderr)
+        final_head, mismatch = resolve_head(args.root, args.expected_base)
         if final_head != args.expected_base:
-            print(
-                f"base mismatch: expected {args.expected_base}, HEAD is {final_head} "
-                "(clean-ancestor fast-forward was not applicable or did not resolve it)",
-                file=sys.stderr,
-            )
+            print(mismatch, file=sys.stderr)
             breaches += 1
 
-    # After the base check, never before it: an admitted clean-ancestor recovery
-    # moves the HEAD the collection has to reach.
+    # Both checks observe the same checkout; neither repairs or moves it.
     for breach in admission_breaches(args.root, args.admission_collection):
         print(breach, file=sys.stderr)
         breaches += 1

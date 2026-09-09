@@ -309,13 +309,10 @@ def project_artifact(root: Path, artifact_path: str, commit: str) -> dict[str, A
         raise ProjectionRefused(
             "runtime cost receipt artifact path differs from requested artifact"
         )
-    # A manually typed cost row is not an evidence source, even if it happens
-    # to repeat the values in the receipt.
-    without_fences = JSON_FENCE_RE.sub("", text)
-    if re.search(
-        r"^[-*]\s+\*\*Cost vector:?\*\*", without_fences, re.MULTILINE | re.IGNORECASE
-    ):
-        raise ProjectionRefused("manual cost vector is not runtime receipt evidence")
+    # The template's human-readable Cost vector bullet may accompany this valid,
+    # digest-matched receipt. It supplies no projected value: missing, invalid or
+    # stale receipt evidence has already refused above, and _cost_vector reads
+    # only the receipt even when the bullet contradicts it (operator D1-A).
     handoff = _handoff(text)
     state = _field(handoff, "State")
     next_action = _field(handoff, "Next")
