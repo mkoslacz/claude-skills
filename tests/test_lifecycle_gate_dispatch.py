@@ -45,6 +45,83 @@ SOURCE_WITH_MARKER = """# Review
 
 
 @test_level(E2E_LEVEL)
+class CycleStateHookTests(unittest.TestCase):
+    def repository(self) -> Path:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.git(root, "init", "-q")
+        self.git(root, "config", "user.email", "test@example.invalid")
+        self.git(root, "config", "user.name", "Hook test")
+        (root / "README.md").write_text("seed\n")
+        self.git(root, "add", "README.md")
+        self.git(root, "commit", "-q", "-m", "seed")
+        self.git(root, "config", "core.hooksPath", str(ROOT / "hooks"))
+        return root
+
+    @staticmethod
+    def git(root: Path, *args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-C", str(root), *args], text=True
+        ).strip()
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_real_hook_refuses_cycle_state_commits_at_both_roots(self) -> None:
+        for path in (
+            "docs/cycle-state/failures.md",
+            "docs/plumbrule/cycle-state/failures.md",
+        ):
+            with self.subTest(path=path):
+                root = self.repository()
+                before = self.git(root, "rev-parse", "HEAD")
+                target = root / path
+                target.parent.mkdir(parents=True)
+                target.write_text("# Failure register\n")
+                self.git(root, "add", "--", path)
+                result = subprocess.run(
+                    ["git", "-C", str(root), "commit", "-m", "unadmitted register"],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+                self.assertIn(path, result.stderr)
+                self.assertIn("lifecycle_gate_dispatch.py", result.stderr)
+                self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+                self.assertEqual(
+                    path, self.git(root, "diff", "--cached", "--name-only")
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_cycle_state_dispatch_includes_the_report_reader(self) -> None:
+        for path in (
+            "docs/cycle-state/failures.md",
+            "docs/plumbrule/cycle-state/failures.md",
+        ):
+            with self.subTest(path=path):
+                root = self.repository()
+                target = root / path
+                target.parent.mkdir(parents=True)
+                target.write_text("# Failure register\n")
+                self.git(root, "add", "--", path)
+                plan = dispatch.derive_staged_gate_plan(root, [path])
+                self.assertTrue(plan.executable, plan)
+                self.assertIn(dispatch.GateId.REPORT_READER, plan.gates)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_real_hook_keeps_an_ordinary_documentation_commit_available(self) -> None:
+        root = self.repository()
+        (root / "README.md").write_text("updated\n")
+        self.git(root, "add", "README.md")
+        result = subprocess.run(
+            ["git", "-C", str(root), "commit", "-m", "ordinary docs"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual("", self.git(root, "status", "--porcelain"))
+
+
+@test_level(E2E_LEVEL)
 class LifecycleGateDispatchTests(unittest.TestCase):
     def git(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(

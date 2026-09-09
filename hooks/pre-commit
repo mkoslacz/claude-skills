@@ -14,7 +14,7 @@ staged_paths="$(git -c core.fsmonitor=false -c core.hooksPath=/dev/null \
 offending_paths=()
 while IFS= read -r path; do
   case "$path" in
-    docs/audits/*.md|docs/impl-guides/*.md|docs/plumbrule/audits/*.md|docs/plumbrule/impl-guides/*.md)
+    docs/audits/*.md|docs/impl-guides/*.md|docs/plumbrule/audits/*.md|docs/plumbrule/impl-guides/*.md|docs/cycle-state/*.md|docs/plumbrule/cycle-state/*.md)
       offending_paths+=("$path")
       ;;
   esac
