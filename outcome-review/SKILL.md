@@ -23,6 +23,13 @@ lossless check after saving. This skill closes nothing, reopens nothing, and nev
 outcome — a result travels forward as a new row, exactly as the `IV-nn` downgrade rule already
 requires.
 
+Before allocating the outcome report, read `references/artifact-roots.md`, resolve the audit
+directory once, and reuse its literal path for the report, self-references, Handoff, and commands.
+Preserve existing source and predecessor paths exactly; `{audit-directory}` below means that
+resolved path.
+Legacy-form paths inside fenced templates are compatibility examples; replace their new-output
+occurrences with that resolved directory before saving.
+
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the report metadata.
 
 ## Why this skill exists
@@ -351,8 +358,8 @@ of Handoff Scope. The known legacy proposal is:
 | `docs/audits/outcome-review-latest-changes-review-20260807-1305-20260807-1728.md#EFF-01` | operator may reject after explicit confirmation | `docs/impl-guides/operator-findings-20260807-1423-design-prototype-comment-controls-impl-guide-20260807-1423.md#IMPL-03` | `docs/impl-guides/operator-findings-20260807-1423-design-prototype-comment-controls-impl-guide-20260807-1423-verify-report-20260807-1643.md#IMPL-03` | the verified direct-change contract no longer rejects a fresh source finding whose `Read how` is manual-only |
 | `docs/audits/outcome-review-latest-changes-review-20260807-1305-20260807-1728.md#EFF-02` | operator may reject after explicit confirmation | `docs/impl-guides/operator-findings-20260807-1423-design-prototype-comment-controls-impl-guide-20260807-1423.md#IMPL-03` | `docs/impl-guides/operator-findings-20260807-1423-design-prototype-comment-controls-impl-guide-20260807-1423-verify-report-20260807-1643.md#IMPL-03` | the verified direct-change contract no longer rejects non-English repository-facing prose in a fresh source report |
 
-If the operator confirms, a later session writes a new timestamped decision report under
-`docs/audits/` following `references/review-lifecycle.md#finding-decisions`. Until then both refs
+If the operator confirms, a later session writes a new timestamped decision report under the
+resolved audit directory following `references/review-lifecycle.md#finding-decisions`. Until then both refs
 remain open. A live card still blocks rejection; this proposal cannot override planned work.
 
 ## Out of scope, and said out loud
@@ -377,7 +384,7 @@ like a measurement.
 
 ## Report format
 
-Save as `docs/audits/outcome-review-{source-report-name}-YYYYMMDD-HHMM.md` and display in chat.
+Save as `{audit-directory}/outcome-review-{source-report-name}-YYYYMMDD-HHMM.md` and display in chat.
 `{source-report-name}` is the source report's basename without its extension. The minute stamp is the
 round's identity: a re-measurement writes a **new** file and never edits or overwrites a committed
 one. Two runs inside the same minute collide and fail closed on the immutability guard; write the
@@ -536,7 +543,7 @@ named exclusions already carry.
 ## Next step after the report
 
 Findings feed the normal loop, like any other review report:
-`/impl-guide docs/audits/outcome-review-{source-report-name}-YYYYMMDD-HHMM.md` in a **new session**.
+`/impl-guide {audit-directory}/outcome-review-{source-report-name}-YYYYMMDD-HHMM.md` in a **new session**.
 
 ## Guidelines
 

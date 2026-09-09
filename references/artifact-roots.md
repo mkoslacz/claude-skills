@@ -37,6 +37,8 @@ paths and never rewrites, moves, copies, or implicitly migrates an artifact.
 Leave artifacts in both roots in place. Readers discover both without preference
 and refuse only a duplicate canonical identity, as the reader authority specifies.
 
-The two initial writers governed here are `operator-brief` and `impl-guide`.
-Remaining skill migrations are deliberately a later round, not permission to widen
-this boundary.
+Every skill that allocates a new lifecycle artifact resolves its destination here
+before naming that artifact. Skills that only read, route, or edit an existing
+artifact keep its exact path and use the reader authority instead; non-lifecycle
+outputs such as `docs/learnings/`, `docs/context/`, and vault session notes are
+outside this writer boundary.

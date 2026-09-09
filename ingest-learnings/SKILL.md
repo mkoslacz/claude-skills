@@ -23,17 +23,26 @@ findings, and it does so through that ordinary source-report contract: stable ID
 expected-effect row per finding, a five-field Handoff, the lossless check, and Git history. It never
 closes or reopens existing work.
 
+Before allocating the ingest report, read `references/artifact-roots.md`, resolve the audit
+directory once, and reuse its literal path for the report, self-references, Handoff, and commands.
+Preserve existing source and predecessor paths exactly; `{audit-directory}` below means that
+resolved path.
+Legacy-form paths inside fenced templates are compatibility examples; replace their new-output
+occurrences with that resolved directory before saving.
+
 ## Repository boundary
 
 Run in the toolkit repository. Resolve the current working directory strictly and require all of
 `version.txt`, `references/finding_guard.py`, `references/learning_report_guard.py`,
-`docs/audits/`, and `docs/learnings/` beneath it. Stop before reading or writing when any marker is
-absent. Do not redirect output into a target project and do not infer another checkout.
+and `docs/learnings/` beneath it. Stop before reading or writing when any marker is absent. The
+resolved audit directory may be absent in a repository with no lifecycle history; create it only
+when this invocation emits its report. Do not redirect output into a target project and do not
+infer another checkout.
 
-`docs/learnings/` is the input corpus and is outside the lifecycle graph: the guard scans
-`docs/audits/` and `docs/impl-guides/`, not learning documents. A learning therefore owns no graph
-identity. This skill promotes selected entries by writing an ordinary source report under
-`docs/audits/`; it never edits the learning file to make it active.
+`docs/learnings/` is the input corpus and is outside the lifecycle graph: the guard scans both
+declared lifecycle roots, not learning documents. A learning therefore owns no graph identity.
+This skill promotes selected entries by writing an ordinary source report under the resolved audit
+directory; it never edits the learning file to make it active.
 
 ## Reconstruct state from Markdown every run
 
@@ -51,8 +60,8 @@ cache, or second graph. Derive the entire intake state in memory from two Markdo
    canonical fingerprint exists. The producer's strict barrier makes recurrence unlikely; this
    consumer preflight is the fail-safe, not a second normalization.
 2. Enumerate committed prior reports with the fixed trusted command
-   `git ls-tree -r --name-only HEAD -- docs/audits`. Retain only paths matching
-   `docs/audits/operator-findings-*.md`, read each retained blob from `HEAD` with
+   `git ls-tree -r --name-only HEAD -- docs/{,plumbrule/}audits`. Retain only paths whose
+   basename matches `operator-findings-*.md`, read each retained blob from `HEAD` with
    `git show HEAD:<path>` using the Git-enumerated path as one argv element, and parse a report only
    when its metadata source names `docs/learnings/` and it has an ordinary source report plus
    `## Learning decisions`. Only blobs reachable from `HEAD` are prior decision state. Ignore every
@@ -64,6 +73,8 @@ cache, or second graph. Derive the entire intake state in memory from two Markdo
    earlier exact report in `Supersedes`. Refuse ambiguous timestamps, a missing predecessor, or two
    conflicting current rows instead of choosing silently. A malformed or ambiguous committed
    history stops the invocation before a state decision, report timestamp, or finding ID exists.
+   The retired `git ls-tree -r --name-only HEAD -- docs/audits` spelling is a legacy-only example,
+   not the command to run.
 
 ### Canonical entry fingerprint
 
@@ -99,7 +110,11 @@ second full-corpus algorithm beside it.
 Committed `HEAD` remains the only durable decision map, but a prior green invocation may have lacked
 commit authority and deliberately left one report unstaged. Before selecting pending entries,
 enumerate audit-tree changes with the fixed trusted command
-`git status --porcelain=v1 -z -- docs/audits`. Apply this separate pending-durability rule:
+`git status --porcelain=v1 -z -- docs/{,plumbrule/}audits`.
+Apply this separate pending-durability rule:
+
+The retired `git status --porcelain=v1 -z -- docs/audits` spelling is a legacy-only example, not
+the command to run.
 
 - With no audit-tree change, continue from the committed map.
 - With exactly one untracked path matching the ordinary learning-ingest report name, treat it as a
@@ -207,7 +222,7 @@ source evidence and never become the finding's executable expected effect.
 
 When at least one new decision must be recorded, choose one minute-stamped path:
 
-`docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md`
+`{audit-directory}/operator-findings-YYYYMMDD-HHMM-{short-scope}.md`
 
 Use `learning-ingest` in the short scope (add a concise target suffix only to avoid a same-minute
 collision). One invocation writes at most one report. Create it exclusively and never overwrite a

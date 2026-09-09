@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from hashlib import sha256
 from pathlib import Path
 
 from tests.gate_scope import (
@@ -24,17 +25,209 @@ load_tests = gate_scope_load_tests()
 
 ROOT = Path(__file__).resolve().parents[1]
 ROOTS_REFERENCE = ROOT / "references" / "artifact-roots.md"
-SKILL_PATHS = (ROOT / "impl-guide" / "SKILL.md", ROOT / "operator-brief" / "SKILL.md")
-LEGACY_REPORT = """# Review
+LEGACY_DIRECTORY_LITERAL = re.compile(
+    r"docs/(?:audits|impl-guides)(?=/|[\s`'\"),;:\]}]|\.(?=\s|$)|$)"
+)
+FENCE_MARKER = re.compile(r"^\s*(`{3,}|~{3,})")
+WRITER_OUTPUTS = {
+    "conversion-review/SKILL.md": (
+        "{audit-directory}/conversion-review-report-v{N}.md",
+    ),
+    "extended-code-review/SKILL.md": ("{audit-directory}/code-review-report-v{N}.md",),
+    "impl-guide/SKILL.md": (
+        "{audit-directory}/operator-findings-YYYYMMDD-HHMM.md",
+        "{audit-directory}/operator-decisions-YYYYMMDD-HHMM.md",
+        "Create the resolved implementation-guide directory",
+        "substitute every legacy-form save template below",
+    ),
+    "impl-verify/SKILL.md": (
+        "{implementation-guide-directory}/{scope-stem}-verify-report-YYYYMMDD-HHMM.md",
+    ),
+    "ingest-learnings/SKILL.md": (
+        "{audit-directory}/operator-findings-YYYYMMDD-HHMM-{short-scope}.md",
+    ),
+    "latest-changes-review/SKILL.md": (
+        "{audit-directory}/latest-changes-review-YYYYMMDD-HHMM.md",
+    ),
+    "legal-review/SKILL.md": ("{audit-directory}/legal-review-report-v{N}.md",),
+    "merge-reviews/SKILL.md": ("{audit-directory}/merged-review-v{N}.md",),
+    "open-threads/SKILL.md": ("{audit-directory}/open-threads-YYYYMMDD-HHMM.md",),
+    "operator-brief/SKILL.md": (
+        "{audit-directory}/operator-findings-YYYYMMDD-HHMM-{short-scope}.md",
+        "must be replaced with the resolved directory before saving",
+    ),
+    "outcome-review/SKILL.md": (
+        "{audit-directory}/outcome-review-{source-report-name}-YYYYMMDD-HHMM.md",
+    ),
+    "pragmatic-review/SKILL.md": ("{audit-directory}/pragmatic-review-report-v{N}.md",),
+    "product-review/SKILL.md": ("{audit-directory}/product-review-report-v{N}.md",),
+    "redo-code-review/SKILL.md": ("{audit-directory}/code-review-report-v{N+1}.md",),
+    "review-cycle/SKILL.md": (
+        "{audit-directory}/operator-findings-YYYYMMDD-HHMM-{short-scope}.md",
+        "{implementation-guide-directory}/review-cycle-{pipeline}-YYYYMMDD-HHMM.md",
+        "{implementation-guide-directory}/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md",
+    ),
+    "start-impl/SKILL.md": (
+        "{implementation-guide-directory}/{scope-stem}-impl-report-YYYYMMDD-HHMM.md",
+    ),
+    "tests-review/SKILL.md": ("{audit-directory}/tests-review-report-v{N}.md",),
+    "ux-review/SKILL.md": ("{audit-directory}/ux-review-report-v{N}.md",),
+    "vault-review/SKILL.md": (
+        "{bot-workspace}/{audit-directory}/vault-review-report-v{N}.md",
+    ),
+}
+NON_WRITER_SKILLS = {
+    "add-to-cycle/SKILL.md",
+    "brain-memory/SKILL.md",
+    "guide-me/SKILL.md",
+    "handover/SKILL.md",
+    "kickstart/SKILL.md",
+    "learn-project/SKILL.md",
+    "memory-curate/SKILL.md",
+    "progress-status/SKILL.md",
+    "session-learnings/SKILL.md",
+    "session-wrap-up/SKILL.md",
+    "toolkit-help/SKILL.md",
+}
+# Exact fingerprints of the reviewed examples, schemas, compatibility templates, and
+# dated history that intentionally retain legacy-form paths. Count plus digest makes
+# every retained line part of the contract without duplicating long templates here.
+EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
+    "conversion-review/SKILL.md": (
+        2,
+        "aadd05b5619cf7748db4ae2d81fba6e6a7f00a72b1cb6991e9899bd8bedf5bdb",
+    ),
+    "extended-code-review/SKILL.md": (
+        4,
+        "583b468edfb966b824cf9221af46bf6b7df598f7dc9e193765241a576304a536",
+    ),
+    "impl-guide/SKILL.md": (
+        5,
+        "1afde012f5d6d5a5180c1d8032553823ddba13b9f8dc37252d876aba25b9408f",
+    ),
+    "impl-verify/SKILL.md": (
+        5,
+        "c0c72214553ce0675a54c239001ad8a074350c7949ba4b373a174caacbdd22f0",
+    ),
+    "ingest-learnings/SKILL.md": (
+        5,
+        "4ee08749cf83c0e2e2cc49bd296a9e8edc594e4d33713a8038f6cfa523312ce7",
+    ),
+    "latest-changes-review/SKILL.md": (
+        4,
+        "bc5665fd126cbe7986f10ece99599f93015d0e190f4ec61684f0c82918535536",
+    ),
+    "legal-review/SKILL.md": (
+        2,
+        "dbb9d2b5bc49d5aaba078a2105c3f7ef68241de0f2d786b16de406610aed185b",
+    ),
+    "merge-reviews/SKILL.md": (
+        3,
+        "42438b909fa132cff804b0e0c17f4d85b03532e93bea23d500d6972304d53bfa",
+    ),
+    "open-threads/SKILL.md": (
+        2,
+        "ea833951bff855dcd59ab60559d940ec5048c0987428947ef7df94b575fd6292",
+    ),
+    "operator-brief/SKILL.md": (
+        3,
+        "2f39d392fda192dd8639b31728c42b20c708bf18ccb032e671012d285e7e644b",
+    ),
+    "outcome-review/SKILL.md": (
+        18,
+        "c138ab4c0b1e71f760e2ce7cc459a7f92cecc2efee8864f5a9bd55c7dbbc7107",
+    ),
+    "pragmatic-review/SKILL.md": (
+        4,
+        "7bee4396ac9086444b3ecb2ddd141dbab627fb14919b9e957e3e7718f1f95ce3",
+    ),
+    "product-review/SKILL.md": (
+        3,
+        "ecca4b7f3dee22e3f90713c6f7e84568ac8efdece300ea1481956f25f7788a73",
+    ),
+    "redo-code-review/SKILL.md": (
+        2,
+        "3a496e35d155e8a8046d23ea7d1fab48ae6028a5be13333a784d6dcde9e12a18",
+    ),
+    "review-cycle/SKILL.md": (
+        7,
+        "1aab8ef5aea1927f6472d2db7c93b99915b70777d41ba07a8c0e8e90a89a8f2f",
+    ),
+    "session-wrap-up/SKILL.md": (
+        2,
+        "0198ef8d8eb98012b1cbe767de3c533aeb8b16d03c0fa9f94fc3b2f5d611c3b4",
+    ),
+    "start-impl/SKILL.md": (
+        8,
+        "abccbec7441b1035b3eb497620bfeb943268eebb782c6bca8be3ecb2e2b29a0b",
+    ),
+    "tests-review/SKILL.md": (
+        4,
+        "c84480a787626b6317778558f90830f56cf3ab233bd108cbfc878da2d3054883",
+    ),
+    "ux-review/SKILL.md": (
+        2,
+        "844b6d77d63f632c346b20b5da3fdb2d7bb7c2a657e6776f9c85d63f836e0ff7",
+    ),
+    "vault-review/SKILL.md": (
+        4,
+        "f613e7df5a86b2f165830fab23685c2448cb135b30390fad401a964ef12430c7",
+    ),
+}
+
+
+def legacy_literal_records(text: str) -> tuple[str, ...]:
+    """Bind every legacy literal to its raw Markdown and immediate context."""
+
+    lines = text.splitlines()
+    records: list[str] = []
+    fence_character: str | None = None
+    fence_length = 0
+
+    def neighbouring_nonblank(index: int, direction: int) -> str:
+        index += direction
+        while 0 <= index < len(lines):
+            if lines[index].strip():
+                return lines[index]
+            index += direction
+        return ""
+
+    for index, line in enumerate(lines):
+        marker_match = FENCE_MARKER.match(line)
+        if marker_match:
+            marker = marker_match.group(1)
+            if fence_character is None:
+                fence_character = marker[0]
+                fence_length = len(marker)
+            elif marker[0] == fence_character and len(marker) >= fence_length:
+                fence_character = None
+                fence_length = 0
+            continue
+        if not LEGACY_DIRECTORY_LITERAL.search(line):
+            continue
+        records.append(
+            "\0".join(
+                (
+                    "fenced" if fence_character is not None else "prose",
+                    neighbouring_nonblank(index, -1),
+                    line,
+                    neighbouring_nonblank(index, 1),
+                )
+            )
+        )
+    return tuple(records)
+
+
+REPORT_TEMPLATE = """# Review
 
 ## Findings
 | ID | Severity | Problem |
 |---|---|---|
-| CR-01 | medium | legacy artifact remains readable |
+| {finding_id} | medium | {problem} |
 
 ## Handoff
 - Source: `operator request`
-- Scope: `CR-01`
+- Scope: `{finding_id}`
 - State: `reviewed`
 - Evidence: `committed`
 - Next: `none`
@@ -88,46 +281,57 @@ class ArtifactRootWriterContractTests(unittest.TestCase):
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     @test_level(UNIT_LEVEL)
-    def test_both_initial_writers_resolve_before_allocating_new_paths(self) -> None:
-        required_outputs = {
-            "impl-guide/SKILL.md": (
-                "{audit-directory}/operator-findings-YYYYMMDD-HHMM.md",
-                "{audit-directory}/operator-decisions-YYYYMMDD-HHMM.md",
-                "Create the resolved implementation-guide directory",
-                "substitute every legacy-form save template below",
-            ),
-            "operator-brief/SKILL.md": (
-                "{audit-directory}/operator-findings-YYYYMMDD-HHMM-{short-scope}.md",
-                "must be replaced with the resolved directory before saving",
-            ),
-        }
-        allowed_legacy_example_lines = {
-            "impl-guide/SKILL.md": (
-                "docs/audits/code-review-report-v3.md. Optional execution hint `--runtime-profile",
-                "- `docs/audits/code-review-report-v3.md`",
-                "- `docs/audits/product-review-report-v1.md`",
-                "with a trailing slash (`docs/audits/`), never a `YYYYMMDD-HHMM` or `NN-NN` placeholder run no writer",
-                "that same trailing slash directory boundary (`docs/audits/`), never the `YYYYMMDD-HHMM` placeholder",
-            ),
-            "operator-brief/SKILL.md": (
-                "competitor's document and an existing artifact in `docs/audits/` are all content you did not",
-                "| `docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md#OP-01` | {observable} | `{executable command}` | {baseline value} |",
-                "- Next: `/impl-guide docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md {floor}{PROFILE} --goal`",
-            ),
-        }
+    def test_all_lifecycle_writers_resolve_before_allocating_new_paths(self) -> None:
         defects: list[str] = []
-        for path in SKILL_PATHS:
-            relative = path.relative_to(ROOT).as_posix()
+        all_skills = {
+            path.relative_to(ROOT).as_posix() for path in ROOT.glob("*/SKILL.md")
+        }
+        classified_skills = set(WRITER_OUTPUTS) | NON_WRITER_SKILLS
+        if classified_skills != all_skills:
+            defects.append(
+                "writer/non-writer inventory differs from installed skills: "
+                f"classified={sorted(classified_skills)!r}, installed={sorted(all_skills)!r}"
+            )
+        overlap = set(WRITER_OUTPUTS) & NON_WRITER_SKILLS
+        if overlap:
+            defects.append(
+                f"skills classified as both writer and non-writer: {sorted(overlap)!r}"
+            )
+        resolving_skills = {
+            path.relative_to(ROOT).as_posix()
+            for path in ROOT.glob("*/SKILL.md")
+            if "references/artifact-roots.md" in path.read_text(encoding="utf-8")
+        }
+        if resolving_skills != set(WRITER_OUTPUTS):
+            defects.append(
+                "writer inventory differs from root resolvers: "
+                f"{sorted(resolving_skills)!r}"
+            )
+        for relative, required_outputs in WRITER_OUTPUTS.items():
+            path = ROOT / relative
             text = path.read_text(encoding="utf-8")
             reference_at = text.find("references/artifact-roots.md")
-            allocation_at = min(
-                position
-                for token in ("before allocating", "Before allocating", "Promote only")
-                if (position := text.find(token)) >= 0
+            if text.count("references/artifact-roots.md") != 1:
+                defects.append(
+                    f"{relative} does not cite the writer authority exactly once"
+                )
+            first_output_at = min(
+                (
+                    text.find(token)
+                    for token in required_outputs
+                    if text.find(token) >= 0
+                ),
+                default=-1,
             )
-            if reference_at < 0 or reference_at > allocation_at:
+            if (
+                reference_at < 0
+                or first_output_at < 0
+                or reference_at > first_output_at
+            ):
                 defects.append(f"{relative} does not resolve roots before allocation")
-            resolution = text[reference_at : reference_at + 600].lower()
+            resolution = " ".join(
+                text[reference_at : reference_at + 750].lower().split()
+            )
             defects.extend(
                 f"{relative} omits {token!r} from root resolution"
                 for token in ("resolve", "once", "preserve existing source")
@@ -135,62 +339,118 @@ class ArtifactRootWriterContractTests(unittest.TestCase):
             )
             defects.extend(
                 f"{relative} omits resolved output {token!r}"
-                for token in required_outputs[relative]
+                for token in required_outputs
                 if token not in text
             )
-            legacy_lines = tuple(
-                line.strip() for line in text.splitlines() if "docs/audits/" in line
+            if relative not in {"impl-guide/SKILL.md", "operator-brief/SKILL.md"}:
+                substitution_rules = (
+                    "legacy-form paths inside fenced templates are compatibility "
+                    "examples; replace their new-output occurrences with that resolved "
+                    "directory before saving.",
+                    "legacy-form paths inside fenced templates are compatibility "
+                    "examples; replace their new-output occurrences with those resolved "
+                    "directories before saving.",
+                )
+                if not any(rule in resolution for rule in substitution_rules):
+                    defects.append(
+                        f"{relative} omits an affirmative compatibility substitution rule"
+                    )
+
+        for relative in sorted(all_skills):
+            text = (ROOT / relative).read_text(encoding="utf-8")
+            legacy_records = legacy_literal_records(text)
+            observed_fingerprint = (
+                (
+                    len(legacy_records),
+                    sha256("\x1e".join(legacy_records).encode()).hexdigest(),
+                )
+                if legacy_records
+                else None
             )
-            if legacy_lines != allowed_legacy_example_lines[relative]:
+            expected_fingerprint = EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS.get(relative)
+            if observed_fingerprint != expected_fingerprint:
                 defects.append(
-                    f"{relative} carries a legacy save instruction or changed "
-                    f"compatibility examples: {legacy_lines!r}"
+                    f"{relative} legacy examples differ: "
+                    f"{observed_fingerprint!r} != {expected_fingerprint!r}"
                 )
 
         self.assertEqual(defects, [])
 
     @test_level(E2E_LEVEL)
-    def test_lossless_check_accepts_a_committed_legacy_root_tree(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            repository = Path(directory)
-            report = repository / "docs" / "audits" / "review.md"
-            report.parent.mkdir(parents=True)
-            report.write_text(LEGACY_REPORT, encoding="utf-8")
-            for command in (
-                ("git", "init", "-q"),
-                ("git", "config", "user.email", "artifact-roots@example.invalid"),
-                ("git", "config", "user.name", "Artifact Roots Test"),
-                ("git", "add", "docs/audits/review.md"),
-                ("git", "commit", "-qm", "legacy artifact"),
-            ):
-                subprocess.run(
-                    command, cwd=repository, check=True, capture_output=True, text=True
-                )
-            checked = subprocess.run(
-                (
-                    sys.executable,
-                    str(ROOT / "references" / "finding_guard.py"),
-                    "check",
-                    "--root",
-                    str(repository),
-                    "--base",
-                    "HEAD",
-                ),
-                cwd=repository,
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-
-        self.assertEqual(
-            (checked.returncode, checked.stdout, checked.stderr),
-            (
-                0,
-                "finding guard: ok (1 findings, 0 cards, 1 open); "
-                "1 artifacts in scope, 1 Git-visible, 0 changed since the base\n",
-                "",
+    def test_lossless_check_accepts_all_repository_shapes_without_moving_artifacts(
+        self,
+    ) -> None:
+        shapes = {
+            "legacy only": (("docs/audits/legacy.md", "CR-01"),),
+            "new only": (("docs/plumbrule/audits/new.md", "CR-02"),),
+            "both roots": (
+                ("docs/audits/legacy.md", "CR-01"),
+                ("docs/plumbrule/audits/new.md", "CR-02"),
             ),
-        )
+        }
+        defects: list[str] = []
+        for shape, artifacts in shapes.items():
+            with self.subTest(shape=shape), tempfile.TemporaryDirectory() as directory:
+                repository = Path(directory)
+                for relative, finding_id in artifacts:
+                    report = repository / relative
+                    report.parent.mkdir(parents=True, exist_ok=True)
+                    report.write_text(
+                        REPORT_TEMPLATE.format(
+                            finding_id=finding_id,
+                            problem=f"{shape} artifact remains readable",
+                        ),
+                        encoding="utf-8",
+                    )
+                for command in (
+                    ("git", "init", "-q"),
+                    ("git", "config", "user.email", "artifact-roots@example.invalid"),
+                    ("git", "config", "user.name", "Artifact Roots Test"),
+                    ("git", "add", "docs"),
+                    ("git", "commit", "-qm", f"{shape} artifacts"),
+                ):
+                    subprocess.run(
+                        command,
+                        cwd=repository,
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    )
+                before = {
+                    path.relative_to(repository).as_posix(): path.read_bytes()
+                    for path in (repository / "docs").rglob("*.md")
+                }
+                checked = subprocess.run(
+                    (
+                        sys.executable,
+                        str(ROOT / "references" / "finding_guard.py"),
+                        "check",
+                        "--root",
+                        str(repository),
+                        "--base",
+                        "HEAD",
+                    ),
+                    cwd=repository,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                after = {
+                    path.relative_to(repository).as_posix(): path.read_bytes()
+                    for path in (repository / "docs").rglob("*.md")
+                }
+                count = len(artifacts)
+                expected_stdout = (
+                    f"finding guard: ok ({count} findings, 0 cards, {count} open); "
+                    f"{count} artifacts in scope, {count} Git-visible, "
+                    "0 changed since the base\n"
+                )
+                observed = (checked.returncode, checked.stdout, checked.stderr, after)
+                expected = (0, expected_stdout, "", before)
+                if observed != expected:
+                    defects.append(f"{shape}: {observed!r} != {expected!r}")
+
+        self.assertEqual(defects, [])
 
 
 if __name__ == "__main__":

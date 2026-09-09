@@ -41,7 +41,7 @@ name:
   `G-CONFLICT`, `G-EVIDENCE`, `G-WEB`, `G-DECISION`). When the pending item is one of these, its
   required action is already written in `references/operator-intake-research.md`'s gate table;
   relay that action verbatim instead of inventing one;
-- a card in `docs/impl-guides/` the guide marks as needing a decision, cited by its exact card ref;
+- a card in a lifecycle guide the guide marks as needing a decision, cited by its exact card ref;
 - an artifact's `Next:` field;
 - a plain list of items the assistant said in the conversation were on the operator's side.
 

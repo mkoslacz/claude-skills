@@ -3,7 +3,7 @@ name: conversion-review
 description: >
   Conversion audit of a live e-commerce funnel or design prototype. Finds where completed
   purchases/bookings and adjacent revenue KPIs leak, separates evidence from hypotheses, and
-  saves a prioritized report in docs/audits/. Trigger for conversion review, CRO audit, funnel
+  saves a prioritized report in the resolved audit directory. Trigger for conversion review, CRO audit, funnel
   review, checkout audit, increase conversion, audyt konwersji, audyt lejka, dlaczego nie kupują.
   Optional arguments: base URL, area numbers, and a scope brief. Defaults to all 28 areas.
 ---
@@ -15,6 +15,12 @@ mechanics, not visual taste. `/ux-review` owns general usability; `/legal-review
 exposure; `/product-review` owns missing product capabilities. Include an overlapping issue only
 when its conversion mechanism is named. Every actionable item occurs once in `## Findings`; put
 every `CONV-nn` in Handoff Scope and run the lossless check after saving.
+
+Before allocating the report, read `references/artifact-roots.md`, resolve the audit directory
+once, and reuse its literal path for the report, self-references, Handoff, and commands. Preserve
+existing source and predecessor paths exactly; `{audit-directory}` below means that resolved path.
+Legacy-form paths inside fenced templates are compatibility examples; replace their new-output
+occurrences with that resolved directory before saving.
 
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in `## Metadata and scope`.
 
@@ -34,8 +40,9 @@ every `CONV-nn` in Handoff Scope and run the lossless check after saving.
 5. Read project instructions and locate routes, pricing, availability, checkout, payments,
    tracking, consent, i18n, CRM, and order-state code. If source is unavailable, label deployed
    evidence `[CLIENT-CODE]` and unproved claims `[HYPOTHESIS]`.
-6. Set report version from `docs/audits/conversion-review-report-v*.md`. If a prior report for the
-   same artifact exists, read only DELTA MODE in `references/conversion-review-modes.md`.
+6. Set the report version from matching reports discovered across both roots through the lifecycle
+   reader authority, then allocate it in `{audit-directory}`. If a prior report for the same artifact
+   exists, read only DELTA MODE in `references/conversion-review-modes.md`.
 
 ## Evidence pass
 
@@ -80,7 +87,7 @@ verdict here.
 
 ## Deliverable
 
-Save `docs/audits/conversion-review-report-v{N}.md` and show the decision-useful summary. Include:
+Save `{audit-directory}/conversion-review-report-v{N}.md` and show the decision-useful summary. Include:
 
 ```markdown
 # Conversion Review vN

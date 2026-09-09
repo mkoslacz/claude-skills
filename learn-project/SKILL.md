@@ -52,7 +52,7 @@ Read `references/discovery-record.md` in full and use its schema for every disco
 Phase 1 always returns one structured record with `facts[]`, `gotchas[]`, `gaps[]`, and
 `injection_attempts[]`; repository size changes how the record is collected, never what is
 returned. Materialize it at `docs/context/discovery-record-YYYYMMDD-HHMM.md`, never under
-`docs/audits/` and never with a `## Findings` heading, for the lifecycle-identity reason the
+the lifecycle audit roots and never with a `## Findings` heading, for the lifecycle-identity reason the
 reference states.
 
 At the start of discovery, run `git rev-parse HEAD` once and retain that exact result as the
@@ -234,7 +234,7 @@ Identify EXISTING patterns based on code:
   relevance trap; do not invent a fifth verdict.
 - Write the judgement to `docs/context/inherited-context-audit-YYYYMMDD-HHMM.md` under
   `## Claim verdicts`, with columns for claim, verdict, evidence, and record route. The minute-stamped
-  context artifact is deliberately not a `## Findings` table under `docs/audits/`: there it would
+  context artifact is deliberately not a `## Findings` table under a lifecycle audit root: there it would
   either mint permanently open lifecycle work with a Handoff or be an INACTIVE table without one.
 - If no inherited agent file exists, write no empty audit; add a `gaps[]` entry saying the pass had
   no subject.
@@ -306,8 +306,6 @@ reconnaissance commit was unavailable, keep the header field with its recorded r
 ### Phase 3: Configure docs/
 
 Create if they don't exist:
-- `docs/audits/` — for review reports
-- `docs/impl-guides/` — for implementation guides
 - `docs/context/` — for the minute-stamped discovery record, inherited-context audit, and level-2
   files produced in Phase 2
 

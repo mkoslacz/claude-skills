@@ -36,7 +36,7 @@ byte-identical; where it is not, that is a defect of this run, not of the table.
 ## Input
 
 One exact guide path, from the operator. Discovery may suggest candidates and never picks one: list
-the tracked guides with `git ls-files 'docs/impl-guides/*.md'`, keep those carrying at least one
+the tracked guides with `git ls-files docs/{,plumbrule/}impl-guides/\*.md`, keep those carrying at least one
 `### IMPL-nn:` heading (the colon form is card identity and only a guide may use it — a report
 writes `### IMPL-nn — …`), print the candidates, and ask. Similar wording is not identity.
 
@@ -51,7 +51,8 @@ writes `### IMPL-nn — …`), print the candidates, and ask. Similar wording is
    route ran in the header — never both, and never a second parser for what the guard derives.
 3. **Resolve the chain.** The chain root is the guide's `**First guide:**` field, or the guide
    itself where that field is absent (say which). Chain members are
-   `git ls-files 'docs/impl-guides/{chain root stem}*'`: `-impl-report-*` implementation reports,
+   listed with `git ls-files docs/{,plumbrule/}impl-guides/{chain root stem}\*`:
+   `-impl-report-*` implementation reports,
    `-verify-report-*` verification reports, `-goal` the goal doc, `-ledger-*` the review-cycle
    ledger. Order the verification reports by their `**Previous verification-chain head:**` field —
    `none` is the first pass, and the chain head is the one no other report names as its previous.
@@ -62,9 +63,10 @@ writes `### IMPL-nn — …`), print the candidates, and ask. Similar wording is
 5. **Locate the wave.** Read each card's `**Wave:**` field. The current wave is the lowest wave
    number holding an unclosed card; the denominator is the highest wave number in the guide.
 6. **Locate the outcome round.** The goal doc is the guide's `**Goal doc:**` field; its roots are
-   that document's `**Source reports:**` list. A root is measured once a tracked
-   `docs/audits/outcome-review-*.md` carries that root as its `**Source report:**` and the chain
-   head as its `**Closing report:**`.
+   that document's `**Source reports:**` list. List candidates with
+   `git ls-files docs/{,plumbrule/}audits/outcome-review-\*.md`. A root is measured once a tracked
+   candidate carries that root as its `**Source report:**` and the chain head as its
+   `**Closing report:**`.
 7. **Scope the cycle.** The cycle is the guide's `**Parent cycle:**` field (a cycle plan path); say
    so when absent. Open — repository is the whole set `finding_guard.py open --root {root}` returns;
    open — this cycle is the subset of that set rooted in the cycle plan's own source reports plus any

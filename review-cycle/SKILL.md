@@ -16,6 +16,14 @@ description: >
 Follow `references/review-lifecycle.md`: report → guide → implementation report → verification.
 Change entries first write an ordinary operator-findings source, never new state.
 
+Before allocating any package artifact, read `references/artifact-roots.md`, resolve the audit and
+implementation-guide directories once, and reuse their literal paths for every new source, guide,
+plan, goal doc, ledger, self-reference, Handoff, and command. Preserve existing source and
+predecessor paths exactly; `{audit-directory}` and `{implementation-guide-directory}` below mean
+those resolved paths.
+Legacy-form paths inside fenced templates are compatibility examples; replace their new-output
+occurrences with those resolved directories before saving.
+
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**`
 in the cycle plan's metadata header.
 
@@ -161,7 +169,7 @@ not a prerequisite for `direct-change`; supplied evidence does not select `capab
 A named report or guide remains `delivery`.
 
 Before planning, author the source report with `operator-brief`, which owns the
-`docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md` contract, its emission rules and
+`{audit-directory}/operator-findings-YYYYMMDD-HHMM-{short-scope}.md` contract, its emission rules and
 its fenced template — one owner, cited rather than copied. Use this report as the first
 `/impl-guide` source; legacy refs remain integrity evidence outside scope until the scope gate passes.
 
@@ -359,7 +367,7 @@ legitimate guide, not just a wasteful one.
    change-entry source before planning.
 5. Invoke `/impl-guide ... --goal` in both modes and on every host, supplying Parent cycle. Source
    creates the first guide; guide/report input resumes; require package agreement.
-6. Save `docs/impl-guides/review-cycle-{pipeline}-YYYYMMDD-HHMM.md`, embedding that same condition,
+6. Save `{implementation-guide-directory}/review-cycle-{pipeline}-YYYYMMDD-HHMM.md`, embedding that same condition,
    never a second one. `plan-only` prints the package and stops before `/start-impl`.
 7. `run` activates Goal or drives phases directly through outcome and IV/EFF work. Stop only at a
    terminator. Persist every complete snapshot in its authoritative report; return only the
@@ -566,7 +574,7 @@ authoritative immutable report; it is not duplicated into each reply. It is neve
 plan file. The plan is a committed lifecycle artifact and the immutability guard forbids rewriting
 one. At a terminator (floor met, stall, bound, or gate), write the accumulated rows exactly once
 to a new, separate ledger artifact,
-`docs/impl-guides/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md` — minute-stamped per
+`{implementation-guide-directory}/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md` — minute-stamped per
 this repository's repeatable-artifact convention, never a day stamp, and itself never appended to
 again. Stage-role check, commit, and digest that full artifact before the protected phase owner mints
 the frozen v1 terminal attestation. The direct driver calls `terminal_goal_handoff` with the sealed

@@ -331,7 +331,7 @@ that the evidence did not support. When no repetition survives the evidence bar,
 lens results, write `No admissible repetitions` under the verdict and candidate sections, and still
 produce the one evidence-bounded report.
 
-The report is intentionally outside `docs/audits/` and `docs/impl-guides/`, the only lifecycle scan
+The report is intentionally outside both declared lifecycle roots, the only lifecycle scan
 roots. It carries no lifecycle headings, no finding-shaped identifiers, and no handoff block. Do not
 run the lifecycle guard on it as though it were a source report, do not invoke another skill, and do
 not change any prior learning document. Return the exact report path plus the eight observed/empty

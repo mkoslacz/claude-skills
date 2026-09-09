@@ -102,7 +102,7 @@ than inventing one: an unattended run's state store is not created by a question
 **Condition:** the index is empty and the phase is `success` or `blocked`, or no cycle is running.
 
 The request enters through the ordinary source report `operator-brief` owns, at its exact path under
-`docs/audits/`, with its own findings and their expected effects. Admission is a routing decision,
+the already resolved audit directory, with its own findings and their expected effects. Admission is a routing decision,
 not a lifecycle act: this skill mints no finding identity, writes no decision row, and closes,
 reopens or downgrades nothing.
 

@@ -14,13 +14,20 @@ reorganizes existing findings; it does not review the product, invent evidence, 
 meaning, or resolve disagreements. Run the lossless check on all active sources and again after
 saving the merge.
 
+Before allocating the merge, read `references/artifact-roots.md`, resolve the audit directory
+once, and reuse its literal path for the merge, Handoff, and commands. Preserve existing source
+and predecessor paths exactly; `{audit-directory}` below means that resolved path.
+Legacy-form paths inside fenced templates are compatibility examples; replace their new-output
+occurrences with that resolved directory before saving.
+
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the merged report's `## Metadata`.
 
 ## Input
 
 Use two or more exact report paths. If none were supplied, list the highest-version candidates of
-each type under `docs/audits/` and select only when the intended set is unambiguous from the user's
-request. A filename or mtime is discovery help, not authority. Never merge one report with itself.
+each type across both roots through the lifecycle reader authority and select only when the intended
+set is unambiguous from the user's request. A filename or mtime is discovery help, not authority.
+Never merge one report with itself.
 
 Supported active findings are every canonical native type: code `[CR]`/`[LCR]`, product `[PR]`, UX
 `[UX]`, conversion `[CONV]`, legal `[LEG]`, vault `[VAULT]`, operator `[OP]`, verification `[IV]`,
@@ -45,7 +52,9 @@ audited ref/build, evidence mode, and `NOT CHECKED` scope.
    invariants and coverage gaps.
 6. Sort by severity, then corroboration, then dependency order. Legal stop-lines stay in a separate
    section and are not traded against effort or conversion impact.
-7. Save `docs/audits/merged-review-v{N}.md`; never overwrite a prior merge. The result is a
+7. Discover prior `merged-review-v*.md` projections across both roots through the lifecycle reader
+   authority, then save the next version as `{audit-directory}/merged-review-v{N}.md`; never
+   overwrite a prior merge. The result is a
    presentation projection, never an ordinary source report, `root_sources`, or `effect_source`.
    It may be the delivery's initial `entry_projection` and `work_source` only.
 

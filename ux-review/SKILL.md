@@ -2,7 +2,8 @@
 name: ux-review
 description: >
   UI, UX, accessibility, responsiveness, and data-behaviour audit of a running application,
-  grounded in both observed screens and source code. Saves a prioritized report in docs/audits/.
+  grounded in both observed screens and source code. Saves a prioritized report in the resolved
+  audit directory.
   Trigger for UX review, UI review, usability audit, accessibility review, audyt UX, przegląd UI.
   Optional arguments: URL and comma-separated area numbers. Defaults to all 18 areas.
 ---
@@ -15,6 +16,12 @@ can understand, operate, recover, and trust the interface. `/conversion-review` 
 is evidence here, not the object of style review. Every actionable item occurs once in
 `## Findings`; put every `UX-nn` in Handoff Scope and run the lossless check after saving.
 
+Before allocating the report, read `references/artifact-roots.md`, resolve the audit directory
+once, and reuse its literal path for the report, self-references, Handoff, and commands. Preserve
+existing source and predecessor paths exactly; `{audit-directory}` below means that resolved path.
+Legacy-form paths inside fenced templates are compatibility examples; replace their new-output
+occurrences with that resolved directory before saving.
+
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in `## Metadata, scope, and evidence limits`.
 
 ## Preparation
@@ -26,7 +33,8 @@ is evidence here, not the object of style review. Every actionable item occurs o
    and accessibility setup. Map each important screen to its source before judging it.
 3. Inventory primary jobs and screens, then select representative happy, empty, loading, error,
    validation, permission, offline/stale-data, and destructive-action states.
-4. Collect metadata and choose `docs/audits/ux-review-report-v{N}.md`. When a prior report exists,
+4. Collect metadata, discover prior matching reports across both roots through the lifecycle reader
+   authority, and choose `{audit-directory}/ux-review-report-v{N}.md`. When a prior report exists,
    re-audit from scratch, keep matching `UX-nn` IDs, and call absence only `not observed at this ref`.
    Mark a preserved ID persisting: it is still a new identity per version, so a downstream card cites
    every open recurrence (`finding_guard.py open`) as an added `**Source:**` ref, never one already

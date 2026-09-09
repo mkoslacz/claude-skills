@@ -15,6 +15,12 @@ jurisdiction and state the retrieval date. Flag legal interpretation for qualifi
 of presenting certainty. Every actionable item occurs once in `## Findings`; put every `LEG-nn` in
 Handoff Scope and run the lossless check after saving.
 
+Before allocating the report, read `references/artifact-roots.md`, resolve the audit directory
+once, and reuse its literal path for the report, self-references, Handoff, and commands. Preserve
+existing source and predecessor paths exactly; `{audit-directory}` below means that resolved path.
+Legacy-form paths inside fenced templates are compatibility examples; replace their new-output
+occurrences with that resolved directory before saving.
+
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in `## Scope, entities, markets, evidence mode`.
 
 ## Establish scope
@@ -31,7 +37,8 @@ Handoff Scope and run the lossless check after saving.
    statements, and platform notices. Cross-check live UI against source and configuration.
 5. Determine `DATA-BACKED`, `PARTIAL`, or `HEURISTIC` evidence mode. Missing counsel decisions,
    contracts, DPIAs, logs, order samples, or CMP/analytics access go to `NOT CHECKED`.
-6. Choose `docs/audits/legal-review-report-v{N}.md`. A rerun preserves matching `LEG-nn` IDs and
+6. Discover prior matching reports across both roots through the lifecycle reader authority, then
+   choose `{audit-directory}/legal-review-report-v{N}.md`. A rerun preserves matching `LEG-nn` IDs and
    records changed evidence; it does not declare legal closure. Mark a preserved ID persisting: it is
    still a new identity per version, so a downstream card cites every open recurrence
    (`finding_guard.py open`) as an added `**Source:**` ref, never one already closed by verification.

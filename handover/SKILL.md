@@ -146,7 +146,7 @@ message of the new session. It carries what the receiving session cannot derive 
    python3 "<skill-dir>/references/finding_guard.py" open --root .
    ```
 
-   A repository with no `docs/audits/` and no `docs/impl-guides/` has no open set — write "none —
+   A repository with no lifecycle artifacts in either declared root has no open set — write "none —
    not a lifecycle repository" and move on.
 4. **The artifact in flight** — the exact guide or report path, and the card IDs being worked.
 5. **What was in flight** — what was being done, where it stopped, the blocking problem, and the

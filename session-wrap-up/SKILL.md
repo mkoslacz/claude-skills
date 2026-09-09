@@ -38,7 +38,9 @@ Get the code safe first.
 
 ## Phase 1b: Derive Open Review Work (lifecycle repos only)
 
-Skip this phase silently unless `docs/audits/` or `docs/impl-guides/` exists in the working repository.
+Skip this phase silently unless the lifecycle reader finds an artifact in either declared root.
+The earlier trigger `` `docs/audits/` or `docs/impl-guides/` `` is retained only as a legacy-layout
+example; it is not the discovery rule.
 
 1. Resolve `references/finding_guard.py` relative to this skill (this file's real path → skill dir → `references/`) and derive the open set. Never pass `--base` — `open` is a pure derivation that also works in a dirty tree or outside Git:
 
@@ -78,7 +80,7 @@ Open the existing CLAUDE.md. Read `references/claude-md-template.md` (relative t
 **Known Issues & Tech Debt** — Actively maintain, not just append:
 - **Remove** resolved items — if you fixed something this session, remove it.
 - **Add** new issues discovered this session with impact (high/medium/low).
-- **Harvest** from reports: check `docs/audits/` and `docs/impl-guides/` for "Known Issues Updates", "Known Issues Additions", or "Technical Debt" sections that suggest additions or removals. Apply them here.
+- **Harvest** from reports: check exact artifacts discovered across both lifecycle roots for "Known Issues Updates", "Known Issues Additions", or "Technical Debt" sections that suggest additions or removals. Apply them here.
 - Target: max 10 items. If overflowing, move lowest-impact items to `docs/tech-debt.md` backlog.
 
 **Project Intelligence** — The crown jewel. Use the sub-categories from the template as headers. Maintenance rules:
@@ -108,7 +110,7 @@ Read `references/memory-schema.md` (relative to this skill) for the full schema,
 
 Review skills (extended-code-review, redo-code-review, impl-verify, product-review) now apply CLAUDE.md updates directly — you do NOT need to harvest those. But they still leave "Suggested Memory Updates" sections in reports for you to apply here.
 
-Check reports generated this session in `docs/audits/` and `docs/impl-guides/` for "Suggested Memory Updates" sections. Include relevant suggestions in the memory harvest below. If multiple reports suggest the same thing, apply once (deduplicate).
+Check exact lifecycle reports generated this session, in either declared root, for "Suggested Memory Updates" sections. Include relevant suggestions in the memory harvest below. If multiple reports suggest the same thing, apply once (deduplicate).
 
 ### Portability test
 
@@ -328,14 +330,14 @@ Check CLAUDE.md for a Versioning section. If the project has a versioning policy
 ### Commit & Verify
 
 **Stage exact paths, never a directory.** Enumerate every file this session's own steps actually
-wrote or touched — `CLAUDE.md`, the specific `docs/audits/*.md` / `docs/impl-guides/*.md` files just
+wrote or touched — `CLAUDE.md`, the specific lifecycle artifact paths just
 created or edited in this phase, `.claude/settings.json` if the Allowlist step above changed it,
 plus any exact path Phase 3d's session-learnings artifact named. A long list is correct; a directory
 glob is not. **Never stage a path this session did not write** — in a shared working tree a
 directory stage sweeps in another session's uncommitted work, and this step then publishes it.
 
 ```bash
-git add CLAUDE.md docs/audits/{exact-file}.md docs/impl-guides/{exact-file}.md .claude/settings.json  # only exact paths this session wrote or touched — list every one
+git add CLAUDE.md {exact-lifecycle-artifact-paths} .claude/settings.json  # only exact paths this session wrote or touched — list every one
 git commit -m "chore: session wrap-up [session-wrap-up]"
 git status  # should be clean
 ```
