@@ -763,16 +763,72 @@ def report(
     }
 
 
-def _table_bounds(lines: Sequence[str], header: str, *, step: str) -> tuple[int, int]:
-    """The header index and the index just past the table's last row."""
+def _register_rows(
+    lines: Sequence[str], header: str, *, step: str
+) -> tuple[int, int, list[tuple[int, list[str]]]]:
+    """Read matching tables plus headerless continuations, excluding other tables.
 
-    for index, line in enumerate(lines):
-        if line.startswith(header):
-            end = index + 1
-            while end < len(lines) and lines[end].startswith("|"):
-                end += 1
-            return index, end
-    raise RoundCloseError(f"{step}: no table starting {header.strip()} in the register")
+    The first matching header owns the schema. A blank line ends a block, not the
+    register; live cycle registers have later rows separated by narrative sections.
+    """
+
+    start = next((i for i, line in enumerate(lines) if line.startswith(header)), None)
+    if start is None:
+        raise RoundCloseError(
+            f"{step}: no table starting {header.strip()} in the register"
+        )
+    columns = [cell.strip() for cell in lines[start].strip().strip("|").split("|")]
+    first_end = start + 1
+    rows: list[tuple[int, list[str]]] = []
+    index = start
+    while index < len(lines):
+        if not lines[index].startswith("|"):
+            index += 1
+            continue
+        end = index + 1
+        while end < len(lines) and lines[end].startswith("|"):
+            end += 1
+        if index == start:
+            first_end = end
+        block = [
+            [cell.strip() for cell in line.strip().strip("|").split("|")]
+            for line in lines[index:end]
+        ]
+        has_header = len(block) > 1 and all(
+            re.fullmatch(r":?-+:?", cell) is not None for cell in block[1]
+        )
+        if has_header:
+            if block[0][0] != columns[0]:
+                index = end
+                continue
+            if block[0] != columns:
+                raise RoundCloseError(
+                    f"{step}: repeated register header changes its schema"
+                )
+        offset = 2 if has_header else 0
+        for position, row in enumerate(block[offset:], start=index + offset):
+            if columns[0] == "Iter" and not row[0].isdigit():
+                continue
+            rows.append((position, row))
+        index = end
+    return start, first_end, rows
+
+
+def _table_bounds(lines: Sequence[str], header: str, *, step: str) -> tuple[int, int]:
+    """The canonical header and index just past the register's current row.
+
+    Iteration order is numeric across all matching blocks. Other registers use
+    file order. With no rows the first table remains the insertion point.
+    """
+
+    start, first_end, rows = _register_rows(lines, header, step=step)
+    if not rows:
+        return start, first_end
+    if lines[start].startswith(LEDGER_HEADER):
+        position, _ = max(rows, key=lambda item: int(item[1][0]))
+    else:
+        position, _ = rows[-1]
+    return start, position + 1
 
 
 def _table_columns(register: Path, header: str, *, step: str) -> tuple[str, ...]:
@@ -784,46 +840,14 @@ def _table_columns(register: Path, header: str, *, step: str) -> tuple[str, ...]
 
 
 def read_progress_cell(ledger: Path) -> str:
-    """Read the newest iteration-ledger Progress cell and reject narrative prose."""
+    """Read the same newest iteration as replay and reject narrative prose."""
 
-    lines = ledger.read_text(encoding="utf-8").splitlines()
-    start, first_end = _table_bounds(lines, LEDGER_HEADER, step="read-progress")
-    header = [cell.strip() for cell in lines[start].strip().strip("|").split("|")]
+    header = _table_columns(ledger, LEDGER_HEADER, step="read-progress")
     if header.count("Progress") != 1:
         raise RoundCloseError(
             "read-progress: the iteration ledger must have one Progress column"
         )
-    if first_end <= start + 2:
-        raise RoundCloseError("read-progress: the iteration ledger carries no row")
-    first_table_last = [
-        cell.strip() for cell in lines[first_end - 1].strip().strip("|").split("|")
-    ]
-    if len(first_table_last) != len(header):
-        raise RoundCloseError(
-            "read-progress: the last iteration-ledger row does not match its header"
-        )
-
-    rows: list[tuple[int, list[str]]] = []
-    for line in lines[start + 1 :]:
-        if not line.startswith("|"):
-            continue
-        row = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        try:
-            iteration = int(row[0])
-        except ValueError:
-            continue
-        if iteration < 0:
-            continue
-        if len(row) != len(header):
-            raise RoundCloseError(
-                "read-progress: the last iteration-ledger row does not match its header"
-            )
-        rows.append((iteration, row))
-
-    if not rows:
-        raise RoundCloseError("read-progress: the iteration ledger carries no row")
-
-    _, row = max(rows, key=lambda item: item[0])
+    row = _last_row(ledger, LEDGER_HEADER, step="read-progress")
     progress = row[header.index("Progress")]
     if PROGRESS_STATUS_LINE.fullmatch(progress) is None:
         raise RoundCloseError(
@@ -864,8 +888,8 @@ def append_row(
             f"{len(cells)}"
         )
     wanted = cells[identity].strip()
-    for line in lines[start + 2 : end]:
-        existing = [cell.strip() for cell in line.strip().strip("|").split("|")]
+    _, _, existing_rows = _register_rows(lines, header, step=step)
+    for _, existing in existing_rows:
         if len(existing) == width and existing[identity] == wanted:
             return {"register": str(register), "state": "done", "identity": wanted}
     row = _row(cells, step=step)
@@ -1155,9 +1179,16 @@ def _phase_contract() -> Any:
 def _last_row(register: Path, header: str, *, step: str) -> list[str]:
     lines = register.read_text(encoding="utf-8").splitlines()
     start, end = _table_bounds(lines, header, step=step)
-    if end <= start + 2:
+    _, _, rows = _register_rows(lines, header, step=step)
+    if not rows:
         raise RoundCloseError(f"{step}: the register's table carries no row")
-    return [cell.strip() for cell in lines[end - 1].strip().strip("|").split("|")]
+    row = [cell.strip() for cell in lines[end - 1].strip().strip("|").split("|")]
+    width = len(lines[start].strip().strip("|").split("|"))
+    if len(row) != width:
+        raise RoundCloseError(
+            f"{step}: the last register row does not match its header"
+        )
+    return row
 
 
 def replay(*, facts_file: Path, ledger: Path, stages: Path) -> dict[str, Any]:

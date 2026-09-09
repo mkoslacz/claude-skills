@@ -1331,6 +1331,151 @@ class RoundCloseReplayTests(unittest.TestCase):
         )
 
 
+class SplitRegisterTests(unittest.TestCase):
+    """Display, replay and append must agree even when register rows are split."""
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.register = Path(scratch.name) / "register.md"
+
+    @staticmethod
+    def ledger_table(iteration: int) -> str:
+        return (
+            "| Iter | Progress |\n|---|---|\n"
+            f"| {iteration} | **ELI5:** iteration {iteration} |\n"
+        )
+
+    def test_numeric_latest_wins_across_headers_and_headerless_blocks(self) -> None:
+        for later_header in (False, True):
+            for first, later in ((24, 25), (25, 24)):
+                with self.subTest(later_header=later_header, first=first, later=later):
+                    continuation = self.ledger_table(later)
+                    if not later_header:
+                        continuation = continuation.splitlines(keepends=True)[-1]
+                    self.register.write_text(
+                        self.ledger_table(first)
+                        + "\n## Later block\n\n"
+                        + continuation,
+                        encoding="utf-8",
+                    )
+                    self.assertEqual(
+                        "25",
+                        subject._last_row(
+                            self.register, subject.LEDGER_HEADER, step="replay"
+                        )[0],
+                    )
+                    self.assertEqual(
+                        "**ELI5:** iteration 25",
+                        subject.read_progress_cell(self.register),
+                    )
+
+    def test_empty_first_table_does_not_hide_a_later_row(self) -> None:
+        self.register.write_text(
+            "| Iter | Progress |\n|---|---|\n\n## Continuation\n\n"
+            "| 25 | **ELI5:** latest |\n",
+            encoding="utf-8",
+        )
+        self.assertEqual("**ELI5:** latest", subject.read_progress_cell(self.register))
+
+    def test_unrelated_numeric_table_cannot_replace_the_latest_observation(
+        self,
+    ) -> None:
+        self.register.write_text(
+            self.ledger_table(25)
+            + "\n| Count | Example |\n|---|---|\n| 999 | wrong |\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            "**ELI5:** iteration 25", subject.read_progress_cell(self.register)
+        )
+        self.register.write_text("| Count | Example |\n|---|---|\n| 999 | wrong |\n")
+        with self.assertRaisesRegex(subject.RoundCloseError, "no table starting"):
+            subject.read_progress_cell(self.register)
+
+    def test_malformed_newest_row_refuses_instead_of_falling_back(self) -> None:
+        self.register.write_text(
+            self.ledger_table(24) + "\n## Later block\n\n| 25 |\n", encoding="utf-8"
+        )
+        for reader in (
+            subject.read_progress_cell,
+            lambda path: subject._last_row(path, subject.LEDGER_HEADER, step="replay"),
+        ):
+            with (
+                self.subTest(reader=reader),
+                self.assertRaisesRegex(
+                    subject.RoundCloseError, "does not match its header"
+                ),
+            ):
+                reader(self.register)
+
+    def test_repeated_header_cannot_silently_reorder_cells(self) -> None:
+        self.register.write_text(
+            self.ledger_table(24)
+            + "\n| Iter | Extra | Progress |\n|---|---|---|\n| 25 | x | **ELI5:** latest |\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(subject.RoundCloseError, "changes its schema"):
+            subject.read_progress_cell(self.register)
+
+    def test_append_is_idempotent_across_blocks_and_keeps_the_newest_block(
+        self,
+    ) -> None:
+        for header in (True, False):
+            with self.subTest(header=header):
+                later = self.ledger_table(25)
+                if not header:
+                    later = later.splitlines(keepends=True)[-1]
+                before = (
+                    self.ledger_table(24)
+                    + "\n## Later block\n\n"
+                    + later
+                    + "\n## Tail\n"
+                )
+                self.register.write_text(before, encoding="utf-8")
+                result = subject.append_row(
+                    self.register,
+                    subject.LEDGER_HEADER,
+                    ("25", "**ELI5:** iteration 25"),
+                    identity=0,
+                    step="observe",
+                )
+                self.assertEqual("done", result["state"])
+                self.assertEqual(before, self.register.read_text())
+                subject.append_row(
+                    self.register,
+                    subject.LEDGER_HEADER,
+                    ("26", "**ELI5:** iteration 26"),
+                    identity=0,
+                    step="observe",
+                )
+                self.assertIn(
+                    "| 25 | **ELI5:** iteration 25 |\n| 26 | **ELI5:** iteration 26 |\n\n## Tail",
+                    self.register.read_text(),
+                )
+
+    def test_stage_register_uses_final_matching_block_and_global_identity(self) -> None:
+        later = (
+            "| Lifecycle (guide) | impl | impl-verify | outcome-review |\n"
+            "|---|---|---|---|\n| `docs/impl-guides/new.md` | done | done | pending |\n"
+        )
+        before = STAGES + "\n" + later
+        self.register.write_text(before, encoding="utf-8")
+        self.assertEqual(
+            "`docs/impl-guides/new.md`",
+            subject._last_row(self.register, subject.STAGE_HEADER, step="replay")[0],
+        )
+        result = subject.append_row(
+            self.register,
+            subject.STAGE_HEADER,
+            ("`docs/impl-guides/new.md`", "done", "done", "pending"),
+            identity=0,
+            step="stage",
+        )
+        self.assertEqual("done", result["state"])
+        self.assertEqual(before, self.register.read_text())
+
+
 class RoundCloseContractTests(unittest.TestCase):
     """IMPL-1 and IMPL-7: the runtime contract names the tool and the retention."""
 
