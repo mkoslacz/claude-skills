@@ -22,8 +22,8 @@ prepare-next — delegating every step it can to ``tools/round_close.py``,
 ``tools/round_evidence.py``, ``tools/worker_terminal_record.py`` and
 ``tools/tier_honouring.py`` rather than re-implementing them.  Every step is its
 own subprocess whose exit status is read; the first failure stops the run and is
-named in the result.  A step whose inputs were not supplied is ``skipped`` with
-the reason, never silently passed.
+named in the result.  A step whose inputs were not supplied refuses unless a
+repeatable ``--skip STEP=REASON`` records the operator's reason.
 
 Nothing here keeps a state store: every invocation re-derives its facts from Git,
 the guide and the run's own launch input.
@@ -48,6 +48,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import context_packet, tier_honouring as tier
+from tools.launch_preconditions import parse_skip_declarations
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -69,6 +70,21 @@ LAUNCH_INPUT_NAME = "launch-input.json"
 CALLS_NAME = "calls.json"
 LAUNCH_SCRIPT_NAME = "launch.workflow.js"
 RECORDS_DIRNAME = "records"
+
+# Closing is deliberately a closed sequence.  A typo in ``--skip`` must not
+# manufacture a new optional step or leave a mandatory one silently omitted.
+CLOSE_STEPS = (
+    "re-test",
+    "integrate",
+    "reclaim",
+    "context",
+    "install",
+    "commit",
+    "collect",
+    "gate",
+    "honouring",
+    "prepare-next",
+)
 
 #: The harness refuses a launch script larger than this.  Measured on round-15
 #: wave 1: the hand-written script that inlined its four briefs — 233,217,
@@ -767,15 +783,19 @@ class StepResult:
     exit_code: int | None = None
     detail: str = ""
     argv: tuple[str, ...] = ()
+    skip_reason: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        result = {
             "step": self.name,
             "status": self.status,
             "exit": self.exit_code,
             "detail": self.detail,
             "argv": list(self.argv),
         }
+        if self.skip_reason is not None:
+            result["skip_reason"] = self.skip_reason
+        return result
 
 
 def reclaim_worktrees(
@@ -857,6 +877,7 @@ class CloseInputs:
     worktrees: Path | None = None
     next_wave: int | None = None
     final: bool = False
+    skip_declarations: tuple[str, ...] = ()
 
 
 def _run(argv: Sequence[str], *, cwd: Path) -> tuple[int, str]:
@@ -881,6 +902,13 @@ def close(
     The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two. The captures passed to ``collect`` therefore describe the post-integration checkout; ``round_evidence.py`` refuses a stale collection at admission.
     """
 
+    try:
+        skips = parse_skip_declarations(
+            inputs.skip_declarations, allowed_steps=CLOSE_STEPS
+        )
+    except ValueError as error:
+        raise WaveDriverError(str(error)) from error
+
     run_dir = records_root / run_id
     launch_input = run_dir / LAUNCH_INPUT_NAME
     try:
@@ -899,8 +927,23 @@ def close(
     integration_head: str | None = None
     reclamation: dict[str, Any] | None = None
 
-    def deferred(name: str, reason: str) -> StepResult:
-        return StepResult(name, "skipped", detail=reason)
+    def deferred(name: str, omission: str) -> StepResult:
+        reason = skips.get(name)
+        if reason is None:
+            return StepResult(
+                name,
+                "failed",
+                detail=(
+                    f"{omission}; pass --skip {name}=REASON to record and "
+                    "authorize this omission"
+                ),
+            )
+        return StepResult(
+            name,
+            "skipped",
+            detail=f"{omission}; operator reason: {reason}",
+            skip_reason=reason,
+        )
 
     def shell(name: str, argv: Sequence[str]) -> StepResult:
         code, detail = _run(argv, cwd=root)
@@ -915,18 +958,7 @@ def close(
     def python_tool(name: str, tool: str, *arguments: str) -> StepResult:
         return shell(name, [sys.executable, str(toolkit / "tools" / tool), *arguments])
 
-    for name in (
-        "re-test",
-        "integrate",
-        "reclaim",
-        "context",
-        "install",
-        "commit",
-        "collect",
-        "gate",
-        "honouring",
-        "prepare-next",
-    ):
+    for name in CLOSE_STEPS:
         if name == "re-test":
             step = (
                 shell(name, inputs.retest)
@@ -1124,6 +1156,16 @@ def _parser() -> argparse.ArgumentParser:
     closing.add_argument("--worktrees", type=Path, help="the harness worktree root")
     closing.add_argument("--next", dest="next_wave", type=int)
     closing.add_argument("--final", action="store_true")
+    closing.add_argument(
+        "--skip",
+        action="append",
+        default=[],
+        metavar="STEP=REASON",
+        help=(
+            "record why one omitted closing step is intentionally skipped; "
+            "repeat for each omission"
+        ),
+    )
     return parser
 
 
@@ -1165,6 +1207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 worktrees=args.worktrees,
                 next_wave=args.next_wave,
                 final=args.final,
+                skip_declarations=tuple(args.skip),
             ),
             toolkit=args.toolkit,
         )

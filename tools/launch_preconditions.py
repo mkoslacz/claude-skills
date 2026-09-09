@@ -19,7 +19,8 @@ existing shared/sequential workspace in the orchestrator's pre-dispatch run:
    before that commit is stale by the time a verifier launches and the verifier
    refuses on it — measured at 380,061 tokens across two refused launches, against
    the second this check costs. The refusal is `round_evidence.py`'s own, read here
-   instead of after the launch is paid for.
+   instead of after the launch is paid for. An absent collection refuses unless
+   `--skip admission=REASON` records why this launch has no admission input.
 
 Every breach class is derived from the supplied input, never counted or named
 literally, the same shape `tools/skill_payload_budget.py::stale_exemptions` uses:
@@ -79,9 +80,49 @@ PROBE_TASK_CLASS = "probe"
 PROBE_TASK_CLASS_TIER = "economy"
 PROBE_SANDBOX = "read-only"
 
+# The launch precondition has one optional-by-input step.  Omitting its input is
+# still a decision, so it uses the same explicit ``--skip STEP=REASON`` grammar
+# as the wave closer instead of treating argparse's empty-list default as proof
+# that admission was unnecessary.
+ADMISSION_STEP = "admission"
+ADMISSION_MISSING = (
+    "admission collection missing: pass --admission-collection PATH or "
+    "--skip admission=REASON"
+)
+
 
 def _delegated_pair_unresolved(reason: str) -> ValueError:
     return ValueError(f"DELEGATED_PAIR_UNRESOLVED: {reason}")
+
+
+def parse_skip_declarations(
+    declarations: Sequence[str], *, allowed_steps: Sequence[str]
+) -> dict[str, str]:
+    """Validate repeatable ``STEP=REASON`` declarations against a closed vocabulary.
+
+    The first ``=`` separates the step from the operator's reason, so reasons may
+    themselves contain ``=``.  Empty, duplicate, and unknown declarations are
+    rejected as a group before a caller performs any work.
+    """
+
+    allowed = frozenset(allowed_steps)
+    parsed: dict[str, str] = {}
+    for declaration in declarations:
+        step, separator, reason = declaration.partition("=")
+        step = step.strip()
+        reason = reason.strip()
+        if not separator or not step or not reason:
+            raise ValueError(
+                "SKIP_DECLARATION_INVALID: expected --skip STEP=REASON with "
+                "a non-empty step and reason"
+            )
+        if step not in allowed:
+            choices = ", ".join(sorted(allowed))
+            raise ValueError(f"SKIP_STEP_UNKNOWN: {step!r}; expected one of: {choices}")
+        if step in parsed:
+            raise ValueError(f"SKIP_STEP_DUPLICATE: {step!r}")
+        parsed[step] = reason
+    return parsed
 
 
 def delegated_multi_agent_enabled(argv: Sequence[str]) -> bool:
@@ -730,7 +771,7 @@ def admission_breaches(root: Path, collections: Sequence[Path]) -> list[str]:
     """
 
     if not collections:
-        return []
+        return [ADMISSION_MISSING]
     from tools import round_evidence
 
     try:
@@ -786,14 +827,30 @@ def main(argv: list[str] | None = None) -> int:
             "longer reaches the checkout's HEAD"
         ),
     )
+    parser.add_argument(
+        "--skip",
+        action="append",
+        default=[],
+        metavar="STEP=REASON",
+        help=(
+            "explicitly excuse an omitted mandatory step; the only launch "
+            "precondition step is 'admission'"
+        ),
+    )
     parser.add_argument("--root", type=Path, default=Path.cwd())
     args = parser.parse_args(argv)
+
+    try:
+        skips = parse_skip_declarations(args.skip, allowed_steps=(ADMISSION_STEP,))
+    except ValueError as refusal:
+        print(refusal, file=sys.stderr)
+        return 1
 
     breaches = 0
 
     ownership = parse_ownership(args.owner)
-    for error in ownership_errors(ownership):
-        print(error, file=sys.stderr)
+    for ownership_error in ownership_errors(ownership):
+        print(ownership_error, file=sys.stderr)
         breaches += 1
     overlaps = overlapping_paths(ownership)
     for path in sorted(overlaps):
@@ -816,9 +873,17 @@ def main(argv: list[str] | None = None) -> int:
             print(mismatch, file=sys.stderr)
             breaches += 1
 
-    # Both checks observe the same checkout; neither repairs or moves it.
-    for breach in admission_breaches(args.root, args.admission_collection):
-        print(breach, file=sys.stderr)
+    # Both checks observe the same checkout; neither repairs or moves it.  A
+    # supplied collection always wins over a skip declaration: ``--skip`` may
+    # explain an omission, but may never suppress a fully supplied check.
+    if args.admission_collection:
+        for breach in admission_breaches(args.root, args.admission_collection):
+            print(breach, file=sys.stderr)
+            breaches += 1
+    elif ADMISSION_STEP in skips:
+        print(f"admission skipped: {skips[ADMISSION_STEP]}", file=sys.stderr)
+    else:
+        print(ADMISSION_MISSING, file=sys.stderr)
         breaches += 1
 
     return 1 if breaches else 0

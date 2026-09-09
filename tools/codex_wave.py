@@ -35,9 +35,12 @@ if __package__ in {None, ""}:
 from tools import context_packet, round_evidence, tier_honouring as tier
 from tools.codex_thread import AppServer, DaemonError, control_socket, run_thread
 from tools.launch_preconditions import (
+    ADMISSION_MISSING,
+    ADMISSION_STEP,
     admission_breaches,
     codex_preflight,
     installed_codex_version,
+    parse_skip_declarations,
     resolve_codex_pair,
     resolved_codex_path,
 )
@@ -568,20 +571,39 @@ def execute_wave(
     prompt_files: Sequence[Path] = (),
     cards: Sequence[str] | None = None,
     admission_collections: Sequence[Path] = (),
+    skip_declarations: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Read one catalogue, prepare the whole wave, launch it, and summarize it."""
+
+    try:
+        skips = parse_skip_declarations(
+            skip_declarations, allowed_steps=(ADMISSION_STEP,)
+        )
+    except ValueError as error:
+        raise CodexWaveError(str(error)) from error
 
     root = root.resolve()
     guide = guide.resolve()
     _validate_source(root, base)
-    breaches = (
-        admission_breaches(root, admission_collections) if admission_collections else []
-    )
-    if breaches:
-        paths = ", ".join(str(path) for path in admission_collections)
-        raise CodexWaveError(
-            f"CODEX_WAVE_ADMISSION: collection {paths}: {'; '.join(breaches)}"
-        )
+    if admission_collections:
+        breaches = admission_breaches(root, admission_collections)
+        if breaches:
+            paths = ", ".join(str(path) for path in admission_collections)
+            raise CodexWaveError(
+                f"CODEX_WAVE_ADMISSION: collection {paths}: {'; '.join(breaches)}"
+            )
+        admission = {
+            "status": "fresh",
+            "collections": [str(path) for path in admission_collections],
+        }
+    elif ADMISSION_STEP in skips:
+        admission = {
+            "status": "skipped",
+            "collections": [],
+            "skip_reason": skips[ADMISSION_STEP],
+        }
+    else:
+        raise CodexWaveError(f"CODEX_WAVE_ADMISSION_REQUIRED: {ADMISSION_MISSING}")
     agents = read_wave_agents(guide.read_text(encoding="utf-8"), wave, cards)
     _read_prompts(prompt_files, agents)
     path = control_socket() if socket_path is None else socket_path
@@ -607,10 +629,7 @@ def execute_wave(
         "catalogue": str(prepared.catalogue),
         "calls": str(prepared.calls),
         "declaration": str(prepared.declaration),
-        "admission": {
-            "status": "fresh" if admission_collections else "not-required",
-            "collections": [str(path) for path in admission_collections],
-        },
+        "admission": admission,
         "agents": [
             {
                 "agent": agent.wave_agent.plan.name,
@@ -1109,8 +1128,15 @@ def _parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help=(
             "a round-evidence collection this delegation requires; repeat for "
-            "each collection, or omit when the launch needs no admission"
+            "each collection"
         ),
+    )
+    parser.add_argument(
+        "--skip",
+        action="append",
+        default=[],
+        metavar="STEP=REASON",
+        help="record why admission is intentionally omitted",
     )
     parser.add_argument("--output", type=Path)
     return parser
@@ -1263,6 +1289,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if command_argv[:1] == ["close"]:
         return _close_main(command_argv)
     args = _parser().parse_args(command_argv)
+    try:
+        parse_skip_declarations(args.skip, allowed_steps=(ADMISSION_STEP,))
+    except ValueError as error:
+        print(f"codex wave blocked: {error}", file=sys.stderr)
+        return 1
     if args.records is None or args.worktrees is None:
         session = Path(tempfile.mkdtemp(prefix=f"codex-wave-{args.wave}-"))
         records = args.records if args.records is not None else session / "records"
@@ -1286,6 +1317,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             prompt_files=args.prompt_file,
             cards=parse_cards(args.cards),
             admission_collections=args.admission_collection,
+            skip_declarations=args.skip,
         )
         if args.output is not None:
             _write_json(args.output, result)

@@ -539,8 +539,40 @@ class CodexWaveTests(unittest.TestCase):
             {"status": "fresh", "collections": [str(collection)]},
         )
 
-    def test_a_launch_naming_no_collection_still_reaches_the_agents(self) -> None:
+    def test_a_launch_naming_no_collection_refuses_before_catalogue_or_agents(
+        self,
+    ) -> None:
         fixture = WaveFixture(self)
+
+        with (
+            patch.object(
+                subject, "read_live_catalogue", return_value=seven_model_catalogue()
+            ) as catalogue,
+            patch.object(subject, "launch_wave", side_effect=complete_wave) as launch,
+            self.assertRaisesRegex(
+                subject.CodexWaveError, "CODEX_WAVE_ADMISSION_REQUIRED"
+            ),
+        ):
+            subject.execute_wave(
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.records,
+                worktrees=fixture.worktrees,
+                socket_path=fixture.directory / "unused.sock",
+                timeout=2,
+                prompt_files=fixture.prompts[:2],
+            )
+
+        catalogue.assert_not_called()
+        launch.assert_not_called()
+        self.assertFalse(fixture.records.exists())
+        self.assertFalse(fixture.worktrees.exists())
+
+    def test_a_reasoned_admission_skip_reaches_agents_and_is_retained(self) -> None:
+        fixture = WaveFixture(self)
+        reason = "fixture launch has no preceding round"
 
         with (
             patch.object(subject, "admission_breaches") as admission,
@@ -560,6 +592,7 @@ class CodexWaveTests(unittest.TestCase):
                 timeout=2,
                 sandbox="read-only",
                 prompt_files=fixture.prompts[:2],
+                skip_declarations=[f"admission={reason}"],
             )
 
         launch.assert_called_once()
@@ -567,8 +600,80 @@ class CodexWaveTests(unittest.TestCase):
         prepared = launch.call_args.args[0]
         self.assertEqual({agent.sandbox for agent in prepared.agents}, {"read-only"})
         self.assertEqual(
-            result["admission"], {"status": "not-required", "collections": []}
+            result["admission"],
+            {"status": "skipped", "collections": [], "skip_reason": reason},
         )
+
+    def test_a_skip_never_bypasses_a_stale_supplied_collection(self) -> None:
+        fixture = WaveFixture(self)
+        collection = fixture.admission_collection()
+        (fixture.root / "after.txt").write_text("after\n", encoding="utf-8")
+        git(fixture.root, "add", "after.txt")
+        git(fixture.root, "commit", "--quiet", "-m", "after collection")
+
+        with (
+            patch.object(
+                subject, "read_live_catalogue", return_value=seven_model_catalogue()
+            ) as catalogue,
+            patch.object(subject, "launch_wave", side_effect=complete_wave) as launch,
+            self.assertRaisesRegex(subject.CodexWaveError, "admission is stale"),
+        ):
+            subject.execute_wave(
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=1,
+                base=git(fixture.root, "rev-parse", "HEAD"),
+                records=fixture.records,
+                worktrees=fixture.worktrees,
+                socket_path=fixture.directory / "unused.sock",
+                timeout=2,
+                prompt_files=fixture.prompts[:2],
+                admission_collections=[collection],
+                skip_declarations=["admission=try to bypass the stale input"],
+            )
+
+        catalogue.assert_not_called()
+        launch.assert_not_called()
+
+    def test_malformed_admission_skips_refuse_before_any_launch_side_effect(
+        self,
+    ) -> None:
+        cases = (
+            ([""], "SKIP_DECLARATION_INVALID"),
+            (["admission"], "SKIP_DECLARATION_INVALID"),
+            (["unknown=reason"], "SKIP_STEP_UNKNOWN"),
+            (["admission=one", "admission=two"], "SKIP_STEP_DUPLICATE"),
+        )
+        for declarations, diagnostic in cases:
+            with self.subTest(declarations=declarations):
+                fixture = WaveFixture(self)
+                with (
+                    patch.object(
+                        subject,
+                        "read_live_catalogue",
+                        return_value=seven_model_catalogue(),
+                    ) as catalogue,
+                    patch.object(
+                        subject, "launch_wave", side_effect=complete_wave
+                    ) as launch,
+                    self.assertRaisesRegex(subject.CodexWaveError, diagnostic),
+                ):
+                    subject.execute_wave(
+                        root=fixture.root,
+                        guide=fixture.guide,
+                        wave=1,
+                        base=fixture.base,
+                        records=fixture.records,
+                        worktrees=fixture.worktrees,
+                        socket_path=fixture.directory / "unused.sock",
+                        timeout=2,
+                        prompt_files=fixture.prompts[:2],
+                        skip_declarations=declarations,
+                    )
+                catalogue.assert_not_called()
+                launch.assert_not_called()
+                self.assertFalse(fixture.records.exists())
+                self.assertFalse(fixture.worktrees.exists())
 
     def test_one_agent_keeps_its_sandbox_and_writes_one_context_and_record(
         self,
@@ -725,6 +830,7 @@ class CodexWaveTests(unittest.TestCase):
                 socket_path=server.path,
                 timeout=5,
                 prompt_files=fixture.prompts[:2],
+                skip_declarations=["admission=concurrency fixture has no prior round"],
             )
         capture.assert_not_called()
         starts = [
@@ -789,6 +895,7 @@ class CodexWaveTests(unittest.TestCase):
                 socket_path=server.path,
                 timeout=2,
                 prompt_files=fixture.prompts[:2],
+                skip_declarations=["admission=completion fixture has no prior round"],
             )
         states = {row["terminal_state"] for row in result["agents"]}
         self.assertEqual(states, {"complete", "blocked"})
@@ -1017,6 +1124,7 @@ class CodexWaveCloseTests(unittest.TestCase):
                 socket_path=fixture.directory / "unused.sock",
                 timeout=5,
                 prompt_files=fixture.prompts[:2],
+                skip_declarations=["admission=close fixture has no prior round"],
             )
         self.assertEqual(
             sorted(path.name for path in fixture.records.glob("*-events.jsonl")),

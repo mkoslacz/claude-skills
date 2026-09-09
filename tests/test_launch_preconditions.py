@@ -26,6 +26,7 @@ from tools.launch_preconditions import (
     ownership_errors,
     ownership_union,
     parse_ownership,
+    parse_skip_declarations,
     resolve_head,
     resolves_to_commit,
 )
@@ -1055,7 +1056,19 @@ class MainCliInProcessTests(unittest.TestCase):
         self.repo = Path(self._tmp.name) / "repo"
         _init_repo(self.repo)
 
-    def run_main(self, argv: list[str]) -> tuple[int, str, str]:
+    def run_main(
+        self, argv: list[str], *, excuse_admission: bool = True
+    ) -> tuple[int, str, str]:
+        if (
+            excuse_admission
+            and "--admission-collection" not in argv
+            and "--skip" not in argv
+        ):
+            argv = [
+                *argv,
+                "--skip",
+                "admission=fixture exercises another launch precondition",
+            ]
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             code = main(argv)
@@ -1078,7 +1091,59 @@ class MainCliInProcessTests(unittest.TestCase):
             ]
         )
         self.assertEqual(code, 0, err)
-        self.assertEqual(err, "")
+        self.assertIn("admission skipped", err)
+        self.assertIn("fixture exercises another launch precondition", err)
+
+    def test_missing_admission_refuses_even_when_every_other_precondition_passes(
+        self,
+    ) -> None:
+        head = _commit(self.repo, "a.txt", "a")
+        code, _, err = self.run_main(
+            ["--expected-base", head, "--root", str(self.repo)],
+            excuse_admission=False,
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("admission collection missing", err)
+        self.assertIn("--skip admission=REASON", err)
+
+    def test_skip_parser_rejects_empty_duplicate_and_unknown_declarations(self) -> None:
+        cases = (
+            ([""], "SKIP_DECLARATION_INVALID"),
+            (["admission"], "SKIP_DECLARATION_INVALID"),
+            (["admission="], "SKIP_DECLARATION_INVALID"),
+            (["unknown=reason"], "SKIP_STEP_UNKNOWN"),
+            (["admission=one", "admission=two"], "SKIP_STEP_DUPLICATE"),
+        )
+        for declarations, diagnostic in cases:
+            with (
+                self.subTest(declarations=declarations),
+                self.assertRaisesRegex(ValueError, diagnostic),
+            ):
+                parse_skip_declarations(
+                    declarations,
+                    allowed_steps=(launch_preconditions.ADMISSION_STEP,),
+                )
+
+    def test_malformed_skip_refuses_before_reading_git_or_admission(self) -> None:
+        with (
+            patch.object(launch_preconditions, "resolves_to_commit") as resolves,
+            patch.object(launch_preconditions, "admission_breaches") as admission,
+        ):
+            code, _, err = self.run_main(
+                [
+                    "--expected-base",
+                    "0" * 40,
+                    "--root",
+                    str(self.repo),
+                    "--skip",
+                    "unknown=reason",
+                ],
+                excuse_admission=False,
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("SKIP_STEP_UNKNOWN", err)
+        resolves.assert_not_called()
+        admission.assert_not_called()
 
     def test_exits_nonzero_and_names_the_offending_path_on_overlap(self) -> None:
         head = _commit(self.repo, "a.txt", "a")
@@ -1165,6 +1230,8 @@ class ShippedEntryPointSubprocessTests(unittest.TestCase):
                 head,
                 "--root",
                 str(self.repo),
+                "--skip",
+                "admission=subprocess fixture has no preceding collection",
             ],
             capture_output=True,
             text=True,
@@ -1185,6 +1252,8 @@ class ShippedEntryPointSubprocessTests(unittest.TestCase):
                 bogus_base,
                 "--root",
                 str(self.repo),
+                "--skip",
+                "admission=subprocess fixture has no preceding collection",
             ],
             capture_output=True,
             text=True,
@@ -1208,6 +1277,8 @@ class ShippedEntryPointSubprocessTests(unittest.TestCase):
                 expected_base,
                 "--root",
                 str(self.repo),
+                "--skip",
+                "admission=subprocess fixture has no preceding collection",
             ],
             capture_output=True,
             text=True,
@@ -1322,6 +1393,14 @@ class AdmissionFreshnessTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(err, "")
 
+    def test_the_admission_reader_treats_an_empty_collection_list_as_a_breach(
+        self,
+    ) -> None:
+        self.assertEqual(
+            launch_preconditions.admission_breaches(self.repo, []),
+            [launch_preconditions.ADMISSION_MISSING],
+        )
+
     def test_a_stale_admission_refuses_the_launch_naming_the_writer_union(self) -> None:
         """The round-15 shape exactly: the report is committed after the collection
         was taken, so the admitted diff carries one path more than the writer union.
@@ -1345,12 +1424,32 @@ class AdmissionFreshnessTests(unittest.TestCase):
         self.assertIn("admission is stale", err)
         self.assertIn(str(absent), err)
 
-    def test_naming_no_collection_runs_no_admission_check_at_all(
-        self,
-    ) -> None:
+    def test_naming_no_collection_refuses_instead_of_silently_passing(self) -> None:
         code, err = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("admission collection missing", err)
+        self.assertIn("--skip admission=REASON", err)
+
+    def test_a_reasoned_admission_skip_is_accepted_and_reported(self) -> None:
+        reason = "this launch is the first round and has no predecessor"
+        code, err = self.run_main("--skip", f"admission={reason}")
         self.assertEqual(code, 0, err)
-        self.assertEqual(err, "")
+        self.assertIn("admission skipped", err)
+        self.assertIn(reason, err)
+
+    def test_a_skip_never_excuses_a_stale_supplied_collection(self) -> None:
+        _commit(self.repo, "report.md", "the round's own report\n")
+        reason = "operator believed admission was unnecessary"
+        code, err = self.run_main(
+            "--admission-collection",
+            str(self.collection),
+            "--skip",
+            f"admission={reason}",
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("admission is stale", err)
+        self.assertNotIn("admission skipped", err)
+        self.assertNotIn(reason, err)
 
 
 class RoundCloseCaptureOwnerTests(unittest.TestCase):

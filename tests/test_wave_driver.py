@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -608,6 +609,11 @@ class StubToolkitFixture(GitFixture):
         "context_budget_rerecord.py",
         "wave_driver.py",
     )
+    DEFAULT_SKIP_ARGUMENTS = tuple(
+        argument
+        for step in ("re-test", "context", "install", "commit", "prepare-next")
+        for argument in ("--skip", f"{step}=fixture intentionally omits {step}")
+    )
 
     def setUp(self) -> None:
         super().setUp()
@@ -652,6 +658,7 @@ class StubToolkitFixture(GitFixture):
             str(self.directory / "inventory.bin"),
             "--records",
             str(self.records),
+            *self.DEFAULT_SKIP_ARGUMENTS,
             *extra,
         )
         self.assertNotEqual(2, code, err)
@@ -660,6 +667,52 @@ class StubToolkitFixture(GitFixture):
 
 class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
     """`OP-08`: one ordered pass, every exit status read, first failure named."""
+
+    def close_arguments_for_missing_step(self, missing: str) -> list[str]:
+        """A valid prefix that reaches *missing* with that omission unexcused."""
+
+        arguments = [
+            "close",
+            "1",
+            "run-1",
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--toolkit",
+            str(self.toolkit),
+        ]
+        if missing != "re-test":
+            arguments += ["--retest", f"{sys.executable} -c pass"]
+        if missing not in {"integrate", "reclaim"}:
+            arguments += ["--writer", self.base]
+        if missing != "collect":
+            arguments += [
+                "--capture",
+                str(self.directory / "capture.json"),
+                "--admitted-head",
+                self.base,
+            ]
+        if missing != "gate":
+            arguments += [
+                "--manifest",
+                str(self.directory / "manifest.json"),
+                "--terminal-records",
+                str(self.directory / "terminal-records.json"),
+                "--changed-inventory",
+                str(self.directory / "inventory.bin"),
+            ]
+        if missing != "honouring":
+            arguments += ["--records", str(self.records)]
+        if missing != "prepare-next":
+            arguments += ["--next", "2"]
+
+        omitted = {"context", "install", "commit"}
+        if missing == "reclaim":
+            omitted.add("integrate")
+        for step in sorted(omitted - {missing}):
+            arguments += ["--skip", f"{step}=fixture prerequisite omission"]
+        return arguments
 
     def test_the_whole_wave_closes_in_the_documented_order(self) -> None:
         code, result = self.close()
@@ -686,19 +739,86 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             ["integrate", "reclaim", "collect", "gate", "honouring"],
         )
 
+    def test_each_unexcused_missing_step_refuses_at_that_step(self) -> None:
+        for missing in subject.CLOSE_STEPS:
+            with self.subTest(step=missing):
+                if self.log.exists():
+                    self.log.unlink()
+                code, out, err = drive(*self.close_arguments_for_missing_step(missing))
+                self.assertEqual(1, code, err)
+                result = json.loads(out)
+                self.assertEqual("failed", result["status"])
+                self.assertEqual(missing, result["failed_step"])
+                self.assertEqual(missing, result["steps"][-1]["step"])
+                self.assertEqual("failed", result["steps"][-1]["status"])
+                self.assertIn(f"--skip {missing}=REASON", result["steps"][-1]["detail"])
+
+    def test_an_empty_close_refuses_before_running_a_subprocess(self) -> None:
+        code, out, err = drive(
+            "close",
+            "1",
+            "run-1",
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--toolkit",
+            str(self.toolkit),
+        )
+        self.assertEqual(1, code, err)
+        result = json.loads(out)
+        self.assertEqual("re-test", result["failed_step"])
+        self.assertEqual([], self.calls())
+
+    def test_malformed_skip_declarations_refuse_before_any_step_runs(self) -> None:
+        cases = (
+            (["--skip", ""], "SKIP_DECLARATION_INVALID"),
+            (["--skip", "re-test"], "SKIP_DECLARATION_INVALID"),
+            (["--skip", "=reason"], "SKIP_DECLARATION_INVALID"),
+            (["--skip", "re-test="], "SKIP_DECLARATION_INVALID"),
+            (["--skip", "made-up=reason"], "SKIP_STEP_UNKNOWN"),
+            (
+                ["--skip", "re-test=one", "--skip", "re-test=two"],
+                "SKIP_STEP_DUPLICATE",
+            ),
+        )
+        for extra, diagnostic in cases:
+            with self.subTest(extra=extra):
+                if self.log.exists():
+                    self.log.unlink()
+                code, out, err = drive(
+                    "close",
+                    "1",
+                    "run-1",
+                    "--root",
+                    str(self.root),
+                    "--records-root",
+                    str(self.records_root),
+                    "--toolkit",
+                    str(self.toolkit),
+                    *extra,
+                )
+                self.assertEqual(2, code)
+                self.assertEqual("", out)
+                self.assertIn(diagnostic, err)
+                self.assertEqual([], self.calls())
+
     def test_a_step_with_no_declared_input_is_skipped_with_its_reason(self) -> None:
         _, result = self.close()
         skipped = {
-            step["step"]: step["detail"]
+            step["step"]: step
             for step in result["steps"]
             if step["status"] == "skipped"
         }
         self.assertEqual(
             sorted(skipped), ["commit", "context", "install", "prepare-next", "re-test"]
         )
-        self.assertIn("--retest", skipped["re-test"])
-        self.assertIn("--final", skipped["install"])
-        self.assertIn("--next", skipped["prepare-next"])
+        self.assertIn("--retest", skipped["re-test"]["detail"])
+        self.assertIn("--final", skipped["install"]["detail"])
+        self.assertIn("--next", skipped["prepare-next"]["detail"])
+        for name, step in skipped.items():
+            self.assertEqual(step["skip_reason"], f"fixture intentionally omits {name}")
+            self.assertIn(step["skip_reason"], step["detail"])
 
     def test_each_delegate_is_the_real_tool_with_arguments_it_accepts(self) -> None:
         self.close()
@@ -743,6 +863,11 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
 
         os.environ["WAVE_DRIVER_STUB_EXIT_ROUND_CLOSE"] = "0"
         self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_EXIT_ROUND_CLOSE", None)
+        skip_every_step = [
+            argument
+            for step in subject.CLOSE_STEPS
+            for argument in ("--skip", f"{step}=empty fixture has no {step} input")
+        ]
         code, out, err = drive(
             "close",
             "1",
@@ -753,21 +878,27 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             str(self.records_root),
             "--toolkit",
             str(self.toolkit),
+            *skip_every_step,
         )
         self.assertEqual(0, code, err)
         result = json.loads(out)
         reclaim = next(step for step in result["steps"] if step["step"] == "reclaim")
         self.assertEqual("skipped", reclaim["status"])
         self.assertIn("integration did not run", reclaim["detail"])
+        self.assertEqual("empty fixture has no reclaim input", reclaim["skip_reason"])
         self.assertIsNone(result["reclamation"])
 
     def test_the_final_wave_re_records_the_context_and_installs(self) -> None:
         (self.root / "install.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         (self.root / "install.sh").chmod(0o755)
-        _, result = self.close("--final")
-        statuses = {step["step"]: step["status"] for step in result["steps"]}
+        code, result = self.close("--final")
+        self.assertEqual(0, code)
+        by_name = {step["step"]: step for step in result["steps"]}
+        statuses = {name: step["status"] for name, step in by_name.items()}
         self.assertEqual("ok", statuses["context"])
         self.assertEqual("ok", statuses["install"])
+        self.assertNotIn("skip_reason", by_name["context"])
+        self.assertNotIn("skip_reason", by_name["install"])
         self.assertIn(
             "context_budget_rerecord.py",
             " ".join(
