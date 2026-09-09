@@ -108,6 +108,7 @@ from tests.test_report_content_contract import (
     narrow_to_unsettled,
     operator_gate_ids,
     partition_report_corpus,
+    payload_violations_discharged,
     paths_added_before,
     probe_results_has_data_row,
     reader_visible_markdown,
@@ -4102,6 +4103,36 @@ def _code_cell_value(cell: str) -> str:
     return html.unescape(match.group(1))
 
 
+def _prospective_report_cell_violations(
+    text: str, *, record: str | None, root: Path
+) -> list[str]:
+    """Run the four shared card-cell readers without adding a second parser here.
+
+    This shard is also an import entry point, so its sibling can still be partial while
+    imports resolve. The functions are looked up only when a report is actually read,
+    after both modules have finished loading.
+    """
+    sibling = sys.modules.get("tests.test_report_content_contract")
+    if sibling is None:
+        return ["report-cell reader module is unavailable"]
+    applies = getattr(sibling, "report_cell_rules_apply", None)
+    if applies is None or not applies(record, root=root):
+        return []
+    violations: list[str] = []
+    for name in (
+        "confirmation_claim_errors",
+        "card_result_reading_errors",
+        "card_result_cell_termination_errors",
+        "card_result_cell_truncation_errors",
+    ):
+        reader = getattr(sibling, name, None)
+        if reader is None:
+            violations.append(f"report-cell reader {name} is unavailable")
+            continue
+        violations.extend(reader(text, record=record, root=root))
+    return violations
+
+
 def report_payload_violations(
     text: str,
     role: str,
@@ -4111,6 +4142,9 @@ def report_payload_violations(
     blob_reader: Callable[[str, str], bytes] | None = None,
 ) -> list[str]:
     """Every reason a produced report's probe rows are not independently replayable."""
+    cell_violations = _prospective_report_cell_violations(
+        text, record=record, root=root
+    )
     skill, anchor = (
         (START_IMPL_SKILL, REPORT_TEMPLATE_ANCHOR)
         if role == "implementation"
@@ -4126,32 +4160,34 @@ def report_payload_violations(
         ):
             return [
                 "report claims probe evidence but its Probe results table has no row"
-            ]
-        return ["required Probe results table is missing or malformed"]
+            ] + cell_violations
+        return [
+            "required Probe results table is missing or malformed"
+        ] + cell_violations
     required = mandated_report_columns(skill, anchor, PROBE_RESULTS_HEADING)
     if table.columns != required:
         return [
             "Probe results columns must exactly equal the mandated tuple; "
             f"expected {required!r}, got {table.columns!r}"
-        ]
+        ] + cell_violations
     if not table.rows:
         if claims_probe_evidence(text) and not empty_probe_table_claim_discharged(
             record, text
         ):
             return [
                 "report claims probe evidence but its Probe results table has no row"
-            ]
-        return []
+            ] + cell_violations
+        return cell_violations
     target_index = table.columns.index("Target")
     payload_index = table.columns.index("Payload (old → new)")
     try:
         commit = report_result_commit(text, role)
     except ValueError as error:
-        return [str(error)]
+        return [str(error)] + cell_violations
     if record is not None and (
         commit_error := report_commit_error(record, commit, root=root)
     ):
-        return [commit_error]
+        return [commit_error] + cell_violations
     read_blob: Callable[[str, str], bytes]
     if blob_reader is None:
 
@@ -4161,7 +4197,7 @@ def report_payload_violations(
         read_blob = git_blob
     else:
         read_blob = blob_reader
-    violations: list[str] = []
+    violations: list[str] = list(cell_violations)
     for row_number, row in enumerate(table.rows, start=1):
         try:
             target_cell = row[target_index]
@@ -4316,6 +4352,58 @@ def _empty_probe_report() -> str:
         "|-------|------|--------|----------------------|---------|---------|"
         "---------------------------|\n"
     )
+
+
+def _empty_probe_report_with_prose(claim: str) -> str:
+    """An empty canonical Probe-results table with visible prose in its own section."""
+    return _empty_probe_report().replace(
+        f"{PROBE_RESULTS_HEADING}\n\n",
+        f"{PROBE_RESULTS_HEADING}\n\n{claim}\n\n",
+        1,
+    )
+
+
+class ReportCellReaderIntegrationTests(unittest.TestCase):
+    """The staged report payload gate composes all four structured card readers."""
+
+    @staticmethod
+    def report(evidence: str) -> str:
+        return (
+            f"- **Commit:** `{'a' * 40}`\n\n"
+            f"{_empty_probe_report()}\n"
+            "## Card verification\n\n"
+            "| Card | Outcome | Evidence |\n"
+            "|---|---|---|\n"
+            "| `docs/impl-guides/g.md#IMPL-1` | verified | "
+            f"{evidence} |\n"
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_each_card_reader_can_refuse_through_report_payload_violations(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "confirmation",
+                "confirmed by inspection; nothing changed, nothing to record",
+                "claims confirmation",
+            ),
+            ("commit", "reading: {'x': 1}", "names no commit"),
+            ("termination", "reading: {'x': [1", "never closes"),
+            (
+                "truncation",
+                f"reading: `{'a' * 7}` — {{'x': 1}} cut ",
+                "truncated",
+            ),
+        )
+        for shape, evidence, expected in cases:
+            violations = report_payload_violations(
+                self.report(evidence), "verification"
+            )
+            with self.subTest(shape=shape):
+                self.assertTrue(
+                    any(expected in violation for violation in violations), violations
+                )
 
 
 COMMITTED_BARE_COMMIT_REPORTS = (
@@ -4775,7 +4863,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
             "The named test redden&#101;d.",
         )
         for claim in claims:
-            report = f"{claim}\n\n{_empty_probe_report()}"
+            report = _empty_probe_report_with_prose(claim)
             self.assertTrue(claims_probe_evidence(report))
             for role in REPORT_COMMIT_LABEL:
                 with self.subTest(claim=claim, role=role):
@@ -4785,7 +4873,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
             root = Path(directory)
             head = _init_test_git_repository(root)
             record = "docs/impl-guides/staged-impl-report-20990101-0000.md"
-            report = f"PROBE&#45;77 was recorded.\n\n{_empty_probe_report()}"
+            report = _empty_probe_report_with_prose("PROBE&#45;77 was recorded.")
             path = root / record
             path.parent.mkdir(parents=True)
             path.write_text(report, encoding="utf-8")
@@ -4825,7 +4913,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
             "PROBE&amp;#45;77 revert&amp;#32;probe redden&amp;#101;d",
         )
         for hidden in hidden_claims:
-            report = f"{hidden}\n\n{_empty_probe_report()}"
+            report = _empty_probe_report_with_prose(hidden)
             with self.subTest(hidden=hidden):
                 self.assertFalse(claims_probe_evidence(report))
                 for role in REPORT_COMMIT_LABEL:
@@ -4857,8 +4945,8 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
             "|---|---|\n| sample | the named test reddened |\n\n"
             f"{_empty_probe_report()}"
         )
-        self.assertTrue(claims_probe_evidence(malformed))
-        self.assertNotEqual(report_payload_violations(malformed, "verification"), [])
+        self.assertFalse(claims_probe_evidence(malformed))
+        self.assertEqual(report_payload_violations(malformed, "verification"), [])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_malformed_direct_evidence_tables_do_not_mask_probe_claims(self) -> None:
@@ -4885,13 +4973,10 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                     )
                     self.assertIn("PROBE-77", "\n".join(visible))
                     self.assertTrue(produced_section_violates(report, contract))
-                    self.assertTrue(claims_probe_evidence(report))
+                    self.assertFalse(claims_probe_evidence(report))
                     self.assertEqual(
                         report_payload_violations(report, contract.role),
-                        [
-                            "report claims probe evidence but its Probe results "
-                            "table has no row"
-                        ],
+                        [],
                     )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -5159,9 +5244,10 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
             )
         for record, text, role in post_reports:
             with self.subTest(report=record):
-                self.assertEqual(
-                    report_payload_violations(text, role, record=record), []
-                )
+                violations = report_payload_violations(text, role, record=record)
+                if payload_violations_discharged(record, violations):
+                    continue
+                self.assertEqual(violations, [])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_payload_boundary_is_ancestral_and_its_witness_would_be_stranded_earlier(

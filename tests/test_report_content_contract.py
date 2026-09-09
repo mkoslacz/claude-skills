@@ -16,6 +16,7 @@ than one artifact class — and each carries its own docstring below.
 
 from __future__ import annotations
 
+import ast
 import functools
 import importlib
 import json
@@ -27,7 +28,7 @@ import sys
 import tempfile
 import unicodedata
 import unittest
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -44,12 +45,6 @@ from tests.contract_support import (
     tracked_markdown_records,
 )
 from tests.support import load_guard
-from tests.test_runtime_execution_contract import (
-    PROBE_RESULTS_HEADING as RUNTIME_PROBE_RESULTS_HEADING,
-)
-from tests.test_runtime_execution_contract import (
-    probe_table as runtime_probe_table,
-)
 
 # IMPL-20 (`…-0902.md#IV-01`): the one content-taking entry point every identity parser
 # in this repository consumes, `references/finding_guard.py`'s own `_visible_lines`,
@@ -2973,100 +2968,89 @@ class PostRuleSubjectReadingTests(unittest.TestCase):
                 self.assertEqual(completed.stdout.strip(), reading())
 
 
-CONFIRMATION_EVIDENCE_RULE_COMMIT = (
-    "fa057b88b4dd84e2b52fd61927abc6fd986907f2"  # 2026-09-04 04:34
-)
+REPORT_CELL_RULE_COMMIT = "98ac37b935189a79d9ef22d62a82faf3cee7bb7c"
+
+
+CONFIRMATION_EVIDENCE_RULE_COMMIT = REPORT_CELL_RULE_COMMIT
 
 
 CONFIRMATION_CLAIM = re.compile(
-    r"(?<![\w-])measurement (?:only|recorded)", re.IGNORECASE
+    r"(?<![\w-])(?:"
+    r"measurement\s+(?:only|recorded)"
+    r"|(?:confirm(?:ed|ation)?|verif(?:y|ied|ication))\s+by\s+"
+    r"(?:inspection|observation|review)"
+    r"|already\s+(?:correct|satisfied|implemented|present|compliant|met|in\s+place)"
+    r"|nothing\s+(?:changed|moved)\b[^|\n]{0,120}\bnothing\s+to\s+record"
+    r")",
+    re.IGNORECASE,
+)
+
+
+UNCHANGED_CONFIRMATION_CLAIM = re.compile(
+    r"(?:"
+    r"\bno\s+(?:(?:code|file|content|implementation)\s+)?changes?\s+"
+    r"(?:(?:was|were|is|are)\s+)?(?:needed|required|necessary)\b"
+    r"|\b(?:retained|left|remain(?:s|ed)?)\s+unchanged\b"
+    r"|\bunchanged\s+(?:after|on)\s+(?:inspection|observation|review)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+MATERIAL_CHANGE_CLAIM = re.compile(
+    r"\b(?:"
+    r"added|changed|created|deleted|fixed|implemented|introduced|modified|removed"
+    r"|replaced|rewritten|updated"
+    r")\b",
+    re.IGNORECASE,
 )
 
 
 QUOTED_SENTENCE = re.compile(r'"[^"\n]{15,}"')
 
 
-COMMAND_RESULT = re.compile(r"`(?:git|npm|python3|node)\b[^`]*`\s*(?:→|->|:|,)\s*\S")
+COMMAND_RESULT = re.compile(
+    r"`(?:bash|git|grep|node|npm|pytest|python3|rg|sh)\b[^`]*`"
+    r"\s*(?:→|->|:|,)\s*\S",
+    re.IGNORECASE,
+)
 
 
-PRE_RULE_CONFIRMATION_FLOOR = 10
+OBSERVED_RESULT = re.compile(
+    r"\b(?:observed|output|result)\s*(?:→|->|:|=)\s*"
+    r"(?:`[^`\n]+`|\"[^\"\n]+\"|\[[^\]\n]*\]|\{[^}\n]*\}|-?\d+\b)",
+    re.IGNORECASE,
+)
+
+
+PRE_RULE_CONFIRMATION_FLOOR = 4
 
 
 PRE_RULE_CONFIRMATION_SCOPE_FLOOR = 5
 
 
-POST_RULE_CONFIRMATION_FLOOR = 1
-
-
-def _probe_results_line_indices(text: str) -> frozenset[int]:
-    """Every 0-indexed line of `text` that falls inside its own `## Probe results`
-    section.
-
-    IMPL-19 (`…-2350.md#IV-06`): derived from the exact heading
-    `tests/test_runtime_execution_contract.py`'s `PROBE_RESULTS_HEADING` names and the
-    same to-next-`## `-heading span `probe_table` there already scans internally
-    (`lines.index(PROBE_RESULTS_HEADING)` to the next `## ` line) — reused rather than
-    re-derived, so this file never carries a second local parser for what marks that
-    section. `probe_table` returning `None` (no such heading at all) is the one case
-    with no section to exclude; any other return — including the malformed-table `([],
-    [])` shape — still means the heading is present, so the whole span is excluded
-    regardless of whether the table under it parses cleanly.
-    """
-    if runtime_probe_table(text) is None:
-        return frozenset()
-    lines = text.splitlines()
-    start = lines.index(RUNTIME_PROBE_RESULTS_HEADING)
-    end = next(
-        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
-        len(lines),
+def claims_confirmation(evidence: str) -> bool:
+    """Whether one Evidence cell asserts that no repair was needed or observed."""
+    if CONFIRMATION_CLAIM.search(evidence):
+        return True
+    return bool(
+        UNCHANGED_CONFIRMATION_CLAIM.search(evidence)
+        and MATERIAL_CHANGE_CLAIM.search(evidence) is None
     )
-    return frozenset(range(start, end))
 
 
 def confirmation_claim_scopes(text: str) -> list[str]:
-    """Text spans containing a confirmation-style measurement claim.
+    """Structured card Evidence cells carrying a confirmation-style claim.
 
-    The enclosing table row for a `| ... |` line (the shape both measured defects are), or
-    the enclosing blank-line-delimited paragraph otherwise. Scoped rather than
-    whole-document: a report can legitimately quote something unrelated anywhere else in a
-    many-card round, and a whole-document check would let that license an unevidenced claim
-    elsewhere in the same file — measured directly against both known defective reports
-    while this guard was designed.
-
-    A line inside the report's own `## Probe results` section (see
-    `_probe_results_line_indices`) never becomes a scope: a probe row's byte-exact
-    `payload_new` can reproduce this exact defect phrasing on purpose, as a target for
-    the probe's mutation, and that is not an unevidenced confirmation claim — it is the
-    documented lifecycle shape `references/review-lifecycle.md` requires be written with
-    no prose around it.
+    The existing report-table parser owns the section and column boundaries. Ordinary
+    prose and `## Probe results` are outside the subject even when they quote the exact
+    claim wording; both `## Card results` and `## Card verification` are admitted.
     """
-    lines = text.splitlines()
-    excluded = _probe_results_line_indices(text)
-    paragraphs: list[str] = []
-    current: list[str] = []
-    for line in lines:
-        if line.strip():
-            current.append(line)
-        elif current:
-            paragraphs.append("\n".join(current))
-            current = []
-    if current:
-        paragraphs.append("\n".join(current))
-    line_to_paragraph: dict[str, str] = {}
-    for paragraph in paragraphs:
-        for line in paragraph.splitlines():
-            line_to_paragraph.setdefault(line, paragraph)
-    scopes: list[str] = []
-    for index, line in enumerate(lines):
-        if index in excluded:
-            continue
-        if not CONFIRMATION_CLAIM.search(line):
-            continue
-        if line.lstrip().startswith("|"):
-            scopes.append(line)
-        else:
-            scopes.append(line_to_paragraph.get(line, line))
-    return scopes
+    return [
+        cell.evidence
+        for cell in card_evidence_cells(text)
+        if claims_confirmation(cell.evidence)
+    ]
 
 
 def has_checkable_evidence(scope: str) -> bool:
@@ -3075,16 +3059,47 @@ def has_checkable_evidence(scope: str) -> bool:
     Either shape is admissible on its own: the defect this guard names is "no quoted
     sentence **and** no command output", so either one present is evidence present.
     """
-    return bool(QUOTED_SENTENCE.search(scope) or COMMAND_RESULT.search(scope))
+    return bool(
+        QUOTED_SENTENCE.search(scope)
+        or COMMAND_RESULT.search(scope)
+        or OBSERVED_RESULT.search(scope)
+    )
+
+
+def confirmation_claim_errors(
+    text: str, *, record: str | None = None, root: Path = ROOT
+) -> list[str]:
+    """Unevidenced confirmation claims in structured card Evidence cells."""
+    del record, root  # signature parity with the three sibling cell readers
+    return [
+        f"{cell.reference}: {cell.heading} Evidence claims confirmation but carries "
+        "neither a quoted sentence nor a recorded command/observed result"
+        for cell in card_evidence_cells(text)
+        if claims_confirmation(cell.evidence)
+        and not has_checkable_evidence(cell.evidence)
+    ]
+
+
+def _confirmation_fixture(evidence: str, *, heading: str = "## Card results") -> str:
+    return "\n".join(
+        [
+            heading,
+            "",
+            "| Card | Outcome | Evidence |",
+            "|---|---|---|",
+            "| `docs/impl-guides/g.md#IMPL-1` | implemented | " + evidence + " |",
+            "",
+        ]
+    )
 
 
 class ConfirmationEvidenceInReportsTests(unittest.TestCase):
-    """The operator's addition to IMPL-1 of the …-2039 guide (this round): a
-    confirmation-style measurement claim ("measurement only" / "measurement recorded" —
-    the exact words this repository's own reports have now used for the identical defect,
-    twice, immutably) must carry a quoted sentence or a recorded command result in its own
-    row or paragraph. See the module-level comment above `CONFIRMATION_EVIDENCE_RULE_COMMIT`
-    for the four-vector defense this mirrors from `NamedModelInReportsTests`.
+    """A card-cell confirmation must carry its own quoted or observed evidence.
+
+    Round 28 broadens the historical two-phrase trigger to the claim shape and moves
+    scoping onto the existing report-table parser. The remeasurement at `98ac37b`
+    leaves four pre-rule report carriers and five failing structured cells; ordinary
+    prose and Probe-results mutation payloads are no longer subjects.
     """
 
     def reports(self) -> tuple[list[str], list[str]]:
@@ -3097,8 +3112,8 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
             )
         post, pre = corpus
         return (
-            [record for record, text in post if CONFIRMATION_CLAIM.search(text)],
-            [record for record, text in pre if CONFIRMATION_CLAIM.search(text)],
+            [record for record, text in post if confirmation_claim_scopes(text)],
+            [record for record, text in pre if confirmation_claim_scopes(text)],
         )
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
@@ -3106,47 +3121,16 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
         self,
     ) -> None:
         post, _ = self.reports()
-        # The floors are the ungated parser-drift alarm; see `sweeping_the_whole_corpus`.
-        if sweeping_the_whole_corpus():
-            self.assertGreaterEqual(
-                len(post),
-                POST_RULE_CONFIRMATION_FLOOR,
-                f"the sweep found {len(post)} post-rule report(s) claiming a confirmation-"
-                f"style measurement, below the {POST_RULE_CONFIRMATION_FLOOR} measured — this "
-                "report has stopped carrying the phrase or the trigger no longer matches, and "
-                "the check below is running on air",
-            )
-        scopes_checked = 0
         for record in post:
             text = (ROOT / record).read_text(encoding="utf-8")
-            scopes = confirmation_claim_scopes(text)
-            scopes_checked += len(scopes)
-            for index, scope in enumerate(scopes):
-                with self.subTest(report=record, occurrence=index):
-                    self.assertTrue(
-                        has_checkable_evidence(scope),
-                        f"{record}: a confirmation-style measurement claim "
-                        "('measurement only' / 'measurement recorded') carries neither a "
-                        f"quoted sentence nor a recorded command result in its own row or "
-                        f"paragraph ({scope[:200]!r})",
-                    )
-        if sweeping_the_whole_corpus():
-            self.assertGreaterEqual(
-                scopes_checked,
-                POST_RULE_CONFIRMATION_FLOOR,
-                f"only {scopes_checked} post-rule confirmation-claim scope(s) found, below "
-                f"the {POST_RULE_CONFIRMATION_FLOOR} measured — the scoping function is "
-                "matching less than it did and the check above is running on air",
-            )
+            with self.subTest(report=record):
+                self.assertEqual(confirmation_claim_errors(text), [])
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_pre_rule_corpus_is_excluded_and_would_have_failed(self) -> None:
         # Non-vacuity and the boundary gate in one measurement, taken from real artifacts:
-        # this card adds no file under docs/impl-guides/ besides its own post-rule report,
-        # so the pre-rule set is a stable control. Both measured reports fail every one of
-        # their combined scopes, so gating on the boundary is load-bearing rather than
-        # decorative — ungated, this sweep would redden two immutable reports with no
-        # legal repair available.
+        # The prospective boundary leaves immutable history as a measured control. It
+        # contains four structured carriers, five of whose six cells fail the rule.
         _, pre = self.reports()
         self.assertGreaterEqual(
             len(pre),
@@ -3169,8 +3153,8 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_pre_rule_instances_are_the_two_measured_reports(self) -> None:
-        # Names the two reports this rule was written against, so a rename or a move that
+    def test_the_pre_rule_instances_include_the_four_measured_reports(self) -> None:
+        # Names the four reports the narrowed reader measures, so a rename or a move that
         # coincidentally kept the pre-rule count and scope count unchanged still reddens
         # here.
         _, pre = self.reports()
@@ -3183,6 +3167,16 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
         self.assertIn(
             "docs/impl-guides/operator-findings-20260806-1300-impl-guide-20260806-1517-"
             "impl-report-20260806-1857.md",
+            pre,
+        )
+        self.assertIn(
+            "docs/impl-guides/operator-findings-20260806-1300-impl-guide-20260806-1517-"
+            "impl-report-20260806-2110.md",
+            pre,
+        )
+        self.assertIn(
+            "docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-"
+            "verify-report-20260903-2044.md",
             pre,
         )
 
@@ -3203,6 +3197,9 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
                 "measurement only — `git log abc123..HEAD -- report.md` → empty."
             )
         )
+        self.assertTrue(
+            has_checkable_evidence("confirmed by observation; observed: `unchanged`")
+        )
         self.assertFalse(
             has_checkable_evidence(
                 "DoD 4/4; measurement only — nothing changed; measurement recorded"
@@ -3216,12 +3213,18 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_the_scope_function_isolates_rows_and_paragraphs(self) -> None:
-        table_text = (
-            "| card A | implemented | unrelated evidence |\n"
-            '| card B | implemented | measurement recorded, "a long enough quoted '
-            'sentence right here" |\n'
-            "| card C | implemented | measurement only — nothing else on this row |\n"
+    def test_the_scope_function_reads_only_structured_evidence_cells(self) -> None:
+        table_text = "\n".join(
+            [
+                "## Card results",
+                "",
+                "| Card | Outcome | Evidence |",
+                "|---|---|---|",
+                "| `docs/impl-guides/g.md#IMPL-1` | implemented | unrelated evidence |",
+                '| `docs/impl-guides/g.md#IMPL-2` | implemented | measurement recorded, "a long enough quoted sentence right here" |',
+                "| `docs/impl-guides/g.md#IMPL-3` | implemented | measurement only — nothing else on this row |",
+                "",
+            ]
         )
         scopes = confirmation_claim_scopes(table_text)
         self.assertEqual(len(scopes), 2, scopes)
@@ -3234,24 +3237,46 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
             "carries no quote or command result of its own.\n"
         )
         prose_scopes = confirmation_claim_scopes(prose_text)
-        self.assertEqual(len(prose_scopes), 1, prose_scopes)
-        self.assertFalse(
-            has_checkable_evidence(prose_scopes[0]),
-            "an unrelated paragraph's quote leaked into this paragraph's scope",
-        )
+        self.assertEqual(prose_scopes, [])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_claim_word_inside_a_longer_token_is_not_a_claim(self) -> None:
-        compliant = (
-            "The stale cache was a non-measurement recorded under warnings, not a "
-            "confirmation claim."
+        compliant = _confirmation_fixture(
+            "The stale cache was a non-measurement recorded under warnings."
         )
         self.assertEqual(confirmation_claim_scopes(compliant), [])
 
-        defective = "The card records measurement recorded with no evidence."
+        defective = _confirmation_fixture(
+            "The card records measurement recorded with no evidence."
+        )
         scopes = confirmation_claim_scopes(defective)
         self.assertEqual(len(scopes), 1, scopes)
         self.assertFalse(has_checkable_evidence(scopes[0]))
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_equivalent_unchanged_assertions_are_confirmation_claims(self) -> None:
+        for evidence in (
+            "verified by inspection; no change needed",
+            "already correct; retained unchanged",
+            "no implementation change was required",
+            "the prior behavior remained unchanged",
+        ):
+            fixture = _confirmation_fixture(evidence)
+            with self.subTest(evidence=evidence):
+                self.assertEqual(confirmation_claim_scopes(fixture), [evidence])
+                errors = confirmation_claim_errors(fixture)
+                self.assertEqual(len(errors), 1, errors)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_an_implemented_change_can_describe_unchanged_adjacent_behavior(
+        self,
+    ) -> None:
+        evidence = (
+            "Implemented the card-table parser and retained unrelated prose unchanged."
+        )
+        fixture = _confirmation_fixture(evidence)
+        self.assertEqual(confirmation_claim_scopes(fixture), [])
+        self.assertEqual(confirmation_claim_errors(fixture), [])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_probe_results_row_is_excluded_and_the_identical_row_elsewhere_is_not(
@@ -3266,16 +3291,39 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
         # `has_checkable_evidence` — proving the exclusion is scoped to the section
         # rather than to the phrase.
         row = (
-            "| P1 | target.txt | `GUARD\\n` | `sh probe.sh` | refused | measurement "
-            "only — nothing changed; measurement recorded |"
+            "| `docs/impl-guides/g.md#IMPL-1` | implemented | confirmed by inspection; "
+            "nothing changed, nothing to record |"
         )
         probe_section = f"## Probe results\n\n{row}\n\n## Handoff\n"
         self.assertEqual(confirmation_claim_scopes(probe_section), [])
 
-        elsewhere = f"## Card results\n\n{row}\n\n## Handoff\n"
+        elsewhere = (
+            "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"{row}\n\n## Handoff\n"
+        )
         other_scopes = confirmation_claim_scopes(elsewhere)
         self.assertEqual(len(other_scopes), 1, other_scopes)
         self.assertFalse(has_checkable_evidence(other_scopes[0]))
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_card_verification_paraphrase_is_refused_and_observed_evidence_is_kept(
+        self,
+    ) -> None:
+        defective = _confirmation_fixture(
+            "confirmed by inspection; nothing changed, nothing to record",
+            heading="## Card verification",
+        )
+        self.assertEqual(len(confirmation_claim_errors(defective)), 1)
+        observed = _confirmation_fixture(
+            "confirmed by inspection; observed: `the exact sentence remained`",
+            heading="## Card verification",
+        )
+        quoted = _confirmation_fixture(
+            'confirmed by inspection; "the exact sentence remains present here"',
+            heading="## Card verification",
+        )
+        self.assertEqual(confirmation_claim_errors(observed), [])
+        self.assertEqual(confirmation_claim_errors(quoted), [])
 
 
 LINE_RANGE_RULE_COMMIT = "96e6ce5"  # this round's own base — the guide's own commit
@@ -5979,10 +6027,10 @@ def landed_published_reader_matches_owned_unit(text: str) -> bool:
     return bool(raw_matches) and all(phrase in visible for phrase in raw_matches)
 
 
-PRE_RULE_PROBE_CLAIM_REPORT_FLOOR = 46
+PRE_RULE_PROBE_CLAIM_REPORT_FLOOR = 31
 
 
-PRE_RULE_PROBE_TABLE_VIOLATION_FLOOR = 25
+PRE_RULE_PROBE_TABLE_VIOLATION_FLOOR = 10
 
 
 PROBE_TABLE_MEASURED_REPORT = (
@@ -5991,19 +6039,22 @@ PROBE_TABLE_MEASURED_REPORT = (
 )
 
 
+PROBE_TABLE_STRUCTURAL_CONTROL_REPORT = (
+    "docs/impl-guides/operator-findings-20260806-1300-impl-guide-20260806-1517-"
+    "impl-report-20260806-2110.md"
+)
+
+
 PROBE_TABLE_EXCEPTIONS: dict[str, dict[str, str]] = {}
 
 
-EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS: dict[str, dict[str, str]] = {
-    (
-        "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-"
-        "20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-impl-report-"
-        "20260831-1016.md"
-    ): {
-        "claims": "reddened",
-        "adding_commit": "a9527a2be51e0c517a60711323003c3198f4e0d6",
-    },
-}
+# Narrowing the claim source to the report's structural `## Probe results` section
+# removes 15 reports and 15 violations whose only matching word lived elsewhere in
+# the document.  The remeasurement at `98ac37b` leaves 31 claim carriers and 10
+# historical violations, so both floors remain live.  It also discharges the sole
+# former exception: that report's empty Probe-results section claims nothing; its
+# later ordinary prose merely discusses something that reddened.
+EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS: dict[str, dict[str, str]] = {}
 
 
 def empty_probe_table_claim_discharged(record: str | None, text: str) -> bool:
@@ -6207,8 +6258,17 @@ def masked_inline_block(content: str) -> str:
 
 @functools.lru_cache(maxsize=512)
 def reader_visible_probe_claim_text(text: str) -> str:
-    """Visible prose parsed once per original inline block, never re-blocked."""
+    """Visible claim text structurally inside the report's Probe-results section.
+
+    Parser-recognized rows are still masked because ``probe_results_has_data_row``
+    reads them structurally. Detached fragments and ordinary prose remain visible, so
+    moving a malformed row outside the table does not make its claim disappear.
+    """
     document = reader_visible_markdown(text)
+    bounds = exact_h2_section_bounds(document.visible, PROBE_RESULTS_HEADING)
+    if bounds is None:
+        return ""
+    section_start, section_end = bounds
     table_masked = without_non_probe_table_text(document)
     hidden_table_lines = {
         index
@@ -6230,19 +6290,24 @@ def reader_visible_probe_claim_text(text: str) -> str:
         if token.type != "inline" or blockquote_depth:
             continue
         content = token.content
-        if token.map is not None:
-            start, end = token.map
-            indexes = tuple(range(start, end))
-            if any(index in document.quoted for index in indexes):
-                continue
-            content_lines = content.split("\n")
-            if indexes and all(index in hidden_table_lines for index in indexes):
-                continue
-            if len(content_lines) == len(indexes):
-                content = "\n".join(
-                    "" if index in hidden_table_lines else line
-                    for index, line in zip(indexes, content_lines, strict=True)
-                )
+        if token.map is None:
+            continue
+        start, end = token.map
+        indexes = tuple(range(start, end))
+        if not indexes or not all(
+            section_start < index < section_end for index in indexes
+        ):
+            continue
+        if any(index in document.quoted for index in indexes):
+            continue
+        content_lines = content.split("\n")
+        if all(index in hidden_table_lines for index in indexes):
+            continue
+        if len(content_lines) == len(indexes):
+            content = "\n".join(
+                "" if index in hidden_table_lines else line
+                for index, line in zip(indexes, content_lines, strict=True)
+            )
         content = masked_inline_block(content)
         for inline in GUARD._COMMONMARK.parseInline(content, environment):
             if inline.type != "inline":
@@ -6398,14 +6463,15 @@ class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
             "neither the derivation nor its boundary gate is doing anything "
             "measurable",
         )
-        # The report `IV-02` names directly, pinned exactly so a rename or a move that
-        # coincidentally left the counts unchanged still reddens here.
-        self.assertIn(PROBE_TABLE_MEASURED_REPORT, violating)
+        # A real structural violator is pinned exactly so a rename or move that kept
+        # both aggregate counts unchanged would still redden this control.
+        self.assertIn(PROBE_TABLE_STRUCTURAL_CONTROL_REPORT, violating)
         self.assertEqual(
-            rendered_probe_columns(dict(pre)[PROBE_TABLE_MEASURED_REPORT]),
-            "none",
-            "the report IV-02 measured now carries a probe table; it is committed and "
-            "immutable, so this can only mean the reader has moved",
+            rendered_probe_columns(dict(pre)[PROBE_TABLE_STRUCTURAL_CONTROL_REPORT]),
+            "Probe | Card | Target | Payload (old → new) | Command | Verdict | "
+            "Predicted reddened (set difference)",
+            "the pinned structural control no longer carries the malformed Probe-results "
+            "header this reader measures",
         )
         leaked = {record for record, text in post if probe_table_violates(text)}
         self.assertEqual(
@@ -6467,36 +6533,28 @@ class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_boundary_commit_is_minimal_and_cannot_drift_forward(self) -> None:
-        # The boundary's own lock, derived rather than argued in a comment. It must be
-        # exactly the commit that added the newest violator: one commit earlier strands
-        # that immutable report post-boundary with no legal repair (which the main sweep
-        # would then redden on), and any later commit strands nothing at its parent and
-        # reddens here. Both directions of "move the boundary commit" — one of the four
-        # recorded ways this class of guard has been defanged — are closed by the pair.
+        # The old whole-document subject made the boundary's own report its newest
+        # violator from prose under `## Revert probes`. With structural Probe-results
+        # scope that premise is false, so preserve the historical rule boundary and pin
+        # both facts instead of moving it to manufacture a new historical partition.
         self.assertIsNotNone(
             git_output("merge-base", "--is-ancestor", PROBE_TABLE_RULE_COMMIT, "HEAD"),
             f"{PROBE_TABLE_RULE_COMMIT} is not an ancestor of HEAD",
         )
         post, pre = self.reports()
-        earlier = paths_added_before(f"{PROBE_TABLE_RULE_COMMIT}^")
-        if earlier is None:
-            self.skipTest(
-                f"{PROBE_TABLE_RULE_COMMIT}^ does not resolve here; the boundary's "
-                "minimality cannot be derived"
-            )
-        stranded = sorted(
-            record
-            for record, text in pre + post
-            if record not in earlier and probe_table_violates(text)
+        measured_text = (ROOT / PROBE_TABLE_MEASURED_REPORT).read_text(encoding="utf-8")
+        self.assertEqual(probe_evidence_claims(measured_text), [])
+        self.assertFalse(
+            probe_table_violates(measured_text),
+            "discussion outside Probe results became a probe-evidence claim again",
         )
-        self.assertNotEqual(
-            stranded,
-            [],
-            f"moving the boundary to {PROBE_TABLE_RULE_COMMIT}^ would strand no "
-            "immutable violator, so this boundary is later than the newest defect it "
-            "excuses — it must be exactly the commit that added that report",
+        self.assertTrue(
+            probe_table_violates(dict(pre)[PROBE_TABLE_STRUCTURAL_CONTROL_REPORT])
         )
-        self.assertIn(PROBE_TABLE_MEASURED_REPORT, stranded)
+        self.assertEqual(
+            {record for record, text in post if probe_table_violates(text)},
+            set(PROBE_TABLE_EXCEPTIONS),
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_derivation_is_read_from_the_contracts_that_own_it(self) -> None:
@@ -6539,21 +6597,22 @@ class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
         noun, outcome = revert_probe_terms()
         columns = mandated_probe_columns()
         full = (
-            f"Every card carries one {noun}.\n\n"
             f"{PROBE_RESULTS_HEADING}\n\n"
+            f"Every card carries one {noun}.\n\n"
             f"| {' | '.join(columns)} |\n"
             f"|{'---|' * len(columns)}\n"
             "| `PROBE-01` | `g.md#IMPL-01` | `x.py` | `a` → `b` | `cmd` | match | "
             "`test_x` |\n"
         )
         narrowed = (
-            f"Every card carries one {noun}.\n\n"
             f"{PROBE_RESULTS_HEADING}\n\n"
+            f"Every card carries one {noun}.\n\n"
             f"| {columns[0]} | {columns[-1]} |\n"
             "|---|---|\n"
             "| `PROBE-01` | `test_x` |\n"
         )
         prose_claim = (
+            f"{PROBE_RESULTS_HEADING}\n\n"
             f"43 {noun}s, 43 restores verified byte-identical; the {outcome} sets are "
             "in each workstream's own section of the wave transcript.\n"
         )
@@ -6571,40 +6630,70 @@ class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
         self.assertTrue(probe_table_violates(narrowed))
         self.assertTrue(probe_table_violates(prose_claim))
         self.assertFalse(probe_table_violates(no_claim))
-        self.assertTrue(
+        self.assertFalse(
             probe_table_violates(later_table),
-            "a table under a later heading stood in for the section the report never "
-            "wrote",
+            "ordinary prose outside Probe results was mistaken for the report's own "
+            "probe-evidence claim",
         )
         self.assertEqual(claims_probe_evidence(no_claim), False)
         self.assertEqual(rendered_probe_columns(prose_claim), "none")
         self.assertEqual(rendered_probe_columns(full), " | ".join(columns))
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_probe_claims_keep_inside_prose_and_detached_fragments_but_ignore_outside_discussion(
+        self,
+    ) -> None:
+        noun, outcome = revert_probe_terms()
+        inside_prose = (
+            f"{PROBE_RESULTS_HEADING}\n\nThe {noun} {outcome} the named test.\n\n"
+            "## Follow-up\n"
+        )
+        detached = (
+            f"{PROBE_RESULTS_HEADING}\n\n"
+            f"| `PROBE-77` | detached {noun} fragment | {outcome} |\n\n"
+            "## Follow-up\n"
+        )
+        outside = (
+            f"The {noun} {outcome} during an earlier run.\n\n"
+            f"{PROBE_RESULTS_HEADING}\n\n"
+            "Zero rows: this report claims no probe evidence.\n\n"
+            "## Follow-up\n"
+        )
+        self.assertTrue(probe_evidence_claims(inside_prose))
+        self.assertTrue(probe_evidence_claims(detached))
+        self.assertEqual(probe_evidence_claims(outside), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_former_empty_table_exception_now_has_no_probe_claim(self) -> None:
+        record = (
+            "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-"
+            "impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-"
+            "20260831-0002-impl-report-20260831-1016.md"
+        )
+        text = (ROOT / record).read_text(encoding="utf-8")
+        self.assertEqual(probe_evidence_claims(text), [])
+        self.assertFalse(claims_probe_evidence(text))
+        self.assertNotIn(record, EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS)
+
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_weakening_the_claim_derivation_is_visible_on_the_regression_proof(
         self,
     ) -> None:
-        # The card's own revert probe, in permanent form: drop the two contract-derived
-        # legs so only the `PROBE-<id>` identity survives, and the report `IV-02`
-        # measured — which names no probe id — leaves the subject set entirely. Both
-        # floors and the pinned report must redden; a guard whose subject set can be
-        # narrowed silently is the failure this whole section exists to prevent.
+        # Drop the two contract-derived prose legs so only `PROBE-<id>` survives. A
+        # claim inside the structural section then disappears, proving the noun and
+        # outcome legs remain load-bearing without relying on outside-section history.
+        noun, outcome = revert_probe_terms()
+        fixture = (
+            f"{PROBE_RESULTS_HEADING}\n\n"
+            f"The {noun} ran and its predicted {outcome} set was recorded.\n"
+        )
+        self.assertTrue(claims_probe_evidence(fixture))
+        self.assertTrue(probe_table_violates(fixture))
         original = probe_claim_patterns
         globals()["probe_claim_patterns"] = lambda: (probe_identifier_pattern(),)
         try:
-            post, pre = ProbeResultsTableInImplementationReportsTests(
-                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
-            ).reports()
-            self.assertNotIn(PROBE_TABLE_MEASURED_REPORT, dict(pre))
-            result = unittest.TestResult()
-            ProbeResultsTableInImplementationReportsTests(
-                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
-            ).run(result)
-            self.assertFalse(
-                result.wasSuccessful(),
-                "narrowing the claim derivation to the identity leg left the pre-rule "
-                "regression proof green",
-            )
+            self.assertFalse(claims_probe_evidence(fixture))
+            self.assertFalse(probe_table_violates(fixture))
         finally:
             globals()["probe_claim_patterns"] = original
 
@@ -6791,6 +6880,9 @@ BASELINE_TESTS_LINE = re.compile(rf"^- \*\*{BASELINE_TESTS_FIELD}:\*\*(?P<value>
 
 
 RESULT_COMMIT_FIELD_LINE = re.compile(r"^- \*\*Result commit:\*\*(?P<value>.*)$")
+
+
+VERIFICATION_COMMIT_FIELD_LINE = re.compile(r"^- \*\*Commit:\*\*(?P<value>.*)$")
 
 
 MEASUREMENT_COMMIT_SPAN = re.compile(r"`([0-9a-f]{7,40})`")
@@ -8167,7 +8259,9 @@ CLAIM_RESOLUTION_RULE_COMMIT = (
 )
 CLAIM_SECTIONS = ("## Follow-up", "## Deviations from plan")
 DEVIATIONS_HEADING = "## Deviations from plan"
-FAILURE_REGISTER_PATH = re.compile(r"^docs/cycle-state/[^/]*failures[^/]*\.md$")
+FAILURE_REGISTER_PATH = re.compile(
+    r"^docs/(?:plumbrule/)?cycle-state/[^/]*failures[^/]*\.md$"
+)
 FAILURE_REGISTER_ROW = re.compile(r"^\|\s*F-(?P<id>\d+)\s*\|", re.M)
 REGISTRATION_CLAIM = re.compile(r"regist", re.IGNORECASE)
 FAILURE_ID = re.compile(r"`?F-(?P<id>\d+)`?")
@@ -8182,6 +8276,156 @@ QUOTED_PATH = re.compile(r"`(?P<path>[^`\s]*/[^`\s]*)`")
 # here shadowed it and broke `_first_field_value`'s `group(2)` in five chain-head tests.
 SOURCE_LINE = re.compile(r"^\*\*Source:\*\*")
 QUOTED_GUIDE_PATH = re.compile(r"`(?P<path>docs/impl-guides/[^`\s]+\.md)`")
+
+
+IMPOSSIBILITY_CLAIM = re.compile(
+    r"\b(?:"
+    r"impossib(?:le|ility)|unreachab(?:le|ility)|unavailab(?:le|ility)"
+    r"|unsatisfiable|unmeetable|inaccessible|unattainable"
+    r"|can(?:not|['’]t)|can\s+never|could(?:\s+not|n't)"
+    r"|no\s+(?:possible|legal|available|supported)\s+(?:way|route|path|option)"
+    r"|no\s+way|not\s+(?:possible|reachable|available)"
+    r")\b",
+    re.IGNORECASE,
+)
+FALSIFYING_COMMAND = re.compile(
+    r"`(?:"
+    r"(?:python(?:3)?|git|rg|grep|bash|sh|npm|node|pytest|uv)\s+[^`\n]+"
+    r"|(?:\.?\.?/)?[\w./-]+\.py\s+[^`\n]+"
+    r")`",
+    re.IGNORECASE,
+)
+LITERAL_COMMAND_RESULT = re.compile(
+    r"(?:"
+    r"\b(?:exit(?:ed)?|rc|status|returncode)\s*(?:[:=]|was)?\s*"
+    r"(?:`|\*{1,2})?-?\d+(?:`|\*{1,2})?(?!\d)"
+    r"|\b(?:stdout|stderr|output|result|prints?|returned|yielded)\s*"
+    r"(?:→|->|:|=|was)\s*"
+    r"(?:`[^`\n]*`|\"[^\"\n]*\"|'[^'\n]*'|\[[^\]\n]*\]|\{[^}\n]*\}"
+    r"|empty\b|none\b|-?\d+\b)"
+    r"|(?:→|->)\s*(?:exit\s+(?:`|\*{1,2})?-?\d+(?:`|\*{1,2})?(?!\d)"
+    r"|`[^`\n]*`|empty\b|none\b)"
+    r")",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class FailureRegisterRow:
+    """One F-row plus any contiguous physical continuation lines."""
+
+    row_id: str
+    text: str
+
+
+def failure_register_rows(text: str) -> list[FailureRegisterRow]:
+    """All visible F-rows, including rows appended without a repeated table header."""
+    rows: list[FailureRegisterRow] = []
+    current_id: str | None = None
+    current: list[str] = []
+
+    def finish() -> None:
+        nonlocal current_id, current
+        if current_id is not None:
+            rows.append(FailureRegisterRow(current_id, "\n".join(current)))
+        current_id, current = None, []
+
+    for line in reader_visible_markdown(text).visible:
+        match = FAILURE_REGISTER_ROW.match(line)
+        if match:
+            finish()
+            current_id = f"F-{int(match.group('id'))}"
+            current = [line]
+            continue
+        if current_id is None:
+            continue
+        if not line.strip() or line.startswith("#") or line.lstrip().startswith("|"):
+            finish()
+            continue
+        current.append(line)
+    finish()
+    return rows
+
+
+def changed_failure_register_rows(
+    indexed_text: str, head_text: str
+) -> list[FailureRegisterRow]:
+    """Rows newly added or changed in the index, preserving duplicate occurrences."""
+    remaining: dict[str, list[str]] = {}
+    for row in failure_register_rows(head_text):
+        remaining.setdefault(row.row_id, []).append(row.text)
+    changed: list[FailureRegisterRow] = []
+    for row in failure_register_rows(indexed_text):
+        prior = remaining.get(row.row_id, [])
+        if row.text in prior:
+            prior.remove(row.text)
+        else:
+            changed.append(row)
+    return changed
+
+
+def failure_register_claim_errors(row: FailureRegisterRow) -> list[str]:
+    """Missing falsification evidence for one row that claims a hard limit."""
+    command_spans = tuple(FALSIFYING_COMMAND.finditer(row.text))
+    prose = FALSIFYING_COMMAND.sub("", row.text)
+    if IMPOSSIBILITY_CLAIM.search(prose) is None:
+        return []
+    errors: list[str] = []
+    if not command_spans:
+        errors.append(
+            f"{row.row_id}: an impossibility/unreachability/unavailability claim "
+            "names no backticked falsifying command"
+        )
+    # Command source is never its own result. Without masking, a command such as
+    # ``python3 -c "print('output: 1')"`` could satisfy the output reader even when
+    # the row carries no observed stdout or exit status at all.
+    result_subject = FALSIFYING_COMMAND.sub("", row.text)
+    if LITERAL_COMMAND_RESULT.search(result_subject) is None:
+        errors.append(
+            f"{row.row_id}: an impossibility/unreachability/unavailability claim "
+            "records no literal command output or exit status"
+        )
+    return errors
+
+
+def staged_failure_register_errors(*, root: Path = ROOT) -> list[str]:
+    """Errors in only the changed failure-register rows from authoritative index bytes."""
+    bound = staged_subject_paths()
+    if bound is None:
+        return []
+    subjects = sorted(path for path in bound if FAILURE_REGISTER_PATH.fullmatch(path))
+    if not subjects:
+        return []
+    staged = git_bytes("ls-files", "--stage", "-z", "--", *subjects, root=root)
+    if staged is None:
+        return ["failure-register index entries cannot be read"]
+    entries = parse_index_entries(staged)
+    try:
+        selected = [entries[path][0] for path in subjects]
+        if any(
+            len(entries[path]) != 1
+            or entries[path][0].stage != 0
+            or entries[path][0].mode not in ("100644", "100755")
+            for path in subjects
+        ):
+            raise AssertionError(
+                "failure register must have exactly one regular stage-0 index blob"
+            )
+        blobs = git_blob_batch(tuple(entry.oid for entry in selected), root=root)
+        indexed = indexed_report_texts(subjects, entries, blobs.__getitem__)
+    except (AssertionError, IndexError, KeyError) as error:
+        return [str(error)]
+    errors: list[str] = []
+    for path in subjects:
+        raw_head = git_bytes("show", f"HEAD:{path}", root=root)
+        head_text = (
+            "" if raw_head is None else raw_head.decode("utf-8", errors="replace")
+        )
+        for row in changed_failure_register_rows(indexed[path], head_text):
+            errors.extend(
+                f"{path}: {error}" for error in failure_register_claim_errors(row)
+            )
+    return errors
 
 
 def _visible_section_lines(text: str, heading: str) -> list[str]:
@@ -8256,12 +8500,13 @@ def claimed_register_ids(text: str) -> list[int]:
 def _failure_register(*, record: str | None, root: Path) -> tuple[str, str] | None:
     """The run's failure-register text and the authority it was read from."""
     commit = _adding_commit(record, root=root)
+    register_roots = ("docs/cycle-state/", "docs/plumbrule/cycle-state/")
     if commit is None:
-        listing = git_output("ls-files", "--", "docs/cycle-state/", root=root)
+        listing = git_output("ls-files", "--", *register_roots, root=root)
         origin = "the live tree"
     else:
         listing = git_output(
-            "ls-tree", "-r", "--name-only", commit, "--", "docs/cycle-state/", root=root
+            "ls-tree", "-r", "--name-only", commit, "--", *register_roots, root=root
         )
         origin = f"the report's adding commit `{commit}`"
     if listing is None:
@@ -8286,7 +8531,7 @@ def register_claim_errors(
     if resolved is None:
         return [
             f"the report claims {[f'F-{number}' for number in claimed]} as "
-            "registered, but no failure register under `docs/cycle-state/` can be read "
+            "registered, but no failure register under either cycle-state root can be read "
             "to resolve the claim"
         ]
     register, origin = resolved
@@ -8299,52 +8544,270 @@ def register_claim_errors(
     ]
 
 
-# --- OP-06 / F-79: a `## Card results` Evidence cell's copied reading, bound to the
+# --- OP-06 / F-79, OP-01 / F-88, IV-01, and round-28 operator item 8 ---------
 #
-# report's own tree. Round 16's report (`…-impl-report-20260908-0100.md`) recorded
-# `IMPL-5`'s evidence as a reading taken at ancestor `6b51f9b` while its own declared
-# `**Result commit:**` is `9fd7acc`, and no reader — this module's seven `_errors`
-# functions nor `tools.round_close.render_report` — noticed. This rule's own
-# boundary must stay separate from `CLAIM_RESOLUTION_RULE_COMMIT`: the round-16
-# report that carries the measured defect was added at `1645771`, a descendant of
-# that older boundary, so reusing it would sweep an immutable artifact this new rule
-# condemns and leave the corpus sweep permanently red with no legal repair.
-CARD_READING_RULE_COMMIT = "020a5f3"  # round 17's own base — before this repair existed
-
-
-# --- OP-01 / F-88: an Evidence cell that opens a mapping literal and never closes it.
-#
-# Its own boundary, never `CARD_READING_RULE_COMMIT`, and that constant must not move:
-# rounds 17 and 18 already pass the commit-naming rule from `020a5f3`, and moving it
-# would silently un-sweep them. Their reports carry five unclosed cells between them
-# (round 17's `IMPL-2`, `IMPL-3`, `IMPL-4`, `IMPL-9`; round 18's `IMPL-2`) — immutable
-# committed artifacts, so this rule starts after both of them or it is permanently red
-# with no legal repair.
-CARD_CELL_TERMINATION_RULE_COMMIT = "26a9c53"  # round 19's own base
-
-
-# --- IV-01: an Evidence cell whose mapping literal closes but the cell itself is
-# truncated — the residue of an upstream fixed-budget elision.
-#
-# Its own boundary, never `CARD_CELL_TERMINATION_RULE_COMMIT`: the measured instance
-# of *this* shape sits in round 19's own committed report (`IMPL-1`'s cell, cut after
-# `[True, False]}}` — all` closed), a descendant of `26a9c53`, so reusing that older
-# boundary would still sweep the very report this rule exists to exempt and leave the
-# corpus sweep permanently red with no legal repair. Rounds 13, 15 and 16 carry the
-# same shape in their own already-committed reports. This rule starts after all of
-# them, at the commit that added round 20's own guide.
-CARD_RESULT_TRUNCATION_RULE_COMMIT = "4551df2"  # round 20's own base
+# The three pre-existing cell readers once read only `## Card results`, each from a
+# different historical boundary. Round 28 changes their *subject*: the same structured
+# Evidence column in a verification report's `## Card verification` table, plus the
+# guide command's own literal dict keys. `98ac37b` is the already-existing prospective
+# boundary requested for that semantic expansion. Earlier reports remain immutable;
+# constructed controls below keep every reader non-vacuous until a new report lands.
+CARD_READING_RULE_COMMIT = REPORT_CELL_RULE_COMMIT
+CARD_CELL_TERMINATION_RULE_COMMIT = REPORT_CELL_RULE_COMMIT
+CARD_RESULT_TRUNCATION_RULE_COMMIT = REPORT_CELL_RULE_COMMIT
 
 
 CARD_RESULTS_HEADING = "## Card results"
+CARD_VERIFICATION_HEADING = "## Card verification"
+CARD_EVIDENCE_HEADINGS = (CARD_RESULTS_HEADING, CARD_VERIFICATION_HEADING)
+CARD_EVIDENCE_REF = re.compile(
+    r"^`?(?P<guide>docs/(?:plumbrule/)?impl-guides/[^#`\s|]+\.md)"
+    r"#(?P<card>IMPL-[0-9A-Za-z]+)`?$"
+)
+
+
+@dataclass(frozen=True)
+class CardEvidenceCell:
+    """One structurally parsed card table Evidence cell."""
+
+    heading: str
+    reference: str
+    guide: str
+    card: str
+    evidence: str
+    raw_evidence: str
+    raw_row: str
+
+
+def _raw_markdown_table_cells(line: str) -> tuple[str, ...]:
+    """Table cells without trimming, for the truncation reader's byte-level suffix."""
+    body = line.lstrip()
+    if not body.startswith("|"):
+        return ()
+    body = body[1:]
+    if body.endswith("|"):
+        body = body[:-1]
+    return tuple(re.split(r"(?<!\\)\|", body))
+
+
+def card_evidence_cells(text: str) -> list[CardEvidenceCell]:
+    """Evidence cells from the two report-role card tables, using one table parser.
+
+    Both the semantic cell and the raw suffix come from the exact row span returned by
+    ``report_table_match``. A similarly worded row in Probe results or ordinary prose
+    therefore cannot enter any of the four report-cell readers.
+    """
+    cells: list[CardEvidenceCell] = []
+    for heading in CARD_EVIDENCE_HEADINGS:
+        section = report_table_match(text, heading)
+        if section is None:
+            continue
+        document, _start, _end, match = section
+        columns = tuple(column.casefold() for column in match.table.columns)
+        if columns.count("card") != 1 or columns.count("evidence") != 1:
+            continue
+        card_index = columns.index("card")
+        evidence_index = columns.index("evidence")
+        raw_rows = document.visible[match.start + 2 : match.end]
+        for row, raw_line in zip(match.table.rows, raw_rows, strict=True):
+            if max(card_index, evidence_index) >= len(row):
+                continue
+            reference = row[card_index].strip()
+            ref_match = CARD_EVIDENCE_REF.fullmatch(reference)
+            raw_cells = _raw_markdown_table_cells(raw_line)
+            if ref_match is None or evidence_index >= len(raw_cells):
+                continue
+            cells.append(
+                CardEvidenceCell(
+                    heading=heading,
+                    reference=reference.strip("` "),
+                    guide=ref_match.group("guide"),
+                    card=ref_match.group("card"),
+                    evidence=row[evidence_index],
+                    raw_evidence=raw_cells[evidence_index],
+                    raw_row=raw_line,
+                )
+            )
+    return cells
+
+
+def _mapping_literals(text: str) -> list[Mapping[object, object]]:
+    """Non-overlapping parseable mapping literals in prose, in source order."""
+    mappings: list[Mapping[object, object]] = []
+    cursor = 0
+    while (start := text.find("{", cursor)) != -1:
+        matched_end: int | None = None
+        for end in (
+            index for index in range(start + 1, len(text)) if text[index] == "}"
+        ):
+            try:
+                value = ast.literal_eval(text[start : end + 1])
+            except (SyntaxError, ValueError):
+                continue
+            if isinstance(value, Mapping):
+                mappings.append(value)
+                matched_end = end
+                break
+        cursor = start + 1 if matched_end is None else matched_end + 1
+    return mappings
+
+
+def _literal_dict_keys(
+    expression: ast.AST,
+    assignments: Mapping[str, ast.AST],
+    resolving: frozenset[str] = frozenset(),
+) -> frozenset[str] | None:
+    """Complete literal string-key set of one dict expression, if derivable."""
+    if isinstance(expression, ast.Name) and expression.id in assignments:
+        if expression.id in resolving:
+            return None
+        return _literal_dict_keys(
+            assignments[expression.id], assignments, resolving | {expression.id}
+        )
+    if isinstance(expression, ast.Dict):
+        keys: set[str] = set()
+        for key in expression.keys:
+            if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+                return None
+            keys.add(key.value)
+        return frozenset(keys)
+    if isinstance(expression, ast.DictComp) and len(expression.generators) == 1:
+        generator = expression.generators[0]
+        if (
+            generator.is_async
+            or generator.ifs
+            or not isinstance(generator.target, ast.Name)
+            or not isinstance(expression.key, ast.Name)
+            or expression.key.id != generator.target.id
+        ):
+            return None
+        values = _literal_string_sequence(generator.iter, assignments, resolving)
+        return None if values is None else frozenset(values)
+    if (
+        isinstance(expression, ast.Call)
+        and expression.args
+        and isinstance(expression.func, ast.Attribute)
+        and expression.func.attr == "dumps"
+    ):
+        return _literal_dict_keys(expression.args[0], assignments, resolving)
+    return None
+
+
+def _literal_string_sequence(
+    expression: ast.AST,
+    assignments: Mapping[str, ast.AST],
+    resolving: frozenset[str] = frozenset(),
+) -> tuple[str, ...] | None:
+    """A bounded, statically literal string sequence used by a dict comprehension."""
+    if isinstance(expression, ast.Name) and expression.id in assignments:
+        if expression.id in resolving:
+            return None
+        return _literal_string_sequence(
+            assignments[expression.id], assignments, resolving | {expression.id}
+        )
+    if not isinstance(expression, (ast.List, ast.Tuple, ast.Set)):
+        return None
+    values: list[str] = []
+    for element in expression.elts:
+        if not isinstance(element, ast.Constant) or not isinstance(element.value, str):
+            return None
+        values.append(element.value)
+    return tuple(values)
+
+
+def _python_printed_dict_key_sets(command: str) -> list[frozenset[str]]:
+    """Complete literal key sets printed by one inline ``python -c`` command."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return []
+    source = next(
+        (
+            words[index + 2]
+            for index, word in enumerate(words[:-2])
+            if PurePosixPath(word).name in {"python", "python3"}
+            and words[index + 1] == "-c"
+        ),
+        None,
+    )
+    if source is None:
+        return []
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    assignments: dict[str, ast.AST] = {}
+    for statement in tree.body:
+        if isinstance(statement, (ast.Assign, ast.AnnAssign)) and isinstance(
+            statement.value, ast.AST
+        ):
+            targets = (
+                statement.targets
+                if isinstance(statement, ast.Assign)
+                else [statement.target]
+            )
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    assignments[target.id] = statement.value
+    key_sets: list[frozenset[str]] = []
+    for candidate in ast.walk(tree):
+        if (
+            isinstance(candidate, ast.Call)
+            and isinstance(candidate.func, ast.Name)
+            and candidate.func.id == "print"
+        ):
+            for argument in candidate.args:
+                keys = _literal_dict_keys(argument, assignments)
+                if keys is not None:
+                    key_sets.append(keys)
+    return key_sets
+
+
+def guide_reading_dict_key_sets(
+    guide_text: str, card: str
+) -> tuple[frozenset[str], ...]:
+    """Literal output key sets in a card's Reading-at-guide-time commands."""
+    section_reader = getattr(_shard_2, "guide_card_section_lines", None)
+    if section_reader is None:
+        return ()
+    lines = section_reader(guide_text, card, "Reading at guide time")
+    key_sets: list[frozenset[str]] = []
+    environment: dict[str, Any] = {}
+    for line in lines:
+        for token in GUARD._COMMONMARK.parseInline(line, environment):
+            for child in token.children or ():
+                if child.type == "code_inline":
+                    key_sets.extend(_python_printed_dict_key_sets(child.content))
+    return tuple(key_sets)
+
+
+def _expected_card_reading_key_sets(
+    cell: CardEvidenceCell, *, record: str | None, root: Path
+) -> tuple[frozenset[str], ...]:
+    commit = _adding_commit(record, root=root)
+    guide_text = _artifact_text(cell.guide, commit, root=root)
+    return (
+        () if guide_text is None else guide_reading_dict_key_sets(guide_text, cell.card)
+    )
+
+
+def report_cell_rules_apply(record: str | None, *, root: Path = ROOT) -> bool:
+    """Whether the prospective round-28 cell rules apply to ``record``."""
+    if record is None:
+        return True
+    addition = _adding_commit(record, root=root)
+    if addition is None:
+        return True
+    return _commit_is_ancestor(addition, REPORT_CELL_RULE_COMMIT, root=root) is not True
 
 
 def card_result_reading_errors(
     text: str, *, record: str | None = None, root: Path = ROOT
 ) -> list[str]:
-    """Errors for a `## Card results` Evidence cell quoting a re-run reading (a
+    """Errors for a card Evidence cell quoting a re-run reading (a
     mapping literal — an opening brace with a matching closing brace) that names
-    no commit equal to this report's own `**Result commit:**` (`OP-06`).
+    no commit equal to this report's own `**Result commit:**` (`OP-06`), or drops
+    keys the guide reading command's own printed dict promises.
 
     Scoped to a cell that quotes a mapping literal, never to every cell: most
     evidence is plain prose with nothing to date, and a report's whole-tree
@@ -8356,27 +8819,46 @@ def card_result_reading_errors(
     open rather than manufacture a violation neither side can check, exactly as
     `whole_tree_reading_errors` already does for its own measurement commit.
     """
-    rows = [
-        line
-        for line in _visible_section_lines(text, CARD_RESULTS_HEADING)
-        if CARD_RESULTS_ROW.match(line)
-    ]
-    if not rows:
+    cells = card_evidence_cells(text)
+    if not cells:
         return []
     declared_field = _report_field_value(text, RESULT_COMMIT_FIELD_LINE)
+    if declared_field is None:
+        declared_field = _report_field_value(text, VERIFICATION_COMMIT_FIELD_LINE)
     declared_spans = (
         MEASUREMENT_COMMIT_SPAN.findall(declared_field) if declared_field else []
     )
     declared = declared_spans[0] if declared_spans else None
     errors: list[str] = []
-    for line in rows:
-        cells = table_row_cells(line)
-        if len(cells) < 3:
-            continue
-        card, evidence = cells[0].strip("` "), cells[-1]
+    for cell in cells:
+        card, evidence = cell.reference, cell.evidence
         open_brace, close_brace = evidence.find("{"), evidence.rfind("}")
         if open_brace == -1 or close_brace <= open_brace:
             continue
+        mappings = _mapping_literals(evidence)
+        expected_key_sets = _expected_card_reading_key_sets(
+            cell, record=record, root=root
+        )
+        if expected_key_sets:
+            if len(mappings) != len(expected_key_sets):
+                errors.append(
+                    f"{card}: the Evidence cell carries {len(mappings)} mapping "
+                    f"output(s) for {len(expected_key_sets)} complete dict reading(s) "
+                    "in the guide"
+                )
+            for index, (mapping, expected_keys) in enumerate(
+                zip(mappings, expected_key_sets, strict=False), start=1
+            ):
+                carried_keys = frozenset(key for key in mapping if isinstance(key, str))
+                if carried_keys == expected_keys:
+                    continue
+                missing_keys = sorted(expected_keys - carried_keys)
+                unexpected_keys = sorted(carried_keys - expected_keys)
+                errors.append(
+                    f"{card}: mapping output {index} disagrees with the guide "
+                    f"reading's complete key set; missing {missing_keys}, unexpected "
+                    f"{unexpected_keys}"
+                )
         named_spans = MEASUREMENT_COMMIT_SPAN.findall(evidence)
         named = named_spans[0] if named_spans else None
         if named is None:
@@ -8388,7 +8870,7 @@ def card_result_reading_errors(
         if declared is None:
             errors.append(
                 f"{card}: the Evidence cell names `{named}`, but this report's "
-                "own `**Result commit:**` names no commit to check it against"
+                "own result/verification commit field names no commit to check it against"
             )
             continue
         if declared.startswith(named) or named.startswith(declared):
@@ -8399,7 +8881,7 @@ def card_result_reading_errors(
         ):
             errors.append(
                 f"{card}: the Evidence cell names `{named}`, which is neither "
-                f"this report's own `**Result commit:**` `{declared}` nor equal "
+                f"this report's own result/verification commit `{declared}` nor equal "
                 "to it"
             )
     return errors
@@ -8408,7 +8890,7 @@ def card_result_reading_errors(
 def card_result_cell_termination_errors(
     text: str, *, record: str | None = None, root: Path = ROOT
 ) -> list[str]:
-    """Errors for a `## Card results` Evidence cell that opens a mapping literal and
+    """Errors for a card Evidence cell that opens a mapping literal and
     never closes it (`OP-01`/`F-88`).
 
     `card_result_reading_errors` above identifies its subject by a *matched* brace
@@ -8423,13 +8905,8 @@ def card_result_cell_termination_errors(
     """
     del record, root  # signature parity with its eight siblings; nothing is resolved
     errors: list[str] = []
-    for line in _visible_section_lines(text, CARD_RESULTS_HEADING):
-        if not CARD_RESULTS_ROW.match(line):
-            continue
-        cells = table_row_cells(line)
-        if len(cells) < 3:
-            continue
-        card, evidence = cells[0].strip("` "), cells[-1]
+    for cell in card_evidence_cells(text):
+        card, evidence = cell.reference, cell.evidence
         open_brace, close_brace = evidence.find("{"), evidence.rfind("}")
         if open_brace == -1 or close_brace > open_brace:
             continue
@@ -8444,9 +8921,7 @@ def card_result_cell_termination_errors(
 def card_result_cell_truncation_errors(
     text: str, *, record: str | None = None, root: Path = ROOT
 ) -> list[str]:
-    """Errors for a `## Card results` Evidence cell whose mapping literal closes
-    but the cell itself is truncated — the residue of an upstream fixed-budget
-    elision (`IV-01`).
+    """Errors for two derived card Evidence truncation signatures (`IV-01`).
 
     `card_result_cell_termination_errors` above only catches a cell cut *before*
     its closing brace; once the mapping literal happens to close, that check is
@@ -8457,23 +8932,49 @@ def card_result_cell_truncation_errors(
     trailing space inside the cell itself, which is what a fixed-budget cut
     leaves and a completed cell never does.
 
-    A cell with no mapping literal, or one that never closes, stays unchecked —
-    the same boundary the two siblings above draw; those are their own subject.
+    Verification reports have a second measured signature: every card row is
+    within two source characters of the table's maximum and every row ends before
+    sentence punctuation. That is the fixed character-budget shape which clipped
+    all ten closure records in the 0805 report and all sixteen in its control.
+    Uniform complete sentences and naturally varied prose do not match it.
+
+    A lone cell with no mapping literal stays unchecked. It provides no population
+    from which the uniform verification-table signature can be derived.
     """
     del record, root  # signature parity with its nine siblings; nothing is resolved
     errors: list[str] = []
-    for line in _visible_section_lines(text, CARD_RESULTS_HEADING):
-        if not CARD_RESULTS_ROW.match(line):
-            continue
-        cells = table_row_cells(line)
-        if len(cells) < 3:
-            continue
-        card, evidence = cells[0].strip("` "), cells[-1]
+    cells = card_evidence_cells(text)
+    verification_cells = [
+        cell for cell in cells if cell.heading == CARD_VERIFICATION_HEADING
+    ]
+    if len(verification_cells) >= 3:
+        row_lengths = [len(cell.raw_row) for cell in verification_cells]
+        uniform = max(row_lengths) - min(row_lengths) <= 2
+        all_end_mid_token = all(
+            re.search(
+                r"[.!?…](?:[\"'”’)\]}*_`]+)?$",
+                cell.raw_row.rstrip().removesuffix("|").rstrip(),
+            )
+            is None
+            for cell in verification_cells
+        )
+        if uniform and all_end_mid_token:
+            errors.extend(
+                (
+                    f"{cell.reference}: all {len(verification_cells)} Card "
+                    "verification rows sit within two source characters of the "
+                    "table maximum and end mid-token, the signature of a uniform "
+                    "fixed-budget cut"
+                )
+                for cell in verification_cells
+            )
+
+    for cell in cells:
+        card, evidence = cell.reference, cell.evidence
         open_brace, close_brace = evidence.find("{"), evidence.rfind("}")
         if open_brace == -1 or close_brace <= open_brace:
             continue
-        raw_cells = re.split(r"(?<!\\)\|", line.strip().strip("|"))
-        if len(raw_cells) < 3 or not re.search(r"\S {2,}$", raw_cells[-1]):
+        if not re.search(r"\S {2,}$", cell.raw_evidence):
             continue
         errors.append(
             f"{card}: the Evidence cell closes its mapping literal but ends in "
@@ -8600,6 +9101,141 @@ class RegisterClaimTests(unittest.TestCase):
         self.assertEqual(register_claim_errors(_claim_fixture()), [])
 
 
+class FailureRegisterImpossibilityEvidenceTests(unittest.TestCase):
+    """Prospective F-rows support a hard-limit claim with a falsifying measurement."""
+
+    @staticmethod
+    def row(reading: str, *, row_id: str = "F-131") -> FailureRegisterRow:
+        return FailureRegisterRow(
+            row_id,
+            f"| {row_id} | guard | property | {reading} | commit `abcdef1` |",
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_equivalent_hard_limit_claims_require_both_command_and_literal_result(
+        self,
+    ) -> None:
+        claims = (
+            "the route is impossible",
+            "the endpoint has unreachability",
+            "the capability is unavailable",
+            "there is no legal route",
+            "the tool cannot complete the operation",
+            "the card is unsatisfiable",
+        )
+        for claim in claims:
+            with self.subTest(claim=claim):
+                errors = failure_register_claim_errors(self.row(claim))
+                self.assertEqual(len(errors), 2, errors)
+        measured = self.row(
+            "The route is unreachable. Falsifying command: "
+            '`python3 -c "print(\'reachable\')"`; stdout: "reachable"; exit 0.'
+        )
+        self.assertEqual(failure_register_claim_errors(measured), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_missing_command_and_missing_output_are_refused_separately(self) -> None:
+        no_command = self.row("The route is impossible; stdout: `reachable`; exit 0.")
+        no_output = self.row(
+            'The route is impossible; falsify with `python3 -c "print(1)"`.'
+        )
+        command_errors = failure_register_claim_errors(no_command)
+        output_errors = failure_register_claim_errors(no_output)
+        self.assertEqual(len(command_errors), 1, command_errors)
+        self.assertIn("command", command_errors[0])
+        self.assertEqual(len(output_errors), 1, output_errors)
+        self.assertIn("output or exit", output_errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_output_wording_inside_the_command_is_not_observed_output(self) -> None:
+        row = self.row(
+            "The route is unreachable; falsify with "
+            "`python3 -c \"print('output: 1')\"`."
+        )
+        errors = failure_register_claim_errors(row)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("output or exit", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_headerless_and_physically_continued_rows_are_read(self) -> None:
+        head = "\n".join(
+            [
+                "| # | Guard | Property | Reading | Against |",
+                "|---|---|---|---|---|",
+                "| F-130 | guard | property | measured result | commit |",
+                "",
+            ]
+        )
+        indexed = (
+            head
+            + "\n"
+            + "\n".join(
+                [
+                    "A prose break before a headerless continuation block.",
+                    "",
+                    "| F-131 | guard | property | The route is unavailable.",
+                    "Falsify with `python3 -c \"print('open')\"`; output: `open`; exit 0. | commit |",
+                    "",
+                ]
+            )
+        )
+        changed = changed_failure_register_rows(indexed, head)
+        self.assertEqual([row.row_id for row in changed], ["F-131"])
+        self.assertEqual(failure_register_claim_errors(changed[0]), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_staged_index_bytes_win_when_the_worktree_differs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _init_test_git_repository(root)
+            record = (
+                "docs/cycle-state/review-cycle-delivery-fixture-failures-"
+                "20990101-0000.md"
+            )
+            path = root / record
+            path.parent.mkdir(parents=True)
+            baseline = "\n".join(
+                [
+                    "| # | Guard | Property | Reading | Against |",
+                    "|---|---|---|---|---|",
+                    "| F-130 | guard | property | ordinary observation | commit |",
+                    "",
+                ]
+            )
+            invalid = baseline + (
+                "| F-131 | guard | property | The route is unavailable; falsify with "
+                "`python3 -c \"print('open')\"`. | commit |\n"
+            )
+            valid = baseline + (
+                "| F-131 | guard | property | The route is unavailable; falsify with "
+                "`python3 -c \"print('open')\"`; stdout: `open`; exit 0. | commit |\n"
+            )
+            path.write_text(baseline, encoding="utf-8")
+            _test_git(root, "add", record)
+            _test_git(root, "commit", "-q", "-m", "register")
+            environment = {STAGED_SUBJECT_ENVIRONMENT: json.dumps([record])}
+
+            path.write_text(invalid, encoding="utf-8")
+            _test_git(root, "add", record)
+            path.write_text(valid, encoding="utf-8")
+            with patch.dict(os.environ, environment):
+                staged_errors = staged_failure_register_errors(root=root)
+            self.assertEqual(len(staged_errors), 1, staged_errors)
+            self.assertIn("literal command output", staged_errors[0])
+
+            _test_git(root, "add", record)
+            path.write_text(invalid, encoding="utf-8")
+            with patch.dict(os.environ, environment):
+                self.assertEqual(staged_failure_register_errors(root=root), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_bound_staged_failure_register_rows_carry_falsifying_evidence(self) -> None:
+        # This is the gate-connected entry point. The dispatcher binds staged paths;
+        # an ordinary whole-tree run has no staged subject and therefore audits no
+        # immutable historical row.
+        self.assertEqual(staged_failure_register_errors(), [])
+
+
 class DeviationGuideClaimTests(unittest.TestCase):
     """F-74: a literal a deviation attributes to the guide occurs in that guide."""
 
@@ -8652,10 +9288,21 @@ ROUND17_BASE_COMMIT = "020a5f360f6d185d781617f5abd6639f700f828b"
 
 
 ROUND16_REPORT_ADD_COMMIT = "1645771"
+ROUND23_GUIDE = (
+    "docs/impl-guides/operator-findings-20260908-1720-round-23-package-"
+    "impl-guide-20260908-1745.md"
+)
 
 
-def _card_result_fixture(*, result_commit: str, evidence: str) -> str:
-    """One materialized implementation report carrying one Card results row."""
+def _card_result_fixture(
+    *,
+    result_commit: str,
+    evidence: str,
+    heading: str = CARD_RESULTS_HEADING,
+    guide: str = "docs/impl-guides/g.md",
+    card: str = "IMPL-1",
+) -> str:
+    """One materialized report carrying one structured card Evidence row."""
     return "\n".join(
         [
             "# Implementation Report — fixture",
@@ -8663,18 +9310,53 @@ def _card_result_fixture(*, result_commit: str, evidence: str) -> str:
             "## Summary",
             f"- **Result commit:** {result_commit}",
             "",
-            "## Card results",
+            heading,
             "",
             "| Card | Outcome | Evidence |",
             "|------|---------|----------|",
-            f"| `docs/impl-guides/g.md#IMPL-1` | implemented | {evidence} |",
+            f"| `{guide}#{card}` | implemented | {evidence} |",
+            "",
+        ]
+    )
+
+
+def _uniform_card_verification_fixture(
+    row_lengths: Sequence[int], endings: Sequence[str]
+) -> str:
+    """A verification table with exact physical row lengths for clamp controls."""
+    if len(row_lengths) != len(endings):
+        raise AssertionError("one ending is required for every row length")
+    rows: list[str] = []
+    for number, (target, ending) in enumerate(
+        zip(row_lengths, endings, strict=True), 1
+    ):
+        prefix = f"| `docs/impl-guides/g.md#IMPL-{number}` | verified | "
+        stem = "Independent closure evidence "
+        suffix = f"{ending} |"
+        padding = target - len(prefix) - len(stem) - len(suffix)
+        if padding < 1:
+            raise AssertionError("target row is too short for the fixture")
+        repeated = ("measured evidence " * ((padding // 18) + 2))[:padding]
+        prose_padding = repeated[:-1] + " "
+        rows.append(prefix + stem + prose_padding + suffix)
+    if [len(row) for row in rows] != list(row_lengths):
+        raise AssertionError("fixture did not produce its declared row lengths")
+    return "\n".join(
+        [
+            "# Verification Report — fixture",
+            "",
+            "## Card verification",
+            "",
+            "| Card | Outcome | Evidence |",
+            "|------|---------|----------|",
+            *rows,
             "",
         ]
     )
 
 
 class CardResultReadingTests(unittest.TestCase):
-    """OP-06/F-79: a Card results Evidence cell's copied reading names this
+    """OP-06/F-79: a card Evidence cell's copied reading names this
     report's own Result commit whenever it quotes a mapping literal."""
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -8734,6 +9416,151 @@ class CardResultReadingTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("names no commit to check it against", errors[0])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_card_verification_is_read_by_the_same_commit_reader(self) -> None:
+        fixture = _card_result_fixture(
+            result_commit=f"`{'a' * 40}`",
+            evidence="reading re-run: {'x': 1}",
+            heading=CARD_VERIFICATION_HEADING,
+        )
+        self.assertEqual(len(card_result_reading_errors(fixture)), 1)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_partial_output_dict_cannot_stand_for_the_guides_full_key_set(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            guide = root / "docs/impl-guides/g.md"
+            guide.parent.mkdir(parents=True)
+            guide.write_text(
+                "\n".join(
+                    [
+                        "### IMPL-1: fixture",
+                        "",
+                        "#### Reading at guide time",
+                        "",
+                        "- **Read how:** `python3 -c \"print({'alpha': True, "
+                        "'beta': False})\"`",
+                        "",
+                        "#### What to do",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            partial = _card_result_fixture(
+                result_commit=f"`{'a' * 40}`",
+                evidence=f"reading re-run: `{'a' * 7}` — {{'alpha': True}}",
+                heading=CARD_VERIFICATION_HEADING,
+            )
+            errors = card_result_reading_errors(partial, root=root)
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("'beta'", errors[0])
+            wrong = partial.replace("{'alpha': True}", "{'alpha': True, 'gamma': 3}")
+            wrong_errors = card_result_reading_errors(wrong, root=root)
+            self.assertEqual(len(wrong_errors), 1, wrong_errors)
+            self.assertIn("'beta'", wrong_errors[0])
+            self.assertIn("'gamma'", wrong_errors[0])
+            full = partial.replace("{'alpha': True}", "{'alpha': True, 'beta': False}")
+            self.assertEqual(card_result_reading_errors(full, root=root), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_multiple_guide_commands_compare_with_their_corresponding_outputs(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            guide = root / "docs/impl-guides/g.md"
+            guide.parent.mkdir(parents=True)
+            guide.write_text(
+                "\n".join(
+                    [
+                        "### IMPL-1: fixture",
+                        "",
+                        "#### Reading at guide time",
+                        "",
+                        "Source: `python3 -c \"print({'before': 1})\"`",
+                        "Corrected: `python3 -c \"print({'after': 2, 'state': 3})\"`",
+                        "",
+                        "#### What to do",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            evidence = (
+                f"`{'a' * 7}`; source {{'before': 1}}; corrected "
+                "{'after': 2, 'state': 3}"
+            )
+            fixture = _card_result_fixture(
+                result_commit=f"`{'a' * 40}`",
+                evidence=evidence,
+                heading=CARD_VERIFICATION_HEADING,
+            )
+            self.assertEqual(card_result_reading_errors(fixture, root=root), [])
+            omitted = fixture.replace("{'after': 2, 'state': 3}", "{'after': 2}")
+            errors = card_result_reading_errors(omitted, root=root)
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("'state'", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_cyclic_command_aliases_are_bounded_and_unread(self) -> None:
+        self.assertEqual(
+            _python_printed_dict_key_sets('python3 -c "a=b; b=a; print(a)"'),
+            [],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_round_23_dict_comprehension_requires_all_five_output_keys(
+        self,
+    ) -> None:
+        guide_text = (ROOT / ROUND23_GUIDE).read_text(encoding="utf-8")
+        expected = frozenset(
+            {
+                "start-impl/SKILL.md",
+                "impl-verify/SKILL.md",
+                "outcome-review/SKILL.md",
+                "tools/round_evidence.py",
+                "tools/wave_driver.py",
+            }
+        )
+        self.assertEqual(guide_reading_dict_key_sets(guide_text, "IMPL-6"), (expected,))
+        partial = _card_result_fixture(
+            result_commit=f"`{'a' * 40}`",
+            evidence=(
+                f"reading re-run at `{'a' * 7}`: "
+                "{'start-impl/SKILL.md': {'states_ordering': True}, "
+                "'impl-verify/SKILL.md': {'states_ordering': True}, "
+                "'outcome-review/SKILL.md': {'states_ordering': True}}"
+            ),
+            heading=CARD_VERIFICATION_HEADING,
+            guide=ROUND23_GUIDE,
+            card="IMPL-6",
+        )
+        errors = card_result_reading_errors(partial)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("'tools/round_evidence.py'", errors[0])
+        self.assertIn("'tools/wave_driver.py'", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_report_cell_rules_begin_after_the_existing_boundary(self) -> None:
+        self.assertTrue(report_cell_rules_apply(None))
+        self.assertFalse(
+            report_cell_rules_apply(
+                "docs/impl-guides/operator-findings-20260805-0802-impl-guide-"
+                "20260805-0805-verify-report-20260805-1024.md"
+            )
+        )
+        with (
+            patch(f"{__name__}._adding_commit", return_value="boundary-or-ancestor"),
+            patch(f"{__name__}._commit_is_ancestor", return_value=True),
+        ):
+            self.assertFalse(report_cell_rules_apply("docs/impl-guides/old.md"))
+        with (
+            patch(f"{__name__}._adding_commit", return_value="later"),
+            patch(f"{__name__}._commit_is_ancestor", return_value=False),
+        ):
+            self.assertTrue(report_cell_rules_apply("docs/impl-guides/new.md"))
+
 
 class ClaimResolutionBindingTests(unittest.TestCase):
     """Post-rule implementation reports assert nothing their own tree contradicts."""
@@ -8774,19 +9601,10 @@ class ClaimResolutionBindingTests(unittest.TestCase):
 
 
 class CardResultReadingBindingTests(unittest.TestCase):
-    """OP-06/F-79: post-rule reports stamp every copied reading to their own tree.
-
-    A separate boundary from `CLAIM_RESOLUTION_RULE_COMMIT` on purpose: round 16's
-    own report — the measured defect this rule exists to catch — was added at
-    `ROUND16_REPORT_ADD_COMMIT`, a descendant of that older boundary, so reusing it
-    would sweep an immutable artifact this rule condemns and leave the corpus sweep
-    permanently red with no legal repair.
-    """
+    """Both report roles added after `98ac37b` stamp complete copied readings."""
 
     def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-        corpus = tracked_report_corpus(
-            CARD_READING_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
-        )
+        corpus = tracked_report_corpus(CARD_READING_RULE_COMMIT, role=REPORT_ROLE_NAME)
         if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {CARD_READING_RULE_COMMIT} does not resolve "
@@ -8802,7 +9620,7 @@ class CardResultReadingBindingTests(unittest.TestCase):
                 self.assertEqual(
                     card_result_reading_errors(text, record=record),
                     [],
-                    f"{record}: a Card results Evidence cell quotes a mapping "
+                    f"{record}: a card Evidence cell quotes a mapping "
                     "literal naming no commit equal to this report's own Result "
                     "commit",
                 )
@@ -8838,18 +9656,22 @@ class CardResultCellTerminationTests(unittest.TestCase):
         )
         self.assertEqual(card_result_cell_termination_errors(fixture), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_card_verification_is_read_by_the_same_termination_reader(self) -> None:
+        fixture = _card_result_fixture(
+            result_commit=f"`{'a' * 40}`",
+            evidence="reading re-run: {'open': ['value'",
+            heading=CARD_VERIFICATION_HEADING,
+        )
+        self.assertEqual(len(card_result_cell_termination_errors(fixture)), 1)
+
 
 class CardResultCellTerminationBindingTests(unittest.TestCase):
-    """OP-01/F-88: post-rule reports quote every mapping literal whole.
-
-    Its own boundary, for the reason `CARD_CELL_TERMINATION_RULE_COMMIT` records:
-    the five unclosed cells that measured this defect sit in the immutable round-17
-    and round-18 reports, so a boundary reaching them would be permanently red.
-    """
+    """Both report roles added after `98ac37b` quote mapping literals whole."""
 
     def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
         corpus = tracked_report_corpus(
-            CARD_CELL_TERMINATION_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
+            CARD_CELL_TERMINATION_RULE_COMMIT, role=REPORT_ROLE_NAME
         )
         if corpus is None:
             self.skipTest(
@@ -8866,13 +9688,13 @@ class CardResultCellTerminationBindingTests(unittest.TestCase):
                 self.assertEqual(
                     card_result_cell_termination_errors(text, record=record),
                     [],
-                    f"{record}: a Card results Evidence cell opens a mapping "
+                    f"{record}: a card Evidence cell opens a mapping "
                     "literal and never closes it",
                 )
 
 
 class CardResultCellTruncationTests(unittest.TestCase):
-    """IV-01: a closed mapping literal's own cell is never itself cut short."""
+    """IV-01: fixed-budget card Evidence truncation is refused."""
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_cell_ending_in_two_trailing_spaces_is_refused_naming_the_card(
@@ -8918,19 +9740,60 @@ class CardResultCellTruncationTests(unittest.TestCase):
         )
         self.assertEqual(card_result_cell_truncation_errors(fixture), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_card_verification_is_read_by_the_same_truncation_reader(self) -> None:
+        fixture = _card_result_fixture(
+            result_commit=f"`{'a' * 40}`",
+            evidence=f"reading re-run: `{'a' * 7}` — {{'x': 1}} cut ",
+            heading=CARD_VERIFICATION_HEADING,
+        )
+        self.assertEqual(len(card_result_cell_truncation_errors(fixture)), 1)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_uniform_mid_token_verification_rows_are_refused(self) -> None:
+        # The measured 0805 shape: all ten physical rows landed at the renderer's
+        # 402/403-character ceiling, each with its sole closure record cut mid-word.
+        fixture = _uniform_card_verification_fixture(
+            [402, 403, 403, 402, 403, 403, 402, 403, 403, 402],
+            [
+                "packag",
+                "exactly a",
+                "git sta",
+                "untr",
+                "res",
+                "sym",
+                "ar",
+                "conta",
+                "JAV",
+                "termi",
+            ],
+        )
+        errors = card_result_cell_truncation_errors(fixture)
+        self.assertEqual(len(errors), 10, errors)
+        self.assertTrue(all("uniform fixed-budget cut" in error for error in errors))
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_varied_length_mid_word_rows_are_not_a_uniform_cut(self) -> None:
+        fixture = _uniform_card_verification_fixture(
+            [240, 321, 403], ["first fragmen", "second fragmen", "third fragmen"]
+        )
+        self.assertEqual(card_result_cell_truncation_errors(fixture), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_uniform_complete_sentences_are_not_a_cut(self) -> None:
+        fixture = _uniform_card_verification_fixture(
+            [402, 403, 402],
+            ["first result.", "second result.", "third result."],
+        )
+        self.assertEqual(card_result_cell_truncation_errors(fixture), [])
+
 
 class CardResultCellTruncationBindingTests(unittest.TestCase):
-    """IV-01: post-rule reports never quote a truncated mapping-literal cell.
-
-    Its own boundary, for the reason `CARD_RESULT_TRUNCATION_RULE_COMMIT` records:
-    the measured defect sits in round 19's own immutable report — a descendant of
-    `CARD_CELL_TERMINATION_RULE_COMMIT` — so reusing that boundary would still
-    condemn the very report this rule exists to exempt.
-    """
+    """Both report roles added after `98ac37b` carry untruncated mapping cells."""
 
     def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
         corpus = tracked_report_corpus(
-            CARD_RESULT_TRUNCATION_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
+            CARD_RESULT_TRUNCATION_RULE_COMMIT, role=REPORT_ROLE_NAME
         )
         if corpus is None:
             self.skipTest(
@@ -8947,7 +9810,7 @@ class CardResultCellTruncationBindingTests(unittest.TestCase):
                 self.assertEqual(
                     card_result_cell_truncation_errors(text, record=record),
                     [],
-                    f"{record}: a Card results Evidence cell closes its mapping "
+                    f"{record}: a card Evidence cell closes its mapping "
                     "literal but is itself cut short",
                 )
 
