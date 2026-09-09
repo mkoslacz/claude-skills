@@ -1413,6 +1413,8 @@ class RoundEvidenceTests(unittest.TestCase):
                     str(collection),
                     "--runtime",
                     "claude",
+                    "--orchestrator-runtime",
+                    "claude-code",
                     "--native",
                     str(verifier),
                     "--execution-owner",
@@ -1427,6 +1429,8 @@ class RoundEvidenceTests(unittest.TestCase):
         state = json.loads(output.read_text())
         self.assertEqual(state["writers"], collected["writers"])
         self.assertEqual(state["admission_started_at"], started)
+        self.assertEqual(state["execution_runtime"], "claude")
+        self.assertEqual(state["orchestrator_runtime"], "claude-code")
         result = json.loads(produce_record("claude", verifier, state))
         self.assertEqual(
             [row["owner"] for row in result["admitted_writer_rows"]],
@@ -1448,6 +1452,69 @@ class RoundEvidenceTests(unittest.TestCase):
                 0,
             )
         self.assertEqual(json.loads(stdout.getvalue()), result)
+
+    def test_codex_host_admits_its_own_fresh_codex_verifier(self) -> None:
+        plan, snapshots, _, admitted = self.two_commit_fixture()
+        collected = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        directory = Path(self.directory.name)
+        collection = directory / "codex-collected.json"
+        collection.write_text(json.dumps(collected))
+        verifier = directory / "codex-verifier.jsonl"
+        started = datetime.now(UTC).isoformat()
+        verifier.write_text(
+            "\n".join(
+                json.dumps(row)
+                for row in (
+                    {
+                        "type": "session_meta",
+                        "timestamp": started,
+                        "payload": {"id": "codex-verifier"},
+                    },
+                    {
+                        "type": "turn_context",
+                        "timestamp": started,
+                        "payload": {"model": "gpt-5.6-sol", "effort": "ultra"},
+                    },
+                    {"type": "event_msg", "payload": {"type": "task_complete"}},
+                )
+            )
+            + "\n"
+        )
+        output = directory / "codex-state.json"
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            status = evidence.main(
+                [
+                    "admitted-state",
+                    "--root",
+                    str(self.root),
+                    "--collected",
+                    str(collection),
+                    "--runtime",
+                    "codex",
+                    "--orchestrator-runtime",
+                    "codex",
+                    "--native",
+                    str(verifier),
+                    "--execution-owner",
+                    "verifier-exec",
+                    "--verdict-owner",
+                    "verifier-verdict",
+                    "--output",
+                    str(output),
+                ]
+            )
+        self.assertEqual(status, 0)
+        state = json.loads(output.read_text())
+        self.assertEqual(state["execution_runtime"], "codex")
+        self.assertEqual(state["orchestrator_runtime"], "codex")
+        self.assertEqual(state["no_history_run_id"], "codex-verifier")
+        self.assertEqual(state["writers"], collected["writers"])
+        self.assertEqual(
+            json.loads(produce_record("codex", verifier, state))[
+                "verifier_resolved_model"
+            ],
+            "gpt-5.6-sol",
+        )
 
     def test_admitted_state_refuses_a_changed_receipt_projection(self) -> None:
         plan, snapshots, _, admitted = self.two_commit_fixture()
@@ -1918,7 +1985,9 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertIn("admitted-state needs --head", captured.getvalue())
         with redirect_stderr(io.StringIO()) as captured, self.assertRaises(SystemExit):
             evidence.main(["admitted-state", *common])
-        self.assertIn("--runtime, --native", captured.getvalue())
+        self.assertIn(
+            "--runtime, --orchestrator-runtime, --native", captured.getvalue()
+        )
 
 
 class RuntimeRegistryTests(unittest.TestCase):
@@ -1964,6 +2033,7 @@ class RuntimeRegistryTests(unittest.TestCase):
         for name, entry in evidence.RUNTIME_REGISTRY.items():
             with self.subTest(runtime=name):
                 self.assertEqual(entry.name, name)
+                self.assertIn(entry.runtime_family, {"claude", "codex"})
                 self.assertIn(entry.advisory_section, contract)
                 self.assertIn(entry.pair_source, ("arguments", "argv"))
                 self.assertTrue(entry.capabilities <= set(evidence.CAPABILITIES))
@@ -2014,6 +2084,49 @@ class RuntimeRegistryTests(unittest.TestCase):
             evidence.RoundEvidenceError, "UNKNOWN_CAPABILITY: 'deployment'"
         ):
             evidence.admit_capability("claude", "deployment")
+
+    def test_protected_capabilities_require_the_declared_same_host_family(self) -> None:
+        for capability in evidence.ORCHESTRATOR_ONLY_CAPABILITIES:
+            with self.subTest(capability=capability, family="codex"):
+                self.assertIs(
+                    evidence.admit_capability(
+                        "codex", capability, orchestrator_runtime="codex"
+                    ),
+                    evidence.RUNTIME_REGISTRY["codex"],
+                )
+            for execution, host in (
+                ("claude", "claude-code"),
+                ("claude-code", "claude"),
+            ):
+                with self.subTest(
+                    capability=capability, execution=execution, host=host
+                ):
+                    self.assertIs(
+                        evidence.admit_capability(
+                            execution,
+                            capability,
+                            orchestrator_runtime=host,
+                        ),
+                        evidence.RUNTIME_REGISTRY[execution],
+                    )
+            for execution, host in (("codex", "claude"), ("claude-code", "codex")):
+                with (
+                    self.subTest(capability=capability, execution=execution, host=host),
+                    self.assertRaisesRegex(
+                        evidence.RoundEvidenceError, "CAPABILITY_NOT_DELEGABLE"
+                    ),
+                ):
+                    evidence.admit_capability(
+                        execution,
+                        capability,
+                        orchestrator_runtime=host,
+                    )
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "UNREGISTERED_RUNTIME: 'gemini'"
+        ):
+            evidence.admit_capability(
+                "codex", "verification", orchestrator_runtime="gemini"
+            )
 
     def test_an_admission_refuses_a_verifier_record_from_a_delegated_runtime(
         self,

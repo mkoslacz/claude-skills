@@ -69,8 +69,8 @@ and `writers`), the pre-launch declaration, its own native verifier record, and 
 `--writer-runtime` / `--writer-native` value for each native writer record that remains necessary.
 Derive the only admissible `--state` file with `python3
 <resolved-toolkit>/tools/round_evidence.py admitted-state --root <target-repository> --collected
-<collection.json> --runtime <verifier runtime> --native <verifier record> --execution-owner <id>
---verdict-owner <id> --output <state.json>`, then pass that output unchanged to
+<collection.json> --runtime <verifier runtime> --orchestrator-runtime <host runtime> --native
+<verifier record> --execution-owner <id> --verdict-owner <id> --output <state.json>`, then pass that output unchanged to
 `protected_runtime_record.py --state`; no writer row or verifier coordinate is hand-authored.
 
 ## MUTATION-PROBE WORKSPACE

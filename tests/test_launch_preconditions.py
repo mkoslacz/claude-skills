@@ -300,6 +300,31 @@ def probe_launch_fixture(directory: Path) -> tuple[Path, Path]:
     return binary, context
 
 
+def verifier_launch_fixture(
+    directory: Path,
+    *,
+    orchestrator_runtime: str = "codex",
+    execution_runtime: str = "codex",
+) -> tuple[Path, Path]:
+    """A guide-less protected context with distinct host/execution identities."""
+
+    binary, context = launch_fixture(directory, reasoning="high")
+    metadata = json.loads(context.read_text())
+    context.write_text(
+        json.dumps(
+            {
+                "task_class": launch_preconditions.VERIFICATION_TASK_CLASS,
+                "orchestrator_runtime": orchestrator_runtime,
+                "execution_runtime": execution_runtime,
+                "record": str(directory / "verifier-native.jsonl"),
+                "catalogue": metadata["catalogue"],
+                "calls": str(directory / "verifier-calls.json"),
+            }
+        )
+    )
+    return binary, context
+
+
 class CodexVersionProbeTests(unittest.TestCase):
     def setUp(self) -> None:
         self.executable = Path("fixture-codex").resolve()
@@ -579,6 +604,62 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         self.assertEqual(round_evidence.launch_pair(call), ("gpt-5.6-luna", "max"))
         self.assertFalse((directory / "tier-resolution.json").exists())
 
+    def test_a_same_host_verifier_records_no_worker_declaration(self) -> None:
+        from tools import round_evidence
+
+        directory = Path(tempfile.mkdtemp(dir=self.directory))
+        _, context = verifier_launch_fixture(directory)
+        command = [
+            sys.executable,
+            str(ROOT / "tools/codex_thread.py"),
+            "--model",
+            "gpt-5.6-sol",
+            "--effort",
+            "ultra",
+        ]
+        with patch.dict(os.environ, {"CODEX_HOME": str(directory)}):
+            launch_preconditions.record_launch(
+                context,
+                command,
+                route="app-server",
+                task_class=launch_preconditions.VERIFICATION_TASK_CLASS,
+                orchestrator_runtime="codex",
+            )
+        calls = round_evidence.read_calls(directory / "verifier-calls.json")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["provenance"], "verification")
+        self.assertEqual(calls[0]["orchestrator_runtime"], "codex")
+        self.assertEqual(calls[0]["execution_runtime"], "codex")
+        self.assertNotIn("agent", calls[0])
+        self.assertFalse((directory / "tier-resolution.json").exists())
+
+    def test_a_cross_host_verifier_refuses_before_recording_a_call(self) -> None:
+        directory = Path(tempfile.mkdtemp(dir=self.directory))
+        _, context = verifier_launch_fixture(directory, orchestrator_runtime="claude")
+        with (
+            patch.dict(os.environ, {"CODEX_HOME": str(directory)}),
+            self.assertRaisesRegex(
+                round_evidence.RoundEvidenceError,
+                "CAPABILITY_NOT_DELEGABLE.*execution runtime 'codex'.*'claude'",
+            ),
+        ):
+            launch_preconditions.record_launch(
+                context,
+                [
+                    sys.executable,
+                    str(ROOT / "tools/codex_thread.py"),
+                    "--model",
+                    "gpt-5.6-sol",
+                    "--effort",
+                    "ultra",
+                ],
+                route="app-server",
+                task_class=launch_preconditions.VERIFICATION_TASK_CLASS,
+                orchestrator_runtime="claude",
+            )
+        self.assertFalse((directory / "verifier-calls.json").exists())
+        self.assertFalse((directory / "verifier-native.jsonl").exists())
+
     def test_a_guide_context_naming_the_probe_class_still_declares_its_wave(
         self,
     ) -> None:
@@ -772,6 +853,8 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             [sys.executable, str(Path(codex_thread.__file__).resolve()), *argv],
             route="app-server",
             degradation_reason="capacity limited",
+            task_class=None,
+            orchestrator_runtime=None,
         )
 
     def test_thread_client_binds_both_multi_agent_argv_shapes(self) -> None:

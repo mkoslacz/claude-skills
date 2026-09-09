@@ -322,8 +322,9 @@ with provenance rows or establish cherry-pick provenance.
 
 Turn the collection into the verifier's state only with `python3
 <resolved-toolkit>/tools/round_evidence.py admitted-state --root <target-repository> --collected
-<collection.json> --runtime <verifier runtime> --native <verifier record> --execution-owner <id>
---verdict-owner <id> --output <state.json>`; the command derives every writer row from `writers` and
+<collection.json> --runtime <verifier runtime> --orchestrator-runtime <host runtime> --native
+<verifier record> --execution-owner <id> --verdict-owner <id> --output <state.json>`; the command
+derives every writer row from `writers` and
 the verifier coordinates from that native record. A collected row carrying its code-owned
 `terminal_receipt` and capture-derived `joined_at` needs no native writer record, including the
 integration writer. If native writer records are supplied, enumerate each file with one paired,
@@ -488,6 +489,11 @@ into a recipe: `resolve_codex_pair('probe', 'default', <catalogue>)` is that res
 A probe or a read-only listing launches with a probe context that names no guide wave: its
 `task_class` is that probe class, its pair is resolved through the resolver above, and its call
 is recorded with `provenance` naming the probe, no wave being declared because a probe has none.
+A protected verifier instead uses a guide-less `verification` context: argv and context name
+`orchestrator_runtime`, the context also names `execution_runtime`, and the registry admits the
+same-family pair before log or socket access. Its call has `provenance: verification`, no agent,
+wave or declaration; Codex binds the returned rollout under read-only, leaving host-only gates to
+the orchestrator.
 
 **A delegated runtime never commits, and the orchestrating session commits on its behalf.** A
 linked worktree's `.git` is a pointer file whose index lock resolves to
@@ -575,9 +581,10 @@ the whole-tree command to the orchestrator.
 
 ### Delegated capability floor
 
-What may be delegated is a **declared property of the runtime**, not of the dispatching turn: it is
-read from the registered runtime's own capability set, never from what a turn asks for. Five
-clauses, and no sixth:
+What may be delegated is a **declared property of the runtime**, not of the dispatching turn. A
+protected call declares host and execution separately; the registry maps only the existing
+`claude`/`claude-code` aliases to one family, while `codex` stays its own. Protected work requires
+the same family. Five capability clauses, and no sixth:
 
 - **Implementation may be delegated to any registered runtime.**
 - **Probes may be delegated to any registered runtime.**
@@ -585,12 +592,10 @@ clauses, and no sixth:
 - **Verification never leaves the orchestrator's own runtime.**
 - **Review never leaves the orchestrator's own runtime.**
 
-The floor is therefore read once, off the runtime, rather than restated at every dispatch site.
-`RUNTIME_REGISTRY` in `tools/round_evidence.py` carries one entry per registered runtime — its
-launch adapter, the advisory section above that resolves its pair, its catalogue probe, its sandbox
-vocabulary and exactly this capability set — and `admit_capability` is where a launch reads it. An
-**unregistered** runtime name reaches no branch at all: it is refused by name, never routed to the
-orchestrator's own harness the way a literal comparison against one runtime's name routed it.
+`RUNTIME_REGISTRY` in `tools/round_evidence.py` carries each runtime's adapter, family and routing
+properties; `admit_capability` reads execution plus the declared host. An **unregistered** name
+reaches no branch, and a cross-family protected call refuses before reading native evidence. Thus
+Codex verification requires a Codex host; a Claude-hosted Codex delegation cannot gain it.
 
 ## Step 1 — detect the runtime
 

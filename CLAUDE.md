@@ -403,6 +403,22 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 ## Current state
 
 - Version: `14.0.0`.
+- Delivery-flow repairs from the operator's 2026-09-09 answers are executable:
+  `resolve_head` compares HEAD without moving it, and durable cost projection accepts
+  the template's Cost vector bullet only beside a valid digest-matched receipt.
+  `round_close` selects the greatest Iter across repeated and headerless register blocks;
+  display, replay and append use that same selection. An omitted wave/admission step
+  refuses unless its exact `--skip step=reason` records the intentional omission.
+  Both cycle-state roots enter the lifecycle commit dispatcher, whose report reader checks
+  new or changed failure rows for a falsifying command and literal result when they claim
+  impossibility. Existing rows remain immutable. Guide content readers share the composed
+  committed-plus-staged scope: own-card reading paths, guide-time source severity coverage,
+  and module-scope AST imports against per-wave ownership. Report-cell readers cover both
+  implementation and verification tables; Probe results claims belong to that section.
+  Protected admission names the actual orchestrator runtime separately from the executor;
+  same-family Codex and Claude routes work, while cross-runtime verification refuses.
+  Session notes follow the vault's selective qualification rule; setup owns the generated
+  global blocks, and vault manifests are not rewritten to fit the skills.
 - **The V3 optimization work is cut over: every candidate mechanic is now the executed default or
   is deleted, and no third state remains.** The `candidate-*` census in `references/*.py` +
   `tools/*.py` reads `0` (from 9); the three shadow tools and their three test modules are gone

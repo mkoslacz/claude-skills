@@ -750,8 +750,9 @@ ROUND_DELIVERY_CONTRACT_CLAUSES = (
         "Turn the collection into the verifier's state only with `python3 "
         "<resolved-toolkit>/tools/round_evidence.py admitted-state --root "
         "<target-repository> --collected <collection.json> --runtime <verifier "
-        "runtime> --native <verifier record> --execution-owner <id> --verdict-owner "
-        "<id> --output <state.json>`; the command derives every writer row from "
+        "runtime> --orchestrator-runtime <host runtime> --native <verifier record> "
+        "--execution-owner <id> --verdict-owner <id> --output <state.json>`; the "
+        "command derives every writer row from "
         "`writers` and the verifier coordinates from that native record. A collected "
         "row carrying its code-owned `terminal_receipt` and "
         "capture-derived `joined_at` needs no native writer record, including the "
@@ -837,8 +838,9 @@ ROUND_DELIVERY_CONTRACT_CLAUSES = (
         "Derive the only admissible `--state` file with `python3 "
         "<resolved-toolkit>/tools/round_evidence.py admitted-state --root "
         "<target-repository> --collected <collection.json> --runtime <verifier "
-        "runtime> --native <verifier record> --execution-owner <id> --verdict-owner "
-        "<id> --output <state.json>`, then pass that output unchanged to "
+        "runtime> --orchestrator-runtime <host runtime> --native <verifier record> "
+        "--execution-owner <id> --verdict-owner <id> --output <state.json>`, then "
+        "pass that output unchanged to "
         "`protected_runtime_record.py --state`; no writer row or verifier coordinate "
         "is hand-authored.",
     ),

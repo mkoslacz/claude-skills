@@ -18,7 +18,11 @@ from contextlib import closing, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tests.test_launch_preconditions import launch_fixture, probe_launch_fixture
+from tests.test_launch_preconditions import (
+    launch_fixture,
+    probe_launch_fixture,
+    verifier_launch_fixture,
+)
 from tools import codex_thread as subject
 from tools.protected_runtime_record import ADAPTERS
 
@@ -428,6 +432,93 @@ class CodexThreadTests(unittest.TestCase):
         )
         self.assertEqual(server.messages[2]["params"]["sandbox"], "read-only")
 
+    def test_same_host_verifier_binds_its_native_rollout_without_a_worker(self):
+        from tools import round_evidence
+
+        server = self.server()
+        _, context = verifier_launch_fixture(self.directory)
+        log = self.directory / "verifier-events.jsonl"
+        command = [
+            sys.executable,
+            str(ROOT / "tools/codex_thread.py"),
+            "--cd",
+            str(self.directory),
+            "--task-class",
+            "verification",
+            "--orchestrator-runtime",
+            "codex",
+            "--model",
+            "gpt-5.6-sol",
+            "--sandbox",
+            "read-only",
+            "--effort",
+            "ultra",
+            "--prompt",
+            "verify fixture",
+            "--log",
+            str(log),
+            "--launch-context",
+            str(context),
+            "--timeout",
+            "5",
+        ]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        native = self.directory / "verifier-native.jsonl"
+        binding = json.loads(native.read_text())
+        self.assertEqual(binding["path"], str(server.rollout))
+        self.assertEqual(binding["threadId"], "thread-fixture")
+        self.assertEqual(binding["children"], [])
+        launch = ADAPTERS["codex"].read_verifier(native)
+        self.assertEqual(launch["accepted_model"], "gpt-5.6-sol")
+        self.assertEqual(launch["accepted_effort"], "ultra")
+        self.assertEqual(launch["no_history_run_id"], "thread-fixture")
+        call = round_evidence.read_calls(self.directory / "verifier-calls.json")[0]
+        self.assertEqual(call["argv"], command + ["--socket", SOCKET_NAME])
+        self.assertEqual(call["provenance"], "verification")
+        self.assertNotIn("agent", call)
+        self.assertFalse((self.directory / "tier-resolution.json").exists())
+
+    def test_cross_host_verifier_refuses_before_log_or_daemon_launch(self):
+        _, context = verifier_launch_fixture(
+            self.directory, orchestrator_runtime="claude-code"
+        )
+        log = self.directory / "verifier-events.jsonl"
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/codex_thread.py"),
+                "--cd",
+                str(self.directory),
+                "--task-class",
+                "verification",
+                "--orchestrator-runtime",
+                "claude-code",
+                "--model",
+                "gpt-5.6-sol",
+                "--sandbox",
+                "read-only",
+                "--effort",
+                "ultra",
+                "--prompt",
+                "must not launch",
+                "--log",
+                str(log),
+                "--launch-context",
+                str(context),
+                "--timeout",
+                "5",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("CAPABILITY_NOT_DELEGABLE", result.stderr)
+        self.assertFalse(log.exists())
+        self.assertFalse((self.directory / "verifier-calls.json").exists())
+        self.assertFalse((self.directory / "verifier-native.jsonl").exists())
+
     def test_cli_probe_form_resolves_the_economy_pair_and_pins_read_only(self):
         # IMPL-1 (…-0421) / OP-01. Measured across this cycle: smoke turns and the
         # first child probe ran `gpt-5.4-mini`/`low` because the pair was typed. With
@@ -659,6 +750,21 @@ class CodexThreadTests(unittest.TestCase):
             ["--model", "gpt-5.6-luna", "--effort", "max", "--sandbox", "read-only"],
         )
         self.assertFalse((self.directory / "tier-resolution.json").exists())
+
+    def test_list_threads_refuses_the_protected_verification_role(self):
+        _, context = probe_launch_fixture(self.directory)
+        result = self.list_threads_cli(
+            context,
+            extra=(
+                "--task-class",
+                "verification",
+                "--orchestrator-runtime",
+                "codex",
+            ),
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--list-threads is a probe", result.stderr)
+        self.assertFalse((self.directory / "events.jsonl").exists())
 
     def test_cli_probe_turn_runs_with_a_guide_less_probe_context(self):
         # The turn-taking half of the same form: a smoke turn is a probe too, and it

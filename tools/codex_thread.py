@@ -30,6 +30,8 @@ if __package__ in {None, ""}:
 
 from tools.launch_preconditions import (
     PROBE_TASK_CLASS,
+    VERIFICATION_SANDBOX,
+    VERIFICATION_TASK_CLASS,
     argv_flag_value,
     codex_home,
     launch_context_catalogue,
@@ -37,7 +39,7 @@ from tools.launch_preconditions import (
     record_launch,
     require_delegated_children_binding,
 )
-from tools.protected_runtime_record import codex_spawned_thread_ids
+from tools.protected_runtime_record import ADAPTERS, codex_spawned_thread_ids
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
@@ -579,6 +581,29 @@ def socket_argv(argv: Sequence[str], override: str) -> list[str]:
     return completed
 
 
+def bind_verifier_native(context: Path, result: Mapping[str, Any]) -> Path | None:
+    """Bind a protected Codex call to the daemon's returned native rollout.
+
+    Worker launchers already retain this result wrapper themselves. A guide-less
+    verifier has no wave closer, so this client writes the same native binding
+    only for the closed verification role. The adapter immediately re-reads the
+    wrapper, proving that its thread identity and rollout path agree.
+    """
+
+    metadata = json.loads(context.read_text(encoding="utf-8"))
+    if not isinstance(metadata, Mapping):
+        raise TypeError("launch context must be an object")
+    if metadata.get("task_class") != VERIFICATION_TASK_CLASS:
+        return None
+    payload = dict(result)
+    payload.setdefault("children", [])
+    record = Path(metadata["record"])
+    with record.open("x", encoding="utf-8") as stream:
+        stream.write(json.dumps(payload, sort_keys=True) + "\n")
+    ADAPTERS["codex"].read_verifier(record)
+    return record
+
+
 def list_threads_mode(
     args: argparse.Namespace, argv: Sequence[str], parser: argparse.ArgumentParser
 ) -> int:
@@ -614,6 +639,7 @@ def list_threads_mode(
             ],
             route="app-server",
             degradation_reason=args.degradation_reason,
+            task_class=PROBE_TASK_CLASS,
         )
         with closing(AppServer(control_socket(args.socket), args.timeout)) as client:
             client.initialize()
@@ -645,7 +671,13 @@ def main(argv: list[str] | None = None) -> int:
         metavar="PATH",
         help="connect to this control socket as given, not the CODEX_HOME derivation",
     )
-    parser.add_argument("--task-class", choices=(PROBE_TASK_CLASS,))
+    parser.add_argument(
+        "--task-class", choices=(PROBE_TASK_CLASS, VERIFICATION_TASK_CLASS)
+    )
+    parser.add_argument(
+        "--orchestrator-runtime",
+        help="runtime hosting this protected verification turn",
+    )
     parser.add_argument(
         "--list-threads",
         metavar="SOURCEKIND[,SOURCEKIND...]",
@@ -669,6 +701,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     if args.list_threads is not None:
+        if args.task_class not in {None, PROBE_TASK_CLASS}:
+            parser.error("--list-threads is a probe, not a protected verification")
+        if args.orchestrator_runtime is not None:
+            parser.error("--list-threads takes no --orchestrator-runtime")
         return list_threads_mode(args, argv, parser)
     if args.task_class == PROBE_TASK_CLASS:
         try:
@@ -697,6 +733,20 @@ def main(argv: list[str] | None = None) -> int:
             "launch requires --cd, --model, --sandbox, --effort, --prompt, --log and --launch-context"
         )
     try:
+        if args.task_class == VERIFICATION_TASK_CLASS:
+            if args.orchestrator_runtime is None:
+                raise ValueError(
+                    "ORCHESTRATOR_RUNTIME_REQUIRED: verification needs an explicit host runtime"
+                )
+            if args.sandbox != VERIFICATION_SANDBOX:
+                raise ValueError(
+                    "PROTECTED_SANDBOX_DISAGREES: verification pins "
+                    f"--sandbox {VERIFICATION_SANDBOX}, not {args.sandbox!r}"
+                )
+        elif args.orchestrator_runtime is not None:
+            raise ValueError(
+                "ORCHESTRATOR_RUNTIME_WITHOUT_VERIFICATION: host runtime belongs only to verification"
+            )
         unsupported_configs = [
             value
             for value in args.config
@@ -709,31 +759,39 @@ def main(argv: list[str] | None = None) -> int:
         multi_agent = require_delegated_children_binding(
             argv, adapter_reads_child_threads=True
         )
-        with args.log.open("x", encoding="utf-8") as log:
-            # Declared before the bound starts: the record spawns the binary and
-            # writes the declaration, host-dependent work the daemon's budget
-            # must not pay for (measured 0.550 s against a 0.4 s bound).
-            record_launch(
-                args.launch_context,
-                [sys.executable, str(Path(__file__).resolve()), *argv],
-                route="app-server",
-                degradation_reason=args.degradation_reason,
-            )
-            with closing(
+        if args.log.exists():
+            raise FileExistsError(f"launch log already exists at {args.log}")
+        # Record and admit the role before opening the log or daemon socket. A
+        # cross-runtime protected call therefore starts no thread and creates no
+        # misleading launch file.
+        record_launch(
+            args.launch_context,
+            [sys.executable, str(Path(__file__).resolve()), *argv],
+            route="app-server",
+            degradation_reason=args.degradation_reason,
+            task_class=args.task_class,
+            orchestrator_runtime=args.orchestrator_runtime,
+        )
+        with (
+            args.log.open("x", encoding="utf-8") as log,
+            closing(
                 AppServer(control_socket(args.socket), args.timeout, log)
-            ) as client:
-                client.initialize()
-                result, code = run_thread(
-                    client,
-                    cwd=args.cd,
-                    model=args.model,
-                    sandbox=args.sandbox,
-                    effort=args.effort,
-                    prompt=args.prompt,
-                    multi_agent=multi_agent,
-                )
-                print(json.dumps(result), flush=True)
-                return code
+            ) as client,
+        ):
+            client.initialize()
+            result, code = run_thread(
+                client,
+                cwd=args.cd,
+                model=args.model,
+                sandbox=args.sandbox,
+                effort=args.effort,
+                prompt=args.prompt,
+                multi_agent=multi_agent,
+            )
+            if args.task_class == VERIFICATION_TASK_CLASS:
+                bind_verifier_native(args.launch_context, result)
+            print(json.dumps(result), flush=True)
+            return code
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"delegated thread blocked: {error}", file=sys.stderr)
         return 1

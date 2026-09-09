@@ -79,6 +79,9 @@ _MULTI_AGENT_CONFIG = "features.multi_agent=true"
 PROBE_TASK_CLASS = "probe"
 PROBE_TASK_CLASS_TIER = "economy"
 PROBE_SANDBOX = "read-only"
+VERIFICATION_TASK_CLASS = "verification"
+VERIFICATION_SANDBOX = "read-only"
+GUIDELESS_TASK_CLASSES = frozenset({PROBE_TASK_CLASS, VERIFICATION_TASK_CLASS})
 
 # The launch precondition has one optional-by-input step.  Omitting its input is
 # still a decision, so it uses the same explicit ``--skip STEP=REASON`` grammar
@@ -522,6 +525,8 @@ def record_launch(
     route: str,
     fallback: str | None = None,
     degradation_reason: str | None = None,
+    task_class: str | None = None,
+    orchestrator_runtime: str | None = None,
 ) -> None:
     """Record the argv this process dispatches, then declare before dispatch.
 
@@ -529,20 +534,64 @@ def record_launch(
     It supplies identities only; selectors and the binary observation come from
     this launcher. The files are the existing ephemeral round inputs, not a store.
 
-    A probe context is the one shape that names no guide and no wave: a question
-    or a read-only listing runs outside every guide wave, so its call carries
-    `provenance` and the pair the resolver answered and no declaration follows.
-    The guide, never the task class, decides that. A context naming no inventory
-    has one allocated beside it, and the call names the path it was written to.
+    Probe and verification contexts name no guide or wave, carry their closed
+    provenance role, and never declare a worker. Verification additionally binds
+    the declared orchestrator runtime to this Codex execution runtime before any
+    launch. A context naming no inventory has one allocated beside it, and the
+    call names the path it was written to.
     """
-    from tools.round_evidence import declare, launch_pair, read_calls
+    from tools.round_evidence import (
+        admit_capability,
+        declare,
+        launch_pair,
+        read_calls,
+    )
 
     metadata = json.loads(context.read_text())
+    if not isinstance(metadata, Mapping):
+        raise TypeError("launch context must be an object")
     guide = metadata.get("guide")
     named = metadata.get("calls")
-    probe = guide is None and metadata.get("task_class") == PROBE_TASK_CLASS
-    if guide is None and not probe:
+    declared_class = metadata.get("task_class")
+    guideless = guide is None and declared_class in GUIDELESS_TASK_CLASSES
+    if guide is None and not guideless:
         raise KeyError("guide")
+    if guide is not None and (
+        declared_class == VERIFICATION_TASK_CLASS
+        or task_class == VERIFICATION_TASK_CLASS
+    ):
+        raise ValueError(
+            "PROTECTED_VERIFIER_CONTEXT: verification names no guide, wave or worker"
+        )
+    if guideless and task_class != declared_class:
+        raise ValueError(
+            "CODEX_TASK_CLASS_MISMATCH: launch argv and guide-less context differ"
+        )
+    if declared_class == VERIFICATION_TASK_CLASS:
+        declared_host = metadata.get("orchestrator_runtime")
+        execution_runtime = metadata.get("execution_runtime")
+        if orchestrator_runtime is None:
+            raise ValueError(
+                "ORCHESTRATOR_RUNTIME_REQUIRED: verification needs an explicit host runtime"
+            )
+        if declared_host != orchestrator_runtime:
+            raise ValueError(
+                "ORCHESTRATOR_RUNTIME_MISMATCH: launch argv and context differ"
+            )
+        admit_capability(
+            execution_runtime,
+            VERIFICATION_TASK_CLASS,
+            orchestrator_runtime=declared_host,
+        )
+        if execution_runtime != "codex":
+            raise ValueError(
+                "CODEX_EXECUTION_RUNTIME_MISMATCH: codex_thread requires execution_runtime 'codex'"
+            )
+        record_path = Path(metadata["record"])
+        if record_path.exists():
+            raise ValueError(
+                f"CODEX_NATIVE_RECORD_EXISTS: verifier record already exists at {record_path}"
+            )
     binary = resolved_codex_path()
     version = installed_codex_version(binary)
     launcher: dict[str, Any] = {
@@ -553,19 +602,28 @@ def record_launch(
         "fallback": fallback,
     }
     call: dict[str, Any] = {
-        "agent": metadata.get("agent") if probe else metadata["agent"],
         "runtime": "codex",
         "record": metadata["record"],
         "catalogue": metadata["catalogue"],
         "argv": argv,
         "launcher": launcher,
     }
+    if not guideless:
+        call["agent"] = metadata["agent"]
     if degradation_reason is not None:
         call["degradation_reason"] = degradation_reason
         launcher["degradation_reason"] = degradation_reason
-    if probe:
-        call["provenance"] = PROBE_TASK_CLASS
+    if guideless:
+        call["provenance"] = declared_class
         call["model"], call["effort"] = launch_pair(call)
+    if declared_class == VERIFICATION_TASK_CLASS:
+        call["orchestrator_runtime"] = orchestrator_runtime
+        call["execution_runtime"] = "codex"
+        catalogue = json.loads(Path(metadata["catalogue"]).read_text())
+        if not isinstance(catalogue, Mapping):
+            raise ValueError("model/list is unreadable")
+        model, effort = launch_pair(call)
+        codex_preflight(version, catalogue, model, effort)
     calls_path: Path
     mode: str
     if named is None:
@@ -579,13 +637,15 @@ def record_launch(
         calls_path, mode = Path(allocated), "w"
     else:
         calls_path, mode = Path(named), "x"
-    if probe:
+    if guideless:
         call["calls"] = str(calls_path)
     with calls_path.open(mode, encoding="utf-8") as stream:
         json.dump([call], stream, indent=2)
         stream.write("\n")
-    if probe:
+    if guideless:
+        read_calls(calls_path)
         return
+    assert isinstance(guide, str)
     declare(
         Path(guide),
         metadata["wave"],
@@ -617,6 +677,7 @@ def codex_launcher_main(argv: list[str] | None = None) -> int:
                 executed,
                 route="exec",
                 degradation_reason=args.degradation_reason,
+                task_class=args.task_class,
             )
         os.execv(str(binary), executed)
     except (

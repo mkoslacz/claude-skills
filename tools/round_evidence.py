@@ -353,10 +353,9 @@ def append_failure_row(
 CANONICAL_CLAUDE_MODEL_ID = re.compile(r"^claude-[a-z]+-\d+(-\d+)?$")
 
 
-# The capability floor `references/runtime-execution.md` states as a declared
-# property of the runtime rather than of the turn: implementation and probes may
-# be delegated to any registered runtime; guide authoring, verification and
-# review never leave the orchestrator's own runtime.
+# The capability floor `references/runtime-execution.md` states as registered
+# runtime properties: implementation and probes may be delegated; protected
+# work requires the execution and orchestrator runtime families to match.
 DELEGABLE_CAPABILITIES = ("implementation", "probe")
 ORCHESTRATOR_ONLY_CAPABILITIES = ("guide-authoring", "verification", "review")
 CAPABILITIES = DELEGABLE_CAPABILITIES + ORCHESTRATOR_ONLY_CAPABILITIES
@@ -377,6 +376,7 @@ class RuntimeEntry:
     """
 
     name: str
+    runtime_family: str
     label: str
     adapter: NativeAdapter
     advisory_section: str
@@ -391,11 +391,12 @@ class RuntimeEntry:
     )
 
 
-def _orchestrator_entry(name: str) -> RuntimeEntry:
-    """The orchestrating harness: it reads its pair from the call's own arguments."""
+def _claude_entry(name: str) -> RuntimeEntry:
+    """One Claude alias, whose pair comes from the native call's arguments."""
 
     return RuntimeEntry(
         name=name,
+        runtime_family="claude",
         label="Claude",
         adapter=ADAPTERS[name],
         advisory_section="## Advisory calibration",
@@ -407,10 +408,11 @@ def _orchestrator_entry(name: str) -> RuntimeEntry:
 
 
 RUNTIME_REGISTRY: Mapping[str, RuntimeEntry] = {
-    "claude": _orchestrator_entry("claude"),
-    "claude-code": _orchestrator_entry("claude-code"),
+    "claude": _claude_entry("claude"),
+    "claude-code": _claude_entry("claude-code"),
     "codex": RuntimeEntry(
         name="codex",
+        runtime_family="codex",
         label="Codex",
         adapter=ADAPTERS["codex"],
         advisory_section="### Delegated Codex CLI calibration",
@@ -471,14 +473,20 @@ def resolve_delegated_pair(
     return entry.pair_resolver(tier, profile, catalogue)
 
 
-def admit_capability(runtime: object, capability: str) -> RuntimeEntry:
+def admit_capability(
+    runtime: object,
+    capability: str,
+    *,
+    orchestrator_runtime: object | None = None,
+) -> RuntimeEntry:
     """Admit *capability* on *runtime* against the declared capability floor.
 
     Implementation and probes may be delegated to any registered runtime; guide
     authoring, verification and review never leave the orchestrator's own
-    runtime. The floor is the runtime's own declared capability set, so a
-    registered non-orchestrator runtime refuses a verification and admits an
-    implementation without either being named again here.
+    runtime. An explicit orchestrator runtime admits a protected capability only
+    when both runtime names normalize to the same registered family. The absent
+    value retains the historical registry-only branch for existing callers; it
+    does not make Codex a protected executor by default.
     """
 
     if capability not in CAPABILITIES:
@@ -487,6 +495,20 @@ def admit_capability(runtime: object, capability: str) -> RuntimeEntry:
             f"declared: {', '.join(CAPABILITIES)}"
         )
     entry = registered_runtime(runtime)
+    orchestrator = (
+        registered_runtime(orchestrator_runtime)
+        if orchestrator_runtime is not None
+        else None
+    )
+    if capability in ORCHESTRATOR_ONLY_CAPABILITIES and orchestrator is not None:
+        if entry.runtime_family != orchestrator.runtime_family:
+            raise RoundEvidenceError(
+                f"CAPABILITY_NOT_DELEGABLE: {capability!r} never leaves the "
+                "orchestrator's own runtime; execution runtime "
+                f"{entry.name!r} does not match declared orchestrator runtime "
+                f"{orchestrator.name!r}"
+            )
+        return entry
     if capability not in entry.capabilities:
         raise RoundEvidenceError(
             f"CAPABILITY_NOT_DELEGABLE: {capability!r} never leaves the "
@@ -1241,6 +1263,7 @@ def admitted_state(
     native: Path,
     execution_owner: str,
     verdict_owner: str,
+    orchestrator_runtime: str | None = None,
 ) -> dict[str, Any]:
     """Project the collection(s) and verifier's own native record into admission.
 
@@ -1250,11 +1273,23 @@ def admitted_state(
     """
     # The capability floor, live: an admission reads a *verifier's* own native
     # record, and verification never leaves the orchestrator's own runtime.
-    launch = admit_capability(runtime, "verification").adapter.read_verifier(native)
+    launch = admit_capability(
+        runtime,
+        "verification",
+        orchestrator_runtime=orchestrator_runtime,
+    ).adapter.read_verifier(native)
     head = git(root, "rev-parse", "HEAD").decode().strip()
     writers = collection_reaches(root, merge_collections(collected), head)
     return {
         "canonical_cwd": str(root.resolve()),
+        **(
+            {
+                "execution_runtime": runtime,
+                "orchestrator_runtime": orchestrator_runtime,
+            }
+            if orchestrator_runtime is not None
+            else {}
+        ),
         "expected_base": head,
         "admission_started_at": launch["issued_at"],
         "no_history_run_id": launch["no_history_run_id"],
@@ -1360,6 +1395,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     admission.add_argument("--probe", action="store_true")
     admission.add_argument("--head")
     admission.add_argument("--runtime", choices=tuple(RUNTIME_REGISTRY))
+    admission.add_argument(
+        "--orchestrator-runtime",
+        choices=tuple(RUNTIME_REGISTRY),
+        help="runtime hosting this protected verdict; distinct from --runtime",
+    )
     admission.add_argument("--native", type=Path)
     admission.add_argument("--execution-owner")
     admission.add_argument("--verdict-owner")
@@ -1371,6 +1411,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         else None
     )
     if args.command == "admitted-state":
+        if args.probe and args.orchestrator_runtime is not None:
+            admission.error(
+                "--orchestrator-runtime belongs to the full verifier form, not --probe"
+            )
         # The full form keeps every argument it always required; the probe needs
         # only the head it claims, because it reads no verifier.
         required = (
@@ -1378,6 +1422,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.probe
             else (
                 ("--runtime", args.runtime),
+                ("--orchestrator-runtime", args.orchestrator_runtime),
                 ("--native", args.native),
                 ("--execution-owner", args.execution_owner),
                 ("--verdict-owner", args.verdict_owner),
@@ -1446,6 +1491,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.native,
                 args.execution_owner,
                 args.verdict_owner,
+                args.orchestrator_runtime,
             )
             with args.output.open("x", encoding="utf-8") as stream:
                 stream.write(canonical_json(result))
