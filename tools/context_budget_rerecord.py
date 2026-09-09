@@ -270,11 +270,18 @@ def component_clause(before: Measurement, live: Measurement) -> str:
     """Render every real mandatory-path byte change as a `path +N B (from -> to)`
     claim, so a regenerated `current_remeasure` entry states arithmetic measured
     rather than typed."""
+    # `_bytes_at` scans every skill's path set, which is what
+    # `narrative_component_defects` uses to re-derive these same claims. Reading
+    # `before` under one skill instead reports 0 for a file that already existed
+    # and merely was not on *that* skill's mandatory path yet — exactly what
+    # round 27's `references/artifact-roots.md` did, rendering `0 -> 2,011`
+    # against a measured `1,834 -> 2,011` and making `apply` refuse its own
+    # output for ever. The generator and its checker must read alike.
     sizes: dict[str, tuple[int, int]] = {}
     for skill, current_paths in live.paths.items():
         previous_paths = before.paths.get(skill, {})
         for path in current_paths.keys() | previous_paths.keys():
-            was, now = previous_paths.get(path, 0), current_paths.get(path, 0)
+            was, now = _bytes_at(before, path), _bytes_at(live, path)
             if was != now:
                 sizes[path] = (was, now)
     return "; ".join(
