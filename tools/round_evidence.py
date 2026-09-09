@@ -716,6 +716,48 @@ def parse_closed_by(values: Sequence[str]) -> dict[str, str]:
     return closed
 
 
+def parse_integration_repairs(
+    values: Sequence[str] | Mapping[str, str],
+) -> dict[str, str]:
+    """Parse and validate exact ``PATH=REASON`` integration repair records.
+
+    A path declaration alone cannot admit bytes: every repair carries a reason
+    whose stripped value is nonempty, so silence is not a valid record.  The
+    mapping form is the direct-Python equivalent of the repeatable CLI flag.
+    """
+    pairs: list[tuple[str, str]]
+    if isinstance(values, Mapping):
+        pairs = list(values.items())
+    else:
+        pairs = []
+        for value in values:
+            if "=" not in value:
+                raise RoundEvidenceError(
+                    f"malformed --integration-repair entry: {value!r}"
+                )
+            raw_path, raw_reason = value.split("=", 1)
+            pairs.append((raw_path, raw_reason))
+    repairs: dict[str, str] = {}
+    for raw_path, raw_reason in pairs:
+        if not isinstance(raw_path, str) or not isinstance(raw_reason, str):
+            raise RoundEvidenceError("integration repair path and reason must be text")
+        path, reason = raw_path.strip(), raw_reason.strip()
+        if not path:
+            raise RoundEvidenceError("integration repair requires a nonempty path")
+        if not reason:
+            raise RoundEvidenceError(
+                f"integration repair for {path!r} requires a nonempty reason"
+            )
+        if Path(path).is_absolute() or ".." in Path(path).parts:
+            raise RoundEvidenceError("integration repair escapes the target repository")
+        if path in repairs:
+            raise RoundEvidenceError(
+                f"integration repair path declared more than once: {path!r}"
+            )
+        repairs[path] = reason
+    return repairs
+
+
 def declare(
     guide: Path,
     wave: int,
@@ -933,8 +975,11 @@ def generate_round(
     cards: Sequence[str] | None = None,
     closed: Mapping[str, str] | None = None,
     declared: Sequence[str] = (),
+    integration_repairs: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     ownership = plan_ownership(guide, wave)
+    integration_repair = parse_integration_repairs(integration_repairs or {})
+    declared_paths = [str(path) for path in declared]
     agents = {
         agent.name: agent
         for agent in wave_card_subset(
@@ -979,10 +1024,24 @@ def generate_round(
         # sat inside the named branch, the integration writer carried any path at
         # all into the admitted diff: identical bytes refused under an agent's
         # name and passed under `orchestrator:integration`.
-        outside = outside_ownership(
-            ownership[name] if name else integration_boundary(ownership, declared),
-            paths,
-        )
+        if name:
+            boundaries = ownership[name]
+        else:
+            # This branch belongs only to the integration owner.  A declaration
+            # widens it only when the round also records a nonempty repair reason;
+            # the same inputs are deliberately ignored for every named writer.
+            unrecorded = [
+                path
+                for path in outside_ownership(integration_boundary(ownership), paths)
+                if path not in declared_paths or path not in integration_repair
+            ]
+            if unrecorded:
+                raise OwnershipRefusal(
+                    f"writer {owner!r} changed outside guide ownership: {unrecorded}",
+                    ownership_diagnosis(guide, wave, owner, name, unrecorded),
+                )
+            boundaries = integration_boundary(ownership, declared)
+        outside = outside_ownership(boundaries, paths)
         if outside:
             raise OwnershipRefusal(
                 f"writer {owner!r} changed outside guide ownership: {outside}",
@@ -1038,6 +1097,18 @@ def generate_round(
         manifests.append(manifest)
         records.append({**record, "expected_base": snapshot["expected_base"]})
         receipts.append(receipt)
+    declared_set, repair_set = set(declared_paths), set(integration_repair)
+    if declared_set != repair_set:
+        missing = sorted(declared_set - repair_set)
+        stray = sorted(repair_set - declared_set)
+        details = []
+        if missing:
+            details.append(f"paths without reasons: {missing}")
+        if stray:
+            details.append(f"reasons without --integration-path: {stray}")
+        raise RoundEvidenceError(
+            "integration declaration and repair paths differ: " + "; ".join(details)
+        )
     # The existing consumer, not this generator, decides whether the union and
     # the delivered bytes are complete. Integration paths receive no exemption.
     _, errors = normalize_ownership(manifests)
@@ -1071,8 +1142,12 @@ def generate_round(
     # paths — an unused declaration is precisely the one a reviewer most needs to see.
     # The key stays conditional because `tests/test_round_evidence.py` asserts the
     # exact four-key result of a `collect` run carrying no declaration.
-    if declared:
-        result["integration_declaration"] = sorted({str(path) for path in declared})
+    if declared_paths:
+        result["integration_declaration"] = sorted(set(declared_paths))
+        result["integration_repair"] = [
+            {"path": path, "reason": integration_repair[path]}
+            for path in sorted(integration_repair)
+        ]
     return result
 
 
@@ -1241,6 +1316,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
     )
     collection.add_argument(
+        "--integration-repair",
+        action="append",
+        default=[],
+        metavar="PATH=REASON",
+        help=(
+            "the nonempty reason for one --integration-path carried by the "
+            "integration owner; repeat once per path and record both under "
+            "`integration_repair`"
+        ),
+    )
+    collection.add_argument(
         "--diagnose",
         action="store_true",
         help=(
@@ -1330,6 +1416,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 cards,
                 parse_closed_by(args.closed_by),
                 args.integration_path,
+                parse_integration_repairs(args.integration_repair),
             )
         elif args.command == "plan-admission":
             result = plan_admission(args.guide.read_text(), args.wave)

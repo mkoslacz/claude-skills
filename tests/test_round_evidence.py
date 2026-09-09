@@ -949,6 +949,79 @@ class RoundEvidenceTests(unittest.TestCase):
             " and to the `#### Scope` of the card whose instruction requires it",
         )
 
+    def test_an_integration_repair_requires_and_records_a_nonempty_reason(
+        self,
+    ) -> None:
+        plan, snapshots, produced, _ = self.two_commit_fixture()
+        path = "README.md"
+        reason = "repair the pin moved by IMPL-11 after its writer returned"
+        (self.root / path).write_text("integrator repair\n")
+        admitted = self.commit("integration owner repairs an unowned path")
+        snapshots[1] = evidence.capture(
+            self.root, produced, integration_owner="orchestrator:integration"
+        )
+        try:
+            evidence.generate_round(
+                self.root, plan, 1, snapshots, admitted, declared=[path]
+            )
+        except evidence.OwnershipRefusal as error:
+            refusal = str(error)
+        else:
+            refusal = None
+        collected = evidence.generate_round(
+            self.root,
+            plan,
+            1,
+            snapshots,
+            admitted,
+            declared=[path],
+            integration_repairs={path: reason},
+        )
+        self.assertEqual(
+            (
+                refusal,
+                collected["integration_repair"],
+                collected["receipts"][1]["actual_changed_paths"],
+            ),
+            (
+                "writer 'orchestrator:integration' changed outside guide ownership:"
+                " ['README.md']",
+                [{"path": path, "reason": reason}],
+                ["README.md", "code/a.py", "docs/audits/report.md"],
+            ),
+        )
+
+    def test_an_integration_repair_does_not_admit_a_relabelled_writer(self) -> None:
+        (self.root / "b.py").write_text("writer output\n")
+        head = self.commit("writer changes an unowned path")
+        snapshot = self.capture(owner="orchestrator:integration")
+        try:
+            evidence.generate_round(
+                self.root,
+                guide(("Agent 1", "IMPL-1", "a.py")),
+                1,
+                [snapshot],
+                head,
+                declared=["b.py"],
+                integration_repairs={"b.py": "repair after integration"},
+            )
+        except evidence.OwnershipRefusal as error:
+            refusal = str(error)
+        else:
+            refusal = None
+        self.assertEqual(
+            refusal,
+            "writer 'orchestrator:integration' changed outside guide ownership:"
+            " ['b.py']",
+        )
+
+    def test_an_integration_repair_reason_cannot_be_silent(self) -> None:
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError,
+            "integration repair for 'README.md' requires a nonempty reason",
+        ):
+            evidence.parse_integration_repairs(["README.md="])
+
     def test_an_integration_capture_inside_the_admitted_union_still_passes(
         self,
     ) -> None:
@@ -995,8 +1068,15 @@ class RoundEvidenceTests(unittest.TestCase):
         # this test runs is the finding's own reading: the two collections must differ,
         # and the declared path must be readable back under `integration_declaration`.
         plan, snapshots, _, admitted = self.two_commit_fixture()
+        reason = "repair a path whose pin moved during integration"
         wide = evidence.generate_round(
-            self.root, plan, 1, snapshots, admitted, None, None, [self.DECLARED_ONLY]
+            self.root,
+            plan,
+            1,
+            snapshots,
+            admitted,
+            declared=[self.DECLARED_ONLY],
+            integration_repairs={self.DECLARED_ONLY: reason},
         )
         plain = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
         self.assertNotEqual(
