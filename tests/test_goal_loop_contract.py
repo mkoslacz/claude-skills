@@ -2205,6 +2205,12 @@ def protected_admission_contract_defects(
             if fragment not in text
         )
     goal_collapsed = " ".join(goal_text.split())
+    recovery_count = goal_collapsed.count(RECOVERY_SENTENCE)
+    if recovery_count != 2:
+        defects.append(
+            "no-history launch recovery sentence must occur exactly twice in "
+            f"goal-loop.md; observed {recovery_count}"
+        )
     defects.extend(
         f"no-history launch omits {fragment}"
         for fragment in (
@@ -2876,6 +2882,30 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                     ),
                     [],
                 )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_each_goal_recovery_copy_is_required_and_extra_copies_refuse(self) -> None:
+        pattern = re.compile(r"\s+".join(map(re.escape, RECOVERY_SENTENCE.split())))
+        matches = list(pattern.finditer(self.goal))
+        self.assertEqual(len(matches), 2)
+        for index, match in enumerate(matches):
+            for replacement in ("", "A mismatch may recover by moving HEAD."):
+                with self.subTest(copy=index, replacement=replacement):
+                    changed = (
+                        self.goal[: match.start()]
+                        + replacement
+                        + self.goal[match.end() :]
+                    )
+                    defects = protected_admission_contract_defects(
+                        self.runtime, self.actors, changed
+                    )
+                    self.assertTrue(
+                        any("exactly twice" in defect for defect in defects), defects
+                    )
+        defects = protected_admission_contract_defects(
+            self.runtime, self.actors, self.goal + "\n" + RECOVERY_SENTENCE
+        )
+        self.assertTrue(any("observed 3" in defect for defect in defects), defects)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_binary_goal_evaluator_is_mechanical_not_lifecycle_authority(
