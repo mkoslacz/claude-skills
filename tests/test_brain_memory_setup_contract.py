@@ -784,71 +784,85 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class MandatorySessionNoteContractTests(unittest.TestCase):
-    """The session note is unconditional, in every surface that states the rule.
+class SelectiveSessionNoteContractTests(unittest.TestCase):
+    """Every writer prompt applies the vault's selective note gate.
 
-    It used to be gated on a judgment — `session-wrap-up` said "Write only when
-    the session produced something durable" and `brain-memory` said "Do not
-    write a file for purely executional sessions". That made the note the first
-    thing dropped on a long session, which is exactly when the context is least
-    recoverable from the artifacts. The operator's instruction is that the skill
-    must always enforce the write.
+    A configured vault is only the destination. A decision, non-obvious outcome
+    or provenance that cannot be recovered from the artifact qualifies the task;
+    purely executional work recoverable from its artifacts does not. Once the
+    gate passes, the task gets exactly one receipt.
 
-    Four surfaces carry the rule and they must not drift apart: the two skills a
-    reader follows, the managed block `setup.sh` injects into `~/.claude/CLAUDE.md`
-    and `~/.codex/AGENTS.md`, and the two `SessionStart` hook templates. A change
-    to one alone is the defect this pins — the skill would say "always" while the
-    injected global instruction still said "after a durable outcome".
+    Five runtime surfaces carry the rule and must not drift apart: the two skills,
+    the managed block `setup.sh` injects into `~/.claude/CLAUDE.md` and
+    `~/.codex/AGENTS.md`, and the two `SessionStart` hook templates.
     """
 
     SKILLS = {
         "session-wrap-up": (
-            "**A note is always written.**",
-            'There is no "nothing durable" exit',
-            "no configured vault, no destination",
+            "**Qualification — decide before writing.**",
+            "Write exactly one session note for a qualifying top-level task",
+            "a decision, settled direction, preference or correction;",
+            "a non-obvious outcome or a failure whose reason would save later investigation;",
+            "provenance or context the next session needs",
+            "Purely executional changes whose result and context are recoverable "
+            "from the artifacts produce no note.",
         ),
         "brain-memory": (
-            "**Always write the note.**",
-            "the question is what it says, not whether it exists",
+            "**Qualification gate.**",
+            "Each qualifying top-level task produces exactly one note.",
+            "Decisions, non-obvious outcomes, useful failure reasons, preferences "
+            "and needed provenance qualify.",
+            "Purely executional changes whose result and context are recoverable "
+            "from the artifacts produce no note.",
         ),
     }
-    RETIRED = (
-        "Write only when the session produced something durable",
-        "A session of routine edits produces no note",
-        "**Do not write** a file for purely executional sessions",
-        "At session end, when the session produced something worth carrying forward.",
+    RUNTIME_RULES = (
+        "kwalifikującego się zadania",
+        "gdy zapadła decyzja lub korekta",
+        "powstał nieoczywisty wynik",
+        "potrzebuje provenance",
+        "nie odzyska z samego artefaktu",
+        "zapisz dokładnie jedną notatkę",
+        "Czysto wykonawcza zmiana",
+        "nie tworzy notatki",
     )
 
     def read(self, relative: str) -> str:
         return (ROOT / relative).read_text(encoding="utf-8")
 
-    def test_both_skills_state_the_note_is_unconditional(self) -> None:
+    @staticmethod
+    def normalized(text: str) -> str:
+        return " ".join(text.split())
+
+    def test_both_skills_state_the_selective_gate(self) -> None:
         for skill, required in self.SKILLS.items():
-            text = self.read(f"{skill}/SKILL.md")
+            text = self.normalized(self.read(f"{skill}/SKILL.md"))
             for phrase in required:
                 with self.subTest(skill=skill, phrase=phrase):
                     self.assertIn(phrase, text)
 
-    def test_no_skill_still_carries_the_retired_applicability_gate(self) -> None:
+    def test_both_skills_select_a_profile_only_after_qualification(self) -> None:
         for skill in self.SKILLS:
-            text = self.read(f"{skill}/SKILL.md")
-            for retired in self.RETIRED:
-                with self.subTest(skill=skill, retired=retired):
-                    self.assertNotIn(retired, text)
+            text = self.normalized(self.read(f"{skill}/SKILL.md"))
+            with self.subTest(skill=skill):
+                self.assertIn(
+                    "Apply the profile only after the qualification gate", text
+                )
+                self.assertIn(
+                    "If the task does not pass the qualification gate, write no "
+                    "receipt and select no profile.",
+                    text,
+                )
 
-    def test_the_injected_pointer_block_says_every_session_gets_a_note(self) -> None:
+    def test_the_injected_pointer_block_applies_the_selective_gate(self) -> None:
         setup = self.read("brain-memory/setup/setup.sh")
         block = setup[setup.index(POINTER_START) : setup.index(POINTER_END)]
-        self.assertIn("Każdą sesję kończysz dokładnie jedną notatką", block)
-        self.assertIn("routowanie bywa puste, notatka nigdy", block)
-        # The old form made the write conditional on a durable outcome having
-        # already happened, which is the judgment this change removes.
-        self.assertNotIn("Po trwałym wyniku —", block)
-        self.assertNotIn("wyłącznie wtedy", block)
-        # Removing the gate must not cost the rules the deployed v3 block already
-        # carried: the artifact handle and the local-receipt route were richer in
-        # the installed copy than in this template, and re-running setup would
-        # have silently deleted them.
+        for required in self.RUNTIME_RULES:
+            with self.subTest(required=required):
+                self.assertIn(required, block)
+        # The selective gate must not cost the rules the deployed v3 block already
+        # carries: a setup rerun must retain artifact handles, local receipt routing,
+        # concise notes and the live/deploy boundary.
         for kept in (
             "artifact://docs/...",
             "bezpośrednio lokalnie",
@@ -858,13 +872,12 @@ class MandatorySessionNoteContractTests(unittest.TestCase):
             with self.subTest(kept=kept):
                 self.assertIn(kept, block)
 
-    def test_both_session_start_hooks_carry_the_same_unconditional_rule(self) -> None:
+    def test_both_session_start_hooks_apply_the_same_selective_gate(self) -> None:
         for template in ("claude-session-start.sh", "codex-session-start.sh"):
             text = self.read(f"brain-memory/setup/templates/{template}")
             with self.subTest(template=template):
-                self.assertIn("Każdą sesję kończysz dokładnie jedną notatką", text)
-                self.assertNotIn("Po trwałym wyniku —", text)
-                self.assertNotIn("tylko wtedy, gdy potrzebny jest kontekst", text)
+                for required in self.RUNTIME_RULES:
+                    self.assertIn(required, text)
                 # The marker the templates emit and the versions setup.sh accepts
                 # must not drift: an installed hook newer than the template is a
                 # correct state, and hardcoding one version made doctor.sh fail it.

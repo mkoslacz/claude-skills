@@ -43,7 +43,7 @@ The local root contains the following shared `AI/` area:
 | `AI/Current-State.md` | Projects in flight — dated snapshot, ages fast |
 | `AI/Vault-Map.md` | Where things live, where writing is allowed |
 | `AI/Environment.md` | Hosts, sync, OpenClaw, MCP |
-| `AI/Sessions/` | Session log — one file per session, append-only |
+| `AI/Sessions/` | Session log — one file per qualifying task, append-only |
 
 This skill is the **procedure**. Those files are the **content** — do not restate their contents here or in your answers; link to them.
 
@@ -119,27 +119,34 @@ Practice that actually works:
 
 ## Mode: SAVE
 
-At session end. Whenever the vault resolves, the session ends with exactly one note — the question is what it says, not whether it exists.
+At session end, resolve the vault and then apply the qualification gate. Each qualifying top-level
+task produces exactly one note.
 
 ### What the note must capture
 
-Capture whichever of these the session produced:
+The task qualifies when the session produced at least one of these:
 
 - a decision, or a settled direction,
-- an artifact — with its path,
+- an artifact whose reason, exact ref, verification evidence or live/deploy boundary is needed by
+  the next session and is not quickly and reliably recoverable from the artifact itself,
 - a non-obvious fact about the world that cost real work to establish,
 - **something that failed, and why** — a negative result saves the next session a dead end,
 - a preference or correction from Mateusz (also propagate it — see UPDATE below).
 
-**Always write the note.** A session that ends with a configured vault ends with exactly one note under `AI/Sessions/` — the list above shapes what the note *says*, never whether it exists. A purely executional session gets a short note recording that, and no routed items; anything already readable from the files themselves is cited rather than copied. The judgment that used to gate the write is gone on purpose: it made the note the first casualty of a long session, which is precisely when the context is least recoverable from the artifacts. Keeping noise out is a job for brevity and for citing instead of copying, not for skipping the record.
+**Qualification gate.** Decisions, non-obvious outcomes, useful failure reasons, preferences and
+needed provenance qualify. Purely executional changes whose result and context are recoverable from
+the artifacts produce no note. If nothing qualifies, do not select a receipt profile and do not
+write under `AI/Sessions/`. If the gate passes, write exactly one note for the top-level task and
+follow the vault's current contract.
 
 ### Receipt profiles: `thin` and `durable`
 
-Exactly one receipt per top-level task, always. The profile decides how much that one receipt
-says — never whether it exists. Declare it in the frontmatter as `receipt_profile: thin` or
-`receipt_profile: durable`. It is a discipline over sections and size, **not** a `record_type`:
-that vocabulary and its `delivery_state` pairs are enumerated by the vault's own
-`AI/Sessions/__manifest.md`, which this repository does not own and this field never extends.
+Each qualifying top-level task gets exactly one receipt. Apply the profile only after the
+qualification gate; it decides how much the receipt says. Declare it in the frontmatter as
+`receipt_profile: thin` or `receipt_profile: durable`. It is a discipline over sections and size,
+**not** a `record_type`: that vocabulary and its `delivery_state` pairs are enumerated by the
+vault's own `AI/Sessions/__manifest.md`, which this repository does not own and this field never
+extends.
 
 **Selection is keyed on the work, not on how the session felt.** Take `durable` when *any* of the
 following holds, and `thin` otherwise:
@@ -150,7 +157,8 @@ following holds, and `thin` otherwise:
 - the routing table routes at least one item to a canonical home;
 - something failed for a reason the next session would otherwise re-discover.
 
-A checkpoint, a retry that changed nothing, or routine execution that routed nothing is `thin`.
+If the task does not pass the qualification gate, write no receipt and select no profile. A
+qualifying task that meets none of the `durable` conditions is `thin`.
 
 | Profile | Sections | Refs | Budget |
 |---|---|---|---|
@@ -194,7 +202,7 @@ durable.
 
 Path: `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`, where `<tool>` is the actual writer (`claude`, `codex`, `openclaw`; `chatgpt-work` only for a locally connected Work session when the vault template permits it). The timestamp in the filename is **when the record was written**, not necessarily when the underlying work occurred.
 
-One file per session, named by author and timestamp, means two agents never write the same file — that is what keeps Obsidian Sync from producing conflicts. **Never edit someone else's session file.** To correct an earlier finding, write a new file and link the old one.
+Each note gets its own file, named by author and timestamp, so two agents never write the same file — that is what keeps Obsidian Sync from producing conflicts. **Never edit someone else's session file.** To correct an earlier finding, write a new file and link the old one.
 
 Template **and contract**: `AI/Sessions/__manifest.md`. Read `session_contract:`
 and `session_contract_cutover:` from its frontmatter and write to the version
@@ -312,8 +320,8 @@ Run it on every UPDATE that touches a core file, and whenever `memory-curate` ru
 
 The portable bootstrap creates only global, marked pointer blocks in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`; it does not create or assume project- or vault-root `CLAUDE.md` / `AGENTS.md` files.
 
-- **Codex** gets a read-only `SessionStart` hook from `setup/setup.sh`. A human must inspect and trust it through `/hooks`; Codex writes its session note itself before ending work.
-- **Claude Code** gets the same global pointer and a read-only `SessionStart` hook. It also writes its session notes consciously; no untrusted transcript is automatically summarised or written back.
+- **Codex** gets a read-only `SessionStart` hook from `setup/setup.sh`. A human must inspect and trust it through `/hooks`; Codex writes a qualifying session note itself before ending work.
+- **Claude Code** gets the same global pointer and a read-only `SessionStart` hook. It also writes qualifying session notes consciously; no untrusted transcript is automatically summarised or written back.
 - **`openclaw_memory`** is configured per client and can be deliberately skipped. Its status is not implied by the presence of the local vault: distinguish `configured`, `host-key-unverified`, `network-unverified`, and `skipped`.
 
 - **ChatGPT Work desktop** can work with the local vault only after the user grants that folder access; it is outside this bootstrap. ChatGPT Chat and cloud Work cannot read a local filesystem path or local stdio MCP. They need a separately approved remote MCP server (or Secure MCP Tunnel); never claim they are connected merely because Codex and Claude are.

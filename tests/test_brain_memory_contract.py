@@ -1029,7 +1029,7 @@ session_contract_cutover: 2026-07-24-1720
             "",
             "| Element | Typ | Miejsce kanoniczne | Akcja |",
             "|---|---|---|---|",
-            "| nic nie wyroutowano | sesja | session-only: checkpoint | brak |",
+            "| wynik profilu | fakt | session-only: fixture testowa | zweryfikowano |",
         ]
         text = "\n".join([*head, *body]) + "\n"
         if extra_body:
@@ -1297,14 +1297,23 @@ session_contract_cutover: 2026-07-24-1720
                 self.assertNotIn("thin", values)
                 self.assertNotIn("durable", values)
 
-    def test_both_skills_still_state_the_always_write_rule(self) -> None:
-        self.assertIn("**Always write the note.**", self.skill_text("brain-memory"))
-        self.assertIn(
-            "**A note is always written.**", self.skill_text("session-wrap-up")
-        )
+    def test_both_skills_apply_profiles_only_to_qualifying_tasks(self) -> None:
         for skill in ("brain-memory", "session-wrap-up"):
             with self.subTest(skill=skill):
-                self.assertIn("never whether it exists", self.skill_text(skill))
+                text = " ".join(self.skill_text(skill).split())
+                self.assertIn(
+                    "Each qualifying top-level task gets exactly one receipt.", text
+                )
+                self.assertIn(
+                    "If the task does not pass the qualification gate, write no "
+                    "receipt and select no profile.",
+                    text,
+                )
+                self.assertIn(
+                    "Purely executional changes whose result and context are "
+                    "recoverable from the artifacts produce no note.",
+                    text,
+                )
 
 
 LOCAL_PYTHON = Path("/usr/local/bin/python3")

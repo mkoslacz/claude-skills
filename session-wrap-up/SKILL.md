@@ -200,14 +200,23 @@ Project memory and global memory are Claude's own. The **shared brain memory** i
 memory configured; say nothing and move on. Never guess a vault path or profile and never copy one
 from another host.
 
-**A note is always written.** Once detection above finds a configured vault, this phase ends with exactly one new session note. There is no "nothing durable" exit, and judging a session unworthy of one is not a decision this skill offers. What varies is the note's **content**, never its existence: a session of routine edits gets a short note that says so and routes nothing, and that record earns its place, because the next session cannot otherwise distinguish *nothing happened here* from *nobody wrote it down*. The applicability judgment this replaced was the failure mode — it made the note the first thing to skip under time pressure, exactly when the context was least recoverable. The only skip remains the one above: no configured vault, no destination.
+**Qualification — decide before writing.** Write exactly one session note for a qualifying
+top-level task when the session produced at least one of these:
 
-**Routing stays conditional; the note does not.** Deciding that an item belongs in `AI/Working-Agreement.md`, `AI/Owner-Profile.md` or nowhere is still a judgment, and a note whose `## Routing pamięci` table routes nothing is a legitimate outcome — it is not a reason to withhold the note.
+- a decision, settled direction, preference or correction;
+- a non-obvious outcome or a failure whose reason would save later investigation;
+- provenance or context the next session needs and cannot recover quickly and reliably from the
+  artifact itself, such as the reason, exact ref, verification evidence or live/deploy boundary.
 
-**Receipt profiles: `thin` and `durable`.** Exactly one receipt per top-level task, always. The
-profile decides how much that one receipt says — never whether it exists. Declare it in the
-frontmatter as `receipt_profile: thin` or `receipt_profile: durable`. It is a discipline over
-sections and size, **not** a `record_type`: that vocabulary and its `delivery_state` pairs are
+Purely executional changes whose result and context are recoverable from the artifacts produce no
+note. When none of the qualifying conditions applies, end this phase without writing to the shared
+brain memory. Once the gate passes, distil and route each durable item and write one note even when
+the only safe home for an item is `session-only`.
+
+**Receipt profiles: `thin` and `durable`.** Each qualifying top-level task gets exactly one receipt.
+Apply the profile only after the qualification gate; it decides how much the receipt says. Declare
+it in the frontmatter as `receipt_profile: thin` or `receipt_profile: durable`. It is a discipline
+over sections and size, **not** a `record_type`: that vocabulary and its `delivery_state` pairs are
 enumerated by the vault's own `AI/Sessions/__manifest.md`, which this repository does not own and
 this field never extends.
 
@@ -220,7 +229,8 @@ following holds, and `thin` otherwise:
 - the routing table routes at least one item to a canonical home;
 - something failed for a reason the next session would otherwise re-discover.
 
-A checkpoint, a retry that changed nothing, or routine execution that routed nothing is `thin`.
+If the task does not pass the qualification gate, write no receipt and select no profile. A
+qualifying task that meets none of the `durable` conditions is `thin`.
 
 | Profile | Sections | Refs | Budget |
 |---|---|---|---|
@@ -239,7 +249,7 @@ over-budget profile and on a backlog dump, and a warning is not a failure.
 
 **Procedure — distil, route, then record. In that order.**
 
-1. **Distil.** Decide what from this session is durable, in the user's terms. Not a transcript, not a list of tool calls, not a changelog — the toolkit already has `CHANGELOG.md` for that.
+1. **Distil and qualify.** Decide what from this session is durable, in the user's terms. Not a transcript, not a list of tool calls, not a changelog — the toolkit already has `CHANGELOG.md` for that. Apply the qualification gate above; when nothing qualifies, stop this phase without a shared-memory write.
 2. **Route each durable item to its canonical home first**, and update that home:
    - a preference or a correction about how to work → `AI/Working-Agreement.md`
    - a stable fact about the user, their role or their organisation → `AI/Owner-Profile.md`
@@ -247,7 +257,7 @@ over-budget profile and on a backlog dump, and a warning is not a failure.
    - a live decision or commitment → `AI/Current-State.md`, or the project's own note
    - a reusable lesson → the procedure or document it should change
    An item that genuinely belongs nowhere is `session-only` **with the reason written down**.
-3. **Record one session note** under `AI/Sessions/`, per the manifest. It is append-only: never edit an existing session file, and correct an earlier conclusion by writing a new note that names the old one in `supersedes:`.
+3. **After qualification, record one session note** under `AI/Sessions/`, per the manifest. It is append-only: never edit an existing session file, and correct an earlier conclusion by writing a new note that names the old one in `supersedes:`.
 4. **Check it with the read-only note linter, in this same phase, before moving on.** Resolve
    `<skill-dir>` the same way Phase 1b does (this file's real path → skill dir), then run:
 
@@ -265,10 +275,12 @@ over-budget profile and on a backlog dump, and a warning is not a failure.
 - **Never auto-summarize the raw transcript into the vault.** Conscious distillation only — that is the whole point of the contract.
 - **A single observation is not a preference.** Mark it as an observation. A preference is something the user stated or confirmed.
 - **Never write to `Drafts/`, `Quicknotes/` or `Dashboards/`** — those are the user's own surfaces.
-- **The vault may be watched.** An assistant bot can be triggered by file changes there, so write deliberately: the routed updates plus one session note, nothing exploratory.
+- **The vault may be watched.** An assistant bot can be triggered by file changes there, so write deliberately: only the routed updates and the one note for a qualifying task, nothing exploratory.
 - Prefer portable artifact identifiers (`repo:project/file.md`, `vault:AI/file.md`, `host:name:/path`) over bare local paths.
 
-Report what you routed, where, and the linter result, in one line each, so the user can see the note before it is buried in the log.
+When a note was written, report what you routed, where, and the linter result in one line each, so
+the user can see the note before it is buried in the log. When nothing qualified, report that no
+shared-memory note was created.
 
 ## Phase 3d: Session Learnings (only if the skill is installed)
 
@@ -354,7 +366,7 @@ Session wrap-up complete:
   N commits committed [+ pushed / left local — no push requested]
   CLAUDE.md updated: [which sections]
   Memory: [N new / N updated / no changes]
-  Brain memory: [routed to N canonical files + 1 session note / 1 session note, nothing routed / not configured]
+  Brain memory: [routed to N canonical files + 1 session note / 1 qualifying session note, nothing routed / no qualifying result, no note / not configured]
   Session learnings: [routed to <path> / skill not installed, skipped]
   Allowlist: [N new patterns / no changes]
   Version: [bumped to X.Y.Z / no bump needed / no versioning policy]
