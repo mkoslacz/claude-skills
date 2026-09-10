@@ -463,7 +463,14 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         )
         self.assertEqual(refused.returncode, 1, refused.stderr)
         refusal = json.loads(refused.stdout)
-        self.assertIn("predicted-test-unknown", refusal["admission"]["refusal_reason"])
+        self.assertEqual(
+            refusal["admission"]["refusal_reason"].split(": ", 3)[:3],
+            [
+                "estimate-unavailable:invalid probe semantics before allocation",
+                "PROBE-NODE-FOREIGN",
+                "predicted-test-unknown",
+            ],
+        )
         self.assertFalse(refusal["allocation_attempted"])
         self.assertFalse(refusal["allocation_created"])
         self.assertTrue(refusal["owner_closeout"]["clean"])

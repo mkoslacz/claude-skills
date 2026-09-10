@@ -4325,7 +4325,9 @@ class NodeTapOutputTests(unittest.TestCase):
             )
             self.assertEqual(result.verdict, "mismatch", result)
             self.assertEqual(result.reddened, ("dynamic child", "outer test"))
-            self.assertIn("incomplete-prediction", result.reasons[0])
+            self.assertEqual(
+                result.reasons[0].split(":", 1)[0], "incomplete-prediction"
+            )
             self.assertEqual(
                 target.read_text(encoding="utf-8"), "module.exports = 1;\n"
             )

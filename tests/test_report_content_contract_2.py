@@ -4216,9 +4216,9 @@ class BoundDispatchReportTests(unittest.TestCase):
             self.assertEqual(
                 direct_protected_admission_corpus_errors(record, legacy, root=root), []
             )
-            self.assertIn(
-                "new direct report requires the native dispatch payload binding",
+            self.assertEqual(
                 bound_dispatch_report_errors(record, legacy, root=root),
+                ["new direct report requires the native dispatch payload binding"],
             )
             _test_git(root, "commit", "-qm", "legacy")
             boundary = _test_git(root, "rev-parse", "HEAD").strip()
@@ -4231,9 +4231,9 @@ class BoundDispatchReportTests(unittest.TestCase):
                 "## Handoff",
                 '```text\n{"schema":"direct-protected-admission-v2"}\n```\n\n## Handoff',
             )
-            self.assertIn(
-                "pre-admission blocked report contains direct-admission JSON",
+            self.assertEqual(
                 pre_admission_blocked_report_errors(blocked),
+                ["pre-admission blocked report contains direct-admission JSON"],
             )
 
 

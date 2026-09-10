@@ -47,6 +47,7 @@ import unittest
 from pathlib import Path
 from collections.abc import Callable
 from typing import Any
+from tests.gate_scope import assertion_subject
 
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = ROOT / "references" / "finding_guard.py"
@@ -567,6 +568,7 @@ class DeclaredDependencyTests(unittest.TestCase):
                     "pyproject.toml says is unsupported",
                 )
 
+    @assertion_subject("prose-contract")
     def test_pyyaml_is_imported_by_the_production_session_reader(self) -> None:
         reader = ROOT / "brain-memory" / "setup" / "session_quality.py"
         source = reader.read_text(encoding="utf-8")

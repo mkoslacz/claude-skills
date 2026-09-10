@@ -326,6 +326,7 @@ class BrainMemoryContractTests(unittest.TestCase):
 
     # --- the doctor delegates structured parsing to the shared reader -------
 
+    @assertion_subject("prose-contract")
     def test_doctor_does_not_hardcode_a_contract_number_for_validation(self) -> None:
         text = DOCTOR.read_text(encoding="utf-8")
         self.assertIn('"$SESSION_QUALITY_PY" validate', text)
@@ -334,6 +335,7 @@ class BrainMemoryContractTests(unittest.TestCase):
 
     # --- CR-47: one YAML parse owns every field ------------------------------
 
+    @assertion_subject("prose-contract")
     def test_validate_session_reads_frontmatter_once_not_per_field(self) -> None:
         """The read-once rewrite's own contract, stated verbatim in its DoD:
         this construct re-read and re-parsed the note once per required
@@ -1908,6 +1910,7 @@ session_contract_cutover: 2026-07-24-1720
         }
         self.assertEqual(implemented, documented)
 
+    @assertion_subject("prose-contract")
     def test_the_profile_adds_no_record_type_or_delivery_state_value(self) -> None:
         reader = SESSION_QUALITY.read_text(encoding="utf-8")
         for vocabulary in ("record_type", "delivery_state"):

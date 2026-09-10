@@ -275,7 +275,7 @@ def recall_defects(brain_memory: str) -> set[str]:
     if "Compare `snapshot_date` against `updated:`" not in lookup:
         defects.add("snapshot-date-comparison-missing")
     for required, defect in (
-        ("setup/doctor.sh --retrieve", "public-retrieval-missing"),
+        ('setup/doctor.sh" --retrieve', "public-retrieval-missing"),
         ("--max-results 5 --max-bytes 12000", "retrieval-bounds-missing"),
         ("`active_answers`", "active-answer-set-missing"),
         ("`excluded_superseded`", "superseded-evidence-set-missing"),
@@ -512,7 +512,7 @@ class BrainMemoryReadPathTests(unittest.TestCase):
     ) -> None:
         self.assertEqual(recall_defects(BRAIN_MEMORY), set())
         for required in (
-            "setup/doctor.sh --retrieve",
+            'setup/doctor.sh" --retrieve',
             "--max-results 5 --max-bytes 12000",
             "`active_answers`",
             "`excluded_superseded`",
