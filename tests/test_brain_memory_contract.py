@@ -74,7 +74,9 @@ class BrainMemoryContractTests(unittest.TestCase):
         if shutil.which("bash") is None:
             raise unittest.SkipTest("doctor.sh needs bash")
 
-    def run_doctor(self, vault: str, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_doctor(
+        self, vault: str, *args: str, installed_agents: tuple[str, ...] = ()
+    ) -> subprocess.CompletedProcess[str]:
         """Run the session linter against a fixture vault in a throwaway home."""
         vault_root = FIXTURES / vault
         self.assertTrue(vault_root.is_dir(), f"missing fixture vault: {vault_root}")
@@ -86,9 +88,7 @@ class BrainMemoryContractTests(unittest.TestCase):
                     {
                         "schema_version": 1,
                         "vault_root": str(vault_root),
-                        # No agent and no MCP: this run exercises only the
-                        # session-quality path.
-                        "installed_agents": [],
+                        "installed_agents": list(installed_agents),
                         "mcp_configured": False,
                         "brain_memory_session_quality_python": ISOLATED_YAML_PYTHON,
                     }
@@ -217,6 +217,16 @@ class BrainMemoryContractTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f"zakres jednego wpisu {selected}", result.stdout)
         self.assert_unmentioned(result.stdout, "2026-07-25-1200")
+        result = self.run_doctor(
+            "contract3-vault", "--note", selected, installed_agents=("codex",)
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("handler SessionStart", result.stdout)
+        full_health = self.run_doctor("contract3-vault", installed_agents=("codex",))
+        self.assertEqual(
+            full_health.returncode, 1, full_health.stdout + full_health.stderr
+        )
+        self.assertIn("FAIL handler SessionStart", full_health.stdout)
         result = self.run_doctor("contract3-vault", "--note", "missing.md")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("existing session basename", result.stdout)

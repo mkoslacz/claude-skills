@@ -339,7 +339,14 @@ class BrainMemorySetupContractTests(unittest.TestCase):
         self,
     ) -> None:
         self.assert_applied(self.run_setup())
+        vault = self.base / "retrieval-vault"
+        shutil.copytree(VAULT, vault)
+        for number in range(3):
+            (
+                vault / "AI/Sessions" / f"2026-09-10-120{number}-codex-fixture.md"
+            ).write_text("bounded-fallback-fixture", encoding="utf-8")
         config = json.loads(self.config_file.read_text(encoding="utf-8"))
+        config["vault_root"] = str(vault)
         config["brain_memory_session_quality_python"] = str(
             self.base / "missing-python"
         )
@@ -353,7 +360,9 @@ class BrainMemorySetupContractTests(unittest.TestCase):
                 "--target-home",
                 str(self.home),
                 "--retrieve",
-                "fixture",
+                "bounded-fallback-fixture",
+                "--max-bytes",
+                "256",
             ],
             env=env,
             capture_output=True,
@@ -365,6 +374,17 @@ class BrainMemorySetupContractTests(unittest.TestCase):
         self.assertEqual(payload["status"], "partial")
         self.assertEqual(payload["route"], "lexical-fallback")
         self.assertEqual(payload["reason"], "configured-yaml-runtime-unavailable")
+        answers = payload["active_answers"]
+        actual = sum(
+            len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode())
+            for item in answers
+        )
+        self.assertLessEqual(actual, 256)
+        self.assertEqual(payload["limits"]["returned_content_bytes"], actual)
+        self.assertEqual(
+            len(answers) + payload["limits"]["omitted_by_content_budget"], 3
+        )
+        self.assertTrue(answers)
 
     def run_uninstall(
         self, *, agents: str = "claude", apply: bool = True

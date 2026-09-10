@@ -38,6 +38,7 @@ historyczne; błędy ich YAML pozostają ostrzeżeniami. --since zawęża okno w
 max(cutover, --since); po tym momencie brak zadeklarowanego kontraktu jest błędem.
 --note sprawdza wyłącznie wskazany istniejący wpis, także sprzed cutoveru.
 Przy zapisie notatki użyj --note; historyczne błędy innych wpisów jej nie blokują.
+Bez --network ten tryb sprawdza sam wpis, bez kontroli instalacji klientów i MCP.
 
 --retrieve uruchamia ograniczony odczyt przez interpreter zapisany przez setup.
 Jeśli parser później zniknie, zwraca jawnie częściowy, leksykalny fallback bez
@@ -189,6 +190,20 @@ lexical_retrieve() {
     --argjson max_bytes "$RETRIEVE_MAX_BYTES" \
     --argjson refs "$refs_json" \
     '{
+      ref: null,
+      answer_status: "unresolved",
+      freshness: {state: "unavailable"},
+      supersession: {state: "unavailable"},
+      provenance: {state: "unavailable"}
+    } as $shape |
+    (reduce $refs[] as $ref ({answers: [], bytes: 0, omitted: 0};
+      ($shape + {ref: $ref}) as $item |
+      ($item | tojson | utf8bytelength) as $size |
+      if .bytes + $size <= $max_bytes then
+        .answers += [$item] | .bytes += $size
+      else .omitted += 1 end
+    )) as $bounded |
+    {
       schema: "brain-memory-session-quality-v1",
       operation: "retrieve",
       status: "partial",
@@ -199,17 +214,36 @@ lexical_retrieve() {
       limits: {
         max_results: $max_results,
         max_content_bytes: $max_bytes,
-        returned_content_bytes: 0
+        returned_content_bytes: $bounded.bytes,
+        content_scope: "sum of compact UTF-8 JSON answer objects, including metadata",
+        omitted_by_content_budget: $bounded.omitted
       },
-      active_answers: ($refs | map({
-        ref: .,
-        answer_status: "unresolved",
-        freshness: {state: "unavailable"},
-        supersession: {state: "unavailable"},
-        provenance: {state: "unavailable"}
-      })),
+      active_answers: $bounded.answers,
       excluded_superseded: []
     }'
+}
+
+check_session_quality() {
+  local interpreter root status
+  interpreter="$QUALITY_PYTHON"
+  root="$(CDPATH= cd -- "$SETUP_DIR/../.." && pwd -P)"
+  if ! brain_memory_session_quality_ready "$interpreter"; then
+    fail "sesje: skonfigurowany runtime PyYAML jest niedostępny; uruchom ponownie setup.sh --apply"
+    return
+  fi
+  local command=(
+    "$interpreter" -I "$SESSION_QUALITY_PY" validate --vault "$VAULT" --format doctor
+    --repo-root "plumbrule=$root"
+    --repo-root "claude-skills=$root"
+    --repo-root "github.com/mkoslacz/claude-skills=$root"
+  )
+  [ -z "$QUALITY_SINCE" ] || command+=(--since "$QUALITY_SINCE")
+  [ -z "$QUALITY_NOTE" ] || command+=(--note "$QUALITY_NOTE")
+  set +e
+  "${command[@]}"
+  status=$?
+  set -e
+  [ "$status" -eq 0 ] || ok=false
 }
 
 if [ "$RUN_RETRIEVE" = true ]; then
@@ -231,6 +265,11 @@ if [ "$RUN_BENCHMARK" = true ]; then
     exit 1
   fi
   exec "$QUALITY_PYTHON" -I "$SESSION_QUALITY_PY" benchmark
+fi
+
+if [ "$CHECK_SESSION_QUALITY" = true ] && [ -n "$QUALITY_NOTE" ] && [ "$CHECK_NETWORK" = false ]; then
+  check_session_quality
+  if [ "$ok" = true ]; then exit 0; else exit 1; fi
 fi
 
 MCP_CONFIGURED="$(jq -r 'if .mcp_configured == true then "true" elif .mcp_configured == false then "false" elif .brain_memory != null then "true" else "unknown" end' "$CONFIG")"
@@ -290,28 +329,6 @@ if has_agent claude; then
   fi
 fi
 
-check_session_quality() {
-  local interpreter root status
-  interpreter="$QUALITY_PYTHON"
-  root="$(CDPATH= cd -- "$SETUP_DIR/../.." && pwd -P)"
-  if ! brain_memory_session_quality_ready "$interpreter"; then
-    fail "sesje: skonfigurowany runtime PyYAML jest niedostępny; uruchom ponownie setup.sh --apply"
-    return
-  fi
-  local command=(
-    "$interpreter" -I "$SESSION_QUALITY_PY" validate --vault "$VAULT" --format doctor
-    --repo-root "plumbrule=$root"
-    --repo-root "claude-skills=$root"
-    --repo-root "github.com/mkoslacz/claude-skills=$root"
-  )
-  [ -z "$QUALITY_SINCE" ] || command+=(--since "$QUALITY_SINCE")
-  [ -z "$QUALITY_NOTE" ] || command+=(--note "$QUALITY_NOTE")
-  set +e
-  "${command[@]}"
-  status=$?
-  set -e
-  [ "$status" -eq 0 ] || ok=false
-}
 
 [ "$CHECK_SESSION_QUALITY" = true ] && check_session_quality
 
