@@ -269,6 +269,32 @@ check once and invokes the launch only for a `ready` route; a missing coordinate
 launch uncalled. Native Claude and Codex records are read by the module's adapters and are the
 only producer input for the canonical receipt; a caller-supplied receipt object is rejected.
 
+### Protected dispatch payload
+
+The prompt a protected verifier receives is generated and bound, never transcribed. `python3
+<resolved-toolkit>/tools/context_packet.py protected-payload --context <launch-context.json>
+--output <prompt.txt> --binding-output <binding.json>` reads the launch context's
+`protected_dispatch` request — schema `protected-dispatch-request-v1`: the target `root`,
+`toolkit_root`, `expected_base`, the ordered `source_paths` tuple, the mechanical `envelope` and
+the `instruction` — refuses a target checkout that is not clean at `expected_base`, and writes
+the complete plaintext payload: the canonical full prefix, a JSON dispatch envelope naming each
+source path with its byte count and digest, and the task, which directs the reviewer to open
+every exact original after native admission. Beside it goes the `protected-payload-binding-v1`
+record: payload byte count and SHA-256, envelope, instruction and protocol digests, the exact
+source tuple, and `native_message: opaque`. A `--task-class verification` launch of
+`tools/codex_thread.py` takes `--prompt-file <prompt.txt> --payload-binding <binding.json>`,
+admits host and role before opening either, and immediately before the transport call
+recomputes both from the same request: a truncated prefix, a duplicated, reordered or extra
+source path, a file changed after preparation, a missing binding, or a binding that no longer
+matches refuses by name and starts no thread, while the complete payload reaches exactly one
+call and its binding is retained as `dispatch_payload_binding` in the launch record.
+`tools/protected_runtime_record.py --dispatch-calls <calls.json>` copies that binding into a
+`direct-protected-admission-v2` record, and `--validate <record> --root <target>` re-reads every
+source row at `expected_base`, refusing a stale byte count or digest; a
+`direct-protected-admission-v1` record stays readable as `legacy-native-opaque` and gains no
+binding claim. The runtime's own stored message is ciphertext to this toolkit: no plaintext is
+reconstructed from it.
+
 ### Direct protected-admission record
 
 A direct protected admission retains one complete **Markdown** record in the verification report's

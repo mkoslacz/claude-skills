@@ -1351,8 +1351,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             context = json.loads(arguments.context.read_text(encoding="utf-8"))
             if not isinstance(context, dict):
                 _refuse("PROTECTED_LAUNCH_CONTEXT_INVALID", blocking=True)
-            payload, binding = protected_payload(context.get("protected_dispatch"))
-            arguments.output.write_bytes(payload)
+            prompt_bytes, binding = protected_payload(context.get("protected_dispatch"))
+            arguments.output.write_bytes(prompt_bytes)
             arguments.binding_output.write_text(
                 json.dumps(binding, ensure_ascii=False, sort_keys=True) + "\n",
                 encoding="utf-8",
