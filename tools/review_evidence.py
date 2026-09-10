@@ -47,6 +47,7 @@ SOURCE_SUFFIXES = frozenset(
     }
 )
 PYTHON_SUFFIXES = frozenset({".py"})
+HASH_COMMENT_SUFFIXES = frozenset({".rb", ".sh"})
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
 HEX_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 SECTION = re.compile(
@@ -199,7 +200,20 @@ def _python_metrics(payload: bytes) -> tuple[set[int], set[int]]:
     return comments, code - comments
 
 
-def _approximate_metrics(payload: bytes) -> tuple[set[int], set[int]]:
+def _approximate_metrics(
+    payload: bytes, *, hash_comments: bool
+) -> tuple[set[int], set[int]]:
+    """Line-prefix approximation, labelled as such by the caller.
+
+    A hash-comment language (shell, Ruby) has no block-comment grammar, so only a
+    leading ``#`` counts: reading ``/*`` as an opener there turned every glob such
+    as ``"$dir"/*.md`` into the start of a comment that swallowed the rest of the
+    file (measured on the round-29 diff: ``brain-memory/setup/setup.sh`` read as
+    489 comment lines of 552). A C-family language counts ``//`` lines and
+    ``/* … */`` spans; a leading ``*`` is a continuation only inside a span, and
+    a preprocessor ``#`` line is code.
+    """
+
     comments: set[int] = set()
     code: set[int] = set()
     inside_block = False
@@ -207,12 +221,17 @@ def _approximate_metrics(payload: bytes) -> tuple[set[int], set[int]]:
         line = raw.strip()
         if not line:
             continue
-        is_comment = inside_block or line.startswith(("#", "//", "/*", "*"))
-        if "/*" in line and not line.startswith(("//", "#")):
-            is_comment = True
-            inside_block = "*/" not in line[line.index("/*") + 2 :]
-        elif inside_block and "*/" in line:
-            inside_block = False
+        if hash_comments:
+            is_comment = line.startswith("#")
+        else:
+            is_comment = inside_block or line.startswith(("//", "/*"))
+            if inside_block and line.startswith("*"):
+                is_comment = True
+            if "/*" in line and not line.startswith("//") and not inside_block:
+                is_comment = True
+                inside_block = "*/" not in line[line.index("/*") + 2 :]
+            elif inside_block and "*/" in line:
+                inside_block = False
         if is_comment:
             comments.add(number)
         else:
@@ -226,7 +245,9 @@ def source_metrics(payload: bytes, path: str) -> dict[str, Any]:
         comments, code = _python_metrics(payload)
         parser = "python-tokenize"
     else:
-        comments, code = _approximate_metrics(payload)
+        comments, code = _approximate_metrics(
+            payload, hash_comments=suffix in HASH_COMMENT_SUFFIXES
+        )
         parser = "line-prefix-approximation"
     size, start, end = _longest_block(comments)
     return {

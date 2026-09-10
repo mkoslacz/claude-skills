@@ -240,6 +240,41 @@ class SourceMetricTests(unittest.TestCase):
         self.assertEqual(2, metrics["code_lines"])
         self.assertEqual(2, dict(metrics["longest_comment_block"])["lines"])
 
+    def test_a_shell_glob_never_opens_a_block_comment(self) -> None:
+        # Measured on the round-29 diff: `"$dir"/*.md` read as a block-comment
+        # opener and the rest of setup.sh counted as one 74-line comment.
+        payload = (
+            b"#!/bin/sh\n"
+            b"# collect the notes\n"
+            b'for note in "$dir"/*.md; do\n'
+            b"  count=$((count + 1))\n"
+            b"done\n"
+            b'printf "%s\\n" "$count"\n'
+        )
+        metrics = rev.source_metrics(payload, "collect.sh")
+        self.assertEqual("line-prefix-approximation", metrics["parser"])
+        self.assertEqual(2, metrics["comment_lines"])
+        self.assertEqual(4, metrics["code_lines"])
+        self.assertEqual(
+            {"lines": 2, "start": 1, "end": 2}, metrics["longest_comment_block"]
+        )
+
+    def test_c_family_preprocessor_lines_and_star_lines_are_classified(self) -> None:
+        payload = (
+            b"#include <stdio.h>\n"
+            b"/* opening\n"
+            b" * continued\n"
+            b" */\n"
+            b"int x = 2 * 3;\n"
+            b"// trailing\n"
+        )
+        metrics = rev.source_metrics(payload, "unit.c")
+        self.assertEqual(4, metrics["comment_lines"])
+        self.assertEqual(2, metrics["code_lines"])
+        self.assertEqual(
+            {"lines": 3, "start": 2, "end": 4}, metrics["longest_comment_block"]
+        )
+
     def test_unparseable_python_refuses_rather_than_guessing(self) -> None:
         with self.assertRaises(rev.ReviewEvidenceError):
             rev.source_metrics(b"def broken(:\n", "broken.py")
