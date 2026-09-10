@@ -1062,6 +1062,67 @@ def _commit_gated_plan(
     return int(result.returncode)
 
 
+def staged_index_paths(root: Path) -> list[str]:
+    """Every path the index currently holds a staged change for, renames on both sides."""
+
+    entries, errors = _GUARD_MODULE._staged_status(root)
+    if errors:
+        raise DispatchRefused("cannot read staged index: " + "; ".join(errors))
+    paths: set[str] = set()
+    for entry in entries:
+        if entry.index in (" ", "?"):
+            continue
+        paths.add(entry.path)
+        if entry.source_path is not None:
+            paths.add(entry.source_path)
+    return sorted(paths)
+
+
+def admitted_commit(
+    root: Path, message_file: Path, *, declared_paths: Sequence[str]
+) -> str:
+    """Commit exactly the declared staged set with hooks disabled, or refuse.
+
+    OP-02 (`docs/audits/operator-findings-20260910-0900-flow-enforcement.md`): the
+    toolkit's own commit routes — a writer's verbatim producing commit, the
+    integrator's staged bytes, the final wave's commit step — must neither reach
+    `hooks/pre-commit`, which refuses an ordinary commit of a gated role, nor bypass
+    it unchecked. This is the one checked route: the caller declares the exact path
+    set it claims to commit, the index is read back and must equal that set, and only
+    then is the commit made through the guard's own Git, whose `core.hooksPath`
+    override is structural. `git commit --no-verify` declares nothing and records
+    nothing; the returned HEAD is what the round record binds.
+    """
+
+    root = root.resolve()
+    if not message_file.is_file():
+        raise DispatchRefused(f"COMMIT_MESSAGE_MISSING: {message_file}")
+    declared = sorted(set(declared_paths))
+    if not declared:
+        raise DispatchRefused(
+            "COMMIT_DECLARED_EMPTY: declare the staged paths to commit"
+        )
+    staged = staged_index_paths(root)
+    if staged != declared:
+        raise DispatchRefused(
+            f"COMMIT_INDEX_MISMATCH: the index holds {staged!r}, not the declared "
+            f"{declared!r}"
+        )
+    result = _GUARD_MODULE._git(root, "commit", "-F", str(message_file.resolve()))
+    if isinstance(result, str):
+        raise DispatchRefused(result)
+    if result.returncode:
+        raise DispatchRefused(
+            f"COMMIT_REFUSED: exit {result.returncode}: {result.stderr.strip()}"
+        )
+    head = _GUARD_MODULE._git(root, "rev-parse", "HEAD")
+    if isinstance(head, str):
+        raise DispatchRefused(head)
+    if head.returncode:
+        raise DispatchRefused(f"cannot read HEAD after commit: {head.stderr.strip()}")
+    return str(head.stdout).strip()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
@@ -1103,6 +1164,15 @@ def main() -> int:
             "after fixed commands actually run"
         ),
     )
+    parser.add_argument(
+        "--commit-index",
+        action="store_true",
+        help=(
+            "checked verbatim route: commit exactly the staged set (every --path, "
+            "or the whole index when none is given) with hooks disabled and no gate; "
+            "writer, integrator and final-wave commits take it"
+        ),
+    )
     internal = parser.add_mutually_exclusive_group()
     internal.add_argument("--internal-python-integration", action="store_true")
     internal.add_argument("--internal-shell-integration", action="store_true")
@@ -1112,6 +1182,39 @@ def main() -> int:
     if not root.is_dir():
         print(f"dispatcher refused: --root {root} is not a directory", file=sys.stderr)
         return 1
+    if args.commit_index:
+        if (
+            args.execute
+            or args.then_commit
+            or args.observer_json
+            or args.message_file is None
+            or args.internal_python_integration
+            or args.internal_shell_integration
+            or args.internal_node_integration
+        ):
+            print(
+                "dispatcher refused: --commit-index takes --message-file and optional "
+                "--path only; it runs no gate and never combines with --execute",
+                file=sys.stderr,
+            )
+            return 1
+        try:
+            declared = list(args.paths) if args.paths else staged_index_paths(root)
+            head = admitted_commit(root, args.message_file, declared_paths=declared)
+        except DispatchRefused as error:
+            print(f"dispatcher refused: {error}", file=sys.stderr)
+            return 1
+        print(
+            json.dumps(
+                {
+                    "schema": "admitted-commit-v1",
+                    "head": head,
+                    "paths": sorted(set(declared)),
+                },
+                sort_keys=True,
+            )
+        )
+        return 0
     if args.then_commit and (
         not args.paths
         or args.message_file is None

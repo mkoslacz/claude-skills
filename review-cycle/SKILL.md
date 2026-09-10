@@ -404,6 +404,9 @@ without one is a defect its reader names.
 | mint and validate the protected-admission record | `<resolved-toolkit>/tools/protected_runtime_record.py` |
 | integrate the round and render its implementation report | `<resolved-toolkit>/tools/round_close.py integrate` and `report` |
 | write the stage-table row and the `O(n)` observation | `<resolved-toolkit>/tools/round_close.py stage-row` and `observe` |
+| render the after-stage progress display from committed artifacts | `<resolved-toolkit>/tools/round_close.py progress` |
+| bind the round's four behavioural judgments and comment decisions to the reviewed diff | `<resolved-toolkit>/tools/review_evidence.py` |
+| commit a writer's, the integrator's or the final wave's verbatim bytes past the source hook | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py --commit-index` |
 | retain the round's records and replay them on resume | `<resolved-toolkit>/tools/round_close.py retain` and `replay` |
 | render the eight-field compact projection | `<resolved-toolkit>/tools/durable_projection.py` |
 | re-record the context measurements at integration | `<resolved-toolkit>/tools/context_budget_rerecord.py` |
@@ -443,6 +446,7 @@ command writes that cell while it writes the observation. A read-back must inspe
 The ledger cell is the observable that proves the emission happened, not this section heading.
 
 **Emission sink:** the `Progress` cell in the iteration ledger (`## Iteration ledger`).
+**Emission renderer:** `python3 <resolved-toolkit>/tools/round_close.py progress --root . --guide {guide}` derives the whole three-part display from committed artifacts, and `observe --progress-render` writes that render's own `**ELI5:**` line into the cell; no figure in either is passed in.
 **Emission command:** the existing `python3 <resolved-toolkit>/tools/round_close.py observe` invocation uses its `--progress {ELI5 status line}` argument to record the rendered status line in that cell.
 **Emission read-back:** `tools/round_close.py`'s `read_progress_cell` reader requires the last `Progress` cell to carry the non-empty `**ELI5:**` line from that three-part display and rejects narrative prose.
 

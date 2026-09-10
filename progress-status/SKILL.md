@@ -42,10 +42,10 @@ writes `### IMPL-nn — …`), print the candidates, and ask. Similar wording is
 
 ## Procedure
 
-1. **Gate on integrity.** Run `python3 references/finding_guard.py check --root {root} --base HEAD`.
+1. **Gate on integrity.** Run `python3 <resolved-toolkit>/references/finding_guard.py check --root {root} --base HEAD`.
    Stop on any integrity error and print it verbatim: a table derived from a broken graph is worse
    than no table.
-2. **Prefer the guard's own derivation.** Run `python3 references/finding_guard.py --help` and read
+2. **Prefer the guard's own derivation.** Run `python3 <resolved-toolkit>/references/finding_guard.py --help` and read
    the accepted commands. Use a per-card command where the guard exposes one, and then parse no
    report table yourself. With none exposed, read the two tables in step 4 directly. Record which
    route ran in the header — never both, and never a second parser for what the guard derives.
@@ -134,10 +134,13 @@ not attempted {g}. Open IV: {h}. Open EFF: {i}.
 ## Emission when driven by `review-cycle`
 
 The three-part block above is the rendered display: its `# Progress — …` header, `**ELI5:**` line,
-and value block. When `review-cycle` emits it after a stage, the caller prints the block and passes
+and value block. `python3 <resolved-toolkit>/tools/round_close.py progress --root . --guide
+{guide}` renders it from the committed artifacts alone, deriving every row above. When
+`review-cycle` emits it after a stage, the caller prints the block and passes
 its one-line `**ELI5:**` status to the round record's existing `Progress` cell through the existing
-`python3 <resolved-toolkit>/tools/round_close.py observe` invocation's `--progress` argument. That
-cell is the durable emission receipt. Its read-back uses `<resolved-toolkit>/tools/round_close.py`'s
+`python3 <resolved-toolkit>/tools/round_close.py observe` invocation's `--progress` argument — or
+lets `observe --progress-render` derive that line from the same render, so the cell never carries a
+typed figure. That cell is the durable emission receipt. Its read-back uses `<resolved-toolkit>/tools/round_close.py`'s
 `read_progress_cell` and accepts only that non-empty `**ELI5:**` line; prose describing the same
 numbers is not an emission. This skill remains read-only and does not create a second display
 artifact or state store.

@@ -32,7 +32,12 @@ from typing import Any, Protocol, TextIO
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import context_packet, round_evidence, tier_honouring as tier
+from tools import (
+    context_packet,
+    lifecycle_gate_dispatch,
+    round_evidence,
+    tier_honouring as tier,
+)
 from tools.codex_thread import AppServer, DaemonError, control_socket, run_thread
 from tools.launch_preconditions import (
     ADMISSION_MISSING,
@@ -775,7 +780,19 @@ def close_wave(
         entries = snapshot["produced_entries"]
         if entries and not snapshot["committed"]:
             _git(worktree, "add", "--all", "--")
-            _git(worktree, "commit", "--quiet", "--file", str(message.resolve()))
+            # The producing commit is verbatim by contract and the wave gate reads
+            # it afterwards, so it takes the dispatcher's checked route rather than
+            # an ordinary commit: the index must equal the captured entries, and
+            # `hooks/pre-commit`, which refuses ordinary source commits, is never
+            # reached — a declared route, not a bypass.
+            try:
+                lifecycle_gate_dispatch.admitted_commit(
+                    worktree, message, declared_paths=tuple(entries)
+                )
+            except lifecycle_gate_dispatch.DispatchRefused as error:
+                raise CodexWaveError(
+                    f"CODEX_WAVE_CLOSE_COMMIT: {agent.plan.name}: {error}"
+                ) from error
         if _git(worktree, "status", "--porcelain"):
             raise CodexWaveError(
                 f"CODEX_WAVE_CLOSE_DIRTY: {agent.plan.name} left {worktree} unclean"

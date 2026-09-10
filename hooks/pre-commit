@@ -1,15 +1,27 @@
 #!/usr/bin/env bash
-# Refuse lifecycle artifacts that reach an ordinary commit without the
-# dispatcher admission route. The dispatcher commits admitted work with
-# core.hooksPath=/dev/null, so it never reaches this hook and no marker is
-# needed. `git commit --no-verify` bypasses this guard, and a fresh clone has no
-# active hook until ./install.sh runs; this protects against accidental staged
-# lifecycle work, not deliberate bypasses.
+# Refuse an ordinary commit of work the dispatcher must admit. Two classes are
+# refused: lifecycle artifacts, by path shape, and the toolkit's own source —
+# every staged path the dispatcher's plan classifies `executable`, which
+# `docs/audits/operator-findings-20260910-0900-flow-enforcement.md#OP-02` measured
+# reaching `main` past this hook 62 commits in a row. The dispatcher's admitted
+# routes commit with `core.hooksPath` overridden, so they never arrive here:
+# `--execute --then-commit` after a passing gate plan, and `--commit-index`, the
+# checked verbatim route a writer's producing commit, the integrator's bytes and
+# the final wave's commit step take. Documentation and unknown roles stay
+# ordinary — the target's own plan decides, never a layout this hook assumes.
+# `git commit --no-verify` bypasses this guard, and a fresh clone has no active
+# hook until ./install.sh runs; it protects against accidental staged work, not
+# deliberate bypasses. Where no toolkit resolves beside this hook — a foreign
+# checkout carrying a copy — only the lifecycle shape guard runs, and says so.
+# The plan is derived by `PLUMBRULE_PYTHON`, else the `python3` on PATH; an
+# interpreter that cannot run the dispatcher refuses the commit by name rather
+# than admitting it blind.
 
 set -euo pipefail
 
 staged_paths="$(git -c core.fsmonitor=false -c core.hooksPath=/dev/null \
   diff --cached --name-only --no-renames --diff-filter=ACDMRTUXB --)"
+[ -n "$staged_paths" ] || exit 0
 
 offending_paths=()
 while IFS= read -r path; do
@@ -24,6 +36,62 @@ if ((${#offending_paths[@]})); then
   echo "pre-commit: lifecycle path(s) were not admitted by lifecycle_gate_dispatch.py:" >&2
   printf '  %s\n' "${offending_paths[@]}" >&2
   echo "Run the dispatcher for the exact lifecycle path(s) before committing." >&2
+  echo "This guard is bypassed by --no-verify; a fresh clone has no hook until ./install.sh." >&2
+  exit 1
+fi
+
+# The toolkit that owns the dispatcher: an explicit override, this hook's own
+# repository, or the installed skills symlink. None resolving is a foreign copy.
+hook_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+toolkit=""
+for candidate in "${PLUMBRULE_TOOLKIT:-}" "$hook_dir/.." "$(readlink "$HOME/.claude/skills/review-cycle" 2>/dev/null || true)/.."; do
+  if [ -n "$candidate" ] && [ -f "$candidate/tools/lifecycle_gate_dispatch.py" ]; then
+    toolkit="$(cd "$candidate" && pwd)"
+    break
+  fi
+done
+if [ -z "$toolkit" ]; then
+  echo "pre-commit: no toolkit resolves beside this hook; only the lifecycle shape guard ran" >&2
+  exit 0
+fi
+
+path_arguments=()
+while IFS= read -r path; do
+  path_arguments+=(--path "$path")
+done <<< "$staged_paths"
+
+# Plan only: without --execute the dispatcher prints its plan and runs nothing.
+# A failed derivation is a refusal, never an admission.
+python="${PLUMBRULE_PYTHON:-python3}"
+plan_error="$(mktemp)"
+trap 'rm -f "$plan_error"' EXIT
+if ! plan="$("$python" "$toolkit/tools/lifecycle_gate_dispatch.py" --root "$PWD" "${path_arguments[@]}" 2>"$plan_error")"; then
+  echo "pre-commit: $python could not derive the staged plan from $toolkit/tools/lifecycle_gate_dispatch.py:" >&2
+  tail -n 5 "$plan_error" >&2
+  echo "Set PLUMBRULE_PYTHON to the interpreter that runs this toolkit's tests, or commit through the dispatcher route." >&2
+  echo "This guard is bypassed by --no-verify; a fresh clone has no hook until ./install.sh." >&2
+  exit 1
+fi
+if ! source_paths="$(printf '%s' "$plan" | "$python" -c '
+import json, sys
+plan = json.loads(sys.stdin.read() or "{}")
+if not isinstance(plan, dict) or not isinstance(plan.get("paths"), list):
+    raise SystemExit(2)
+for item in plan["paths"]:
+    if item.get("role") == "executable":
+        print(item.get("path", ""))
+')"; then
+  echo "pre-commit: $toolkit/tools/lifecycle_gate_dispatch.py printed no staged plan under $python; refusing rather than admitting blind" >&2
+  exit 1
+fi
+if [ -n "$source_paths" ]; then
+  echo "pre-commit: staged source was not admitted by lifecycle_gate_dispatch.py:" >&2
+  while IFS= read -r path; do
+    printf '  %s\n' "$path" >&2
+  done <<< "$source_paths"
+  echo "Gate and commit it through the dispatcher:" >&2
+  echo "  $python $toolkit/tools/lifecycle_gate_dispatch.py --root . ${path_arguments[*]} --execute --then-commit --message-file <message> --capture-base <full SHA> --capture-output <capture.json>" >&2
+  echo "A verbatim writer or integrator commit takes --commit-index --message-file <message> instead." >&2
   echo "This guard is bypassed by --no-verify; a fresh clone has no hook until ./install.sh." >&2
   exit 1
 fi

@@ -49,6 +49,13 @@ The records this mode requires, at minimum:
 | failure register | `-failures-` | guard failure observed reaching the loop — a check that passed while the property it names did not hold | the guard by name, the property it was meant to hold, the reading that showed it silent, and the artifact or commit it was observed against | no — read only by `session-learnings`'s classification lens as its source, never by the loop itself to decide anything |
 
 **This table is open.** A record added later takes one row and inherits every rule below unchanged.
+
+On resume, the iteration ledger's newest `Delivery round` cell is the only cost the phase machine
+adopts. `python3 <resolved-toolkit>/tools/round_close.py replay` binds that committed blob — its
+path, commit and digest — through `DeliveryPhaseMachine.rehydrate_committed_ledger_cost`, keeps
+every prior verdict, predecessor and verification head unavailable, and checks the next attempt
+against the existing bound before any launch; a ledger with staged or working-tree changes, or one
+whose cycle plan differs from the current package, refuses rather than resuming.
 Nothing in this section is phrased as "the three records", no rule is restated once per record, and
 the `Read back by the loop` column is where a record that is pure evidence says so. A reader adding
 a fourth record adds a row, never a section.

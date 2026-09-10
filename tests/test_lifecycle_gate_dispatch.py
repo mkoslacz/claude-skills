@@ -46,6 +46,12 @@ SOURCE_WITH_MARKER = """# Review
 
 @test_level(E2E_LEVEL)
 class CycleStateHookTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # The hook derives its plan with the interpreter that runs this suite;
+        # a host whose PATH python3 cannot import the toolkit is a hook refusal
+        # measured separately, never a silently different measurement here.
+        self.enterContext(patch.dict(os.environ, {"PLUMBRULE_PYTHON": sys.executable}))
+
     def repository(self) -> Path:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -119,6 +125,208 @@ class CycleStateHookTests(unittest.TestCase):
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual("", self.git(root, "status", "--porcelain"))
+
+    # --- OP-02 (round 29): source-only commits route through the dispatcher -------
+
+    def scratch(self) -> Path:
+        """A fresh directory beside no repository, for messages and foreign hooks."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        return Path(directory.name)
+
+    def stage_source(self, root: Path, name: str = "src/tool.py") -> str:
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("print(1)\n", encoding="utf-8")
+        self.git(root, "add", "--", name)
+        return name
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_real_hook_refuses_an_ordinary_source_commit_and_names_both_routes(
+        self,
+    ) -> None:
+        root = self.repository()
+        before = self.git(root, "rev-parse", "HEAD")
+        path = self.stage_source(root)
+        result = subprocess.run(
+            ["git", "-C", str(root), "commit", "-m", "ordinary source"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        for fragment in (path, "--execute --then-commit", "--commit-index"):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, result.stderr)
+        self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+        self.assertEqual(path, self.git(root, "diff", "--cached", "--name-only"))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_checked_route_commits_exactly_the_index_the_hook_refused(self) -> None:
+        root = self.repository()
+        before = self.git(root, "rev-parse", "HEAD")
+        path = self.stage_source(root)
+        message = self.scratch() / "message.txt"
+        message.write_text("feat: through the checked route\n", encoding="utf-8")
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools" / "lifecycle_gate_dispatch.py"),
+                "--root",
+                str(root),
+                "--commit-index",
+                "--message-file",
+                str(message),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        receipt = json.loads(result.stdout)
+        head = self.git(root, "rev-parse", "HEAD")
+        self.assertEqual(
+            {"schema": "admitted-commit-v1", "head": head, "paths": [path]}, receipt
+        )
+        self.assertNotEqual(before, head)
+        self.assertEqual("", self.git(root, "status", "--porcelain"))
+        self.assertEqual(
+            "feat: through the checked route",
+            self.git(root, "log", "-1", "--format=%s"),
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_checked_route_refuses_a_declaration_the_index_does_not_match(
+        self,
+    ) -> None:
+        root = self.repository()
+        before = self.git(root, "rev-parse", "HEAD")
+        self.stage_source(root, "src/tool.py")
+        self.stage_source(root, "src/other.py")
+        scratch = self.scratch()
+        message = scratch / "message.txt"
+        message.write_text("feat: partial declaration\n", encoding="utf-8")
+        with self.assertRaises(dispatch.DispatchRefused) as narrower:
+            dispatch.admitted_commit(root, message, declared_paths=["src/tool.py"])
+        self.assertIn("COMMIT_INDEX_MISMATCH", str(narrower.exception))
+        with self.assertRaises(dispatch.DispatchRefused) as empty:
+            dispatch.admitted_commit(root, message, declared_paths=[])
+        self.assertIn("COMMIT_DECLARED_EMPTY", str(empty.exception))
+        with self.assertRaises(dispatch.DispatchRefused) as unwritten:
+            dispatch.admitted_commit(
+                root,
+                scratch / "absent.txt",
+                declared_paths=["src/other.py", "src/tool.py"],
+            )
+        self.assertIn("COMMIT_MESSAGE_MISSING", str(unwritten.exception))
+        self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+        self.assertEqual(
+            dispatch.staged_index_paths(root), ["src/other.py", "src/tool.py"]
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_hook_refuses_rather_than_admits_when_its_interpreter_cannot_plan(
+        self,
+    ) -> None:
+        root = self.repository()
+        before = self.git(root, "rev-parse", "HEAD")
+        stub = self.scratch() / "python3"
+        stub.write_text(
+            "#!/bin/sh\necho 'ModuleNotFoundError: No module named markdown_it' >&2\n"
+            "exit 3\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        (root / "README.md").write_text("updated\n", encoding="utf-8")
+        self.git(root, "add", "README.md")
+        result = subprocess.run(
+            ["git", "-C", str(root), "commit", "-m", "ordinary docs"],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PLUMBRULE_PYTHON": str(stub)},
+        )
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        for fragment in (str(stub), "No module named markdown_it", "PLUMBRULE_PYTHON"):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, result.stderr)
+        self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+        self.assertEqual("README.md", self.git(root, "diff", "--cached", "--name-only"))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_copied_hook_without_a_toolkit_beside_it_keeps_the_shape_guard_only(
+        self,
+    ) -> None:
+        root = self.repository()
+        scratch = self.scratch()
+        hooks = scratch / "foreign-hooks"
+        hooks.mkdir()
+        hook = hooks / "pre-commit"
+        hook.write_bytes((ROOT / "hooks" / "pre-commit").read_bytes())
+        hook.chmod(0o755)
+        self.git(root, "config", "core.hooksPath", str(hooks))
+        home = scratch / "empty-home"
+        home.mkdir()
+        environment = {
+            name: value
+            for name, value in os.environ.items()
+            if name != "PLUMBRULE_TOOLKIT"
+        }
+        environment["HOME"] = str(home)
+        self.stage_source(root)
+        ordinary = subprocess.run(
+            ["git", "-C", str(root), "commit", "-m", "foreign source"],
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+        self.assertEqual(0, ordinary.returncode, ordinary.stdout + ordinary.stderr)
+        self.assertIn("no toolkit resolves beside this hook", ordinary.stderr)
+        lifecycle = "docs/impl-guides/foreign-guide-20260101-0900.md"
+        (root / lifecycle).parent.mkdir(parents=True)
+        (root / lifecycle).write_text("# Guide\n", encoding="utf-8")
+        self.git(root, "add", "--", lifecycle)
+        refused = subprocess.run(
+            ["git", "-C", str(root), "commit", "-m", "foreign lifecycle"],
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+        self.assertEqual(1, refused.returncode)
+        self.assertIn(lifecycle, refused.stderr)
+
+
+@test_level(E2E_LEVEL)
+class StagedByteBindingTests(unittest.TestCase):
+    """OP-02 (round 29): a stage mutation after a passing plan cannot become a commit."""
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_blob_changed_after_the_plan_refuses_before_any_commit(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        git = CycleStateHookTests.git
+        git(root, "init", "-q")
+        git(root, "config", "user.email", "test@example.invalid")
+        git(root, "config", "user.name", "Binding test")
+        (root / "README.md").write_text("seed\n", encoding="utf-8")
+        git(root, "add", "README.md")
+        git(root, "commit", "-q", "-m", "seed")
+        base = git(root, "rev-parse", "HEAD")
+        path = "docs/audits/review.md"
+        (root / path).parent.mkdir(parents=True)
+        (root / path).write_text(SOURCE_WITH_MARKER, encoding="utf-8")
+        git(root, "add", "--", path)
+        plan = dispatch.derive_staged_gate_plan(root, [path])
+        self.assertTrue(plan.executable, plan)
+        # The gate passed on these bytes; the subject then moves under it.
+        (root / path).write_text(SOURCE_WITH_MARKER + "\nlate edit\n", encoding="utf-8")
+        git(root, "add", "--", path)
+        message = root / "message.txt"
+        message.write_text("docs: stale subject\n", encoding="utf-8")
+        capture = root.parent / f"{root.name}-capture.json"
+        with self.assertRaises(dispatch.DispatchRefused) as refused:
+            dispatch._commit_gated_plan(root, plan, [path], message, base, capture)
+        self.assertIn("commit subject changed", str(refused.exception))
+        self.assertEqual(base, git(root, "rev-parse", "HEAD"))
+        self.assertFalse(capture.exists())
 
 
 @test_level(E2E_LEVEL)
@@ -2006,6 +2214,12 @@ DEFERRED_BY_DECISION = (
     "card's declared file set includes this carrier for any reason and prefixes the recipe "
     "as part of that card's own change"
 )
+# Round 29 (`docs/audits/operator-findings-20260910-0900-flow-enforcement.md`):
+# `progress-status/SKILL.md` and `references/review-areas.md` entered a card's declared
+# file set (IMPL-2 and IMPL-4), which is exactly `DEFERRED_BY_DECISION`'s revisit
+# condition, so both recipes now carry the `<resolved-toolkit>/` prefix and their rows
+# are deleted here: the sweep no longer reports them, and a row kept for a resolved
+# recipe fails `test_every_frozen_residue_row_is_named_and_still_live` by name.
 UNRESOLVED_TOOLKIT_RECIPE_RESIDUE: dict[tuple[str, str], str] = {
     ("ingest-learnings/SKILL.md", "references/finding_guard.py"): DEFERRED_BY_DECISION,
     (
@@ -2013,12 +2227,7 @@ UNRESOLVED_TOOLKIT_RECIPE_RESIDUE: dict[tuple[str, str], str] = {
         "references/learning_report_guard.py",
     ): DEFERRED_BY_DECISION,
     ("operator-brief/SKILL.md", "references/finding_guard.py"): DEFERRED_BY_DECISION,
-    ("progress-status/SKILL.md", "references/finding_guard.py"): DEFERRED_BY_DECISION,
     ("references/baseline-allowlist.md", "tools/probe_runner.py"): MUST_NOT_RESOLVE,
-    (
-        "references/review-areas.md",
-        "tools/skill_payload_budget.py",
-    ): DEFERRED_BY_DECISION,
     (
         "references/review-lifecycle.md",
         "tools/skill_payload_budget.py",
@@ -2316,6 +2525,8 @@ class InstalledToolkitRecipeSweepTests(unittest.TestCase):
         # which reads as an unclaimed backlog item rather than a decision anyone made.
         # IMPL-26 records the decision structurally: no residue row uses `OPEN_WORK` any
         # more, and exactly the six named carriers hold `DEFERRED_BY_DECISION` instead.
+        # Round 29's IMPL-2 and IMPL-4 own two of those carriers and prefixed their
+        # recipes, so four remain: the revisit condition was met, not waived.
         still_open_work = {
             row
             for row, revisit in UNRESOLVED_TOOLKIT_RECIPE_RESIDUE.items()
@@ -2337,8 +2548,6 @@ class InstalledToolkitRecipeSweepTests(unittest.TestCase):
                     "references/learning_report_guard.py",
                 ),
                 ("operator-brief/SKILL.md", "references/finding_guard.py"),
-                ("progress-status/SKILL.md", "references/finding_guard.py"),
-                ("references/review-areas.md", "tools/skill_payload_budget.py"),
                 (
                     "references/review-lifecycle.md",
                     "tools/skill_payload_budget.py",

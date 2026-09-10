@@ -10,6 +10,7 @@ import os
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -1343,6 +1344,36 @@ class CodexWaveCloseTests(unittest.TestCase):
             git(first.root, "rev-list", "--count", f"{first.base}..HEAD"), "2"
         )
 
+    def test_the_producing_commit_takes_the_checked_route_past_the_source_hook(
+        self,
+    ) -> None:
+        # OP-02 (round 29): with the shipped hook active in every worktree of the
+        # repository, an ordinary commit of a writer's source is refused, while the
+        # close's producing commit — the checked verbatim route — still lands.
+        fixture = CloseFixture(self)
+        hooks = Path(subject.__file__).resolve().parents[1] / "hooks"
+        git(fixture.root, "config", "core.hooksPath", str(hooks))
+        writer = fixture.prepared.agents[0]
+        git(writer.worktree, "add", "--all", "--")
+        refused = subprocess.run(
+            ["git", "-C", str(writer.worktree), "commit", "-q", "-m", "ordinary"],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**os.environ, "PLUMBRULE_PYTHON": sys.executable},
+        )
+        self.assertEqual(1, refused.returncode, refused.stdout + refused.stderr)
+        self.assertIn("--commit-index", refused.stderr)
+
+        result = fixture.producing_commits()
+
+        self.assertEqual(2, len(result["writers"]))
+        for closed in result["writers"]:
+            self.assertNotEqual(fixture.base, closed["producing_commit"])
+        self.assertEqual(
+            git(fixture.root, "rev-list", "--count", f"{fixture.base}..HEAD"), "2"
+        )
+
     def test_a_commit_that_does_not_deliver_the_captured_bytes_refuses(self) -> None:
         fixture = CloseFixture(self)
         measured = round_evidence.capture
@@ -1368,9 +1399,16 @@ class CodexWaveCloseTests(unittest.TestCase):
                 worktrees=fixture.wave.worktrees,
                 message_files=fixture.messages,
             )
-        self.assertIn("CODEX_WAVE_CLOSE_TREE", str(raised.exception))
+        # OP-02 (round 29): the checked commit route refuses the phantom entry
+        # before any commit exists — the index never held it — so the earlier
+        # post-commit tree check is no longer the first line of defence.
+        self.assertIn("CODEX_WAVE_CLOSE_COMMIT", str(raised.exception))
+        self.assertIn("COMMIT_INDEX_MISMATCH", str(raised.exception))
+        self.assertIn("never-written.py", str(raised.exception))
         self.assertIn("Agent 1", str(raised.exception))
         self.assertEqual(git(fixture.root, "rev-parse", "HEAD"), fixture.base)
+        writer = fixture.prepared.agents[0]
+        self.assertEqual(git(writer.worktree, "rev-parse", "HEAD"), fixture.base)
 
     def test_the_integration_invocation_refuses_an_unusable_integration_base(
         self,

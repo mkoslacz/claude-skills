@@ -608,6 +608,7 @@ class StubToolkitFixture(GitFixture):
         "tier_honouring.py",
         "context_budget_rerecord.py",
         "wave_driver.py",
+        "lifecycle_gate_dispatch.py",
     )
     DEFAULT_SKIP_ARGUMENTS = tuple(
         argument
@@ -769,6 +770,57 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         result = json.loads(out)
         self.assertEqual("re-test", result["failed_step"])
         self.assertEqual([], self.calls())
+
+    def final_close(self) -> tuple[int, dict[str, Any]]:
+        """A final-wave close whose commit step is live rather than skipped."""
+
+        (self.root / "install.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (self.root / "install.sh").chmod(0o755)
+        message = self.directory / "final-message.txt"
+        message.write_text("chore: final wave\n", encoding="utf-8")
+        return self.close("--final", "--message-file", str(message))
+
+    def commit_step(self, result: dict[str, Any]) -> dict[str, Any]:
+        return next(step for step in result["steps"] if step["step"] == "commit")
+
+    def test_the_final_commit_step_takes_the_checked_route_for_a_staged_index(
+        self,
+    ) -> None:
+        # OP-02 (round 29): the final wave's commit is the dispatcher's checked
+        # verbatim route, never an ordinary `git commit` the source hook refuses.
+        (self.root / "src" / "a.py").write_text("# staged by the integrator\n")
+        git(self.root, "add", "--", "src/a.py")
+        code, result = self.final_close()
+        self.assertEqual(0, code, result)
+        self.assertEqual("ok", self.commit_step(result)["status"])
+        dispatcher_calls = [
+            call
+            for call in self.calls()
+            if call["tool"] == "lifecycle_gate_dispatch.py"
+        ]
+        self.assertEqual(1, len(dispatcher_calls), self.calls())
+        argv = dispatcher_calls[0]["argv"]
+        self.assertIn("--commit-index", argv)
+        self.assertIn("--message-file", argv)
+        self.assertEqual("--root", argv[0])
+        self.assertEqual(self.root.resolve(), Path(argv[1]).resolve())
+
+    def test_a_resumed_final_close_reports_an_empty_index_commit_as_done(self) -> None:
+        # Nothing staged is the state a resumed close finds after its own commit
+        # landed: the step is reported done, and no dispatcher call is made for it.
+        code, result = self.final_close()
+        self.assertEqual(0, code, result)
+        step = self.commit_step(result)
+        self.assertEqual("ok", step["status"])
+        self.assertIn("done", step["detail"])
+        self.assertEqual(
+            [],
+            [
+                call
+                for call in self.calls()
+                if call["tool"] == "lifecycle_gate_dispatch.py"
+            ],
+        )
 
     def test_malformed_skip_declarations_refuse_before_any_step_runs(self) -> None:
         cases = (

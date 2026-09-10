@@ -1383,7 +1383,11 @@ class RoundCloseReplayTests(unittest.TestCase):
             self.ledger.read_text(encoding="utf-8") + "\nchanged\n",
             encoding="utf-8",
         )
-        self.assertIn("staged or working-tree changes", self.refusal())
+        self.assertEqual(
+            self.refusal(),
+            "round close blocked: replay/ledger: committed ledger path has staged "
+            "or working-tree changes\n",
+        )
 
     def test_spent_bound_prevents_a_resumed_launch(self) -> None:
         self.prepare_committed_resume(spent=50, bound=50)
@@ -1598,6 +1602,247 @@ class RoundCloseContractTests(unittest.TestCase):
         self.assertIn("round-N/", readme)
         self.assertIn("tools/round_close.py retain", readme)
         self.assertIn("never a state store", readme)
+
+
+PROGRESS_GUIDE = """# Guide
+
+**Goal doc:** none
+**Parent cycle:** none
+
+### IMPL-01: First
+
+**Wave:** 1
+
+**Source:** `docs/audits/review.md#OP-01`
+
+### IMPL-02: Second
+
+**Wave:** 2
+
+**Source:** `docs/audits/review.md#OP-01`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#OP-01`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/fixture-impl-guide-20260101-0900.md`
+"""
+
+PROGRESS_IMPLEMENTATION = """# Implementation Report — fixture
+
+**Delivery round:** 1 of 5
+**Source:** `docs/impl-guides/fixture-impl-guide-20260101-0900.md`, `none`
+
+## Summary
+- **Runtime and workspace mode:** Claude harness; isolated worktree
+- **Reasoning tier applied:** Workstream A: high/default → `opus-5` at `xhigh`
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/fixture-impl-guide-20260101-0900.md#IMPL-01` | implemented | abc123 |
+
+## Handoff
+- Source: `docs/impl-guides/fixture-impl-guide-20260101-0900.md`
+- Scope: `docs/impl-guides/fixture-impl-guide-20260101-0900.md#IMPL-01`
+- State: `implemented`
+- Evidence: `abc123`
+- Next: `/impl-verify docs/impl-guides/fixture-impl-guide-20260101-0900.md docs/impl-guides/fixture-impl-guide-20260101-0900-impl-report-20260101-1000.md`
+"""
+
+PROGRESS_VERIFICATION = """# Verification — fixture
+
+**Delivery round:** 1 of 5
+**Source:** `docs/impl-guides/fixture-impl-guide-20260101-0900.md`, `docs/impl-guides/fixture-impl-guide-20260101-0900-impl-report-20260101-1000.md`, `none`
+**Previous verification-chain head:** `none`
+
+## Summary
+- **Reasoning tier applied:** verification final/default → `opus-5` at `xhigh`
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/fixture-impl-guide-20260101-0900.md#IMPL-01` | verified | independent re-run |
+| `docs/impl-guides/fixture-impl-guide-20260101-0900.md#IMPL-02` | not checked | not re-measured this pass |
+
+## Handoff
+- Source: `docs/impl-guides/fixture-impl-guide-20260101-0900.md`
+- Scope: `docs/impl-guides/fixture-impl-guide-20260101-0900.md#{IMPL-01,IMPL-02}`
+- State: `verified`
+- Evidence: `independent re-run`
+- Next: `none`
+"""
+
+
+class RoundCloseProgressTests(GitFixture):
+    """OP-02 (round 29): the progress display is derived, never passed in."""
+
+    GUIDE = "docs/impl-guides/fixture-impl-guide-20260101-0900.md"
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / "docs" / "audits").mkdir(parents=True)
+        (self.root / "docs" / "impl-guides").mkdir(parents=True)
+        (self.root / "docs" / "audits" / "review.md").write_text(
+            REPORT.format(name="review.md"), encoding="utf-8"
+        )
+        (self.root / self.GUIDE).write_text(PROGRESS_GUIDE, encoding="utf-8")
+        (self.root / "version.txt").write_text("14.0.0\n", encoding="utf-8")
+        self.commit("guide")
+
+    def with_reports(self) -> None:
+        stem = "docs/impl-guides/fixture-impl-guide-20260101-0900"
+        (self.root / f"{stem}-impl-report-20260101-1000.md").write_text(
+            PROGRESS_IMPLEMENTATION, encoding="utf-8"
+        )
+        (self.root / f"{stem}-verify-report-20260101-1100.md").write_text(
+            PROGRESS_VERIFICATION, encoding="utf-8"
+        )
+        self.commit("reports")
+
+    def rows(self, rendered: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        return {row["level"]: row for row in rendered["rows"]}
+
+    def test_a_guide_with_no_report_renders_derived_zeros_and_named_unavailables(
+        self,
+    ) -> None:
+        rendered = subject.render_progress(self.root, self.GUIDE)
+        rows = self.rows(rendered)
+        self.assertEqual(
+            list(subject.PROGRESS_LEVELS), [r["level"] for r in rendered["rows"]]
+        )
+        self.assertEqual(
+            ("0", "2", "0%"), tuple(rows["plan"][k] for k in ("done", "of", "%"))
+        )
+        self.assertEqual("1 of 2", rows["wave / stage"]["position"])
+        self.assertEqual("0 of 5 (counted)", rows["repair round"]["position"])
+        self.assertIn("outside a Goal package", rows["outcome round"]["reason"])
+        self.assertIn("outside a Review Cycle", rows["open — this cycle"]["reason"])
+        self.assertEqual("1", rows["open — repository"]["done"])
+        self.assertEqual(
+            "0 done / 0 running / unavailable planned", rows["rounds"]["position"]
+        )
+        display = rendered["display"]
+        self.assertTrue(
+            display.startswith("# Progress — fixture-impl-guide-20260101-0900\n")
+        )
+        self.assertIn(
+            "\n**ELI5:** wave 1 of 2, 0 of 2 cards independently verified; 0 attempted; no round is running\n",
+            display,
+        )
+        self.assertIn(
+            "**Delegated implementer:** unavailable — no implementation report yet",
+            display,
+        )
+        self.assertIn(
+            "Card outcomes: not attempted 2. Open IV: 0. Open EFF: 0.", display
+        )
+        self.assertIsNotNone(subject.PROGRESS_STATUS_LINE.fullmatch(rendered["eli5"]))
+
+    def test_reports_move_every_derived_row_and_the_eli5_line(self) -> None:
+        self.with_reports()
+        rendered = subject.render_progress(self.root, self.GUIDE)
+        rows = self.rows(rendered)
+        self.assertEqual(
+            ("1", "2", "50%"), tuple(rows["plan"][k] for k in ("done", "of", "%"))
+        )
+        self.assertEqual("2 of 2", rows["wave / stage"]["position"])
+        self.assertEqual("1 of 5", rows["repair round"]["position"])
+        self.assertEqual(
+            ("1", "1"), (rows["repair round"]["done"], rows["repair round"]["of"])
+        )
+        self.assertEqual(("1", "2"), (rows["cards"]["done"], rows["cards"]["of"]))
+        self.assertEqual(
+            ("1", "2"),
+            (rows["taken this round"]["done"], rows["taken this round"]["of"]),
+        )
+        self.assertEqual(
+            ("1", "2"),
+            (rows["closed this cycle"]["done"], rows["closed this cycle"]["of"]),
+        )
+        self.assertEqual(
+            "1 done / 0 running / unavailable planned", rows["rounds"]["position"]
+        )
+        display = rendered["display"]
+        self.assertIn(
+            "**ELI5:** wave 2 of 2, 1 of 2 cards independently verified; 1 attempted; no round is running",
+            display,
+        )
+        self.assertIn(
+            "**Chain head:** `docs/impl-guides/fixture-impl-guide-20260101-0900-verify-report-20260101-1100.md`",
+            display,
+        )
+        self.assertIn(
+            "**Delegated implementer:** Claude harness; isolated worktree", display
+        )
+        self.assertIn("`opus-5` at `xhigh`", display)
+        self.assertIn("verified 1", display)
+        self.assertIn("Open IV: 0. Open EFF: 0.", display)
+
+    def test_the_cli_prints_the_display_and_observe_render_writes_the_derived_line(
+        self,
+    ) -> None:
+        self.with_reports()
+        code, out, err = drive(
+            "progress", "--root", str(self.root), "--guide", self.GUIDE
+        )
+        self.assertEqual(0, code, err)
+        self.assertTrue(out.startswith("# Progress — "), out[:80])
+        self.assertIn("| plan |", out)
+        ledger = self.root / "ledger.md"
+        ledger.write_text(LEDGER, encoding="utf-8")
+        result = succeeds(
+            self,
+            "observe",
+            "--root",
+            str(self.root),
+            "--ledger",
+            str(ledger),
+            "--iter",
+            "0",
+            "--delivery-round",
+            "1",
+            "--phase",
+            "implement",
+            "--guide",
+            self.GUIDE,
+            "--round-cost",
+            "1",
+            "--progress-render",
+            "--gate",
+            "none",
+            "--terminator",
+            "none",
+        )
+        self.assertIn("progress_display", result)
+        self.assertEqual(
+            "**ELI5:** wave 2 of 2, 1 of 2 cards independently verified; 1 attempted; no round is running",
+            subject.read_progress_cell(ledger),
+        )
+        refused = refuses(
+            self,
+            "observe",
+            "--root",
+            str(self.root),
+            "--ledger",
+            str(ledger),
+            "--iter",
+            "0",
+            "--delivery-round",
+            "1",
+            "--phase",
+            "implement",
+            "--guide",
+            self.GUIDE,
+            "--round-cost",
+            "1",
+            "--gate",
+            "none",
+            "--terminator",
+            "none",
+        )
+        self.assertIn("exactly one of --progress or --progress-render", refused)
 
 
 if __name__ == "__main__":

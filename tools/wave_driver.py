@@ -1007,11 +1007,29 @@ def close(
                 else deferred(name, "not the final wave; pass --final")
             )
         elif name == "commit":
-            step = (
-                shell(name, ["git", "commit", "--file", str(inputs.message_file)])
-                if inputs.message_file is not None and inputs.final
-                else deferred(name, "round_close.py integrate owns the writer commits")
-            )
+            if inputs.message_file is None or not inputs.final:
+                step = deferred(
+                    name, "round_close.py integrate owns the writer commits"
+                )
+            elif not _git(root, "diff", "--cached", "--name-only"):
+                # A resumed close finds this step's commit already in the tree; an
+                # empty index is that state, reported done rather than re-committed.
+                step = StepResult(
+                    name,
+                    "ok",
+                    exit_code=0,
+                    detail="done: nothing is staged, the commit is already in the tree",
+                )
+            else:
+                step = python_tool(
+                    name,
+                    "lifecycle_gate_dispatch.py",
+                    "--root",
+                    str(root),
+                    "--commit-index",
+                    "--message-file",
+                    str(inputs.message_file),
+                )
         elif name == "collect":
             if not inputs.captures or inputs.admitted_head is None:
                 step = deferred(name, "no --capture or --admitted-head declared")
