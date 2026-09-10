@@ -43,8 +43,9 @@ second state store.
 
 ## Shared brain memory
 
-Resolve `vault_root` only from
-`${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json`. For relevant work, read
+Resolve `vault_root` from `brain_memory.vault_root` in
+`${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json`; setup and doctor retain the legacy
+`brain-memory/config.json` fallback. For relevant work, read
 `AI/__manifest.md`, `AI/Working-Agreement.md`, and `AI/Owner-Profile.md`, then search
 `AI/Sessions/` before starting from zero. Durable decisions and non-obvious outcomes are consciously
 routed to their canonical source and recorded once under `AI/Sessions/`. Never write to

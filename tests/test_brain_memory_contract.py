@@ -771,7 +771,7 @@ session_contract_cutover: 2026-01-01-0000
                 "--max-results",
                 "1",
                 "--max-bytes",
-                "256",
+                "4096",
                 "--repo-root",
                 f"fixture={repo}",
             )
@@ -790,7 +790,7 @@ session_contract_cutover: 2026-01-01-0000
             self.assertEqual(payload["index"]["state"], "stale")
             self.assertEqual(payload["index"]["note_drift"], 2)
             self.assertFalse(payload["index"]["body_read"])
-            self.assertLessEqual(payload["limits"]["returned_content_bytes"], 256)
+            self.assertLessEqual(payload["limits"]["returned_content_bytes"], 4096)
 
             _, unresolved = self.run_cli(
                 "retrieve",
@@ -804,6 +804,58 @@ session_contract_cutover: 2026-01-01-0000
                 unresolved["active_answers"][0]["answer_status"],
                 "current-unresolved",
             )
+
+    def test_retrieval_budget_counts_actual_answer_objects_and_oversized_metadata(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            notes = {
+                "2026-09-10-1200-codex-large-topic.md": self.note(
+                    topic="budgetprobe " + "x" * 10_000
+                ),
+                "2026-09-10-1300-codex-large-summary.md": self.note(
+                    topic="budgetprobe summary"
+                ).replace(
+                    'semantic_summary: "budgetprobe summary current evidence"',
+                    "semantic_summary: " + json.dumps('zażółć \\"\n' * 1000),
+                ),
+            }
+            vault = self.make_vault(Path(directory), notes)
+            for budget in (256, 4096, 12000):
+                with self.subTest(budget=budget):
+                    result, payload = self.run_cli(
+                        "retrieve",
+                        vault,
+                        "--query",
+                        "budgetprobe",
+                        "--max-bytes",
+                        str(budget),
+                    )
+                    self.assertEqual(
+                        result.returncode, 0, result.stdout + result.stderr
+                    )
+                    answers = payload["active_answers"] + payload["excluded_superseded"]
+                    actual = sum(
+                        len(
+                            json.dumps(
+                                item, ensure_ascii=False, separators=(",", ":")
+                            ).encode()
+                        )
+                        for item in answers
+                    )
+                    self.assertLessEqual(actual, budget)
+                    self.assertEqual(
+                        payload["limits"]["returned_content_bytes"], actual
+                    )
+                    self.assertEqual(payload["matches"], 2)
+                    self.assertEqual(
+                        len(answers) + payload["limits"]["omitted_by_content_budget"], 2
+                    )
+                    if budget == 256:
+                        self.assertEqual(answers, [])
+                    else:
+                        self.assertTrue(answers)
+                        self.assertTrue(answers[0]["summary"])
 
     def test_optional_reuse_is_checked_only_when_declared(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

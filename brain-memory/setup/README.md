@@ -135,6 +135,10 @@ Ograniczony, bezstanowy odczyt sesji i stały benchmark używają interpretera z
 
 Pierwsza komenda zwraca dokładne refy active i osobno superseded, stan provenance, drift indeksu
 oraz wiek snapshotu Current State. Czyta tylko frontmatter indeksu; nie tworzy cache'u ani rejestru.
+`--max-bytes` ogranicza sumę rozmiarów zwróconych obiektów odpowiedzi (kompaktowy UTF-8 JSON),
+włącznie z ich metadanymi; otaczający raport kontrolny jest osobno. Za duży obiekt jest pomijany
+z licznikiem `omitted_by_content_budget`, a liczba dopasowań pozostaje widoczna. Streszczenie
+może być skrócone, lecz identyfikatory dowodów nie są obcinane.
 Benchmark używa wyłącznie katalogów tymczasowych i usuwa je po pomiarze. Gdy zapisany runtime stał
 się niedostępny, `--retrieve` zachowuje ograniczony leksykalny fallback, ale jawnie oznacza wynik
 jako `partial` oraz freshness, supersession i provenance jako `unavailable`; benchmark i pełna

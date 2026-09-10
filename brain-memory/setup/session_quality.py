@@ -1101,7 +1101,7 @@ def _result_item(
     today: dt.date,
     stale_days: int,
     remaining_bytes: int,
-) -> tuple[dict[str, Any], int]:
+) -> tuple[dict[str, Any] | None, int]:
     note_date = _parse_date(note.frontmatter.get("date"))
     age = (today - note_date).days if note_date else None
     freshness = "unknown" if age is None else "stale" if age > stale_days else "fresh"
@@ -1123,18 +1123,12 @@ def _result_item(
     summary = (
         note.frontmatter.get("semantic_summary") or note.frontmatter.get("topic") or ""
     )
-    summary_text = str(summary)
-    encoded = summary_text.encode("utf-8")
-    if len(encoded) > remaining_bytes:
-        encoded = encoded[:remaining_bytes]
-        summary_text = encoded.decode("utf-8", errors="ignore")
-    used = len(summary_text.encode("utf-8"))
-    return {
+    item = {
         "ref": note.ref,
         "match_route": match_route,
         "date": note_date.isoformat() if note_date else None,
         "topic": note.frontmatter.get("topic"),
-        "summary": summary_text,
+        "summary": "",
         "answer_status": answer_status,
         "freshness": {"state": freshness, "age_days": age},
         "supersession": {
@@ -1144,7 +1138,22 @@ def _result_item(
         "provenance": provenance,
         "delivery_binding": delivery_binding,
         "reuse": reuse,
-    }, used
+    }
+    used = len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode())
+    if used > remaining_bytes:
+        return None, 0
+    summary_text = str(summary)
+    low, high = 0, len(summary_text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        size = len(json.dumps(summary_text[:middle], ensure_ascii=False).encode()) - 2
+        if used + size <= remaining_bytes:
+            low = middle
+        else:
+            high = middle - 1
+    item["summary"] = summary_text[:low]
+    used += len(json.dumps(summary_text[:low], ensure_ascii=False).encode()) - 2
+    return item, used
 
 
 def retrieve(
@@ -1201,6 +1210,7 @@ def retrieve(
     active_ranked = [item for item in ranked if item[1].ref not in inbound]
     superseded_ranked = [item for item in ranked if item[1].ref in inbound]
     content_used = 0
+    omitted_by_budget = 0
     active: list[dict[str, Any]] = []
     for _, note, match_route in active_ranked[:max_results]:
         item, used = _result_item(
@@ -1214,6 +1224,9 @@ def retrieve(
             stale_days=stale_days,
             remaining_bytes=max(0, max_bytes - content_used),
         )
+        if item is None:
+            omitted_by_budget += 1
+            continue
         active.append(item)
         content_used += used
     excluded: list[dict[str, Any]] = []
@@ -1229,6 +1242,9 @@ def retrieve(
             stale_days=stale_days,
             remaining_bytes=max(0, max_bytes - content_used),
         )
+        if item is None:
+            omitted_by_budget += 1
+            continue
         excluded.append(item)
         content_used += used
     return {
@@ -1241,6 +1257,8 @@ def retrieve(
             "max_results": max_results,
             "max_content_bytes": max_bytes,
             "returned_content_bytes": content_used,
+            "content_scope": "sum of compact UTF-8 JSON answer objects, including metadata",
+            "omitted_by_content_budget": omitted_by_budget,
             "stale_days": stale_days,
         },
         "index": _index_status(

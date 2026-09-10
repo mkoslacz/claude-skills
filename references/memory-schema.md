@@ -101,12 +101,18 @@ The query must be non-empty. Session files remain the authority. The command
 reads only `AI/Sessions/__index.md` frontmatter to expose count/date drift, derives inbound
 `supersedes` edges from session frontmatter, excludes replaced answers from `active_answers`, and
 returns them separately with their replacing refs. It creates no index, registry or cache.
+The byte budget covers the compact UTF-8 JSON answer objects, including their metadata;
+the control envelope is separate. Oversized objects are omitted with
+`omitted_by_content_budget`, while the actual match count remains visible. A summary may be
+shortened to fit; evidence identities are never cut into misleading fragments.
 
 Every returned delivery state is separate from its evidence state. A repository that is not mapped
 on this host is `unresolved-repository`; a mapped repository with an invalid object is
 `invalid-git-object`; a missing committed report is `missing-report`. `plan`, `report` and `verify`
-roles require both a commit and role-appropriate committed path. A commit-only `change` ref proves
-only that commit. Existing vault bytes or change evidence cannot by themselves preserve an
+roles require both a commit and a committed file. This establishes reference resolution and
+the declared role; the agent still opens and re-verifies the evidence before trusting its
+delivery claim. A commit-only `change` ref proves only that commit. Existing vault bytes or
+change evidence cannot by themselves preserve an
 effective `verified` state. Paths are repository-relative and may contain neither traversal nor an
 absolute path; refs are passed as process arguments, never shell source.
 

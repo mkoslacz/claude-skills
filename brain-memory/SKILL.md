@@ -244,8 +244,10 @@ window. An unknown future contract produces a warning instead of a failure.
 
 The doctor uses a real safe YAML parser: block and flow collections are accepted, while malformed
 YAML, duplicate keys, invalid field types and unsafe constructors are refused. Repository-local
-`plan:repo:`, `report:repo:` and `verify:repo:` evidence proves its role only when both the commit
-and the committed path resolve; a commit-only `change:repo:` proves a change, not verification.
+`plan:repo:`, `report:repo:` and `verify:repo:` refs require both the commit and a committed
+file; a commit-only `change:repo:` proves only a change. The reader checks local ref existence
+and the declared role, not the report’s semantic correctness. Open the cited evidence and
+re-verify its claim before relying on a delivery state.
 Unavailable repositories remain explicitly unresolved. Never turn an unresolved or differently
 scoped ref into an effective `verified`, `merged` or `deployed` claim.
 
