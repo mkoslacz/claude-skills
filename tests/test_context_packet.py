@@ -118,6 +118,23 @@ class LosslessContextPacketTests(unittest.TestCase):
         self.assertEqual(packet["decision"], "packet")
         return packet
 
+    def protected_request(self) -> dict[str, Any]:
+        return {
+            "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
+            "root": str(self.root.resolve()),
+            "toolkit_root": str(Path(__file__).resolve().parents[1]),
+            "expected_base": self.commit,
+            "source_paths": [
+                "docs/impl-guides/guide.md",
+                "docs/audits/source.md",
+            ],
+            "envelope": {
+                "task_class": "verification",
+                "execution_owner": "verifier:fixture",
+            },
+            "instruction": "Verify the admitted implementation.",
+        }
+
     def test_exact_committed_bytes_digests_coverage_and_package_tuple(self) -> None:
         packet = self.packet()
         artifacts = {item["path"]: item for item in packet["artifacts"]}
@@ -916,6 +933,99 @@ class LosslessContextPacketTests(unittest.TestCase):
                 self.assertNotIn(rejected, context_packet.RECOVERY_CONTRACT)
         self.assertNotIn(str(self.root), prefix)
         self.assertNotIn(self.commit, prefix)
+
+    def test_protected_payload_binds_sources_without_copying_their_meaning(self) -> None:
+        request = self.protected_request()
+        payload, binding = context_packet.protected_payload(request)
+        self.assertTrue(payload.startswith(context_packet.full_worker_prefix()))
+        self.assertNotIn(b"Exact rows cite E-01", payload)
+        self.assertIn(b"open every exact original Markdown path", payload)
+        self.assertEqual(
+            [row["path"] for row in binding["source_tuple"]],
+            request["source_paths"],
+        )
+        self.assertEqual(
+            context_packet.validate_protected_payload(request, payload, binding),
+            binding,
+        )
+
+    def test_protected_payload_refuses_duplicate_reordered_and_extra_sources(self) -> None:
+        request = self.protected_request()
+        payload, binding = context_packet.protected_payload(request)
+        duplicate = {**request, "source_paths": [request["source_paths"][0]] * 2}
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused, "PROTECTED_SOURCE_TUPLE_DUPLICATE"
+        ):
+            context_packet.protected_payload(duplicate)
+        for paths in (
+            list(reversed(request["source_paths"])),
+            [*request["source_paths"], "docs/extra.md"],
+        ):
+            with (
+                self.subTest(paths=paths),
+                self.assertRaisesRegex(
+                    context_packet.PacketRefused,
+                    "PROTECTED_SOURCE_TUPLE_MISMATCH",
+                ),
+            ):
+                context_packet.validate_protected_payload(
+                    {**request, "source_paths": paths}, payload, binding
+                )
+
+    def test_protected_payload_refuses_truncation_mutation_and_dirty_source(self) -> None:
+        request = self.protected_request()
+        payload, binding = context_packet.protected_payload(request)
+        prefix = context_packet.full_worker_prefix()
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused, "PROTECTED_PREFIX_INCOMPLETE"
+        ):
+            context_packet.validate_protected_payload(
+                request, payload[len(prefix) // 2 :], binding
+            )
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused,
+            "PROTECTED_PAYLOAD_CHANGED_AFTER_PREPARATION",
+        ):
+            context_packet.validate_protected_payload(
+                request, payload + b"changed", binding
+            )
+        self.write("docs/audits/source.md", SOURCE + "\nchanged\n")
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused,
+            "PROTECTED_TARGET_CHANGED_AFTER_PREPARATION",
+        ):
+            context_packet.validate_protected_payload(request, payload, binding)
+
+    def test_protected_payload_cli_writes_payload_and_binding(self) -> None:
+        external = tempfile.TemporaryDirectory()
+        self.addCleanup(external.cleanup)
+        output_root = Path(external.name)
+        context = output_root / "protected-context.json"
+        prompt = output_root / "protected-prompt.txt"
+        binding = output_root / "protected-binding.json"
+        context.write_text(
+            json.dumps({"protected_dispatch": self.protected_request()}),
+            encoding="utf-8",
+        )
+        stdout = io.StringIO()
+        with patch("sys.stdout", stdout):
+            status = context_packet.main(
+                [
+                    "protected-payload",
+                    "--context",
+                    str(context),
+                    "--output",
+                    str(prompt),
+                    "--binding-output",
+                    str(binding),
+                ]
+            )
+        self.assertEqual(status, 0, stdout.getvalue())
+        expected, expected_binding = context_packet.protected_payload(
+            self.protected_request()
+        )
+        self.assertEqual(prompt.read_bytes(), expected)
+        self.assertEqual(json.loads(binding.read_text()), expected_binding)
 
 
 if __name__ == "__main__":

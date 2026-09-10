@@ -14,7 +14,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from contextlib import closing, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -453,8 +453,10 @@ class CodexThreadTests(unittest.TestCase):
             "read-only",
             "--effort",
             "ultra",
-            "--prompt",
-            "verify fixture",
+            "--prompt-file",
+            str(self.directory / "verifier-prompt.txt"),
+            "--payload-binding",
+            str(self.directory / "verifier-payload-binding.json"),
             "--log",
             str(log),
             "--launch-context",
@@ -476,8 +478,145 @@ class CodexThreadTests(unittest.TestCase):
         call = round_evidence.read_calls(self.directory / "verifier-calls.json")[0]
         self.assertEqual(call["argv"], command + ["--socket", SOCKET_NAME])
         self.assertEqual(call["provenance"], "verification")
+        dispatch = call["dispatch_payload_binding"]
+        prompt = (self.directory / "verifier-prompt.txt").read_bytes()
+        self.assertEqual(dispatch["payload_sha256"], hashlib.sha256(prompt).hexdigest())
+        self.assertEqual(dispatch["payload_bytes"], len(prompt))
+        self.assertEqual(
+            [row["path"] for row in dispatch["source_tuple"]],
+            ["guide.md", "implementation-report.md"],
+        )
+        self.assertEqual(dispatch["native_message"], "opaque")
         self.assertEqual(set(call).intersection({"agent"}), set())
         self.assertFalse((self.directory / "tier-resolution.json").exists())
+
+    def protected_main_case(
+        self,
+        name: str,
+        *,
+        mutate_context=None,
+        mutate_prompt=None,
+        mutate_target=None,
+        include_binding: bool = True,
+    ):
+        case = self.directory / name
+        case.mkdir()
+        _, context = verifier_launch_fixture(case)
+        prompt = case / "verifier-prompt.txt"
+        binding = case / "verifier-payload-binding.json"
+        if mutate_context is not None:
+            metadata = json.loads(context.read_text(encoding="utf-8"))
+            mutate_context(metadata)
+            context.write_text(json.dumps(metadata), encoding="utf-8")
+        if mutate_prompt is not None:
+            mutate_prompt(prompt)
+        if mutate_target is not None:
+            metadata = json.loads(context.read_text(encoding="utf-8"))
+            mutate_target(Path(metadata["protected_dispatch"]["root"]))
+        argv = [
+            "--cd",
+            str(case),
+            "--task-class",
+            "verification",
+            "--orchestrator-runtime",
+            "codex",
+            "--model",
+            "gpt-5.6-sol",
+            "--sandbox",
+            "read-only",
+            "--effort",
+            "ultra",
+            "--prompt-file",
+            str(prompt),
+            "--log",
+            str(case / "events.jsonl"),
+            "--launch-context",
+            str(context),
+        ]
+        if include_binding:
+            argv += ["--payload-binding", str(binding)]
+        server = Mock()
+        transport = Mock(
+            return_value=(
+                {
+                    "threadId": "recorded-thread",
+                    "path": str(case / "rollout.jsonl"),
+                    "status": "completed",
+                },
+                0,
+            )
+        )
+        with (
+            patch.object(subject, "AppServer", return_value=server),
+            patch.object(subject, "run_thread", transport),
+            patch.object(subject, "record_launch") as record_launch,
+            patch.object(subject, "bind_verifier_native"),
+            redirect_stdout(io.StringIO()),
+        ):
+            status = subject.main(argv)
+        return status, transport, record_launch
+
+    def test_protected_main_validates_the_actual_payload_before_transport(self):
+        status, transport, record_launch = self.protected_main_case("valid-binding")
+        self.assertEqual(status, 0)
+        self.assertEqual(transport.call_count, 1)
+        self.assertEqual(record_launch.call_count, 1)
+        sent = transport.call_args.kwargs["prompt"].encode("utf-8")
+        retained = record_launch.call_args.kwargs["dispatch_payload_binding"]
+        self.assertEqual(retained["payload_sha256"], hashlib.sha256(sent).hexdigest())
+        self.assertEqual(retained["payload_bytes"], len(sent))
+
+    def test_protected_main_refuses_each_invalid_binding_before_transport(self):
+        def reorder(metadata):
+            metadata["protected_dispatch"]["source_paths"].reverse()
+
+        cases = (
+            (
+                "truncated-prefix",
+                {},
+                lambda path: path.write_bytes(path.read_bytes()[12:]),
+                "PROTECTED_PREFIX_INCOMPLETE",
+            ),
+            (
+                "wrong-tuple",
+                {"mutate_context": reorder},
+                None,
+                "PROTECTED_SOURCE_TUPLE_MISMATCH",
+            ),
+            (
+                "changed-payload",
+                {},
+                lambda path: path.write_bytes(path.read_bytes() + b"changed"),
+                "PROTECTED_PAYLOAD_CHANGED_AFTER_PREPARATION",
+            ),
+            (
+                "changed-source",
+                {
+                    "mutate_target": lambda root: (root / "guide.md").write_text(
+                        "changed", encoding="utf-8"
+                    )
+                },
+                None,
+                "PROTECTED_TARGET_CHANGED_AFTER_PREPARATION",
+            ),
+            (
+                "missing-binding",
+                {"include_binding": False},
+                None,
+                "PROTECTED_PAYLOAD_BINDING_REQUIRED",
+            ),
+        )
+        for name, kwargs, prompt_mutation, diagnostic in cases:
+            if prompt_mutation is not None:
+                kwargs["mutate_prompt"] = prompt_mutation
+            with self.subTest(case=name), redirect_stderr(io.StringIO()) as stderr:
+                status, transport, record_launch = self.protected_main_case(
+                    name, **kwargs
+                )
+            self.assertEqual(status, 1)
+            self.assertEqual(transport.call_count, 0)
+            self.assertEqual(record_launch.call_count, 0)
+            self.assertIn(diagnostic, stderr.getvalue())
 
     def test_cross_host_verifier_refuses_before_log_or_daemon_launch(self):
         _, context = verifier_launch_fixture(

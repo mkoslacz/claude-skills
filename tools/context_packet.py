@@ -51,6 +51,34 @@ SHORTCUT_REFERENCE = re.compile(r"\[([^\]\r\n]+)\](?![\[(])")
 PACKAGE_FIELDS = ("Goal doc", "First guide", "Parent cycle", "Start profile")
 QUOTED_BLOCKS = frozenset({"fence", "code_block", "html_block"})
 COMMONMARK = MarkdownIt("commonmark")
+PROTECTED_REQUEST_SCHEMA = "protected-dispatch-request-v1"
+PROTECTED_BINDING_SCHEMA = "protected-payload-binding-v1"
+PROTECTED_REQUEST_FIELDS = frozenset(
+    {
+        "envelope",
+        "expected_base",
+        "instruction",
+        "root",
+        "schema",
+        "source_paths",
+        "toolkit_root",
+    }
+)
+PROTECTED_BINDING_FIELDS = frozenset(
+    {
+        "envelope_sha256",
+        "expected_base",
+        "instruction_sha256",
+        "native_message",
+        "payload_bytes",
+        "payload_encoding",
+        "payload_sha256",
+        "protocol_sha256",
+        "schema",
+        "source_tuple",
+        "toolkit_root",
+    }
+)
 
 
 class PacketRefused(RuntimeError):
@@ -1127,6 +1155,149 @@ def full_worker_prefix(toolkit_root: Path | None = None) -> bytes:
     return _stable_worker_prefix(root, data).encode() + b"\n" + data
 
 
+def _protected_request(value: object) -> dict[str, Any]:
+    """Freeze one mechanical protected-dispatch request from launch context."""
+
+    if not isinstance(value, dict) or set(value) != PROTECTED_REQUEST_FIELDS:
+        _refuse("PROTECTED_REQUEST_FIELDS_MISMATCH", blocking=True)
+    if value.get("schema") != PROTECTED_REQUEST_SCHEMA:
+        _refuse("PROTECTED_REQUEST_SCHEMA_MISMATCH", blocking=True)
+    root = value.get("root")
+    toolkit = value.get("toolkit_root")
+    expected_base = value.get("expected_base")
+    instruction = value.get("instruction")
+    sources = value.get("source_paths")
+    envelope = value.get("envelope")
+    if not isinstance(root, str) or not Path(root).is_absolute():
+        _refuse("PROTECTED_TARGET_ROOT_INVALID", blocking=True)
+    if not isinstance(toolkit, str) or not Path(toolkit).is_absolute():
+        _refuse("PROTECTED_TOOLKIT_ROOT_INVALID", blocking=True)
+    if not isinstance(expected_base, str) or FULL_SHA.fullmatch(expected_base) is None:
+        _refuse("PROTECTED_EXPECTED_BASE_INVALID", blocking=True)
+    if not isinstance(instruction, str) or not instruction.strip():
+        _refuse("PROTECTED_INSTRUCTION_MISSING", blocking=True)
+    if not isinstance(envelope, dict) or not envelope:
+        _refuse("PROTECTED_MECHANICAL_ENVELOPE_MISSING", blocking=True)
+    try:
+        json.dumps(envelope, ensure_ascii=False, allow_nan=False, sort_keys=True)
+    except (TypeError, ValueError) as error:
+        _refuse(f"PROTECTED_MECHANICAL_ENVELOPE_INVALID: {error}", blocking=True)
+    if not isinstance(sources, list) or not sources or any(
+        not isinstance(path, str) for path in sources
+    ):
+        _refuse("PROTECTED_SOURCE_TUPLE_MISSING", blocking=True)
+    canonical = [_safe_path(path) for path in sources]
+    if len(canonical) != len(set(canonical)):
+        _refuse("PROTECTED_SOURCE_TUPLE_DUPLICATE", blocking=True)
+    return {
+        "schema": PROTECTED_REQUEST_SCHEMA,
+        "root": str(Path(root).resolve()),
+        "toolkit_root": str(Path(toolkit).resolve()),
+        "expected_base": expected_base,
+        "source_paths": canonical,
+        "envelope": envelope,
+        "instruction": instruction,
+    }
+
+
+def _require_clean(root: Path) -> None:
+    if _git(root, "status", "--porcelain=v1", "-z"):
+        _refuse("PROTECTED_TARGET_CHANGED_AFTER_PREPARATION", blocking=True)
+
+
+def protected_payload(
+    request: object,
+) -> tuple[bytes, dict[str, Any]]:
+    """Construct the complete plaintext prompt and its recomputable binding."""
+
+    exact = _protected_request(request)
+    root = _validate_repository_and_commit(
+        Path(exact["root"]), str(exact["expected_base"])
+    )
+    _require_clean(root)
+    toolkit = Path(str(exact["toolkit_root"]))
+    prefix = full_worker_prefix(toolkit)
+    source_rows: list[dict[str, Any]] = []
+    for path in exact["source_paths"]:
+        blob = _blob_at(root, str(exact["expected_base"]), path)
+        source_rows.append(
+            {"bytes": len(blob), "path": path, "sha256": _sha256(blob)}
+        )
+    envelope_bytes = json.dumps(
+        {
+            "envelope": exact["envelope"],
+            "expected_base": exact["expected_base"],
+            "schema": PROTECTED_REQUEST_SCHEMA,
+            "source_tuple": source_rows,
+        },
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    instruction = str(exact["instruction"]).encode("utf-8")
+    post_admission_read = (
+        b"Protected admission precedes semantic reading. After your native admission "
+        b"is established, open every exact original Markdown path in source_tuple, in "
+        b"that order, from the target checkout at expected_base; read each in full. "
+        b"The path, byte count, and digest bind identity but never replace that read.\n"
+    )
+    payload = b"".join(
+        (
+            prefix,
+            b"\n\n--- protected dispatch envelope ---\n",
+            envelope_bytes,
+            b"\n\n--- protected task ---\n",
+            post_admission_read,
+            instruction,
+            b"\n",
+        )
+    )
+    binding = {
+        "envelope_sha256": _sha256(envelope_bytes),
+        "expected_base": exact["expected_base"],
+        "instruction_sha256": _sha256(instruction),
+        "native_message": "opaque",
+        "payload_bytes": len(payload),
+        "payload_encoding": "plaintext-utf8",
+        "payload_sha256": _sha256(payload),
+        "protocol_sha256": _sha256(protocol_bytes(toolkit)),
+        "schema": PROTECTED_BINDING_SCHEMA,
+        "source_tuple": source_rows,
+        "toolkit_root": str(toolkit.resolve()),
+    }
+    return payload, binding
+
+
+def validate_protected_payload(
+    request: object, payload: bytes, binding: object
+) -> dict[str, Any]:
+    """Recompute and bind the exact bytes immediately before protected dispatch."""
+
+    exact = _protected_request(request)
+    if not isinstance(binding, dict):
+        _refuse("PROTECTED_PAYLOAD_BINDING_REQUIRED", blocking=True)
+    if set(binding) != PROTECTED_BINDING_FIELDS:
+        _refuse("PROTECTED_PAYLOAD_BINDING_FIELDS_MISMATCH", blocking=True)
+    if binding.get("schema") != PROTECTED_BINDING_SCHEMA:
+        _refuse("PROTECTED_PAYLOAD_BINDING_SCHEMA_MISMATCH", blocking=True)
+    bound_paths = [
+        row.get("path") for row in binding.get("source_tuple", [])
+        if isinstance(row, dict)
+    ] if isinstance(binding.get("source_tuple"), list) else []
+    if bound_paths != exact["source_paths"]:
+        _refuse("PROTECTED_SOURCE_TUPLE_MISMATCH", blocking=True)
+    expected, recomputed = protected_payload(exact)
+    prefix = full_worker_prefix(Path(str(exact["toolkit_root"])))
+    if not payload.startswith(prefix):
+        _refuse("PROTECTED_PREFIX_INCOMPLETE", blocking=True)
+    if payload != expected:
+        _refuse("PROTECTED_PAYLOAD_CHANGED_AFTER_PREPARATION", blocking=True)
+    if binding != recomputed:
+        _refuse("PROTECTED_PAYLOAD_BINDING_MISMATCH", blocking=True)
+    return recomputed
+
+
 def _emit(payload: Any) -> None:
     sys.stdout.write(
         json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
@@ -1145,6 +1316,10 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--root", type=Path, required=True)
         command.add_argument("--commit", required=True)
         command.add_argument("--request", action="append", required=True)
+    protected = subparsers.add_parser("protected-payload")
+    protected.add_argument("--context", type=Path, required=True)
+    protected.add_argument("--output", type=Path, required=True)
+    protected.add_argument("--binding-output", type=Path, required=True)
     return parser
 
 
@@ -1164,6 +1339,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sys.stdout.buffer.write(data)
             return 0
         except PacketRefused as error:
+            _emit({"decision": "blocked", "reasons": [str(error)]})
+            return 2
+    if arguments.command == "protected-payload":
+        try:
+            context = json.loads(arguments.context.read_text(encoding="utf-8"))
+            if not isinstance(context, dict):
+                _refuse("PROTECTED_LAUNCH_CONTEXT_INVALID", blocking=True)
+            payload, binding = protected_payload(context.get("protected_dispatch"))
+            arguments.output.write_bytes(payload)
+            arguments.binding_output.write_text(
+                json.dumps(binding, ensure_ascii=False, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            _emit(binding)
+            return 0
+        except (OSError, json.JSONDecodeError, PacketRefused) as error:
             _emit({"decision": "blocked", "reasons": [str(error)]})
             return 2
     if arguments.command == "build":

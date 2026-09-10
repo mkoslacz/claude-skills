@@ -10,14 +10,16 @@ cannot pass a ready-made receipt and have it treated as launch evidence.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
+import subprocess
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
 if __package__ in {None, ""}:
@@ -32,6 +34,7 @@ from tools.worker_terminal_record import (  # noqa: E402
 
 
 SCHEMA = "direct-protected-admission-v1"
+BOUND_SCHEMA = "direct-protected-admission-v2"
 PRE_ADMISSION_SCHEMA = "pre-admission-blocked-v1"
 RUNTIME_COST_RECEIPT_SCHEMA = "runtime-cost-receipt-v1"
 RECORD_FIELDS = frozenset(
@@ -44,6 +47,23 @@ RECORD_FIELDS = frozenset(
         "verifier_resolved_model",
     }
 )
+BOUND_RECORD_FIELDS = RECORD_FIELDS | {"dispatch_payload_binding"}
+DISPATCH_BINDING_FIELDS = frozenset(
+    {
+        "envelope_sha256",
+        "expected_base",
+        "instruction_sha256",
+        "native_message",
+        "payload_bytes",
+        "payload_encoding",
+        "payload_sha256",
+        "protocol_sha256",
+        "schema",
+        "source_tuple",
+        "toolkit_root",
+    }
+)
+DISPATCH_SOURCE_FIELDS = frozenset({"bytes", "path", "sha256"})
 RECEIPT_FIELDS = frozenset(
     {
         "accepted_effort",
@@ -182,6 +202,103 @@ def parse_canonical_json(payload: str) -> Mapping[str, Any]:
     return value
 
 
+def dispatch_binding_status(record: object) -> str:
+    """Classify legacy ciphertext separately from a plaintext dispatch binding."""
+
+    if isinstance(record, Mapping) and record.get("schema") == BOUND_SCHEMA:
+        return "plaintext-bound"
+    return "legacy-native-opaque"
+
+
+def _dispatch_binding_errors(
+    binding: object, *, expected_base: str | None, root: Path | None
+) -> list[str]:
+    if not isinstance(binding, Mapping):
+        return ["dispatch payload binding is not an object"]
+    errors: list[str] = []
+    if set(binding) != DISPATCH_BINDING_FIELDS:
+        errors.append("dispatch payload binding fields are not exact")
+    if binding.get("schema") != "protected-payload-binding-v1":
+        errors.append("dispatch payload binding schema is not canonical")
+    if binding.get("payload_encoding") != "plaintext-utf8":
+        errors.append("dispatch payload binding is not identified as plaintext UTF-8")
+    if binding.get("native_message") != "opaque":
+        errors.append("runtime-native message must remain opaque")
+    errors.extend(
+        f"dispatch payload binding {field} is not sha256"
+        for field in (
+            "envelope_sha256",
+            "instruction_sha256",
+            "payload_sha256",
+            "protocol_sha256",
+        )
+        if not isinstance(binding.get(field), str)
+        or re.fullmatch(r"[0-9a-f]{64}", str(binding.get(field))) is None
+    )
+    if (
+        type(binding.get("payload_bytes")) is not int
+        or binding.get("payload_bytes", 0) < 1
+    ):
+        errors.append("dispatch payload byte count is not positive")
+    if binding.get("expected_base") != expected_base:
+        errors.append("dispatch payload expected base differs from launch receipt")
+    toolkit_root = binding.get("toolkit_root")
+    if not isinstance(toolkit_root, str) or not Path(toolkit_root).is_absolute():
+        errors.append("dispatch payload toolkit root is not absolute")
+
+    rows = binding.get("source_tuple")
+    exact_rows: list[Mapping[str, Any]] = []
+    if not isinstance(rows, list) or not rows:
+        errors.append("dispatch payload source tuple is missing")
+    else:
+        paths: list[str] = []
+        for row in rows:
+            if not isinstance(row, Mapping) or set(row) != DISPATCH_SOURCE_FIELDS:
+                errors.append("dispatch payload source row fields are not exact")
+                continue
+            path = row.get("path")
+            candidate = PurePosixPath(str(path))
+            if (
+                not isinstance(path, str)
+                or candidate.is_absolute()
+                or ".." in candidate.parts
+                or candidate.as_posix() != path
+                or candidate.suffix != ".md"
+            ):
+                errors.append("dispatch payload source path is not safe Markdown")
+                continue
+            if type(row.get("bytes")) is not int or row.get("bytes", -1) < 0:
+                errors.append(f"dispatch payload source `{path}` byte count is invalid")
+            if not isinstance(row.get("sha256"), str) or re.fullmatch(
+                r"[0-9a-f]{64}", str(row.get("sha256"))
+            ) is None:
+                errors.append(f"dispatch payload source `{path}` digest is invalid")
+            paths.append(path)
+            exact_rows.append(row)
+        if len(paths) != len(set(paths)):
+            errors.append("dispatch payload source tuple repeats a path")
+
+    if errors or expected_base is None:
+        return errors
+    if root is None:
+        return errors
+    for row in exact_rows:
+        path = str(row["path"])
+        result = subprocess.run(
+            ["git", "-C", str(root), "show", f"{expected_base}:{path}"],
+            check=False,
+            capture_output=True,
+        )
+        if result.returncode:
+            errors.append(f"dispatch payload source `{path}` is unavailable at expected base")
+            continue
+        if len(result.stdout) != row["bytes"]:
+            errors.append(f"dispatch payload source `{path}` byte count is stale")
+        if hashlib.sha256(result.stdout).hexdigest() != row["sha256"]:
+            errors.append(f"dispatch payload source `{path}` digest is stale")
+    return errors
+
+
 def validate_record(
     record: object,
     *,
@@ -201,9 +318,11 @@ def validate_record(
     if not isinstance(record, Mapping):
         return ["direct protected-admission JSON is not an object"]
     errors: list[str] = []
-    if set(record) != RECORD_FIELDS:
+    schema = record.get("schema")
+    expected_fields = BOUND_RECORD_FIELDS if schema == BOUND_SCHEMA else RECORD_FIELDS
+    if set(record) != expected_fields:
         errors.append("direct protected-admission record fields are not exact")
-    if record.get("schema") != SCHEMA:
+    if schema not in {SCHEMA, BOUND_SCHEMA}:
         errors.append("direct protected-admission schema is not canonical")
 
     model = record.get("verifier_resolved_model")
@@ -361,6 +480,14 @@ def validate_record(
         }
         if protected & set(owners):
             errors.append("writer owners overlap protected verifier identities")
+    if schema == BOUND_SCHEMA:
+        errors.extend(
+            _dispatch_binding_errors(
+                record.get("dispatch_payload_binding"),
+                expected_base=expected_base,
+                root=root,
+            )
+        )
     return errors
 
 
@@ -370,6 +497,7 @@ def validate_record_bytes(
     admitted_head: str | None = None,
     full_envelope: Mapping[str, str] | None = None,
     require_envelope: bool = False,
+    root: Path | None = None,
 ) -> list[str]:
     """Validate canonical bytes and then their semantic bindings."""
 
@@ -382,6 +510,7 @@ def validate_record_bytes(
         admitted_head=admitted_head,
         full_envelope=full_envelope,
         require_envelope=require_envelope,
+        root=root,
     )
 
 
@@ -1476,6 +1605,7 @@ def produce_record(
     *,
     writer_runtime: str | Sequence[str] | None = None,
     writer_native_path: Path | Sequence[Path] | None = None,
+    dispatch_calls_path: Path | None = None,
 ) -> str:
     """Produce canonical record bytes from native evidence and repo state.
 
@@ -1596,6 +1726,28 @@ def produce_record(
         if "terminal_receipt" in state_row:
             rows[-1]["terminal_receipt"] = state_row["terminal_receipt"]
     owners = sorted(row["owner"] for row in rows)
+    dispatch_binding = admitted_state.get("dispatch_payload_binding")
+    if dispatch_calls_path is not None:
+        from tools.round_evidence import read_calls
+
+        calls = read_calls(dispatch_calls_path)
+        protected_calls = [
+            call for call in calls if call.get("provenance") == "verification"
+        ]
+        if len(protected_calls) != 1:
+            raise ProtectedAdmissionError(
+                "dispatch calls must contain exactly one protected verification"
+            )
+        recorded_binding = protected_calls[0].get("dispatch_payload_binding")
+        if recorded_binding is None:
+            raise ProtectedAdmissionError(
+                "protected verification launch has no dispatch payload binding"
+            )
+        if dispatch_binding is not None and dispatch_binding != recorded_binding:
+            raise ProtectedAdmissionError(
+                "admitted-state and launch-record payload bindings differ"
+            )
+        dispatch_binding = recorded_binding
     record: dict[str, Any] = {
         "admission_started_at": admitted_state["admission_started_at"],
         "admitted_writer_rows": rows,
@@ -1613,6 +1765,13 @@ def produce_record(
         "verifier_resolved_effort": admitted_state["verifier_resolved_effort"],
         "verifier_resolved_model": admitted_state["verifier_resolved_model"],
     }
+    if dispatch_binding is not None:
+        if "canonical_cwd" not in admitted_state:
+            raise ProtectedAdmissionError(
+                "dispatch payload binding requires canonical_cwd for recomputation"
+            )
+        record["schema"] = BOUND_SCHEMA
+        record["dispatch_payload_binding"] = dispatch_binding
     errors = validate_record(
         record,
         root=Path(admitted_state["canonical_cwd"])
@@ -1646,6 +1805,7 @@ def emit_record(
     *,
     writer_runtime: str | Sequence[str] | None = None,
     writer_native_path: Path | Sequence[Path] | None = None,
+    dispatch_calls_path: Path | None = None,
 ) -> str:
     """Compatibility name for the native producer entry point."""
 
@@ -1655,6 +1815,7 @@ def emit_record(
         admitted_state,
         writer_runtime=writer_runtime,
         writer_native_path=writer_native_path,
+        dispatch_calls_path=dispatch_calls_path,
     )
 
 
@@ -1664,6 +1825,7 @@ def validate_direct_record(
     admitted_head: str | None = None,
     full_envelope: Mapping[str, str] | None = None,
     require_envelope: bool = False,
+    root: Path | None = None,
 ) -> list[str]:
     """Compatibility name for the production semantic validator."""
 
@@ -1672,6 +1834,7 @@ def validate_direct_record(
         admitted_head=admitted_head,
         full_envelope=full_envelope,
         require_envelope=require_envelope,
+        root=root,
     )
 
 
@@ -1684,6 +1847,11 @@ def _cli(argv: list[str] | None = None) -> int:
         "--selected-call", help="explicit launch-call id for --preflight"
     )
     parser.add_argument("--validate", type=Path, help="canonical JSON payload file")
+    parser.add_argument(
+        "--root",
+        type=Path,
+        help="target root used to recompute a bound dispatch during --validate",
+    )
     parser.add_argument("--runtime", choices=sorted(ADAPTERS), help="native runtime")
     parser.add_argument(
         "--native", type=Path, help="the verifier's own native JSONL launch receipt"
@@ -1701,6 +1869,11 @@ def _cli(argv: list[str] | None = None) -> int:
         help="separate native JSONL carrying writer terminal evidence",
     )
     parser.add_argument("--state", type=Path, help="current admitted-state JSON")
+    parser.add_argument(
+        "--dispatch-calls",
+        type=Path,
+        help="code-owned launch-call inventory carrying the sent payload binding",
+    )
     args = parser.parse_args(argv)
     try:
         if args.preflight is not None:
@@ -1713,7 +1886,9 @@ def _cli(argv: list[str] | None = None) -> int:
             )
             return 0
         if args.validate is not None:
-            errors = validate_record_bytes(args.validate.read_text(encoding="utf-8"))
+            errors = validate_record_bytes(
+                args.validate.read_text(encoding="utf-8"), root=args.root
+            )
             if errors:
                 raise ProtectedAdmissionError("; ".join(errors))
             print("valid")
@@ -1730,6 +1905,7 @@ def _cli(argv: list[str] | None = None) -> int:
                 state,
                 writer_runtime=args.writer_runtime,
                 writer_native_path=args.writer_native,
+                dispatch_calls_path=args.dispatch_calls,
             ),
             end="",
         )

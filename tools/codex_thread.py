@@ -28,6 +28,7 @@ from typing import Any, TextIO
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools import context_packet
 from tools.launch_preconditions import (
     PROBE_TASK_CLASS,
     VERIFICATION_SANDBOX,
@@ -38,6 +39,7 @@ from tools.launch_preconditions import (
     probe_launch_coordinates,
     record_launch,
     require_delegated_children_binding,
+    require_protected_launch_context,
 )
 from tools.protected_runtime_record import ADAPTERS, codex_spawned_thread_ids
 
@@ -604,6 +606,40 @@ def bind_verifier_native(context: Path, result: Mapping[str, Any]) -> Path | Non
     return record
 
 
+def protected_dispatch_prompt(
+    *,
+    launch_context: Path,
+    prompt: str | None,
+    prompt_file: Path | None,
+    binding_file: Path | None,
+) -> tuple[str, dict[str, Any]]:
+    """Read once and validate the exact plaintext sent to a protected transport."""
+
+    if binding_file is None:
+        raise ValueError("PROTECTED_PAYLOAD_BINDING_REQUIRED")
+    if (prompt is None) == (prompt_file is None):
+        raise ValueError("PROTECTED_PROMPT_SOURCE_AMBIGUOUS")
+    payload = (
+        prompt.encode("utf-8")
+        if prompt is not None
+        else prompt_file.read_bytes()  # type: ignore[union-attr]
+    )
+    metadata = json.loads(launch_context.read_text(encoding="utf-8"))
+    if not isinstance(metadata, dict):
+        raise ValueError("PROTECTED_LAUNCH_CONTEXT_INVALID")
+    binding = json.loads(binding_file.read_text(encoding="utf-8"))
+    try:
+        verified = context_packet.validate_protected_payload(
+            metadata.get("protected_dispatch"), payload, binding
+        )
+    except context_packet.PacketRefused as error:
+        raise ValueError(str(error)) from error
+    try:
+        return payload.decode("utf-8"), verified
+    except UnicodeDecodeError as error:
+        raise ValueError("PROTECTED_PAYLOAD_NOT_UTF8") from error
+
+
 def list_threads_mode(
     args: argparse.Namespace, argv: Sequence[str], parser: argparse.ArgumentParser
 ) -> int:
@@ -619,8 +655,8 @@ def list_threads_mode(
     kinds = [kind.strip() for kind in args.list_threads.split(",") if kind.strip()]
     if not kinds:
         parser.error("--list-threads needs at least one source kind")
-    if args.prompt is not None:
-        parser.error("--list-threads starts no turn and takes no --prompt")
+    if args.prompt is not None or args.prompt_file is not None:
+        parser.error("--list-threads starts no turn and takes no prompt")
     if not args.launch_context:
         parser.error("--list-threads requires --launch-context")
     try:
@@ -684,6 +720,8 @@ def main(argv: list[str] | None = None) -> int:
         help="list threads of these source kinds read-only; start no turn",
     )
     parser.add_argument("--prompt")
+    parser.add_argument("--prompt-file", type=Path)
+    parser.add_argument("--payload-binding", type=Path)
     parser.add_argument("--log", type=Path)
     parser.add_argument("--launch-context", type=Path)
     parser.add_argument("--timeout", type=float, default=3600)
@@ -724,13 +762,13 @@ def main(argv: list[str] | None = None) -> int:
             args.model,
             args.sandbox,
             args.effort,
-            args.prompt,
+            args.prompt is not None or args.prompt_file is not None,
             args.log,
             args.launch_context,
         )
     ):
         parser.error(
-            "launch requires --cd, --model, --sandbox, --effort, --prompt, --log and --launch-context"
+            "launch requires --cd, --model, --sandbox, --effort, one of --prompt/--prompt-file, --log and --launch-context"
         )
     try:
         if args.task_class == VERIFICATION_TASK_CLASS:
@@ -761,17 +799,53 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.log.exists():
             raise FileExistsError(f"launch log already exists at {args.log}")
+        dispatch_binding: dict[str, Any] | None = None
+        prompt = args.prompt
+        if args.task_class == VERIFICATION_TASK_CLASS:
+            require_protected_launch_context(
+                args.launch_context,
+                args.orchestrator_runtime,
+                execution_runtime="codex",
+            )
+            prompt, dispatch_binding = protected_dispatch_prompt(
+                launch_context=args.launch_context,
+                prompt=args.prompt,
+                prompt_file=args.prompt_file,
+                binding_file=args.payload_binding,
+            )
+        else:
+            if args.payload_binding is not None:
+                raise ValueError(
+                    "PROTECTED_PAYLOAD_BINDING_WITHOUT_VERIFICATION"
+                )
+            if args.prompt is not None and args.prompt_file is not None:
+                raise ValueError("PROMPT_SOURCE_AMBIGUOUS")
+            if args.prompt_file is not None:
+                prompt = args.prompt_file.read_text(encoding="utf-8")
+        assert prompt is not None
         # Record and admit the role before opening the log or daemon socket. A
         # cross-runtime protected call therefore starts no thread and creates no
         # misleading launch file.
-        record_launch(
-            args.launch_context,
-            [sys.executable, str(Path(__file__).resolve()), *argv],
-            route="app-server",
-            degradation_reason=args.degradation_reason,
-            task_class=args.task_class,
-            orchestrator_runtime=args.orchestrator_runtime,
-        )
+        recorded_argv = [sys.executable, str(Path(__file__).resolve()), *argv]
+        if dispatch_binding is None:
+            record_launch(
+                args.launch_context,
+                recorded_argv,
+                route="app-server",
+                degradation_reason=args.degradation_reason,
+                task_class=args.task_class,
+                orchestrator_runtime=args.orchestrator_runtime,
+            )
+        else:
+            record_launch(
+                args.launch_context,
+                recorded_argv,
+                route="app-server",
+                degradation_reason=args.degradation_reason,
+                task_class=args.task_class,
+                orchestrator_runtime=args.orchestrator_runtime,
+                dispatch_payload_binding=dispatch_binding,
+            )
         with (
             args.log.open("x", encoding="utf-8") as log,
             closing(
@@ -785,7 +859,7 @@ def main(argv: list[str] | None = None) -> int:
                 model=args.model,
                 sandbox=args.sandbox,
                 effort=args.effort,
-                prompt=args.prompt,
+                prompt=prompt,
                 multi_agent=multi_agent,
             )
             if args.task_class == VERIFICATION_TASK_CLASS:

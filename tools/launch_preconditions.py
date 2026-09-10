@@ -518,6 +518,50 @@ def installed_codex_version(
     return result.stdout.strip()
 
 
+def require_protected_launch_context(
+    context: Path, orchestrator_runtime: str | None, *, execution_runtime: str
+) -> Mapping[str, Any]:
+    """Admit the protected host/role before any task payload is opened."""
+
+    from tools.round_evidence import admit_capability
+
+    metadata = json.loads(context.read_text())
+    if not isinstance(metadata, Mapping):
+        raise TypeError("launch context must be an object")
+    if metadata.get("guide") is not None or metadata.get("task_class") != (
+        VERIFICATION_TASK_CLASS
+    ):
+        raise ValueError(
+            "PROTECTED_VERIFIER_CONTEXT: verification names no guide, wave or worker"
+        )
+    declared_host = metadata.get("orchestrator_runtime")
+    declared_execution = metadata.get("execution_runtime")
+    if orchestrator_runtime is None:
+        raise ValueError(
+            "ORCHESTRATOR_RUNTIME_REQUIRED: verification needs an explicit host runtime"
+        )
+    if declared_host != orchestrator_runtime:
+        raise ValueError(
+            "ORCHESTRATOR_RUNTIME_MISMATCH: launch argv and context differ"
+        )
+    if declared_execution != execution_runtime:
+        raise ValueError(
+            "CODEX_EXECUTION_RUNTIME_MISMATCH: codex_thread requires "
+            f"execution_runtime {execution_runtime!r}"
+        )
+    admit_capability(
+        declared_execution,
+        VERIFICATION_TASK_CLASS,
+        orchestrator_runtime=declared_host,
+    )
+    record_path = Path(metadata["record"])
+    if record_path.exists():
+        raise ValueError(
+            f"CODEX_NATIVE_RECORD_EXISTS: verifier record already exists at {record_path}"
+        )
+    return metadata
+
+
 def record_launch(
     context: Path,
     argv: list[str],
@@ -527,6 +571,7 @@ def record_launch(
     degradation_reason: str | None = None,
     task_class: str | None = None,
     orchestrator_runtime: str | None = None,
+    dispatch_payload_binding: Mapping[str, Any] | None = None,
 ) -> None:
     """Record the argv this process dispatches, then declare before dispatch.
 
@@ -540,12 +585,7 @@ def record_launch(
     launch. A context naming no inventory has one allocated beside it, and the
     call names the path it was written to.
     """
-    from tools.round_evidence import (
-        admit_capability,
-        declare,
-        launch_pair,
-        read_calls,
-    )
+    from tools.round_evidence import declare, launch_pair, read_calls
 
     metadata = json.loads(context.read_text())
     if not isinstance(metadata, Mapping):
@@ -568,30 +608,9 @@ def record_launch(
             "CODEX_TASK_CLASS_MISMATCH: launch argv and guide-less context differ"
         )
     if declared_class == VERIFICATION_TASK_CLASS:
-        declared_host = metadata.get("orchestrator_runtime")
-        execution_runtime = metadata.get("execution_runtime")
-        if orchestrator_runtime is None:
-            raise ValueError(
-                "ORCHESTRATOR_RUNTIME_REQUIRED: verification needs an explicit host runtime"
-            )
-        if declared_host != orchestrator_runtime:
-            raise ValueError(
-                "ORCHESTRATOR_RUNTIME_MISMATCH: launch argv and context differ"
-            )
-        admit_capability(
-            execution_runtime,
-            VERIFICATION_TASK_CLASS,
-            orchestrator_runtime=declared_host,
+        require_protected_launch_context(
+            context, orchestrator_runtime, execution_runtime="codex"
         )
-        if execution_runtime != "codex":
-            raise ValueError(
-                "CODEX_EXECUTION_RUNTIME_MISMATCH: codex_thread requires execution_runtime 'codex'"
-            )
-        record_path = Path(metadata["record"])
-        if record_path.exists():
-            raise ValueError(
-                f"CODEX_NATIVE_RECORD_EXISTS: verifier record already exists at {record_path}"
-            )
     binary = resolved_codex_path()
     version = installed_codex_version(binary)
     launcher: dict[str, Any] = {
@@ -619,6 +638,8 @@ def record_launch(
     if declared_class == VERIFICATION_TASK_CLASS:
         call["orchestrator_runtime"] = orchestrator_runtime
         call["execution_runtime"] = "codex"
+        if dispatch_payload_binding is not None:
+            call["dispatch_payload_binding"] = dict(dispatch_payload_binding)
         catalogue = json.loads(Path(metadata["catalogue"]).read_text())
         if not isinstance(catalogue, Mapping):
             raise ValueError("model/list is unreadable")

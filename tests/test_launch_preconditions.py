@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import tools.launch_preconditions as launch_preconditions
-from tools import round_close, round_evidence
+from tools import context_packet, round_close, round_evidence
 from tools.launch_preconditions import (
     head_sha,
     is_ancestor,
@@ -310,6 +310,47 @@ def verifier_launch_fixture(
 
     binary, context = launch_fixture(directory, reasoning="high")
     metadata = json.loads(context.read_text())
+    target = directory / "protected-target"
+    target.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=target, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "protected@example.invalid"],
+        cwd=target,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "Protected Fixture"],
+        cwd=target,
+        check=True,
+    )
+    sources = ("guide.md", "implementation-report.md")
+    for source in sources:
+        (target / source).write_text(f"# {source}\n", encoding="utf-8")
+    subprocess.run(["git", "add", "--", *sources], cwd=target, check=True)
+    subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture"],
+        cwd=target,
+        check=True,
+    )
+    expected_base = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=target,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    protected_dispatch = {
+        "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
+        "root": str(target.resolve()),
+        "toolkit_root": str(ROOT),
+        "expected_base": expected_base,
+        "source_paths": list(sources),
+        "envelope": {
+            "task_class": launch_preconditions.VERIFICATION_TASK_CLASS,
+            "orchestrator_runtime": orchestrator_runtime,
+        },
+        "instruction": "Verify the fixture after protected admission.",
+    }
     context.write_text(
         json.dumps(
             {
@@ -319,8 +360,14 @@ def verifier_launch_fixture(
                 "record": str(directory / "verifier-native.jsonl"),
                 "catalogue": metadata["catalogue"],
                 "calls": str(directory / "verifier-calls.json"),
+                "protected_dispatch": protected_dispatch,
             }
         )
+    )
+    payload, binding = context_packet.protected_payload(protected_dispatch)
+    (directory / "verifier-prompt.txt").write_bytes(payload)
+    (directory / "verifier-payload-binding.json").write_text(
+        json.dumps(binding, sort_keys=True) + "\n", encoding="utf-8"
     )
     return binary, context
 

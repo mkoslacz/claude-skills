@@ -23,14 +23,17 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from tests.test_worker_terminal_record import WriterHistory
+from tools import context_packet
 from tools.protected_runtime_record import (
     ADAPTERS,
     ClaudeNativeRecordAdapter,
@@ -39,6 +42,7 @@ from tools.protected_runtime_record import (
     _cli,
     _NativeRecordAdapter,
     canonical_json,
+    dispatch_binding_status,
     emit_record,
     native_runtimes,
     preflight_and_launch,
@@ -46,7 +50,10 @@ from tools.protected_runtime_record import (
     produce_record,
     read_launch_coordinates,
     validate_record,
+    validate_record_bytes,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class ProtectedRuntimeRecordTests(unittest.TestCase):
@@ -1350,6 +1357,132 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             )
             self.assertEqual(status, 1)
             self.assertEqual(err.strip(), "BLOCKED: native evidence is empty")
+
+    def protected_payload_fixture(self, directory: Path):
+        target = directory / "target"
+        target.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=target, check=True)
+        subprocess.run(
+            ["git", "config", "user.email", "fixture@example.invalid"],
+            cwd=target,
+            check=True,
+        )
+        subprocess.run(
+            ["git", "config", "user.name", "Fixture"], cwd=target, check=True
+        )
+        for name in ("guide.md", "implementation-report.md"):
+            (target / name).write_text(f"# {name}\n", encoding="utf-8")
+        subprocess.run(
+            ["git", "add", "--", "guide.md", "implementation-report.md"],
+            cwd=target,
+            check=True,
+        )
+        subprocess.run(
+            ["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture"],
+            cwd=target,
+            check=True,
+        )
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=target,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        request = {
+            "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
+            "root": str(target),
+            "toolkit_root": str(ROOT),
+            "expected_base": head,
+            "source_paths": ["guide.md", "implementation-report.md"],
+            "envelope": {"task_class": "verification"},
+            "instruction": "Review after protected admission.",
+        }
+        _, binding = context_packet.protected_payload(request)
+        native = self.write(directory, "native", self.legacy_claude_records())
+        state = self.state("run-1")
+        state.update(
+            expected_base=head,
+            canonical_cwd=str(target),
+            dispatch_payload_binding=binding,
+        )
+        state["writers"][0]["final_head"] = head
+        return target, native, state, binding
+
+    def test_bound_records_recompute_plaintext_identity_and_keep_legacy_opaque(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target, native, state, binding = self.protected_payload_fixture(root)
+            legacy_state = dict(state)
+            del legacy_state["dispatch_payload_binding"]
+            legacy = json.loads(produce_record("claude", native, legacy_state))
+            self.assertEqual(dispatch_binding_status(legacy), "legacy-native-opaque")
+            self.assertEqual(validate_record(legacy, root=target), [])
+
+            payload = produce_record("claude", native, state)
+            record = json.loads(payload)
+            self.assertEqual(dispatch_binding_status(record), "plaintext-bound")
+            self.assertEqual(record["dispatch_payload_binding"], binding)
+            self.assertEqual(validate_record(record, root=target), [])
+            self.assertEqual(validate_record_bytes(payload, root=target), [])
+            record["dispatch_payload_binding"]["native_message"] = "plaintext"
+            self.assertIn(
+                "runtime-native message must remain opaque",
+                validate_record(record, root=target),
+            )
+
+    def test_launch_record_binding_is_required_and_revalidated_by_the_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target, native, state, binding = self.protected_payload_fixture(root)
+            del state["dispatch_payload_binding"]
+            state_path = root / "state.json"
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            calls = root / "calls.json"
+            calls.write_text("[]\n", encoding="utf-8")
+            call = {
+                "provenance": "verification",
+                "dispatch_payload_binding": binding,
+            }
+            with patch("tools.round_evidence.read_calls", return_value=[call]):
+                status, out, err = self.run_cli(
+                    [
+                        "--runtime",
+                        "claude",
+                        "--native",
+                        str(native),
+                        "--state",
+                        str(state_path),
+                        "--dispatch-calls",
+                        str(calls),
+                    ]
+                )
+            self.assertEqual((status, err), (0, ""))
+            record_path = root / "record.json"
+            record_path.write_text(out, encoding="utf-8")
+            status, output, err = self.run_cli(
+                ["--validate", str(record_path), "--root", str(target)]
+            )
+            self.assertEqual((status, output, err), (0, "valid\n", ""))
+
+            with patch(
+                "tools.round_evidence.read_calls",
+                return_value=[{"provenance": "verification"}],
+            ):
+                status, _, err = self.run_cli(
+                    [
+                        "--runtime",
+                        "claude",
+                        "--native",
+                        str(native),
+                        "--state",
+                        str(state_path),
+                        "--dispatch-calls",
+                        str(calls),
+                    ]
+                )
+            self.assertEqual(status, 1)
+            self.assertIn("has no dispatch payload binding", err)
 
     # ------------------------------------------------------------------
     # refusals that must survive the widening

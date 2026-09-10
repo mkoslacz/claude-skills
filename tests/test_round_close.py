@@ -11,6 +11,7 @@ digest and left/entered lists are computed from two real open sets rather than t
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import io
 import json
 import shutil
@@ -1329,6 +1330,67 @@ class RoundCloseReplayTests(unittest.TestCase):
             "--stages",
             str(self.stages),
         )
+
+    def prepare_committed_resume(self, *, spent: int = 28, bound: int = 50) -> None:
+        parent = "docs/impl-guides/cycle.md"
+        goal = "docs/impl-guides/first-guide-goal.md"
+        for path in (self.SOURCE, self.GUIDE, goal, parent):
+            target = self.directory / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f"# {path}\n", encoding="utf-8")
+        row = (
+            f"| 27 | {spent} | outcome review | `{'a' * 64}` · 1 | **empty** | "
+            f"**empty** | `{self.SOURCE}#OP-01` | `{self.GUIDE}` | measured | "
+            "**ELI5:** retained | gate | none |"
+        )
+        self.ledger.write_text(
+            LEDGER.replace(
+                "# Iteration ledger — fixture\n",
+                "# Iteration ledger — fixture\n\n" f"**Cycle plan:** `{parent}`\n",
+            ).replace(
+                "|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                + row
+                + "\n",
+            ),
+            encoding="utf-8",
+        )
+        facts = self.package()
+        facts["pointers"]["round_bound"] = bound
+        facts["terminal_context"].update(
+            goal_doc=goal,
+            goal_sha256=hashlib.sha256((self.directory / goal).read_bytes()).hexdigest(),
+            parent_cycle=parent,
+        )
+        self.facts.write_text(json.dumps(facts), encoding="utf-8")
+        git(self.directory, "init", "--quiet")
+        git(self.directory, "config", "user.email", "resume@example.invalid")
+        git(self.directory, "config", "user.name", "Resume")
+        git(self.directory, "add", "--all", "--")
+        git(self.directory, "commit", "--quiet", "--message", "resume facts")
+
+    def test_committed_ledger_resumes_cost_only_at_the_next_round(self) -> None:
+        self.prepare_committed_resume()
+        result = self.replay()
+        self.assertEqual(result["committed_ledger_cost"]["spent_rounds"], 28)
+        self.assertEqual(result["admission"]["delivery_round"], 29)
+        self.assertEqual(result["prior_verdict"], "unavailable")
+        self.assertIsNone(result["inherited_verification_head"])
+
+    def test_stale_or_contradictory_committed_ledger_refuses(self) -> None:
+        self.prepare_committed_resume()
+        self.ledger.write_text(
+            self.ledger.read_text(encoding="utf-8") + "\nchanged\n",
+            encoding="utf-8",
+        )
+        self.assertIn("staged or working-tree changes", self.refusal())
+
+    def test_spent_bound_prevents_a_resumed_launch(self) -> None:
+        self.prepare_committed_resume(spent=50, bound=50)
+        result = self.replay()
+        self.assertIsNone(result["admission"])
+        self.assertIn("delivery round bound reached", result["blocked"])
+        self.assertEqual(result["prior_verdict"], "unavailable")
 
 
 class SplitRegisterTests(unittest.TestCase):

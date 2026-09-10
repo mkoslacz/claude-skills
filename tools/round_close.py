@@ -47,6 +47,7 @@ STAGE_COLUMNS = ("Lifecycle (guide)", "impl", "impl-verify", "outcome-review")
 # The durable receipt is the one-line status member of the rendered display. A
 # narrative Progress cell may contain the same numbers but cannot satisfy this shape.
 PROGRESS_STATUS_LINE = re.compile(r"\*\*ELI5:\*\* \S.*")
+CYCLE_PLAN_LINE = re.compile(r"^\*\*Cycle plan:\*\* `([^`]+)`$", re.MULTILINE)
 #: The evidence retention admits the round's own small generated inputs and
 #: nothing else: a rollout transcript is `.jsonl`, a worktree is a directory,
 #: and neither is a generated round input.
@@ -1190,14 +1191,122 @@ def _last_row(register: Path, header: str, *, step: str) -> list[str]:
     return row
 
 
+def _ledger_spent_rounds(ledger: Path, row: Sequence[str]) -> int:
+    columns = _table_columns(ledger, LEDGER_HEADER, step="replay/ledger")
+    if columns.count("Delivery round") != 1:
+        raise RoundCloseError(
+            "replay/ledger: the iteration ledger must have one Delivery round column"
+        )
+    value = row[columns.index("Delivery round")]
+    matched = re.fullmatch(r"(\d+)(?: \(bootstrap\))?", value)
+    if matched is None:
+        raise RoundCloseError(
+            "replay/ledger: latest Delivery round is not a non-negative count"
+        )
+    return int(matched.group(1))
+
+
+def _committed_blob(root: Path, head: str, path: str, *, label: str) -> bytes:
+    candidate = Path(path)
+    if candidate.is_absolute() or ".." in candidate.parts or candidate.suffix != ".md":
+        raise RoundCloseError(f"{label}: {path!r} is not a safe Markdown path")
+    result = subprocess.run(
+        ["git", "-C", str(root), "show", f"{head}:{path}"],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode:
+        raise RoundCloseError(f"{label}: {path} is unavailable at {head}")
+    return result.stdout
+
+
+def committed_ledger_cost(
+    ledger: Path,
+    *,
+    spent_rounds: int,
+    package: Mapping[str, Any],
+    current_guide: str,
+) -> dict[str, Any]:
+    """Bind a resumed cost to one unchanged ledger and current package in Git."""
+
+    root = Path(
+        run_step(
+            "replay/ledger-root",
+            ["git", "-C", str(ledger.parent), "rev-parse", "--show-toplevel"],
+        ).strip()
+    ).resolve()
+    resolved = ledger.resolve()
+    if not resolved.is_relative_to(root):
+        raise RoundCloseError("replay/ledger: ledger lies outside its Git worktree")
+    relative = resolved.relative_to(root).as_posix()
+    status = run_step(
+        "replay/ledger-status",
+        [
+            "git",
+            "-C",
+            str(root),
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+            "--",
+            relative,
+        ],
+    )
+    if status:
+        raise RoundCloseError(
+            "replay/ledger: committed ledger path has staged or working-tree changes"
+        )
+    head = git(root, "replay/ledger-head", "rev-parse", "HEAD")
+    _require_sha(head, label="replay ledger HEAD")
+    committed = _committed_blob(
+        root, head, relative, label="replay/committed-ledger"
+    )
+    current = ledger.read_bytes()
+    if committed != current:
+        raise RoundCloseError(
+            "replay/ledger: working ledger bytes differ from the committed HEAD blob"
+        )
+    plan = CYCLE_PLAN_LINE.search(current.decode("utf-8"))
+    if plan is None or plan.group(1) != package.get("parent_cycle"):
+        raise RoundCloseError(
+            "replay/ledger: committed cycle plan differs from the current package parent cycle"
+        )
+    for field in ("goal_doc", "first_guide", "parent_cycle"):
+        _committed_blob(
+            root,
+            head,
+            str(package[field]),
+            label=f"replay/current-package-{field}",
+        )
+    goal = _committed_blob(
+        root,
+        head,
+        str(package["goal_doc"]),
+        label="replay/current-package-goal",
+    )
+    if hashlib.sha256(goal).hexdigest() != package.get("goal_sha256"):
+        raise RoundCloseError(
+            "replay/current-package: Goal digest differs from the committed blob"
+        )
+    _committed_blob(
+        root, head, current_guide, label="replay/current-package-guide"
+    )
+    return {
+        "ledger_path": relative,
+        "ledger_commit": head,
+        "ledger_sha256": hashlib.sha256(committed).hexdigest(),
+        "spent_rounds": spent_rounds,
+    }
+
+
 def replay(*, facts_file: Path, ledger: Path, stages: Path) -> dict[str, Any]:
     """Rehydrate the phase machine over the registers and print the admission.
 
     The registers carry what the round already recorded — the guide the stage table
     says is in flight and the last observation the ledger wrote — and the facts file
-    carries the package identity and open sets no Markdown cell holds.  The machine
-    is built at a fresh `O(0)`, the way every rehydrated round in this cycle was, and
-    the admission it returns is printed rather than assumed.
+    carries the package identity and open sets no Markdown cell holds. The current
+    scope starts at `O(0)`; a nonzero committed ledger count enters as cost only,
+    never as a historical verdict or predecessor head.
     """
 
     contract = _phase_contract()
@@ -1212,34 +1321,72 @@ def replay(*, facts_file: Path, ledger: Path, stages: Path) -> dict[str, Any]:
         )
     previous = _last_row(ledger, LEDGER_HEADER, step="replay/ledger")
     floor = contract.SeverityFloor(pointers["severity_floor"])
-    machine = contract.DeliveryPhaseMachine(
-        pointers=contract.PhasePointers(
-            entry_projection=pointers.get("entry_projection"),
-            root_sources=tuple(pointers["root_sources"]),
-            work_source=pointers["work_source"],
-            effect_source=None,
-            closure_guide=pointers["closure_guide"],
+    bootstrap = contract.PhasePointers(
+        entry_projection=pointers.get("entry_projection"),
+        root_sources=tuple(pointers["root_sources"]),
+        work_source=pointers["work_source"],
+        effect_source=None,
+        closure_guide=pointers["closure_guide"],
+        current_guide=pointers["current_guide"],
+        outcome_pending=tuple(pointers["root_sources"]),
+        severity_floor=floor,
+        target_open_refs=frozenset(pointers["target_open_refs"]),
+        global_open_set=frozenset(pointers["global_open_set"]),
+        target_subset=frozenset(pointers["target_open_refs"]),
+        round_bound=int(pointers["round_bound"]),
+    )
+    terminal_context = contract.TerminalPackageContext(
+        goal_doc=package["goal_doc"],
+        goal_sha256=package["goal_sha256"],
+        first_guide=package["first_guide"],
+        parent_cycle=package["parent_cycle"],
+        entry_guide=package["entry_guide"],
+        severity_floor=floor,
+        start_profile=package["start_profile"],
+        business_criterion_ids=tuple(package["business_criterion_ids"]),
+    )
+    spent_rounds = _ledger_spent_rounds(ledger, previous)
+    committed_cost: dict[str, Any] | None = None
+    if spent_rounds:
+        committed_cost = committed_ledger_cost(
+            ledger,
+            spent_rounds=spent_rounds,
+            package=package,
             current_guide=pointers["current_guide"],
-            outcome_pending=tuple(pointers["root_sources"]),
-            severity_floor=floor,
-            target_open_refs=frozenset(pointers["target_open_refs"]),
-            global_open_set=frozenset(pointers["global_open_set"]),
-            target_subset=frozenset(pointers["target_open_refs"]),
-            round_bound=int(pointers["round_bound"]),
-        ),
-        target_cards=frozenset(facts["target_cards"]),
-        target_findings=frozenset(facts["target_findings"]),
-        terminal_context=contract.TerminalPackageContext(
+        )
+        identity = contract.ContinuationPackageIdentity(
             goal_doc=package["goal_doc"],
             goal_sha256=package["goal_sha256"],
             first_guide=package["first_guide"],
             parent_cycle=package["parent_cycle"],
-            entry_guide=package["entry_guide"],
             severity_floor=floor,
             start_profile=package["start_profile"],
             business_criterion_ids=tuple(package["business_criterion_ids"]),
-        ),
-    )
+        )
+        resume_scope = contract.ContinuationResumeScope(
+            package_identity=identity,
+            resume_guide=pointers["current_guide"],
+            resume_roots=tuple(pointers["root_sources"]),
+            active_round_bound=int(pointers["round_bound"]),
+            resume_cards=frozenset(facts["target_cards"]),
+            target_findings=frozenset(facts["target_findings"]),
+        )
+        machine = contract.DeliveryPhaseMachine.rehydrate_committed_ledger_cost(
+            bootstrap_pointers=bootstrap,
+            resume_scope=resume_scope,
+            evidence=contract.CommittedLedgerCostEvidence(
+                resume_scope=resume_scope,
+                **committed_cost,
+            ),
+            terminal_context=terminal_context,
+        )
+    else:
+        machine = contract.DeliveryPhaseMachine(
+            pointers=bootstrap,
+            target_cards=frozenset(facts["target_cards"]),
+            target_findings=frozenset(facts["target_findings"]),
+            terminal_context=terminal_context,
+        )
     blocked = machine.begin_implementation_attempt(
         guide=pointers["current_guide"],
         attempted_cards=frozenset(facts["attempted_cards"]),
@@ -1250,6 +1397,9 @@ def replay(*, facts_file: Path, ledger: Path, stages: Path) -> dict[str, Any]:
         "guide": pointers["current_guide"],
         "phase": str(machine.phase),
         "previous_observation": previous[:4],
+        "committed_ledger_cost": committed_cost,
+        "prior_verdict": "unavailable" if committed_cost is not None else "none",
+        "inherited_verification_head": machine.pointers.verification_chain_head,
         "blocked": None if blocked is None else blocked.render(),
         "admission": None
         if admission is None
