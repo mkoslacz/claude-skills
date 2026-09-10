@@ -3274,14 +3274,16 @@ class ContextCostTests(unittest.TestCase):
         mutated = copy.deepcopy(self.budget)
         entry = str(mutated[CURRENT_REMEASURE])
         # Swap which file carries which delta, leaving both claims well-formed.
+        # Round 29 re-record: the second mover shrank (references/review-areas.md
+        # -346 B), so the sign is formatted as the tool writes it, never a literal `+`.
         entry = entry.replace(
-            f"`{first}` +{first_after - first_before:,} B "
+            f"`{first}` {first_after - first_before:+,} B "
             f"({first_before:,} -> {first_after:,})",
             f"`{first}` +0 B ({first_after:,} -> {first_after:,})",
         ).replace(
-            f"`{second}` +{second_after - second_before:,} B "
+            f"`{second}` {second_after - second_before:+,} B "
             f"({second_before:,} -> {second_after:,})",
-            f"`{second}` +{first_after - first_before:,} B "
+            f"`{second}` {first_after - first_before:+,} B "
             f"({second_before:,} -> {second_before + first_after - first_before:,})",
         )
         self.assertNotEqual(
