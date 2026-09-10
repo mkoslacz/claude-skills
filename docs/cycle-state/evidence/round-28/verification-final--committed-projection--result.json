@@ -1,0 +1,14 @@
+{
+  "argv": [
+    "python3",
+    "tools/durable_projection.py",
+    "--root",
+    ".",
+    "--artifact",
+    "docs/impl-guides/round-28-register-reader-impl-guide-20260909-1949-verify-report-20260910-0028.md",
+    "--commit",
+    "3742d404cdd3124ae7ef4feeab395c38b5a1b266"
+  ],
+  "exit": 0,
+  "elapsed_seconds": 0.283
+}

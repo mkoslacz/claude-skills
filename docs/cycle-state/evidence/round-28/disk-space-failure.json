@@ -1,0 +1,47 @@
+{
+  "command_results": [
+    {
+      "number": 1,
+      "command": [
+        "python3",
+        "tools/concurrent_test_run.py"
+      ],
+      "exit": 1,
+      "seconds": 289.003
+    }
+  ],
+  "retained_log": "/private/tmp/plumbrule-20260909-flow/verification/full-release-verifier-01/01.log",
+  "literal_enospc_count": 379,
+  "summaries": [
+    "Ran 308 tests in 210.866s",
+    "FAILED (errors=7)",
+    "Ran 279 tests in 97.393s",
+    "FAILED (errors=3)",
+    "Ran 178 tests in 242.131s",
+    "FAILED (errors=2)",
+    "Ran 173 tests in 280.231s",
+    "FAILED (errors=5)",
+    "Ran 143 tests in 256.197s",
+    "FAILED (errors=20)",
+    "Ran 84 tests in 44.455s",
+    "FAILED (errors=74)",
+    "Ran 173 tests in 46.310s",
+    "FAILED (errors=133)",
+    "Ran 136 tests in 53.210s",
+    "FAILED (failures=4, errors=64)",
+    "Ran 49 tests in 0.499s",
+    "FAILED (errors=49)",
+    "Ran 84 tests in 21.014s",
+    "FAILED (errors=23)",
+    "Ran 71 tests in 4.614s",
+    "FAILED (errors=62)",
+    "Ran 3502 tests in 286.0s across 57 modules (11 failed)"
+  ],
+  "reclamation": {
+    "removed_clone": "/private/tmp/plumbrule-20260909-flow-clone-dxDSnS",
+    "clean_head": "14e59ce29259275b1560eab9040ea855fdbbfa07",
+    "all_ref_objects_in_primary": true,
+    "archive_differences": [],
+    "removed_identical_archive": "/private/tmp/plumbrule-20260909-flow-head-6W0xXW"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "launch_calls": [
+    {
+      "id": "round28-verifier-native",
+      "selected": true,
+      "receipt_producing_launch_call": "collaboration.spawn_agent({\"fork_turns\": \"none\", \"message\": \"Execute the exact independent verification instructions in /private/tmp/plumbrule-20260909-flow/verifier-prompt.txt. Begin with mechanical admission from /private/tmp/plumbrule-20260909-flow/verification-inputs.json before implementation meaning. This is an explicitly independent impl-verify skill invocation; no repo changes/commits/pushes/vault notes/additional agents. Root will integrate scratch reports.\", \"model\": \"gpt-5.6-sol\", \"reasoning_effort\": \"ultra\", \"task_name\": \"round28_independent_verification\"})",
+      "accepted_parameters": {
+        "model": "gpt-5.6-sol",
+        "effort": "ultra"
+      },
+      "proves": [
+        "accepted_model",
+        "accepted_effort",
+        "no_history_run_id",
+        "admitted_writer_owners",
+        "writer_terminal_evidence"
+      ]
+    }
+  ]
+}

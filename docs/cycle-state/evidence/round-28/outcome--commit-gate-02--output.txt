@@ -1,0 +1,27 @@
+finding guard: ok (1206 findings, 1256 cards, 47 open); 1018 artifacts in scope, 1018 Git-visible, 1 changed since the base
+......................
+----------------------------------------------------------------------
+Ran 22 tests in 0.524s
+
+OK
+s..........sss....s
+----------------------------------------------------------------------
+Ran 19 tests in 0.240s
+
+OK (skipped=5)
+........s....s........s...............s...ss.....s....................s...........s..s...s............s......s.....s........ss................s...........s...........................................................s............s.............s.........................s...ss..................s............
+----------------------------------------------------------------------
+Ran 303 tests in 15.797s
+
+OK (skipped=25)
+.........................s.........
+----------------------------------------------------------------------
+Ran 35 tests in 0.093s
+
+OK (skipped=1)
+{"disposition": "exact", "gates": ["lossless", "markdown-finding-reader", "markdown-goal-reader", "markdown-report-reader", "markdown-review-cycle-reader"], "paths": [{"blob": "d9590cfef31268b5d01931c2296a1bf72dbaf348", "change": "A", "parse_shape": "handoff+findings+effects", "path": "docs/audits/outcome-review-operator-findings-20260908-2230-round-25-package-20260910-0746.md", "reason": "path role corroborated by staged parse shape", "role": "outcome-decision-merge"}], "reasons": []}
+[codex/review-cycle-r28 6bea84d] docs: record round 28 outcome measurement
+ 1 file changed, 136 insertions(+)
+ create mode 100644 docs/audits/outcome-review-operator-findings-20260908-2230-round-25-package-20260910-0746.md
+{"capture_path": "/private/tmp/plumbrule-20260909-flow/outcome-commit-capture.json", "disposition": "exact", "gates": ["lossless", "markdown-finding-reader", "markdown-goal-reader", "markdown-report-reader", "markdown-review-cycle-reader"], "paths": [{"blob": "d9590cfef31268b5d01931c2296a1bf72dbaf348", "change": "A", "parse_shape": "handoff+findings+effects", "path": "docs/audits/outcome-review-operator-findings-20260908-2230-round-25-package-20260910-0746.md", "reason": "path role corroborated by staged parse shape", "role": "outcome-decision-merge"}], "reasons": [], "resolved_commit": "6bea84d079b1e56775e854074445954d407a2dfd"}
+6bea84d079b1e56775e854074445954d407a2dfd

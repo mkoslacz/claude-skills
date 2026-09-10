@@ -1,0 +1,16 @@
+{
+  "fork_turns": "none",
+  "full_prefix_bytes": 26979,
+  "full_prefix_sha256": "77c08cc77d933b8082de745d00adc523e7297b8699ff97c6a5657af43e034b5a",
+  "model": "gpt-5.6-sol",
+  "native_initial_task_plaintext": "unavailable: rollout stores encrypted_content only",
+  "native_rollout": "/Users/botmateusz/.codex/sessions/2026/09/10/rollout-2026-09-10T00-32-30-01a0884d-1cd5-7f70-881b-1d80ce758e97.jsonl",
+  "planned_arguments": "/private/tmp/plumbrule-20260909-flow/verifier-final-launch-planned-arguments.json",
+  "planned_message_begins_full_prefix": true,
+  "planned_message_first_line": "Worker protocol: references/worker-execution-protocol.md",
+  "prompt_context_bytes": 30876,
+  "prompt_context_sha256": "5718ad9d54a37eeb904b540fefdaa3b0046fc37e4b0503f05b7fa2a2c4e0b3d5",
+  "reasoning_effort": "ultra",
+  "received_visible_first_line": "Worker protocol: references/worker-execution-protocol.md",
+  "task_name": "round28_final_verification"
+}

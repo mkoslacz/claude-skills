@@ -1,0 +1,15 @@
+{
+  "source_native_record": "/Users/botmateusz/.codex/sessions/2026/09/09/rollout-2026-09-09T19-13-20-01a08728-e7ba-7fa3-ab9f-ddd69993e439.jsonl",
+  "launch_timestamp": "2026-09-09T22:32:30.147Z",
+  "native_message_representation": "opaque encoded value beginning gAAAAAB; not plaintext",
+  "native_message_bytes": 41848,
+  "native_plaintext_prefix_comparison": "inapplicable; previous false result compared the opaque value, not the delivered text",
+  "caller_payload_begins_full_prefix": true,
+  "caller_payload_bytes": 30876,
+  "caller_prefix_bytes": 26979,
+  "caller_prefix_sha256": "77c08cc77d933b8082de745d00adc523e7297b8699ff97c6a5657af43e034b5a",
+  "native_non_message_arguments_match": true,
+  "delivered_bootstrap": "Fresh child reports received task starts with Worker protocol header and contains canonical full protocol; independently recomputed digest matches; clean expected HEAD and native admission passed.",
+  "native_child_plaintext_comparison": "unavailable: child task body is encrypted_content; no decryption attempted",
+  "bootstrap_protocol_sha256": "8ca7443f473912beeaea3c53b5112e954f38518e435df69aee985e84c5c0b9c5"
+}

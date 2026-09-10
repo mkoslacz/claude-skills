@@ -1,0 +1,932 @@
+[
+  {
+    "ref": "docs/audits/code-review-report-v13.md#CR-07",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['.github/workflows/tests.yml'];revisions=['e1c849638f201a566c1b6590fbffb92a602349ba^', 'e1c849638f201a566c1b6590fbffb92a602349ba', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('npm run test:comments'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 2, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 2, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/code-review-report-v13.md#CR-10",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tests/test_prototype_delivery_handoff_contract.py'];revisions=['5fb446ac7006a456769a9a5dc6a424503aa071c2^', '5fb446ac7006a456769a9a5dc6a424503aa071c2', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('# pass 15'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 1, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 1, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/code-review-report-v15.md#CR-08",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['design-prototype/'];revisions=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(len(names))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/latest-changes-review-20260816-2146.md#LCR-14",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tools/probe_runner.py'];revisions=['018f65ebfbc785e6c1ef2d7b09b70806db43e35c^', '018f65ebfbc785e6c1ef2d7b09b70806db43e35c', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('def _inside_the_window('))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/operator-findings-20260819-1713-launch-and-concurrency.md#OP-03",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['review-cycle/SKILL.md'];revisions=['1e60b2bee90e9e2076fd96d5dc21539f2aa23ba1^', '1e60b2bee90e9e2076fd96d5dc21539f2aa23ba1', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('## Scheduling the next invocations'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/operator-findings-20260831-1449-tests-review-and-delegated-execution.md#OP-01",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tests/test_skill_behaviour.py'];revisions=['7049070e6c1b8128814b2fd5b3bc98906a7c2a42^', '7049070e6c1b8128814b2fd5b3bc98906a7c2a42', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('def headroom_acknowledgement_defects('))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/operator-findings-20260831-1626-learning-ingest.md#OP-02",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['references/review-lifecycle.md'];revisions=['8ecdb6bf93d307efc8040131001f67438cda3b32^', '8ecdb6bf93d307efc8040131001f67438cda3b32', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('Run an observable only when cheap'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/operator-findings-20260901-1043-flow-speed-gaps.md#OP-11",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tests/fixtures/skill-behaviour/context-budget.json'];revisions=['94442c66b0722a8d56b73b36076ff8590c63f3ee^', '94442c66b0722a8d56b73b36076ff8590c63f3ee', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append('mandated_delivery_round' in json.loads(t))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': False, 'delivery': True, 'current': True}\n",
+    "stderr": "",
+    "expected": "{'parent': False, 'delivery': True, 'current': True}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/operator-findings-20260902-1740-empty-probe-table-prose-claim.md#OP-01",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tests/test_report_content_contract.py'];revisions=['3de7beae8725be39fabb84df37678e3e29b8ac20^', '3de7beae8725be39fabb84df37678e3e29b8ac20', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('def empty_probe_table_claim_discharged('))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/operator-findings-20260904-0559-guards-that-look-alive.md#OP-01",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tests/gate_scope.py'];revisions=['364a309eca9e44c1479fba0117654eefee9d45a0^', '364a309eca9e44c1479fba0117654eefee9d45a0', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('CORPUS_SWEEP_SCOPE'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 3, 'current': 3}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 3, 'current': 3}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/operator-findings-20260904-1925-loop-state-lives-outside-the-repository.md#OP-01",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess;paths=['docs/cycle-state/review-cycle-delivery-20260904-2130-decisions-20260904-2130.md', 'docs/cycle-state/review-cycle-delivery-20260904-2130-failures-20260904-2130.md', 'docs/cycle-state/review-cycle-delivery-20260904-2130-ledger-20260904-2130.md', 'docs/cycle-state/review-cycle-delivery-20260904-2130-stages-20260904-2130.md'];values=[]\\nfor r in ['e4030473f0387596e9539f6841d2a25928400ec8^', 'e4030473f0387596e9539f6841d2a25928400ec8', 'HEAD']:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+path],text=True) for path in names);values.append(len(names))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 4, 'current': 4}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 4, 'current': 4}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/operator-findings-20260907-2340-round-16-package.md#OP-01",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tools/launch_preconditions.py'];revisions=['ac1d622a7f813c6dc93a1d3eea41204708f28b00^', 'ac1d622a7f813c6dc93a1d3eea41204708f28b00', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('--admission-collection'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 2, 'current': 3}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 2, 'current': 3}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/operator-findings-20260907-2340-round-16-package.md#OP-02",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tools/round_close.py'];revisions=['ac1d622a7f813c6dc93a1d3eea41204708f28b00^', 'ac1d622a7f813c6dc93a1d3eea41204708f28b00', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('has no predecessor snapshot'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/operator-findings-20260908-1112-round-21-package.md#OP-02",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tools/lifecycle_gate_dispatch.py'];revisions=['44ac2e858a7c49fa42b310ba236180f5472de5bc^', '44ac2e858a7c49fa42b310ba236180f5472de5bc', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('staged_paths_match_dispatch'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 1, 'delivery': 2, 'current': 2}\n",
+    "stderr": "",
+    "expected": "{'parent': 1, 'delivery': 2, 'current': 2}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/operator-findings-20260908-2230-round-25-package.md#OP-09",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['references/worker-execution-protocol.md'];revisions=['45d90396948dd294df4dd7ea713fa5252acb2c86^', '45d90396948dd294df4dd7ea713fa5252acb2c86', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('--ff-only'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 1, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 1, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/outcome-review-outcome-review-operator-findings-20260825-0016-cutover-and-speed-20260825-1400-20260825-1742.md#EFF-01",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['docs/impl-guides/review-cycle-delivery-20260904-2130-ledger-20260904-2355.md'];revisions=['92ec746abbd7912ca9aa45e6875e98bf53686d78^', '92ec746abbd7912ca9aa45e6875e98bf53686d78', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('guide-me'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 2, 'current': 2}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 2, 'current': 2}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/pragmatic-review-report-v2.md#CR-04",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['docs/specs/shared-ai-memory-roi-20260830-1509.md'];revisions=['8d5a4cdbf09f3f04f8aa7f442f12896dcb29a7b7^', '8d5a4cdbf09f3f04f8aa7f442f12896dcb29a7b7', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(len(t.encode()))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 12887, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 12887, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/pragmatic-review-report-v2.md#CR-05",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['docs/cycle-state/review-cycle-delivery-20260904-2130-stages-20260904-2130.md'];revisions=['2285aa2f05944bee6076c8c668a9b865eee17162^', '2285aa2f05944bee6076c8c668a9b865eee17162', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(len(next(l for l in t.splitlines() if l.startswith(chr(124)+' Lifecycle')).strip().strip(chr(124)).split(chr(124))))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 5, 'delivery': 4, 'current': 4}\n",
+    "stderr": "",
+    "expected": "{'parent': 5, 'delivery': 4, 'current': 4}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-19",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tests/fixtures/skill-behaviour/context-budget.json'];revisions=['3d8e8bf41315e982275491d0a9783c9a8934fe39^', '3d8e8bf41315e982275491d0a9783c9a8934fe39', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(json.loads(t)['families']['review']['ceiling_bytes'])\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 153000, 'delivery': 214000, 'current': 214000}\n",
+    "stderr": "",
+    "expected": "{'parent': 153000, 'delivery': 214000, 'current': 214000}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-20",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tests/fixtures/skill-behaviour/context-budget.json'];revisions=['3d8e8bf41315e982275491d0a9783c9a8934fe39^', '3d8e8bf41315e982275491d0a9783c9a8934fe39', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(json.loads(t)['families']['delivery']['ceiling_bytes'])\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 170000, 'delivery': 255000, 'current': 255000}\n",
+    "stderr": "",
+    "expected": "{'parent': 170000, 'delivery': 255000, 'current': 255000}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-21",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['vault-review/SKILL.md'];revisions=['95520e826aec570c2dd2f2f531f6e25ac7280fda^', '95520e826aec570c2dd2f2f531f6e25ac7280fda', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(len(t.encode()))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 30264, 'delivery': 18484, 'current': 22379}\n",
+    "stderr": "",
+    "expected": "{'parent': 30264, 'delivery': 18484, 'current': 22379}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-25",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tests/fixtures/skill-behaviour/context-budget.json'];revisions=['3d8e8bf41315e982275491d0a9783c9a8934fe39^', '3d8e8bf41315e982275491d0a9783c9a8934fe39', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(json.loads(t)['families']['review']['ceiling_bytes'])\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 153000, 'delivery': 214000, 'current': 214000}\n",
+    "stderr": "",
+    "expected": "{'parent': 153000, 'delivery': 214000, 'current': 214000}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256.md#IV-22",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess;paths=['conversion-review/SKILL.md', 'legal-review/SKILL.md', 'ux-review/SKILL.md'];values=[]\\nfor r in ['0658fd8b37d9a6097622f3e4c3da7d83a6b7acf3^', '0658fd8b37d9a6097622f3e4c3da7d83a6b7acf3', 'HEAD']:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+path],text=True) for path in names);values.append(sum(any(line.startswith(chr(124)) and '-' in line and set(line.strip())<=set(chr(124)+'-: ') for line in t.splitlines()[i+1:i+5]) for i,heading in enumerate(t.splitlines()) if heading.strip()=='## Findings'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 3, 'current': 3}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 3, 'current': 3}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147-impl-guide-20260805-1152-verify-report-20260805-1301.md#IV-01",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['references/finding_guard.py'];revisions=['b25801ac8c70b7e02cdc743ec15f0c3987c76a17^', 'b25801ac8c70b7e02cdc743ec15f0c3987c76a17', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('_is_closer'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 2, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 2, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147-impl-guide-20260805-1152-verify-report-20260805-1301.md#IV-02",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['references/finding_guard.py'];revisions=['b25801ac8c70b7e02cdc743ec15f0c3987c76a17^', 'b25801ac8c70b7e02cdc743ec15f0c3987c76a17', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('_is_closer'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 2, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 2, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147-impl-guide-20260805-1152-verify-report-20260805-1301.md#IV-05",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['references/finding_guard.py'];revisions=['b25801ac8c70b7e02cdc743ec15f0c3987c76a17^', 'b25801ac8c70b7e02cdc743ec15f0c3987c76a17', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('raw = content.splitlines'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 1, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 1, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147-impl-guide-20260805-1152-verify-report-20260805-1301.md#IV-07",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['references/finding_guard.py'];revisions=['b25801ac8c70b7e02cdc743ec15f0c3987c76a17^', 'b25801ac8c70b7e02cdc743ec15f0c3987c76a17', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('_opens_fence'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 6, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 6, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147-impl-guide-20260805-1152-verify-report-20260805-1301.md#IV-14",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['references/finding_guard.py'];revisions=['758ce77c56a2ede13dc32e59e8dd2f8efe8d83c9^', '758ce77c56a2ede13dc32e59e8dd2f8efe8d83c9', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('starved'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 5, 'current': 5}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 5, 'current': 5}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147-impl-guide-20260805-1152-verify-report-20260805-1301.md#IV-15",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['references/finding_guard.py'];revisions=['b25801ac8c70b7e02cdc743ec15f0c3987c76a17^', 'b25801ac8c70b7e02cdc743ec15f0c3987c76a17', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('def _reach_error('))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147.md#IV-02",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['references/finding_guard.py'];revisions=['b25801ac8c70b7e02cdc743ec15f0c3987c76a17^', 'b25801ac8c70b7e02cdc743ec15f0c3987c76a17', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('_opens_fence'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 6, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 6, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147.md#IV-04",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['references/finding_guard.py'];revisions=['b25801ac8c70b7e02cdc743ec15f0c3987c76a17^', 'b25801ac8c70b7e02cdc743ec15f0c3987c76a17', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('_opens_fence'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 6, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 6, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147.md#IV-20",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['references/finding_guard.py'];revisions=['758ce77c56a2ede13dc32e59e8dd2f8efe8d83c9^', '758ce77c56a2ede13dc32e59e8dd2f8efe8d83c9', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('artifacts in scope'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147.md#IV-22",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tests/test_skill_payload_budget.py'];revisions=['787f53a7c7c48636e52c85c4cf05ae9555a8d070^', '787f53a7c7c48636e52c85c4cf05ae9555a8d070', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('SYNTHETIC_EXEMPT_SKILL_2'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 11, 'current': 11}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 11, 'current': 11}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147.md#IV-25",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['references/finding_guard.py'];revisions=['b25801ac8c70b7e02cdc743ec15f0c3987c76a17^', 'b25801ac8c70b7e02cdc743ec15f0c3987c76a17', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('_opens_fence'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 6, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 6, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260805-0802-impl-guide-20260805-0805-verify-report-20260805-1024.md#IV-09",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['.review-lineage/v4/.append.lock'];revisions=['c8c8255e0a8a2fbed095e06004315c15f3743451^', 'c8c8255e0a8a2fbed095e06004315c15f3743451', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(len(names))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 1, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 1, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260806-2119-impl-guide-20260806-2158-verify-report-20260807-0015.md#IV-03",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['CLAUDE.md'];revisions=['8fd689f0cb2f3f1062a7b6db508ea46d20047f46^', '8fd689f0cb2f3f1062a7b6db508ea46d20047f46', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('39,579'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 1, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 1, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260806-2119-impl-guide-20260806-2158-verify-report-20260807-0015.md#IV-04",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tools/probe_runner.py'];revisions=['f05991f2c9e38f7c1393c68a909c67e30fc83f86^', 'f05991f2c9e38f7c1393c68a909c67e30fc83f86', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('incomplete-prediction:'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 2, 'current': 2}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 2, 'current': 2}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260819-1515-operator-experience-impl-guide-20260819-1526-verify-report-20260819-2341.md#IV-03",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tests/test_version_consistency.py'];revisions=['575ebfff025b19ae244239676a621460c53844cc^', '575ebfff025b19ae244239676a621460c53844cc', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('def published_target_defects('))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-verify-report-20260831-2049.md#IV-03",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tools/probe_runner.py'];revisions=['2d789f7aea5ca3d5dc1837a4f810316790b74afa^', '2d789f7aea5ca3d5dc1837a4f810316790b74afa', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('def node_test_inventory('))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260908-1112-round-21-package-impl-guide-20260908-1205-verify-report-20260908-1633.md#IV-01",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tools/tier_honouring.py'];revisions=['e114040e8b752c16c4d04d854a0b06127df8bcb5^', 'e114040e8b752c16c4d04d854a0b06127df8bcb5', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('-events.jsonl'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 2, 'current': 2}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 2, 'current': 2}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260908-1112-round-21-package-impl-guide-20260908-1205-verify-report-20260908-1633.md#IV-02",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tools/launch_preconditions.py'];revisions=['60f7b1f23b4a6593a26778865ed00d3637197313^', '60f7b1f23b4a6593a26778865ed00d3637197313', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('CODEX_VERSION_PROBE_RETRY_FACTOR'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 2, 'current': 2}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 2, 'current': 2}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260908-1720-round-23-package-impl-guide-20260908-1745-verify-report-20260908-2020.md#IV-01",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tests/test_worker_terminal_record.py'];revisions=['6b98cd79dd1a2122a05c0ddd4f8c323d4bb9f47f^', '6b98cd79dd1a2122a05c0ddd4f8c323d4bb9f47f', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('def live_wave_gate_field_sweep('))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260908-1720-round-23-package-impl-guide-20260908-1745-verify-report-20260908-2020.md#IV-03",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tests/test_lightweight_contract.py'];revisions=['7a8c9086327d2d04e00ccaef005594808804261b^', '7a8c9086327d2d04e00ccaef005594808804261b', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('def _literal_sequence_bindings('))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260908-1720-round-23-package-impl-guide-20260908-1745-verify-report-20260908-2020.md#IV-05",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tests/test_falsifiable_card_contract.py'];revisions=['dd2154f7100777a928458376250971fd7b68af55^', 'dd2154f7100777a928458376250971fd7b68af55', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('def test_the_retention_reader_holds_a_five_case_control_set('))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260908-1720-round-23-package-impl-guide-20260908-1745-verify-report-20260908-2020.md#IV-06",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tools/codex_wave.py'];revisions=['88612950b39664c7a82c87f9e4085027b49d49de^', '88612950b39664c7a82c87f9e4085027b49d49de', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('admission_breaches'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 2, 'current': 2}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 2, 'current': 2}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260908-1720-round-23-package-impl-guide-20260908-1745-verify-report-20260908-2020.md#IV-07",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['tests/test_report_content_contract.py'];revisions=['65eb3ae43f1283df3dc0593a7bafa2a436729985^', '65eb3ae43f1283df3dc0593a7bafa2a436729985', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('def whole_tree_figure_agreement_errors('))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260908-2230-round-25-package-impl-guide-20260908-2245-verify-report-20260909-0010.md#IV-01",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['references/worker-execution-protocol.md'];revisions=['45d90396948dd294df4dd7ea713fa5252acb2c86^', '45d90396948dd294df4dd7ea713fa5252acb2c86', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(t.count('--ff-only'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 1, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 1, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260908-2230-round-25-package-impl-guide-20260908-2245-verify-report-20260909-0010.md#IV-03",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['impl-guide/SKILL.md'];revisions=['49726c915063bbda30283f1d8fe176aa3885913f^', '49726c915063bbda30283f1d8fe176aa3885913f', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(len(t.encode()))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 47716, 'delivery': 47009, 'current': 47009}\n",
+    "stderr": "",
+    "expected": "{'parent': 47716, 'delivery': 47009, 'current': 47009}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260805-0802-impl-guide-20260805-0805-verify-report-20260805-1024.md#IV-07",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess,json;paths=['.gitattributes'];revisions=['c8c8255e0a8a2fbed095e06004315c15f3743451^', 'c8c8255e0a8a2fbed095e06004315c15f3743451', 'HEAD'];values=[]\\nfor r in revisions:\\n names=subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--',*paths],text=True).splitlines();t=''.join(subprocess.check_output(['git','show',r+':'+p],text=True) for p in names);values.append(len(names))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 1, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 1, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/code-review-report-v11.md#CR-72",
+    "command": [
+      "python3",
+      "-c",
+      "import subprocess;revs=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];print(dict(zip(['parent','delivery','current'],[len(subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--','design-prototype/'],text=True).splitlines()) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/code-review-report-v11.md#CR-73",
+    "command": [
+      "python3",
+      "-c",
+      "import subprocess;revs=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];print(dict(zip(['parent','delivery','current'],[len(subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--','design-prototype/'],text=True).splitlines()) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/code-review-report-v11.md#CR-76",
+    "command": [
+      "python3",
+      "-c",
+      "import subprocess;revs=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];print(dict(zip(['parent','delivery','current'],[len(subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--','design-prototype/'],text=True).splitlines()) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/code-review-report-v11.md#CR-77",
+    "command": [
+      "python3",
+      "-c",
+      "import subprocess;revs=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];print(dict(zip(['parent','delivery','current'],[len(subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--','design-prototype/'],text=True).splitlines()) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/outcome-review-operator-findings-20260806-0750-impl-guide-20260806-0846-verify-report-20260806-0935-impl-guide-20260806-1025-verify-report-20260806-1416-20260806-2008.md#EFF-01",
+    "command": [
+      "python3",
+      "-c",
+      "import subprocess;revs=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];print(dict(zip(['parent','delivery','current'],[len(subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--','design-prototype/'],text=True).splitlines()) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/outcome-review-operator-findings-20260806-1400-20260806-2007.md#EFF-01",
+    "command": [
+      "python3",
+      "-c",
+      "import subprocess;revs=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];print(dict(zip(['parent','delivery','current'],[len(subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--','design-prototype/'],text=True).splitlines()) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-13",
+    "command": [
+      "python3",
+      "-c",
+      "import subprocess;revs=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];print(dict(zip(['parent','delivery','current'],[len(subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--','design-prototype/'],text=True).splitlines()) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256.md#IV-04",
+    "command": [
+      "python3",
+      "-c",
+      "import subprocess;revs=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];print(dict(zip(['parent','delivery','current'],[len(subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--','design-prototype/'],text=True).splitlines()) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256.md#IV-12",
+    "command": [
+      "python3",
+      "-c",
+      "import subprocess;revs=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];print(dict(zip(['parent','delivery','current'],[len(subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--','design-prototype/'],text=True).splitlines()) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260805-0802-impl-guide-20260805-0805-verify-report-20260805-1024.md#IV-14",
+    "command": [
+      "python3",
+      "-c",
+      "import subprocess;revs=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];print(dict(zip(['parent','delivery','current'],[len(subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--','design-prototype/'],text=True).splitlines()) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260805-0802-impl-guide-20260805-0805-verify-report-20260805-1024.md#IV-15",
+    "command": [
+      "python3",
+      "-c",
+      "import subprocess;revs=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];print(dict(zip(['parent','delivery','current'],[len(subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--','design-prototype/'],text=True).splitlines()) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260805-0802-impl-guide-20260805-0805-verify-report-20260805-1024.md#IV-16",
+    "command": [
+      "python3",
+      "-c",
+      "import subprocess;revs=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];print(dict(zip(['parent','delivery','current'],[len(subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--','design-prototype/'],text=True).splitlines()) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260806-1300-impl-guide-20260806-1517-verify-report-20260806-1948.md#IV-05",
+    "command": [
+      "python3",
+      "-c",
+      "import subprocess;revs=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];print(dict(zip(['parent','delivery','current'],[len(subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--','design-prototype/'],text=True).splitlines()) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260806-2119-impl-guide-20260806-2158-verify-report-20260807-0015.md#IV-02",
+    "command": [
+      "python3",
+      "-c",
+      "import subprocess;revs=['e51c13f9fda4df5fb32df2585642ce283ade74b5^', 'e51c13f9fda4df5fb32df2585642ce283ade74b5', 'HEAD'];print(dict(zip(['parent','delivery','current'],[len(subprocess.check_output(['git','ls-tree','-r','--name-only',r,'--','design-prototype/'],text=True).splitlines()) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 115, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 115, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/merged-review-v4-impl-guide-20260831-1102-verify-report-20260831-1733.md#IV-02",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess;values=[]\\nfor r in ['f7440ecb15c053d1d8301e8a807570dc4a49509a^', 'f7440ecb15c053d1d8301e8a807570dc4a49509a', 'HEAD']:\\n t=subprocess.check_output(['git','show',r+':'+'tools/durable_projection.py'],text=True);values.append(t.count('manual cost vector is not runtime receipt evidence'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 1, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 1, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260909-0200-round-27-package-impl-guide-20260909-0215-verify-report-20260909-0947.md#IV-01",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess;values=[]\\nfor r in ['f7440ecb15c053d1d8301e8a807570dc4a49509a^', 'f7440ecb15c053d1d8301e8a807570dc4a49509a', 'HEAD']:\\n t=subprocess.check_output(['git','show',r+':'+'tools/launch_preconditions.py'],text=True);values.append(t.count('merge = _git(root,'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 1, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 1, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260909-0200-round-27-package-impl-guide-20260909-0215-verify-report-20260909-0947.md#IV-02",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess;values=[]\\nfor r in ['6c0ea0abbfdd2b7dc54e00dfac32eb6bac5e700a^', '6c0ea0abbfdd2b7dc54e00dfac32eb6bac5e700a', 'HEAD']:\\n t=subprocess.check_output(['git','show',r+':'+'tests/test_goal_loop_contract.py'],text=True);values.append(t.count('goal_collapsed.count(RECOVERY_SENTENCE)'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/audits/vault-review-report-v1.md#VAULT-02",
+    "command": [
+      "python3",
+      "-c",
+      "exec(\"import subprocess;values=[]\\nfor r in ['1f692a55a015fcebeedc859590785611f313412b^', '1f692a55a015fcebeedc859590785611f313412b', 'HEAD']:\\n t=subprocess.check_output(['git','show',r+':'+'brain-memory/SKILL.md'],text=True);values.append(t.count('**Always write the note.**'))\\nprint(dict(zip(['parent','delivery','current'],values)))\")"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 1, 'delivery': 0, 'current': 0}\n",
+    "stderr": "",
+    "expected": "{'parent': 1, 'delivery': 0, 'current': 0}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260908-1720-round-23-package-impl-guide-20260908-1745-verify-report-20260908-2020.md#IV-02",
+    "command": [
+      "python3",
+      "-c",
+      "import ast,subprocess;revs=['9f063b1de2663f176c5ea8ef50650a0d6094b13a^', '9f063b1de2663f176c5ea8ef50650a0d6094b13a', 'HEAD'];name='reading_at_guide_time_scope_defects';read=lambda r:subprocess.check_output(['git','show',r+':tests/test_runtime_execution_contract.py'],text=True);measure=lambda t:sum(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id==name for d in ast.walk(ast.parse(t)) if isinstance(d,ast.FunctionDef) and d.name=='test_every_post_rule_guide_stays_inside_its_content_reader_ceilings' for n in ast.walk(d));print(dict(zip(['parent','delivery','current'],[measure(read(r)) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260908-1720-round-23-package-impl-guide-20260908-1745-verify-report-20260908-2020.md#IV-08",
+    "command": [
+      "python3",
+      "-c",
+      "import ast,subprocess;revs=['9f063b1de2663f176c5ea8ef50650a0d6094b13a^', '9f063b1de2663f176c5ea8ef50650a0d6094b13a', 'HEAD'];name='guide_time_source_finding_floor_defects';read=lambda r:subprocess.check_output(['git','show',r+':tests/test_runtime_execution_contract.py'],text=True);measure=lambda t:sum(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id==name for d in ast.walk(ast.parse(t)) if isinstance(d,ast.FunctionDef) and d.name=='test_every_post_rule_guide_stays_inside_its_content_reader_ceilings' for n in ast.walk(d));print(dict(zip(['parent','delivery','current'],[measure(read(r)) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260908-2230-round-25-package-impl-guide-20260908-2245-verify-report-20260909-0010.md#IV-02",
+    "command": [
+      "python3",
+      "-c",
+      "import ast,subprocess;revs=['9f063b1de2663f176c5ea8ef50650a0d6094b13a^', '9f063b1de2663f176c5ea8ef50650a0d6094b13a', 'HEAD'];name='cross_owner_import_relation_defects';read=lambda r:subprocess.check_output(['git','show',r+':tests/test_runtime_execution_contract.py'],text=True);measure=lambda t:sum(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id==name for d in ast.walk(ast.parse(t)) if isinstance(d,ast.FunctionDef) and d.name=='test_every_post_rule_guide_stays_inside_its_content_reader_ceilings' for n in ast.walk(d));print(dict(zip(['parent','delivery','current'],[measure(read(r)) for r in revs])))"
+    ],
+    "exit": 0,
+    "stdout": "{'parent': 0, 'delivery': 1, 'current': 1}\n",
+    "stderr": "",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}",
+    "match": true
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-verify-report-20260831-2049-iv-guide-20260831-2118-verify-report-20260831-2339.md#IV-02",
+    "deferred_command": "Run `python3 -` with the exact code under `## Report reader re-test` below in disposable checkouts at `fef49364f18fffdc79ddef7ee73db5f456de1226^`, `fef49364f18fffdc79ddef7ee73db5f456de1226`, and `HEAD`; read `probe_claims`.",
+    "expected": "{'parent': ['reddened'], 'delivery': [], 'current': []}"
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260805-0802-impl-guide-20260805-0805-verify-report-20260819-0241.md#IV-01",
+    "deferred_command": "Run `python3 -` with the exact code under `## Report reader re-test` below in disposable checkouts at `fef49364f18fffdc79ddef7ee73db5f456de1226^`, `fef49364f18fffdc79ddef7ee73db5f456de1226`, and `HEAD`; read `clipped_verification_cells`.",
+    "expected": "{'parent': 0, 'delivery': 10, 'current': 10}"
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260806-1300-impl-guide-20260806-1517-verify-report-20260806-1948-impl-guide-20260806-2039-verify-report-20260806-2350.md#IV-05",
+    "deferred_command": "Run `python3 -` with the exact code under `## Report reader re-test` below in disposable checkouts at `fef49364f18fffdc79ddef7ee73db5f456de1226^`, `fef49364f18fffdc79ddef7ee73db5f456de1226`, and `HEAD`; read `confirmation_without_evidence`.",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}"
+  },
+  {
+    "ref": "docs/impl-guides/operator-findings-20260908-1720-round-23-package-impl-guide-20260908-1745-verify-report-20260908-2020.md#IV-04",
+    "deferred_command": "Run `python3 -` with the exact code under `## Report reader re-test` below in disposable checkouts at `fef49364f18fffdc79ddef7ee73db5f456de1226^`, `fef49364f18fffdc79ddef7ee73db5f456de1226`, and `HEAD`; read `partial_dict_refusals`.",
+    "expected": "{'parent': 0, 'delivery': 1, 'current': 1}"
+  }
+]

@@ -1,0 +1,30 @@
+# Progress — operator-findings-20260904-2115-session-close-impl-guide-20260904-2155
+
+**ELI5:** wave 1, 1 of 1 cards independently verified; 1 attempted; outcome evidence recorded
+**Toolkit version:** 14.0.0
+**Read at:** 6bea84d079b1e56775e854074445954d407a2dfd — branch codex/review-cycle-r28, worktree clean
+**Guide:** docs/impl-guides/round-28-register-reader-impl-guide-20260909-1949.md
+**Chain root:** docs/impl-guides/operator-findings-20260904-2115-session-close-impl-guide-20260904-2155.md
+**Chain head:** docs/impl-guides/round-28-register-reader-impl-guide-20260909-1949-verify-report-20260910-0028.md
+**Card source:** finding_guard.py cards (card_states derivation)
+**Delegated implementer:** Codex via the native `app-server` route; one isolated worktree `/private/tmp/plumbrule-20260909-flow/wave-1/worktrees/agent-1`; launcher binary `/Users/botmateusz/.codex/packages/standalone/releases/0.153.4-x86_64-apple-darwin/bin/codex` version `codex-cli 0.153.4`; no fallback recorded
+**Implementation-agent stats:** Workstream A / IMPL-1: `high/default` resolved by the launch file to `gpt-5.6-sol` at `ultra` for the one agent
+**Other-agent stats:** verification final/default resolved to `gpt-5.6-sol` at `ultra`; final implementation high/default resolved to `gpt-5.6-sol` at `ultra`; verification final/default resolved to `gpt-5.6-sol` at `ultra`; final implementation high/default resolved to `gpt-5.6-sol` at `ultra`
+
+| Level | Position | Done | Of | % | Read from | Unavailable — reason |
+|---|---|---:|---:|---:|---|---|
+| plan | operator-findings-20260904-2115-session-close-impl-guide-20260904-2155 | 1 | 1 | 100% | guard card_states | — |
+| wave / stage | 1 | 1 | 1 | 100% | card Wave field | — |
+| repair round | 28 of 50 (`D-12`) | 1 | 1 | 100% | Delivery round metadata ∪ guide-bound reports | — |
+| outcome round | docs/impl-guides/round-28-register-reader-impl-guide-20260909-1949-verify-report-20260910-0028.md | 0 | 1 | 0% | Goal sources ∪ closing report | current guide source outcome recorded; original Goal source is a different report |
+| cards | docs/impl-guides/round-28-register-reader-impl-guide-20260909-1949-impl-report-20260909-2211.md | 1 | 1 | 100% | guard card evidence | — |
+| open — repository | /Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r28-20260909 | 47 | — | — | finding_guard.open_findings | — |
+| open — this cycle | docs/impl-guides/review-cycle-delivery-20260904-2130.md | 4 | 58 | 7% | Goal source refs plus IV/EFF with exact Parent cycle | — |
+| taken this round | docs/impl-guides/round-28-register-reader-impl-guide-20260909-1949-impl-report-20260909-2211.md | 1 | 1 | 100% | newest report Card results | — |
+| closed this cycle | docs/impl-guides/round-28-register-reader-impl-guide-20260909-1949-verify-report-20260910-0028.md | 1 | 1 | 100% | guard cumulative verified union for this guide | — |
+| added this cycle | 0f8dfd5dfcd0eb5b851844b67beb35807ce25687 | — | — | — | retained entered(n) observations | complete exact entered(n) history is not retained: snapshots start at 16 and earlier ledger cells abbreviate refs |
+| rounds | 1 done / 0 running / unavailable planned | 1 | — | — | guide-bound delivery reports | register does not encode a machine-derived pending count for this guide |
+
+Rounds detail: round 28: done — shared current register row
+Outcome-agent routing: task class `outcome measurement`; authority `final`; capability independent effect measurement; required and applied rung `gpt-5.6-sol` / `ultra`; start profile `default`; route fresh Codex no-history sub-agent, read-only in the target worktree; workspace mode frozen shared checkout with no mutation, managed probe, commit, stash, checkout, branch or reset; expected, started, recovered and current HEAD all `2b4605940df8334e5436a76af78733d07377e81f`; canonical cwd `/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r28-20260909`; worktree Git dir `/Users/botmateusz/workspaces/claude/claude-skills/.git/worktrees/review-cycle-r28-20260909`; HEAD tree and index tree both `ac51655ce76815ee765b8b9324247db26b7ebcb0`; staged, tracked-worktree and untracked sets empty. Native launch evidence is `/Users/botmateusz/.codex/sessions/2026/09/10/rollout-2026-09-10T07-36-00-01a089d0-d9a7-7b52-972c-fdcc92d636fb.jsonl`. Writer evidence is the two admitted `worker-terminal-receipt-v1` rows in the canonical fence: owner `01a087ad-9c6d-7fa0-8b6b-0ea8273b4a70`, no-op and clean at `46edbd4a598c9dc04d57913ed43e9635f5381113`; and owner `orchestrator:integration-r28`, normal and clean at this HEAD. Both joined before admission. Reviewer owners are distinct from both writers. Fallback and escalation: none.
+Card outcomes: implemented 1, partial 0, failed 0, blocked 0, skipped 0, verified 1, not attempted 0. Open IV: 29. Open EFF: 6.

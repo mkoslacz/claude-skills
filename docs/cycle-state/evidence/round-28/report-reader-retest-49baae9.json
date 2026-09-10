@@ -1,0 +1,17 @@
+{
+  "command": "python3 - < /private/tmp/plumbrule-20260909-flow/report-reader-probe.py",
+  "cwd": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r28-20260909",
+  "head": "49baae9bb7bb7884a9f40956ff5ce66852f4afe9",
+  "exit": 0,
+  "output": {
+    "clipped_verification_cells": 10,
+    "confirmation_without_evidence": 1,
+    "partial_dict_refusals": 1,
+    "probe_claims": []
+  },
+  "prior_failed_invocation": {
+    "command": "python3 /private/tmp/plumbrule-20260909-flow/report-reader-probe.py",
+    "exit": 1,
+    "cause": "script-directory sys.path selected foreign tests package; prescribed stdin invocation passed"
+  }
+}

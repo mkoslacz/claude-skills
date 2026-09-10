@@ -1,0 +1,9 @@
+{
+  "agent": "Agent 1",
+  "calls": "/private/tmp/plumbrule-20260909-flow/wave-1/records/calls.json",
+  "catalogue": "/private/tmp/plumbrule-20260909-flow/wave-1/records/model-list.json",
+  "guide": "/Users/botmateusz/workspaces/claude/claude-skills/docs/impl-guides/round-28-register-reader-impl-guide-20260909-1949.md",
+  "output": "/private/tmp/plumbrule-20260909-flow/wave-1/records/tier-resolution.json",
+  "record": "/private/tmp/plumbrule-20260909-flow/wave-1/records/agent-1-native.jsonl",
+  "wave": 1
+}

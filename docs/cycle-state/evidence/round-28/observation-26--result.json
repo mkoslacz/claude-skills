@@ -1,0 +1,33 @@
+{
+  "argv": [
+    "python3",
+    "tools/round_close.py",
+    "observe",
+    "--root",
+    "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r28-20260909",
+    "--ledger",
+    "docs/cycle-state/review-cycle-delivery-20260904-2130-ledger-20260904-2130.md",
+    "--iter",
+    "26",
+    "--delivery-round",
+    "28",
+    "--phase",
+    "independent verification",
+    "--guide",
+    "docs/impl-guides/round-28-register-reader-impl-guide-20260909-1949.md",
+    "--target-subset",
+    "docs/audits/operator-findings-20260908-2230-round-25-package.md#OP-12",
+    "--round-cost",
+    "1 worker; 2 independent verifier launches including the F-134 prefix retry; final 3502 tests / 57 modules / 0 failed; 12 local gates exit 0; 2 managed groups match",
+    "--progress",
+    "**ELI5:** wave 1, 1 of 1 cards independently verified; 1 attempted; outcome review owed",
+    "--gate",
+    "verified at 8c89bb7; report 3742d40; own protected admission valid; full-prefix retry recorded; outcome owed",
+    "--terminator",
+    "none \u2014 outcome review owed",
+    "--previous",
+    "docs/cycle-state/evidence/round-28/open-refs-25.json"
+  ],
+  "exit": 0,
+  "elapsed_seconds": 8.462
+}

@@ -1,0 +1,17 @@
+{
+  "base": "46edbd4a598c9dc04d57913ed43e9635f5381113",
+  "guide": "/Users/botmateusz/workspaces/claude/claude-skills/docs/impl-guides/round-28-register-reader-impl-guide-20260909-1949.md",
+  "head": "46edbd4a598c9dc04d57913ed43e9635f5381113",
+  "schema": "codex-wave-close-v1",
+  "wave": 1,
+  "writers": [
+    {
+      "agent": "Agent 1",
+      "changed_paths": [],
+      "owner": "01a087ad-9c6d-7fa0-8b6b-0ea8273b4a70",
+      "producing_commit": "46edbd4a598c9dc04d57913ed43e9635f5381113",
+      "terminal_state": "complete",
+      "worktree": "/private/tmp/plumbrule-20260909-flow/wave-1/worktrees/agent-1"
+    }
+  ]
+}

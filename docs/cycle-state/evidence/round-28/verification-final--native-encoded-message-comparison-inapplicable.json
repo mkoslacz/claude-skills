@@ -1,0 +1,10 @@
+{
+  "source_native_record": "/Users/botmateusz/.codex/sessions/2026/09/09/rollout-2026-09-09T19-13-20-01a08728-e7ba-7fa3-ab9f-ddd69993e439.jsonl",
+  "launch_timestamp": "2026-09-09T22:32:30.147Z",
+  "prefix_bytes": 26979,
+  "prompt_bytes": 41848,
+  "prefix_sha256": "77c08cc77d933b8082de745d00adc523e7297b8699ff97c6a5657af43e034b5a",
+  "actual_message_begins_full_prefix": false,
+  "actual_arguments_equal_preflight": false,
+  "actual_message_sha256": "99f9a816a83e6ca76b3521dcdfe129ecfa2f65e638cf7e8b5a05c7ce71f25dd2"
+}

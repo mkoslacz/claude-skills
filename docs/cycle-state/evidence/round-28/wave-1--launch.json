@@ -1,0 +1,28 @@
+{
+  "admission": {
+    "collections": [],
+    "skip_reason": "initial implementation at a clean guide base; this new wave has no earlier writer collection",
+    "status": "skipped"
+  },
+  "agents": [
+    {
+      "agent": "Agent 1",
+      "cards": [
+        "IMPL-1"
+      ],
+      "context": "/private/tmp/plumbrule-20260909-flow/wave-1/records/agent-1-launch-context.json",
+      "effort": "ultra",
+      "model": "gpt-5.6-sol",
+      "record": "/private/tmp/plumbrule-20260909-flow/wave-1/records/agent-1-native.jsonl",
+      "terminal_state": "complete",
+      "worktree": "/private/tmp/plumbrule-20260909-flow/wave-1/worktrees/agent-1"
+    }
+  ],
+  "base": "46edbd4a598c9dc04d57913ed43e9635f5381113",
+  "calls": "/private/tmp/plumbrule-20260909-flow/wave-1/records/calls.json",
+  "catalogue": "/private/tmp/plumbrule-20260909-flow/wave-1/records/model-list.json",
+  "declaration": "/private/tmp/plumbrule-20260909-flow/wave-1/records/tier-resolution.json",
+  "guide": "/Users/botmateusz/workspaces/claude/claude-skills/docs/impl-guides/round-28-register-reader-impl-guide-20260909-1949.md",
+  "schema": "codex-wave-v1",
+  "wave": 1
+}

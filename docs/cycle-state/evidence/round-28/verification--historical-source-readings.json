@@ -1,0 +1,87 @@
+{
+  "commit": "49baae9bb7bb7884a9f40956ff5ce66852f4afe9",
+  "readings": [
+    {
+      "card": "IMPL-19",
+      "command": "gh api 'repos/:owner/:repo/actions/workflows/tests.yml/runs?per_page=20' --jq '[.workflow_runs[]|select(.conclusion==\"success\")]|length'",
+      "disposition": "not executed — operator D5 settled CI billing and the verifier prompt forbids a new CI/billing/auth investigation",
+      "exit": null,
+      "guide": "docs/impl-guides/merged-review-v5-impl-guide-20260901-1905.md",
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "card": "IMPL-26",
+      "command": "python3 -c \"import re,pathlib; t=pathlib.Path('review-cycle/SKILL.md').read_text(); print([h for h in re.findall(r'^#{2,3} .+', t, re.M) if re.search(r'schedul|concurren|overlap|parallel', h, re.I)])\"",
+      "disposition": "executed",
+      "exit": 0,
+      "guide": "docs/impl-guides/merged-review-v5-impl-guide-20260901-1905.md",
+      "stderr": "",
+      "stdout": "['## Scheduling the next invocations']\n"
+    },
+    {
+      "card": "IMPL-61",
+      "command": "python3 -c 'from pathlib import Path;import re;from tools import lifecycle_gate_dispatch as d;fs=(Path(\"references/review-lifecycle.md\"),Path(\"start-impl/SKILL.md\"),Path(\"impl-verify/SKILL.md\"));ts=[p.read_text(encoding=\"utf-8\") for p in fs];c=d.commands_for_gate_ids((d.GateId.LOSSLESS,))[0];print({\"target_relative_recipes\":sum(len(re.findall(r\"python3\\s+tools/lifecycle_gate_dispatch\\.py\\s+--root\\s+\\.\",t)) for t in ts),\"resolved_toolkit_recipes\":sum(t.count(\"<resolved-toolkit>/tools/lifecycle_gate_dispatch.py\") for t in ts),\"planned_argv\":list(c.argv),\"planned_cwd\":c.cwd})'",
+      "disposition": "executed",
+      "exit": 0,
+      "guide": "docs/impl-guides/merged-review-v5-impl-guide-20260901-1905.md",
+      "stderr": "",
+      "stdout": "{'target_relative_recipes': 0, 'resolved_toolkit_recipes': 4, 'planned_argv': ['/usr/local/opt/python@3.14/bin/python3.14', '/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r28-20260909/references/finding_guard.py', 'check', '--root', '/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r28-20260909', '--base', 'HEAD'], 'planned_cwd': 'toolkit'}\n"
+    },
+    {
+      "card": "IMPL-72",
+      "command": "python3 -c \"import sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import invocation_bytes,load_fixture;f=load_fixture('families.json')['families'];b=load_fixture('context-budget.json')['families'];print(sorted(fam for fam,s in f.items() if max((invocation_bytes(k) for k in s['skills']))!=b[fam]['measured_max_bytes']))\"",
+      "disposition": "executed",
+      "exit": 0,
+      "guide": "docs/impl-guides/merged-review-v5-impl-guide-20260901-1905.md",
+      "stderr": "",
+      "stdout": "[]\n"
+    },
+    {
+      "card": "IMPL-9",
+      "command": "python3 -c \"import re;t=open('references/review-lifecycle.md',encoding='utf-8').read();s=t[t.index('### Re-measuring an aged ref'):];s=s[:s.index(chr(10)+'## ')];print(len(re.findall(r'only when .{0,20}cheap|needs execution|cost bound|too expensive|build once',s,re.I)))\"",
+      "disposition": "executed",
+      "exit": 0,
+      "guide": "docs/impl-guides/merged-review-v5-impl-guide-20260901-1905.md",
+      "stderr": "",
+      "stdout": "2\n"
+    },
+    {
+      "card": "IMPL-42",
+      "command": "python3 -c \"import sys,re,json,pathlib;sys.path.insert(0,'.');from tests.test_skill_behaviour import mandatory_references as M;R=pathlib.Path('.');S=sorted(p.name for p in R.iterdir() if (p/'SKILL.md').is_file());L=(R/'review-cycle/SKILL.md').read_text(encoding='utf-8').splitlines();h=[i for i,l in enumerate(L) if l.startswith('### ') and chr(96)+'delivery'+chr(96) in l][0];e=[i for i in range(h+1,len(L)) if L[i].startswith('##')][0];q=[s for s in re.split(r'(?<=[.!?])\\s+',chr(10).join(L[h:e])) if chr(8594) in s];seq=list(dict.fromkeys(n for s in q for n in re.findall(r'/([a-z0-9-]+)',s) if n in S));assert seq,'delivery chain unreadable';F={k:[R/(k+'/SKILL.md')]+[R/'references'/n for n in sorted(M((R/(k+'/SKILL.md')).read_text(encoding='utf-8'))) if (R/'references'/n).is_file()] for k in seq};print((len(seq),sum(len(p.read_bytes()) for k in seq for p in F[k]),sum(len(p.read_bytes()) for p in {p for k in seq for p in F[k]}),json.loads((R/'tests/fixtures/skill-behaviour/context-budget.json').read_text())['families']['delivery']['ceiling_bytes']))\"",
+      "disposition": "executed",
+      "exit": 0,
+      "guide": "docs/impl-guides/merged-review-v5-impl-guide-20260901-1905.md",
+      "stderr": "",
+      "stdout": "(4, 790833, 373682, 255000)\n"
+    },
+    {
+      "card": "IMPL-62",
+      "command": "python3 -c \"import importlib.util,sys,re,pathlib;sys.path.insert(0,'.');s=importlib.util.spec_from_file_location('d','tools/lifecycle_gate_dispatch.py');m=importlib.util.module_from_spec(s);sys.modules['d']=m;s.loader.exec_module(m);u={};[u.__setitem__(a[i+2],len(re.findall(r'(?m)^    def test_',(pathlib.Path(a[i+2].replace('.','/')+'.py').read_text() if pathlib.Path(a[i+2].replace('.','/')+'.py').exists() else '')))) for c in m.GATE_COMMANDS.values() for a in [c.argv] for i,x in enumerate(a) if x=='-m' and i+2<len(a) and a[i+1]=='unittest' and 'gate_scope' not in (pathlib.Path(a[i+2].replace('.','/')+'.py').read_text() if pathlib.Path(a[i+2].replace('.','/')+'.py').exists() else '')];print({'unscoped_gate_readers':len(u),'tests_they_run_whole':sum(u.values()),'control_report_reader_excluded':'tests.test_report_content_contract' not in u})\"",
+      "disposition": "executed",
+      "exit": 0,
+      "guide": "docs/impl-guides/operator-findings-20260906-1952-round-12-package-impl-guide-20260906-2147.md",
+      "stderr": "",
+      "stdout": "{'unscoped_gate_readers': 0, 'tests_they_run_whole': 0, 'control_report_reader_excluded': True}\n"
+    },
+    {
+      "card": "IMPL-45",
+      "command": "python3 -c \"import sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import tokens,rank_skills,skill_files,frontmatter_description,read;docs={s:tokens(frontmatter_description(read(p))) for s,p in skill_files().items()};briefs={'EN':'download the prototype comments, review them and turn it into a goal loop','PL_no_diac':'dobra sciagnij komentarze przejrzyj i zrob z tego petle goal','PL_diac':'dobra ściągnij komentarze przejrzyj i zrób z tego pętlę goal','bare_PL':'ściągnij komentarze z prototypu'};[print(k,rank_skills(v,docs)[:4]) for k,v in briefs.items()]\"",
+      "disposition": "executed",
+      "exit": 0,
+      "guide": "docs/impl-guides/merged-review-v5-impl-guide-20260901-1905.md",
+      "stderr": "",
+      "stdout": "EN [('impl-guide', 2.534656084656085), ('outcome-review', 1.3731176231176232), ('conversion-review', 1.1231176231176232), ('review-cycle', 0.3731176231176231)]\nPL_no_diac [('learn-project', 1.0), ('impl-guide', 0.25), ('outcome-review', 0.25), ('progress-status', 0.25)]\nPL_diac [('review-cycle', 1.25), ('learn-project', 1.0), ('impl-guide', 0.25), ('outcome-review', 0.25)]\nbare_PL [('add-to-cycle', 0), ('brain-memory', 0), ('conversion-review', 0), ('extended-code-review', 0)]\n"
+    },
+    {
+      "card": "IMPL-11",
+      "command": "python3 -c \"import pathlib,subprocess;s=subprocess.run(['git','ls-files','*/SKILL.md'],capture_output=True,text=True).stdout.split();print({'artifact_roots_reference_exists':pathlib.Path('references/artifact-roots.md').exists(),'skills_resolving_through_it':sum('artifact-roots' in pathlib.Path(p).read_text() for p in s)})\"",
+      "disposition": "executed",
+      "exit": 0,
+      "guide": "docs/impl-guides/operator-findings-20260908-2230-round-25-package-impl-guide-20260908-2245.md",
+      "stderr": "",
+      "stdout": "{'artifact_roots_reference_exists': True, 'skills_resolving_through_it': 19}\n"
+    }
+  ],
+  "recorded_at": "2026-09-09T21:42:52.826858+00:00"
+}

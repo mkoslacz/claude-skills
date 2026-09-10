@@ -1,0 +1,151 @@
+[
+  {
+    "number": 1,
+    "command": [
+      "python3",
+      "tools/concurrent_test_run.py"
+    ],
+    "exit": 0,
+    "seconds": 332.101
+  },
+  {
+    "number": 2,
+    "command": [
+      "python3",
+      "-m",
+      "coverage",
+      "report",
+      "--include=references/finding_guard.py",
+      "--fail-under=91"
+    ],
+    "exit": 0,
+    "seconds": 0.519
+  },
+  {
+    "number": 3,
+    "command": [
+      "python3",
+      "-m",
+      "coverage",
+      "report",
+      "--include=tools/*",
+      "--fail-under=83"
+    ],
+    "exit": 0,
+    "seconds": 1.376
+  },
+  {
+    "number": 4,
+    "command": [
+      "python3",
+      "-m",
+      "coverage",
+      "report",
+      "--include=references/scratch_workspace.py",
+      "--fail-under=83"
+    ],
+    "exit": 0,
+    "seconds": 0.591
+  },
+  {
+    "number": 5,
+    "command": [
+      "python3",
+      "-m",
+      "coverage",
+      "report",
+      "--include=references/review-cycle-phase-contract.py",
+      "--fail-under=85"
+    ],
+    "exit": 0,
+    "seconds": 0.693
+  },
+  {
+    "number": 6,
+    "command": [
+      "python3",
+      "-m",
+      "coverage",
+      "report",
+      "--include=references/learning_report_guard.py",
+      "--fail-under=95"
+    ],
+    "exit": 0,
+    "seconds": 0.266
+  },
+  {
+    "number": 7,
+    "command": [
+      "python3",
+      "references/finding_guard.py",
+      "check",
+      "--root",
+      ".",
+      "--base",
+      "HEAD"
+    ],
+    "exit": 0,
+    "seconds": 12.026
+  },
+  {
+    "number": 8,
+    "command": [
+      "python3",
+      "tools/skill_payload_budget.py"
+    ],
+    "exit": 0,
+    "seconds": 0.153
+  },
+  {
+    "number": 9,
+    "command": [
+      "python3",
+      "-m",
+      "ruff",
+      "format",
+      "--check",
+      "."
+    ],
+    "exit": 0,
+    "seconds": 0.115
+  },
+  {
+    "number": 10,
+    "command": [
+      "python3",
+      "-m",
+      "ruff",
+      "check",
+      "."
+    ],
+    "exit": 0,
+    "seconds": 0.105
+  },
+  {
+    "number": 11,
+    "command": [
+      "python3",
+      "-m",
+      "mypy"
+    ],
+    "exit": 0,
+    "seconds": 0.676
+  },
+  {
+    "number": 12,
+    "command": [
+      "shellcheck",
+      "--severity=error",
+      "brain-memory/setup/doctor.sh",
+      "brain-memory/setup/lib.sh",
+      "brain-memory/setup/setup.sh",
+      "brain-memory/setup/templates/claude-session-start.sh",
+      "brain-memory/setup/templates/codex-session-start.sh",
+      "brain-memory/setup/uninstall.sh",
+      "install.sh",
+      "uninstall.sh"
+    ],
+    "exit": 0,
+    "seconds": 2.002
+  }
+]

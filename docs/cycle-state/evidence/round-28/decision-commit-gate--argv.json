@@ -1,0 +1,20 @@
+[
+  "python3",
+  "tools/lifecycle_gate_dispatch.py",
+  "--root",
+  "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r28-20260909",
+  "--path",
+  "docs/audits/operator-decisions-20260910-0025.md",
+  "--path",
+  "docs/cycle-state/review-cycle-delivery-20260904-2130-failures-20260904-2130.md",
+  "--execute",
+  "--then-commit",
+  "--message-file",
+  "/private/tmp/plumbrule-20260909-flow/decision-commit-message.txt",
+  "--capture-base",
+  "46edbd4a598c9dc04d57913ed43e9635f5381113",
+  "--capture-output",
+  "/private/tmp/plumbrule-20260909-flow/decision-commit-capture.json",
+  "--capture-owner",
+  "orchestrator:decisions-r28"
+]

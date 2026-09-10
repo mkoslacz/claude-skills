@@ -1,0 +1,6 @@
+{
+  "prefix_bytes": 26979,
+  "prefix_sha256": "77c08cc77d933b8082de745d00adc523e7297b8699ff97c6a5657af43e034b5a",
+  "prompt_file_begins_full_prefix": false,
+  "spawn_message_begins_full_prefix": false
+}

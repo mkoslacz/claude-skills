@@ -1,0 +1,56 @@
+{
+  "git_administration": {
+    "common_dir": "/Users/botmateusz/workspaces/claude/claude-skills/.git",
+    "top_level_names_sha256": "bdabf7e9c4fe50d8a7965661197d90dccd4bd2fb22b95a417c449afdb7533268",
+    "worktree_admin_names_sha256": "fca6802ca7ae744d9803c642b483bea816b47874473a0f1d78d45e457a7ba44b",
+    "worktree_count": 71,
+    "worktree_list_sha256": "1d97e3558710b951363b118c2884e6c2ba7e96a8ed0f1f80b8eb105ad4ffce5e"
+  },
+  "global_config": {
+    "entries": 8,
+    "sha256": "05afc326d61685e8c0f9bab960428db36968ad59596f6a11df393089811d3f02"
+  },
+  "head": "8c89bb72553a75066b3dbe1a1cd06d09256748a7",
+  "head_tree": "181cbe29d47b1f33b3edc2cc3fc0ec39b3f4e2ea",
+  "index": {
+    "bytes": 214654,
+    "path": "/Users/botmateusz/workspaces/claude/claude-skills/.git/worktrees/review-cycle-r28-20260909/index",
+    "sha256": "272d3fec942c9362ce7ddeba2703988740ede64f49c8a4a4b4b1059f5038c30b"
+  },
+  "index_tree": "181cbe29d47b1f33b3edc2cc3fc0ec39b3f4e2ea",
+  "local_config": {
+    "entries": 13,
+    "sha256": "8eaeb80bf8932cd695567f6da4b40b2b03e348b560911d49dd5b41e00c7593d7"
+  },
+  "refs": {
+    "count": 162,
+    "sha256": "b469ed928231851b6608fc205bb88c38cc2306b4b91c6a1c848f91a986c88ed3"
+  },
+  "staged_diff": {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "status": {
+    "bytes": 0,
+    "lines": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "tracked": {
+    "listing_sha256": "f48d9fd8d230f8c67c06a509f4ef5167a557b0c28800688f7c7c4a7fb63e90fb",
+    "logical_bytes": 37692925,
+    "paths": 1457
+  },
+  "untracked": {
+    "listing_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "logical_bytes": 0,
+    "paths": 0
+  },
+  "worktree_config": {
+    "entries": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "worktree_diff": {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "argv": [
+    "python3",
+    "tools/protected_runtime_record.py",
+    "--preflight",
+    "/private/tmp/plumbrule-20260909-flow/outcome/preflight-final-inventory.json",
+    "--selected-call",
+    "round28-outcome-final-native"
+  ],
+  "exit": 0,
+  "elapsed_seconds": 0.11
+}

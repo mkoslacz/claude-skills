@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "python3",
+    "tools/lifecycle_gate_dispatch.py",
+    "--root",
+    "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r28-20260909",
+    "--path",
+    "docs/impl-guides/round-28-register-reader-impl-guide-20260909-1949-verify-report-20260909-2303.md",
+    "--path",
+    "docs/impl-guides/historical-direct-repair-reconciliation-verify-report-20260909-2303.md",
+    "--execute"
+  ],
+  "cwd": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r28-20260909",
+  "started_at": "2026-09-09T22:15:38.441334+00:00",
+  "ended_at": "2026-09-09T22:16:07.996619+00:00",
+  "exit": 1,
+  "stdout_path": "/private/tmp/plumbrule-20260909-flow/verification/staged-report-reader-gate/stdout.log",
+  "stderr_path": "/private/tmp/plumbrule-20260909-flow/verification/staged-report-reader-gate/stderr.log"
+}

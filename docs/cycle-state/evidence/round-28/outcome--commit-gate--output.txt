@@ -1,0 +1,33 @@
+finding guard: ok (1206 findings, 1256 cards, 47 open); 1018 artifacts in scope, 1018 Git-visible, 1 changed since the base
+......................
+----------------------------------------------------------------------
+Ran 22 tests in 0.540s
+
+OK
+s..........sss....s
+----------------------------------------------------------------------
+Ran 19 tests in 0.244s
+
+OK (skipped=5)
+........s....s........s...............s...ss.....s....................s...........s..s...s............s......s.....s........ss................s...........s............................F..............................s............s.............s.........................s...ss..................s............
+======================================================================
+FAIL: test_every_post_boundary_report_states_its_prompt_context_number (tests.test_report_content_contract_2.CostVectorStatesItsNumberTests.test_every_post_boundary_report_states_its_prompt_context_number) (report='docs/audits/outcome-review-operator-findings-20260908-2230-round-25-package-20260910-0746.md')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r28-20260909/tests/test_report_content_contract_2.py", line 6684, in test_every_post_boundary_report_states_its_prompt_context_number
+    self.assertIsNone(
+    ~~~~~~~~~~~~~~~~~^
+        defect,
+        ^^^^^^^
+        f"{record}: the `Cost vector` field {defect} ({field[:220]})",
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+AssertionError: 'names no prompt/context byte dimension at all' is not None : docs/audits/outcome-review-operator-findings-20260908-2230-round-25-package-20260910-0746.md: the `Cost vector` field names no prompt/context byte dimension at all (- Cost vector: runtime usage is the final cumulative `totaltokenusage` object read once from this run's own native `tokencount` event at `2026-09-10T06:09:27.553Z`, ordinal 702: 9,872,468 input tokens, including 9,603,58)
+
+----------------------------------------------------------------------
+Ran 303 tests in 15.818s
+
+FAILED (failures=1, skipped=25)
+dispatcher refused: commit requires a complete successful gate plan
+{"disposition": "exact", "gates": ["lossless", "markdown-finding-reader", "markdown-goal-reader", "markdown-report-reader", "markdown-review-cycle-reader"], "paths": [{"blob": "002592edb3c74b03e5518dbe72cf753a6ca98536", "change": "A", "parse_shape": "handoff+findings+effects", "path": "docs/audits/outcome-review-operator-findings-20260908-2230-round-25-package-20260910-0746.md", "reason": "path role corroborated by staged parse shape", "role": "outcome-decision-merge"}], "reasons": []}

@@ -1,0 +1,47 @@
+{
+  "commit": "49baae9bb7bb7884a9f40956ff5ce66852f4afe9",
+  "recorded_at": "2026-09-09T22:03:04.191251+00:00",
+  "readings": [
+    {
+      "argv": [
+        "python3",
+        "-c",
+        "import sys;sys.path.insert(0,'.');from tests.test_lifecycle_gate_dispatch import toolkit_executables,tracked_recipe_carriers,unresolved_recipes,DEFERRED_BY_DECISION,UNRESOLVED_TOOLKIT_RECIPE_RESIDUE;from pathlib import Path;exe=toolkit_executables();rows=[(c,m) for c in tracked_recipe_carriers() for m in unresolved_recipes(Path(c).read_text(),exe)];d=sorted(r for r in rows if UNRESOLVED_TOOLKIT_RECIPE_RESIDUE.get(r)==DEFERRED_BY_DECISION);print({'unresolved_total':len(rows),'deferred_live_count':len(d),'deferred':d})"
+      ],
+      "exit": 0,
+      "stdout": "{'unresolved_total': 9, 'deferred_live_count': 6, 'deferred': [('ingest-learnings/SKILL.md', 'references/finding_guard.py'), ('ingest-learnings/SKILL.md', 'references/learning_report_guard.py'), ('operator-brief/SKILL.md', 'references/finding_guard.py'), ('progress-status/SKILL.md', 'references/finding_guard.py'), ('references/review-areas.md', 'tools/skill_payload_budget.py'), ('references/review-lifecycle.md', 'tools/skill_payload_budget.py')]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "tests.test_skill_behaviour.ContextCostTests"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": "..............................................\n----------------------------------------------------------------------\nRan 46 tests in 3.221s\n\nOK\n"
+    },
+    {
+      "argv": [
+        "python3",
+        "-c",
+        "from pathlib import Path;import json;b=json.loads(Path('tests/fixtures/skill-behaviour/context-budget.json').read_text());print({'review_cycle_skill_bytes':Path('review-cycle/SKILL.md').stat().st_size,'impl_guide_skill_bytes':Path('impl-guide/SKILL.md').stat().st_size,'delivery_ceiling_bytes':b['families']['delivery']['ceiling_bytes'],'design_prototype_skill_exists':Path('design-prototype/SKILL.md').exists()})"
+      ],
+      "exit": 0,
+      "stdout": "{'review_cycle_skill_bytes': 42926, 'impl_guide_skill_bytes': 47009, 'delivery_ceiling_bytes': 255000, 'design_prototype_skill_exists': False}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "python3",
+        "-c",
+        "from pathlib import Path;s=Path('/private/tmp/plumbrule-20260909-flow/verification/current-open.txt').read_text();refs=['docs/audits/operator-findings-20260818-1749-probe-baseline-per-batch.md#OP-01','docs/audits/code-review-report-v15.md#CR-01','docs/audits/outcome-review-operator-findings-20260806-1400-20260806-2007.md#EFF-01'];print([(r,r in s) for r in refs])"
+      ],
+      "exit": 0,
+      "stdout": "[('docs/audits/operator-findings-20260818-1749-probe-baseline-per-batch.md#OP-01', False), ('docs/audits/code-review-report-v15.md#CR-01', True), ('docs/audits/outcome-review-operator-findings-20260806-1400-20260806-2007.md#EFF-01', True)]\n",
+      "stderr": ""
+    }
+  ]
+}

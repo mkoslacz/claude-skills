@@ -1,0 +1,14 @@
+{
+  "argv": [
+    "python3",
+    "tools/launch_preconditions.py",
+    "--root",
+    "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r28-20260909",
+    "--expected-base",
+    "2b4605940df8334e5436a76af78733d07377e81f",
+    "--admission-collection",
+    "/private/tmp/plumbrule-20260909-flow/collection-ready-outcome-final/collection.json"
+  ],
+  "exit": 0,
+  "elapsed_seconds": 0.512
+}

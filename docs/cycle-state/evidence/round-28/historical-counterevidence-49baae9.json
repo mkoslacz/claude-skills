@@ -1,0 +1,30 @@
+{
+  "unresolved_total": 9,
+  "deferred_live_count": 6,
+  "deferred_live": [
+    [
+      "ingest-learnings/SKILL.md",
+      "references/finding_guard.py"
+    ],
+    [
+      "ingest-learnings/SKILL.md",
+      "references/learning_report_guard.py"
+    ],
+    [
+      "operator-brief/SKILL.md",
+      "references/finding_guard.py"
+    ],
+    [
+      "progress-status/SKILL.md",
+      "references/finding_guard.py"
+    ],
+    [
+      "references/review-areas.md",
+      "tools/skill_payload_budget.py"
+    ],
+    [
+      "references/review-lifecycle.md",
+      "tools/skill_payload_budget.py"
+    ]
+  ]
+}

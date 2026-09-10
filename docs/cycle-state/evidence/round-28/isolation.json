@@ -1,0 +1,12 @@
+{
+  "source": "/Users/botmateusz/workspaces/claude/claude-skills",
+  "target": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r28-20260909",
+  "base": "3c930ab411b74b2209f4b40b804569c985325cdf",
+  "branch": "codex/review-cycle-r28",
+  "paths": {
+    "docs/cycle-state/review-cycle-delivery-20260904-2130-ledger-20260904-2130.md": "e786cbbc6a6041d04a8d1812280e47606f7b328a7b4d1c71c162540c5f42ab1a",
+    "docs/cycle-state/evidence/round-28/open-refs-25.json": "3fbb0522612dd2308f3aa56f7ff1e8a2d61329cff0c9d2271d97b7e1ff89a54e",
+    "tests/test_continuous_mode_contract.py": "58a69cce04c8605068a6b61342b8c72d01c90c5fd68359bf89389bcff42ef7d9"
+  },
+  "foreign_report_sha256_unchanged": "072fa211c55c22d5a820e7aeacb98a73c88e3221df6d1df227ffd9625b94efe4"
+}

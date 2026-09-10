@@ -1,0 +1,20 @@
+[
+  "python3",
+  "tools/lifecycle_gate_dispatch.py",
+  "--root",
+  "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r28-20260909",
+  "--path",
+  "docs/cycle-state/review-cycle-delivery-20260904-2130-ledger-20260904-2130.md",
+  "--path",
+  "docs/cycle-state/evidence/round-28/open-refs-26.json",
+  "--execute",
+  "--then-commit",
+  "--message-file",
+  "/private/tmp/plumbrule-20260909-flow/observation-26-commit-message.txt",
+  "--capture-base",
+  "46edbd4a598c9dc04d57913ed43e9635f5381113",
+  "--capture-output",
+  "/private/tmp/plumbrule-20260909-flow/observation-26-commit-capture.json",
+  "--capture-owner",
+  "orchestrator:observation-26"
+]

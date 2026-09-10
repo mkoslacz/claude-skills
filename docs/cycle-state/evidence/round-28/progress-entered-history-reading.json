@@ -1,0 +1,21 @@
+{
+  "retained_snapshot_iterations": [
+    16,
+    17,
+    18,
+    19,
+    25
+  ],
+  "entered_cells_with_abbreviated_refs": [
+    3,
+    4,
+    5,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+  ],
+  "status": "Exact all-round entered(n) count is not supplied by these retained inputs; no claim that historical reconstruction is impossible."
+}

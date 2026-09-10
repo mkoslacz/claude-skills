@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "python3",
+    "tools/lifecycle_gate_dispatch.py",
+    "--root",
+    "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r28-20260909",
+    "--path",
+    "docs/impl-guides/round-28-register-reader-impl-guide-20260909-1949-verify-report-20260909-2303.md",
+    "--path",
+    "docs/impl-guides/historical-direct-repair-reconciliation-verify-report-20260909-2303.md",
+    "--execute"
+  ],
+  "elapsed_seconds": 62.944,
+  "exit_code": 1,
+  "stderr_bytes": 3634,
+  "stdout_bytes": 891
+}
