@@ -560,6 +560,10 @@ A finding with no admissible expected effect is a defect of the finding, per
 Here the Observable is the regression's own symptom — what the `IV-nn` row reports broke — not the
 originating card's Definition of Done, which `## Card verification` already covers.
 
+## Diff review evidence
+
+{one canonical `review-evidence-v1` JSON fence over the verified range: `python3 <resolved-toolkit>/tools/review_evidence.py build --root . --base <implementation base> --head <verified commit> --decisions <judgments.json>` — the verifier's own four judgments and comment decisions, never the implementation report's copy; the report gate recomputes it against Git}
+
 ## Recommendation
 
 [One of:]

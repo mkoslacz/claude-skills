@@ -1447,6 +1447,18 @@ class CommentDensityLensTests(unittest.TestCase):
         section = subject(self.areas, "1. Code Quality & Clean Code")
         self.assertIn("legitimate, not as a defect", section)
 
+    def test_area_1_reads_the_lens_through_the_shipped_tool(self) -> None:
+        """IMPL-4 / `#OP-04`: the lens is the Git-backed tool, not an inline one-liner.
+
+        The measurement now comes from `tools/review_evidence.py`, whose record the
+        report gate recomputes; an inline `python3 -c` scan nothing re-reads is the
+        shape `#OP-04` retired, so its return is refused by name.
+        """
+        section = subject(self.areas, "1. Code Quality & Clean Code")
+        self.assertIn("tools/review_evidence.py measure", section)
+        self.assertIn("comment_decisions", section)
+        self.assertNotIn("import pathlib,re,statistics", section)
+
 
 # --- IMPL-7 / `#OP-07` (round 21): rationale belongs to a gated artifact, not a comment ---
 RATIONALE_WRITER_RULE_SENTENCE = (

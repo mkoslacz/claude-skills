@@ -177,6 +177,10 @@ Things that are not urgent now but will hurt in 3-6 months.
 - Areas ⚠️: [list]
 - Areas ❌: [list]
 
+## Diff review evidence
+
+{one canonical `review-evidence-v1` JSON fence: `python3 <resolved-toolkit>/tools/review_evidence.py build --root . --base <audit base> --head <audited commit> --decisions <judgments.json>`; the base is the previous audit's `Commit`, or the repository's root commit for a first audit; the report gate recomputes it against Git}
+
 ## Suggested CLAUDE.md Updates
 [Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). Add these audit-specific sub-sections:]
 

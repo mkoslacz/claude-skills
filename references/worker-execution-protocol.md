@@ -171,6 +171,13 @@ worktree already carries uncommitted edits or a partial worker report — reads 
 (`git status --short`, the report file), continues from that state, and records the restart in its
 own report's deviations.
 
+**Evidence of the four rules — the worker.** Your workstream report carries one concrete
+judgment per rule, naming the changed function or path it assesses, and one keep-or-extract
+decision for every comment block you added or grew. The orchestrator binds them to the
+integrated diff with `tools/review_evidence.py build`, and its report gate recomputes that
+binding against Git: a rule named without a subject, or a decision without its measured block,
+is refused there rather than read as compliance.
+
 **Profile from the distribution, not from the whole-run time.** Where step 2 below tells you to
 profile the slowest tests, read the per-test durations your runner already emits: the mean and
 median single-test time, the deviants at a stated percentile such as p90, and which tests

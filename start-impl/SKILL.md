@@ -426,6 +426,13 @@ current whole-tree measurement, and report-staged readers remain per report.
 When the `*/SKILL.md` set changed, run `./install.sh` and record tracked versus each
 agent's installed count in `Installation`.
 
+Bind the review to the diff: `python3 <resolved-toolkit>/tools/review_evidence.py build --root .
+--base <round base> --head <result commit> --decisions <judgments.json>` takes four judgments,
+one per behavioural rule, each naming a changed path, plus one keep-or-extract decision per
+changed file's longest comment block, and emits the report's `## Diff review evidence` fence.
+The report gate recomputes it, so a record that is absent, stale, or copied from another diff
+refuses admission while the rule prose stays.
+
 ### Update CLAUDE.md (mandatory)
 
 Update CLAUDE.md after every guide execution wave. Record new architecture, shared mechanisms and conventions, changed
@@ -574,6 +581,10 @@ Uncommitted work reaches the checkout only as an overlay; `--overlay-from-diff` 
 Name staged inputs: they alter the index.
 A declared green control writes `—` alone: an empty set has none; a count is not one.
 Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not honoured.
+
+## Diff review evidence
+
+{one canonical `review-evidence-v1` JSON fence: `python3 <resolved-toolkit>/tools/review_evidence.py build --root . --base <round base> --head <result commit> --decisions <judgments.json>`; the report gate recomputes it against Git}
 
 ## Architectural changes
 [shared mechanisms and rationale]

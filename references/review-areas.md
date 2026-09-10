@@ -82,13 +82,17 @@ C5, never an omission.
 - **Comments explain "why", not "what."** Per source file, read the comment-to-code
   ratio and the longest contiguous comment block against the target repository's own
   median and own distribution — never an absolute ratio:
-  `python3 -c "import pathlib,re,statistics,itertools,sys;COMMENT=re.compile(r'^\s*(#|//|\*)');flags=lambda p:[bool(COMMENT.match(l)) for l in pathlib.Path(p).read_text(errors='ignore').splitlines()];block=lambda fl:max((len(list(g)) for k,g in itertools.groupby(fl) if k),default=0);rows={p:(sum(fl)/c,block(fl)) for p in sys.argv[1:] for fl in [flags(p)] for c in [sum(1 for l,f in zip(pathlib.Path(p).read_text(errors='ignore').splitlines(),fl) if l.strip() and not f)] if c};rmed=statistics.median(r for r,_ in rows.values()) if rows else 0;bmed=statistics.median(b for _,b in rows.values()) if rows else 0;print({'ratio_median':rmed,'block_median':bmed,'flagged_by_ratio':sorted(p for p,(r,_) in rows.items() if rmed and r>=2*rmed),'flagged_by_block':sorted(p for p,(_,b) in rows.items() if bmed and b>=2*bmed)})" <every tracked source file>`.
-  A file with no code lines produces no ratio and is excluded from both the median and
-  the flagged set — never a division by zero. For each flagged file's longest block,
-  past that repository's own tail (twice its median block length), report whether it
-  explains why or restates what; a restated-what block is reported with the named
-  function it should become, and a genuine why block past the threshold is reported as
-  legitimate, not as a defect.
+  `python3 <resolved-toolkit>/tools/review_evidence.py measure --root . --base <base> --head <head>`
+  emits every changed source file's `comment_to_code`, `longest_comment_block` and
+  `parser` (`python-tokenize` reads comments apart from strings; any other syntax is
+  labelled `line-prefix-approximation`) beside `repository_distribution` medians and
+  p90 over every tracked source at `head`. A file with no code lines has no ratio and
+  is excluded from the median — never a division by zero. For each changed file's
+  longest block past that repository's own tail (twice its median block length),
+  report whether it explains why or restates what; a restated-what block is reported
+  with the named function it should become, and a genuine why block past the threshold
+  is reported as legitimate, not as a defect. Each such verdict is one
+  `comment_decisions` row of the report's `## Diff review evidence` record.
 - Style consistency, magic numbers extracted to constants
 - SOLID principles (apply proportionally to complexity — don't force patterns on simple code)
 - Functions: single responsibility, few arguments (max 3), keep short (see area 16 for size flags)
@@ -193,7 +197,7 @@ C5, never an omission.
 - Functions >50 lines: flag and propose split
 - Repo bloat (binaries, node_modules, build artifacts)
 - Bundle size (full library imports vs tree-shakeable)
-- **Skill-driven repositories:** run `python3 tools/skill_payload_budget.py`; use
+- **Skill-driven repositories:** run `python3 <resolved-toolkit>/tools/skill_payload_budget.py`; use
   its raw-byte result rather than a hand-maintained inventory. A hard-cap breach
   is a finding even when the report still completes.
 
@@ -229,7 +233,7 @@ Mark as N/A if the project has no LLM/AI components.
 - No redundant/contradictory instructions
 - Prompt injection defense (user input isolated from instructions)
 - **Instruction footprint:** inspect the raw skill size with
-  `tools/skill_payload_budget.py` and the references the skill actually requires.
+  `<resolved-toolkit>/tools/skill_payload_budget.py` and the references the skill actually requires.
 - **Spec architecture (for multi-agent pipelines):**
   - Monolithic spec file read by N agents? → should be split (each agent reads only its section)
   - Shared rules (taxonomy, language, formatting) in one place or duplicated across prompts? → duplication = drift risk

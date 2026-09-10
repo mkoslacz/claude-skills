@@ -1,0 +1,484 @@
+"""Behavioural tests for `tools/review_evidence.py` (`IMPL-4`, `OP-04`).
+
+The tool binds a review's comment measurements and four Karpathy judgments to one exact
+committed Git diff. Every test below drives the public surface — `measure`,
+`validate_record`, `extract_record`, `validate_report` and the in-process `main` — over a
+disposable repository built here, never over this checkout, and every refusal is asserted
+by the distinct reason the tool names. Removing the operative check for any one of them
+turns its invalid control green, which is the falsification these controls exist for.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import io
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+from tools import review_evidence as rev
+
+MOD_BASE = "import os\n\n\ndef f(x):\n    # short\n    return x + 1\n\n\nVALUE = 41\n"
+MOD_HEAD = (
+    "# module comment\n"
+    "import os\n"
+    "\n"
+    "\n"
+    "def f(x):\n"
+    "    # short\n"
+    "    return x + 1\n"
+    "\n"
+    "\n"
+    "# why-block line A\n"
+    "# why-block line B\n"
+    "# why-block line C\n"
+    "# why-block line D\n"
+    "# why-block line E\n"
+    "# why-block line F\n"
+    "VALUE = 42\n"
+)
+NEW_SOURCE = "def helper(value):\n    return value * 2\n"
+RENAMED_SOURCE = "def unchanged():\n    return None\n"
+
+
+def _git(root: Path, *arguments: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(root), *arguments],
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _commit(root: Path, message: str) -> str:
+    _git(root, "add", "-A")
+    _git(
+        root,
+        "-c",
+        "user.name=Review Evidence Test",
+        "-c",
+        "user.email=review-evidence@example.invalid",
+        "commit",
+        "-qm",
+        message,
+    )
+    return _git(root, "rev-parse", "HEAD")
+
+
+def build_repository(root: Path) -> tuple[str, str]:
+    """A base and a head that exercise modify, add, delete, rename and a non-source change."""
+
+    _git(root, "init", "-q")
+    (root / "mod.py").write_text(MOD_BASE, encoding="utf-8")
+    (root / "gone.py").write_text("def gone():\n    return 0\n", encoding="utf-8")
+    (root / "ren_old.py").write_text(RENAMED_SOURCE, encoding="utf-8")
+    (root / "notes.md").write_text("# notes\n", encoding="utf-8")
+    base = _commit(root, "base")
+    (root / "mod.py").write_text(MOD_HEAD, encoding="utf-8")
+    (root / "new.py").write_text(NEW_SOURCE, encoding="utf-8")
+    (root / "gone.py").unlink()
+    (root / "ren_old.py").rename(root / "ren_new.py")
+    (root / "notes.md").write_text("# notes\n\nchanged\n", encoding="utf-8")
+    head = _commit(root, "head")
+    return base, head
+
+
+def valid_record(root: Path, base: str, head: str) -> dict[str, Any]:
+    """A record the tool accepts, built from its own measurement of the fixture diff."""
+
+    measurement = rev.measure(root, base, head)
+    metrics = {
+        str(row["path"]): dict(row["metrics"]) for row in measurement["changed_source"]
+    }
+    block = dict(metrics["mod.py"]["longest_comment_block"])
+    return {
+        "schema": rev.RECORD_SCHEMA,
+        "measurement": measurement,
+        "judgments": [
+            {
+                "rule": "Think Before Coding",
+                "subject": "mod.py why-block above VALUE",
+                "decision": "pass",
+                "evidence": "The why-block in mod.py states its assumption before VALUE changes.",
+            },
+            {
+                "rule": "Simplicity First",
+                "subject": "new.py helper function",
+                "decision": "pass",
+                "evidence": "new.py adds one two-line function and mod.py gains no abstraction.",
+            },
+            {
+                "rule": "Surgical Changes",
+                "subject": "gone.py removal and ren_old.py rename",
+                "decision": "pass",
+                "evidence": "Only gone.py was removed and ren_old.py renamed; mod.py changed in one place.",
+            },
+            {
+                "rule": "Goal-Driven Execution",
+                "subject": "mod.py VALUE without a test",
+                "decision": "needs-change",
+                "evidence": "No test asserts the new VALUE in mod.py, so the change owes one assertion.",
+            },
+        ],
+        "comment_decisions": [
+            {
+                "path": "mod.py",
+                "start": block["start"],
+                "lines": block["lines"],
+                "judgment": "legitimate-why",
+                "decision": "Keep the block: it explains why VALUE is pinned, not what it is.",
+            }
+        ],
+    }
+
+
+def run_main(argv: list[str]) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        status = rev.main(argv)
+    return status, out.getvalue(), err.getvalue()
+
+
+class FixtureCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="review-evidence-")
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "repo"
+        self.root.mkdir()
+        self.base, self.head = build_repository(self.root)
+
+    def refusal(self, record: dict[str, Any], fragment: str) -> None:
+        with self.assertRaises(rev.ReviewEvidenceError) as refused:
+            rev.validate_record(record, self.root)
+        self.assertIn(fragment, str(refused.exception))
+
+
+class MeasurementTests(FixtureCase):
+    """`measure` is a deterministic, Git-backed identity of one diff."""
+
+    def test_measurement_is_deterministic_and_names_exact_commits(self) -> None:
+        first = rev.measure(self.root, self.base, self.head)
+        second = rev.measure(self.root, "HEAD~1", "HEAD")
+        self.assertEqual(rev.canonical_json(first), rev.canonical_json(second))
+        self.assertEqual(rev.MEASUREMENT_SCHEMA, first["schema"])
+        self.assertEqual((self.base, self.head), (first["base"], first["head"]))
+
+    def test_changed_paths_cover_modify_add_delete_rename_and_non_source(self) -> None:
+        rows = {
+            str(row["path"]): row
+            for row in rev.measure(self.root, self.base, self.head)["changed_paths"]
+        }
+        self.assertEqual(
+            {"mod.py", "new.py", "gone.py", "ren_new.py", "notes.md"}, set(rows)
+        )
+        self.assertIsNone(rows["new.py"]["old_path"])
+        self.assertIsNone(rows["new.py"]["base"])
+        self.assertIsNone(rows["gone.py"]["head"])
+        self.assertEqual("ren_old.py", rows["ren_new.py"]["old_path"])
+        self.assertTrue(str(rows["ren_new.py"]["status"]).startswith("R"))
+        for row in rows.values():
+            for identity in (row["base"], row["head"]):
+                if identity is not None:
+                    self.assertEqual({"blob_oid", "bytes", "sha256"}, set(identity))
+
+    def test_changed_source_excludes_deleted_and_non_source_paths(self) -> None:
+        sources = {
+            str(row["path"]): row
+            for row in rev.measure(self.root, self.base, self.head)["changed_source"]
+        }
+        self.assertEqual({"mod.py", "new.py", "ren_new.py"}, set(sources))
+        block = dict(sources["mod.py"]["metrics"]["longest_comment_block"])
+        self.assertEqual(6, block["lines"])
+        self.assertEqual("python-tokenize", sources["mod.py"]["metrics"]["parser"])
+
+    def test_repository_distribution_summarises_every_tracked_source(self) -> None:
+        distribution = rev.measure(self.root, self.base, self.head)[
+            "repository_distribution"
+        ]
+        self.assertEqual(3, distribution["ratio"]["count"])
+        self.assertEqual(3, distribution["longest_comment_block"]["count"])
+        self.assertEqual(6, distribution["longest_comment_block"]["max"])
+
+    def test_an_unresolvable_ref_refuses_before_any_measurement(self) -> None:
+        with self.assertRaises(rev.ReviewEvidenceError):
+            rev.measure(self.root, self.base, "no-such-ref")
+
+
+class SourceMetricTests(unittest.TestCase):
+    """Comment measurement per source file, with the parser labelled."""
+
+    def test_python_strings_holding_comment_text_are_not_comments(self) -> None:
+        payload = (
+            b'X = "# not a comment"\n'
+            b"Y = '''\n"
+            b"# also not a comment\n"
+            b"'''\n"
+            b"# real comment\n"
+        )
+        metrics = rev.source_metrics(payload, "strings.py")
+        self.assertEqual("python-tokenize", metrics["parser"])
+        self.assertEqual(1, metrics["comment_lines"])
+        self.assertGreaterEqual(int(metrics["code_lines"]), 3)
+
+    def test_a_zero_code_file_has_no_ratio(self) -> None:
+        metrics = rev.source_metrics(b"# a\n# b\n", "only_comments.py")
+        self.assertEqual(0, metrics["code_lines"])
+        self.assertIsNone(metrics["comment_to_code"])
+        self.assertEqual(
+            {"lines": 2, "start": 1, "end": 2}, metrics["longest_comment_block"]
+        )
+
+    def test_unsupported_syntax_is_labelled_an_approximation(self) -> None:
+        payload = b"// c\nconst a = 1;\n/* b\n b2 */\nlet z;\n"
+        metrics = rev.source_metrics(payload, "script.js")
+        self.assertEqual("line-prefix-approximation", metrics["parser"])
+        self.assertEqual(3, metrics["comment_lines"])
+        self.assertEqual(2, metrics["code_lines"])
+        self.assertEqual(2, dict(metrics["longest_comment_block"])["lines"])
+
+    def test_unparseable_python_refuses_rather_than_guessing(self) -> None:
+        with self.assertRaises(rev.ReviewEvidenceError):
+            rev.source_metrics(b"def broken(:\n", "broken.py")
+
+
+class RecordValidationTests(FixtureCase):
+    """`validate_record` recomputes the diff and refuses every incomplete shape by name."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.record = valid_record(self.root, self.base, self.head)
+
+    def test_the_valid_record_is_accepted_unchanged(self) -> None:
+        accepted = rev.validate_record(self.record, self.root)
+        self.assertEqual(rev.canonical_json(self.record), rev.canonical_json(accepted))
+
+    def test_a_tampered_measurement_refuses_against_the_recomputation(self) -> None:
+        record = copy.deepcopy(self.record)
+        record["measurement"]["changed_source"][0]["head"]["bytes"] += 1
+        self.refusal(record, "differs from the Git-backed")
+
+    def test_a_record_for_another_diff_refuses(self) -> None:
+        record = copy.deepcopy(self.record)
+        record["measurement"]["base"] = self.head
+        self.refusal(record, "differs from the Git-backed")
+
+    def test_top_level_shape_and_schema_are_exact(self) -> None:
+        extra = copy.deepcopy(self.record)
+        extra["note"] = "free text"
+        self.refusal(extra, "review record fields differ")
+        wrong = copy.deepcopy(self.record)
+        wrong["schema"] = "review-evidence-v0"
+        self.refusal(wrong, "not review-evidence-v1")
+
+    def test_removing_measurements_while_keeping_rule_prose_refuses(self) -> None:
+        record = copy.deepcopy(self.record)
+        record["measurement"] = {"base": self.base, "head": self.head}
+        self.refusal(record, "differs from the Git-backed")
+
+    def test_exactly_four_ordered_judgments_are_required(self) -> None:
+        short = copy.deepcopy(self.record)
+        short["judgments"].pop()
+        self.refusal(short, "exactly four")
+        swapped = copy.deepcopy(self.record)
+        swapped["judgments"][0], swapped["judgments"][1] = (
+            swapped["judgments"][1],
+            swapped["judgments"][0],
+        )
+        self.refusal(swapped, "rules/order differ")
+
+    def test_a_generic_or_ungrounded_judgment_refuses(self) -> None:
+        unknown = copy.deepcopy(self.record)
+        unknown["judgments"][0]["decision"] = "ok"
+        self.refusal(unknown, "unknown decision")
+        generic = copy.deepcopy(self.record)
+        generic["judgments"][1]["evidence"] = "ok"
+        self.refusal(generic, "grounded evidence")
+        uncited = copy.deepcopy(self.record)
+        uncited["judgments"][2]["subject"] = "the whole change"
+        uncited["judgments"][2]["evidence"] = "Every edit stayed inside the card scope."
+        self.refusal(uncited, "cites no path")
+
+    def test_comment_decisions_bind_to_the_measured_longest_block(self) -> None:
+        moved = copy.deepcopy(self.record)
+        moved["comment_decisions"][0]["start"] += 1
+        self.refusal(moved, "not bound to its longest measured block")
+        foreign = copy.deepcopy(self.record)
+        foreign["comment_decisions"][0]["path"] = "notes.md"
+        self.refusal(foreign, "not changed source")
+        duplicate = copy.deepcopy(self.record)
+        duplicate["comment_decisions"].append(dict(duplicate["comment_decisions"][0]))
+        self.refusal(duplicate, "duplicate comment decision")
+
+    def test_a_comment_decision_needs_a_known_judgment_and_a_concrete_decision(
+        self,
+    ) -> None:
+        unknown = copy.deepcopy(self.record)
+        unknown["comment_decisions"][0]["judgment"] = "fine"
+        self.refusal(unknown, "unknown comment judgment")
+        vague = copy.deepcopy(self.record)
+        vague["comment_decisions"][0]["decision"] = "keep it"
+        self.refusal(vague, "not concrete")
+
+    def test_a_long_legitimate_why_block_is_admissible_with_its_judgment(self) -> None:
+        decision = self.record["comment_decisions"][0]
+        self.assertEqual(6, decision["lines"])
+        self.assertEqual("legitimate-why", decision["judgment"])
+        rev.validate_record(self.record, self.root)
+
+
+class EmptyDiffTests(FixtureCase):
+    """An empty diff carries explicit non-applicability, never fabricated numbers."""
+
+    def _record(self, decision: str) -> dict[str, Any]:
+        measurement = rev.measure(self.root, self.head, self.head)
+        self.assertEqual([], measurement["changed_paths"])
+        return {
+            "schema": rev.RECORD_SCHEMA,
+            "measurement": measurement,
+            "judgments": [
+                {
+                    "rule": rule,
+                    "subject": "empty diff at the same commit",
+                    "decision": decision,
+                    "evidence": "The reviewed range is empty, so nothing changed for this rule.",
+                }
+                for rule in rev.RULES
+            ],
+            "comment_decisions": [],
+        }
+
+    def test_grounded_non_applicability_passes(self) -> None:
+        rev.validate_record(self._record("not-applicable"), self.root)
+
+    def test_a_pass_verdict_on_nothing_refuses(self) -> None:
+        self.refusal(self._record("pass"), "grounded non-applicability")
+
+
+class ReportExtractionTests(FixtureCase):
+    """The report section is one JSON fence under one exact heading."""
+
+    def _report(self, record: dict[str, Any]) -> str:
+        return (
+            "# Report\n\n## Summary\n- text\n\n## Diff review evidence\n\n```json\n"
+            + rev.canonical_json(record).rstrip("\n")
+            + "\n```\n\n## Handoff\n- Next: none\n"
+        )
+
+    def test_a_valid_report_section_validates_against_git(self) -> None:
+        record = valid_record(self.root, self.base, self.head)
+        accepted = rev.validate_report(self._report(record), self.root)
+        self.assertEqual(rev.canonical_json(record), rev.canonical_json(accepted))
+
+    def test_missing_duplicate_malformed_or_non_object_sections_refuse(self) -> None:
+        record = valid_record(self.root, self.base, self.head)
+        with self.assertRaises(rev.ReviewEvidenceError):
+            rev.extract_record("# Report\n\nno evidence here\n")
+        with self.assertRaises(rev.ReviewEvidenceError):
+            rev.extract_record(self._report(record) + self._report(record))
+        with self.assertRaises(rev.ReviewEvidenceError):
+            rev.extract_record("## Diff review evidence\n\n```json\n{not json}\n```\n")
+        with self.assertRaises(rev.ReviewEvidenceError):
+            rev.extract_record("## Diff review evidence\n\n```json\n[1, 2]\n```\n")
+
+
+class CommandLineTests(FixtureCase):
+    """The shipped entry point, exercised in-process so its branches are measured."""
+
+    def test_measure_prints_the_canonical_measurement(self) -> None:
+        status, out, err = run_main(
+            [
+                "measure",
+                "--root",
+                str(self.root),
+                "--base",
+                self.base,
+                "--head",
+                self.head,
+            ]
+        )
+        self.assertEqual((0, ""), (status, err))
+        self.assertEqual(
+            rev.canonical_json(rev.measure(self.root, self.base, self.head)), out
+        )
+
+    def test_build_assembles_and_validates_a_record_from_decisions(self) -> None:
+        record = valid_record(self.root, self.base, self.head)
+        decisions = self.root.parent / "decisions.json"
+        decisions.write_text(
+            json.dumps(
+                {
+                    "judgments": record["judgments"],
+                    "comment_decisions": record["comment_decisions"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        status, out, err = run_main(
+            [
+                "build",
+                "--root",
+                str(self.root),
+                "--base",
+                self.base,
+                "--head",
+                self.head,
+                "--decisions",
+                str(decisions),
+            ]
+        )
+        self.assertEqual((0, ""), (status, err))
+        self.assertEqual(rev.canonical_json(record), out)
+
+    def test_build_refuses_a_decisions_file_with_the_wrong_shape(self) -> None:
+        decisions = self.root.parent / "bad-decisions.json"
+        decisions.write_text(json.dumps({"judgments": []}), encoding="utf-8")
+        status, out, err = run_main(
+            [
+                "build",
+                "--root",
+                str(self.root),
+                "--base",
+                self.base,
+                "--head",
+                self.head,
+                "--decisions",
+                str(decisions),
+            ]
+        )
+        self.assertEqual((1, ""), (status, out))
+        self.assertIn("review evidence blocked", err)
+        self.assertIn("decisions fields differ", err)
+
+    def test_validate_refuses_a_stale_record_with_the_named_reason(self) -> None:
+        record = valid_record(self.root, self.base, self.head)
+        record["measurement"]["changed_source"][0]["head"]["sha256"] = "0" * 64
+        path = self.root.parent / "stale.json"
+        path.write_text(json.dumps(record), encoding="utf-8")
+        status, out, err = run_main(
+            ["validate", "--root", str(self.root), "--record", str(path)]
+        )
+        self.assertEqual((1, ""), (status, out))
+        self.assertIn("differs from the Git-backed", err)
+
+    def test_validate_report_reads_the_section_and_exits_zero(self) -> None:
+        record = valid_record(self.root, self.base, self.head)
+        report = self.root.parent / "report.md"
+        report.write_text(
+            "## Diff review evidence\n\n```json\n"
+            + rev.canonical_json(record).rstrip("\n")
+            + "\n```\n",
+            encoding="utf-8",
+        )
+        status, out, err = run_main(
+            ["validate-report", "--root", str(self.root), "--report", str(report)]
+        )
+        self.assertEqual((0, ""), (status, err))
+        self.assertEqual(rev.canonical_json(record), out)
+
+
+if __name__ == "__main__":
+    unittest.main()

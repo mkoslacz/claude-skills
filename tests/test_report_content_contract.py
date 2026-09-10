@@ -45,6 +45,7 @@ from tests.contract_support import (
     tracked_markdown_records,
 )
 from tests.support import load_guard
+from tools import review_evidence
 
 # IMPL-20 (`…-0902.md#IV-01`): the one content-taking entry point every identity parser
 # in this repository consumes, `references/finding_guard.py`'s own `_visible_lines`,
@@ -2446,6 +2447,181 @@ class NamedModelInReportsTests(unittest.TestCase):
             self.assertFalse(rows_naming_no_model([target_row]))
         finally:
             globals()["WORKSTREAM_TIER_RESOLVED"] = original
+
+
+# --- IMPL-4 / `#OP-04` (round 29): review evidence bound to the reviewed diff ----------
+#
+# `docs/audits/operator-findings-20260910-0900-flow-enforcement.md#OP-04`: the four
+# behavioural rules and the repository-relative comment lens were published and their
+# placement tested, while no committed record proved that the real scan and the
+# semantic judgments ran against the change under review. `tools/review_evidence.py`
+# binds both to one exact Git diff, and this sweep requires that record on every
+# applicable report emitted after the boundary below, recomputing it against this
+# repository's own Git: a measurement removed while its rule prose stays, a source blob
+# that moved, a record copied from another diff, or a truncated judgment each refuse by
+# the tool's own named reason. Reports added at or before the boundary are immutable
+# legacy and are never re-read for it.
+#
+# The boundary is the parked round-29 checkpoint — the last commit at which no report
+# could carry the section, because the tool did not exist. A brand-new prospective rule
+# has an empty post-rule set until its own round's reports land, and an empty set is a
+# worded skip here, never a vacuous pass: the reader's honesty is proven by
+# `DiffReviewEvidenceBindingTests` over a fixture repository instead of by a floor that
+# would read `0` on the day the rule was written.
+REVIEW_EVIDENCE_RULE_COMMIT = "2c8dbf64ae1bb2b6b8e8482ba8c4c12705187e51"
+# Roles are classified by the artifact's own name shape, never by reading its content:
+# implementation and verification reports under the guide root (`REPORT_ROLE_NAME`)
+# and the two review reports the code-review skills save under the audit root.
+REVIEW_REPORT_ROLE_NAME = re.compile(
+    r"(?:code-review-report-v\d+|latest-changes-review-\d{8}-\d{4})\.md$"
+)
+
+
+def review_evidence_defects(text: str, *, root: Path = ROOT) -> list[str]:
+    """`#OP-04`: the report's `## Diff review evidence` record, recomputed at ``root``.
+
+    The defect is the tool's own refusal reason, so the sweep names the exact
+    failure — no section, tampered or absent measurement, stale blob, copied diff,
+    or a generic judgment — rather than a bare "no evidence".
+    """
+    try:
+        review_evidence.validate_report(text, root)
+    except review_evidence.ReviewEvidenceError as refused:
+        return [str(refused)]
+    return []
+
+
+class DiffReviewEvidenceInReportsTests(unittest.TestCase):
+    """`#OP-04`: every post-rule applicable report carries recomputable review evidence."""
+
+    def _assert_corpus(
+        self,
+        corpus: tuple[list[tuple[str, str]], list[tuple[str, str]]] | None,
+        label: str,
+    ) -> None:
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {REVIEW_EVIDENCE_RULE_COMMIT} does not resolve "
+                "here; the pre-rule boundary cannot be derived"
+            )
+        post, _pre = corpus
+        if sweeping_the_whole_corpus() and not post:
+            self.skipTest(
+                f"no {label} report has been added after "
+                f"{REVIEW_EVIDENCE_RULE_COMMIT[:7]}; the rule is prospective and this "
+                "sweep has no subject yet, which is a skip rather than a pass"
+            )
+        for record, text in narrow_to_unsettled(post, settled_report_paths()):
+            with self.subTest(report=record):
+                self.assertEqual(
+                    review_evidence_defects(text),
+                    [],
+                    f"{record}: the report's `## Diff review evidence` record does "
+                    "not recompute against this repository's Git",
+                )
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_post_rule_implementation_or_verification_report_binds_its_review(
+        self,
+    ) -> None:
+        self._assert_corpus(
+            tracked_report_corpus(REVIEW_EVIDENCE_RULE_COMMIT),
+            "implementation or verification",
+        )
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_post_rule_review_report_binds_its_review(self) -> None:
+        self._assert_corpus(
+            tracked_report_corpus(
+                REVIEW_EVIDENCE_RULE_COMMIT,
+                prefix="docs/audits/",
+                role=REVIEW_REPORT_ROLE_NAME,
+                subtree="docs/audits",
+            ),
+            "code-review",
+        )
+
+
+class DiffReviewEvidenceBindingTests(unittest.TestCase):
+    """The sweep's reader, proven over a fixture repository in every direction.
+
+    A prospective rule's live post-rule set is empty on the day it lands, so the
+    sweep above cannot yet demonstrate that its reader refuses anything. These
+    controls drive the same `review_evidence_defects` the sweep calls over a
+    disposable repository built by `tests.test_review_evidence`, so removing the
+    recomputation, the section extraction, or the judgment checks reddens here by
+    name whether or not the live corpus carries a subject.
+    """
+
+    def setUp(self) -> None:
+        from tests.test_review_evidence import build_repository, valid_record
+
+        self._tmp = tempfile.TemporaryDirectory(prefix="review-evidence-gate-")
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "repo"
+        self.root.mkdir()
+        self.base, self.head = build_repository(self.root)
+        self.record = valid_record(self.root, self.base, self.head)
+
+    def report(self, record: Mapping[str, Any]) -> str:
+        fence = (
+            "```json\n" + review_evidence.canonical_json(record).rstrip("\n") + "\n```"
+        )
+        return (
+            "# Implementation Report — fixture\n\n## Summary\n"
+            f"- **Result commit:** `{self.head}`\n\n## Diff review evidence\n\n"
+            f"{fence}\n\n## Handoff\n- Next: none\n"
+        )
+
+    def mutated(self, **changes: Any) -> dict[str, Any]:
+        record: dict[str, Any] = json.loads(json.dumps(self.record))
+        record.update(changes)
+        return record
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_bound_record_is_accepted_and_a_missing_section_is_refused(self) -> None:
+        self.assertEqual(
+            [], review_evidence_defects(self.report(self.record), root=self.root)
+        )
+        defects = review_evidence_defects(
+            "# Report\n\n## Summary\n- x\n", root=self.root
+        )
+        self.assertEqual(1, len(defects), defects)
+        self.assertIn("## Diff review evidence", defects[0])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_measurements_removed_while_rule_prose_stays_are_refused(self) -> None:
+        stripped = self.mutated(measurement={"base": self.base, "head": self.head})
+        defects = review_evidence_defects(self.report(stripped), root=self.root)
+        self.assertEqual(1, len(defects), defects)
+        self.assertIn("differs from the Git-backed", defects[0])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_moved_source_blob_is_refused(self) -> None:
+        record = self.mutated()
+        record["measurement"]["changed_source"][0]["head"]["sha256"] = "0" * 64
+        defects = review_evidence_defects(self.report(record), root=self.root)
+        self.assertEqual(1, len(defects), defects)
+        self.assertIn("differs from the Git-backed", defects[0])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_record_copied_from_another_diff_is_refused(self) -> None:
+        # The other diff is empty, so the copied measurement recomputes but the
+        # judgments it was written for cite paths that range never changed.
+        copied = self.mutated(
+            measurement=review_evidence.measure(self.root, self.head, self.head)
+        )
+        defects = review_evidence_defects(self.report(copied), root=self.root)
+        self.assertEqual(1, len(defects), defects)
+        self.assertIn("grounded non-applicability", defects[0])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_truncated_judgment_is_refused(self) -> None:
+        record = self.mutated()
+        record["judgments"][3]["evidence"] = "ok"
+        defects = review_evidence_defects(self.report(record), root=self.root)
+        self.assertEqual(1, len(defects), defects)
+        self.assertIn("grounded evidence", defects[0])
 
 
 class StagedSubjectNarrowingTests(unittest.TestCase):

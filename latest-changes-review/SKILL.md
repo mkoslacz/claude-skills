@@ -202,6 +202,10 @@ A finding with no admissible expected effect is a defect of the finding, per
 [This section is present only on the saved-report path (Step 6, actionable case) — a clean
 chat-only result emits no findings and owes no expected effects.]
 
+## Diff review evidence
+
+{one canonical `review-evidence-v1` JSON fence over the exact committed range reviewed: `python3 <resolved-toolkit>/tools/review_evidence.py build --root . --base <range base> --head <range head> --decisions <judgments.json>`; an uncommitted remainder is named as unbound rather than measured; saved-report path only; the report gate recomputes it against Git}
+
 ## Pattern Deviations (if CLAUDE.md exists)
 
 | # | CLAUDE.md Section | Documented Convention | Actual Code | File:Line |

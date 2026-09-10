@@ -67,25 +67,26 @@ def canonical_json(value: object) -> str:
     )
 
 
-def _git(root: Path, *arguments: str, text: bool = False) -> bytes | str:
+def _git_bytes(root: Path, *arguments: str) -> bytes:
     result = subprocess.run(
         ["git", "-C", str(root), *arguments],
         capture_output=True,
         check=False,
-        text=text,
     )
     if result.returncode:
-        stderr = result.stderr if text else result.stderr.decode("utf-8", "replace")
+        stderr = result.stderr.decode("utf-8", "replace").strip()
         raise ReviewEvidenceError(
-            f"git {arguments[0]} refused with exit {result.returncode}: {stderr.strip()}"
+            f"git {arguments[0]} refused with exit {result.returncode}: {stderr}"
         )
     return result.stdout
 
 
+def _git_text(root: Path, *arguments: str) -> str:
+    return _git_bytes(root, *arguments).decode("utf-8", "surrogateescape")
+
+
 def _commit(root: Path, value: str, *, label: str) -> str:
-    resolved = str(
-        _git(root, "rev-parse", "--verify", f"{value}^{{commit}}", text=True)
-    ).strip()
+    resolved = _git_text(root, "rev-parse", "--verify", f"{value}^{{commit}}").strip()
     if FULL_SHA.fullmatch(resolved) is None:
         raise ReviewEvidenceError(f"{label} does not resolve to one full commit SHA")
     return resolved
@@ -105,12 +106,12 @@ def _safe_path(value: str) -> str:
 
 
 def _blob(root: Path, commit: str, path: str) -> bytes:
-    return bytes(_git(root, "show", f"{commit}:{_safe_path(path)}"))
+    return _git_bytes(root, "show", f"{commit}:{_safe_path(path)}")
 
 
-def _blob_identity(root: Path, commit: str, path: str) -> dict[str, object]:
+def _blob_identity(root: Path, commit: str, path: str) -> dict[str, Any]:
     payload = _blob(root, commit, path)
-    oid = str(_git(root, "rev-parse", f"{commit}:{path}", text=True)).strip()
+    oid = _git_text(root, "rev-parse", f"{commit}:{path}").strip()
     return {
         "blob_oid": oid,
         "bytes": len(payload),
@@ -118,23 +119,14 @@ def _blob_identity(root: Path, commit: str, path: str) -> dict[str, object]:
     }
 
 
-def _changed_paths(root: Path, base: str, head: str) -> list[dict[str, object]]:
-    raw = bytes(
-        _git(
-            root,
-            "diff",
-            "--name-status",
-            "-z",
-            "--find-renames",
-            base,
-            head,
-            "--",
-        )
+def _changed_paths(root: Path, base: str, head: str) -> list[dict[str, Any]]:
+    raw = _git_bytes(
+        root, "diff", "--name-status", "-z", "--find-renames", base, head, "--"
     )
     fields = raw.split(b"\0")
     if fields and fields[-1] == b"":
         fields.pop()
-    rows: list[dict[str, object]] = []
+    rows: list[dict[str, Any]] = []
     index = 0
     while index < len(fields):
         status = fields[index].decode("ascii", "strict")
@@ -152,7 +144,7 @@ def _changed_paths(root: Path, base: str, head: str) -> list[dict[str, object]]:
             new = _safe_path(fields[index].decode("utf-8", "surrogateescape"))
             old = new
             index += 1
-        row: dict[str, object] = {
+        row: dict[str, Any] = {
             "status": status,
             "old_path": old if kind != "A" else None,
             "path": new,
@@ -228,7 +220,7 @@ def _approximate_metrics(payload: bytes) -> tuple[set[int], set[int]]:
     return comments, code
 
 
-def source_metrics(payload: bytes, path: str) -> dict[str, object]:
+def source_metrics(payload: bytes, path: str) -> dict[str, Any]:
     suffix = PurePosixPath(path).suffix.lower()
     if suffix in PYTHON_SUFFIXES:
         comments, code = _python_metrics(payload)
@@ -262,7 +254,7 @@ def _quantile(values: Sequence[Any], percentile: float) -> Any:
     return sorted(values)[index]
 
 
-def _distribution(metrics: Sequence[Mapping[str, object]]) -> dict[str, object]:
+def _distribution(metrics: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     ratios = sorted(
         _fraction(str(row["comment_to_code"]))
         for row in metrics
@@ -285,9 +277,9 @@ def _distribution(metrics: Sequence[Mapping[str, object]]) -> dict[str, object]:
     }
 
 
-def _tracked_source_metrics(root: Path, head: str) -> list[dict[str, object]]:
-    raw = bytes(_git(root, "ls-tree", "-r", "-z", "--name-only", head, "--"))
-    rows: list[dict[str, object]] = []
+def _tracked_source_metrics(root: Path, head: str) -> list[dict[str, Any]]:
+    raw = _git_bytes(root, "ls-tree", "-r", "-z", "--name-only", head, "--")
+    rows: list[dict[str, Any]] = []
     for item in raw.split(b"\0"):
         if not item:
             continue
@@ -299,14 +291,14 @@ def _tracked_source_metrics(root: Path, head: str) -> list[dict[str, object]]:
     return rows
 
 
-def measure(root: Path, base: str, head: str) -> dict[str, object]:
+def measure(root: Path, base: str, head: str) -> dict[str, Any]:
     """Return a deterministic identity and comment measurement for one Git diff."""
 
     root = root.resolve()
     base_sha = _commit(root, base, label="base")
     head_sha = _commit(root, head, label="head")
     changed = _changed_paths(root, base_sha, head_sha)
-    sources: list[dict[str, object]] = []
+    sources: list[dict[str, Any]] = []
     for row in changed:
         path = str(row["path"])
         if (
@@ -334,7 +326,7 @@ def measure(root: Path, base: str, head: str) -> dict[str, object]:
     }
 
 
-def _exact_keys(value: Mapping[str, object], expected: set[str], label: str) -> None:
+def _exact_keys(value: Mapping[str, Any], expected: set[str], label: str) -> None:
     if set(value) != expected:
         missing = sorted(expected - set(value))
         extra = sorted(set(value) - expected)
@@ -343,9 +335,9 @@ def _exact_keys(value: Mapping[str, object], expected: set[str], label: str) -> 
         )
 
 
-def _changed_path_names(measurement: Mapping[str, object]) -> set[str]:
+def _changed_path_names(measurement: Mapping[str, Any]) -> set[str]:
     names: set[str] = set()
-    for item in measurement["changed_paths"]:  # type: ignore[index]
+    for item in measurement["changed_paths"]:
         row = dict(item)
         names.add(str(row["path"]))
         if row.get("old_path") is not None:
@@ -353,7 +345,7 @@ def _changed_path_names(measurement: Mapping[str, object]) -> set[str]:
     return names
 
 
-def validate_record(record: Mapping[str, object], root: Path) -> dict[str, object]:
+def validate_record(record: Mapping[str, Any], root: Path) -> dict[str, Any]:
     """Recompute the diff and validate the evidence record's completeness."""
 
     _exact_keys(
@@ -412,7 +404,7 @@ def validate_record(record: Mapping[str, object], root: Path) -> dict[str, objec
         raise ReviewEvidenceError("comment_decisions must be an array")
     changed_sources = {
         str(dict(item)["path"]): dict(dict(item)["metrics"])
-        for item in recomputed["changed_source"]  # type: ignore[index]
+        for item in recomputed["changed_source"]
     }
     seen: set[tuple[str, int]] = set()
     for item in decisions:
@@ -447,7 +439,7 @@ def validate_record(record: Mapping[str, object], root: Path) -> dict[str, objec
     return dict(record)
 
 
-def extract_record(report_text: str) -> dict[str, object]:
+def extract_record(report_text: str) -> dict[str, Any]:
     matches = SECTION.findall(report_text)
     if len(matches) != 1:
         raise ReviewEvidenceError(
@@ -464,11 +456,11 @@ def extract_record(report_text: str) -> dict[str, object]:
     return value
 
 
-def validate_report(report_text: str, root: Path) -> dict[str, object]:
+def validate_report(report_text: str, root: Path) -> dict[str, Any]:
     return validate_record(extract_record(report_text), root)
 
 
-def _load_object(path: Path, *, label: str) -> dict[str, object]:
+def _load_object(path: Path, *, label: str) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as error:
