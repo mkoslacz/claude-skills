@@ -9,7 +9,7 @@ tego, który endpoint odpowiada.
 ## Co jest instalowane
 
 1. Sam skill `brain-memory` jako symlink w `~/.codex/skills/` i `~/.claude/skills/` — robi to instalator z korzenia repozytorium.
-2. Namespaced metadane bootstrapu: `${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json` (uprawnienia `0600`) z `brain_memory.vault_root`, profilem transportu i stanem klientów. Istniejące klucze, w tym `skills_root`, są zachowane. Nie ma tam sekretów ani kluczy.
+2. Namespaced metadane bootstrapu: `${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json` (uprawnienia `0600`) z `brain_memory.vault_root`, profilem transportu, stanem klientów i ścieżką wybranego interpretera jakości sesji. Istniejące klucze, w tym `skills_root`, są zachowane. Nie ma tam sekretów ani kluczy.
 3. Dwa globalne wskaźniki:
    - `~/.codex/AGENTS.md`;
    - `~/.claude/CLAUDE.md`.
@@ -36,7 +36,16 @@ Potrzebne są:
 1. Lokalna, zsynchronizowana kopia vaultu z `AI/__manifest.md` i `AI/Sessions/__manifest.md`.
 2. Repozytorium `claude-skills` na tej maszynie.
 3. Zainstalowane lokalnie Codex i Claude Code dla tego samego użytkownika systemowego.
-4. `bash` i `jq`.
+4. `bash`, `jq` oraz Python 3.12+ z modułem `venv` i `pip`.
+
+`setup.sh` niczego nie instaluje globalnie. Najpierw sprawdza jawny
+`BRAIN_MEMORY_PYTHON=/absolutna/sciezka/bin/python`, następnie interpreter zapisany w istniejącej
+konfiguracji, a na końcu `python3`. Kandydata kwalifikuje przez `python -I`, więc jednorazowy
+`PYTHONPATH` nie może udawać trwałej instalacji. Jeśli żaden kandydat nie ma `PyYAML>=6,<7`,
+`--apply` tworzy `${XDG_CONFIG_HOME:-~/.config}/brain-memory/runtime` przez `venv` i instaluje
+PyYAML wyłącznie tam. Dokładna ścieżka interpretera trafia do istniejącego configu; kolejne
+wywołania nie wymagają powtarzania zmiennej środowiskowej. Nieudana instalacja usuwa katalog
+tymczasowy i zatrzymuje setup przed configiem, hookami i wskaźnikami.
 
 Nie zgaduj ścieżki po nazwie użytkownika ani nie przenoś jej z pierwszego Maca.
 
@@ -97,6 +106,8 @@ Po instalacji uruchom tylko do odczytu:
 ```bash
 ./doctor.sh
 ./doctor.sh --session-quality
+./doctor.sh --retrieve "szukane hasła" --max-results 5 --max-bytes 12000
+./doctor.sh --benchmark
 ./doctor.sh --network
 ```
 
@@ -109,6 +120,25 @@ Po instalacji uruchom tylko do odczytu:
 | Klucz hosta / sieć | klucz jest uprzednio zaufany, a po `--network` DNS, Tailscale i SSH odpowiadają |
 | Zaufanie hooka Codexa | hook jest zainstalowany; jego zaufanie sprawdza i nadaje człowiek w interfejsie |
 | Jakość nowych sesji | opcjonalne `--session-quality` tylko czyta wpisy od cutoveru, nie zapisuje vaultu ani nie uruchamia hooków |
+
+Walidator parsuje prawdziwy YAML (flow i block), odrzuca duplikaty kluczy, błędne typy i niebezpieczne
+konstruktory. Dla lokalnego repo rozróżnia brak repozytorium, błędny obiekt Git i brak raportu w
+konkretnym commicie. `plan`/`report`/`verify` wymagają ścieżki artefaktu; sam commit `change` nie jest
+dowodem weryfikacji. Niedostępny dowód ma stan unresolved, nigdy verified.
+
+Ograniczony, bezstanowy odczyt sesji i stały benchmark używają interpretera zapisanego przez setup:
+
+```bash
+./doctor.sh --retrieve "szukane hasła" --max-results 5 --max-bytes 12000
+./doctor.sh --benchmark
+```
+
+Pierwsza komenda zwraca dokładne refy active i osobno superseded, stan provenance, drift indeksu
+oraz wiek snapshotu Current State. Czyta tylko frontmatter indeksu; nie tworzy cache'u ani rejestru.
+Benchmark używa wyłącznie katalogów tymczasowych i usuwa je po pomiarze. Gdy zapisany runtime stał
+się niedostępny, `--retrieve` zachowuje ograniczony leksykalny fallback, ale jawnie oznacza wynik
+jako `partial` oraz freshness, supersession i provenance jako `unavailable`; benchmark i pełna
+walidacja nie pozorują wtedy wyniku.
 
 `--session-quality` nie zna „swojej" wersji kontraktu. Numer i moment cutoveru
 odczytuje z frontmattera `AI/Sessions/__manifest.md` danego vaultu:
@@ -133,6 +163,10 @@ Na końcu otwórz nową sesję w obu klientach i potwierdź, że potrafią przec
 3. `AI/Owner-Profile.md`.
 
 Jeśli sesja przyniesie decyzję, artefakt, trwały fakt, preferencję/korektę Mateusza albo ważny ślepy zaułek, zapisz ręcznie jedną własną notatkę `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`, zgodną z kontraktem zadeklarowanym w `AI/Sessions/__manifest.md` tego vaultu. Każda taka notatka musi mieć `## Routing pamięci`: preferencja/korekta → `AI/Working-Agreement`, stabilny fakt → `AI/Owner-Profile` lub `AI/Environment`, bieżąca decyzja/zobowiązanie → `AI/Current-State` albo projekt, a lekcja → właściwa procedura. W kontrakcie `session_contract: 3` dochodzą `record_type`, `delivery_state`, `semantic_summary` i `provenance_refs`, sekcja `## Stan wykonania i provenance` dla rekordów ze stanem dostawy oraz `## Co powstało`, gdy `artifacts:` nie jest puste; pary `record_type`/`delivery_state` wylicza manifest. Nie zapisuj sesji pustych, nie edytuj cudzych notatek i nie traktuj pojedynczej obserwacji agenta jako preferencji Mateusza.
+
+Opcjonalne `reused_refs` i `reuse_effect` dodaj razem tylko wtedy, gdy wcześniejsza notatka realnie
+zmieniła bieżącą pracę. Brak obu pól jest poprawny; brak jednego, self-ref albo nieistniejący ref
+jest błędem. Jeśli efektu nie da się wykazać, wynik pozostaje partial bez wypełniacza.
 
 Migracja vaultu na nowszy kontrakt jest append-only: podnieś `session_contract:` i `session_contract_cutover:` w manifeście, a starych wpisów nie przerabiaj. Linter sam potraktuje je jako historyczne; `--since` służy wyłącznie do dalszego zawężenia okna, np. `./doctor.sh --session-quality --since 2026-08-02-2228`.
 

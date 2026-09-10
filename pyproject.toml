@@ -9,9 +9,9 @@ readme = "README.md"
 dynamic = ["version"]
 requires-python = ">=3.12"
 # `references/finding_guard.py` reads Markdown with an implementation of
-# CommonMark rather than with a scanner of its own, so this is a runtime
-# dependency of the checker and not a dev extra. It pulls in `mdurl` and
-# nothing else.
+# CommonMark rather than with a scanner of its own. The brain-memory doctor and
+# bounded retrieval CLI parse session frontmatter with SafeLoader and reject
+# duplicate keys, so PyYAML is likewise runtime rather than test-only.
 #
 # The ceiling (`IV-06`) sits at the next major and not lower, because the
 # environment this toolkit is measured in resolves 4.2.0 today: a `<4` bound
@@ -25,20 +25,10 @@ requires-python = ">=3.12"
 # installed library.
 dependencies = [
   "markdown-it-py>=3,<5",
+  "PyYAML>=6,<7",
 ]
 
 [project.optional-dependencies]
-# `pyyaml` is test-only: it parses `design-prototype/templates/prototype-refresh.yml`
-# as the structured document it is, in `tests/test_prototype_refresh_workflow_contract.py`
-# and in the paired-architecture assertions of `tests/test_design_prototype_stakeholder_loop.py`.
-# It is never imported by `references/finding_guard.py` or by anything else that
-# runs at operator install time — `project.dependencies` stays the single runtime
-# entry `tests/test_dependency_contract.py` pins, and this comment is the short
-# version of the reasoning `docs/impl-guides/operator-findings-20260806-2119-impl-guide-20260806-2158.md`
-# (`IMPL-3`) records in full: a second runtime dependency would rewrite the whole
-# install story for a test's benefit, and a text-level sweep cannot express "no
-# write permission survives, however the mapping is spelled".
-#
 # `IV-14`: these are exact pins, so they are a claim about the toolchain the
 # published gate block actually runs, not a floor. Reconciled with the delivery
 # host rather than waived: a waiver would leave the manifest declaring a
@@ -50,7 +40,6 @@ dev = [
   "ruff==0.16.2",
   "mypy==2.3.0",
   "coverage==7.15.4",
-  "pyyaml==6.0.3",
 ]
 
 [tool.setuptools]

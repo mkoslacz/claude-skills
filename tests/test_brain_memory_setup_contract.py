@@ -24,9 +24,13 @@ import shutil
 import stat
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+
+import yaml
 
 from tests.gate_scope import assertion_subject
 
@@ -36,6 +40,34 @@ SETUP = ROOT / "brain-memory" / "setup" / "setup.sh"
 UNINSTALL = ROOT / "brain-memory" / "setup" / "uninstall.sh"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "brain-memory"
 VAULT = FIXTURES / "setup-vault"
+
+
+def isolated_yaml_python() -> str:
+    candidates = [Path(sys.executable)]
+    for parent in Path(yaml.__file__).resolve().parents:
+        candidates.extend((parent / "bin" / "python3", parent / "bin" / "python"))
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        result = subprocess.run(
+            [
+                str(candidate),
+                "-I",
+                "-c",
+                "import sys, yaml; assert sys.version_info >= (3, 12); assert hasattr(yaml, 'SafeLoader')",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            return str(candidate)
+    raise RuntimeError(
+        "tests could not find a Python 3.12+ runtime with isolated PyYAML"
+    )
+
+
+ISOLATED_YAML_PYTHON = isolated_yaml_python()
 
 POINTER_START = "<!-- brain-memory:start -->"
 POINTER_END = "<!-- brain-memory:end -->"
@@ -137,12 +169,14 @@ class BrainMemorySetupContractTests(unittest.TestCase):
             not in {
                 "BRAIN_MEMORY_TARGET_HOME",
                 "BRAIN_MEMORY_CODEX_BIN",
+                "BRAIN_MEMORY_PYTHON",
                 "XDG_CONFIG_HOME",
             }
         }
         env["PATH"] = f"{stub_bin}{os.pathsep}{env.get('PATH', os.defpath)}"
         env["HOME"] = str(self.decoy_home)
         env["BRAIN_MEMORY_CODEX_BIN"] = str(stub_bin / "codex")
+        env["BRAIN_MEMORY_PYTHON"] = ISOLATED_YAML_PYTHON
         self.env = env
 
     # --- helpers -------------------------------------------------------------
@@ -166,6 +200,171 @@ class BrainMemorySetupContractTests(unittest.TestCase):
         return subprocess.run(
             argv, capture_output=True, text=True, check=False, env=self.env
         )
+
+    def build_pyyaml_wheel(self) -> Path:
+        wheel_dir = self.base / "wheels"
+        wheel_dir.mkdir()
+        wheel = wheel_dir / "PyYAML-6.0.3-py3-none-any.whl"
+        package = Path(yaml.__file__).resolve().parent
+        members: list[str] = []
+        with zipfile.ZipFile(wheel, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for source in sorted(package.rglob("*.py")):
+                member = (Path("yaml") / source.relative_to(package)).as_posix()
+                archive.write(source, member)
+                members.append(member)
+            metadata = "PyYAML-6.0.3.dist-info"
+            records = {
+                f"{metadata}/METADATA": (
+                    "Metadata-Version: 2.1\nName: PyYAML\nVersion: 6.0.3\n"
+                ),
+                f"{metadata}/WHEEL": (
+                    "Wheel-Version: 1.0\nGenerator: brain-memory-test\n"
+                    "Root-Is-Purelib: true\nTag: py3-none-any\n"
+                ),
+                f"{metadata}/top_level.txt": "yaml\n",
+            }
+            for member, content in records.items():
+                archive.writestr(member, content)
+                members.append(member)
+            record = f"{metadata}/RECORD"
+            archive.writestr(
+                record,
+                "".join(f"{member},,\n" for member in [*members, record]),
+            )
+        return wheel_dir
+
+    def test_setup_resolves_pyyaml_from_the_selected_portable_runtime(self) -> None:
+        self.env["BRAIN_MEMORY_PYTHON"] = ISOLATED_YAML_PYTHON
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        config = json.loads(self.config_file.read_text(encoding="utf-8"))
+        retained = config["brain_memory_session_quality_python"]
+        self.assertTrue(Path(retained).is_absolute())
+
+        later_env = dict(self.env)
+        later_env.pop("BRAIN_MEMORY_PYTHON")
+        retrieval = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "brain-memory/setup/doctor.sh"),
+                "--target-home",
+                str(self.home),
+                "--retrieve",
+                "fixture",
+            ],
+            env=later_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(retrieval.returncode, 0, retrieval.stdout + retrieval.stderr)
+        self.assertEqual(json.loads(retrieval.stdout)["status"], "ok")
+
+    def test_inherited_yaml_is_not_admitted_and_private_runtime_survives_setup(
+        self,
+    ) -> None:
+        bootstrap = self.base / "bootstrap"
+        subprocess.run(
+            [sys.executable, "-m", "venv", str(bootstrap)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        inherited = self.base / "inherited"
+        shutil.copytree(Path(yaml.__file__).resolve().parent, inherited / "yaml")
+        bootstrap_python = bootstrap / "bin" / "python"
+        self.env["BRAIN_MEMORY_PYTHON"] = str(bootstrap_python)
+        self.env["PYTHONPATH"] = str(inherited)
+        inherited_control = subprocess.run(
+            [str(bootstrap_python), "-c", "import yaml"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        isolated_control = subprocess.run(
+            [str(bootstrap_python), "-I", "-c", "import yaml"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(inherited_control.returncode, 0, inherited_control.stderr)
+        self.assertNotEqual(isolated_control.returncode, 0)
+
+        self.env["PIP_NO_INDEX"] = "1"
+        self.env["PIP_FIND_LINKS"] = str(self.build_pyyaml_wheel())
+        setup = self.run_setup()
+        self.assertEqual(setup.returncode, 0, setup.stdout + setup.stderr)
+        config = json.loads(self.config_file.read_text(encoding="utf-8"))
+        runtime = Path(config["brain_memory_session_quality_python"])
+        self.assertEqual(runtime, self.home / ".config/brain-memory/runtime/bin/python")
+        self.assertTrue(runtime.is_file())
+
+        later_env = dict(self.env)
+        later_env.pop("BRAIN_MEMORY_PYTHON")
+        later_env.pop("PYTHONPATH")
+        retrieval = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "brain-memory/setup/doctor.sh"),
+                "--target-home",
+                str(self.home),
+                "--retrieve",
+                "fixture",
+            ],
+            env=later_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(retrieval.returncode, 0, retrieval.stdout + retrieval.stderr)
+        payload = json.loads(retrieval.stdout)
+        self.assertEqual(payload["operation"], "retrieve")
+        self.assertEqual(payload["status"], "ok")
+
+    def test_missing_pyyaml_refuses_before_setup_writes(self) -> None:
+        interpreter = self.base / "python-without-yaml"
+        interpreter.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        interpreter.chmod(0o755)
+        self.env["BRAIN_MEMORY_PYTHON"] = str(interpreter)
+        before = tree_state(self.home)
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("PyYAML", result.stderr)
+        self.assertIn("BRAIN_MEMORY_PYTHON", result.stderr)
+        self.assertEqual(tree_state(self.home), before)
+
+    def test_retrieval_falls_back_without_claiming_freshness_or_supersession(
+        self,
+    ) -> None:
+        self.assert_applied(self.run_setup())
+        config = json.loads(self.config_file.read_text(encoding="utf-8"))
+        config["brain_memory_session_quality_python"] = str(
+            self.base / "missing-python"
+        )
+        self.config_file.write_text(json.dumps(config), encoding="utf-8")
+        env = dict(self.env)
+        env.pop("BRAIN_MEMORY_PYTHON")
+        result = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "brain-memory/setup/doctor.sh"),
+                "--target-home",
+                str(self.home),
+                "--retrieve",
+                "fixture",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["status"], "partial")
+        self.assertEqual(payload["route"], "lexical-fallback")
+        self.assertEqual(payload["reason"], "configured-yaml-runtime-unavailable")
 
     def run_uninstall(
         self, *, agents: str = "claude", apply: bool = True

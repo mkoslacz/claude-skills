@@ -274,6 +274,15 @@ def recall_defects(brain_memory: str) -> set[str]:
         defects.add("superseded-label-missing")
     if "Compare `snapshot_date` against `updated:`" not in lookup:
         defects.add("snapshot-date-comparison-missing")
+    for required, defect in (
+        ("setup/doctor.sh --retrieve", "public-retrieval-missing"),
+        ("--max-results 5 --max-bytes 12000", "retrieval-bounds-missing"),
+        ("`active_answers`", "active-answer-set-missing"),
+        ("`excluded_superseded`", "superseded-evidence-set-missing"),
+        ("labels unavailable provenance", "unresolved-provenance-label-missing"),
+    ):
+        if required not in lookup:
+            defects.add(defect)
     return defects
 
 
@@ -497,6 +506,33 @@ class BrainMemoryReadPathTests(unittest.TestCase):
             "Compare `snapshot_date` against `updated:`", "check `snapshot_date`", 1
         )
         self.assertIn("snapshot-date-comparison-missing", recall_defects(dropped))
+
+    def test_public_projection_is_bounded_and_keeps_superseded_evidence_separate(
+        self,
+    ) -> None:
+        self.assertEqual(recall_defects(BRAIN_MEMORY), set())
+        for required in (
+            "setup/doctor.sh --retrieve",
+            "--max-results 5 --max-bytes 12000",
+            "`active_answers`",
+            "`excluded_superseded`",
+            "labels unavailable provenance",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, BRAIN_MEMORY)
+
+    def test_memory_curate_uses_the_safe_parser_without_a_second_store(self) -> None:
+        index_half = SKILL.split(INDEX_HEADING, 1)[1].split(JUDGEMENT_HEADING, 1)[0]
+        for required in (
+            "brain-memory/setup/session_quality.py",
+            "Block and flow YAML",
+            "duplicate keys",
+            "reported by exact path",
+            "persists no cache",
+            "never upgrades a delivery claim to verified",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, index_half)
 
 
 if __name__ == "__main__":

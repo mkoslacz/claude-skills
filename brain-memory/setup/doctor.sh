@@ -14,10 +14,18 @@ TARGET_HOME="${BRAIN_MEMORY_TARGET_HOME:-$HOME}"
 CHECK_NETWORK=false
 CHECK_SESSION_QUALITY=false
 QUALITY_SINCE=""
+RETRIEVE_QUERY=""
+RETRIEVE_MAX_RESULTS=5
+RETRIEVE_MAX_BYTES=12000
+RUN_RETRIEVE=false
+RUN_BENCHMARK=false
 
 usage() {
   cat <<'EOF'
-Użycie: ./doctor.sh [--target-home PATH] [--network] [--session-quality [--since YYYY-MM-DD-HHMM]]
+Użycie:
+  ./doctor.sh [--target-home PATH] [--network] [--session-quality [--since YYYY-MM-DD-HHMM]]
+  ./doctor.sh [--target-home PATH] --retrieve QUERY [--max-results N] [--max-bytes N]
+  ./doctor.sh [--target-home PATH] --benchmark
 
 Bez --network sprawdza wyłącznie lokalną instalację i raportuje stan MCP
 oddzielnie jako skonfigurowany, pominięty lub network-unverified.
@@ -27,6 +35,10 @@ vaultu ani nie uruchamia hooków. Numer kontraktu i moment cutoveru pochodzą z
 AI/Sessions/__manifest.md vaultu, nie z tego skryptu. Wpisy sprzed cutoveru są
 historyczne i nigdy nie są walidowane. --since zawęża okno walidacji do
 max(cutover, --since); po tym momencie brak zadeklarowanego kontraktu jest błędem.
+
+--retrieve uruchamia ograniczony odczyt przez interpreter zapisany przez setup.
+Jeśli parser później zniknie, zwraca jawnie częściowy, leksykalny fallback bez
+oceny provenance ani supersession. --benchmark wymaga działającego parsera.
 
 Aby sprawdzić inny vault (np. fixture w testach), przygotuj osobny katalog domowy
 z .config/plumbrule/config.json i wskaż go przez --target-home albo
@@ -39,6 +51,10 @@ while [ "$#" -gt 0 ]; do
     --network) CHECK_NETWORK=true; shift ;;
     --session-quality) CHECK_SESSION_QUALITY=true; shift ;;
     --since) QUALITY_SINCE="${2:-}"; shift 2 ;;
+    --retrieve) RUN_RETRIEVE=true; RETRIEVE_QUERY="${2:-}"; shift 2 ;;
+    --max-results) RETRIEVE_MAX_RESULTS="${2:-}"; shift 2 ;;
+    --max-bytes) RETRIEVE_MAX_BYTES="${2:-}"; shift 2 ;;
+    --benchmark) RUN_BENCHMARK=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Nieznana opcja: $1" >&2; exit 64 ;;
   esac
@@ -46,6 +62,16 @@ done
 case "$TARGET_HOME" in /*) ;; *) echo "--target-home musi być ścieżką absolutną." >&2; exit 64 ;; esac
 [ -z "$QUALITY_SINCE" ] || [ "$CHECK_SESSION_QUALITY" = true ] || { echo "--since wymaga --session-quality." >&2; exit 64; }
 [ -z "$QUALITY_SINCE" ] || [[ "$QUALITY_SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}$ ]] || { echo "--since musi mieć format YYYY-MM-DD-HHMM." >&2; exit 64; }
+[[ "$RETRIEVE_MAX_RESULTS" =~ ^[1-9][0-9]*$ ]] || { echo "--max-results musi być dodatnią liczbą całkowitą." >&2; exit 64; }
+[[ "$RETRIEVE_MAX_BYTES" =~ ^[1-9][0-9]*$ ]] || { echo "--max-bytes musi być dodatnią liczbą całkowitą." >&2; exit 64; }
+[ "$RETRIEVE_MAX_RESULTS" -le 20 ] || { echo "--max-results musi być między 1 a 20." >&2; exit 64; }
+[ "$RETRIEVE_MAX_BYTES" -ge 256 ] && [ "$RETRIEVE_MAX_BYTES" -le 65536 ] || { echo "--max-bytes musi być między 256 a 65536." >&2; exit 64; }
+if { [ "$RUN_RETRIEVE" = true ] || [ "$RUN_BENCHMARK" = true ]; } && { [ "$CHECK_NETWORK" = true ] || [ "$CHECK_SESSION_QUALITY" = true ]; }; then
+  echo "--retrieve/--benchmark nie łączą się z --network ani --session-quality." >&2
+  exit 64
+fi
+[ "$RUN_RETRIEVE" = false ] || [ -n "$RETRIEVE_QUERY" ] || { echo "--retrieve wymaga niepustego QUERY." >&2; exit 64; }
+[ "$RUN_RETRIEVE" = false ] || [ "$RUN_BENCHMARK" = false ] || { echo "Wybierz --retrieve albo --benchmark." >&2; exit 64; }
 
 ok=true
 pass() { printf 'OK   %s\n' "$*"; }
@@ -78,7 +104,7 @@ fi
 
 if [ "$SHARED_STATE" != namespaced ]; then
   if [ -f "$LEGACY_CONFIG" ]; then
-    if [ "$CHECK_SESSION_QUALITY" != true ]; then
+    if [ "$CHECK_SESSION_QUALITY" != true ] && [ "$RUN_RETRIEVE" != true ] && [ "$RUN_BENCHMARK" != true ]; then
       fail "brak namespaced brain_memory w $CONFIG — uruchom setup.sh z jawnym --profile (legacy config nie wybiera transportu)"
     fi
     CONFIG="$LEGACY_CONFIG"
@@ -118,6 +144,87 @@ else
     exit 1
   fi
   VAULT="$(jq -r '.vault_root' "$CONFIG")"
+fi
+
+QUALITY_PYTHON="$(brain_memory_python "$CONFIG")"
+TOOLKIT_ROOT="$(CDPATH= cd -- "$SETUP_DIR/../.." && pwd -P)"
+
+lexical_retrieve() {
+  local session_dir="$VAULT/AI/Sessions" file base refs_json
+  local refs=()
+  if [ ! -d "$session_dir" ]; then
+    jq -n --arg vault "$VAULT" '{
+      schema: "brain-memory-session-quality-v1",
+      operation: "retrieve",
+      status: "blocked",
+      route: "lexical-fallback",
+      reason: "sessions-unavailable",
+      vault: $vault
+    }'
+    return 1
+  fi
+  while IFS= read -r -d '' file; do
+    base="$(basename "$file")"
+    [[ "$base" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}-.+\.md$ ]] || continue
+    if grep -Fqi -- "$RETRIEVE_QUERY" "$file"; then
+      refs+=("vault:AI/Sessions/$base")
+      [ "${#refs[@]}" -ge "$RETRIEVE_MAX_RESULTS" ] && break
+    fi
+  done < <(find "$session_dir" -maxdepth 1 -type f -name '*.md' -print0)
+  if [ -n "${refs[0]:-}" ]; then
+    refs_json="$(jq -n --args '$ARGS.positional' "${refs[@]}")"
+  else
+    refs_json="[]"
+  fi
+  jq -n \
+    --arg vault "$VAULT" \
+    --arg query "$RETRIEVE_QUERY" \
+    --argjson max_results "$RETRIEVE_MAX_RESULTS" \
+    --argjson max_bytes "$RETRIEVE_MAX_BYTES" \
+    --argjson refs "$refs_json" \
+    '{
+      schema: "brain-memory-session-quality-v1",
+      operation: "retrieve",
+      status: "partial",
+      route: "lexical-fallback",
+      reason: "configured-yaml-runtime-unavailable",
+      vault: $vault,
+      query: $query,
+      limits: {
+        max_results: $max_results,
+        max_content_bytes: $max_bytes,
+        returned_content_bytes: 0
+      },
+      active_answers: ($refs | map({
+        ref: .,
+        answer_status: "unresolved",
+        freshness: {state: "unavailable"},
+        supersession: {state: "unavailable"},
+        provenance: {state: "unavailable"}
+      })),
+      excluded_superseded: []
+    }'
+}
+
+if [ "$RUN_RETRIEVE" = true ]; then
+  if brain_memory_session_quality_ready "$QUALITY_PYTHON"; then
+    exec "$QUALITY_PYTHON" -I "$SESSION_QUALITY_PY" retrieve \
+      --vault "$VAULT" --query "$RETRIEVE_QUERY" \
+      --max-results "$RETRIEVE_MAX_RESULTS" --max-bytes "$RETRIEVE_MAX_BYTES" \
+      --repo-root "plumbrule=$TOOLKIT_ROOT" \
+      --repo-root "claude-skills=$TOOLKIT_ROOT" \
+      --repo-root "github.com/mkoslacz/claude-skills=$TOOLKIT_ROOT"
+  fi
+  lexical_retrieve
+  exit $?
+fi
+
+if [ "$RUN_BENCHMARK" = true ]; then
+  if ! brain_memory_session_quality_ready "$QUALITY_PYTHON"; then
+    echo "Brak skonfigurowanego runtime PyYAML; benchmark nie ma leksykalnego odpowiednika." >&2
+    exit 1
+  fi
+  exec "$QUALITY_PYTHON" -I "$SESSION_QUALITY_PY" benchmark
 fi
 
 MCP_CONFIGURED="$(jq -r 'if .mcp_configured == true then "true" elif .mcp_configured == false then "false" elif .brain_memory != null then "true" else "unknown" end' "$CONFIG")"
@@ -177,271 +284,26 @@ if has_agent claude; then
   fi
 fi
 
-# Session contracts this linter can check. The binding version for the vault
-# comes from its manifest — this is only the implemented range.
-SUPPORTED_CONTRACTS="2 3"
-# record_type values for which manifest v3 requires a delivery state section.
-DELIVERY_SECTION_TYPES="implementation-guide implementation-report implementation verification release configuration"
-BASE_REQUIRED_FIELDS=(
-  '^type: ai-session$'
-  '^date: [0-9]{4}-[0-9]{2}-[0-9]{2}$'
-  '^occurred_at: [0-9]{4}-[0-9]{2}-[0-9]{2}T'
-  '^recorded_at: [0-9]{4}-[0-9]{2}-[0-9]{2}T'
-  '^tool: (claude|codex|chatgpt-work|openclaw)$'
-  '^capture: (manual|imported)$'
-  '^topic: .+'
-  '^outcome: (done|partial|abandoned)$'
-  '^retrieval: '
-  '^artifacts: '
-  '^source_refs: '
-  '^canonical_files: '
-  '^decision_ids: '
-)
-CONTRACT3_REQUIRED_FIELDS=(
-  '^record_type: (implementation-guide|implementation-report|implementation|verification|release|decision|audit|investigation|configuration)$'
-  '^delivery_state: (planned|implemented|partial|verified|merged|deployed|blocked|superseded|not-applicable)$'
-  '^semantic_summary: .+'
-  '^provenance_refs: '
-)
-
-# Extracts the frontmatter block (between --- and ---) from a file.
-frontmatter_block() {
-  awk '
-    NR == 1 { if ($0 != "---") exit; next }
-    /^---$/ { exit }
-    { print }
-  ' "$1"
-}
-
-# Reads a single field from the frontmatter block only, without comment parsing.
-frontmatter_value() {
-  awk -v key="$2" '
-    NR == 1 { if ($0 != "---") exit; next }
-    /^---$/ { exit }
-    index($0, key ":") == 1 {
-      value = substr($0, length(key) + 2)
-      sub(/^[[:space:]]+/, "", value)
-      sub(/[[:space:]]*#.*$/, "", value)
-      sub(/[[:space:]]+$/, "", value)
-      print value
-      exit
-    }
-  ' "$1"
-}
-
-has_section() {
-  grep -Fqx "$2" "$1"
-}
-
-allowed_delivery_states() {
-  case "$1" in
-    implementation-guide) printf 'planned blocked superseded' ;;
-    implementation-report | implementation) printf 'implemented partial blocked superseded' ;;
-    verification) printf 'verified partial blocked superseded' ;;
-    release) printf 'merged deployed partial blocked superseded' ;;
-    configuration) printf 'planned implemented verified blocked superseded' ;;
-    decision | audit | investigation) printf 'not-applicable superseded' ;;
-  esac
-}
-
-# Reads a single field's value out of an ALREADY-CAPTURED frontmatter block
-# (as produced by frontmatter_block) instead of re-reading the note from
-# disk. Mirrors frontmatter_value's exact matching and trimming rules
-# (first line starting with "key:", strip leading whitespace, strip a
-# trailing comment and the whitespace before it, strip trailing whitespace)
-# so the two never drift apart despite reading from different sources.
-block_field_value() {
-  local block="$1" key="$2" line value
-  while IFS= read -r line; do
-    case "$line" in
-      "$key":*)
-        value="${line#*:}"
-        value="${value#"${value%%[![:space:]]*}"}"
-        value="${value%%#*}"
-        value="${value%"${value##*[![:space:]]}"}"
-        printf '%s\n' "$value"
-        return 0
-        ;;
-    esac
-  done <<< "$block"
-}
-
-receipt_profile_budget() {
-  case "$1" in
-    thin) printf '2500' ;;
-    durable) printf '12000' ;;
-  esac
-}
-
-# A backlog dump is four or more consecutive table rows whose first cell is a
-# bare lifecycle finding ref and nothing else. Three refs is exactly what a thin
-# receipt is allowed to carry, so the fourth row is the signal. Interval
-# quantifiers are avoided on purpose: not every awk on the supported hosts
-# implements them, and a silently non-matching regular expression here would
-# turn this warning off without saying so.
-has_backlog_dump() {
-  awk '
-    {
-      if ($0 ~ /^\|/) {
-        cell = $0
-        sub(/^\|[[:space:]]*/, "", cell)
-        sub(/[[:space:]]*\|.*$/, "", cell)
-        gsub(/`/, "", cell)
-        if (cell ~ /^([A-Za-z0-9_.\/-]+#)?[A-Z][A-Z]+-[0-9]+$/) {
-          run++
-          if (run >= 4) found = 1
-          next
-        }
-      }
-      run = 0
-    }
-    END { exit(found ? 0 : 1) }
-  ' "$1"
-}
-
-validate_session() {
-  local note="$1" base="$2" contract="$3"
-  local pattern routing_rows record_type delivery_state artifacts allowed
-  local profile budget size
-  local block
-  block="$(frontmatter_block "$note")"
-
-  for pattern in "${BASE_REQUIRED_FIELDS[@]}"; do
-    grep -Eq "$pattern" <<< "$block" || fail "sesja $base: brak lub niepoprawne pole $pattern"
-  done
-
-  has_section "$note" '## Cel' || fail "sesja $base: brak ## Cel"
-  has_section "$note" '## Co ustalono' || fail "sesja $base: brak ## Co ustalono"
-  has_section "$note" '## Routing pamięci' || fail "sesja $base: brak ## Routing pamięci"
-  routing_rows="$(awk '
-    /^## Routing pamięci$/ { inside = 1; next }
-    /^## / { if (inside) exit }
-    inside && /^\|/ { count++ }
-    END { print count + 0 }
-  ' "$note")"
-  [ "$routing_rows" -ge 3 ] || fail "sesja $base: ## Routing pamięci nie ma tabeli i co najmniej jednego wpisu"
-
-  if [ "$(block_field_value "$block" 'decision_ids')" != "[]" ]; then
-    has_section "$note" '## Decyzje' || fail "sesja $base: decision_ids wymaga ## Decyzje"
-  fi
-
-  if [ "$contract" -ge 3 ]; then
-    for pattern in "${CONTRACT3_REQUIRED_FIELDS[@]}"; do
-      grep -Eq "$pattern" <<< "$block" || fail "sesja $base: brak lub niepoprawne pole $pattern"
-    done
-    record_type="$(block_field_value "$block" 'record_type')"
-    delivery_state="$(block_field_value "$block" 'delivery_state')"
-    allowed="$(allowed_delivery_states "$record_type")"
-    if [ -n "$allowed" ] && [ -n "$delivery_state" ]; then
-      case " $allowed " in
-        *" $delivery_state "*) ;;
-        *) fail "sesja $base: niedozwolona para record_type: $record_type / delivery_state: $delivery_state" ;;
-      esac
-    fi
-    if [ -n "$record_type" ]; then
-      case " $DELIVERY_SECTION_TYPES " in
-        *" $record_type "*)
-          has_section "$note" '## Stan wykonania i provenance' ||
-            fail "sesja $base: record_type: $record_type wymaga ## Stan wykonania i provenance"
-          ;;
-      esac
-    fi
-    artifacts="$(block_field_value "$block" 'artifacts')"
-    if [ -n "$artifacts" ] && [ "$artifacts" != "[]" ]; then
-      has_section "$note" '## Co powstało' ||
-        fail "sesja $base: niepuste artifacts wymaga ## Co powstało"
-    fi
-  fi
-
-  # Proportionality, not structure: both of these WARN and never fail, so a
-  # disproportionate receipt is reported without a vault ever being rejected for
-  # it. The profile is a discipline over sections and size; it adds no value to
-  # the manifest-owned record_type / delivery_state vocabulary.
-  profile="$(block_field_value "$block" 'receipt_profile')"
-  if [ -n "$profile" ]; then
-    budget="$(receipt_profile_budget "$profile")"
-    if [ -z "$budget" ]; then
-      warn "sesja $base: nieznany receipt_profile: $profile; pomijam budżet"
-    else
-      size="$(wc -c < "$note" | tr -d '[:space:]')"
-      if [ "$size" -gt "$budget" ]; then
-        warn "sesja $base: profil $profile ma budżet $budget B, a wpis ma $size B"
-      fi
-    fi
-  fi
-  if has_backlog_dump "$note"; then
-    warn "sesja $base: zrzut backlogu — zacytuj raport i identyfikatory zamiast kopiować tabelę findingów"
-  fi
-
-  if grep -Eqi 'preferencj|korekt' "$note" && ! grep -Fq 'AI/Working-Agreement' "$note"; then
-    warn "sesja $base: wygląda na preferencję/korektę bez śladu routingu do AI/Working-Agreement"
-  fi
-}
-
 check_session_quality() {
-  local session_dir="$VAULT/AI/Sessions" manifest note base stamp
-  local contract cutover window skipped
-  local total=0 current=0 historical=0 legacy=0
-  [ -d "$session_dir" ] || { fail "sesje: brak katalogu $session_dir"; return; }
-  manifest="$session_dir/__manifest.md"
-  [ -f "$manifest" ] || { fail "sesje: brak $manifest"; return; }
-
-  contract="$(frontmatter_value "$manifest" 'session_contract')"
-  cutover="$(frontmatter_value "$manifest" 'session_contract_cutover')"
-  if [ -z "$contract" ]; then
-    warn "sesje: manifest nie deklaruje session_contract; pomijam walidację treści"
+  local interpreter root status
+  interpreter="$QUALITY_PYTHON"
+  root="$(CDPATH= cd -- "$SETUP_DIR/../.." && pwd -P)"
+  if ! brain_memory_session_quality_ready "$interpreter"; then
+    fail "sesje: skonfigurowany runtime PyYAML jest niedostępny; uruchom ponownie setup.sh --apply"
     return
   fi
-  case " $SUPPORTED_CONTRACTS " in
-    *" $contract "*) pass "sesje: manifest deklaruje session_contract: $contract" ;;
-    *)
-      warn "sesje: manifest deklaruje session_contract: $contract, którego ten linter nie zna; pomijam walidację"
-      return
-      ;;
-  esac
-  if [ -n "$cutover" ] && ! [[ "$cutover" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}$ ]]; then
-    warn "sesje: niepoprawny session_contract_cutover: $cutover; traktuję jak brak"
-    cutover=""
-  fi
-
-  # Contract binds only entries from cutover; --since can narrow this window.
-  window="$cutover"
-  if [ -n "$QUALITY_SINCE" ] && { [ -z "$window" ] || [[ "$QUALITY_SINCE" > "$window" ]]; }; then
-    window="$QUALITY_SINCE"
-  fi
-  if [ -n "$window" ]; then
-    pass "sesje: okno walidacji kontraktu $contract od $window"
-  else
-    warn "sesje: manifest nie deklaruje cutoveru; walidowane są tylko wpisy same deklarujące kontrakt $contract"
-  fi
-
-  while IFS= read -r note; do
-    [ -n "$note" ] || continue
-    base="$(basename "$note")"
-    stamp="${base:0:15}"
-    total=$((total + 1))
-    if [ -n "$window" ] && [[ "$stamp" < "$window" ]]; then
-      historical=$((historical + 1))
-      continue
-    fi
-    if [ "$(frontmatter_value "$note" 'session_contract')" = "$contract" ]; then
-      current=$((current + 1))
-      validate_session "$note" "$base" "$contract"
-    elif [ -n "$window" ]; then
-      fail "sesja $base: po $window oczekiwany jest session_contract: $contract"
-    else
-      legacy=$((legacy + 1))
-    fi
-  done < <(find "$session_dir" -maxdepth 1 -type f -name '????-??-??-????-*.md' -print)
-
-  [ "$historical" -eq 0 ] || warn "sesje: $historical wpisów sprzed $window jest historycznych (append-only, nie walidowane)"
-  [ "$legacy" -eq 0 ] || warn "sesje: $legacy wpisów poza kontraktem $contract (pozostawione append-only)"
-  # __manifest.md never matches the session-note glob and is not a session —
-  # excluding it by name is what keeps this warning silent on every healthy
-  # vault instead of firing on the manifest alone.
-  skipped="$(find "$session_dir" -maxdepth 1 -type f -name '*.md' ! -name '????-??-??-????-*.md' ! -name '__manifest.md' -print | wc -l | tr -d '[:space:]')"
-  [ "$skipped" -eq 0 ] || warn "sesje: pominięto $skipped plik(ów) *.md niepasujących do wzorca nazwy sesji (bez __manifest.md)"
-  pass "sesje: sprawdzono $total wpisów; kontrakt $contract: $current"
+  local command=(
+    "$interpreter" -I "$SESSION_QUALITY_PY" validate --vault "$VAULT" --format doctor
+    --repo-root "plumbrule=$root"
+    --repo-root "claude-skills=$root"
+    --repo-root "github.com/mkoslacz/claude-skills=$root"
+  )
+  [ -z "$QUALITY_SINCE" ] || command+=(--since "$QUALITY_SINCE")
+  set +e
+  "${command[@]}"
+  status=$?
+  set -e
+  [ "$status" -eq 0 ] || ok=false
 }
 
 [ "$CHECK_SESSION_QUALITY" = true ] && check_session_quality

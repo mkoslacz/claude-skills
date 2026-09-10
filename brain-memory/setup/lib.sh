@@ -21,6 +21,30 @@ MCP_HOST="macbook-bot-mateusz"
 MCP_USER="botmateusz"
 MCP_REMOTE_COMMAND="OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=main /usr/local/bin/python3 /Users/botmateusz/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
 PROFILE_PY="$SETUP_DIR/profile.py"
+SESSION_QUALITY_PY="$SETUP_DIR/session_quality.py"
+SESSION_QUALITY_CONFIG_KEY="brain_memory_session_quality_python"
+
+# The explicit one-shot override is setup input. Normal later calls resolve the
+# exact interpreter setup retained in the existing machine config.
+brain_memory_python() {
+  local config="${1:-}" configured=""
+  if [ -n "${BRAIN_MEMORY_PYTHON:-}" ]; then
+    printf '%s' "$BRAIN_MEMORY_PYTHON"
+    return
+  fi
+  if [ -n "$config" ] && [ -f "$config" ]; then
+    configured="$(jq -r --arg key "$SESSION_QUALITY_CONFIG_KEY" '.[$key] // empty' "$config" 2>/dev/null)"
+  fi
+  printf '%s' "${configured:-python3}"
+}
+
+brain_memory_session_quality_ready() {
+  local interpreter
+  interpreter="${1:-$(brain_memory_python)}"
+  command -v "$interpreter" >/dev/null 2>&1 || return 127
+  [ -r "$SESSION_QUALITY_PY" ] || return 126
+  "$interpreter" -I -c 'import sys, yaml; assert sys.version_info >= (3, 12); assert hasattr(yaml, "SafeLoader"); assert int(yaml.__version__.split(".", 1)[0]) == 6' >/dev/null 2>&1
+}
 
 # --- local configuration location --------------------------------------------
 # XDG_CONFIG_HOME describes the current user's real home only. A --target-home
