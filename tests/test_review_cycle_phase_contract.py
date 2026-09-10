@@ -2121,6 +2121,77 @@ class CycleAContinuationTests(unittest.TestCase):
                 ),
             )
 
+    def committed_cost_evidence(
+        self, scope: object, *, spent: int = 6
+    ) -> object:
+        return CONTRACT.CommittedLedgerCostEvidence(
+            resume_scope=scope,
+            ledger_path="docs/cycle-state/cycle-ledger.md",
+            ledger_commit="a" * 40,
+            ledger_sha256="b" * 64,
+            spent_rounds=spent,
+        )
+
+    def test_committed_ledger_cost_resumes_without_a_prior_verdict(self) -> None:
+        scope = cycle_a_resume_scope(CONTRACT)
+        subject = CONTRACT.DeliveryPhaseMachine.rehydrate_committed_ledger_cost(
+            bootstrap_pointers=cycle_a_bootstrap(CONTRACT),
+            resume_scope=scope,
+            evidence=self.committed_cost_evidence(scope),
+            terminal_context=continuation_terminal_context(CONTRACT, scope),
+        )
+        self.assertEqual(subject.pointers.delivery_round, 6)
+        self.assertIsNone(subject.pointers.verification_chain_head)
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=CYCLE_A_RESUME_GUIDE,
+                attempted_cards=CYCLE_A_CARDS,
+            )
+        )
+        self.assertEqual(
+            subject.pointers.pending_implementation_attempt.delivery_round, 7
+        )
+        self.assertIsNone(
+            subject.pointers.pending_implementation_attempt.verification_feedback
+        )
+
+    def test_committed_ledger_cost_refuses_scope_or_digest_substitution(self) -> None:
+        scope = cycle_a_resume_scope(CONTRACT)
+        foreign = cycle_a_resume_scope(CONTRACT, active_round_bound=13)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "caller-derived resume scope"
+        ):
+            CONTRACT.DeliveryPhaseMachine.rehydrate_committed_ledger_cost(
+                bootstrap_pointers=cycle_a_bootstrap(CONTRACT),
+                resume_scope=scope,
+                evidence=self.committed_cost_evidence(foreign),
+                terminal_context=continuation_terminal_context(CONTRACT, scope),
+            )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "digest"):
+            CONTRACT.CommittedLedgerCostEvidence(
+                resume_scope=scope,
+                ledger_path="docs/cycle-state/cycle-ledger.md",
+                ledger_commit="a" * 40,
+                ledger_sha256="not-a-digest",
+                spent_rounds=6,
+            )
+
+    def test_committed_ledger_cost_keeps_the_existing_bound(self) -> None:
+        scope = cycle_a_resume_scope(CONTRACT, active_round_bound=6)
+        subject = CONTRACT.DeliveryPhaseMachine.rehydrate_committed_ledger_cost(
+            bootstrap_pointers=cycle_a_bootstrap(CONTRACT, round_bound=6),
+            resume_scope=scope,
+            evidence=self.committed_cost_evidence(scope),
+            terminal_context=continuation_terminal_context(CONTRACT, scope),
+        )
+        blocked = subject.begin_implementation_attempt(
+            guide=CYCLE_A_RESUME_GUIDE,
+            attempted_cards=CYCLE_A_CARDS,
+        )
+        self.assertIsNotNone(blocked)
+        self.assertEqual(blocked.stop_reason, CONTRACT.StopReason.BOUND)
+        self.assertIsNone(subject.pointers.pending_implementation_attempt)
+
     def test_rehydration_rejects_gaps_duplicate_numbers_and_reordering(self) -> None:
         attempts = cycle_a_predecessor_attempts(CONTRACT)
         cases = {

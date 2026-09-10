@@ -86,6 +86,10 @@ STAGED_ARTIFACT_SCOPE = "staged-artifact"
 # out of — serialised as JSON, never anything a caller supplied. It is bound at the
 # same seam that substitutes `_TARGET_ROOT` into `argv`, and only there.
 STAGED_SUBJECT_ENVIRONMENT = "LIFECYCLE_GATE_STAGED_PATHS"
+# Toolkit-owned readers execute from the toolkit so they import the reviewed reader
+# code, but their lifecycle subject may live in another repository.  Bind that
+# distinct artifact root beside the already validated staged subject.
+ARTIFACT_TARGET_ROOT_ENVIRONMENT = "LIFECYCLE_GATE_TARGET_ROOT"
 
 
 class GatePlan(Protocol):
@@ -384,6 +388,10 @@ def commands_for_gate_ids(
             str(target) if part == _TARGET_ROOT else part for part in command.argv
         )
         env = command.env
+        if target_root is not None and any(
+            name == GATE_SCOPE_ENVIRONMENT for name, _ in env
+        ):
+            env = env + ((ARTIFACT_TARGET_ROOT_ENVIRONMENT, str(target)),)
         if subject is not None and any(
             name == GATE_SCOPE_ENVIRONMENT for name, _ in env
         ):

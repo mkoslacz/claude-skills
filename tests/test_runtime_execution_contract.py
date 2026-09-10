@@ -189,6 +189,14 @@ GUIDE_WAVE_DEPENDENCY_BASELINE_MEASURED_AT_COMMIT = (
 GUIDE_CONTENT_READER_BASELINE_MEASURED_AT_COMMIT = (
     "c39821c7e9684ef059e495cf3c77f9761aa79334"
 )
+# Last toolkit commit whose immutable guide corpus predates the live creation-owner
+# sweep.  New staged guides and later committed additions receive no historical
+# ceiling.  A foreign target cannot contain this toolkit commit, so all of its
+# committed guide additions are prospective subjects.
+GUIDE_CREATION_OWNERSHIP_BOUNDARY_COMMIT = (
+    "861b47ff9a85c977a169945759d3b1d7b8fea838"
+)
+ARTIFACT_TARGET_ROOT_ENVIRONMENT = "LIFECYCLE_GATE_TARGET_ROOT"
 PROTECTED_ADMISSION_HEADING = "## Protected independent admission"
 LAUNCHED_ADMISSION_PHRASES = (
     "freshly launched sub-agent",
@@ -1022,7 +1030,9 @@ STALE_BASE_COMMIT = "8c86eae"
 # are immutable historical artifacts; only guides whose adding commit descends from this boundary
 # can be required to satisfy the checker.
 GUIDE_START_PROFILE_BOUNDARY_COMMIT = "f2ee32e"
-GUIDE_BASENAME = re.compile(r"-impl-guide-(\d{8})-(\d{4})\.md$")
+GUIDE_BASENAME = re.compile(
+    r"(?:-impl-guide-|^guide-)(\d{8})-(\d{4})\.md$"
+)
 # The producing base of the removal-ownership and post-removal-wave rules. The guide
 # committed at this boundary is their immutable measured fixture; guides added after
 # it, including a staged-new guide with no adding commit yet, must satisfy both readers.
@@ -2566,7 +2576,9 @@ def agent_declared_paths_by_card(guide: str) -> dict[str, set[str] | None]:
     return declared_by_card
 
 
-def card_required_new_path_defects(guide: str) -> list[str]:
+def card_required_new_path_defects(
+    guide: str, *, target_root: Path | None = None
+) -> list[str]:
     """Every path a card's own instruction requires it to create and does not declare.
 
     One defect per missing side, named with the card and the path: absent from the
@@ -2577,7 +2589,7 @@ def card_required_new_path_defects(guide: str) -> list[str]:
     an unproducible placeholder run is refused by name instead, because no writer can
     create it.
     """
-    tracked = tracked_repository_paths()
+    tracked = tracked_repository_paths(target_root)
     declared_by_card = agent_declared_paths_by_card(guide)
 
     defects: list[str] = []
@@ -2673,9 +2685,9 @@ MODIFICATION_TARGET = re.compile(
 )
 
 
-def tracked_repository_paths() -> frozenset[str]:
+def tracked_repository_paths(root: Path | None = None) -> frozenset[str]:
     """Every path `git ls-files` reports, empty outside a Git work tree."""
-    return frozenset(git_lines("ls-files", "-z") or ())
+    return frozenset(git_lines("ls-files", "-z", root=root or ROOT) or ())
 
 
 def _instruction_path(span: str) -> str:
@@ -3584,9 +3596,34 @@ def rows_recording_a_count(header: list[str], rows: list[list[str]]) -> list[lis
     return offenders
 
 
-def git_lines(*arguments: str) -> list[str] | None:
+def artifact_target_root() -> Path:
+    """Return the dispatcher-bound artifact root, distinct from toolkit code root."""
+
+    raw = os.environ.get(ARTIFACT_TARGET_ROOT_ENVIRONMENT, "").strip()
+    if not raw:
+        return ROOT
+    candidate = Path(raw)
+    if not candidate.is_absolute() or not candidate.is_dir():
+        raise RuntimeError(
+            f"{ARTIFACT_TARGET_ROOT_ENVIRONMENT} must name an existing absolute directory"
+        )
+    resolved = candidate.resolve()
     result = subprocess.run(
-        ["git", "-C", str(ROOT), *arguments],
+        ["git", "-C", str(resolved), "rev-parse", "--show-toplevel"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode or Path(result.stdout.strip()).resolve() != resolved:
+        raise RuntimeError(
+            f"{ARTIFACT_TARGET_ROOT_ENVIRONMENT} must name the exact Git worktree root"
+        )
+    return resolved
+
+
+def git_lines(*arguments: str, root: Path | None = None) -> list[str] | None:
+    result = subprocess.run(
+        ["git", "-C", str(root or ROOT), *arguments],
         check=False,
         capture_output=True,
         text=True,
@@ -3641,8 +3678,9 @@ def guide_additions_from_git_records(
     return subjects
 
 
-def tracked_guide_additions() -> dict[str, str | None] | None:
+def tracked_guide_additions(root: Path | None = None) -> dict[str, str | None] | None:
     """Return guide-shaped subjects: commit-history additions plus staged-new paths."""
+    target = root or ROOT
     log = git_lines(
         "log",
         "--diff-filter=A",
@@ -3651,6 +3689,8 @@ def tracked_guide_additions() -> dict[str, str | None] | None:
         "-z",
         "--",
         "docs/impl-guides",
+        "docs/plumbrule/impl-guides",
+        root=target,
     )
     staged = git_lines(
         "diff",
@@ -3660,6 +3700,8 @@ def tracked_guide_additions() -> dict[str, str | None] | None:
         "HEAD",
         "--",
         "docs/impl-guides",
+        "docs/plumbrule/impl-guides",
+        root=target,
     )
     if log is None or staged is None:
         return None
@@ -3670,19 +3712,28 @@ def tracked_guide_additions() -> dict[str, str | None] | None:
 def tracked_guides_added_after(
     boundary: str,
     additions: Mapping[str, str | None] | None = None,
+    *,
+    root: Path | None = None,
 ) -> list[str] | None:
     """Return guide-shaped subjects added after ``boundary``, staged-new ones included.
 
     A staged subject has no adding commit, so it is never an ancestor of the boundary
     and is always in scope.
     """
-    ancestors = git_lines("rev-list", boundary)
+    target = root or ROOT
+    ancestors = git_lines("rev-list", boundary, root=target)
+    if additions is None:
+        additions = tracked_guide_additions(target)
+    if additions is None:
+        return None
+
+    # A foreign repository has no toolkit-history boundary. Its entire committed
+    # guide corpus is prospective to this installed reader; the staged subject still
+    # narrows the staged gate to only the paths the dispatcher validated.
     if ancestors is None:
-        return None
-    if additions is None:
-        additions = tracked_guide_additions()
-    if additions is None:
-        return None
+        if target.resolve() == ROOT.resolve():
+            return None
+        return sorted(additions)
 
     ancestor_commits = set("\n".join(ancestors).split())
     return sorted(
@@ -3690,6 +3741,26 @@ def tracked_guides_added_after(
         for path, adding_commit in additions.items()
         if adding_commit not in ancestor_commits
     )
+
+
+def guide_subject_text(root: Path, path: str) -> str:
+    """Read a guide's staged blob when present, otherwise its committed HEAD blob."""
+
+    staged = subprocess.run(
+        ["git", "-C", str(root), "show", f":{path}"],
+        check=False,
+        capture_output=True,
+    )
+    if staged.returncode == 0:
+        return staged.stdout.decode("utf-8")
+    committed = subprocess.run(
+        ["git", "-C", str(root), "show", f"HEAD:{path}"],
+        check=False,
+        capture_output=True,
+    )
+    if committed.returncode:
+        raise RuntimeError(f"cannot read staged or committed guide `{path}`")
+    return committed.stdout.decode("utf-8")
 
 
 class IndexedLifecycleSnapshot(NamedTuple):
@@ -6870,6 +6941,40 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                         record, live_by_guide[record], recorded.get(record, [])
                     )
                     self.assertEqual(failures, [], "\n".join(failures))
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_prospective_guide_declares_each_required_creation_owner(
+        self,
+    ) -> None:
+        """Run the creation reader on the live staged-plus-committed guide corpus."""
+
+        target = artifact_target_root()
+        additions = tracked_guide_additions(target)
+        guides = tracked_guides_added_after(
+            GUIDE_CREATION_OWNERSHIP_BOUNDARY_COMMIT,
+            additions,
+            root=target,
+        )
+        if additions is None or guides is None:
+            self.skipTest(
+                "no Git work tree, or the creation-owner boundary is unavailable"
+            )
+        subjects = narrowed_records(guides)
+        if staged_subject_paths() is not None and not subjects:
+            self.skipTest(empty_staged_subject_reason("prospective guide"))
+
+        defects = []
+        for record in subjects:
+            text = guide_subject_text(target, record)
+            _assignments, _agents, header_defects = guide_card_plan_assignments(text)
+            defects.extend(
+                f"{record}: {defect}" for defect in header_defects
+            )
+            defects.extend(
+                f"{record}: {defect}"
+                for defect in card_required_new_path_defects(text, target_root=target)
+            )
+        self.assertEqual(defects, [], "\n".join(defects))
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_guide_subject_derivation_admits_a_staged_new_guide(self) -> None:

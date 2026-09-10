@@ -1,0 +1,525 @@
+#!/usr/bin/env python3
+"""Measure and validate review evidence against an exact committed Git diff."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import re
+import subprocess
+import sys
+import tokenize
+from fractions import Fraction
+from pathlib import Path, PurePosixPath
+from statistics import median
+from typing import Any, Iterable, Mapping, Sequence
+
+MEASUREMENT_SCHEMA = "review-diff-measurement-v1"
+RECORD_SCHEMA = "review-evidence-v1"
+RULES = (
+    "Think Before Coding",
+    "Simplicity First",
+    "Surgical Changes",
+    "Goal-Driven Execution",
+)
+SOURCE_SUFFIXES = frozenset(
+    {
+        ".c",
+        ".cc",
+        ".cjs",
+        ".cpp",
+        ".go",
+        ".h",
+        ".hpp",
+        ".java",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".py",
+        ".rb",
+        ".rs",
+        ".sh",
+        ".ts",
+        ".tsx",
+    }
+)
+PYTHON_SUFFIXES = frozenset({".py"})
+FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
+HEX_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+SECTION = re.compile(
+    r"(?ms)^## Diff review evidence\s*\n+```json\s*\n(.*?)\n```\s*(?=\n## |\Z)"
+)
+_DECISIONS = frozenset({"pass", "needs-change", "not-applicable"})
+_COMMENT_DECISIONS = frozenset({"legitimate-why", "redundant-what"})
+
+
+class ReviewEvidenceError(ValueError):
+    """The requested diff or review evidence is not reproducible."""
+
+
+def canonical_json(value: object) -> str:
+    return (
+        json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        + "\n"
+    )
+
+
+def _git(root: Path, *arguments: str, text: bool = False) -> bytes | str:
+    result = subprocess.run(
+        ["git", "-C", str(root), *arguments],
+        capture_output=True,
+        check=False,
+        text=text,
+    )
+    if result.returncode:
+        stderr = result.stderr if text else result.stderr.decode("utf-8", "replace")
+        raise ReviewEvidenceError(
+            f"git {arguments[0]} refused with exit {result.returncode}: {stderr.strip()}"
+        )
+    return result.stdout
+
+
+def _commit(root: Path, value: str, *, label: str) -> str:
+    resolved = str(_git(root, "rev-parse", "--verify", f"{value}^{{commit}}", text=True)).strip()
+    if FULL_SHA.fullmatch(resolved) is None:
+        raise ReviewEvidenceError(f"{label} does not resolve to one full commit SHA")
+    return resolved
+
+
+def _safe_path(value: str) -> str:
+    path = PurePosixPath(value)
+    if (
+        not value
+        or path.is_absolute()
+        or ".." in path.parts
+        or "\x00" in value
+        or value != path.as_posix()
+    ):
+        raise ReviewEvidenceError(f"unsafe repository path: {value!r}")
+    return value
+
+
+def _blob(root: Path, commit: str, path: str) -> bytes:
+    return bytes(_git(root, "show", f"{commit}:{_safe_path(path)}"))
+
+
+def _blob_identity(root: Path, commit: str, path: str) -> dict[str, object]:
+    payload = _blob(root, commit, path)
+    oid = str(_git(root, "rev-parse", f"{commit}:{path}", text=True)).strip()
+    return {
+        "blob_oid": oid,
+        "bytes": len(payload),
+        "sha256": hashlib.sha256(payload).hexdigest(),
+    }
+
+
+def _changed_paths(root: Path, base: str, head: str) -> list[dict[str, object]]:
+    raw = bytes(
+        _git(
+            root,
+            "diff",
+            "--name-status",
+            "-z",
+            "--find-renames",
+            base,
+            head,
+            "--",
+        )
+    )
+    fields = raw.split(b"\0")
+    if fields and fields[-1] == b"":
+        fields.pop()
+    rows: list[dict[str, object]] = []
+    index = 0
+    while index < len(fields):
+        status = fields[index].decode("ascii", "strict")
+        index += 1
+        kind = status[0]
+        if kind in {"R", "C"}:
+            if index + 1 >= len(fields):
+                raise ReviewEvidenceError("malformed rename/copy row from git diff")
+            old = _safe_path(fields[index].decode("utf-8", "surrogateescape"))
+            new = _safe_path(fields[index + 1].decode("utf-8", "surrogateescape"))
+            index += 2
+        else:
+            if index >= len(fields):
+                raise ReviewEvidenceError("malformed path row from git diff")
+            new = _safe_path(fields[index].decode("utf-8", "surrogateescape"))
+            old = new
+            index += 1
+        row: dict[str, object] = {
+            "status": status,
+            "old_path": old if kind != "A" else None,
+            "path": new,
+            "base": None,
+            "head": None,
+        }
+        if kind != "A":
+            row["base"] = _blob_identity(root, base, old)
+        if kind != "D":
+            row["head"] = _blob_identity(root, head, new)
+        rows.append(row)
+    return rows
+
+
+def _longest_block(lines: Iterable[int]) -> tuple[int, int | None, int | None]:
+    ordered = sorted(set(lines))
+    if not ordered:
+        return 0, None, None
+    best_start = run_start = ordered[0]
+    best_end = previous = ordered[0]
+    for line in ordered[1:]:
+        if line != previous + 1:
+            if previous - run_start > best_end - best_start:
+                best_start, best_end = run_start, previous
+            run_start = line
+        previous = line
+    if previous - run_start > best_end - best_start:
+        best_start, best_end = run_start, previous
+    return best_end - best_start + 1, best_start, best_end
+
+
+def _python_metrics(payload: bytes) -> tuple[set[int], set[int]]:
+    comments: set[int] = set()
+    code: set[int] = set()
+    ignored = {
+        tokenize.ENCODING,
+        tokenize.ENDMARKER,
+        tokenize.INDENT,
+        tokenize.DEDENT,
+        tokenize.NEWLINE,
+        tokenize.NL,
+    }
+    try:
+        tokens = tokenize.tokenize(io.BytesIO(payload).readline)
+        for token in tokens:
+            if token.type == tokenize.COMMENT:
+                comments.update(range(token.start[0], token.end[0] + 1))
+            elif token.type not in ignored:
+                code.update(range(token.start[0], token.end[0] + 1))
+    except (IndentationError, SyntaxError, tokenize.TokenError) as error:
+        raise ReviewEvidenceError(f"Python tokenization refused: {error}") from error
+    return comments, code - comments
+
+
+def _approximate_metrics(payload: bytes) -> tuple[set[int], set[int]]:
+    comments: set[int] = set()
+    code: set[int] = set()
+    inside_block = False
+    for number, raw in enumerate(payload.decode("utf-8", "replace").splitlines(), 1):
+        line = raw.strip()
+        if not line:
+            continue
+        is_comment = inside_block or line.startswith(("#", "//", "/*", "*"))
+        if "/*" in line and not line.startswith(("//", "#")):
+            is_comment = True
+            inside_block = "*/" not in line[line.index("/*") + 2 :]
+        elif inside_block and "*/" in line:
+            inside_block = False
+        if is_comment:
+            comments.add(number)
+        else:
+            code.add(number)
+    return comments, code
+
+
+def source_metrics(payload: bytes, path: str) -> dict[str, object]:
+    suffix = PurePosixPath(path).suffix.lower()
+    if suffix in PYTHON_SUFFIXES:
+        comments, code = _python_metrics(payload)
+        parser = "python-tokenize"
+    else:
+        comments, code = _approximate_metrics(payload)
+        parser = "line-prefix-approximation"
+    size, start, end = _longest_block(comments)
+    return {
+        "parser": parser,
+        "comment_lines": len(comments),
+        "code_lines": len(code),
+        "comment_to_code": None
+        if not code
+        else f"{len(comments)}/{len(code)}",
+        "longest_comment_block": {"lines": size, "start": start, "end": end},
+    }
+
+
+def _fraction(value: str) -> Fraction:
+    left, right = value.split("/", 1)
+    return Fraction(int(left), int(right))
+
+
+def _fraction_text(value: Fraction) -> str:
+    return f"{value.numerator}/{value.denominator}"
+
+
+def _quantile(values: Sequence[Any], percentile: float) -> Any:
+    if not values:
+        return None
+    index = max(0, min(len(values) - 1, int(percentile * len(values) + 0.999999) - 1))
+    return sorted(values)[index]
+
+
+def _distribution(metrics: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    ratios = sorted(
+        _fraction(str(row["comment_to_code"]))
+        for row in metrics
+        if row["comment_to_code"] is not None
+    )
+    blocks = sorted(int(dict(row["longest_comment_block"])["lines"]) for row in metrics)
+    return {
+        "ratio": {
+            "count": len(ratios),
+            "median": None if not ratios else _fraction_text(median(ratios)),
+            "p90": None if not ratios else _fraction_text(_quantile(ratios, 0.90)),
+            "max": None if not ratios else _fraction_text(max(ratios)),
+        },
+        "longest_comment_block": {
+            "count": len(blocks),
+            "median": None if not blocks else _fraction_text(Fraction(median(blocks))),
+            "p90": None if not blocks else _quantile(blocks, 0.90),
+            "max": None if not blocks else max(blocks),
+        },
+    }
+
+
+def _tracked_source_metrics(root: Path, head: str) -> list[dict[str, object]]:
+    raw = bytes(_git(root, "ls-tree", "-r", "-z", "--name-only", head, "--"))
+    rows: list[dict[str, object]] = []
+    for item in raw.split(b"\0"):
+        if not item:
+            continue
+        path = _safe_path(item.decode("utf-8", "surrogateescape"))
+        if PurePosixPath(path).suffix.lower() not in SOURCE_SUFFIXES:
+            continue
+        metrics = source_metrics(_blob(root, head, path), path)
+        rows.append(metrics)
+    return rows
+
+
+def measure(root: Path, base: str, head: str) -> dict[str, object]:
+    """Return a deterministic identity and comment measurement for one Git diff."""
+
+    root = root.resolve()
+    base_sha = _commit(root, base, label="base")
+    head_sha = _commit(root, head, label="head")
+    changed = _changed_paths(root, base_sha, head_sha)
+    sources: list[dict[str, object]] = []
+    for row in changed:
+        path = str(row["path"])
+        if (
+            row["head"] is None
+            or PurePosixPath(path).suffix.lower() not in SOURCE_SUFFIXES
+        ):
+            continue
+        sources.append(
+            {
+                "path": path,
+                "status": row["status"],
+                "head": row["head"],
+                "metrics": source_metrics(_blob(root, head_sha, path), path),
+            }
+        )
+    return {
+        "schema": MEASUREMENT_SCHEMA,
+        "base": base_sha,
+        "head": head_sha,
+        "changed_paths": changed,
+        "changed_source": sources,
+        "repository_distribution": _distribution(
+            _tracked_source_metrics(root, head_sha)
+        ),
+    }
+
+
+def _exact_keys(value: Mapping[str, object], expected: set[str], label: str) -> None:
+    if set(value) != expected:
+        missing = sorted(expected - set(value))
+        extra = sorted(set(value) - expected)
+        raise ReviewEvidenceError(
+            f"{label} fields differ (missing={missing}, extra={extra})"
+        )
+
+
+def _changed_path_names(measurement: Mapping[str, object]) -> set[str]:
+    names: set[str] = set()
+    for item in measurement["changed_paths"]:  # type: ignore[index]
+        row = dict(item)
+        names.add(str(row["path"]))
+        if row.get("old_path") is not None:
+            names.add(str(row["old_path"]))
+    return names
+
+
+def validate_record(record: Mapping[str, object], root: Path) -> dict[str, object]:
+    """Recompute the diff and validate the evidence record's completeness."""
+
+    _exact_keys(
+        record,
+        {"schema", "measurement", "judgments", "comment_decisions"},
+        "review record",
+    )
+    if record["schema"] != RECORD_SCHEMA:
+        raise ReviewEvidenceError("review record schema is not review-evidence-v1")
+    supplied_measurement = record["measurement"]
+    if not isinstance(supplied_measurement, Mapping):
+        raise ReviewEvidenceError("review measurement must be an object")
+    base = str(supplied_measurement.get("base", ""))
+    head = str(supplied_measurement.get("head", ""))
+    recomputed = measure(root, base, head)
+    if canonical_json(supplied_measurement) != canonical_json(recomputed):
+        raise ReviewEvidenceError(
+            "review measurement differs from the Git-backed base/head recomputation"
+        )
+    changed_names = _changed_path_names(recomputed)
+    judgments = record["judgments"]
+    if not isinstance(judgments, list) or len(judgments) != len(RULES):
+        raise ReviewEvidenceError("review record needs exactly four ordered judgments")
+    observed_rules: list[str] = []
+    for position, item in enumerate(judgments):
+        if not isinstance(item, Mapping):
+            raise ReviewEvidenceError(f"judgment {position + 1} must be an object")
+        _exact_keys(item, {"rule", "subject", "decision", "evidence"}, "judgment")
+        rule = str(item["rule"])
+        observed_rules.append(rule)
+        decision = str(item["decision"])
+        subject = str(item["subject"]).strip()
+        evidence = str(item["evidence"]).strip()
+        if decision not in _DECISIONS:
+            raise ReviewEvidenceError(f"{rule} has an unknown decision {decision!r}")
+        if len(subject) < 5 or len(evidence.split()) < 5:
+            raise ReviewEvidenceError(
+                f"{rule} needs a specific changed function/path and grounded evidence"
+            )
+        if evidence.lower() in {"ok", "pass", "not applicable", "n/a"}:
+            raise ReviewEvidenceError(f"{rule} carries a generic judgment")
+        if changed_names and not any(path in f"{subject} {evidence}" for path in changed_names):
+            raise ReviewEvidenceError(f"{rule} cites no path from the reviewed diff")
+        if not changed_names and decision != "not-applicable":
+            raise ReviewEvidenceError(
+                f"{rule} must be grounded non-applicability for an empty diff"
+            )
+    if tuple(observed_rules) != RULES:
+        raise ReviewEvidenceError(
+            f"judgment rules/order differ: expected {RULES}, got {tuple(observed_rules)}"
+        )
+    decisions = record["comment_decisions"]
+    if not isinstance(decisions, list):
+        raise ReviewEvidenceError("comment_decisions must be an array")
+    changed_sources = {
+        str(dict(item)["path"]): dict(dict(item)["metrics"])
+        for item in recomputed["changed_source"]  # type: ignore[index]
+    }
+    seen: set[tuple[str, int]] = set()
+    for item in decisions:
+        if not isinstance(item, Mapping):
+            raise ReviewEvidenceError("comment decision must be an object")
+        _exact_keys(
+            item,
+            {"path", "start", "lines", "judgment", "decision"},
+            "comment decision",
+        )
+        path = str(item["path"])
+        metrics = changed_sources.get(path)
+        if metrics is None:
+            raise ReviewEvidenceError(f"comment decision path {path!r} is not changed source")
+        block = dict(metrics["longest_comment_block"])
+        start = item["start"]
+        lines = item["lines"]
+        if start != block["start"] or lines != block["lines"]:
+            raise ReviewEvidenceError(
+                f"comment decision for {path} is not bound to its longest measured block"
+            )
+        key = (path, int(lines))
+        if key in seen:
+            raise ReviewEvidenceError(f"duplicate comment decision for {path}")
+        seen.add(key)
+        if item["judgment"] not in _COMMENT_DECISIONS:
+            raise ReviewEvidenceError(f"unknown comment judgment for {path}")
+        if len(str(item["decision"]).split()) < 4:
+            raise ReviewEvidenceError(f"comment decision for {path} is not concrete")
+    return dict(record)
+
+
+def extract_record(report_text: str) -> dict[str, object]:
+    matches = SECTION.findall(report_text)
+    if len(matches) != 1:
+        raise ReviewEvidenceError(
+            "report needs exactly one `## Diff review evidence` JSON record"
+        )
+    try:
+        value = json.loads(matches[0])
+    except json.JSONDecodeError as error:
+        raise ReviewEvidenceError(f"review evidence JSON is malformed: {error}") from error
+    if not isinstance(value, dict):
+        raise ReviewEvidenceError("review evidence JSON must be an object")
+    return value
+
+
+def validate_report(report_text: str, root: Path) -> dict[str, object]:
+    return validate_record(extract_record(report_text), root)
+
+
+def _load_object(path: Path, *, label: str) -> dict[str, object]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ReviewEvidenceError(f"{label} JSON is malformed: {error}") from error
+    if not isinstance(value, dict):
+        raise ReviewEvidenceError(f"{label} JSON must be an object")
+    return value
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    measurement = commands.add_parser("measure")
+    measurement.add_argument("--root", type=Path, default=Path.cwd())
+    measurement.add_argument("--base", required=True)
+    measurement.add_argument("--head", required=True)
+    build = commands.add_parser("build")
+    build.add_argument("--root", type=Path, default=Path.cwd())
+    build.add_argument("--base", required=True)
+    build.add_argument("--head", required=True)
+    build.add_argument("--decisions", type=Path, required=True)
+    validation = commands.add_parser("validate")
+    validation.add_argument("--root", type=Path, default=Path.cwd())
+    validation.add_argument("--record", type=Path, required=True)
+    report = commands.add_parser("validate-report")
+    report.add_argument("--root", type=Path, default=Path.cwd())
+    report.add_argument("--report", type=Path, required=True)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        if args.command == "measure":
+            value = measure(args.root, args.base, args.head)
+        elif args.command == "build":
+            decisions = _load_object(args.decisions, label="decisions")
+            _exact_keys(
+                decisions,
+                {"judgments", "comment_decisions"},
+                "decisions",
+            )
+            value = {
+                "schema": RECORD_SCHEMA,
+                "measurement": measure(args.root, args.base, args.head),
+                **decisions,
+            }
+            validate_record(value, args.root)
+        elif args.command == "validate":
+            value = validate_record(_load_object(args.record, label="record"), args.root)
+        else:
+            value = validate_report(args.report.read_text(encoding="utf-8"), args.root)
+    except (OSError, ReviewEvidenceError, KeyError, TypeError, ValueError) as error:
+        print(f"review evidence blocked: {error}", file=sys.stderr)
+        return 1
+    print(canonical_json(value), end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -569,7 +569,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         self.assertEqual(len(declaring), 7)
         bound = dispatch.commands_for_gate_ids(
             tuple(dispatch.GATE_COMMANDS),
-            None,
+            Path.cwd(),
             ("docs/impl-guides/b.md", "docs/impl-guides/a.md"),
         )
         received = {
@@ -580,6 +580,17 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             )
         }
         self.assertEqual(received, set(declaring))
+        for gate, command in zip(dispatch.GATE_COMMANDS, bound, strict=True):
+            environment = dict(command.env)
+            if gate in declaring:
+                self.assertEqual(
+                    environment[dispatch.ARTIFACT_TARGET_ROOT_ENVIRONMENT],
+                    str(Path.cwd().resolve()),
+                )
+            else:
+                self.assertNotIn(
+                    dispatch.ARTIFACT_TARGET_ROOT_ENVIRONMENT, environment
+                )
 
     def test_the_staged_subject_reaches_a_reader_end_to_end(self) -> None:
         calls: list[dict[str, object]] = []
@@ -613,6 +624,10 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         )
         self.assertEqual(
             environment[dispatch.GATE_SCOPE_ENVIRONMENT], "staged-artifact"
+        )
+        self.assertEqual(
+            environment[dispatch.ARTIFACT_TARGET_ROOT_ENVIRONMENT],
+            str(Path.cwd().resolve()),
         )
 
     def test_an_unsafe_staged_subject_ends_the_dispatch_rather_than_being_dropped(
