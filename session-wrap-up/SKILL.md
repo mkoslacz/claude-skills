@@ -262,10 +262,11 @@ over-budget profile and on a backlog dump, and a warning is not a failure.
    `<skill-dir>` the same way Phase 1b does (this file's real path → skill dir), then run:
 
    ```bash
-   bash "<skill-dir>/../brain-memory/setup/doctor.sh" --session-quality
+   bash "<skill-dir>/../brain-memory/setup/doctor.sh" --session-quality --note "<new-session-basename.md>"
    ```
 
-   Report the result inline — pass, or the exact failure line. **A failure blocks finishing this
+   Use the exact basename of the note just written; a corpus audit is separate work. Report the
+   result inline — pass, or the exact failure line. **A failure blocks finishing this
    phase**: fix the note against the manifest's contract and re-run the check before moving on; a
    failure caught here is something to fix now, not a finding to file. If the checker itself is
    absent on this machine, say so and continue — it is a check on the note, not a gate on the vault.

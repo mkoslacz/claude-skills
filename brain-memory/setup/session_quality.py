@@ -714,6 +714,7 @@ def validate_vault(
     vault: Path,
     *,
     since: str | None = None,
+    note_name: str | None = None,
     repo_roots: dict[str, Path] | None = None,
 ) -> dict[str, Any]:
     repo_roots = repo_roots or {}
@@ -791,6 +792,24 @@ def validate_vault(
         path for path in session_dir.glob("*.md") if SESSION_NAME.fullmatch(path.name)
     )
     known_refs = {f"vault:AI/Sessions/{path.name}" for path in paths}
+    if note_name is not None:
+        report["note"] = note_name
+        if (
+            since is not None
+            or SESSION_NAME.fullmatch(note_name) is None
+            or session_dir / note_name not in paths
+            or (session_dir / note_name).is_symlink()
+        ):
+            report["status"] = "blocked"
+            report["issues"] = [
+                _issue(
+                    "fail",
+                    "invalid-note-selector",
+                    "--note requires one existing session basename and excludes --since",
+                )
+            ]
+            return report
+        paths = [session_dir / note_name]
     parsed: dict[Path, SessionNote] = {}
     yaml_errors = 0
     for path in paths:
@@ -800,7 +819,11 @@ def validate_vault(
             yaml_errors += 1
             issues.append(
                 _issue(
-                    "fail",
+                    "warn"
+                    if note_name is None
+                    and window is not None
+                    and path.name[:15] < window
+                    else "fail",
                     "invalid-yaml",
                     f"niepoprawny YAML: {exc}",
                     note=path.name,
@@ -816,19 +839,19 @@ def validate_vault(
     }
     for path in paths:
         stamp = path.name[:15]
-        if window is not None and stamp < window:
+        if note_name is None and window is not None and stamp < window:
             historical += 1
             continue
         note = parsed.get(path)
         if note is None:
             continue
         if note.frontmatter.get("session_contract") != contract:
-            if window is not None:
+            if window is not None or note_name is not None:
                 issues.append(
                     _issue(
                         "fail",
                         "contract-mismatch",
-                        f"po {window} oczekiwany jest session_contract: {contract}",
+                        f"oczekiwany jest session_contract: {contract} (window={window}, note={note_name})",
                         note=path.name,
                     )
                 )
@@ -863,7 +886,7 @@ def validate_vault(
                 f"{legacy} wpisów poza kontraktem {contract} (pozostawione append-only)",
             )
         )
-    if unmatched:
+    if unmatched and note_name is None:
         issues.append(
             _issue(
                 "warn",
@@ -895,7 +918,9 @@ def doctor_lines(report: dict[str, Any]) -> list[str]:
     if isinstance(contract, int) and contract in SUPPORTED_CONTRACTS:
         lines.append(f"OK   sesje: manifest deklaruje session_contract: {contract}")
         window = report.get("window")
-        if window:
+        if report.get("note"):
+            lines.append(f"OK   sesje: zakres jednego wpisu {report['note']}")
+        elif window:
             lines.append(f"OK   sesje: okno walidacji kontraktu {contract} od {window}")
         else:
             lines.append(
@@ -1427,7 +1452,9 @@ def _parser() -> argparse.ArgumentParser:
         "validate", help="validate session YAML and provenance"
     )
     validate.add_argument("--vault", type=Path, required=True)
-    validate.add_argument("--since")
+    selection = validate.add_mutually_exclusive_group()
+    selection.add_argument("--since")
+    selection.add_argument("--note", help="validate this exact session basename only")
     validate.add_argument("--repo-root", action="append", default=[])
     validate.add_argument("--format", choices=("json", "doctor"), default="json")
     retrieve_parser = commands.add_parser(
@@ -1454,7 +1481,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.since is not None and CUTOVER.fullmatch(args.since) is None:
             print("error: --since must use YYYY-MM-DD-HHMM", file=sys.stderr)
             return 2
-        result = validate_vault(args.vault, since=args.since, repo_roots=roots)
+        result = validate_vault(
+            args.vault, since=args.since, note_name=args.note, repo_roots=roots
+        )
         if args.format == "doctor":
             print("\n".join(doctor_lines(result)))
         else:

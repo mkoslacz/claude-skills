@@ -136,12 +136,21 @@ web/Flutter implementation as evidence, never as production code or a lifecycle/
 
 ## Shared memory
 
-`brain-memory` resolves its local vault only from
-`${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json`. Read the vault's `AI/__manifest.md`,
+`brain-memory` resolves its local vault from the `brain_memory` namespace in
+`${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json`, with the legacy
+`brain-memory/config.json` fallback handled by setup and doctor. Read the vault's `AI/__manifest.md`,
 `AI/Working-Agreement.md`, and `AI/Owner-Profile.md` when the task requires them. Durable outcomes
 are consciously distilled, routed to their canonical source, and recorded once under `AI/Sessions/`.
 Never write to `Drafts/`, `Quicknotes/`, or `Dashboards/`; `Bot/Inbox/` is deliberate dispatch.
 Local vault availability never implies MCP/network health.
+
+The session reader uses safe YAML and checks role-specific committed report paths before
+claiming verification. Setup persists a qualified private Python interpreter, including PyYAML,
+for later shells. Bounded retrieval derives reverse supersession from notes and labels unresolved
+provenance; it does not repair historical notes or rebuild the index. Write-time validation uses
+`doctor.sh --session-quality --note BASENAME` so unrelated invalid notes cannot block wrap-up.
+Full audits retain historical YAML diagnostics. Node probes use the same test-path predicate for
+scratch inventory and execution, and require complete TAP summaries with every unique failed title.
 
 ## Conventions
 

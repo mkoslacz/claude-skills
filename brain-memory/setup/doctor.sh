@@ -14,6 +14,7 @@ TARGET_HOME="${BRAIN_MEMORY_TARGET_HOME:-$HOME}"
 CHECK_NETWORK=false
 CHECK_SESSION_QUALITY=false
 QUALITY_SINCE=""
+QUALITY_NOTE=""
 RETRIEVE_QUERY=""
 RETRIEVE_MAX_RESULTS=5
 RETRIEVE_MAX_BYTES=12000
@@ -23,7 +24,7 @@ RUN_BENCHMARK=false
 usage() {
   cat <<'EOF'
 Użycie:
-  ./doctor.sh [--target-home PATH] [--network] [--session-quality [--since YYYY-MM-DD-HHMM]]
+  ./doctor.sh [--target-home PATH] [--network] [--session-quality [--since YYYY-MM-DD-HHMM | --note BASENAME]]
   ./doctor.sh [--target-home PATH] --retrieve QUERY [--max-results N] [--max-bytes N]
   ./doctor.sh [--target-home PATH] --benchmark
 
@@ -33,8 +34,10 @@ oddzielnie jako skonfigurowany, pominięty lub network-unverified.
 --session-quality jest odczytowym linterem nowych wpisów sesji. Nie zapisuje
 vaultu ani nie uruchamia hooków. Numer kontraktu i moment cutoveru pochodzą z
 AI/Sessions/__manifest.md vaultu, nie z tego skryptu. Wpisy sprzed cutoveru są
-historyczne i nigdy nie są walidowane. --since zawęża okno walidacji do
+historyczne; błędy ich YAML pozostają ostrzeżeniami. --since zawęża okno walidacji do
 max(cutover, --since); po tym momencie brak zadeklarowanego kontraktu jest błędem.
+--note sprawdza wyłącznie wskazany istniejący wpis, także sprzed cutoveru.
+Przy zapisie notatki użyj --note; historyczne błędy innych wpisów jej nie blokują.
 
 --retrieve uruchamia ograniczony odczyt przez interpreter zapisany przez setup.
 Jeśli parser później zniknie, zwraca jawnie częściowy, leksykalny fallback bez
@@ -51,6 +54,7 @@ while [ "$#" -gt 0 ]; do
     --network) CHECK_NETWORK=true; shift ;;
     --session-quality) CHECK_SESSION_QUALITY=true; shift ;;
     --since) QUALITY_SINCE="${2:-}"; shift 2 ;;
+    --note) QUALITY_NOTE="${2:-}"; [ -n "$QUALITY_NOTE" ] || { echo "--note wymaga nazwy wpisu." >&2; exit 64; }; shift 2 ;;
     --retrieve) RUN_RETRIEVE=true; RETRIEVE_QUERY="${2:-}"; shift 2 ;;
     --max-results) RETRIEVE_MAX_RESULTS="${2:-}"; shift 2 ;;
     --max-bytes) RETRIEVE_MAX_BYTES="${2:-}"; shift 2 ;;
@@ -61,6 +65,8 @@ while [ "$#" -gt 0 ]; do
 done
 case "$TARGET_HOME" in /*) ;; *) echo "--target-home musi być ścieżką absolutną." >&2; exit 64 ;; esac
 [ -z "$QUALITY_SINCE" ] || [ "$CHECK_SESSION_QUALITY" = true ] || { echo "--since wymaga --session-quality." >&2; exit 64; }
+[ -z "$QUALITY_NOTE" ] || [ "$CHECK_SESSION_QUALITY" = true ] || { echo "--note wymaga --session-quality." >&2; exit 64; }
+[ -z "$QUALITY_NOTE" ] || [ -z "$QUALITY_SINCE" ] || { echo "Wybierz --note albo --since." >&2; exit 64; }
 [ -z "$QUALITY_SINCE" ] || [[ "$QUALITY_SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}$ ]] || { echo "--since musi mieć format YYYY-MM-DD-HHMM." >&2; exit 64; }
 [[ "$RETRIEVE_MAX_RESULTS" =~ ^[1-9][0-9]*$ ]] || { echo "--max-results musi być dodatnią liczbą całkowitą." >&2; exit 64; }
 [[ "$RETRIEVE_MAX_BYTES" =~ ^[1-9][0-9]*$ ]] || { echo "--max-bytes musi być dodatnią liczbą całkowitą." >&2; exit 64; }
@@ -299,6 +305,7 @@ check_session_quality() {
     --repo-root "github.com/mkoslacz/claude-skills=$root"
   )
   [ -z "$QUALITY_SINCE" ] || command+=(--since "$QUALITY_SINCE")
+  [ -z "$QUALITY_NOTE" ] || command+=(--note "$QUALITY_NOTE")
   set +e
   "${command[@]}"
   status=$?

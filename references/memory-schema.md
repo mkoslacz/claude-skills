@@ -95,8 +95,9 @@ Everything else — `AI/Owner-Profile.md` (which the routing table reads only fo
 
 ### Bounded session retrieval and evidence
 
-For an explicit session-memory lookup, use `brain-memory/setup/doctor.sh --retrieve` with a
-non-empty query, `--max-results` and `--max-bytes`. Session files remain the authority. The command
+For an explicit session-memory lookup, resolve the installed toolkit's real path and run
+`bash "<resolved-toolkit>/brain-memory/setup/doctor.sh" --retrieve "<query>" --max-results 5 --max-bytes 12000`.
+The query must be non-empty. Session files remain the authority. The command
 reads only `AI/Sessions/__index.md` frontmatter to expose count/date drift, derives inbound
 `supersedes` edges from session frontmatter, excludes replaced answers from `active_answers`, and
 returns them separately with their replacing refs. It creates no index, registry or cache.

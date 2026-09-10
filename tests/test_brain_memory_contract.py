@@ -28,7 +28,7 @@ from pathlib import Path
 import yaml
 
 from tests.gate_scope import assertion_subject
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -208,6 +208,18 @@ class BrainMemoryContractTests(unittest.TestCase):
                 "2026-07-25-1600",
             },
         )
+
+    def test_doctor_exact_note_selection_does_not_validate_sibling_receipts(
+        self,
+    ) -> None:
+        selected = "2026-07-25-1000-claude-poprawna-v3.md"
+        result = self.run_doctor("contract3-vault", "--note", selected)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"zakres jednego wpisu {selected}", result.stdout)
+        self.assert_unmentioned(result.stdout, "2026-07-25-1200")
+        result = self.run_doctor("contract3-vault", "--note", "missing.md")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("existing session basename", result.stdout)
 
     def test_since_narrows_the_window_above_the_cutover(self) -> None:
         result = self.run_doctor("contract3-vault", "--since", "2026-07-25-1150")
@@ -402,7 +414,7 @@ session_contract_cutover: 2026-01-01-0000
 
     def run_cli(
         self, command: str, vault: Path | None = None, *args: str
-    ) -> tuple[subprocess.CompletedProcess[str], dict[str, object]]:
+    ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
         argv = ["python3", str(SESSION_QUALITY), command]
         if vault is not None:
             argv.extend(("--vault", str(vault)))
@@ -475,6 +487,50 @@ session_contract_cutover: 2026-01-01-0000
                     self.assertIn("duplicate key", result.stdout)
                 if label == "bad-type":
                     self.assertIn("invalid-field", result.stdout)
+
+    def test_exact_note_check_ignores_other_notes_but_refuses_bad_selection(
+        self,
+    ) -> None:
+        good = "2026-09-10-1200-codex-good.md"
+        bad = "2026-09-10-1201-codex-bad.md"
+        old = "2025-12-01-1200-codex-old.md"
+        broken = "---\ntopic: [broken\n---\n"
+        with tempfile.TemporaryDirectory() as directory:
+            vault = self.make_vault(
+                Path(directory), {good: self.note(), bad: broken, old: broken}
+            )
+            result, payload = self.run_cli("validate", vault, "--note", good)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(payload["counts"]["session_files"], 1)
+            self.assertNotIn(bad, result.stdout)
+            self.assertNotIn(old, result.stdout)
+            for name in (bad, old, "2026-09-10-1202-codex-missing.md", "../" + good):
+                with self.subTest(name=name):
+                    result, payload = self.run_cli("validate", vault, "--note", name)
+                    self.assertEqual(
+                        result.returncode, 1, result.stdout + result.stderr
+                    )
+                    self.assertIn(payload["status"], {"invalid", "blocked"})
+            result, payload = self.run_cli("validate", vault)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertEqual(payload["counts"]["yaml_errors"], 2)
+
+    def test_since_retains_historical_yaml_diagnostics_without_failing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = self.make_vault(
+                Path(directory),
+                {"2026-09-10-1200-codex-bad.md": "---\ntopic: [broken\n---\n"},
+            )
+            result, payload = self.run_cli(
+                "validate", vault, "--since", "2099-01-01-0000"
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(payload["counts"]["yaml_errors"], 1)
+            self.assertEqual(payload["counts"]["historical"], 1)
+            self.assertEqual(payload["status"], "warning")
+            self.assertTrue(
+                all(issue["severity"] == "warn" for issue in payload["issues"])
+            )
 
     def test_local_report_and_commit_are_verified_and_broken_evidence_is_distinct(
         self,

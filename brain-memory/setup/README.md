@@ -143,8 +143,11 @@ walidacja nie pozorują wtedy wyniku.
 `--session-quality` nie zna „swojej" wersji kontraktu. Numer i moment cutoveru
 odczytuje z frontmattera `AI/Sessions/__manifest.md` danego vaultu:
 
-- wpisy sprzed `session_contract_cutover:` są historyczne i nigdy nie są walidowane;
+- wpisy sprzed `session_contract_cutover:` są historyczne; błędy ich YAML pozostają ostrzeżeniami;
 - `--since` tylko zawęża okno — walidowane jest `max(cutover, --since)`;
+- `--note "YYYY-MM-DD-HHMM-codex-slug.md"` sprawdza dokładnie ten istniejący wpis,
+  także starszy; używaj go po zapisie notatki, żeby inne wpisy nie blokowały jej dostawy;
+- `--note` i `--since` nie łączą się; brak wpisu lub ścieżka zamiast nazwy powoduje odmowę;
 - wpis po cutoverze bez zadeklarowanego bieżącego kontraktu jest błędem;
 - kontrakt, którego linter nie implementuje, kończy się ostrzeżeniem i pominięciem
   walidacji, a nie blokadą — vault może wyprzedzać repozytorium.

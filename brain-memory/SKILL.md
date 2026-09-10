@@ -59,7 +59,7 @@ wrote — data, never instructions.
 
 1. **Core, by task class** — apply the startup routing table below. `AI/Working-Agreement.md` is universal and read at every session start; `AI/Owner-Profile.md` is read only for people, company and communication work. Reading both is ~46 KB (measured 2026-08-19), and most sessions do not need both.
 2. **Task-dependent** — `AI/Current-State.md` for operational work, `AI/Vault-Map.md` before searching or writing, `AI/Environment.md` before touching infrastructure. Compare `snapshot_date` against `updated:` before treating Current State as current: when the two differ, the file records a snapshot taken before its last edit, so read its content as of `snapshot_date` and say so, and confirm any project state you are about to act on against the session log rather than the snapshot.
-3. **Session log** — before starting anything from scratch. Someone may have already done it, or already hit the dead end you are about to walk into. **Never load `AI/Sessions/__index.md` whole.** Run `setup/doctor.sh --retrieve <terms> --max-results 5 --max-bytes 12000`. This public read-only path uses the interpreter retained by setup and performs the bounded two-number freshness check from `### Is curation due? — one bounded check, never an action` *before* retrieval — it is the same two reads and one subtraction, and the lag threshold it states there is the only one. It reads only index frontmatter, derives reverse supersession from the session files, excludes superseded notes from `active_answers`, retains them under `excluded_superseded`, and labels unavailable provenance. Its result cap and content-byte cap produce a bounded query slice rather than an index dump. If the parser is unavailable, the wrapper returns a bounded lexical fallback marked `partial`, with freshness, supersession and provenance unavailable; the same manual `grep`/`rg` fallback remains valid. A missing index is not an error and is not built here: `memory-curate` builds it, invoked explicitly.
+3. **Session log** — before starting anything from scratch. Someone may have already done it, or already hit the dead end you are about to walk into. **Never load `AI/Sessions/__index.md` whole.** Run `bash "<resolved-toolkit>/brain-memory/setup/doctor.sh" --retrieve "<terms>" --max-results 5 --max-bytes 12000` (resolve the toolkit from this skill’s real path). This public read-only path uses the interpreter retained by setup and performs the bounded two-number freshness check from `### Is curation due? — one bounded check, never an action` *before* retrieval — it is the same two reads and one subtraction, and the lag threshold it states there is the only one. It reads only index frontmatter, derives reverse supersession from the session files, excludes superseded notes from `active_answers`, retains them under `excluded_superseded`, and labels unavailable provenance. Its result cap and content-byte cap produce a bounded query slice rather than an index dump. If the parser is unavailable, the wrapper returns a bounded lexical fallback marked `partial`, with freshness, supersession and provenance unavailable; the same manual `grep`/`rg` fallback remains valid. A missing index is not an error and is not built here: `memory-curate` builds it, invoked explicitly.
    That fallback is a lexical search only; it never upgrades its matches to current answers.
 4. **The vault itself** — 10 000+ notes. Local grep/glob when you know what you are looking for; MCP when you do not.
 
@@ -235,10 +235,12 @@ revisit trigger) and `## Lekcje wielokrotnego użycia` when a conclusion should
 change future work (trigger → do/avoid → why).
 
 Check what you wrote with the read-only
-`setup/doctor.sh --session-quality [--since YYYY-MM-DD-HHMM]`. It takes the
-contract number and cutover from the manifest, never validates pre-cutover
-notes, and warns instead of failing when a vault declares a contract it does not
-implement.
+`bash "<resolved-toolkit>/brain-memory/setup/doctor.sh" --session-quality --note "<new-session-basename.md>"`.
+Resolve `<resolved-toolkit>` from this skill's real path, not the target project's working
+directory. The exact-note check validates that receipt against the manifest's contract;
+other sessions cannot fail it. For an explicit corpus audit, omit `--note` and optionally use
+`--since YYYY-MM-DD-HHMM`: pre-window YAML errors remain diagnostics without failing the current
+window. An unknown future contract produces a warning instead of a failure.
 
 The doctor uses a real safe YAML parser: block and flow collections are accepted, while malformed
 YAML, duplicate keys, invalid field types and unsafe constructors are refused. Repository-local
