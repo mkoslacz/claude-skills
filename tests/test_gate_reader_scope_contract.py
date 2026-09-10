@@ -34,6 +34,7 @@ from tests.gate_scope import (
 )
 from tests.test_runtime_execution_contract import (
     GUIDE_BASENAME,
+    artifact_target_root,
     tracked_guide_additions,
     tracked_guides_added_after,
 )
@@ -396,9 +397,15 @@ class StagedGuideAdmissionTests(unittest.TestCase):
                 f"staged subject {sorted(staged)} contains no implementation guide"
             )
         readers = reader_blocked_roles()
+        # Round 29 (`…-20260910-0900-flow-enforcement.md#OP-03`, F-136): the staged
+        # subject lives in the repository the dispatcher bound, which is this toolkit's
+        # own checkout only when no `LIFECYCLE_GATE_TARGET_ROOT` is set. Reading it from
+        # `ROOT` refused every correct foreign guide as "unreadable" — the false red
+        # that mirrors the false green the creation-owner sweep had.
+        target = artifact_target_root()
         defects: list[str] = []
         for guide in guides:
-            path = ROOT / guide
+            path = target / guide
             if not path.is_file():
                 defects.append(f"{guide}: staged guide is unreadable")
                 continue

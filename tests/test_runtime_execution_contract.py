@@ -2878,6 +2878,7 @@ def boundary_skipped_guide_defects() -> dict[str, list[str]]:
         GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT,
         GUIDE_SOURCE_FINDING_RULE_BOUNDARY_COMMIT,
         GUIDE_READING_SCOPE_RULE_BOUNDARY_COMMIT,
+        GUIDE_CREATION_OWNERSHIP_BOUNDARY_COMMIT,
     )
     additions = tracked_guide_additions()
     if additions is None:
@@ -11277,6 +11278,206 @@ class ExecutionPlanAnchoringTests(unittest.TestCase):
         section = execution_plan_section((ROOT / record).read_text(encoding="utf-8"))
         self.assertIn("### Guide execution wave 1 (parallel)", section)
         self.assertNotIn("#### Definition of Done", section)
+
+
+class ForeignCreationOwnershipGateTests(unittest.TestCase):
+    """`#OP-03` (round 29): the creation-owner reader runs through the real staged gate.
+
+    F-136 measured the false green: a foreign target whose staged guide required a
+    creation declared on neither side passed the dispatcher-produced runtime reader
+    with exit 0, because the reader inspected the toolkit checkout. These controls
+    build a real foreign repository, bind it exactly as `tools/lifecycle_gate_dispatch.py`
+    binds a staged subject — `LIFECYCLE_GATE_TARGET_ROOT` beside the validated staged
+    path list — and run the live sweep in a fresh interpreter under that environment.
+    The defective guide refuses naming the card and the path, the corrected
+    declarations pass the same route, a defective guide already committed is found by
+    the committed prospective sweep, and a quoted creation that is no instruction stays
+    clean. The subprocess runs the `tests.test_runtime_execution_contract` half of the
+    dispatcher's own `argv`, so every reading here is the reader's, never a
+    re-derivation of it.
+    """
+
+    SWEEP = (
+        "tests.test_runtime_execution_contract.RuntimeExecutionContractTests."
+        "test_every_prospective_guide_declares_each_required_creation_owner"
+    )
+    GUIDE_PATH = "docs/impl-guides/guide-20260101-0900.md"
+    CREATION = "Move the section verbatim into `src/new_guard.py`, cited conditionally."
+    WAVE_TABLE = (
+        "| Guide execution wave | Agents | Cards | Complexity | Reasoning "
+        "| Start profile | Dependencies | Target repository | Fast lane | Wave lane "
+        "| Full lane |\n"
+        "|---|---|---|---|---|---|---|---|---|---|---|\n"
+        "| 1 | 1 | 1 | S | standard | default | none | `.` | `full` | `full` "
+        "| `python3 -m unittest` |\n"
+    )
+
+    def setUp(self) -> None:
+        from tests.test_foreign_repo_gate import GUIDE, REPORT
+
+        self.base_guide = GUIDE
+        self._tmp = tempfile.TemporaryDirectory(prefix="plumbrule-foreign-gate-")
+        self.addCleanup(self._tmp.cleanup)
+        self.target = Path(self._tmp.name) / "target"
+        self.target.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.name", "Disposable target")
+        self.git("config", "user.email", "target@example.invalid")
+        report = self.target / "docs" / "audits" / "code-review-report-v1.md"
+        report.parent.mkdir(parents=True)
+        report.write_text(REPORT, encoding="utf-8")
+        (self.target / "src").mkdir()
+        (self.target / "src" / "billing.py").write_text(
+            "def charge(amount):\n    return amount\n", encoding="utf-8"
+        )
+        self.git("add", ".")
+        self.git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "baseline")
+
+    def git(self, *arguments: str) -> str:
+        return subprocess.run(
+            ["git", *arguments],
+            cwd=self.target,
+            check=True,
+            text=True,
+            capture_output=True,
+        ).stdout
+
+    def guide(self, *, scope: bool, agent: bool, step: str | None = None) -> str:
+        """The fixture guide with the creation declared on the requested sides."""
+
+        files = "`src/billing.py`" + (", `src/new_guard.py`" if scope else "")
+        new_files = "`src/new_guard.py`" if scope else "none"
+        agent_files = "`src/billing.py`" + (", `src/new_guard.py`" if agent else "")
+        text = self.base_guide.replace(
+            "# Guide", "# Guide\n\n**Start profile:** default", 1
+        )
+        text = text.replace(
+            "**Source:** `docs/audits/code-review-report-v1.md#CR-01`",
+            "**Source:** `docs/audits/code-review-report-v1.md#CR-01`\n"
+            "**Wave:** 1\n**Reasoning tier:** standard",
+            1,
+        )
+        text = text.replace(
+            "#### Definition of Done",
+            f"#### What to do\n\n{step or self.CREATION}\n\n#### Scope\n"
+            f"- Files: {files}\n- New files: {new_files}\n\n#### Definition of Done",
+            1,
+        )
+        return text.replace(
+            "## Handoff",
+            "## Execution plan\n\n### Guide execution wave 1 (sequential)\n"
+            f"- **Agent 1 — Workstream A: billing** — IMPL-1 — files: {agent_files} "
+            f"— complexity: S — reasoning: standard\n\n{self.WAVE_TABLE}\n## Handoff",
+            1,
+        )
+
+    def stage(self, text: str) -> None:
+        path = self.target / self.GUIDE_PATH
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        self.git("add", "--", self.GUIDE_PATH)
+
+    def bound_environment(self, staged: tuple[str, ...]) -> dict[str, str]:
+        """The exact environment the dispatcher binds for the runtime reader."""
+
+        command = lifecycle_gate_dispatch.commands_for_gate_ids(
+            (lifecycle_gate_dispatch.GateId.RUNTIME_READER,),
+            target_root=self.target,
+            staged_paths=staged,
+        )[0]
+        self.assertIn("tests.test_runtime_execution_contract", command.argv)
+        bound = dict(command.env)
+        self.assertEqual(
+            bound[lifecycle_gate_dispatch.ARTIFACT_TARGET_ROOT_ENVIRONMENT],
+            str(self.target.resolve()),
+        )
+        if staged:
+            self.assertEqual(
+                json.loads(bound[lifecycle_gate_dispatch.STAGED_SUBJECT_ENVIRONMENT]),
+                list(staged),
+            )
+        else:
+            self.assertNotIn(lifecycle_gate_dispatch.STAGED_SUBJECT_ENVIRONMENT, bound)
+        inherited = {
+            name: value
+            for name, value in os.environ.items()
+            if not name.startswith("LIFECYCLE_GATE_")
+        }
+        return {**inherited, **bound}
+
+    def run_sweep(
+        self, environment: dict[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "unittest", self.SWEEP],
+            cwd=ROOT,
+            env=environment,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_staged_guide_declaring_no_creation_owner_is_refused_by_the_live_gate(
+        self,
+    ) -> None:
+        self.stage(self.guide(scope=False, agent=False))
+        before = self.git("status", "--porcelain")
+        result = self.run_sweep(self.bound_environment((self.GUIDE_PATH,)))
+        self.assertNotEqual(0, result.returncode, result.stderr[-1500:])
+        for fragment in (
+            self.GUIDE_PATH,
+            "card IMPL-1 must create `src/new_guard.py`",
+            "`#### Scope` omits it",
+            "agent line omits it",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, result.stderr)
+        self.assertEqual(before, self.git("status", "--porcelain"))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_declaring_the_creation_on_both_sides_passes_the_same_gate(self) -> None:
+        text = self.guide(scope=True, agent=True)
+        # The fixture is header-clean by construction, so a refusal below is the
+        # creation reader's own and never a plan-shape defect of this fixture.
+        self.assertEqual([], guide_card_plan_assignments(text)[2])
+        self.stage(text)
+        result = self.run_sweep(self.bound_environment((self.GUIDE_PATH,)))
+        self.assertEqual(0, result.returncode, result.stderr[-1500:])
+        self.assertIn("\nOK", result.stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_defective_guide_already_committed_is_found_by_the_committed_sweep(
+        self,
+    ) -> None:
+        self.stage(self.guide(scope=False, agent=False))
+        self.git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "defective guide")
+        # A foreign repository carries no toolkit-history boundary, so its whole
+        # committed guide corpus is prospective to the installed reader.
+        additions = tracked_guide_additions(self.target)
+        self.assertIsNotNone(additions)
+        guides = tracked_guides_added_after(
+            GUIDE_CREATION_OWNERSHIP_BOUNDARY_COMMIT, additions, root=self.target
+        )
+        self.assertIsNotNone(guides)
+        self.assertIn(self.GUIDE_PATH, guides or [])
+        result = self.run_sweep(self.bound_environment(()))
+        self.assertNotEqual(0, result.returncode, result.stderr[-1500:])
+        self.assertIn("card IMPL-1 must create `src/new_guard.py`", result.stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_quoted_creation_that_is_no_instruction_stays_clean(self) -> None:
+        step = (
+            'The sibling card reads "move the section into `src/new_guard.py`"; '
+            "leave that to it."
+        )
+        text = self.guide(scope=False, agent=False, step=step)
+        self.assertEqual(
+            [], card_required_new_path_defects(text, target_root=self.target)
+        )
+        self.stage(text)
+        result = self.run_sweep(self.bound_environment((self.GUIDE_PATH,)))
+        self.assertEqual(0, result.returncode, result.stderr[-1500:])
 
 
 class RequiredNewPathTests(unittest.TestCase):
