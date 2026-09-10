@@ -19,10 +19,13 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+
+import yaml
 
 from tests.gate_scope import assertion_subject
 from typing import NamedTuple
@@ -30,9 +33,37 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCTOR = ROOT / "brain-memory" / "setup" / "doctor.sh"
+SESSION_QUALITY = ROOT / "brain-memory" / "setup" / "session_quality.py"
 PROFILE = ROOT / "brain-memory" / "setup" / "profile.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "brain-memory"
 CUTOVER = "2026-07-24-1720"
+
+
+def isolated_yaml_python() -> str:
+    candidates = [Path(sys.executable)]
+    for parent in Path(yaml.__file__).resolve().parents:
+        candidates.extend((parent / "bin" / "python3", parent / "bin" / "python"))
+    for candidate in candidates:
+        if (
+            candidate.is_file()
+            and subprocess.run(
+                [
+                    str(candidate),
+                    "-I",
+                    "-c",
+                    "import yaml; assert hasattr(yaml, 'SafeLoader')",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).returncode
+            == 0
+        ):
+            return str(candidate)
+    raise RuntimeError("tests could not find an isolated PyYAML runtime")
+
+
+ISOLATED_YAML_PYTHON = isolated_yaml_python()
 
 
 class BrainMemoryContractTests(unittest.TestCase):
@@ -59,6 +90,7 @@ class BrainMemoryContractTests(unittest.TestCase):
                         # session-quality path.
                         "installed_agents": [],
                         "mcp_configured": False,
+                        "brain_memory_session_quality_python": ISOLATED_YAML_PYTHON,
                     }
                 ),
                 encoding="utf-8",
@@ -270,15 +302,15 @@ class BrainMemoryContractTests(unittest.TestCase):
         result = self.run_doctor("contract3-vault")
         self.assert_unmentioned(result.stdout, "2026-07-25-1000")
 
-    # --- the script never learns the version from this repository -----------
+    # --- the doctor delegates structured parsing to the shared reader -------
 
     def test_doctor_does_not_hardcode_a_contract_number_for_validation(self) -> None:
         text = DOCTOR.read_text(encoding="utf-8")
-        self.assertIn("frontmatter_value \"$manifest\" 'session_contract'", text)
-        self.assertIn("session_contract_cutover", text)
-        self.assertNotIn("grep -Fqx 'session_contract: 2'", text)
+        self.assertIn('"$SESSION_QUALITY_PY" validate', text)
+        self.assertNotIn("BASE_REQUIRED_FIELDS", text)
+        self.assertNotIn("frontmatter_value", text)
 
-    # --- CR-47: frontmatter is captured once, not re-read per field ---------
+    # --- CR-47: one YAML parse owns every field ------------------------------
 
     def test_validate_session_reads_frontmatter_once_not_per_field(self) -> None:
         """The read-once rewrite's own contract, stated verbatim in its DoD:
@@ -288,9 +320,477 @@ class BrainMemoryContractTests(unittest.TestCase):
         with the awk-counting shim from the guide's own reading command)
         actually depends on.
         """
-        text = DOCTOR.read_text(encoding="utf-8")
-        self.assertNotIn('frontmatter_block "$note" | grep', text)
-        self.assertIn("block_field_value", text)
+        doctor = DOCTOR.read_text(encoding="utf-8")
+        reader = SESSION_QUALITY.read_text(encoding="utf-8")
+        self.assertNotIn("frontmatter_block", doctor)
+        self.assertIn("yaml.load(block, Loader=UniqueKeySafeLoader)", reader)
+        self.assertEqual(
+            reader.count("yaml.load(block, Loader=UniqueKeySafeLoader)"), 1
+        )
+
+
+class SessionQualityBehaviourTests(unittest.TestCase):
+    """Behavioral controls for the public structured reader and retriever."""
+
+    MANIFEST = """---
+type: ai-memory
+session_contract: 3
+session_contract_cutover: 2026-01-01-0000
+---
+"""
+
+    @staticmethod
+    def note(
+        *,
+        topic: str = "fixture answer",
+        provenance: list[str] | None = None,
+        block_lists: bool = False,
+        supersedes: list[str] | None = None,
+        reused_refs: list[str] | None = None,
+        reuse_effect: str | None = None,
+    ) -> str:
+        def rendered(values: list[str]) -> str:
+            if block_lists and values:
+                return "\n" + "\n".join(f"  - {json.dumps(value)}" for value in values)
+            return json.dumps(values)
+
+        fields = [
+            "type: ai-session",
+            "session_contract: 3",
+            'date: "2026-09-10"',
+            'occurred_at: "2026-09-10T12:00:00+02:00"',
+            'recorded_at: "2026-09-10T12:00:00+02:00"',
+            "tool: codex",
+            "capture: manual",
+            f"topic: {json.dumps(topic)}",
+            "outcome: done",
+            "record_type: verification",
+            "delivery_state: verified",
+            f"semantic_summary: {json.dumps(topic + ' current evidence')}",
+            f"retrieval: {rendered(topic.split())}",
+            "artifacts: []",
+            "source_refs: []",
+            f"provenance_refs: {rendered(provenance or [])}",
+            "canonical_files: []",
+            "decision_ids: []",
+        ]
+        if supersedes is not None:
+            fields.append(f"supersedes: {rendered(supersedes)}")
+        if reused_refs is not None:
+            fields.append(f"reused_refs: {rendered(reused_refs)}")
+        if reuse_effect is not None:
+            fields.append(f"reuse_effect: {json.dumps(reuse_effect)}")
+        return (
+            "---\n"
+            + "\n".join(fields)
+            + "\n---\n\n## Cel\nTest.\n\n## Co ustalono\n- Wynik.\n\n"
+            "## Stan wykonania i provenance\n\n| Rola | Ref | Stan | Co |\n"
+            "|---|---|---|---|\n| verify | fixture | verified | test |\n\n"
+            "## Routing pamięci\n\n| Element | Typ | Miejsce | Akcja |\n"
+            "|---|---|---|---|\n| fixture | fakt | session-only | zachowano |\n"
+        )
+
+    def make_vault(self, root: Path, notes: dict[str, str]) -> Path:
+        vault = root / "vault"
+        sessions = vault / "AI" / "Sessions"
+        sessions.mkdir(parents=True)
+        (vault / "AI" / "__manifest.md").write_text("# fixture\n", encoding="utf-8")
+        (sessions / "__manifest.md").write_text(self.MANIFEST, encoding="utf-8")
+        for name, text in notes.items():
+            (sessions / name).write_text(text, encoding="utf-8")
+        return vault
+
+    def run_cli(
+        self, command: str, vault: Path | None = None, *args: str
+    ) -> tuple[subprocess.CompletedProcess[str], dict[str, object]]:
+        argv = ["python3", str(SESSION_QUALITY), command]
+        if vault is not None:
+            argv.extend(("--vault", str(vault)))
+        argv.extend(args)
+        result = subprocess.run(argv, capture_output=True, text=True, check=False)
+        return result, json.loads(result.stdout)
+
+    @staticmethod
+    def git_repo(root: Path) -> tuple[Path, str]:
+        repo = root / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        subprocess.run(
+            ["git", "-C", str(repo), "config", "user.email", "fixture@example.invalid"],
+            check=True,
+        )
+        subprocess.run(
+            ["git", "-C", str(repo), "config", "user.name", "Fixture"], check=True
+        )
+        (repo / "docs").mkdir()
+        (repo / "docs" / "report.md").write_text("# report\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "docs/report.md"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-qm", "fixture"], check=True)
+        commit = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        return repo, commit
+
+    def test_block_and_flow_yaml_parse_but_malformed_duplicate_and_bad_types_refuse(
+        self,
+    ) -> None:
+        cases = {
+            "flow": (self.note(), 0, 0),
+            "block": (self.note(block_lists=True), 0, 0),
+            "malformed": (
+                self.note().replace('topic: "fixture answer"', "topic: [broken"),
+                1,
+                1,
+            ),
+            "duplicate": (
+                self.note().replace(
+                    'topic: "fixture answer"', "topic: first\ntopic: second"
+                ),
+                1,
+                1,
+            ),
+            "bad-type": (
+                self.note().replace(
+                    'retrieval: ["fixture", "answer"]', "retrieval: fixture"
+                ),
+                1,
+                0,
+            ),
+        }
+        for label, (text, expected_exit, yaml_errors) in cases.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                vault = self.make_vault(
+                    Path(directory), {"2026-09-10-1200-codex-fixture.md": text}
+                )
+                result, payload = self.run_cli("validate", vault)
+                self.assertEqual(
+                    result.returncode, expected_exit, result.stdout + result.stderr
+                )
+                counts = payload.get("counts", {})
+                self.assertEqual(counts.get("yaml_errors", 0), yaml_errors)
+                if label == "duplicate":
+                    self.assertIn("duplicate key", result.stdout)
+                if label == "bad-type":
+                    self.assertIn("invalid-field", result.stdout)
+
+    def test_local_report_and_commit_are_verified_and_broken_evidence_is_distinct(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo, commit = self.git_repo(root)
+            valid = f"verify:repo:fixture@{commit}:docs/report.md"
+            vault = self.make_vault(
+                root,
+                {"2026-09-10-1200-codex-valid.md": self.note(provenance=[valid])},
+            )
+            result, payload = self.run_cli(
+                "validate", vault, "--repo-root", f"fixture={repo}"
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            detail = payload["notes"][0]
+            self.assertEqual(detail["provenance"]["state"], "supported")
+            self.assertEqual(detail["effective_delivery_state"], "verified")
+
+            (vault / "AI/Sessions/2026-09-10-1200-codex-valid.md").write_text(
+                self.note(provenance=[f"change:repo:fixture@{commit}:docs"]),
+                encoding="utf-8",
+            )
+            tree_change, tree_payload = self.run_cli(
+                "validate", vault, "--repo-root", f"fixture={repo}"
+            )
+            self.assertEqual(tree_change.returncode, 0, tree_change.stdout)
+            tree_detail = tree_payload["notes"][0]
+            self.assertEqual(tree_detail["provenance"]["state"], "supported")
+            self.assertEqual(
+                tree_detail["provenance"]["refs"][0]["object_type"], "tree"
+            )
+            self.assertEqual(
+                tree_detail["effective_delivery_state"], "verified-unresolved"
+            )
+
+            cases = {
+                "missing-report": f"report:repo:fixture@{commit}:docs/missing.md",
+                "invalid-git-object": f"report:repo:fixture@{'f' * 40}:docs/report.md",
+            }
+            for expected, reference in cases.items():
+                with self.subTest(expected=expected):
+                    (vault / "AI/Sessions/2026-09-10-1200-codex-valid.md").write_text(
+                        self.note(provenance=[reference]), encoding="utf-8"
+                    )
+                    broken, broken_payload = self.run_cli(
+                        "validate", vault, "--repo-root", f"fixture={repo}"
+                    )
+                    self.assertEqual(broken.returncode, 1, broken.stdout)
+                    self.assertIn(expected, broken.stdout)
+                    self.assertEqual(broken_payload["status"], "invalid")
+
+    def test_object_existence_is_not_verified_delivery_without_a_verify_path(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(repo),
+                    "config",
+                    "user.email",
+                    "fixture@example.invalid",
+                ],
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(repo), "config", "user.name", "Fixture"], check=True
+            )
+            subprocess.run(
+                ["git", "-C", str(repo), "commit", "--allow-empty", "-qm", "empty"],
+                check=True,
+            )
+            commit = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            vault = self.make_vault(
+                root,
+                {
+                    "2026-09-10-1200-codex-control.md": self.note(
+                        provenance=[f"verify:repo:control@{commit}"]
+                    )
+                },
+            )
+            missing_path, _ = self.run_cli(
+                "validate", vault, "--repo-root", f"control={repo}"
+            )
+            self.assertEqual(missing_path.returncode, 1, missing_path.stdout)
+            self.assertIn("missing-report-path", missing_path.stdout)
+
+            (vault / "AI/Sessions/2026-09-10-1200-codex-control.md").write_text(
+                self.note(provenance=[f"change:repo:control@{commit}"]),
+                encoding="utf-8",
+            )
+            change_only, payload = self.run_cli(
+                "validate", vault, "--repo-root", f"control={repo}"
+            )
+            self.assertEqual(change_only.returncode, 0, change_only.stdout)
+            detail = payload["notes"][0]
+            self.assertEqual(detail["provenance"]["state"], "supported")
+            self.assertEqual(detail["delivery_binding"]["state"], "unresolved")
+            self.assertEqual(detail["effective_delivery_state"], "verified-unresolved")
+
+            (vault / "AI/Working-Agreement.md").write_text(
+                "# local note\n", encoding="utf-8"
+            )
+            (vault / "AI/Sessions/2026-09-10-1200-codex-control.md").write_text(
+                self.note(provenance=["vault:AI/Working-Agreement.md"]),
+                encoding="utf-8",
+            )
+            vault_only, vault_payload = self.run_cli("validate", vault)
+            self.assertEqual(vault_only.returncode, 0, vault_only.stdout)
+            vault_detail = vault_payload["notes"][0]
+            self.assertEqual(vault_detail["provenance"]["state"], "supported")
+            self.assertEqual(vault_detail["delivery_binding"]["state"], "unresolved")
+            self.assertEqual(
+                vault_detail["effective_delivery_state"], "verified-unresolved"
+            )
+
+    def test_unavailable_repository_is_unresolved_not_verified(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _, commit = self.git_repo(root)
+            vault = self.make_vault(
+                root,
+                {
+                    "2026-09-10-1200-codex-unresolved.md": self.note(
+                        provenance=[f"report:repo:elsewhere@{commit}:docs/report.md"]
+                    )
+                },
+            )
+            result, payload = self.run_cli("validate", vault)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            detail = payload["notes"][0]
+            self.assertEqual(detail["provenance"]["state"], "unresolved")
+            self.assertEqual(detail["effective_delivery_state"], "verified-unresolved")
+            self.assertEqual(
+                detail["provenance"]["refs"][0]["status"], "unresolved-repository"
+            )
+            missing_vault, missing_payload = self.run_cli(
+                "validate", root / "does-not-exist"
+            )
+            self.assertEqual(missing_vault.returncode, 1)
+            self.assertEqual(missing_payload["issues"][0]["code"], "vault-unavailable")
+
+    def test_yaml_constructor_traversal_and_shell_ref_never_execute_or_escape(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo, commit = self.git_repo(root)
+            sentinel = root / "executed"
+            constructor = self.note().replace(
+                'topic: "fixture answer"',
+                f'topic: !!python/object/apply:os.system ["touch {sentinel}"]',
+            )
+            cases = {
+                "constructor": constructor,
+                "unsafe-path": self.note(
+                    provenance=[f"report:repo:fixture@{commit}:../outside.md"]
+                ),
+                "unsafe-revision": self.note(
+                    provenance=[
+                        f"report:repo:fixture@$(touch${{IFS}}{sentinel}):docs/report.md"
+                    ]
+                ),
+            }
+            for label, text in cases.items():
+                with self.subTest(label=label):
+                    vault = self.make_vault(
+                        root / label,
+                        {"2026-09-10-1200-codex-hostile.md": text},
+                    )
+                    result, _ = self.run_cli(
+                        "validate", vault, "--repo-root", f"fixture={repo}"
+                    )
+                    self.assertEqual(
+                        result.returncode, 1, result.stdout + result.stderr
+                    )
+                    self.assertFalse(sentinel.exists())
+            vault = self.make_vault(
+                root / "symlink",
+                {
+                    "2026-09-10-1200-codex-hostile.md": self.note(
+                        provenance=["vault:AI/outside-link.md"]
+                    )
+                },
+            )
+            (vault / "AI/outside-link.md").symlink_to(repo / "docs/report.md")
+            escaped, _ = self.run_cli("validate", vault)
+            self.assertEqual(escaped.returncode, 1, escaped.stdout + escaped.stderr)
+            self.assertIn("unsafe-path", escaped.stdout)
+
+    def test_bounded_retrieval_excludes_superseded_and_labels_unresolved(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo, commit = self.git_repo(root)
+            old_name = "2026-06-01-1200-codex-release-answer.md"
+            old_ref = f"AI/Sessions/{old_name}"
+            notes = {
+                old_name: self.note(
+                    topic="permanent release gate answer",
+                    provenance=[f"verify:repo:fixture@{commit}:docs/report.md"],
+                ),
+                "2026-09-10-1200-codex-current-answer.md": self.note(
+                    topic="corrected current answer",
+                    provenance=[f"verify:repo:fixture@{commit}:docs/report.md"],
+                    supersedes=[old_ref],
+                ),
+                "2026-09-10-1300-codex-unresolved-answer.md": self.note(
+                    topic="unavailable evidence answer",
+                    provenance=[f"report:repo:missing@{commit}:docs/report.md"],
+                ),
+            }
+            vault = self.make_vault(root, notes)
+            (vault / "AI/Sessions/__index.md").write_text(
+                "---\nkind: session-index\nnotes: 1\ngenerated: 2026-06-01\n---\nlarge body not read\n",
+                encoding="utf-8",
+            )
+            (vault / "AI/Current-State.md").write_text(
+                "---\nupdated: 2026-09-10\nsnapshot_date: 2026-08-02\n---\n",
+                encoding="utf-8",
+            )
+            result, payload = self.run_cli(
+                "retrieve",
+                vault,
+                "--query",
+                "permanent release gate",
+                "--max-results",
+                "1",
+                "--max-bytes",
+                "256",
+                "--repo-root",
+                f"fixture={repo}",
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(len(payload["active_answers"]), 1)
+            self.assertEqual(
+                payload["active_answers"][0]["answer_status"], "current-supported"
+            )
+            self.assertEqual(
+                payload["active_answers"][0]["match_route"], "supersession"
+            )
+            self.assertEqual(
+                [item["ref"] for item in payload["excluded_superseded"]],
+                [f"vault:{old_ref}"],
+            )
+            self.assertEqual(payload["index"]["state"], "stale")
+            self.assertEqual(payload["index"]["note_drift"], 2)
+            self.assertFalse(payload["index"]["body_read"])
+            self.assertLessEqual(payload["limits"]["returned_content_bytes"], 256)
+
+            _, unresolved = self.run_cli(
+                "retrieve",
+                vault,
+                "--query",
+                "unavailable evidence",
+                "--max-results",
+                "1",
+            )
+            self.assertEqual(
+                unresolved["active_answers"][0]["answer_status"],
+                "current-unresolved",
+            )
+
+    def test_optional_reuse_is_checked_only_when_declared(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = "2026-09-10-1200-codex-first.md"
+            first_ref = f"vault:AI/Sessions/{first}"
+            notes = {
+                first: self.note(),
+                "2026-09-10-1300-codex-reuse.md": self.note(
+                    topic="reuse answer",
+                    reused_refs=[first_ref],
+                    reuse_effect="Prevented a repeat of the earlier mistake.",
+                ),
+            }
+            vault = self.make_vault(root, notes)
+            result, payload = self.run_cli("validate", vault)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            states = {item["ref"]: item["reuse"]["state"] for item in payload["notes"]}
+            self.assertEqual(states[first_ref], "absent")
+            self.assertEqual(
+                states["vault:AI/Sessions/2026-09-10-1300-codex-reuse.md"],
+                "evidence-backed",
+            )
+
+            invalid_notes = (
+                self.note(topic="reuse answer", reused_refs=[first_ref]),
+                self.note(topic="reuse answer", reused_refs=[], reuse_effect="filler"),
+            )
+            for invalid_note in invalid_notes:
+                (vault / "AI/Sessions/2026-09-10-1300-codex-reuse.md").write_text(
+                    invalid_note,
+                    encoding="utf-8",
+                )
+                invalid, _ = self.run_cli("validate", vault)
+                self.assertEqual(invalid.returncode, 1, invalid.stdout)
+                self.assertIn("invalid-reuse-evidence", invalid.stdout)
+
+    def test_fixed_temporary_benchmark_measures_all_three_outcomes(self) -> None:
+        result, payload = self.run_cli("benchmark")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(payload["status"], "ok")
+        self.assertTrue(all(payload["measures"].values()), payload["measures"])
+        self.assertTrue(payload["temporary_inputs_removed_on_exit"])
 
 
 class BrainMemoryProfileContractTests(unittest.TestCase):
@@ -488,6 +988,7 @@ class BrainMemoryProfileContractTests(unittest.TestCase):
                         "vault_root": str((FIXTURES / "setup-vault").resolve()),
                         "installed_agents": [],
                         "mcp_configured": False,
+                        "brain_memory_session_quality_python": ISOLATED_YAML_PYTHON,
                     }
                 ),
                 encoding="utf-8",
@@ -628,6 +1129,7 @@ class BrainMemoryProfileContractTests(unittest.TestCase):
             env = dict(os.environ)
             env["HOME"] = str(base / "decoy")
             env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+            env["BRAIN_MEMORY_PYTHON"] = ISOLATED_YAML_PYTHON
             env.pop("XDG_CONFIG_HOME", None)
             server = "/Users/example/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
             command = [
@@ -1062,6 +1564,7 @@ session_contract_cutover: 2026-07-24-1720
                         "vault_root": str(base / "brain"),
                         "installed_agents": [],
                         "mcp_configured": False,
+                        "brain_memory_session_quality_python": ISOLATED_YAML_PYTHON,
                     }
                 ),
                 encoding="utf-8",
@@ -1277,27 +1780,25 @@ session_contract_cutover: 2026-07-24-1720
 
     def test_the_linter_budgets_match_the_budgets_both_skills_publish(self) -> None:
         documented = self.documented_budgets(self.skill_text("brain-memory"))
-        block = re.search(
-            r"receipt_profile_budget\(\) \{(.+?)\n\}", self.doctor_text(), re.S
-        )
-        self.assertIsNotNone(block, "doctor.sh no longer carries a per-profile budget")
+        reader = SESSION_QUALITY.read_text(encoding="utf-8")
+        block = re.search(r"PROFILE_BUDGETS = \{([^\n]+)\}", reader)
+        self.assertIsNotNone(block, "session_quality.py carries no profile budget")
         assert block is not None
         implemented = {
-            name: int(value)
-            for name, value in re.findall(r"(\w+)\) printf '(\d+)'", block.group(1))
+            name: int(value.replace("_", ""))
+            for name, value in re.findall(r'"(\w+)": ([\d_]+)', block.group(1))
         }
         self.assertEqual(implemented, documented)
 
     def test_the_profile_adds_no_record_type_or_delivery_state_value(self) -> None:
-        doctor = self.doctor_text()
+        reader = SESSION_QUALITY.read_text(encoding="utf-8")
         for vocabulary in ("record_type", "delivery_state"):
             with self.subTest(vocabulary=vocabulary):
-                pattern = re.search(rf"\^{vocabulary}: \(([^)]+)\)\$", doctor)
-                self.assertIsNotNone(pattern, vocabulary)
-                assert pattern is not None
-                values = set(pattern.group(1).split("|"))
-                self.assertNotIn("thin", values)
-                self.assertNotIn("durable", values)
+                self.assertIn(f'"{vocabulary}"', reader)
+        for profile in ("thin", "durable"):
+            self.assertNotRegex(
+                reader, rf'"(?:record_type|delivery_state)": [^\n]*{profile}'
+            )
 
     @assertion_subject("prose-contract")
     def test_both_skills_apply_profiles_only_to_qualifying_tasks(self) -> None:

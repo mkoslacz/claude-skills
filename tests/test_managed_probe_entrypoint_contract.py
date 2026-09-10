@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -141,6 +142,66 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self.base_sha = self._git(
             "-C", self.repository, "rev-parse", "HEAD"
         ).stdout.strip()
+
+    def _seed_node_probe(self, *, hang_when_mutated: bool = False) -> tuple[Path, ...]:
+        target = self.repository / "node-value.cjs"
+        test = self.repository / "node-value.test.cjs"
+        spec = self.repository / "node-probe.json"
+        title = "foreign Node value remains one"
+        target.write_text("module.exports = 1;\n", encoding="utf-8")
+        wait = (
+            "  if (value !== 1) {\n"
+            "    await new Promise((resolve) => setTimeout(resolve, 60000));\n"
+            "  }\n"
+            if hang_when_mutated
+            else ""
+        )
+        test.write_text(
+            "const { test } = require('node:test');\n"
+            "const assert = require('node:assert/strict');\n"
+            "const value = require('./node-value.cjs');\n"
+            f"test('{title}', async () => {{\n"
+            f"{wait}"
+            "  assert.equal(value, 1);\n"
+            "});\n",
+            encoding="utf-8",
+        )
+        spec.write_text(
+            json.dumps(
+                {
+                    "probes": [
+                        {
+                            "probe_id": "PROBE-NODE-FOREIGN",
+                            "target_path": target.name,
+                            "payload_old": "module.exports = 1;\n",
+                            "payload_new": "module.exports = 2;\n",
+                            "command": (f"node --test --test-reporter=tap {test.name}"),
+                            "predicted_reddened_tests": [title],
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        self._commit_fixture_change("foreign Node probe")
+        return target, test, spec
+
+    def _foreign_state(self, paths: tuple[Path, ...]) -> dict[str, object]:
+        return {
+            "head": self._git("-C", self.repository, "rev-parse", "HEAD").stdout,
+            "status": self._git(
+                "-C", self.repository, "status", "--porcelain=v1", "-z"
+            ).stdout,
+            "config": self._git(
+                "-C", self.repository, "config", "--local", "--list", "--null"
+            ).stdout,
+            "refs": self._git("-C", self.repository, "show-ref", "--head").stdout,
+            "index": (self.repository / ".git" / "index").read_bytes(),
+            "worktrees": self._git(
+                "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+            ).stdout,
+            "files": {path.name: path.read_bytes() for path in paths},
+        }
 
     def _assert_real_estimator_refuses(self, expected: str) -> None:
         identity = resolve_repository(self.repository)
@@ -383,6 +444,74 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         }
         self.assertEqual(after, before)
         self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required for the foreign probe")
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
+    def test_foreign_node_probe_admits_real_title_scores_match_and_refuses_unknown(
+        self,
+    ) -> None:
+        """A package-less Node project reaches the real managed route and stays intact."""
+        target, test, spec = self._seed_node_probe()
+        unknown = self.repository / "node-probe-unknown.json"
+        payload = json.loads(spec.read_text(encoding="utf-8"))
+        payload["probes"][0]["predicted_reddened_tests"] = ["undeclared Node title"]
+        unknown.write_text(json.dumps(payload), encoding="utf-8")
+        before = self._foreign_state((target, test, spec, unknown))
+
+        refused = self._run_cli(
+            owner="worker:foreign-node-unknown", specs=(unknown.name,)
+        )
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        refusal = json.loads(refused.stdout)
+        self.assertIn("predicted-test-unknown", refusal["admission"]["refusal_reason"])
+        self.assertFalse(refusal["allocation_attempted"])
+        self.assertFalse(refusal["allocation_created"])
+        self.assertTrue(refusal["owner_closeout"]["clean"])
+
+        completed = self._run_cli(owner="worker:foreign-node-match", specs=(spec.name,))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        evidence = json.loads(completed.stdout)
+        result = evidence["results"][0]["evidence"]["results"][0]
+        self.assertEqual(result["verdict"], "match", result)
+        self.assertEqual(result["reddened"], ["foreign Node value remains one"])
+        self.assertEqual(result["baseline_ran"], "1")
+        self.assertEqual(result["ran"], "1")
+        self.assertTrue(result["restore_verified"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertEqual(self._foreign_state((target, test, spec, unknown)), before)
+        self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required for the foreign probe")
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
+    def test_interrupted_foreign_node_probe_restores_source_and_git_state(self) -> None:
+        """The outer child bound interrupts a mutated Node run before closeout."""
+        target, test, spec = self._seed_node_probe(hang_when_mutated=True)
+        before = self._foreign_state((target, test, spec))
+
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:foreign-node-interrupted",
+            specs=(spec.name,),
+            overlays=(),
+            limits=self._limits(),
+            child_timeout=3.0,
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+
+        self.assertEqual(status, 1, evidence)
+        self.assertTrue(evidence["allocation_attempted"])
+        self.assertTrue(evidence["allocation_created"])
+        self.assertIn("exceeded its 3s bound", evidence["error"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertEqual(self._foreign_state((target, test, spec)), before)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
 
     def test_run_probes_branch_runs_in_process_and_returns_json_evidence(self) -> None:
         """`main()`'s run-probes branch, driven without a child interpreter."""

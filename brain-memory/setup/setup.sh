@@ -122,19 +122,24 @@ CLAUDE_POINTER="$CLAUDE_DIR/CLAUDE.md"
 
 BACKUPS=()
 TEMP_FILES=()
+TEMP_DIRS=()
 TEMP_PATH=""
 PROFILE_ACTIVE=false
+QUALITY_PYTHON=""
 cleanup() {
-  local file
+  local file directory
   for file in "${TEMP_FILES[@]:-}"; do
     [ -n "$file" ] && [ -e "$file" ] && rm -f -- "$file"
+  done
+  for directory in "${TEMP_DIRS[@]:-}"; do
+    [ -n "$directory" ] && [ -d "$directory" ] && rm -rf -- "$directory"
   done
   return 0
 }
 trap cleanup EXIT
 
 profile_namespace() {
-  local source_json="{}" endpoint server profile_tmp
+  local source_json="{}" endpoint server profile_tmp current_vault current_runtime
   if [ -f "$PLUMBRULE_CONFIG" ]; then
     source_json="$(cat "$PLUMBRULE_CONFIG")" || die "Nie można odczytać $PLUMBRULE_CONFIG."
     jq -e . "$PLUMBRULE_CONFIG" >/dev/null 2>&1 || die "Niepoprawny JSON w $PLUMBRULE_CONFIG."
@@ -142,15 +147,19 @@ profile_namespace() {
       PROFILE_ACTIVE=true
       MEMORY_CONFIG_PATH="$PLUMBRULE_CONFIG"
       python3 "$SETUP_DIR/profile.py" resolve --config "$PLUMBRULE_CONFIG" >/dev/null || die "Niepoprawny profil w $PLUMBRULE_CONFIG."
-      if [ "$(jq -r '.brain_memory.vault_root' "$PLUMBRULE_CONFIG")" != "$VAULT" ]; then
+      current_vault="$(jq -r '.brain_memory.vault_root' "$PLUMBRULE_CONFIG")"
+      current_runtime="$(jq -r --arg key "$SESSION_QUALITY_CONFIG_KEY" '.[$key] // empty' "$PLUMBRULE_CONFIG")"
+      if [ "$current_vault" != "$VAULT" ] || [ "$current_runtime" != "$QUALITY_PYTHON" ]; then
         if [ "$APPLY" = false ]; then
-          plan "aktualizacja brain_memory.vault_root w $PLUMBRULE_CONFIG"
+          plan "aktualizacja brain_memory.vault_root i interpretera jakości sesji w $PLUMBRULE_CONFIG"
         else
           backup_once "$PLUMBRULE_CONFIG"
-          jq --arg vault "$VAULT" '.brain_memory.vault_root = $vault' "$PLUMBRULE_CONFIG" > "$PLUMBRULE_CONFIG.tmp2"
+          jq --arg vault "$VAULT" --arg key "$SESSION_QUALITY_CONFIG_KEY" --arg runtime "$QUALITY_PYTHON" \
+            '.brain_memory.vault_root = $vault | .[$key] = $runtime' \
+            "$PLUMBRULE_CONFIG" > "$PLUMBRULE_CONFIG.tmp2"
           chmod 600 "$PLUMBRULE_CONFIG.tmp2"
           mv "$PLUMBRULE_CONFIG.tmp2" "$PLUMBRULE_CONFIG"
-          note "Zaktualizowano vault_root w profilu brain-memory"
+          note "Zaktualizowano vault_root i runtime jakości sesji w profilu brain-memory"
         fi
       fi
       return
@@ -186,9 +195,11 @@ profile_namespace() {
   MEMORY_CONFIG_PATH="$PLUMBRULE_CONFIG"
   python3 "$SETUP_DIR/profile.py" resolve --config "$profile_tmp" >/dev/null || die "Niepoprawny jawnie wybrany profil."
   source_json="$(jq --slurpfile bm "$profile_tmp" \
+    --arg runtime_key "$SESSION_QUALITY_CONFIG_KEY" \
+    --arg runtime "$QUALITY_PYTHON" \
     --argjson agents "$(printf '%s\n' "${REQUESTED_AGENTS[@]}" | jq -R . | jq -s .)" \
     --argjson mcp "$MCP_CONFIGURED" \
-    '.brain_memory = $bm[0].brain_memory | .installed_agents = $agents | .mcp_configured = $mcp' <<< "$source_json")"
+    '.brain_memory = $bm[0].brain_memory | .[$runtime_key] = $runtime | .installed_agents = $agents | .mcp_configured = $mcp' <<< "$source_json")"
   if [ "$APPLY" = false ]; then
     plan "zapis namespaced brain_memory w $PLUMBRULE_CONFIG"
   else
@@ -222,6 +233,53 @@ backup_once() {
   fi
 }
 
+prepare_session_quality_runtime() {
+  local config="" candidate resolved bootstrap temp_root runtime target
+  if [ -f "$PLUMBRULE_CONFIG" ] && jq -e '.brain_memory != null' "$PLUMBRULE_CONFIG" >/dev/null 2>&1; then
+    config="$PLUMBRULE_CONFIG"
+  elif [ -f "$CONFIG_FILE" ]; then
+    config="$CONFIG_FILE"
+  fi
+  candidate="$(brain_memory_python "$config")"
+  if brain_memory_session_quality_ready "$candidate"; then
+    resolved="$("$candidate" -c 'import sys; print(sys.executable)')" ||
+      die "Nie można rozwiązać wybranego interpretera jakości sesji: $candidate"
+    case "$resolved" in
+      /*) ;;
+      *) die "Interpreter jakości sesji nie rozwiązał się do ścieżki absolutnej: $resolved" ;;
+    esac
+    QUALITY_PYTHON="$resolved"
+    return
+  fi
+
+  target="$CONFIG_DIR/runtime"
+  runtime="$target/bin/python"
+  if [ "$APPLY" = false ]; then
+    QUALITY_PYTHON="$runtime"
+    plan "utworzenie prywatnego runtime $target i instalacja PyYAML>=6,<7"
+    return
+  fi
+  [ ! -e "$target" ] ||
+    die "Istniejący prywatny runtime $target nie ma działającego PyYAML; nie nadpisuję go automatycznie."
+  bootstrap="$candidate"
+  command -v "$bootstrap" >/dev/null 2>&1 ||
+    die "Brak wybranego BRAIN_MEMORY_PYTHON/interpretera bootstrapowego $bootstrap do utworzenia prywatnego runtime."
+  "$bootstrap" -c 'import sys; assert sys.version_info >= (3, 12)' >/dev/null 2>&1 ||
+    die "Wybrany BRAIN_MEMORY_PYTHON/interpreter bootstrapowy $bootstrap nie jest działającym Pythonem 3.12+ potrzebnym do instalacji PyYAML."
+  temp_root="$(mktemp -d "${TMPDIR:-/tmp}/brain-memory-runtime.XXXXXX")"
+  TEMP_DIRS+=("$temp_root")
+  "$bootstrap" -m venv "$temp_root/runtime" ||
+    die "Nie udało się utworzyć prywatnego runtime przez $bootstrap -m venv."
+  PIP_REQUIRE_VIRTUALENV=true "$temp_root/runtime/bin/python" -m pip install --disable-pip-version-check --no-input 'PyYAML>=6,<7' ||
+    die "Nie udało się zainstalować PyYAML>=6,<7 w prywatnym runtime $target."
+  brain_memory_session_quality_ready "$temp_root/runtime/bin/python" ||
+    die "Prywatny runtime powstał, ale nie przechodzi importu PyYAML/SafeLoader."
+  mkdir -p "$CONFIG_DIR"
+  mv "$temp_root/runtime" "$target"
+  QUALITY_PYTHON="$runtime"
+  note "Zainstalowano prywatny runtime jakości sesji: $target"
+}
+
 owned_script_or_absent() {
   local path="$1"
   [ ! -e "$path" ] && return 0
@@ -240,18 +298,22 @@ write_config() {
   tmp="$TEMP_PATH"
   jq -n \
     --arg vault "$VAULT" \
+    --arg runtime_key "$SESSION_QUALITY_CONFIG_KEY" \
+    --arg runtime "$QUALITY_PYTHON" \
     --arg installed_at "$(date --iso-8601=seconds 2>/dev/null || date '+%Y-%m-%dT%H:%M:%S%z')" \
     --argjson agents "$(printf '%s\n' "${REQUESTED_AGENTS[@]}" | jq -R . | jq -s .)" \
     --argjson mcp_configured "$MCP_CONFIGURED" \
-    '{schema_version: 1, vault_root: $vault, installed_agents: $agents, mcp_configured: $mcp_configured, installed_at: $installed_at}' > "$tmp"
+    '{schema_version: 1, vault_root: $vault, installed_agents: $agents, mcp_configured: $mcp_configured, installed_at: $installed_at} | .[$runtime_key] = $runtime' > "$tmp"
   chmod 600 "$tmp"
   # installed_at changes by design, so retain an existing identical logical
   # installation only when every durable field already agrees.
   if [ -e "$CONFIG_FILE" ] && jq -e \
     --arg vault "$VAULT" \
+    --arg runtime_key "$SESSION_QUALITY_CONFIG_KEY" \
+    --arg runtime "$QUALITY_PYTHON" \
     --argjson agents "$(printf '%s\n' "${REQUESTED_AGENTS[@]}" | jq -R . | jq -s .)" \
     --argjson mcp_configured "$MCP_CONFIGURED" \
-    '.schema_version == 1 and .vault_root == $vault and .installed_agents == $agents and .mcp_configured == $mcp_configured' \
+    '.schema_version == 1 and .vault_root == $vault and .[$runtime_key] == $runtime and .installed_agents == $agents and .mcp_configured == $mcp_configured' \
     "$CONFIG_FILE" >/dev/null 2>&1; then
     rm -f -- "$tmp"
     return
@@ -494,6 +556,9 @@ if [ "$HAS_CODEX" = true ]; then
   CODEX_BIN="$(codex_binary)"
   [ -n "$CODEX_BIN" ] || die "Nie znaleziono Codexa. Ustaw BRAIN_MEMORY_CODEX_BIN albo zainstaluj Codex."
 fi
+
+# Resolve or provision PyYAML before writing configuration, hooks or pointers.
+prepare_session_quality_runtime
 
 # Resolve the shared profile before any client command or managed-file write.
 # A malformed or cross-profile namespace therefore fails closed.

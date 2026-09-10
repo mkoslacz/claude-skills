@@ -1,4 +1,4 @@
-"""Contract tests for the toolkit's one runtime dependency and its install story.
+"""Contract tests for the toolkit's runtime dependencies and install stories.
 
 `references/finding_guard.py` reads Markdown with markdown-it-py rather than with a
 scanner of its own, and it reaches past that library's public API to do it: two of its
@@ -234,6 +234,18 @@ def declared_dependencies() -> list[str]:
 def declared_dev_dependencies() -> list[str]:
     config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
     return list(config["project"]["optional-dependencies"]["dev"])
+
+
+def requirement_named(requirements: list[str], expected: str) -> str:
+    matches = [
+        requirement
+        for requirement in requirements
+        if split_requirement(requirement)[0].lower().replace("_", "-")
+        == expected.lower().replace("_", "-")
+    ]
+    if len(matches) != 1:
+        raise AssertionError(f"expected one {expected} requirement, got {matches}")
+    return matches[0]
 
 
 def split_requirement(requirement: str) -> tuple[str, tuple[tuple[str, str], ...]]:
@@ -511,27 +523,27 @@ class DeclaredDependencyTests(unittest.TestCase):
     def setUp(self) -> None:
         self.dependencies = declared_dependencies()
 
-    def test_the_runtime_dependency_list_is_the_single_one_this_story_covers(
+    def test_the_runtime_dependency_list_names_both_production_parsers(
         self,
     ) -> None:
-        """The install story below is written for exactly one dependency.
-
-        A second one is not a failure of anything here — it is a signal that
-        README, `install.sh` and the guard's own message now have to name more
-        than one package, which none of them does.
-        """
-        self.assertEqual(1, len(self.dependencies), self.dependencies)
+        names = {
+            split_requirement(requirement)[0].lower().replace("_", "-")
+            for requirement in self.dependencies
+        }
+        self.assertEqual({"markdown-it-py", "pyyaml"}, names)
 
     def test_the_dependency_carries_a_ceiling(self) -> None:
         """`IV-06`: unbounded above, on every skill's mandatory path, with no fallback."""
-        name, clauses = split_requirement(self.dependencies[0])
-        self.assertTrue(clauses, f"{name} declares no version bound at all")
-        upper = [clause for clause in clauses if clause[0] in {"<", "<=", "=="}]
-        self.assertTrue(
-            upper,
-            f"{name} is bounded below but not above: {clauses}. A major release "
-            f"may move the private surface the guard reads",
-        )
+        for requirement in self.dependencies:
+            name, clauses = split_requirement(requirement)
+            with self.subTest(name=name):
+                self.assertTrue(clauses, f"{name} declares no version bound at all")
+                upper = [clause for clause in clauses if clause[0] in {"<", "<=", "=="}]
+                self.assertTrue(
+                    upper,
+                    f"{name} is bounded below but not above: {clauses}. A major release "
+                    "may move the parser surface this repository relies on",
+                )
 
     def test_the_installed_version_satisfies_the_declared_range(self) -> None:
         """A ceiling excluding the version that runs the suite is not a ceiling.
@@ -540,16 +552,31 @@ class DeclaredDependencyTests(unittest.TestCase):
         the range is compared against the interpreter executing this test, not
         against a version recorded in prose.
         """
-        name, clauses = split_requirement(self.dependencies[0])
-        version = installed_version(name, "markdown_it")
-        violated = satisfies(version, clauses)
-        self.assertEqual(
-            [],
-            violated,
-            f"installed {name} {version} violates its own declared bound(s) "
-            f"{violated}; the suite is being run against a version pyproject.toml "
-            f"says is unsupported",
-        )
+        modules = {"markdown-it-py": "markdown_it", "pyyaml": "yaml"}
+        for requirement in self.dependencies:
+            name, clauses = split_requirement(requirement)
+            normalized = name.lower().replace("_", "-")
+            version = installed_version(name, modules[normalized])
+            violated = satisfies(version, clauses)
+            with self.subTest(name=name):
+                self.assertEqual(
+                    [],
+                    violated,
+                    f"installed {name} {version} violates its own declared bound(s) "
+                    f"{violated}; the suite is being run against a version "
+                    "pyproject.toml says is unsupported",
+                )
+
+    def test_pyyaml_is_imported_by_the_production_session_reader(self) -> None:
+        reader = ROOT / "brain-memory" / "setup" / "session_quality.py"
+        source = reader.read_text(encoding="utf-8")
+        imports = {
+            node.names[0].name
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Import) and node.names
+        }
+        self.assertIn("yaml", imports)
+        requirement_named(self.dependencies, "PyYAML")
 
     def test_the_installed_dev_tools_match_the_declared_exact_pins(self) -> None:
         """The gate must use the exact dev toolchain declared by the manifest.
@@ -637,7 +664,9 @@ class InstallInstructionTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.install_sh = INSTALL_SH.read_text(encoding="utf-8")
-        self.dependency = split_requirement(declared_dependencies()[0])[0]
+        self.dependency = split_requirement(
+            requirement_named(declared_dependencies(), "markdown-it-py")
+        )[0]
         probes = INSTALL_SH_PROBE.findall(self.install_sh)
         self.assertEqual(
             1,

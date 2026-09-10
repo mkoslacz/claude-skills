@@ -39,7 +39,10 @@ or no such directory: say so and stop. Do not guess a path.
 
 ## Phase 1 — the index
 
-Read **frontmatter only** from every file in `AI/Sessions/`; the bodies stay closed. Write
+Parse **frontmatter only** from every file in `AI/Sessions/` with the safe YAML reader in
+`brain-memory/setup/session_quality.py`; the bodies stay closed. Block and flow YAML are both data,
+duplicate keys and unsafe constructors are errors, and a malformed note is reported by exact path
+rather than silently omitted or repaired. Write
 `AI/Sessions/__index.md`:
 
 ```markdown
@@ -62,6 +65,11 @@ rather than into a cluster it does not belong to.
 
 Refreshing is the same operation: rebuild the file. The index is derived, so it is never the source
 of truth for anything and never carries a claim no note carries.
+
+The bounded retrieval projection is separately read-only: it derives its active and superseded
+sets directly from the session files, reads only index frontmatter for drift, and persists no cache,
+registry or benchmark state. An unresolved repository or report remains visible as unresolved; an
+existing commit or vault note alone never upgrades a delivery claim to verified.
 
 Rebuild three derived slices in the same pass, appended to the same file and derived from the rows
 above them — never a second store, and never a claim no row carries:
