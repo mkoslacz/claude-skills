@@ -5,6 +5,54 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [15.0.0] - 2026-09-10
+
+### Added
+
+- `tools/lifecycle_gate_dispatch.py --commit-index --message-file` — the checked verbatim commit
+  route (`admitted-commit-v1`) that refuses a missing message, an empty declaration or an index
+  that differs from the declaration; `tools/codex_wave.py`, `tools/round_close.py` and
+  `tools/wave_driver.py` take it for the producing, integration and final commits.
+- `tools/review_evidence.py` — a stateless Git-backed measurement of the reviewed diff
+  (`review-diff-measurement-v1`) and the `review-evidence-v1` record binding four Karpathy
+  judgments and per-block comment decisions to exact base/head blobs; implementation, verification
+  and review reports carry it under `## Diff review evidence`, and the report gate recomputes it.
+- `tools/round_close.py progress` and `observe --progress-render` — the full derived progress
+  display `progress-status` publishes, read from committed lifecycle artifacts and the guard.
+- The protected dispatch payload route: `tools/context_packet.py protected-payload` writes the
+  complete bound prompt and its `protected-payload-binding-v1`; `tools/codex_thread.py
+  --task-class verification --prompt-file --payload-binding` recomputes both immediately before the
+  transport call; `tools/protected_runtime_record.py` emits and validates
+  `direct-protected-admission-v2` with `dispatch_payload_binding`.
+- The creation-ownership reader now runs on staged-new and newly committed guides through the
+  dispatcher's target-root binding, with a self-invalidating historical boundary.
+- Managed probes admit real `node:test` titles and score real TAP output; `brain-memory` validates
+  session YAML with a safe parser, resolves local provenance refs and returns bounded current
+  retrieval with reverse supersession.
+
+### Changed
+
+- **BREAKING — `hooks/pre-commit` refuses an ordinary commit of the toolkit's own source.** It
+  asks the dispatcher for the staged plan on every commit, refuses every path classified
+  `executable` by naming both admitted routes, and fails closed when its interpreter
+  (`PLUMBRULE_PYTHON`, else `python3`) cannot derive the plan. Documentation and foreign-project
+  commits stay ordinary.
+- **BREAKING — new verification reports must carry a plaintext-bound
+  `direct-protected-admission-v2` record**, and new implementation, verification and review
+  reports must carry a Git-recomputed `## Diff review evidence` record; legacy committed reports
+  stay readable and gain no new claim.
+- Resumed budget accounting derives the spent attempt count from committed continuous-ledger
+  evidence when historical verification links are incomplete, without importing a verdict.
+- The line-prefix comment approximation reads hash-comment languages by a leading `#` alone; a
+  shell glob no longer opens a C block comment.
+
+### Fixed
+
+- The wave-2 root integration repaired thirteen post-rule prose-presence assertions, the memory
+  recall reader's quoted recipe literal, the skipped-guide boundary reader and the credited-file
+  swap control's delta sign, all found by the first whole-tree run; no assertion, guard or floor
+  was removed.
+
 ## [14.0.0] - 2026-09-07
 
 ### Removed

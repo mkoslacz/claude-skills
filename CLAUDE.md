@@ -411,7 +411,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `14.0.0`.
+- Version: `15.0.0`.
 - Delivery-flow repairs from the operator's 2026-09-09 answers are executable:
   `resolve_head` compares HEAD without moving it, and durable cost projection accepts
   the template's Cost vector bullet only beside a valid digest-matched receipt.
