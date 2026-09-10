@@ -409,13 +409,6 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `test_retained_b0_b2_history_rejects_coordinated_predecessor_rewrite` plus six siblings caught it
   within one run — the guard works, but it is cheaper to scope the edit.
 
-## Session Handoff
-
-Round 29 is paused at the operator's request before delivery verification. Continue from
-[`docs/handover/round-29-paused-20260910-1238.md`](docs/handover/round-29-paused-20260910-1238.md),
-which records the exact WIP, every open ref, retained evidence and the next unfinished card.
-Do not treat the parked source changes as verified or installed; D-62 is still unanswered.
-
 ## Current state
 
 - Version: `14.0.0`.
@@ -618,3 +611,15 @@ provenance resolves.
   card, so an unrelated finding row does not lift it, and prose inside `## Findings` creates no
   identity and never counts. `not checked` is an abstention, not a contradiction, and is
   deliberately outside the rule.
+- **The pre-commit hook consults the dispatcher on every commit and fails closed.** Since
+  round 29 it asks `lifecycle_gate_dispatch.py` for the staged plan and refuses any path the
+  plan classifies `executable` — the toolkit's own source — naming the two admitted routes,
+  `--execute --then-commit` and `--commit-index --message-file`. The plan is derived by
+  `PLUMBRULE_PYTHON`, else the `python3` on PATH; an interpreter that cannot import the
+  toolkit refuses the commit by name instead of admitting it blind. Measured on the bot host:
+  `/usr/bin/python3` (3.9) cannot import `markdown_it`, so export `PLUMBRULE_PYTHON` there.
+- **A non-login SSH shell on the bot host has `PATH=/usr/bin:/bin:/usr/sbin:/sbin`.** Its
+  global `filter.lfs.required` then finds no `git-lfs`, and every `git add` of an LFS-attributed
+  path exits 128 — the managed-probe LFS estimator test errors for a reason that reads like a
+  toolkit regression. Prepend `/usr/local/bin` (git-lfs, shellcheck), `~/.local/bin` (codex) and
+  `/usr/local/opt/node@22/bin` before measuring anything there.
