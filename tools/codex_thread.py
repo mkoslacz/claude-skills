@@ -620,9 +620,7 @@ def protected_dispatch_prompt(
     if (prompt is None) == (prompt_file is None):
         raise ValueError("PROTECTED_PROMPT_SOURCE_AMBIGUOUS")
     payload = (
-        prompt.encode("utf-8")
-        if prompt is not None
-        else prompt_file.read_bytes()  # type: ignore[union-attr]
+        prompt.encode("utf-8") if prompt is not None else prompt_file.read_bytes()  # type: ignore[union-attr]
     )
     metadata = json.loads(launch_context.read_text(encoding="utf-8"))
     if not isinstance(metadata, dict):
@@ -815,9 +813,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             if args.payload_binding is not None:
-                raise ValueError(
-                    "PROTECTED_PAYLOAD_BINDING_WITHOUT_VERIFICATION"
-                )
+                raise ValueError("PROTECTED_PAYLOAD_BINDING_WITHOUT_VERIFICATION")
             if args.prompt is not None and args.prompt_file is not None:
                 raise ValueError("PROMPT_SOURCE_AMBIGUOUS")
             if args.prompt_file is not None:

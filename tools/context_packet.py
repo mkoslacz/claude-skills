@@ -1182,8 +1182,10 @@ def _protected_request(value: object) -> dict[str, Any]:
         json.dumps(envelope, ensure_ascii=False, allow_nan=False, sort_keys=True)
     except (TypeError, ValueError) as error:
         _refuse(f"PROTECTED_MECHANICAL_ENVELOPE_INVALID: {error}", blocking=True)
-    if not isinstance(sources, list) or not sources or any(
-        not isinstance(path, str) for path in sources
+    if (
+        not isinstance(sources, list)
+        or not sources
+        or any(not isinstance(path, str) for path in sources)
     ):
         _refuse("PROTECTED_SOURCE_TUPLE_MISSING", blocking=True)
     canonical = [_safe_path(path) for path in sources]
@@ -1220,9 +1222,7 @@ def protected_payload(
     source_rows: list[dict[str, Any]] = []
     for path in exact["source_paths"]:
         blob = _blob_at(root, str(exact["expected_base"]), path)
-        source_rows.append(
-            {"bytes": len(blob), "path": path, "sha256": _sha256(blob)}
-        )
+        source_rows.append({"bytes": len(blob), "path": path, "sha256": _sha256(blob)})
     envelope_bytes = json.dumps(
         {
             "envelope": exact["envelope"],
@@ -1281,10 +1281,15 @@ def validate_protected_payload(
         _refuse("PROTECTED_PAYLOAD_BINDING_FIELDS_MISMATCH", blocking=True)
     if binding.get("schema") != PROTECTED_BINDING_SCHEMA:
         _refuse("PROTECTED_PAYLOAD_BINDING_SCHEMA_MISMATCH", blocking=True)
-    bound_paths = [
-        row.get("path") for row in binding.get("source_tuple", [])
-        if isinstance(row, dict)
-    ] if isinstance(binding.get("source_tuple"), list) else []
+    bound_paths = (
+        [
+            row.get("path")
+            for row in binding.get("source_tuple", [])
+            if isinstance(row, dict)
+        ]
+        if isinstance(binding.get("source_tuple"), list)
+        else []
+    )
     if bound_paths != exact["source_paths"]:
         _refuse("PROTECTED_SOURCE_TUPLE_MISMATCH", blocking=True)
     expected, recomputed = protected_payload(exact)

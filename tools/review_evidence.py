@@ -14,7 +14,8 @@ import tokenize
 from fractions import Fraction
 from pathlib import Path, PurePosixPath
 from statistics import median
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
+from collections.abc import Iterable, Mapping, Sequence
 
 MEASUREMENT_SCHEMA = "review-diff-measurement-v1"
 RECORD_SCHEMA = "review-evidence-v1"
@@ -82,7 +83,9 @@ def _git(root: Path, *arguments: str, text: bool = False) -> bytes | str:
 
 
 def _commit(root: Path, value: str, *, label: str) -> str:
-    resolved = str(_git(root, "rev-parse", "--verify", f"{value}^{{commit}}", text=True)).strip()
+    resolved = str(
+        _git(root, "rev-parse", "--verify", f"{value}^{{commit}}", text=True)
+    ).strip()
     if FULL_SHA.fullmatch(resolved) is None:
         raise ReviewEvidenceError(f"{label} does not resolve to one full commit SHA")
     return resolved
@@ -238,9 +241,7 @@ def source_metrics(payload: bytes, path: str) -> dict[str, object]:
         "parser": parser,
         "comment_lines": len(comments),
         "code_lines": len(code),
-        "comment_to_code": None
-        if not code
-        else f"{len(comments)}/{len(code)}",
+        "comment_to_code": None if not code else f"{len(comments)}/{len(code)}",
         "longest_comment_block": {"lines": size, "start": start, "end": end},
     }
 
@@ -394,7 +395,9 @@ def validate_record(record: Mapping[str, object], root: Path) -> dict[str, objec
             )
         if evidence.lower() in {"ok", "pass", "not applicable", "n/a"}:
             raise ReviewEvidenceError(f"{rule} carries a generic judgment")
-        if changed_names and not any(path in f"{subject} {evidence}" for path in changed_names):
+        if changed_names and not any(
+            path in f"{subject} {evidence}" for path in changed_names
+        ):
             raise ReviewEvidenceError(f"{rule} cites no path from the reviewed diff")
         if not changed_names and decision != "not-applicable":
             raise ReviewEvidenceError(
@@ -423,7 +426,9 @@ def validate_record(record: Mapping[str, object], root: Path) -> dict[str, objec
         path = str(item["path"])
         metrics = changed_sources.get(path)
         if metrics is None:
-            raise ReviewEvidenceError(f"comment decision path {path!r} is not changed source")
+            raise ReviewEvidenceError(
+                f"comment decision path {path!r} is not changed source"
+            )
         block = dict(metrics["longest_comment_block"])
         start = item["start"]
         lines = item["lines"]
@@ -451,7 +456,9 @@ def extract_record(report_text: str) -> dict[str, object]:
     try:
         value = json.loads(matches[0])
     except json.JSONDecodeError as error:
-        raise ReviewEvidenceError(f"review evidence JSON is malformed: {error}") from error
+        raise ReviewEvidenceError(
+            f"review evidence JSON is malformed: {error}"
+        ) from error
     if not isinstance(value, dict):
         raise ReviewEvidenceError("review evidence JSON must be an object")
     return value
@@ -511,7 +518,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             }
             validate_record(value, args.root)
         elif args.command == "validate":
-            value = validate_record(_load_object(args.record, label="record"), args.root)
+            value = validate_record(
+                _load_object(args.record, label="record"), args.root
+            )
         else:
             value = validate_report(args.report.read_text(encoding="utf-8"), args.root)
     except (OSError, ReviewEvidenceError, KeyError, TypeError, ValueError) as error:

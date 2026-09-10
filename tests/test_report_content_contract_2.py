@@ -118,6 +118,7 @@ from tests.test_report_content_contract import (
     report_table_match,
     report_template_block,
     settled_report_paths,
+    staged_subject_paths,
     sweeping_the_whole_corpus,
     tracked_report_corpus,
     validated_report_table,
@@ -1594,6 +1595,7 @@ DIRECT_PROTECTED_ADMISSION_REPORT_HEADING = "## Protected independent admission"
 
 
 DIRECT_PROTECTED_ADMISSION_REPORT_SCHEMA = "direct-protected-admission-v1"
+BOUND_DISPATCH_REPORT_RULE_COMMIT = "94c6ba1d9b701bc90c85d06fca4a72fc349616fa"
 
 
 DIRECT_PROTECTED_ADMISSION_REPORT_FIELDS = protected_runtime_record.RECORD_FIELDS
@@ -1934,6 +1936,7 @@ def direct_protected_admission_record_errors(
     *,
     admitted_head: str | None,
     full_envelope: Mapping[str, str] | None,
+    root: Path | None = None,
 ) -> list[str]:
     """Delegate direct-record semantics to the production validator."""
     return protected_runtime_record.validate_record(
@@ -1941,6 +1944,7 @@ def direct_protected_admission_record_errors(
         admitted_head=admitted_head,
         full_envelope=full_envelope,
         require_envelope=True,
+        root=root,
     )
 
     """Legacy implementation retained below only as a source-shape sentinel."""
@@ -2091,7 +2095,9 @@ def direct_protected_admission_record_errors(
     return errors
 
 
-def direct_protected_admission_report_errors(text: str) -> list[str]:
+def direct_protected_admission_report_errors(
+    text: str, *, root: Path | None = None
+) -> list[str]:
     """All prospective direct-admission report defects, without reading legacy reports."""
     payload, errors = _direct_protected_admission_payload(text)
     if payload is None:
@@ -2129,6 +2135,7 @@ def direct_protected_admission_report_errors(text: str) -> list[str]:
             record,
             admitted_head=admitted_head,
             full_envelope=_parse_current_protected_envelope(text),
+            root=root,
         )
     )
     return errors
@@ -2144,10 +2151,10 @@ def _has_direct_protected_admission_json(text: str) -> bool:
         except json.JSONDecodeError:
             offset = start + 1
             continue
-        if (
-            isinstance(value, Mapping)
-            and value.get("schema") == DIRECT_PROTECTED_ADMISSION_REPORT_SCHEMA
-        ):
+        if isinstance(value, Mapping) and value.get("schema") in {
+            DIRECT_PROTECTED_ADMISSION_REPORT_SCHEMA,
+            "direct-protected-admission-v2",
+        }:
             return True
         offset = start + 1
     return False
@@ -2497,6 +2504,7 @@ def verification_admission_report_errors(
     require_missing_coordinate: bool = True,
     require_receipt_call: bool = True,
     expected_card_outcome: str = "not checked",
+    root: Path | None = None,
 ) -> list[str]:
     """Strict direct admission unless the report explicitly selects the blocked form."""
     if selects_pre_admission_blocked_form(text):
@@ -2506,7 +2514,7 @@ def verification_admission_report_errors(
             require_receipt_call=require_receipt_call,
             expected_card_outcome=expected_card_outcome,
         )
-    return direct_protected_admission_report_errors(text)
+    return direct_protected_admission_report_errors(text, root=root)
 
 
 def _is_verification_report_document(text: str) -> bool:
@@ -2587,6 +2595,7 @@ def pre_admission_coordinate_report_errors(
         require_missing_coordinate=record not in legacy,
         require_receipt_call=record not in legacy,
         expected_card_outcome="blocked" if record in legacy else "not checked",
+        root=root,
     )
 
 
@@ -2604,6 +2613,60 @@ def direct_protected_admission_corpus_errors(
     ):
         errors.append(f"direct-admission Commit is not legitimate: {commit_error}")
     return errors
+
+
+def bound_dispatch_report_errors(
+    record: str, text: str, *, root: Path = ROOT
+) -> list[str]:
+    """New direct reports retain the binding checked at their native dispatch."""
+    errors = direct_protected_admission_corpus_errors(record, text, root=root)
+    if selects_pre_admission_blocked_form(text):
+        return errors
+    payload, _ = _direct_protected_admission_payload(text)
+    if payload is not None:
+        try:
+            value = protected_runtime_record.parse_canonical_json(payload)
+        except ValueError:
+            return errors
+        if value.get("schema") != "direct-protected-admission-v2":
+            errors.append(
+                "new direct report requires the native dispatch payload binding"
+            )
+    return errors
+
+
+def bound_dispatch_report_corpus(
+    *, root: Path = ROOT, boundary: str = BOUND_DISPATCH_REPORT_RULE_COMMIT
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Use stage-0 bytes in both artifact roots without reclassifying legacy reports."""
+    inventory = indexed_report_inventory(
+        prefix="docs/", role=None, subtree="docs", root=root
+    )
+    if inventory is None:
+        raise AssertionError("cannot read protected report index")
+    before = paths_added_before(boundary, subtree="docs", root=root)
+    if before is None:
+        # Foreign Git histories have no toolkit cutover commit. Their existing
+        # immutable reports remain legacy; newly staged reports obey today's rule.
+        paths = git_bytes(
+            "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", "docs", root=root
+        )
+        if paths is None:
+            raise AssertionError("cannot derive foreign protected report history")
+        before = {path.decode("utf-8") for path in paths.split(b"\0") if path}
+    records, texts = inventory
+    return partition_report_corpus(
+        [
+            record
+            for record in records
+            if record.startswith(("docs/audits/", "docs/impl-guides/"))
+            and _is_verification_report_document(texts[record])
+        ],
+        before,
+        prefix="docs/",
+        role=None,
+        read_text=texts.get,
+    )
 
 
 DIRECT_ADMISSION_EXCEPTIONS: dict[str, dict[str, str]] = {}
@@ -4042,6 +4105,136 @@ class CanonicalPreAdmissionFixtureTests(unittest.TestCase):
             "pre-admission blocked Handoff State is not exactly blocked",
             pre_admission_blocked_report_errors(unblocked),
         )
+
+
+class BoundDispatchReportTests(unittest.TestCase):
+    @staticmethod
+    def report_fixture(root: Path) -> tuple[str, str, dict[str, Any]]:
+        from tools import context_packet
+
+        _init_test_git_repository(root)
+        source = root / "source.md"
+        source.write_text("# Exact source\n", encoding="utf-8")
+        _test_git(root, "add", "source.md")
+        _test_git(root, "commit", "-qm", "source")
+        head = _test_git(root, "rev-parse", "HEAD").strip()
+        _, binding = context_packet.protected_payload(
+            {
+                "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
+                "root": str(root),
+                "toolkit_root": str(ROOT),
+                "expected_base": head,
+                "source_paths": ["source.md"],
+                "envelope": {"fixture": "synthetic report-reader control"},
+                "instruction": "Synthetic control; no native dispatch or admission.",
+            }
+        )
+        fixture = DirectProtectedAdmissionInVerificationReportsTests()
+        record = fixture.record(head)
+        record["schema"] = "direct-protected-admission-v2"
+        record["dispatch_payload_binding"] = binding
+        text = fixture.report(head=head, record=record).replace(
+            "## Handoff",
+            "## Card verification\n\n| Card | Outcome | Evidence |\n"
+            "| --- | --- | --- |\n| IMPL-1 | verified | fixture |\n\n## Handoff",
+        )
+        return head, text, binding
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_new_verification_reports_bind_the_actual_dispatch(self) -> None:
+        target = Path(os.environ.get("LIFECYCLE_GATE_TARGET_ROOT", str(ROOT))).resolve()
+        post, _ = bound_dispatch_report_corpus(root=target)
+        staged = staged_subject_paths()
+        if staged is not None:
+            post = [(record, text) for record, text in post if record in staged]
+            if not post:
+                self.skipTest("staged paths contain no prospective direct report")
+        for record, text in post:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    bound_dispatch_report_errors(record, text, root=target), []
+                )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_stage_bytes_and_committed_sources_bind_both_artifact_roots(self) -> None:
+        for directory in ("docs/audits", "docs/impl-guides"):
+            with (
+                self.subTest(directory=directory),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                root = Path(temporary)
+                head, text, binding = self.report_fixture(root)
+                record = f"{directory}/verification.md"
+                path = root / record
+                path.parent.mkdir(parents=True)
+                path.write_text(text, encoding="utf-8")
+                _test_git(root, "add", record)
+                post, pre = bound_dispatch_report_corpus(root=root, boundary=head)
+                self.assertEqual((post, pre), ([(record, text)], []))
+                self.assertEqual(
+                    bound_dispatch_report_errors(record, text, root=root), []
+                )
+                digest = binding["source_tuple"][0]["sha256"]
+                stale = text.replace(digest, "0" * 64)
+                path.write_text(stale, encoding="utf-8")
+                _test_git(root, "add", record)
+                path.write_text(text, encoding="utf-8")
+                post, _ = bound_dispatch_report_corpus(root=root, boundary=head)
+                self.assertEqual(post, [(record, stale)])
+                self.assertTrue(
+                    any(
+                        "digest is stale" in error
+                        for error in bound_dispatch_report_errors(
+                            record, post[0][1], root=root
+                        )
+                    )
+                )
+                _test_git(root, "add", record)
+                _test_git(root, "commit", "-qm", "report")
+                post, _ = bound_dispatch_report_corpus(root=root, boundary=head)
+                self.assertEqual(post, [(record, text)])
+                self.assertEqual(
+                    bound_dispatch_report_errors(record, text, root=root), []
+                )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_legacy_reports_stay_readable_but_new_reports_cannot_drop_binding(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            head, text, _ = self.report_fixture(root)
+            fixture = DirectProtectedAdmissionInVerificationReportsTests()
+            legacy = fixture.report(head=head).replace(
+                "## Handoff", "## Card verification\n\n## Handoff"
+            )
+            record = "docs/impl-guides/legacy-verification.md"
+            path = root / record
+            path.parent.mkdir(parents=True)
+            path.write_text(legacy, encoding="utf-8")
+            _test_git(root, "add", record)
+            self.assertEqual(
+                direct_protected_admission_corpus_errors(record, legacy, root=root), []
+            )
+            self.assertIn(
+                "new direct report requires the native dispatch payload binding",
+                bound_dispatch_report_errors(record, legacy, root=root),
+            )
+            _test_git(root, "commit", "-qm", "legacy")
+            boundary = _test_git(root, "rev-parse", "HEAD").strip()
+            self.assertEqual(
+                bound_dispatch_report_corpus(root=root, boundary=boundary),
+                ([], [(record, legacy)]),
+            )
+            self.assertTrue(_has_direct_protected_admission_json(text))
+            blocked = canonical_pre_admission_report().replace(
+                "## Handoff",
+                '```text\n{"schema":"direct-protected-admission-v2"}\n```\n\n## Handoff',
+            )
+            self.assertIn(
+                "pre-admission blocked report contains direct-admission JSON",
+                pre_admission_blocked_report_errors(blocked),
+            )
 
 
 def report_commit_error(record: str, commit: str, *, root: Path = ROOT) -> str | None:

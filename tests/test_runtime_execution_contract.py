@@ -193,9 +193,7 @@ GUIDE_CONTENT_READER_BASELINE_MEASURED_AT_COMMIT = (
 # sweep.  New staged guides and later committed additions receive no historical
 # ceiling.  A foreign target cannot contain this toolkit commit, so all of its
 # committed guide additions are prospective subjects.
-GUIDE_CREATION_OWNERSHIP_BOUNDARY_COMMIT = (
-    "861b47ff9a85c977a169945759d3b1d7b8fea838"
-)
+GUIDE_CREATION_OWNERSHIP_BOUNDARY_COMMIT = "861b47ff9a85c977a169945759d3b1d7b8fea838"
 ARTIFACT_TARGET_ROOT_ENVIRONMENT = "LIFECYCLE_GATE_TARGET_ROOT"
 PROTECTED_ADMISSION_HEADING = "## Protected independent admission"
 LAUNCHED_ADMISSION_PHRASES = (
@@ -1030,9 +1028,7 @@ STALE_BASE_COMMIT = "8c86eae"
 # are immutable historical artifacts; only guides whose adding commit descends from this boundary
 # can be required to satisfy the checker.
 GUIDE_START_PROFILE_BOUNDARY_COMMIT = "f2ee32e"
-GUIDE_BASENAME = re.compile(
-    r"(?:-impl-guide-|^guide-)(\d{8})-(\d{4})\.md$"
-)
+GUIDE_BASENAME = re.compile(r"(?:-impl-guide-|^guide-)(\d{8})-(\d{4})\.md$")
 # The producing base of the removal-ownership and post-removal-wave rules. The guide
 # committed at this boundary is their immutable measured fixture; guides added after
 # it, including a staged-new guide with no adding commit yet, must satisfy both readers.
@@ -6967,9 +6963,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         for record in subjects:
             text = guide_subject_text(target, record)
             _assignments, _agents, header_defects = guide_card_plan_assignments(text)
-            defects.extend(
-                f"{record}: {defect}" for defect in header_defects
-            )
+            defects.extend(f"{record}: {defect}" for defect in header_defects)
             defects.extend(
                 f"{record}: {defect}"
                 for defect in card_required_new_path_defects(text, target_root=target)

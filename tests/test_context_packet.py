@@ -934,7 +934,9 @@ class LosslessContextPacketTests(unittest.TestCase):
         self.assertNotIn(str(self.root), prefix)
         self.assertNotIn(self.commit, prefix)
 
-    def test_protected_payload_binds_sources_without_copying_their_meaning(self) -> None:
+    def test_protected_payload_binds_sources_without_copying_their_meaning(
+        self,
+    ) -> None:
         request = self.protected_request()
         payload, binding = context_packet.protected_payload(request)
         self.assertTrue(payload.startswith(context_packet.full_worker_prefix()))
@@ -949,7 +951,9 @@ class LosslessContextPacketTests(unittest.TestCase):
             binding,
         )
 
-    def test_protected_payload_refuses_duplicate_reordered_and_extra_sources(self) -> None:
+    def test_protected_payload_refuses_duplicate_reordered_and_extra_sources(
+        self,
+    ) -> None:
         request = self.protected_request()
         payload, binding = context_packet.protected_payload(request)
         duplicate = {**request, "source_paths": [request["source_paths"][0]] * 2}
@@ -972,7 +976,9 @@ class LosslessContextPacketTests(unittest.TestCase):
                     {**request, "source_paths": paths}, payload, binding
                 )
 
-    def test_protected_payload_refuses_truncation_mutation_and_dirty_source(self) -> None:
+    def test_protected_payload_refuses_truncation_mutation_and_dirty_source(
+        self,
+    ) -> None:
         request = self.protected_request()
         payload, binding = context_packet.protected_payload(request)
         prefix = context_packet.full_worker_prefix()

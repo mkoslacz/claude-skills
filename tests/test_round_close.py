@@ -1346,12 +1346,10 @@ class RoundCloseReplayTests(unittest.TestCase):
         self.ledger.write_text(
             LEDGER.replace(
                 "# Iteration ledger — fixture\n",
-                "# Iteration ledger — fixture\n\n" f"**Cycle plan:** `{parent}`\n",
+                f"# Iteration ledger — fixture\n\n**Cycle plan:** `{parent}`\n",
             ).replace(
                 "|---|---|---|---|---|---|---|---|---|---|---|---|\n",
-                "|---|---|---|---|---|---|---|---|---|---|---|---|\n"
-                + row
-                + "\n",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|\n" + row + "\n",
             ),
             encoding="utf-8",
         )
@@ -1359,7 +1357,9 @@ class RoundCloseReplayTests(unittest.TestCase):
         facts["pointers"]["round_bound"] = bound
         facts["terminal_context"].update(
             goal_doc=goal,
-            goal_sha256=hashlib.sha256((self.directory / goal).read_bytes()).hexdigest(),
+            goal_sha256=hashlib.sha256(
+                (self.directory / goal).read_bytes()
+            ).hexdigest(),
             parent_cycle=parent,
         )
         self.facts.write_text(json.dumps(facts), encoding="utf-8")

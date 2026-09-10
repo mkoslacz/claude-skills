@@ -269,9 +269,10 @@ def _dispatch_binding_errors(
                 continue
             if type(row.get("bytes")) is not int or row.get("bytes", -1) < 0:
                 errors.append(f"dispatch payload source `{path}` byte count is invalid")
-            if not isinstance(row.get("sha256"), str) or re.fullmatch(
-                r"[0-9a-f]{64}", str(row.get("sha256"))
-            ) is None:
+            if (
+                not isinstance(row.get("sha256"), str)
+                or re.fullmatch(r"[0-9a-f]{64}", str(row.get("sha256"))) is None
+            ):
                 errors.append(f"dispatch payload source `{path}` digest is invalid")
             paths.append(path)
             exact_rows.append(row)
@@ -290,7 +291,9 @@ def _dispatch_binding_errors(
             capture_output=True,
         )
         if result.returncode:
-            errors.append(f"dispatch payload source `{path}` is unavailable at expected base")
+            errors.append(
+                f"dispatch payload source `{path}` is unavailable at expected base"
+            )
             continue
         if len(result.stdout) != row["bytes"]:
             errors.append(f"dispatch payload source `{path}` byte count is stale")

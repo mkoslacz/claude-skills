@@ -1258,9 +1258,7 @@ def committed_ledger_cost(
         )
     head = git(root, "replay/ledger-head", "rev-parse", "HEAD")
     _require_sha(head, label="replay ledger HEAD")
-    committed = _committed_blob(
-        root, head, relative, label="replay/committed-ledger"
-    )
+    committed = _committed_blob(root, head, relative, label="replay/committed-ledger")
     current = ledger.read_bytes()
     if committed != current:
         raise RoundCloseError(
@@ -1288,9 +1286,7 @@ def committed_ledger_cost(
         raise RoundCloseError(
             "replay/current-package: Goal digest differs from the committed blob"
         )
-    _committed_blob(
-        root, head, current_guide, label="replay/current-package-guide"
-    )
+    _committed_blob(root, head, current_guide, label="replay/current-package-guide")
     return {
         "ledger_path": relative,
         "ledger_commit": head,

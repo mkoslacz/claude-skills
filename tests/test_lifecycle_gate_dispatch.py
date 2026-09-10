@@ -588,9 +588,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
                     str(Path.cwd().resolve()),
                 )
             else:
-                self.assertNotIn(
-                    dispatch.ARTIFACT_TARGET_ROOT_ENVIRONMENT, environment
-                )
+                self.assertNotIn(dispatch.ARTIFACT_TARGET_ROOT_ENVIRONMENT, environment)
 
     def test_the_staged_subject_reaches_a_reader_end_to_end(self) -> None:
         calls: list[dict[str, object]] = []

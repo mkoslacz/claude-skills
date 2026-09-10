@@ -2121,9 +2121,7 @@ class CycleAContinuationTests(unittest.TestCase):
                 ),
             )
 
-    def committed_cost_evidence(
-        self, scope: object, *, spent: int = 6
-    ) -> object:
+    def committed_cost_evidence(self, scope: object, *, spent: int = 6) -> object:
         return CONTRACT.CommittedLedgerCostEvidence(
             resume_scope=scope,
             ledger_path="docs/cycle-state/cycle-ledger.md",

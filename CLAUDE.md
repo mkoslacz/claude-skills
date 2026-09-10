@@ -409,6 +409,13 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `test_retained_b0_b2_history_rejects_coordinated_predecessor_rewrite` plus six siblings caught it
   within one run — the guard works, but it is cheaper to scope the edit.
 
+## Session Handoff
+
+Round 29 is paused at the operator's request before delivery verification. Continue from
+[`docs/handover/round-29-paused-20260910-1238.md`](docs/handover/round-29-paused-20260910-1238.md),
+which records the exact WIP, every open ref, retained evidence and the next unfinished card.
+Do not treat the parked source changes as verified or installed; D-62 is still unanswered.
+
 ## Current state
 
 - Version: `14.0.0`.
