@@ -42,6 +42,7 @@ from references.scratch_workspace import (
     recover_stale_workspaces,
     resolve_repository,
 )
+from tools import probe_runner
 
 
 _TEST_CAPACITY = CapacityLimits(
@@ -2699,6 +2700,63 @@ print("nested-config-stable", config_path.read_bytes() == before)
         return repository, self._git(
             "-C", repository, "rev-parse", "HEAD"
         ).stdout.strip()
+
+    def test_virtual_preflight_materializes_installed_runner_node_test_paths(
+        self,
+    ) -> None:
+        """The immutable inventory carries Node tests without widening to all JS."""
+        repository, _base = self._fixture_repository("virtual-node-tests")
+        sources = {
+            "suite/real.test.cjs": "test('declared Node title', () => {});\n",
+            "node_modules/vendor.test.cjs": "test('vendored title', () => {});\n",
+            ".hidden/hidden.test.cjs": "test('hidden title', () => {});\n",
+            "plain.js": "test('not collected by default', () => {});\n",
+            "tests/test_python.py": "def test_python():\n    pass\n",
+        }
+        for relative, content in sources.items():
+            path = repository / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        self._git("-C", repository, "add", ".")
+        self._git("-C", repository, "commit", "-qm", "test inventories")
+        base = self._git("-C", repository, "rev-parse", "HEAD").stdout.strip()
+        identity = resolve_repository(repository)
+        entries, directories = scratch_workspace._pinned_tree_entries(identity, base)
+        runner = scratch_workspace._resolved_probe_runner()
+        _requirements, _validator, _selector, node_test_path = (
+            scratch_workspace._probe_spec_tools(runner)
+        )
+
+        self.assertTrue(node_test_path(Path("suite/real.test.cjs")))
+        self.assertFalse(node_test_path(Path("plain.js")))
+        without_node_tests = scratch_workspace._virtual_probe_files(
+            identity,
+            entries,
+            directories,
+            (),
+            (Path("tracked.txt"),),
+            lambda _path: False,
+        )
+        self.assertNotIn(
+            "declared Node title", probe_runner._virtual_inventory(without_node_tests)
+        )
+        files = scratch_workspace._virtual_probe_files(
+            identity,
+            entries,
+            directories,
+            (),
+            (Path("tracked.txt"),),
+            node_test_path,
+        )
+
+        self.assertEqual(
+            set(files),
+            {"tracked.txt", "tests/test_python.py", "suite/real.test.cjs"},
+        )
+        self.assertEqual(
+            probe_runner._virtual_inventory(files),
+            {"test_python", "declared Node title"},
+        )
 
     def test_estimator_bounds_the_ordinary_production_repository_shapes(self) -> None:
         """`* text=auto` and a submodule allocate instead of refusing before allocation."""

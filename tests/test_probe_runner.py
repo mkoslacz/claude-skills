@@ -29,6 +29,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -1910,6 +1911,7 @@ MEASURED_UNCOLLECTED_OUTPUTS = {
         "Traceback (most recent call last):\nValueError: nothing ran\n"
     ),
     "a runner that is not unittest": "collected 3 items\n3 passed in 0.04s\n",
+    "an incomplete Node TAP document": "TAP version 13\n1..1\n# tests 1\n",
     "a pattern that matched nothing": "Ran 0 tests in 0.000s\n\nOK\n",
     "a suite that collapsed entirely": (
         "ERROR: tests.test_a (unittest.loader._FailedTest.tests.test_a)\n"
@@ -4064,6 +4066,7 @@ class NodeTestInventoryTests(unittest.TestCase):
         source = (
             "const parts = value.split(',');\n"
             "PATTERN.test('not a declaration');\n"
+            "await t.test('a literal nested declaration', () => {});\n"
             "// test('a commented-out declaration', () => {});\n"
             "if (test('guarded', () => {})) {}\n"
             "harness.emit('click', {});\n"
@@ -4079,6 +4082,7 @@ class NodeTestInventoryTests(unittest.TestCase):
                 "a real declaration",
                 "an indented skipped declaration",
                 "a multi-line awaited declaration",
+                "a literal nested declaration",
             },
         )
 
@@ -4217,6 +4221,201 @@ class NodeTestInventoryTests(unittest.TestCase):
             self.assertIn(invented_identity, refused[0])
 
             self.assertEqual(probe_runner.validate(probe(real_identity), root), [])
+
+
+@unittest.skipUnless(shutil.which("node"), "Node is required for TAP reader controls")
+class NodeTapOutputTests(unittest.TestCase):
+    """Read the output Node itself emits, including its ambiguous endings."""
+
+    def run_node(self, source: str) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory(prefix="node-tap-reader-") as raw:
+            path = Path(raw) / "reader.test.cjs"
+            path.write_text(source, encoding="utf-8")
+            completed = subprocess.run(
+                [
+                    "node",
+                    "--test",
+                    "--test-reporter=tap",
+                    os.fspath(path),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        self.assertIn(probe_runner.NODE_TAP_HEADER, completed.stdout)
+        return completed
+
+    def test_real_green_failing_and_chained_tap_are_scored(self) -> None:
+        green = self.run_node(
+            "const { test } = require('node:test');\n"
+            "const assert = require('node:assert/strict');\n"
+            "test('real green title', () => assert.equal(1, 1));\n"
+        )
+        failing = self.run_node(
+            "const { test } = require('node:test');\n"
+            "const assert = require('node:assert/strict');\n"
+            "test('real failing title', () => assert.equal(1, 2));\n"
+        )
+
+        self.assertEqual(green.returncode, 0, green.stderr)
+        self.assertEqual(probe_runner.reported_test_count(green.stdout), 1)
+        self.assertEqual(probe_runner.failing_test_identities(green.stdout), set())
+        self.assertEqual(probe_runner.uncollected_reason(green.stdout), "")
+        with mock.patch.object(probe_runner, "NODE_TAP_HEADER", "disabled"):
+            self.assertIsNone(probe_runner.reported_test_count(green.stdout))
+            self.assertIn(
+                "no `Ran N tests` line", probe_runner.uncollected_reason(green.stdout)
+            )
+        self.assertNotEqual(failing.returncode, 0)
+        self.assertEqual(probe_runner.reported_test_count(failing.stdout), 1)
+        self.assertEqual(
+            probe_runner.failing_test_identities(failing.stdout),
+            {"real failing title"},
+        )
+        self.assertEqual(probe_runner.uncollected_reason(failing.stdout), "")
+
+        chained = green.stdout + "\n" + failing.stdout
+        self.assertEqual(probe_runner.reported_test_count(chained), 2)
+        self.assertEqual(
+            probe_runner.failing_test_identities(chained), {"real failing title"}
+        )
+        self.assertEqual(probe_runner.uncollected_reason(chained), "")
+
+    def test_nested_failures_resolve_to_a_statically_enumerated_identity(self) -> None:
+        nested_source = (
+            "const { test } = require('node:test');\n"
+            "const assert = require('node:assert/strict');\n"
+            "test('outer test', async (t) => {\n"
+            "  await t.test('dynamic child', () => assert.equal(1, 2));\n"
+            "});\n"
+        )
+        nested = self.run_node(nested_source)
+        nested_failures = probe_runner.failing_test_identities(nested.stdout)
+        self.assertEqual(nested_failures, {"outer test", "dynamic child"})
+        self.assertLess({"outer test"}, nested_failures)
+        self.assertLessEqual(
+            nested_failures, probe_runner._node_test_names(nested_source)
+        )
+        self.assertEqual(probe_runner.reported_test_count(nested.stdout), 2)
+        self.assertEqual(probe_runner.uncollected_reason(nested.stdout), "")
+
+        with tempfile.TemporaryDirectory(prefix="node-tap-nested-score-") as raw:
+            root = Path(raw)
+            target = root / "value.cjs"
+            target.write_text("module.exports = 1;\n", encoding="utf-8")
+            (root / "nested.test.cjs").write_text(
+                nested_source.replace(
+                    "assert.equal(1, 2)",
+                    "assert.equal(require('./value.cjs'), 1)",
+                ),
+                encoding="utf-8",
+            )
+            result = probe_runner.measure(
+                probe_runner.Probe(
+                    probe_id="P-NESTED",
+                    target_path=target.name,
+                    payload_old="module.exports = 1;\n",
+                    payload_new="module.exports = 2;\n",
+                    command="node --test --test-reporter=tap nested.test.cjs",
+                    predicted=("outer test",),
+                ),
+                root,
+            )
+            self.assertEqual(result.verdict, "mismatch", result)
+            self.assertEqual(result.reddened, ("dynamic child", "outer test"))
+            self.assertIn("incomplete-prediction", result.reasons[0])
+            self.assertEqual(
+                target.read_text(encoding="utf-8"), "module.exports = 1;\n"
+            )
+
+        suite_source = (
+            "const { describe, it } = require('node:test');\n"
+            "const assert = require('node:assert/strict');\n"
+            "describe('suite wrapper', () => {\n"
+            "  it('inside fails', () => assert.equal(1, 2));\n"
+            "});\n"
+        )
+        suite = self.run_node(suite_source)
+        suite_failures = probe_runner.failing_test_identities(suite.stdout)
+        self.assertEqual(suite_failures, {"inside fails"})
+        self.assertLessEqual(
+            suite_failures, probe_runner._node_test_names(suite_source)
+        )
+        self.assertEqual(probe_runner.reported_test_count(suite.stdout), 1)
+        self.assertEqual(probe_runner.uncollected_reason(suite.stdout), "")
+
+    def test_skipped_and_todo_results_are_complete_but_not_failures(self) -> None:
+        completed = self.run_node(
+            "const { test } = require('node:test');\n"
+            "const assert = require('node:assert/strict');\n"
+            "test.skip('skipped title', () => {});\n"
+            "test('todo title', { todo: true }, () => assert.equal(1, 2));\n"
+            "test('live title', () => assert.equal(1, 1));\n"
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(probe_runner.reported_test_count(completed.stdout), 3)
+        self.assertEqual(probe_runner.failing_test_identities(completed.stdout), set())
+        self.assertEqual(probe_runner.uncollected_reason(completed.stdout), "")
+
+    def test_duplicate_bare_titles_refuse_instead_of_matching_one_instance(
+        self,
+    ) -> None:
+        completed = self.run_node(
+            "const { test } = require('node:test');\n"
+            "const assert = require('node:assert/strict');\n"
+            "test('same title', () => assert.equal(1, 1));\n"
+            "test('same title', () => assert.equal(1, 2));\n"
+        )
+
+        self.assertIsNone(probe_runner.reported_test_count(completed.stdout))
+        self.assertEqual(probe_runner.failing_test_identities(completed.stdout), set())
+        self.assertIn(
+            "duplicate Node test titles",
+            probe_runner.uncollected_reason(completed.stdout),
+        )
+
+    def test_missing_and_inconsistent_summaries_refuse(self) -> None:
+        completed = self.run_node(
+            "const { test } = require('node:test');\n"
+            "test('summary control', () => {});\n"
+        )
+        cases = {
+            "missing": completed.stdout.replace("# fail 0\n", "", 1),
+            "inconsistent": completed.stdout.replace("# pass 1", "# pass 0", 1),
+            "truncated": completed.stdout.split("1..1", 1)[0],
+        }
+        for name, output in cases.items():
+            with self.subTest(case=name):
+                self.assertIsNone(probe_runner.reported_test_count(output))
+                self.assertEqual(probe_runner.failing_test_identities(output), set())
+                reason = probe_runner.uncollected_reason(output)
+                self.assertIn("Node TAP output is incomplete or inconsistent", reason)
+
+    def test_file_exit_and_independent_suite_wrapper_failure_refuse(self) -> None:
+        file_exit = self.run_node(
+            "const { test } = require('node:test');\n"
+            "throw new Error('before collection');\n"
+            "test('never reached', () => {});\n"
+        )
+        suite_hook = self.run_node(
+            "const { describe, it, before } = require('node:test');\n"
+            "describe('broken suite', () => {\n"
+            "  before(() => { throw new Error('setup failed'); });\n"
+            "  it('cancelled child', () => {});\n"
+            "});\n"
+        )
+
+        for name, output, expected in (
+            ("file-exit", file_exit.stdout, "test file exited"),
+            ("suite-hook", suite_hook.stdout, "suite wrapper failed"),
+        ):
+            with self.subTest(case=name):
+                self.assertIsNone(probe_runner.reported_test_count(output))
+                self.assertEqual(probe_runner.failing_test_identities(output), set())
+                self.assertIn(expected, probe_runner.uncollected_reason(output))
 
 
 class IncompletePredictionReasonTests(unittest.TestCase):

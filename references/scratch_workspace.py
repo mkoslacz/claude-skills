@@ -633,6 +633,7 @@ ProbeSpecValidator = Callable[
     [bytes, str, Mapping[str, tuple[str, bytes]]], tuple[str, ...]
 ]
 ProbeGroupingSelector = Callable[[bytes, str], dict[str, Any]]
+NodeTestPathPredicate = Callable[[Path], bool]
 
 
 def _host_git_invocation(
@@ -2598,6 +2599,7 @@ def _virtual_probe_files(
     directories: frozenset[Path],
     snapshots: Sequence[_OverlaySnapshot],
     target_paths: Sequence[Path],
+    node_test_path: NodeTestPathPredicate,
 ) -> dict[str, tuple[str, bytes]]:
     """Build only semantic target/test bytes from Git blobs plus admitted snapshots."""
     needed: set[Path] = set(target_paths)
@@ -2606,7 +2608,10 @@ def _virtual_probe_files(
     needed.update(
         path
         for path in entries
-        if path.parts and path.parts[0] == "tests" and path.suffix == ".py"
+        if path.parts
+        and (
+            (path.parts[0] == "tests" and path.suffix == ".py") or node_test_path(path)
+        )
     )
     for snapshot in snapshots:
         needed.add(snapshot.relative)
@@ -3072,6 +3077,7 @@ class ScratchWorkspace:
         required_regular_paths: Sequence[str | os.PathLike[str]] = (),
         _probe_spec_requirements: ProbeSpecRequirements | None = None,
         _probe_spec_validator: ProbeSpecValidator | None = None,
+        _node_test_path: NodeTestPathPredicate | None = None,
         _preselected_probe_selections: Mapping[Path, Mapping[str, Any]] | None = None,
         _probe_grouping_selector: ProbeGroupingSelector | None = None,
         _capacity_estimator: CapacityEstimator = _estimate_checkout_capacity,
@@ -3117,6 +3123,7 @@ class ScratchWorkspace:
         self._required_regular_paths = required_paths
         self._probe_spec_requirements = _probe_spec_requirements
         self._probe_spec_validator = _probe_spec_validator
+        self._node_test_path = _node_test_path
         preselected_selections: dict[Path, dict[str, Any]] = {}
         for raw_path, selection in (_preselected_probe_selections or {}).items():
             path = _safe_relative_path(raw_path)
@@ -3332,6 +3339,7 @@ class ScratchWorkspace:
                     if (
                         self._probe_spec_requirements is None
                         or self._probe_spec_validator is None
+                        or self._node_test_path is None
                     ):
                         raise ScratchWorkspaceSafetyError(
                             "required probe specs need the toolkit's pure semantic validator"
@@ -3360,6 +3368,7 @@ class ScratchWorkspace:
                         directories,
                         snapshots,
                         safe_targets,
+                        self._node_test_path,
                     )
                     for required in sorted(self._required_regular_paths, key=os.fspath):
                         snapshot = snapshot_by_path[required]
@@ -4089,7 +4098,12 @@ def _resolved_probe_runner() -> Path:
 
 def _probe_spec_tools(
     runner: Path,
-) -> tuple[ProbeSpecRequirements, ProbeSpecValidator, ProbeGroupingSelector]:
+) -> tuple[
+    ProbeSpecRequirements,
+    ProbeSpecValidator,
+    ProbeGroupingSelector,
+    NodeTestPathPredicate,
+]:
     """Load the installed runner's pure preflight functions, never its CLI route."""
     module_name = "_codex_managed_probe_runner_schema"
     module_spec = importlib.util.spec_from_file_location(module_name, runner)
@@ -4114,10 +4128,12 @@ def _probe_spec_tools(
     requirements_candidate = getattr(module, "spec_requirements", None)
     validator_candidate = getattr(module, "validate_preflight_spec_bytes", None)
     selector_candidate = getattr(module, "read_grouping_selection", None)
+    node_test_path_candidate = getattr(module, "is_node_test_path", None)
     if (
         not callable(requirements_candidate)
         or not callable(validator_candidate)
         or not callable(selector_candidate)
+        or not callable(node_test_path_candidate)
     ):
         raise ScratchWorkspaceSafetyError(
             "installed toolkit probe runner lacks the pure preflight selection validators"
@@ -4214,7 +4230,15 @@ def _probe_spec_tools(
             )
         return result
 
-    return requirements, validate, select
+    def node_test_path(relative: Path) -> bool:
+        result = node_test_path_candidate(relative)
+        if not isinstance(result, bool):
+            raise ScratchWorkspaceSafetyError(
+                "installed toolkit Node test path predicate returned invalid evidence"
+            )
+        return result
+
+    return requirements, validate, select, node_test_path
 
 
 def _validated_probe_evidence(
@@ -5306,7 +5330,12 @@ def _run_probes(
         validated_owner = _safe_owner(owner)
         base_sha = resolve_full_sha(identity, ref)
         runner = _resolved_probe_runner()
-        spec_requirements, spec_validator, grouping_selector = _probe_spec_tools(runner)
+        (
+            spec_requirements,
+            spec_validator,
+            grouping_selector,
+            node_test_path,
+        ) = _probe_spec_tools(runner)
         spec_paths = tuple(_safe_relative_path(path) for path in specs)
         overlay_paths = tuple(_safe_relative_path(path) for path in overlays)
         if overlay_from_diff is not None:
@@ -5369,6 +5398,7 @@ def _run_probes(
             required_regular_paths=spec_paths,
             _probe_spec_requirements=spec_requirements,
             _probe_spec_validator=spec_validator,
+            _node_test_path=node_test_path,
             _preselected_probe_selections=selections,
             _probe_grouping_selector=grouping_selector,
             _capacity_estimator=capacity_estimator,

@@ -267,6 +267,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -303,10 +304,9 @@ TEST_DEFINITION = re.compile(r"^\s*def (test_\w+)\s*\(")
 # and one of the runner's own modifiers — because the loose form matches far too
 # much: `[^\s](test|it)\s*\(` finds the `it(` inside `split('…')` and the
 # `.test(` of a bare `RegExp.prototype.test` call, both of which would plant a
-# name in the inventory that no runner will ever report. A subtest receiver
-# (`await t.test(label, …)`) is deliberately *not* matched: the one in this
-# repository titles itself from a variable, so no static reader can name it and
-# pretending otherwise would admit a prediction nothing can satisfy.
+# name in the inventory that no runner will ever report. The separate awaited
+# receiver form admits literal `await t.test(...)` titles while still excluding
+# ordinary predicate calls such as `PATTERN.test(...)`.
 #
 # `\s*` after the paren spans a newline, which is what makes the multi-line form
 # the repository actually uses enumerable:
@@ -323,6 +323,11 @@ TEST_DEFINITION = re.compile(r"^\s*def (test_\w+)\s*\(")
 # the suite, and executing it is exactly what this enumeration may not cost.
 NODE_TEST_DEFINITION = re.compile(
     r"^[ \t]*(?:await[ \t]+)?(?:test|it)(?:\.(?:only|skip|todo))?[ \t]*\(\s*"
+    r"(?P<quote>['\"`])(?P<title>(?:\\.|(?!(?P=quote))[^\\])*)(?P=quote)",
+    re.MULTILINE,
+)
+NODE_SUBTEST_DEFINITION = re.compile(
+    r"^[ \t]*await[ \t]+[A-Za-z_$][\w$]*\.test[ \t]*\(\s*"
     r"(?P<quote>['\"`])(?P<title>(?:\\.|(?!(?P=quote))[^\\])*)(?P=quote)",
     re.MULTILINE,
 )
@@ -359,6 +364,45 @@ RAN_TESTS = re.compile(r"^Ran (\d+) tests?", re.MULTILINE)
 COLLECTION_FAILURE = re.compile(
     r"^(?:FAIL|ERROR):\s+\S+\s+\(unittest\.loader\._FailedTest", re.MULTILINE
 )
+
+NODE_TAP_HEADER = "TAP version 13"
+NODE_TAP_OUTCOME = re.compile(
+    r"^(?P<indent> *)(?P<status>not ok|ok) (?P<number>[1-9]\d*) - (?P<tail>.*)$"
+)
+NODE_TAP_SUBTEST = re.compile(r"^(?P<indent> *)# Subtest: ?(?P<title>.*)$")
+NODE_TAP_DIRECTIVE = re.compile(r" # (?P<value>SKIP|TODO)(?: .*)?$")
+NODE_TAP_SUMMARY_KEYS = (
+    "tests",
+    "suites",
+    "pass",
+    "fail",
+    "cancelled",
+    "skipped",
+    "todo",
+)
+NODE_TAP_DURATION = re.compile(r"^# duration_ms \d+(?:\.\d+)?$")
+
+
+@dataclass(frozen=True)
+class _NodeTapRecord:
+    indent: int
+    status: str
+    number: int
+    title: str
+    directive: str | None
+    kind: str
+    failure_type: str | None
+    file_exit: bool
+
+
+@dataclass(frozen=True)
+class _NodeTapReading:
+    recognized: bool
+    count: int | None = None
+    failures: frozenset[str] = frozenset()
+    titles: tuple[str, ...] = ()
+    error: str = ""
+
 
 COMMAND_PUNCTUATION = "();<>|&"
 """The characters `shlex` lexes as shell operators rather than as word text.
@@ -1151,13 +1195,14 @@ def _unescape_js_title(raw: str) -> str:
 def _node_test_names(text: str) -> set[str]:
     """Every statically knowable `node:test` title one JavaScript source declares."""
     names: set[str] = set()
-    for match in NODE_TEST_DEFINITION.finditer(text):
-        raw = match.group("title")
-        # An interpolated template literal has no title until the suite runs, and
-        # running it is the one cost this enumeration exists to avoid.
-        if match.group("quote") == "`" and "${" in raw:
-            continue
-        names.add(_unescape_js_title(raw))
+    for pattern in (NODE_TEST_DEFINITION, NODE_SUBTEST_DEFINITION):
+        for match in pattern.finditer(text):
+            raw = match.group("title")
+            # An interpolated template literal has no title until the suite runs, and
+            # running it is the one cost this enumeration exists to avoid.
+            if match.group("quote") == "`" and "${" in raw:
+                continue
+            names.add(_unescape_js_title(raw))
     return names
 
 
@@ -1257,13 +1302,275 @@ def test_inventory(root: Path) -> set[str]:
     return python_test_inventory(root) | node_test_inventory(root)
 
 
+def _node_tap_terminal_summary(
+    lines: list[str],
+) -> tuple[int | None, dict[str, int], str]:
+    """Read the one complete top-level terminal summary in a TAP document."""
+    summaries: list[tuple[int, dict[str, int]]] = []
+    for index, line in enumerate(lines):
+        plan_match = re.fullmatch(r"1\.\.(\d+)", line)
+        if plan_match is None or index + len(NODE_TAP_SUMMARY_KEYS) + 1 >= len(lines):
+            continue
+        values: dict[str, int] = {}
+        for offset, key in enumerate(NODE_TAP_SUMMARY_KEYS, start=1):
+            value = re.fullmatch(rf"# {key} (\d+)", lines[index + offset])
+            if value is None:
+                break
+            values[key] = int(value.group(1))
+        if len(values) != len(NODE_TAP_SUMMARY_KEYS):
+            continue
+        duration = lines[index + len(NODE_TAP_SUMMARY_KEYS) + 1]
+        if NODE_TAP_DURATION.fullmatch(duration) is None:
+            continue
+        summaries.append((int(plan_match.group(1)), values))
+    if not summaries:
+        return None, {}, "missing a complete terminal summary"
+    if len(summaries) != 1:
+        return None, {}, "carried more than one terminal summary"
+    plan_count, values = summaries[0]
+    return plan_count, values, ""
+
+
+def _node_tap_title_and_directive(tail: str) -> tuple[str, str | None]:
+    directive = NODE_TAP_DIRECTIVE.search(tail)
+    if directive is None:
+        return _unescape_js_title(tail), None
+    return _unescape_js_title(tail[: directive.start()]), directive.group("value")
+
+
+def _node_tap_records(
+    lines: list[str],
+) -> tuple[list[_NodeTapRecord], str]:
+    """Parse Node's TAP result blocks without treating diagnostics as results."""
+    records: list[_NodeTapRecord] = []
+    for index, line in enumerate(lines):
+        outcome = NODE_TAP_OUTCOME.fullmatch(line)
+        if outcome is None:
+            continue
+        indent = len(outcome.group("indent"))
+        if indent % 4:
+            return [], f"result line {index + 1} has unsupported indentation"
+        field_indent = " " * (indent + 2)
+        if index + 1 >= len(lines) or lines[index + 1] != field_indent + "---":
+            return [], f"result line {index + 1} has no metadata block"
+        close = next(
+            (
+                cursor
+                for cursor in range(index + 2, len(lines))
+                if lines[cursor] == field_indent + "..."
+            ),
+            None,
+        )
+        if close is None:
+            return [], f"result line {index + 1} has an unterminated metadata block"
+        metadata = lines[index + 2 : close]
+        type_prefix = field_indent + "type: "
+        types = [
+            item[len(type_prefix) :]
+            for item in metadata
+            if item.startswith(type_prefix)
+        ]
+        if len(types) != 1 or re.fullmatch(r"'(?:test|suite)'", types[0]) is None:
+            return [], f"result line {index + 1} has no unique test/suite type"
+        failure_prefix = field_indent + "failureType: "
+        failure_types = [
+            item[len(failure_prefix) :]
+            for item in metadata
+            if item.startswith(failure_prefix)
+        ]
+        if (
+            len(failure_types) > 1
+            or failure_types
+            and re.fullmatch(r"'[^']+'", failure_types[0]) is None
+        ):
+            return [], f"result line {index + 1} has malformed failure metadata"
+        title, directive = _node_tap_title_and_directive(outcome.group("tail"))
+        records.append(
+            _NodeTapRecord(
+                indent=indent,
+                status=outcome.group("status"),
+                number=int(outcome.group("number")),
+                title=title,
+                directive=directive,
+                kind=types[0][1:-1],
+                failure_type=(failure_types[0][1:-1] if failure_types else None),
+                file_exit=any(
+                    item.startswith(field_indent + "exitCode: ") for item in metadata
+                ),
+            )
+        )
+    subtests = Counter(
+        (len(match.group("indent")), _unescape_js_title(match.group("title")))
+        for line in lines
+        if (match := NODE_TAP_SUBTEST.fullmatch(line)) is not None
+    )
+    outcomes = Counter((record.indent, record.title) for record in records)
+    if subtests != outcomes:
+        return [], "subtest declarations and result records do not agree"
+    return records, ""
+
+
+def _node_tap_parent(records: list[_NodeTapRecord], index: int) -> int | None:
+    child_indent = records[index].indent
+    return next(
+        (
+            candidate
+            for candidate in range(index + 1, len(records))
+            if records[candidate].indent < child_indent
+        ),
+        None,
+    )
+
+
+def _node_tap_failed_test(record: _NodeTapRecord) -> bool:
+    return (
+        record.kind == "test"
+        and record.status == "not ok"
+        and record.directive is None
+        and not (record.failure_type or "").casefold().startswith("cancelled")
+    )
+
+
+def _node_tap_document(lines: list[str]) -> _NodeTapReading:
+    plan, summary, error = _node_tap_terminal_summary(lines)
+    if error:
+        return _NodeTapReading(True, error=error)
+    records, error = _node_tap_records(lines)
+    if error:
+        return _NodeTapReading(True, error=error)
+    assert plan is not None
+    top_level = [record for record in records if record.indent == 0]
+    if len(top_level) != plan or [record.number for record in top_level] != list(
+        range(1, plan + 1)
+    ):
+        return _NodeTapReading(True, error="top-level plan and results do not agree")
+
+    for index, record in enumerate(records):
+        if record.indent == 0:
+            continue
+        parent = _node_tap_parent(records, index)
+        if parent is None or records[parent].indent != record.indent - 4:
+            return _NodeTapReading(
+                True, error=f"nested result {record.title!r} has no stable parent"
+            )
+        if _node_tap_failed_test(record) and records[parent].status != "not ok":
+            return _NodeTapReading(
+                True,
+                error=f"failed nested result {record.title!r} has a passing parent",
+            )
+
+    tests = [record for record in records if record.kind == "test"]
+    suites = [record for record in records if record.kind == "suite"]
+    duplicate_titles = sorted(
+        title
+        for title, count in Counter(record.title for record in tests).items()
+        if count > 1
+    )
+    if duplicate_titles:
+        return _NodeTapReading(
+            True,
+            error="duplicate Node test titles are ambiguous: "
+            + ", ".join(repr(title) for title in duplicate_titles),
+        )
+    if any(record.file_exit for record in records):
+        return _NodeTapReading(
+            True, error="a test file exited before its declared tests completed"
+        )
+    independent_suite_failures = [
+        record.title
+        for record in suites
+        if record.status == "not ok"
+        and record.directive is None
+        and record.failure_type != "subtestsFailed"
+    ]
+    if independent_suite_failures:
+        return _NodeTapReading(
+            True,
+            error="suite wrapper failed independently of a test result: "
+            + ", ".join(repr(title) for title in independent_suite_failures),
+        )
+
+    observed = {
+        "tests": len(tests),
+        "suites": len(suites),
+        "pass": sum(
+            record.status == "ok" and record.directive is None for record in tests
+        ),
+        "fail": sum(_node_tap_failed_test(record) for record in tests),
+        "cancelled": sum(
+            (record.failure_type or "").casefold().startswith("cancelled")
+            for record in tests
+        ),
+        "skipped": sum(record.directive == "SKIP" for record in tests),
+        "todo": sum(record.directive == "TODO" for record in tests),
+    }
+    if observed != summary:
+        differences = ", ".join(
+            f"{key}={summary[key]} (records {observed[key]})"
+            for key in NODE_TAP_SUMMARY_KEYS
+            if summary[key] != observed[key]
+        )
+        return _NodeTapReading(
+            True, error=f"terminal summary disagrees with result records: {differences}"
+        )
+    if summary["cancelled"]:
+        return _NodeTapReading(
+            True,
+            error=f"the runner cancelled {summary['cancelled']} tests before completion",
+        )
+
+    failures = {record.title for record in records if _node_tap_failed_test(record)}
+    return _NodeTapReading(
+        True,
+        count=summary["tests"],
+        failures=frozenset(failures),
+        titles=tuple(record.title for record in tests),
+    )
+
+
+def _node_tap_reading(output: str) -> _NodeTapReading:
+    """Read one or more complete Node TAP documents in concatenated output."""
+    lines = output.splitlines()
+    starts = [index for index, line in enumerate(lines) if line == NODE_TAP_HEADER]
+    if not starts:
+        return _NodeTapReading(False)
+    readings: list[_NodeTapReading] = []
+    for position, start in enumerate(starts):
+        end = starts[position + 1] if position + 1 < len(starts) else len(lines)
+        reading = _node_tap_document(lines[start:end])
+        if reading.error:
+            return _NodeTapReading(
+                True, error=f"document {position + 1}: {reading.error}"
+            )
+        readings.append(reading)
+    titles = tuple(title for reading in readings for title in reading.titles)
+    duplicates = sorted(title for title, count in Counter(titles).items() if count > 1)
+    if duplicates:
+        return _NodeTapReading(
+            True,
+            error="chained documents repeat ambiguous Node test titles: "
+            + ", ".join(repr(title) for title in duplicates),
+        )
+    return _NodeTapReading(
+        True,
+        count=sum(reading.count or 0 for reading in readings),
+        failures=frozenset(
+            failure for reading in readings for failure in reading.failures
+        ),
+        titles=titles,
+    )
+
+
 def failing_test_identities(output: str) -> set[str]:
-    """The fullest IDs ``unittest`` reported, retaining module and class."""
+    """The fullest unambiguous IDs a supported runner reported."""
     found: set[str] = set()
     for line in output.splitlines():
         match = FAILING_TEST.match(line.strip())
         if match:
             found.add((match.group(2) or match.group(1)).strip())
+    node = _node_tap_reading(output)
+    if not node.error:
+        found.update(node.failures)
     return found
 
 
@@ -1305,10 +1612,16 @@ def reported_test_count(output: str) -> int | None:
     than read off the first line, and `ran_count` reads the same number this
     function does, because "how many tests ran" must have one answer.
     """
-    counts = RAN_TESTS.findall(output)
+    counts = [int(count) for count in RAN_TESTS.findall(output)]
+    node = _node_tap_reading(output)
+    if node.error:
+        return None
+    if node.recognized:
+        assert node.count is not None
+        counts.append(node.count)
     if not counts:
         return None
-    return sum(int(count) for count in counts)
+    return sum(counts)
 
 
 def uncollected_reason(output: str) -> str:
@@ -1337,11 +1650,14 @@ def uncollected_reason(output: str) -> str:
     discard a measurement that was taken (`IV-10`). Comparing against the count
     the run itself reported needs no knowledge of how large the suite should be.
 
-    This recognises what `unittest` prints. Another runner announces its own
-    completion, and its own collection failures, in its own words: this function
-    reads that as uncollected rather than guessing, which is the honest answer
-    for a runner whose predicted test names must resolve under `tests/` anyway.
+    Node's TAP reporter is the second supported grammar. Its terminal summary
+    and result records must agree; a cancelled run, an independent suite-wrapper
+    failure, a file-level exit, or duplicate bare titles is ambiguous probe
+    evidence and therefore remains uncollected.
     """
+    node = _node_tap_reading(output)
+    if node.error:
+        return f"the Node TAP output is incomplete or inconsistent: {node.error}"
     ran = reported_test_count(output)
     if ran is None:
         return (
