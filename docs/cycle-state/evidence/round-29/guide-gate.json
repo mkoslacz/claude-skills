@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "python3",
+    "tools/lifecycle_gate_dispatch.py",
+    "--root",
+    ".",
+    "--path",
+    "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md",
+    "--execute",
+    "--then-commit",
+    "--message-file",
+    "/private/tmp/plumbrule-r29-20260910/guide-message.txt",
+    "--capture-base",
+    "0481a00ebf4a42a69c59b11e3a8afd7d19483000",
+    "--capture-output",
+    "/private/tmp/plumbrule-r29-20260910/guide-capture.json",
+    "--capture-owner",
+    "orchestrator:guide-r29"
+  ],
+  "exit": 1,
+  "seconds": 25.302611834020354
+}

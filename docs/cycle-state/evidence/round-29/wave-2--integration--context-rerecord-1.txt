@@ -1,0 +1,8 @@
+chore(context): re-record the mandatory-path context budget after round 29
+
+Tool-owned interim outputs of `tools/context_budget_rerecord.py apply
+--advance-provenance` (pass one): the review, delivery and memory family
+maxima and the mandated delivery-round figures moved with the round-29
+carriers; ceilings are unchanged and every family stays under its ceiling.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>

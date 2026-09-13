@@ -1,0 +1,62 @@
+{
+  "schema": "r29-verifier-inputs-v1",
+  "orchestrator": {
+    "runtime": "claude",
+    "session": "ac0d8518-b78a-4cdd-8380-1f1df41cbe74",
+    "host": "mkoslacz local machine"
+  },
+  "expected_base": "0a64099702725d170617b5378a5fe4be8b693b9b",
+  "result_commit": "9803b6e95d19e1c8bda408586b98ad0d5b953e54",
+  "implementation_base": "eb47b34b6d4656a3d3d185de835aa03e363e3a06",
+  "guide": "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md",
+  "implementation_report": "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910-impl-report-20260910-1919.md",
+  "previous_verification_chain_head": "none",
+  "attempted_cards": [
+    "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-1",
+    "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-2",
+    "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-3",
+    "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-4",
+    "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-5",
+    "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-6"
+  ],
+  "goal_doc": "docs/impl-guides/operator-findings-20260904-2115-session-close-impl-guide-20260904-2155-goal.md",
+  "first_guide": "docs/impl-guides/operator-findings-20260904-2115-session-close-impl-guide-20260904-2155.md",
+  "parent_cycle": "docs/impl-guides/review-cycle-delivery-20260904-2130.md",
+  "severity_floor": "medium",
+  "start_profile": "default",
+  "delivery_round": "29 of 50",
+  "source_reports": [
+    "docs/audits/operator-findings-20260910-0900-flow-enforcement.md",
+    "docs/audits/vault-review-report-v1.md",
+    "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-verify-report-20260831-2049-iv-guide-20260831-2118-verify-report-20260831-2339.md"
+  ],
+  "local_scratch": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-verification",
+  "collection": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-verification/collection.json",
+  "collection_command_text": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-verification/collection-command.txt",
+  "verifier_calls": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-verification/verifier-calls.json",
+  "admission_probe": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-verification/admission-probe.json",
+  "launch_preconditions": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-verification/launch-preconditions.json",
+  "preflight_inventory": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-verification/preflight-inventory.json",
+  "preflight_result": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-verification/preflight-result.json",
+  "execution_owner": "verifier:r29-claude-20260910",
+  "verdict_owner": "verdict:r29-claude-20260910",
+  "bot": {
+    "ssh": "botmateusz@macbook-bot-mateusz",
+    "worktree": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+    "scratch": "/private/tmp/plumbrule-r29-20260910/verification",
+    "env": "export PATH=/Users/botmateusz/.claude/skills-runtime/bin:/usr/local/opt/node@22/bin:/Users/botmateusz/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin; export PYTHONPATH=/Users/botmateusz/.claude/skills-runtime/lib/python3.14/site-packages; unset VIRTUAL_ENV",
+    "python": "/Users/botmateusz/.claude/skills-runtime/bin/python3",
+    "full_release_runner": "/private/tmp/plumbrule-r29-20260910/run-release.py",
+    "full_release_destination": "/private/tmp/plumbrule-r29-20260910/verification/full-release-01",
+    "prior_release_results": "/private/tmp/plumbrule-r29-20260910/full-release-9803b6e/results.json",
+    "integration_evidence": "/private/tmp/plumbrule-r29-20260910/wave-2/integration",
+    "f136_control": "/private/tmp/plumbrule-r29-20260910/wave-2/integration/foreign-reader-control.py"
+  },
+  "worker_evidence": {
+    "wave1_launch": "/private/tmp/plumbrule-r29-20260910/wave-1/launch-result.json",
+    "wave1_collection": "/private/tmp/plumbrule-r29-20260910/wave-1/collection-94c6ba1.json",
+    "wave2_launch": "/private/tmp/plumbrule-r29-20260910/wave-2/launch-result.json",
+    "wave2_native": "/private/tmp/plumbrule-r29-20260910/wave-2/records/agent-1-native.jsonl",
+    "durable_copy_local": "/Users/mkoslacz/.local/share/plumbrule/delivery-evidence/round-29-20260910/"
+  }
+}

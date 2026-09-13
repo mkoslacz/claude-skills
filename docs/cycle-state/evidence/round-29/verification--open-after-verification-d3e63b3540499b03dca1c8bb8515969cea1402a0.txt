@@ -1,0 +1,47 @@
+open findings: 42 / 1210
+| State | Emitted | Severity | Finding | Evidence |
+|---|---|---|---|---|
+| unplanned | — | 💡 low | `docs/audits/code-review-report-v13.md#CR-11` | no guide |
+| unplanned | — | 💡 low | `docs/audits/code-review-report-v15.md#CR-06` | no guide |
+| unplanned | — | 💡 low | `docs/audits/code-review-report-v15.md#CR-07` | no guide |
+| unplanned | 2026-08-16 | 💡 low | `docs/audits/latest-changes-review-20260816-2146.md#LCR-13` | no guide |
+| unplanned | 2026-08-16 | 💡 low | `docs/audits/latest-changes-review-20260816-2146.md#LCR-15` | no guide |
+| unplanned | 2026-08-16 | 💡 low | `docs/audits/latest-changes-review-20260816-2146.md#LCR-17` | no guide |
+| verification open | 2026-08-30 | medium | `docs/audits/operator-findings-20260830-1244-learning-ingest.md#OP-13` | docs/impl-guides/historical-direct-repair-reconciliation-verify-report-20260909-2303.md:partial, docs/impl-guides/merged-review-v5-impl-guide-20260901-1244-verify-report-20260901-1551.md:not checked, docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md:partial, docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260904-0527.md:partial, docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-20260830-1406-verify-report-20260830-2318.md:partial |
+| verification open | 2026-09-07 | high | `docs/audits/operator-findings-20260907-2340-round-16-package.md#OP-04` | docs/impl-guides/operator-findings-20260907-2340-round-16-package-impl-guide-20260908-0007-verify-report-20260908-0132.md:partial |
+| unplanned | 2026-09-08 | medium | `docs/audits/operator-findings-20260908-1720-round-23-package.md#OP-04` | no guide |
+| unplanned | 2026-08-30 | ⚠️ med. | `docs/audits/outcome-review-operator-findings-20260830-1244-learning-ingest-20260901-0002.md#EFF-01` | no guide |
+| unplanned | 2026-08-30 | ⚠️ med. | `docs/audits/outcome-review-operator-findings-20260830-1244-learning-ingest-20260901-0002.md#EFF-02` | no guide |
+| unplanned | 2026-08-31 | 💡 low | `docs/audits/outcome-review-operator-findings-20260831-1034-phase-machine-standalone-continuation-20260831-1832.md#EFF-01` | no guide |
+| unplanned | 2026-08-31 | ⚠️ med. | `docs/audits/outcome-review-operator-findings-20260831-1050-report-commit-grammar-20260831-1906.md#EFF-01` | no guide |
+| verification open | 2026-09-08 | ⚠️ med. | `docs/audits/outcome-review-operator-findings-20260908-1112-round-21-package-20260908-1655.md#EFF-03` | docs/impl-guides/operator-findings-20260908-1720-round-23-package-impl-guide-20260908-1745-verify-report-20260908-1938.md:not checked, docs/impl-guides/operator-findings-20260908-1720-round-23-package-impl-guide-20260908-1745-verify-report-20260908-2020.md:blocked |
+| unplanned | 2026-09-08 | ⚠️ med. | `docs/audits/outcome-review-operator-findings-20260908-2230-round-25-package-20260910-0746.md#EFF-01` | no guide |
+| unplanned | 2026-08-04 | 💡 low | `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-10` | no guide |
+| unplanned | 2026-08-04 | 💡 low | `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-11` | no guide |
+| unplanned | 2026-08-04 | 💡 low | `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-12` | no guide |
+| unplanned | 2026-08-04 | 💡 low | `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-14` | no guide |
+| unplanned | 2026-08-04 | 💡 low | `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-15` | no guide |
+| unplanned | 2026-08-04 | 💡 low | `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-16` | no guide |
+| unplanned | 2026-08-04 | 💡 low | `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-17` | no guide |
+| unplanned | 2026-08-04 | 💡 low | `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-18` | no guide |
+| unplanned | 2026-08-04 | 💡 low | `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-22` | no guide |
+| unplanned | 2026-08-04 | 💡 low | `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md#IV-23` | no guide |
+| verification open | 2026-08-04 | 💡 low | `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256.md#IV-19` | docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md:partial |
+| unplanned | 2026-08-05 | 💡 low | `docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147.md#IV-23` | no guide |
+| unplanned | 2026-08-05 | 💡 low | `docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147.md#IV-24` | no guide |
+| unplanned | 2026-08-05 | 💡 low | `docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147.md#IV-28` | no guide |
+| unplanned | 2026-09-01 | 💡 low | `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-39` | no guide |
+| unplanned | 2026-09-01 | 💡 low | `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-40` | no guide |
+| unplanned | 2026-09-01 | 💡 low | `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-41` | no guide |
+| unplanned | 2026-09-01 | 💡 low | `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-42` | no guide |
+| unplanned | 2026-09-01 | 💡 low | `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-43` | no guide |
+| verification open | 2026-09-03 | ⚠️ med. | `docs/impl-guides/merged-review-v6-impl-guide-20260903-2234-verify-report-20260904-0305.md#IV-08` | docs/impl-guides/historical-direct-repair-reconciliation-verify-report-20260909-2303.md:not checked, docs/impl-guides/merged-review-v6-impl-guide-20260903-2234-verify-report-20260904-0305-impl-guide-20260904-1204-verify-report-20260904-1915.md:not checked, docs/impl-guides/operator-findings-20260906-1952-round-12-package-impl-guide-20260906-2147-verify-report-20260907-0845.md:partial, docs/impl-guides/operator-findings-20260906-1952-round-12-package-impl-guide-20260906-2147-verify-report-20260907-1111.md:not checked |
+| unplanned | 2026-08-05 | 💡 low | `docs/impl-guides/operator-findings-20260805-0802-impl-guide-20260805-0805-verify-report-20260805-1024.md#IV-10` | no guide |
+| unplanned | 2026-08-05 | 💡 low | `docs/impl-guides/operator-findings-20260805-0802-impl-guide-20260805-0805-verify-report-20260805-1024.md#IV-12` | no guide |
+| unplanned | 2026-08-05 | 💡 low | `docs/impl-guides/operator-findings-20260805-0802-impl-guide-20260805-0805-verify-report-20260805-1024.md#IV-13` | no guide |
+| unplanned | 2026-09-08 | ⚠️ med. | `docs/impl-guides/operator-findings-20260908-1112-round-21-package-impl-guide-20260908-1205-verify-report-20260908-1436.md#IV-01` | no guide |
+| unplanned | 2026-09-08 | ⚠️ med. | `docs/impl-guides/operator-findings-20260908-1112-round-21-package-impl-guide-20260908-1205-verify-report-20260908-1436.md#IV-02` | no guide |
+| unplanned | 2026-09-08 | ⚠️ med. | `docs/impl-guides/operator-findings-20260908-1720-round-23-package-impl-guide-20260908-1745-verify-report-20260908-2020.md#IV-09` | no guide |
+| unplanned | 2026-09-02 | 💡 low | `docs/impl-guides/stranded-work-recovery-verify-report-20260902-2052.md#IV-02` | no guide |
+oldest open: 2026-08-04; newest: 2026-09-08; emitted on 10 distinct days
+already closed: oldest closed 2026-08-02; newest: 2026-09-10; closed on 34 distinct days

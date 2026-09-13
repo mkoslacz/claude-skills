@@ -1,0 +1,12 @@
+docs: record the round-29 independent verification — six cards verified
+
+Fresh Claude verifier (claude-opus-5 at xhigh, isolated worktree, protected
+payload route with a plaintext-bound direct-protected-admission-v2 record)
+re-measured every card at 0a640997 on the bot host: all six `verified`, the
+twelve-command release block exit 0 (Ran 3602 tests in 296.4s across 58
+modules, 0 failed), eight managed probes with six matches and two runner
+refusals re-targeted and matched, no IV emitted. The report is the verifier's
+verbatim file, committed by the orchestrator through the staged gate; outcome
+review of the nine target refs is still owed.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>

@@ -1,0 +1,84 @@
+[
+  {
+    "name": "capture",
+    "argv": [
+      "python3",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910/tools/round_evidence.py",
+      "capture",
+      "--root",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+      "--expected-base",
+      "7f13b7da96be76565620f28e0eff36e6f34febaa",
+      "--integration-owner",
+      "orchestrator:integration-r29"
+    ],
+    "exit": 0,
+    "seconds": 2.164,
+    "stderr": "",
+    "stdout_head": "{\"agent\":null,\"captured_at\":\"2026-09-10T17:04:09.834895+00:00\",\"committed\":true,\"expected_base\":\"7f13b7da96be76565620f28e0eff36e6f34febaa\",\"observed_head\":\"9803b6e95d19e1c8bda408586b98ad0d5b953e54\",\"owner\":\"orchestrator:integration-r29\",\"produced_entries\":{\"AGENTS.md\":\"100644 blob fd6e594097b52e59c60f4e7b9096b5bc5af06f9e\",\"CLAUDE.md\":\"100644 blob 53556047149a427cd52aa38659862032a8231fe8\",\"brain-memory/SKILL.md\":\"100644 blob b1362867524dd902f0f1327594034d2420940a7d\",\"brain-memory/setup/README.md\":\"100644 blob 596848e78db480988308049cb8bb45be042f51a4\",\"brain-memory/setup/doctor.sh\":\"100755 blob 53f07ad635450b3572e4d69e64128f0f5ef8cdf9\",\"brain-memory/setup/session_quality.py\":\"100644 blob 02e725a3fbf12c10f165ee1877b5659c4454f2e5\",\"docs/cycle-state/review-cycle-delivery-20260904-2130-decisions-20260904-2130.md\":\"100644 blob 6cc7ef898a9f3006d601ac955f27d626d6fbc7b4\",\"docs/cycle-state/review-cycle-delivery-20260904-2130-failures-20260904-2130.md\":\"100644 blob 384527321128dec999b6704c2f2116d6e077321b\",\"docs/handover/round-29-paused-20260910-1238.md\":\"100644 blob 3ccef92760469d60de64c1763b1ce8667cee9915\",\"extended-code-review/SKILL.md\":\"100644 blob 3e82a00858eee4ff1b568bbbceba8fbb2aa9f9c1\""
+  },
+  {
+    "name": "collect-diagnose",
+    "argv": [
+      "python3",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910/tools/round_evidence.py",
+      "collect",
+      "--root",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+      "--guide",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910/docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md",
+      "--wave",
+      "2",
+      "--capture",
+      "/private/tmp/plumbrule-r29-20260910/wave-2/integration/worker-capture-7f13b7d.json",
+      "--capture",
+      "/private/tmp/plumbrule-r29-20260910/wave-2/integration/integration-capture-9803b6e.json",
+      "--admitted-head",
+      "9803b6e95d19e1c8bda408586b98ad0d5b953e54",
+      "--diagnose"
+    ],
+    "exit": 1,
+    "seconds": 0.693,
+    "stderr": "round evidence blocked: writer 'orchestrator:integration-r29' changed outside guide ownership: ['AGENTS.md', 'brain-memory/SKILL.md', 'brain-memory/setup/README.md', 'brain-memory/setup/doctor.sh', 'brain-memory/setup/session_quality.py', 'docs/handover/round-29-paused-20260910-1238.md', 'references/memory-schema.md', 'tests/test_brain_memory_contract.py', 'tests/test_brain_memory_setup_contract.py', 'tests/test_codex_wave.py', 'tests/test_dependency_contract.py', 'tests/test_gate_reader_scope_contract.py', 'tests/test_managed_probe_entrypoint_contract.py', 'tests/test_memory_curate_terminal_gate.py', 'tests/test_probe_runner.py', 'tests/test_report_content_contract_2.py', 'tools/codex_wave.py']\n",
+    "stdout_head": "{\"agent\":null,\"guard\":\"tools/round_evidence.py, the guide-ownership check for an agent line\",\"property\":\"that every delivered byte was produced by a writer an agent line admits\",\"reading\":\"paths no agent line admits: ['AGENTS.md', 'brain-memory/SKILL.md', 'brain-memory/setup/README.md', 'brain-memory/setup/doctor.sh', 'brain-memory/setup/session_quality.py', 'docs/handover/round-29-paused-20260910-1238.md', 'references/memory-schema.md', 'tests/test_brain_memory_contract.py', 'tests/test_brain_memory_setup_contract.py', 'tests/test_codex_wave.py', 'tests/test_dependency_contract.py', 'tests/test_gate_reader_scope_contract.py', 'tests/test_managed_probe_entrypoint_contract.py', 'tests/test_memory_curate_terminal_gate.py', 'tests/test_probe_runner.py', 'tests/test_report_content_contract_2.py', 'tools/codex_wave.py']. The minimal edit that would admit them: add `AGENTS.md` to an agent line's files cell in the execution plan and to the `#### Scope` of the card whose instruction requires it; add `brain-memory/SKILL.md` to an agent line's files cell in the execution plan and to the `#### Scope` of the card whose instruction requires it; add `brain-memory/setup/README.md` to an agent lin"
+  },
+  {
+    "name": "admit-attempt-retest",
+    "argv": [
+      "python3",
+      "/private/tmp/plumbrule-r29-20260910/admit-attempt.py"
+    ],
+    "exit": 0,
+    "seconds": 8.256,
+    "stderr": "",
+    "stdout_head": "{\"schema\": \"round-close-replay-v1\", \"guide\": \"docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md\", \"phase\": \"implement\", \"previous_observation\": [\"27\", \"28\", \"outcome review\", \"`e791e8309e6d97aec25c7509e5d5564b30a60c4322b4c3c9aa7cebe6669916d9` \\u00b7 47\"], \"committed_ledger_cost\": {\"ledger_path\": \"docs/cycle-state/review-cycle-delivery-20260904-2130-ledger-20260904-2130.md\", \"ledger_commit\": \"9803b6e95d19e1c8bda408586b98ad0d5b953e54\", \"ledger_sha256\": \"716792509892d04225216652b2fb5ce3aa9fa07eb1e952f0e48ff0fc3c4b25a2\", \"spent_rounds\": 28}, \"prior_verdict\": \"unavailable\", \"inherited_verification_head\": null, \"blocked\": null, \"admission\": {\"guide\": \"docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md\", \"delivery_round\": 29, \"round_bound\": 50, \"attempted_cards\": [\"docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-1\", \"docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-2\", \"docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-3\", \"docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-4\", \"docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-091"
+  },
+  {
+    "name": "f136-defective",
+    "argv": [
+      "python3",
+      "/private/tmp/plumbrule-r29-20260910/wave-2/integration/foreign-reader-control.py",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+      "defective",
+      "/private/tmp/plumbrule-r29-20260910/wave-2/integration/foreign-reader-defective.json"
+    ],
+    "exit": 0,
+    "seconds": 15.821,
+    "stderr": "",
+    "stdout_head": "{\"variant\": \"defective\", \"toolkit_head\": \"9803b6e95d19e1c8bda408586b98ad0d5b953e54\", \"header_defects\": [], \"direct_reader_defects\": [\"card IMPL-1 must create `src/new_guard.py`, but its `#### Scope` omits it\", \"card IMPL-1 must create `src/new_guard.py`, but its agent line omits it\"], \"exit\": 1, \"seconds\": 15.249811128014699, \"target_status_unchanged\": true}\nFAIL: test_every_prospective_guide_declares_each_required_creation_owner (tests.test_runtime_execution_contract.RuntimeExecutionContractTests.test_every_prospective_guide_declares_each_required_creation_owner)\n'docs/impl-guides/guide-20260101-0900.md: card IMPL-1 must create `src/new_guard.py`, but its `#### Scope` omits it'\n- ['docs/impl-guides/guide-20260101-0900.md: card IMPL-1 must create '\n-  'docs/impl-guides/guide-20260101-0900.md: card IMPL-1 must create '\n-  '`src/new_guard.py`, but its agent line omits it'] : docs/impl-guides/guide-20260101-0900.md: card IMPL-1 must create `src/new_guard.py`, but its `#### Scope` omits it\ndocs/impl-guides/guide-20260101-0900.md: card IMPL-1 must create `src/new_guard.py`, but its agent line omits it\nRan 198 tests in 14.803s\nFAILED (failures=1, skipped=14)\n"
+  },
+  {
+    "name": "f136-corrected",
+    "argv": [
+      "python3",
+      "/private/tmp/plumbrule-r29-20260910/wave-2/integration/foreign-reader-control.py",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+      "corrected",
+      "/private/tmp/plumbrule-r29-20260910/wave-2/integration/foreign-reader-corrected.json"
+    ],
+    "exit": 0,
+    "seconds": 15.554,
+    "stderr": "",
+    "stdout_head": "{\"variant\": \"corrected\", \"toolkit_head\": \"9803b6e95d19e1c8bda408586b98ad0d5b953e54\", \"header_defects\": [], \"direct_reader_defects\": [], \"exit\": 0, \"seconds\": 15.003850438981317, \"target_status_unchanged\": true}\nRan 198 tests in 14.557s\nOK (skipped=14)\n"
+  }
+]

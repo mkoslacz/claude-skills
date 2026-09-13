@@ -1,0 +1,26 @@
+{
+  "argv": [
+    "python3",
+    "tools/lifecycle_gate_dispatch.py",
+    "--root",
+    "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+    "--path",
+    "docs/cycle-state/review-cycle-delivery-20260904-2130-decisions-20260904-2130.md",
+    "--path",
+    "docs/cycle-state/review-cycle-delivery-20260904-2130-failures-20260904-2130.md",
+    "--execute",
+    "--then-commit",
+    "--message-file",
+    "/private/tmp/plumbrule-r29-20260910/wave-2/integration/register-rows.txt",
+    "--capture-base",
+    "cd9904032e4ca96e855855e20fc7e8c0f03734ca",
+    "--capture-output",
+    "/private/tmp/plumbrule-r29-20260910/wave-2/integration/register-capture.json",
+    "--capture-owner",
+    "orchestrator:register-r29"
+  ],
+  "exit": 0,
+  "seconds": 63.121,
+  "base": "cd9904032e4ca96e855855e20fc7e8c0f03734ca",
+  "head": "734e58cf7e95cbb561b1015aea68cb5e53b47f59"
+}

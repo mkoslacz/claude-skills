@@ -1,0 +1,23 @@
+clone HEAD: 71be3e68d347024e27c8ebd2c1c6fe5495911625
+mode=unowned obligation_present=True path_occurrences=1
+--- 01-required-creation-unowned: exit 1
+AssertionError: Lists differ: ['docs/impl-guides/op03-probe-impl-guide-2[263 chars] it'] != []
+'docs/impl-guides/op03-probe-impl-guide-20260913-1200.md: card IMPL-6 must create `brain-memory/setup/provenance_probe.py`, but its `#### Scope` omits it'
+-  'create `brain-memory/setup/provenance_probe.py`, but its agent line omits it'] : docs/impl-guides/op03-probe-impl-guide-20260913-1200.md: card IMPL-6 must create `brain-memory/setup/provenance_probe.py`, but its `#### Scope` omits it
+docs/impl-guides/op03-probe-impl-guide-20260913-1200.md: card IMPL-6 must create `brain-memory/setup/provenance_probe.py`, but its agent line omits it
+Ran 1 test in 0.393s
+mode=owned obligation_present=True path_occurrences=4
+--- 02-required-creation-owned: exit 0
+Ran 1 test in 0.270s
+OK
+--- 03-unmodified-seed: exit 0
+Ran 1 test in 0.270s
+OK
+mode=unowned obligation_present=True path_occurrences=1
+committed at: cd1b5f4
+--- 04-committed-sweep: exit 1
+AssertionError: Lists differ: ['docs/impl-guides/op03-probe-impl-guide-2[263 chars] it'] != []
+'docs/impl-guides/op03-probe-impl-guide-20260913-1200.md: card IMPL-6 must create `brain-memory/setup/provenance_probe.py`, but its `#### Scope` omits it'
+-  'create `brain-memory/setup/provenance_probe.py`, but its agent line omits it'] : docs/impl-guides/op03-probe-impl-guide-20260913-1200.md: card IMPL-6 must create `brain-memory/setup/provenance_probe.py`, but its `#### Scope` omits it
+docs/impl-guides/op03-probe-impl-guide-20260913-1200.md: card IMPL-6 must create `brain-memory/setup/provenance_probe.py`, but its agent line omits it
+Ran 1 test in 0.273s

@@ -1,0 +1,15 @@
+feat(runtime): run the creation-ownership reader on staged and committed guides
+
+IMPL-3 of docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md.
+tests/test_runtime_execution_contract.py adds the foreign creation-ownership
+gate controls: a staged guide whose card creates a path declared on neither
+side is refused by card and path through the dispatcher's own bound
+environment, the corrected guide passes, the committed defective guide is
+caught by the prospective sweep, and a quoted creation is not an instruction.
+The skipped-guide reader names the new boundary constant.
+
+Integration repair outside the card's Scope: tests/test_gate_reader_scope_contract.py
+reads a staged guide from the dispatcher's target root rather than the toolkit
+checkout, the second reader the F-136 retest found.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>

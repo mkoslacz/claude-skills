@@ -1,0 +1,45 @@
+{
+  "base": "eb47b34b6d4656a3d3d185de835aa03e363e3a06",
+  "guide": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/r29-wave-1-close/docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md",
+  "head": "0305e1a236a5fa504a929eccb04bbcdb4e6ee9f2",
+  "schema": "codex-wave-close-v1",
+  "wave": 1,
+  "writers": [
+    {
+      "agent": "Agent 5",
+      "changed_paths": [
+        "references/scratch_workspace.py",
+        "tests/test_managed_probe_entrypoint_contract.py",
+        "tests/test_probe_runner.py",
+        "tests/test_scratch_workspace_contract.py",
+        "tools/probe_runner.py"
+      ],
+      "owner": "01a08a2f-7007-7800-981d-780ce036dcf3",
+      "producing_commit": "a21480f6d7adbed3ce9ca4b5e14a850d5d440e6f",
+      "terminal_state": "complete",
+      "worktree": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/r29-wave-1/agent-1"
+    },
+    {
+      "agent": "Agent 6",
+      "changed_paths": [
+        "brain-memory/SKILL.md",
+        "brain-memory/setup/README.md",
+        "brain-memory/setup/doctor.sh",
+        "brain-memory/setup/lib.sh",
+        "brain-memory/setup/session_quality.py",
+        "brain-memory/setup/setup.sh",
+        "memory-curate/SKILL.md",
+        "pyproject.toml",
+        "references/memory-schema.md",
+        "tests/test_brain_memory_contract.py",
+        "tests/test_brain_memory_setup_contract.py",
+        "tests/test_dependency_contract.py",
+        "tests/test_memory_curate_terminal_gate.py"
+      ],
+      "owner": "01a08a2f-7007-7800-981d-782b9de08122",
+      "producing_commit": "d194cdd3d8569769b2f9dffef6b50de76fe1df14",
+      "terminal_state": "complete",
+      "worktree": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/r29-wave-1/agent-2"
+    }
+  ]
+}

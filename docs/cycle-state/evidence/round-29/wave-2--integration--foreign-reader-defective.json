@@ -1,0 +1,29 @@
+{
+  "variant": "defective",
+  "toolkit_head": "9803b6e95d19e1c8bda408586b98ad0d5b953e54",
+  "toolkit_dirty_paths": [],
+  "header_defects": [],
+  "direct_reader_defects": [
+    "card IMPL-1 must create `src/new_guard.py`, but its `#### Scope` omits it",
+    "card IMPL-1 must create `src/new_guard.py`, but its agent line omits it"
+  ],
+  "target_guide": "docs/impl-guides/guide-20260101-0900.md",
+  "command": [
+    "/Users/botmateusz/.claude/skills-runtime/bin/python3",
+    "-m",
+    "unittest",
+    "tests.test_runtime_execution_contract",
+    "tests.test_gate_reader_scope_contract"
+  ],
+  "command_cwd": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+  "environment_binding": {
+    "LIFECYCLE_GATE_SCOPE": "staged-artifact",
+    "LIFECYCLE_GATE_TARGET_ROOT": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-foreign-control-h0ua5fb_",
+    "LIFECYCLE_GATE_STAGED_PATHS": "[\"docs/impl-guides/guide-20260101-0900.md\"]"
+  },
+  "exit": 1,
+  "seconds": 15.249811128014699,
+  "stdout": "",
+  "stderr": ".......................s........s...s......s.s..s...................s.....s...s................................s.sssF.......................................................s.........................\n======================================================================\nFAIL: test_every_prospective_guide_declares_each_required_creation_owner (tests.test_runtime_execution_contract.RuntimeExecutionContractTests.test_every_prospective_guide_declares_each_required_creation_owner)\nRun the creation reader on the live staged-plus-committed guide corpus.\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910/tests/test_runtime_execution_contract.py\", line 6972, in test_every_prospective_guide_declares_each_required_creation_owner\n    self.assertEqual(defects, [], \"\\n\".join(defects))\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Lists differ: ['docs/impl-guides/guide-20260101-0900.md:[187 chars] it'] != []\n\nFirst list contains 2 additional elements.\nFirst extra element 0:\n'docs/impl-guides/guide-20260101-0900.md: card IMPL-1 must create `src/new_guard.py`, but its `#### Scope` omits it'\n\n+ []\n- ['docs/impl-guides/guide-20260101-0900.md: card IMPL-1 must create '\n-  '`src/new_guard.py`, but its `#### Scope` omits it',\n-  'docs/impl-guides/guide-20260101-0900.md: card IMPL-1 must create '\n-  '`src/new_guard.py`, but its agent line omits it'] : docs/impl-guides/guide-20260101-0900.md: card IMPL-1 must create `src/new_guard.py`, but its `#### Scope` omits it\ndocs/impl-guides/guide-20260101-0900.md: card IMPL-1 must create `src/new_guard.py`, but its agent line omits it\n\n----------------------------------------------------------------------\nRan 198 tests in 14.803s\n\nFAILED (failures=1, skipped=14)\n",
+  "target_status_unchanged": true
+}

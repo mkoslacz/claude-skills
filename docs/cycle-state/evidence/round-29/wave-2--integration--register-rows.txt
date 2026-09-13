@@ -1,0 +1,7 @@
+docs: record the round-29 integration decision and failure rows
+
+D-65 and F-137 through F-140 were measured at wave 1 and the wave-2 root
+integration but not yet appended; their exact retained rows enter the
+decision and failure registers through the staged dispatcher.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>

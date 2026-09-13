@@ -1,0 +1,110 @@
+{
+  "ast_parse": "pass",
+  "source_hashes": {
+    "references/review-cycle-phase-contract.py": "a2a3caaa2d5a5c93c9667230b95268e9955792f5143c491cdad58a4006804611",
+    "tests/test_codex_thread.py": "e99308463e6f9e5b6d70d485d12d44934849145c349550d5590fe1e2567e8d0f",
+    "tests/test_context_packet.py": "5d5a276323a101505137b722db8ca1c1f1849fd7e3623e70a259c3375d2f2cc2",
+    "tests/test_launch_preconditions.py": "8d52d96e06023dee15a64ae5839b2731e1cb44a41cd4a5d1a55f02ad545cd974",
+    "tests/test_lifecycle_gate_dispatch.py": "366cc24d0c24f85fabfd6bcc1c3d6c63acbb4a1de95095dda85b4de2a3f56716",
+    "tests/test_protected_runtime_record.py": "6f06236ccdc4128a4ba6ecaf69bf6d80fc8337fb39f7ee15d9da1ca0ccc9441b",
+    "tests/test_review_cycle_phase_contract.py": "ff5273bb90b028fd7f481e59bb58610b5ecf6f94dd47d7e4306dfbf3a609f3a5",
+    "tests/test_round_close.py": "6ef20ac65727cf971253be5a1a8b9a1bdf5e51059b94bfb42eee079009dd2ff2",
+    "tests/test_runtime_execution_contract.py": "1980e6b0f1cf2c4086e794e2734865673cb582250aaa3143b9887df5cb486113",
+    "tools/codex_thread.py": "ead9f78f4b64c1d0b9aa5bf6d482f7ce5682e327b433f6ce8d4c73e410236996",
+    "tools/context_packet.py": "d6e79b451e562aabe103d61cb1d8fcfc92c126808c8ed4b16cc3a66989161bc2",
+    "tools/launch_preconditions.py": "3b67a35f77fd46ad8ccd6c5fe5fe8ab89bacb7e3040afde6e9d2fb3991895805",
+    "tools/lifecycle_gate_dispatch.py": "def8d28fbd7bc278c0e84bf812c48041039bd87f0f17092019971451b7e83fda",
+    "tools/protected_runtime_record.py": "c0d25e87e00d4458dd0b2d2351e766c2e144fe783e6a1c0b01a57539e7b26905",
+    "tools/review_evidence.py": "9b29f01146ddf8a715c88fb53975ddb70ca3c0b6eace07143eb98dcd5c54544f",
+    "tools/round_close.py": "521ba452bfd30253410d9a87d6004ec0e03021ae6dc5147ffff3459b0e4fdb2c"
+  },
+  "source_bytes_unchanged": true,
+  "commands": [
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "ruff",
+        "format",
+        "--check",
+        "references/review-cycle-phase-contract.py",
+        "tests/test_codex_thread.py",
+        "tests/test_context_packet.py",
+        "tests/test_launch_preconditions.py",
+        "tests/test_lifecycle_gate_dispatch.py",
+        "tests/test_protected_runtime_record.py",
+        "tests/test_review_cycle_phase_contract.py",
+        "tests/test_round_close.py",
+        "tests/test_runtime_execution_contract.py",
+        "tools/codex_thread.py",
+        "tools/context_packet.py",
+        "tools/launch_preconditions.py",
+        "tools/lifecycle_gate_dispatch.py",
+        "tools/protected_runtime_record.py",
+        "tools/review_evidence.py",
+        "tools/round_close.py"
+      ],
+      "exit": 1,
+      "seconds": 0.24008657899685204,
+      "log": "checkpoint-check-0.log"
+    },
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "ruff",
+        "check",
+        "references/review-cycle-phase-contract.py",
+        "tests/test_codex_thread.py",
+        "tests/test_context_packet.py",
+        "tests/test_launch_preconditions.py",
+        "tests/test_lifecycle_gate_dispatch.py",
+        "tests/test_protected_runtime_record.py",
+        "tests/test_review_cycle_phase_contract.py",
+        "tests/test_round_close.py",
+        "tests/test_runtime_execution_contract.py",
+        "tools/codex_thread.py",
+        "tools/context_packet.py",
+        "tools/launch_preconditions.py",
+        "tools/lifecycle_gate_dispatch.py",
+        "tools/protected_runtime_record.py",
+        "tools/review_evidence.py",
+        "tools/round_close.py"
+      ],
+      "exit": 1,
+      "seconds": 0.13375177700072527,
+      "log": "checkpoint-check-1.log"
+    },
+    {
+      "argv": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit": 0,
+      "seconds": 0.07935992395505309,
+      "log": "checkpoint-check-2.log"
+    },
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "tests.test_context_packet",
+        "tests.test_codex_thread",
+        "tests.test_launch_preconditions",
+        "tests.test_protected_runtime_record",
+        "tests.test_round_close.RoundCloseReplayTests.test_committed_ledger_resumes_cost_only_at_the_next_round",
+        "tests.test_round_close.RoundCloseReplayTests.test_stale_or_contradictory_committed_ledger_refuses",
+        "tests.test_round_close.RoundCloseReplayTests.test_spent_bound_prevents_a_resumed_launch",
+        "tests.test_review_cycle_phase_contract.CycleAContinuationTests.test_committed_ledger_cost_resumes_without_a_prior_verdict",
+        "tests.test_review_cycle_phase_contract.CycleAContinuationTests.test_committed_ledger_cost_refuses_scope_or_digest_substitution",
+        "tests.test_review_cycle_phase_contract.CycleAContinuationTests.test_committed_ledger_cost_keeps_the_existing_bound"
+      ],
+      "exit": 0,
+      "seconds": 95.67947048996575,
+      "log": "checkpoint-check-3.log"
+    }
+  ],
+  "full_release_block": "not run; operator-paused WIP"
+}

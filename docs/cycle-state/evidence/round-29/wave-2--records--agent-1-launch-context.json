@@ -1,0 +1,9 @@
+{
+  "agent": "Agent 1",
+  "calls": "/private/tmp/plumbrule-r29-20260910/wave-2/records/calls.json",
+  "catalogue": "/private/tmp/plumbrule-r29-20260910/wave-2/records/model-list.json",
+  "guide": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910/docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md",
+  "output": "/private/tmp/plumbrule-r29-20260910/wave-2/records/tier-resolution.json",
+  "record": "/private/tmp/plumbrule-r29-20260910/wave-2/records/agent-1-native.jsonl",
+  "wave": 2
+}

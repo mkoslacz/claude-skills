@@ -1,0 +1,30 @@
+=== 0. independent recomputation from Git (measure) ===
+measure exit=0
+base equal: True
+head equal: True
+changed_paths equal: True 63
+changed_source equal: True 39
+distribution equal: True
+recomputed distribution: {"longest_comment_block": {"count": 97, "max": 142, "median": "6/1", "p90": 23}, "ratio": {"count": 97, "max": "170/161", "median": "84/2377", "p90": "10/79"}}
+
+=== 1. positive control: the unaltered committed report ===
+exit=0
+
+=== 2. measurements removed, rule names left ===
+--- 02-measurements-removed: exit 1
+review evidence blocked: review measurement differs from the Git-backed base/head recomputation
+
+=== 3. another diff's record substituted ===
+--- 03-other-diff: exit 1
+review evidence blocked: Think Before Coding cites no path from the reviewed diff
+
+=== 4. a changed source blob ===
+mutating blob of: brain-memory/setup/doctor.sh
+--- 04-changed-source-blob: exit 0
+
+=== 5. long legitimate why-comment admissibility ===
+decisions: 14
+longest block: 58 lines at tests/test_report_content_contract.py start 320
+judgment: legitimate-why
+legitimate-why rows: 14
+other judgments: ['legitimate-why']

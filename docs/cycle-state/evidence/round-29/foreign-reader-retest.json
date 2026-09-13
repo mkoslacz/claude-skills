@@ -1,0 +1,26 @@
+{
+  "defects_from_target_text": [
+    "card IMPL-1 must create `src/new_guard.py`, but its `#### Scope` omits it",
+    "card IMPL-1 must create `src/new_guard.py`, but its agent line omits it"
+  ],
+  "target_guide": "docs/impl-guides/guide-20260101-0900.md",
+  "target_start_profile": "phantom",
+  "command": [
+    "/Users/botmateusz/.claude/skills-runtime/bin/python3",
+    "-m",
+    "unittest",
+    "tests.test_runtime_execution_contract",
+    "tests.test_gate_reader_scope_contract"
+  ],
+  "command_cwd": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+  "environment_binding": {
+    "LIFECYCLE_GATE_SCOPE": "staged-artifact",
+    "LIFECYCLE_GATE_TARGET_ROOT": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-foreign-reader-0mhtixx0",
+    "LIFECYCLE_GATE_STAGED_PATHS": "[\"docs/impl-guides/guide-20260101-0900.md\"]"
+  },
+  "exit": 1,
+  "seconds": 16.002529895980842,
+  "stdout": "",
+  "stderr": ".......................s........s...s......s.s..s...................s.....s...s................................s.sssF.......................................................s........................F\n======================================================================\nFAIL: test_every_prospective_guide_declares_each_required_creation_owner (tests.test_runtime_execution_contract.RuntimeExecutionContractTests.test_every_prospective_guide_declares_each_required_creation_owner)\nRun the creation reader on the live staged-plus-committed guide corpus.\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910/tests/test_runtime_execution_contract.py\", line 6971, in test_every_prospective_guide_declares_each_required_creation_owner\n    self.assertEqual(defects, [], \"\\n\".join(defects))\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Lists differ: ['docs/impl-guides/guide-20260101-0900.md:[652 chars] it'] != []\n\nFirst list contains 7 additional elements.\nFirst extra element 0:\n'docs/impl-guides/guide-20260101-0900.md: guide has no single mandatory Start profile'\n\nDiff is 767 characters long. Set self.maxDiff to None to see it. : docs/impl-guides/guide-20260101-0900.md: guide has no single mandatory Start profile\ndocs/impl-guides/guide-20260101-0900.md: card IMPL-1 has no single valid reasoning tier\ndocs/impl-guides/guide-20260101-0900.md: guide has no single mandatory Start profile\ndocs/impl-guides/guide-20260101-0900.md: execution plan has no wave assignment table\ndocs/impl-guides/guide-20260101-0900.md: wave 1 cannot bind cards because an agent has no valid assignment\ndocs/impl-guides/guide-20260101-0900.md: card IMPL-1 must create `src/new_guard.py`, but its `#### Scope` omits it\ndocs/impl-guides/guide-20260101-0900.md: card IMPL-1 must create `src/new_guard.py`, but its agent line omits it\n\n======================================================================\nFAIL: test_staged_guides_declare_gate_readers (tests.test_gate_reader_scope_contract.StagedGuideAdmissionTests.test_staged_guides_declare_gate_readers)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910/tests/test_gate_reader_scope_contract.py\", line 411, in test_staged_guides_declare_gate_readers\n    self.assertEqual(defects, [])\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^\nAssertionError: Lists differ: ['docs/impl-guides/guide-20260101-0900.md: staged guide is unreadable'] != []\n\nFirst list contains 1 additional elements.\nFirst extra element 0:\n'docs/impl-guides/guide-20260101-0900.md: staged guide is unreadable'\n\n- ['docs/impl-guides/guide-20260101-0900.md: staged guide is unreadable']\n+ []\n\n----------------------------------------------------------------------\nRan 198 tests in 15.535s\n\nFAILED (failures=2, skipped=14)\n",
+  "target_status_unchanged": true
+}

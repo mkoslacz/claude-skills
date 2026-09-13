@@ -1,0 +1,96 @@
+[
+  {
+    "name": "apply-1",
+    "argv": [
+      "python3",
+      "tools/context_budget_rerecord.py",
+      "apply",
+      "--advance-provenance",
+      "--round-label",
+      "29",
+      "--guide",
+      "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md",
+      "--json"
+    ],
+    "exit": 0,
+    "seconds": 1.859,
+    "stdout": "{\n  \"command\": \"apply\",\n  \"exit_status\": 0,\n  \"changed_paths\": [\n    \"tests/fixtures/skill-behaviour/context-budget.json\",\n    \"tests/test_skill_behaviour.py\",\n    \"CLAUDE.md\"\n  ],\n  \"defects\": [],\n  \"provenance\": {\n    \"state\": \"interim_requires_output_commit\",\n    \"verified\": false,\n    \"head\": \"734e58cf7e95cbb561b1015aea68cb5e53b47f59\",\n    \"next_action\": \"Commit the changed context-budget outputs, then rerun apply --advance-provenance to derive and verify their committed HEAD.\"\n  },\n  \"round_label\": \"29\",\n  \"guide\": \"docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md\"\n}\n",
+    "stderr": "",
+    "head": "734e58cf7e95cbb561b1015aea68cb5e53b47f59"
+  },
+  {
+    "name": "commit-1",
+    "argv": [
+      "python3",
+      "tools/lifecycle_gate_dispatch.py",
+      "--root",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+      "--commit-index",
+      "--message-file",
+      "/private/tmp/plumbrule-r29-20260910/wave-2/integration/context-rerecord-1.txt",
+      "--path",
+      "CLAUDE.md",
+      "--path",
+      "tests/fixtures/skill-behaviour/context-budget.json",
+      "--path",
+      "tests/test_skill_behaviour.py"
+    ],
+    "exit": 0,
+    "seconds": 0.434,
+    "stdout": "{\"head\": \"a9e2008d67e29b240c8baad3d850f934a98c061d\", \"paths\": [\"CLAUDE.md\", \"tests/fixtures/skill-behaviour/context-budget.json\", \"tests/test_skill_behaviour.py\"], \"schema\": \"admitted-commit-v1\"}\n",
+    "stderr": "",
+    "head": "a9e2008d67e29b240c8baad3d850f934a98c061d"
+  },
+  {
+    "name": "apply-2",
+    "argv": [
+      "python3",
+      "tools/context_budget_rerecord.py",
+      "apply",
+      "--advance-provenance",
+      "--round-label",
+      "29",
+      "--guide",
+      "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md",
+      "--json"
+    ],
+    "exit": 0,
+    "seconds": 2.621,
+    "stdout": "{\n  \"command\": \"apply\",\n  \"exit_status\": 0,\n  \"changed_paths\": [\n    \"tests/fixtures/skill-behaviour/context-budget.json\"\n  ],\n  \"defects\": [],\n  \"provenance\": {\n    \"state\": \"final_verified\",\n    \"verified\": true,\n    \"head\": \"a9e2008d67e29b240c8baad3d850f934a98c061d\",\n    \"next_action\": null\n  },\n  \"round_label\": \"29\",\n  \"guide\": \"docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md\"\n}\n",
+    "stderr": "",
+    "head": "a9e2008d67e29b240c8baad3d850f934a98c061d"
+  },
+  {
+    "name": "commit-2",
+    "argv": [
+      "python3",
+      "tools/lifecycle_gate_dispatch.py",
+      "--root",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+      "--commit-index",
+      "--message-file",
+      "/private/tmp/plumbrule-r29-20260910/wave-2/integration/context-rerecord-2.txt",
+      "--path",
+      "tests/fixtures/skill-behaviour/context-budget.json"
+    ],
+    "exit": 0,
+    "seconds": 0.414,
+    "stdout": "{\"head\": \"3bee796f493b5570e893599f57e98253811d66c0\", \"paths\": [\"tests/fixtures/skill-behaviour/context-budget.json\"], \"schema\": \"admitted-commit-v1\"}\n",
+    "stderr": "",
+    "head": "3bee796f493b5570e893599f57e98253811d66c0"
+  },
+  {
+    "name": "check",
+    "argv": [
+      "python3",
+      "tools/context_budget_rerecord.py",
+      "check",
+      "--json"
+    ],
+    "exit": 0,
+    "seconds": 1.157,
+    "stdout": "{\n  \"command\": \"check\",\n  \"exit_status\": 0,\n  \"changed_paths\": [],\n  \"defects\": []\n}\n",
+    "stderr": "",
+    "head": "3bee796f493b5570e893599f57e98253811d66c0"
+  }
+]

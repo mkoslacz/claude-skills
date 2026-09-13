@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "python3",
+    "tools/lifecycle_gate_dispatch.py",
+    "--root",
+    ".",
+    "--path",
+    "docs/cycle-state/review-cycle-delivery-20260904-2130-stages-20260904-2130.md",
+    "--execute",
+    "--then-commit",
+    "--message-file",
+    "/private/tmp/plumbrule-r29-20260910/stage-message.txt",
+    "--capture-base",
+    "17ed64f9e68fecce9d4e7d69204f3c99c37a0d5f",
+    "--capture-output",
+    "/private/tmp/plumbrule-r29-20260910/stage-capture.json",
+    "--capture-owner",
+    "orchestrator:stage-r29"
+  ],
+  "exit": 0,
+  "seconds": 43.7483677379787
+}

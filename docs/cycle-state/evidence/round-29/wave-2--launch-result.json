@@ -1,0 +1,32 @@
+{
+  "admission": {
+    "collections": [
+      "/private/tmp/plumbrule-r29-20260910/wave-1/collection.json"
+    ],
+    "status": "fresh"
+  },
+  "agents": [
+    {
+      "agent": "Agent 1",
+      "cards": [
+        "IMPL-1",
+        "IMPL-2",
+        "IMPL-3",
+        "IMPL-4"
+      ],
+      "context": "/private/tmp/plumbrule-r29-20260910/wave-2/records/agent-1-launch-context.json",
+      "effort": "ultra",
+      "model": "gpt-5.6-sol",
+      "record": "/private/tmp/plumbrule-r29-20260910/wave-2/records/agent-1-native.jsonl",
+      "terminal_state": "blocked",
+      "worktree": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/r29-wave-2/agent-1"
+    }
+  ],
+  "base": "861b47ff9a85c977a169945759d3b1d7b8fea838",
+  "calls": "/private/tmp/plumbrule-r29-20260910/wave-2/records/calls.json",
+  "catalogue": "/private/tmp/plumbrule-r29-20260910/wave-2/records/model-list.json",
+  "declaration": "/private/tmp/plumbrule-r29-20260910/wave-2/records/tier-resolution.json",
+  "guide": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910/docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md",
+  "schema": "codex-wave-v1",
+  "wave": 2
+}

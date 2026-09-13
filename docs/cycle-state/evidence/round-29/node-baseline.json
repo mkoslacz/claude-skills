@@ -1,0 +1,13 @@
+{
+  "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "<temporary>/baseline.test.cjs"
+  ],
+  "node_exit": 0,
+  "tap": "TAP version 13\n# Subtest: real portable title\nok 1 - real portable title\n  ---\n  duration_ms: 2.518671\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 179.850757\n",
+  "reported_test_count": null,
+  "failing_test_identities": [],
+  "uncollected_reason": "the command printed no `Ran N tests` line, so nothing in its output reports that a suite ran at all \u2014 an absent interpreter, a shell error, a killed process and a non-`unittest` runner all reach here"
+}

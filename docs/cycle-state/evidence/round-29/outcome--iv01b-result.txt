@@ -1,0 +1,20 @@
+constructed HEAD: 18e670aa19d7733eea3ffbbe096cebf5ca937848
+tracked node test files: 1
+
+=== IV-01 constructed: predicted test IS a real node:test title ===
+status=0
+admitted= True
+refusal_reason= None
+allocation_attempted= True
+allocation_created= True
+verdict= None | reddened= None | predicted= None
+
+=== IV-01 constructed negative control: a title this repository does not declare ===
+status=1
+refusal_reason= estimate-unavailable:invalid probe semantics before allocation: PROBE-NODE-UNKNOWN: predicted-test-unknown: a node test title this repository never declares names no test this repository declares — no Python `test_*` method under tests/ and no `node:test` title in a file `node --test` collects; the prediction describes code that has since been revised
+allocation_attempted= False
+
+=== IV-02: the landed decision row's own shared command at HEAD ===
+  File "/private/tmp/plumbrule-r29-20260910/outcome/iv02.py", line 3, in <module>
+    from tests import test_report_content_contract as r
+ModuleNotFoundError: No module named 'tests'

@@ -1,0 +1,26 @@
+{
+  "branch": "wip/20260910-1238-review-cycle-worker",
+  "base": "861b47ff9a85c977a169945759d3b1d7b8fea838",
+  "head": "7f13b7da96be76565620f28e0eff36e6f34febaa",
+  "paths": [
+    "references/review-cycle-phase-contract.py",
+    "tests/test_codex_thread.py",
+    "tests/test_context_packet.py",
+    "tests/test_launch_preconditions.py",
+    "tests/test_lifecycle_gate_dispatch.py",
+    "tests/test_protected_runtime_record.py",
+    "tests/test_review_cycle_phase_contract.py",
+    "tests/test_round_close.py",
+    "tests/test_runtime_execution_contract.py",
+    "tools/codex_thread.py",
+    "tools/context_packet.py",
+    "tools/launch_preconditions.py",
+    "tools/lifecycle_gate_dispatch.py",
+    "tools/protected_runtime_record.py",
+    "tools/review_evidence.py",
+    "tools/round_close.py"
+  ],
+  "verbatim_proof": true,
+  "status": "clean",
+  "runtime_terminal": "blocked after operator interruption"
+}

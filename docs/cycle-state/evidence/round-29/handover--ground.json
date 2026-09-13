@@ -1,0 +1,9 @@
+{
+  "root": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+  "branch": "codex/review-cycle-r29",
+  "head": "94c6ba1d9b701bc90c85d06fca4a72fc349616fa",
+  "status": "M tests/test_report_content_contract_2.py",
+  "remote": "origin\thttps://github.com/mkoslacz/claude-skills.git (fetch)\norigin\thttps://github.com/mkoslacz/claude-skills.git (push)",
+  "wip_branch": "wip/20260910-1238-review-cycle",
+  "stamp": "20260910-1238"
+}

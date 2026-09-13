@@ -1,0 +1,39 @@
+{
+  "static_trace": {
+    "main_calls_protected_dispatch_prompt": true,
+    "protected_dispatch_prompt_validates_payload": true,
+    "run_thread_receives_that_prompt": true,
+    "binding_required": true
+  },
+  "payload_bytes": 29110,
+  "cases": [
+    {
+      "case": "complete",
+      "exit": 0,
+      "started_calls": 1,
+      "retained_payload_sha256": "4903341b774022a4b266d726d870850435798ae8e1f7886e646d250331be4ece",
+      "diagnostic": ""
+    },
+    {
+      "case": "truncated_prefix",
+      "exit": 1,
+      "started_calls": 0,
+      "retained_payload_sha256": null,
+      "diagnostic": "delegated thread blocked: PROTECTED_PREFIX_INCOMPLETE"
+    },
+    {
+      "case": "changed_source_tuple",
+      "exit": 1,
+      "started_calls": 0,
+      "retained_payload_sha256": null,
+      "diagnostic": "delegated thread blocked: PROTECTED_PAYLOAD_BINDING_MISMATCH"
+    },
+    {
+      "case": "changed_payload_after_preparation",
+      "exit": 1,
+      "started_calls": 0,
+      "retained_payload_sha256": null,
+      "diagnostic": "delegated thread blocked: PROTECTED_PAYLOAD_CHANGED_AFTER_PREPARATION"
+    }
+  ]
+}

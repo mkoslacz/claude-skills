@@ -1,0 +1,28 @@
+clone HEAD: 71be3e68d347024e27c8ebd2c1c6fe5495911625
+design-prototype tracked paths: 0
+node test files tracked: 0
+
+=== IV-01: managed-probe CLI with the cell's own spec ===
+status=1
+--- stdout ---
+{"admission":{"admitted":false,"estimate":null,"free_bytes_after":null,"free_bytes_before":null,"limits":{"max_live_owners":1,"max_managed_bytes":2000000000,"min_free_bytes":5000000000},"live_owners_after":[],"live_owners_before":[],"managed_allocated_bytes_after":0,"managed_allocated_bytes_before":0,"managed_logical_bytes_after":0,"managed_logical_bytes_before":0,"refusal_reason":"estimate-unavailable:invalid probe semantics before allocation: PROBE-NODE-REAL: target-missing: design-prototype/tools/quality/run-node-tests.js is not a regular file in the admitted tree"},"allocation_attempted":false,"allocation_created":false,"base_sha":"71be3e68d347024e27c8ebd2c1c6fe5495911625","batch_evidence":{"automatic_fallback_executed":false,"children_started":0,"children_without_validated_evidence":0,"clock":"time.monotonic","command_action_evidence":"complete","command_actions":0,"duration_seconds":2.3777808679733425,"ended_seconds":995512.786751023,"failed_child_attempts":0,"grouped_fail_stop":false,"known_command_actions":0,"recommendation":null,"reset_count":0,"reset_duration_seconds":0.0,"reset_failures":0,"restorations_verified":0,"specs_planned":1,"specs_skipped":0,"specs_started":0,"s
+--- stderr ---
+
+
+=== IV-03: node --test on the cell's own target, then the three readers ===
+node status=1
+--- node output (first 800 B) ---
+Could not find 'design-prototype/tools/test/review-pages/usecase-contract-metadata.test.js'
+
+reported_test_count= None
+failing_test_identities= []
+uncollected_reason= the command printed no `Ran N tests` line, so nothing in its output reports that a suite ran at all — an absent interpreter, a shell error, a killed process and a non-`unittest` runner all reach here
+
+=== IV-03 companion: the same three readers over a real green node:test TAP run ===
+node status=0
+# tests 1
+# pass 1
+# fail 0
+reported_test_count= 1
+failing_test_identities= []
+uncollected_reason= 

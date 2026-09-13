@@ -1,0 +1,80 @@
+{
+  "unittest": {
+    "argv": [
+      "python3",
+      "-m",
+      "unittest",
+      "tests.test_brain_memory_contract"
+    ],
+    "exit": 0,
+    "tests": 65,
+    "seconds": 67.319
+  },
+  "mypy": {
+    "argv": [
+      "python3",
+      "-m",
+      "mypy",
+      "brain-memory/setup/session_quality.py",
+      "tests/test_brain_memory_contract.py"
+    ],
+    "exit": 0
+  },
+  "ruff": {
+    "argv": [
+      "python3",
+      "-m",
+      "ruff",
+      "check",
+      "brain-memory/setup/session_quality.py",
+      "tests/test_brain_memory_contract.py"
+    ],
+    "exit": 0
+  },
+  "prior_mypy_explicit_test_file": {
+    "exit": 1,
+    "errors": 23,
+    "cause": "JSON helper claimed dict[str, object] despite returning nested json.loads data; corrected helper annotation to dict[str, Any]."
+  },
+  "integration_repairs": {
+    "session-wrap-up/SKILL.md": "F-137: the real write-time caller ran a corpus audit and blocked valid new notes on unrelated YAML failures; route it to the exact new receipt."
+  },
+  "retrieval_budget": {
+    "argv": [
+      "python3",
+      "-m",
+      "unittest",
+      "tests.test_brain_memory_contract.SessionQualityBehaviourTests"
+    ],
+    "exit": 0,
+    "tests": 11,
+    "seconds": 5.283
+  },
+  "note_health_scope": {
+    "argv": [
+      "python3",
+      "-m",
+      "unittest",
+      "tests.test_brain_memory_contract.BrainMemoryContractTests"
+    ],
+    "exit": 0,
+    "tests": 17,
+    "seconds": 5.242
+  },
+  "lexical_budget": {
+    "argv": [
+      "python3",
+      "-m",
+      "unittest",
+      "tests.test_brain_memory_setup_contract.BrainMemorySetupContractTests.test_retrieval_falls_back_without_claiming_freshness_or_supersession"
+    ],
+    "exit": 0,
+    "tests": 1,
+    "seconds": 0.392,
+    "initial_test_attempt": {
+      "exit": 1,
+      "errors": 1,
+      "cause": "New test used nonexistent self.vault; corrected to a disposable copy of VAULT. No fixture or real vault was written."
+    }
+  }
+}

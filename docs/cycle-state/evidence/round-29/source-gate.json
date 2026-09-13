@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "python3",
+    "tools/lifecycle_gate_dispatch.py",
+    "--root",
+    ".",
+    "--path",
+    "docs/audits/operator-findings-20260910-0900-flow-enforcement.md",
+    "--execute",
+    "--then-commit",
+    "--message-file",
+    "/private/tmp/plumbrule-r29-20260910/source-message.txt",
+    "--capture-base",
+    "ff643f49906eb20c26c59a5648807c66b57227aa",
+    "--capture-output",
+    "/private/tmp/plumbrule-r29-20260910/source-capture.json",
+    "--capture-owner",
+    "orchestrator:intake-r29"
+  ],
+  "exit": 0,
+  "seconds": 26.99805632000789
+}

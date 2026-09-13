@@ -1,0 +1,128 @@
+{
+  "judgments": [
+    {
+      "rule": "Think Before Coding",
+      "subject": "hooks/pre-commit interpreter resolution and tools/review_evidence.py _approximate_metrics",
+      "decision": "pass",
+      "evidence": "Two assumptions were stated and then measured rather than left implicit. The first hook draft assumed the python3 on PATH runs the toolkit and swallowed the dispatcher failure; on the bot host /usr/bin/python3 cannot import markdown_it and an ordinary source commit passed (test_real_hook_refuses_an_ordinary_source_commit_and_names_both_routes failed there), so hooks/pre-commit now names PLUMBRULE_PYTHON and fails closed, pinned by test_the_hook_refuses_rather_than_admits_when_its_interpreter_cannot_plan. The first tools/review_evidence.py approximation assumed one comment grammar for every non-Python file; this delivery's own measurement read brain-memory/setup/setup.sh as 489 comment lines of 552 because a shell glob opened a C block comment, so the grammar is now per suffix and the shell control in tests/test_review_evidence.py pins it."
+    },
+    {
+      "rule": "Simplicity First",
+      "subject": "tools/lifecycle_gate_dispatch.py admitted_commit and tools/round_close.py render_progress",
+      "decision": "pass",
+      "evidence": "The checked commit route is two functions over the existing index reader and _GUARD_MODULE._git in tools/lifecycle_gate_dispatch.py, with no new state file, marker or registry; tools/codex_wave.py, tools/round_close.py and tools/wave_driver.py call it instead of growing their own commit code. render_progress in tools/round_close.py derives its eleven rows from finding_guard.py cards/open and the committed reports through one frozen dataclass; its size follows the display progress-status/SKILL.md already publishes, not a new abstraction."
+    },
+    {
+      "rule": "Surgical Changes",
+      "subject": "the declared integration repairs beside the Agent 1 line: tools/codex_wave.py, tests/test_gate_reader_scope_contract.py and the six whole-tree test modules",
+      "decision": "pass",
+      "evidence": "Every path outside the guide's Agent 1 line carries its measured reason in the collection: tools/codex_wave.py and tests/test_codex_wave.py because the writer route must take the checked commit, tests/test_gate_reader_scope_contract.py because the F-136 retest found a second reader of the toolkit checkout, and tests/test_brain_memory_contract.py, tests/test_dependency_contract.py, tests/test_managed_probe_entrypoint_contract.py, tests/test_probe_runner.py, tests/test_report_content_contract_2.py and tests/test_memory_curate_terminal_gate.py because the first whole-tree run named them. No assertion, guard or floor was removed and no untouched module was reformatted."
+    },
+    {
+      "rule": "Goal-Driven Execution",
+      "subject": "IMPL-1 DoD 3 and the live protected chain behind tools/context_packet.py and tools/codex_thread.py",
+      "decision": "needs-change",
+      "evidence": "The payload constructor, the dispatch validation and the v2 binding in tools/context_packet.py, tools/codex_thread.py and tools/protected_runtime_record.py are proven only against the recording fake transport in tests/test_codex_thread.py; the DoD line that the actual first reviewer of this delivery uses the route and that its launch evidence identifies the sent bytes is still owed, as is F-139's live read-only chain. The fresh independent verifier launch is the reading that closes or fails it, and this report does not claim it."
+    }
+  ],
+  "comment_decisions": [
+    {
+      "path": "tests/test_report_content_contract.py",
+      "start": 320,
+      "lines": 58,
+      "judgment": "legitimate-why",
+      "decision": "Keep: the block records why the named-model rule derives its subject set, boundary and exception shape from Git rather than a path list; the round-29 review-evidence rule copies that shape."
+    },
+    {
+      "path": "tests/test_runtime_execution_contract.py",
+      "start": 3156,
+      "lines": 54,
+      "judgment": "legitimate-why",
+      "decision": "Keep: the block carries the measured Node-title vocabulary reasoning (357 printed titles, four one-word subtests) that no assertion could restate."
+    },
+    {
+      "path": "tests/test_gate_reader_scope_contract.py",
+      "start": 606,
+      "lines": 38,
+      "judgment": "legitimate-why",
+      "decision": "Keep: the block states the two-property membership rule of the corpus-sweep reader and why either property alone over-reaches."
+    },
+    {
+      "path": "tools/lifecycle_gate_dispatch.py",
+      "start": 193,
+      "lines": 37,
+      "judgment": "legitimate-why",
+      "decision": "Keep: the block records the OP-02 decision to keep three gate passes and the measured cost cut, beside the selector that pays for it."
+    },
+    {
+      "path": "tests/test_lifecycle_gate_dispatch.py",
+      "start": 2169,
+      "lines": 31,
+      "judgment": "legitimate-why",
+      "decision": "Keep: the residue table's classes and revisit conditions are the disclosure IV-37 demanded; round 29 removed two resolved rows and left the rationale."
+    },
+    {
+      "path": "tools/probe_runner.py",
+      "start": 299,
+      "lines": 25,
+      "judgment": "legitimate-why",
+      "decision": "Keep: the block explains the anchored node:test title regex and the measured 364-of-365 static-title coverage that justifies dropping template literals."
+    },
+    {
+      "path": "tools/round_close.py",
+      "start": 1420,
+      "lines": 9,
+      "judgment": "legitimate-why",
+      "decision": "Keep: the round-29 renderer header says what the display derives from and that nothing is estimated; it is the contract the tests read."
+    },
+    {
+      "path": "tests/test_codex_wave.py",
+      "start": 45,
+      "lines": 10,
+      "judgment": "legitimate-why",
+      "decision": "Keep: the block explains why the integration record must be a real report and why the write sites are literal constants."
+    },
+    {
+      "path": "tools/codex_wave.py",
+      "start": 783,
+      "lines": 5,
+      "judgment": "legitimate-why",
+      "decision": "Keep: the five lines say why the producing commit takes the checked route and that the hook is a declared route, not a bypass."
+    },
+    {
+      "path": "tools/wave_driver.py",
+      "start": 89,
+      "lines": 7,
+      "judgment": "legitimate-why",
+      "decision": "Keep: the constant's comment carries the measured 957,849 B refusal that fixed its value."
+    },
+    {
+      "path": "tools/context_packet.py",
+      "start": 205,
+      "lines": 5,
+      "judgment": "legitimate-why",
+      "decision": "Keep: the block explains the positional rev-parse contract that the unpacking below depends on."
+    },
+    {
+      "path": "brain-memory/setup/lib.sh",
+      "start": 1,
+      "lines": 11,
+      "judgment": "legitimate-why",
+      "decision": "Keep: the header explains why three scripts share one definition point and that the file is sourced, never executed."
+    },
+    {
+      "path": "brain-memory/setup/doctor.sh",
+      "start": 423,
+      "lines": 10,
+      "judgment": "legitimate-why",
+      "decision": "Keep: the block explains why each semantic layer prints its own verdict and warns rather than fails."
+    },
+    {
+      "path": "brain-memory/setup/setup.sh",
+      "start": 1,
+      "lines": 3,
+      "judgment": "legitimate-why",
+      "decision": "Keep: the three-line header names the script's role; after the shell grammar repair it is the file's longest comment block, so no what-comment is hidden behind it."
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+ "A": ["tools/review_evidence.py", "tests/test_review_evidence.py", "tests/test_report_content_contract.py", "tests/test_tests_review_contract.py", "start-impl/SKILL.md", "impl-verify/SKILL.md", "extended-code-review/SKILL.md", "latest-changes-review/SKILL.md", "references/review-areas.md", "references/worker-execution-protocol.md"],
+ "B": ["tests/test_runtime_execution_contract.py", "tests/test_gate_reader_scope_contract.py"],
+ "C": ["references/runtime-execution.md", "tools/context_packet.py"],
+ "D": ["tools/lifecycle_gate_dispatch.py", "tools/codex_wave.py", "tools/round_close.py", "tools/wave_driver.py", "hooks/pre-commit", "tests/test_lifecycle_gate_dispatch.py", "tests/test_wave_driver.py", "tests/test_codex_wave.py", "tests/test_round_close.py", "references/continuous-mode.md", "references/prototype-delivery-phase-machine.md", "progress-status/SKILL.md", "review-cycle/SKILL.md"],
+ "E": ["tests/test_brain_memory_contract.py", "tests/test_dependency_contract.py", "tests/test_managed_probe_entrypoint_contract.py", "tests/test_probe_runner.py", "tests/test_report_content_contract_2.py", "tests/test_memory_curate_terminal_gate.py"],
+ "F": ["CLAUDE.md"]
+}

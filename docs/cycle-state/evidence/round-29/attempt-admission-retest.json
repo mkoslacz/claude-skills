@@ -1,0 +1,37 @@
+{
+  "schema": "round-close-replay-v1",
+  "guide": "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md",
+  "phase": "implement",
+  "previous_observation": [
+    "27",
+    "28",
+    "outcome review",
+    "`e791e8309e6d97aec25c7509e5d5564b30a60c4322b4c3c9aa7cebe6669916d9` \u00b7 47"
+  ],
+  "committed_ledger_cost": {
+    "ledger_path": "docs/cycle-state/review-cycle-delivery-20260904-2130-ledger-20260904-2130.md",
+    "ledger_commit": "9803b6e95d19e1c8bda408586b98ad0d5b953e54",
+    "ledger_sha256": "716792509892d04225216652b2fb5ce3aa9fa07eb1e952f0e48ff0fc3c4b25a2",
+    "spent_rounds": 28
+  },
+  "prior_verdict": "unavailable",
+  "inherited_verification_head": null,
+  "blocked": null,
+  "admission": {
+    "guide": "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md",
+    "delivery_round": 29,
+    "round_bound": 50,
+    "attempted_cards": [
+      "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-1",
+      "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-2",
+      "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-3",
+      "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-4",
+      "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-5",
+      "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md#IMPL-6"
+    ]
+  },
+  "committed_ledger_spent_rounds": 28,
+  "next_delivery_round": 29,
+  "budget_consistent": true,
+  "source_head": "9803b6e95d19e1c8bda408586b98ad0d5b953e54"
+}

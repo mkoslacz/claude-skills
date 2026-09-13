@@ -1,0 +1,12 @@
+docs(runtime): describe the protected dispatch payload route
+
+IMPL-1 of docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md.
+references/runtime-execution.md documents the protected-dispatch-request-v1
+and protected-payload-binding-v1 route, the direct-protected-admission-v2
+binding and the opaque-ciphertext boundary the worker implemented in
+tools/context_packet.py, tools/codex_thread.py and
+tools/protected_runtime_record.py. In tools/context_packet.py the worker's
+`payload` name collided with the dict it returned; `prompt_bytes` restores
+`python3 -m mypy` to clean without changing behaviour.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>

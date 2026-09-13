@@ -1,0 +1,11 @@
+docs: record the round-29 implementation report with its diff-bound review evidence
+
+Six cards implemented at 9803b6e9 with the full 12-command release block green
+(Ran 3602 tests in 303.5s across 58 modules, 0 failed). The report carries the
+four worker-terminal receipts, the wave-2 collection with seventeen declared
+integration paths, the Git-recomputed `review-evidence-v1` record over
+eb47b34b..9803b6e9 with four judgments and fourteen comment decisions, and the
+deviations of an interrupted writer completed by the root. Independent
+verification and outcome review remain owed; no cycle-wide success is claimed.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>

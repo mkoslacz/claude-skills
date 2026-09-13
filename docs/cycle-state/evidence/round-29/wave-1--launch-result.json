@@ -1,0 +1,40 @@
+{
+  "admission": {
+    "collections": [],
+    "skip_reason": "First implementation wave of the committed new guide; no prior worker exists to collect. D-64 records the separate measured budget-resume defect; no protected reviewer is being launched.",
+    "status": "skipped"
+  },
+  "agents": [
+    {
+      "agent": "Agent 5",
+      "cards": [
+        "IMPL-5"
+      ],
+      "context": "/private/tmp/plumbrule-r29-20260910/wave-1/records/agent-1-launch-context.json",
+      "effort": "ultra",
+      "model": "gpt-5.6-sol",
+      "record": "/private/tmp/plumbrule-r29-20260910/wave-1/records/agent-1-native.jsonl",
+      "terminal_state": "complete",
+      "worktree": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/r29-wave-1/agent-1"
+    },
+    {
+      "agent": "Agent 6",
+      "cards": [
+        "IMPL-6"
+      ],
+      "context": "/private/tmp/plumbrule-r29-20260910/wave-1/records/agent-2-launch-context.json",
+      "effort": "ultra",
+      "model": "gpt-5.6-sol",
+      "record": "/private/tmp/plumbrule-r29-20260910/wave-1/records/agent-2-native.jsonl",
+      "terminal_state": "complete",
+      "worktree": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/r29-wave-1/agent-2"
+    }
+  ],
+  "base": "eb47b34b6d4656a3d3d185de835aa03e363e3a06",
+  "calls": "/private/tmp/plumbrule-r29-20260910/wave-1/records/calls.json",
+  "catalogue": "/private/tmp/plumbrule-r29-20260910/wave-1/records/model-list.json",
+  "declaration": "/private/tmp/plumbrule-r29-20260910/wave-1/records/tier-resolution.json",
+  "guide": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910/docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md",
+  "schema": "codex-wave-v1",
+  "wave": 1
+}

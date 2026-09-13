@@ -1,0 +1,48 @@
+hooksPath: hooks
+start HEAD: 71be3e68d347024e27c8ebd2c1c6fe5495911625
+1 ordinary source-only commit              exit=1   head=71be3e6 (unchanged)
+pre-commit: staged source was not admitted by lifecycle_gate_dispatch.py:
+2 admitted source commit                   exit=0   head=45673a6 (MOVED)
+ 1 file changed, 2 insertions(+)
+{"capture_path": "/private/tmp/plumbrule-r29-20260910/outcome/op02/capture-02.json", "disposition": "exact", "gates": ["lossless", "python-integration", "shell-integration", "node-integration"], "paths": [{"blob": "689a623469db02b0b0d70054f66023d36091e883", "change": "M", "parse_shape": "non-lifecycle repository path", "path": "tools/round_close.py", "reason": "recognized executable path selects the full integration block", "role": "executable"}], "reasons": [], "resolved_commit": "45673a6f79f4ece58557b5c7b2a6feb8d668400a"}
+45673a6f79f4ece58557b5c7b2a6feb8d668400a
+3 failing gate                             exit=1   head=45673a6 (unchanged)
+  ERROR: test_the_reading_at_guide_time_follows_the_round_record_emission (tests.test_continuous_mode_contract.ProgressStatusDisplayTests.test_the_reading_at_guide_time_follows_the_round_record_emission)
+dispatcher refused: commit requires a complete successful gate plan
+{"disposition": "exact", "gates": ["lossless", "python-integration", "shell-integration", "node-integration"], "paths": [{"blob": "ca69d2642458e3928da1dd8daa0fa29b68fa03c1", "change": "M", "parse_shape": "non-lifecycle repository path", "path": "tools/round_close.py", "reason": "recognized executable path selects the full integration block", "role": "executable"}], "reasons": []}
+4a gate-only exit=0
+4 staged bytes changed after gate          exit=0   head=45673a6 (unchanged)
+{"disposition": "exact", "gates": ["lossless", "python-integration", "shell-integration", "node-integration"], "paths": [{"blob": "2b3ca365ac9b25e50e2932f1032dd2ef3a5fdc25", "change": "M", "parse_shape": "non-lifecycle repository path", "path": "tools/round_close.py", "reason": "recognized executable path selects the full integration block", "role": "executable"}], "reasons": []}
+5 resume-from-Git progress exit=0
+{"display":"# Progress — operator-findings-20260904-2115-session-close-impl-guide-20260904-2155\n\n**ELI5:** wave 2 of 2, 6 of 6 cards independently verified; 6 attempted; no round is running\n**Toolkit version:** 15.0.0\n**Read at:** 45673a6f79f4ece58557b5c7b2a6feb8d668400a — branch wip/20260910-1238-review-cycle, worktree clean\n**Guide:** `docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md`\n**Chain root:** `docs/impl-guides/operator-findings-20260904-2115-session-close-impl-guide-20260904-2155.md`\n**Chain head:** `docs/impl-guides/round-29-flow-enforcement-impl-gui
+6 progress rendering exit=0
+# Progress — operator-findings-20260904-2115-session-close-impl-guide-20260904-2155
+
+**ELI5:** wave 2 of 2, 6 of 6 cards independently verified; 6 attempted; no round is running
+**Toolkit version:** 15.0.0
+**Read at:** 45673a6f79f4ece58557b5c7b2a6feb8d668400a — branch wip/20260910-1238-review-cycle, worktree clean
+**Guide:** `docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md`
+**Chain root:** `docs/impl-guides/operator-findings-20260904-2115-session-close-impl-guide-20260904-2155.md`
+**Chain head:** `docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910-verify-report-20260910-2029.md`
+**Card source:** finding_guard.py cards
+**Delegated implementer:** wave 1 and wave 2: Codex via the native `app-server` route (`codex-cli 0.154.0`, standalone `/Users/botmateusz/.codex/packages/standalone/current/bin/codex`), one isolated worktree per agent under `/Users/botmateusz/workspaces/claude/claude-skills-worktrees/r29-wave-{1,2}/`; wave 3 (root integration): the orchestrating Claude Code session (`claude-fable-5-1`) editing in a local worktree and executing every measurement over SSH in the bot host's authoritative worktree `/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910` (Python 3.14.5 venv, ruff 0.16.2, coverage 7.15.4, mypy 2.3.0, Node v22.22.3); no fallback recorded
+**Implementation-agent stats:** operator-findings-20260904-2115-session-close-impl-guide-20260904-2155-impl-report-20260904-2240: Workstream A — tier `high`, profile `default`, default rung. Resolved to model **`opus`** (the harness alias; the session's exact model id is `claude-opus-5`) and effort **`xhigh`**, both passed **per-agent** on the launch call, not inherited from the orchestrating session. The pre-launch `tier-resolution-v1` record declared them before the launch. **The harness's own launch record carries the model and not the effort**, so `tools/tier_honouring.py check` could compare only half the pair and returned `refused` rather than `agree`; that is a property of the record the harness writes, not a degradation of this launch, and it is recorded as F-04. No card resolved off-table, no mixed bundle, no uplift.; round-29-flow-enforcement-impl-guide-20260910-0910-impl-report-20260910-1919: Workstreams E and F / `IMPL-5`, `IMPL-6` (wave 1): `high/default` resolved by the launch file to `gpt-5.6-sol` at `ultra` for Agents 5 and 6; Workstream A / `IMPL-1`..`IMPL-4` (wave 2): `high/default` resolved to `gpt-5.6-sol` at `ultra` for Agent 1, interrupted; root integration: the orchestrating session's own model `claude-fable-5-1` at the operator's live session effort, not read from settings
+**Other-agent stats:** operator-findings-20260904-2115-session-close-impl-guide-20260904-2155-verify-report-20260906-0040: verifier — task class `independent verification`, authority `final`, route `standard/promoted`, tier `high`, profile `default`, model `claude-opus-5`, effort `xhigh`, read from this verifier's own native record by `ADAPTERS['claude'].launch_coordinates`, not typed. The final implementing rung recorded by the implementation report is tier `high` / profile `default` / model `opus` (`claude-opus-5`) / effort `xhigh`; the verifier's rung is the same model at the same effort under `final` authority, so it is at least as strong and never `economy`.; round-29-flow-enforcement-impl-guide-20260910-0910-verify-report-20260910-2029: this verifier — task class `verification`, authority `final`, route `standard/promoted`, tier `high`, profile `default`, model `claude-opus-5`, effort `xhigh`, both read from this verifier's own native record (`message.model` and top-level `effort` on its `assistant` records, 316 of them, all `claude-opus-5`/`xhigh`) rather than typed. The final implementing rung recorded by the implementation report is tier `high` / profile `default` resolved to `gpt-5.6-sol` at `ultra` for the wave-1 and wave-2 writers, and the orchestrating session's own `claude-fable-5-1` at the operator's live session effort for the root integration. My rung is the same `high` tier at the strongest effort this launch call accepts, under `final` authority, and is never `economy`; the writers ran in the other runtime, which the runtime record map in `references/runtime-execution.md` admits explicitly — "a handover whose writers ran in an earlier session, or in the other runtime, reads each side with that runtime's own adapter". The code-owned admission below consumed both sides and exited 0.
+
+| Level | Position | Done | Of | % | Read from | Unavailable — reason |
+|---|---|---:|---:|---:|---|---|
+| plan | operator-findings-20260904-2115-session-close-impl-guide-20260904-2155 | 6 | 6 | 100% | finding_guard.py cards | — |
+| wave / stage | 2 of 2 | 4 | 4 | 100% | card `**Wave:**` field | — |
+| repair round | 29 of 50 | 2 | 2 | 100% | `**Delivery round:**` field of the newest report | — |
+| outcome round | round-29-flow-enforcement-impl-guide-20260910-0910-verify-report-20260910-2029 | 0 | 1 | 0% | goal doc `**Source reports:**` ∪ outcome `**Closing report:**` | — |
+| cards | round-29-flow-enforcement-impl-guide-20260910-0910-verify-report-20260910-2029 | 6 | 6 | 100% | `## Card results` ∪ `## Card verification` | — |
+| open — repository | /private/tmp/plumbrule-r29-20260910/outcome/op02/repo | 42 | — | — | finding_guard.py open | — |
+| open — this cycle | review-cycle-delivery-20260904-2130 | 3 | 53 | 6% | source rows plus IV/EFF with the exact Parent cycle ∩ `finding_guard.py open` | — |
+| taken this round | round-29-flow-enforcement-impl-guide-20260910-0910-impl-report-20260910-1919 | 6 | 6 | 100% | newest report's own `## Card results` | — |
+| closed this cycle | round-29-flow-enforcement-impl-guide-20260910-0910-verify-report-20260910-2029 | 6 | 6 | 100% | cumulative `verified` union | — |
+| added this cycle | — | — | — | — | `entered(n)` since the First guide | unavailable — exact entered(n) history lives in the iteration ledger's retained snapshots, not in the committed reports this renderer reads |
+| rounds | 2 done / 0 running / unavailable planned | 2 | — | — | delivery-round identity ∪ decision register | planned is unavailable — the decision register encodes no machine-derived pending count |
+
+Rounds detail: round 1: done — operator-findings-20260904-2115-session-close-impl-guide-20260904-2155-impl-report-20260904-2240; round 2: done — round-29-flow-enforcement-impl-guide-20260910-0910-impl-report-20260910-1919
+Card outcomes: verified 6. Open IV: 27. Open EFF: 6.
+final HEAD: 45673a6f79f4ece58557b5c7b2a6feb8d668400a

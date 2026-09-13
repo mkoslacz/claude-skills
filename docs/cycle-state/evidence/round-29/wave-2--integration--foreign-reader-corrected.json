@@ -1,0 +1,26 @@
+{
+  "variant": "corrected",
+  "toolkit_head": "9803b6e95d19e1c8bda408586b98ad0d5b953e54",
+  "toolkit_dirty_paths": [],
+  "header_defects": [],
+  "direct_reader_defects": [],
+  "target_guide": "docs/impl-guides/guide-20260101-0900.md",
+  "command": [
+    "/Users/botmateusz/.claude/skills-runtime/bin/python3",
+    "-m",
+    "unittest",
+    "tests.test_runtime_execution_contract",
+    "tests.test_gate_reader_scope_contract"
+  ],
+  "command_cwd": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+  "environment_binding": {
+    "LIFECYCLE_GATE_SCOPE": "staged-artifact",
+    "LIFECYCLE_GATE_TARGET_ROOT": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-foreign-control-125w3mvl",
+    "LIFECYCLE_GATE_STAGED_PATHS": "[\"docs/impl-guides/guide-20260101-0900.md\"]"
+  },
+  "exit": 0,
+  "seconds": 15.003850438981317,
+  "stdout": "",
+  "stderr": ".......................s........s...s......s.s..s...................s.....s...s................................s.sss........................................................s.........................\n----------------------------------------------------------------------\nRan 198 tests in 14.557s\n\nOK (skipped=14)\n",
+  "target_status_unchanged": true
+}

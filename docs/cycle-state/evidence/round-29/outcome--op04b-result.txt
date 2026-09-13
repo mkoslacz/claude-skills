@@ -1,0 +1,15 @@
+=== 4a. one reviewed path's blob_oid altered ===
+--- 04a-blob-oid: exit 1
+review evidence blocked: review measurement differs from the Git-backed base/head recomputation
+
+=== 4b. one reviewed path's blob sha256 altered ===
+--- 04b-blob-sha256: exit 1
+review evidence blocked: review measurement differs from the Git-backed base/head recomputation
+
+=== 4c. one reviewed path's comment metrics altered ===
+--- 04c-blob-metrics: exit 1
+review evidence blocked: review measurement differs from the Git-backed base/head recomputation
+
+=== 4d. a reviewed source path dropped from the record ===
+--- 04d-path-dropped: exit 1
+review evidence blocked: review measurement differs from the Git-backed base/head recomputation

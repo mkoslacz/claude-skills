@@ -1,0 +1,7 @@
+chore(context): advance the context-budget provenance to the round-29 outputs
+
+Pass two of `tools/context_budget_rerecord.py apply --advance-provenance`:
+the provenance pair now names the committed interim outputs, verified by the
+fixture provenance reader against the live re-measure.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>

@@ -1,0 +1,22 @@
+feat(flow): route source commits, closeout and progress through the dispatcher
+
+IMPL-2 of docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md.
+tools/lifecycle_gate_dispatch.py gains the checked verbatim commit route
+(`--commit-index --message-file`, admitted-commit-v1) that refuses a missing
+message, an empty declaration or an index that differs from the declaration.
+hooks/pre-commit asks the dispatcher for the staged plan on every commit,
+refuses executable roles by naming both admitted routes, and fails closed when
+its interpreter (PLUMBRULE_PYTHON, else python3) cannot derive the plan.
+tools/codex_wave.py, tools/round_close.py and tools/wave_driver.py take that
+route for the producing, integration and final commits; tools/round_close.py
+renders the full derived progress display (`progress`, `observe
+--progress-render`) from committed lifecycle artifacts. Documentation in
+references/continuous-mode.md, references/prototype-delivery-phase-machine.md,
+progress-status/SKILL.md and review-cycle/SKILL.md; the progress-status
+finding_guard recipe names the resolved toolkit, and
+tests/test_lifecycle_gate_dispatch.py drops the two resolved residue rows.
+
+Integration repairs outside the card's Scope: tools/codex_wave.py and
+tests/test_codex_wave.py (the writer route and its refusal expectations).
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>

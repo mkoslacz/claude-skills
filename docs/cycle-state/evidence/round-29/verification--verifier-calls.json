@@ -1,0 +1,79 @@
+[
+  {
+    "runtime": "claude",
+    "provenance": "verification",
+    "record": "/Users/mkoslacz/.claude/projects/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/subagents/workflows/wf_18665cfe-e7a/agent-a368a6e71b756dad8.jsonl",
+    "arguments": {
+      "model": "claude-opus-5",
+      "effort": "xhigh"
+    },
+    "orchestrator_runtime": "claude",
+    "execution_runtime": "claude",
+    "launch_call": "Claude Code Workflow agent(prompt=<bound payload>, {model: 'opus', effort: 'xhigh', isolation: 'worktree', label: 'impl-verify round 29'})",
+    "dispatch_payload_binding": {
+      "envelope_sha256": "88385889c0a55e417395f4480f4a265c761ca39a16999b6aeb75276d3de8e50d",
+      "expected_base": "0a64099702725d170617b5378a5fe4be8b693b9b",
+      "instruction_sha256": "999d82cb889062730a1c572503126f35c2704d2e06fe5e72d87edf3bcdd6e762",
+      "native_message": "opaque",
+      "payload_bytes": 42281,
+      "payload_encoding": "plaintext-utf8",
+      "payload_sha256": "84f47114f6cf1d39bc57c17d71d3cfecfaff26c83b55f0d53f2111fd9917f1c1",
+      "protocol_sha256": "ab8db6cb12da7ba31a78774b998a33e2436db667f18ca8602f36b481b2c8c660",
+      "schema": "protected-payload-binding-v1",
+      "source_tuple": [
+        {
+          "bytes": 44516,
+          "path": "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md",
+          "sha256": "1e12a73b1ebe6ccc2be2bb28993600f3e74e5db674c1314c21ccc9043a6a7c4b"
+        },
+        {
+          "bytes": 95102,
+          "path": "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910-impl-report-20260910-1919.md",
+          "sha256": "71a8c6dd1585ea0ea1154b1a092dcaa8dc27b7284bd9a9dacc8a5085da71b0ab"
+        },
+        {
+          "bytes": 12329,
+          "path": "docs/audits/operator-findings-20260910-0900-flow-enforcement.md",
+          "sha256": "3f425ba0da8f17f9bf7c7017052574a925200d3333808fc8ad3c9e077e6ddd27"
+        },
+        {
+          "bytes": 24738,
+          "path": "docs/audits/vault-review-report-v1.md",
+          "sha256": "70a0da8d809f3b6e4c8104cc16b1361b2f3d5a4db55be4ecbabc34f56532dd19"
+        },
+        {
+          "bytes": 60340,
+          "path": "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-verify-report-20260831-2049-iv-guide-20260831-2118-verify-report-20260831-2339.md",
+          "sha256": "f5a8fdb3a52de694fda0794f9170ab430d853cdb1cd8c67bb4a171ae6788d023"
+        },
+        {
+          "bytes": 5514,
+          "path": "docs/impl-guides/operator-findings-20260904-2115-session-close-impl-guide-20260904-2155-goal.md",
+          "sha256": "736a42fd4f3a766385822a5af30714a96b221d4eb84d86e1c3826a0cf1c9ab08"
+        },
+        {
+          "bytes": 26912,
+          "path": "docs/impl-guides/operator-findings-20260904-2115-session-close-impl-guide-20260904-2155.md",
+          "sha256": "93064627b74215994b6a005be236449647a47decacf967a47fcb6dd96c16fe0c"
+        },
+        {
+          "bytes": 12020,
+          "path": "docs/impl-guides/review-cycle-delivery-20260904-2130.md",
+          "sha256": "f556058c3d72eec286da343d3e271571dd5d9f7a34b32998495f43f7d8b09889"
+        }
+      ],
+      "toolkit_root": "/Users/mkoslacz/Workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910"
+    },
+    "delivered_message": {
+      "bytes": 42714,
+      "sha256": "3b7a9ab9bd7a969b0b13f81612027f985e1605a12383078b7cb9863067e98c77",
+      "bound_payload_is_exact_prefix": true,
+      "transport_suffix": {
+        "bytes": 433,
+        "sha256": "8328cdfafd64dba1c995c950aa8758eeb1db353abb64a2e3d8972ba2a12aff18",
+        "text": "\n\n---\nYou are running in an isolated git worktree at `/Users/mkoslacz/Workspaces/claude/claude-skills/.claude/worktrees/wf_18665cfe-e7a-1` (a separate working copy of the repo). Changes you make here do NOT affect the main working directory (`/Users/mkoslacz/Workspaces/claude/claude-skills`) or other agents. Work normally \u2014 the worktree will be cleaned up automatically if you made no changes, or preserved for review if you did.",
+        "origin": "Claude Code Workflow harness isolation notice appended after the bound payload"
+      }
+    }
+  }
+]

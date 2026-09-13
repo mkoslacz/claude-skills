@@ -1,0 +1,19 @@
+feat(review): bind Karpathy and comment review evidence to the reviewed diff
+
+IMPL-4 of docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md.
+tools/review_evidence.py gains the typing repair its draft lacked; the new
+tests/test_review_evidence.py covers measurement, source metrics, record
+validation, empty diffs, report extraction and the CLI.
+tests/test_report_content_contract.py requires a Git-recomputed
+`## Diff review evidence` record on implementation, verification and review
+reports added after 2c8dbf64 and refuses removed measurements, stale blobs,
+copied records and truncated judgments. start-impl, impl-verify,
+extended-code-review and latest-changes-review carry the section;
+references/review-areas.md reads the comment lens through the shipped tool,
+and the review-areas and worker-execution-protocol recipes name the resolved
+toolkit. tests/test_tests_review_contract.py pins the tool-backed lens.
+
+Root integration by the orchestrator over the interrupted worker's draft
+(7f13b7d), which is retained verbatim.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>

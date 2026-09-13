@@ -1,0 +1,32 @@
+{
+  "schema": "r29-outcome-inputs-v1",
+  "expected_base": "71be3e68d347024e27c8ebd2c1c6fe5495911625",
+  "round_range": "eb47b34b6d4656a3d3d185de835aa03e363e3a06..71be3e68d347024e27c8ebd2c1c6fe5495911625",
+  "guide": "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md",
+  "closing_report": "docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910-verify-report-20260910-2029.md",
+  "source_reports": [
+    "docs/audits/operator-findings-20260910-0900-flow-enforcement.md",
+    "docs/audits/vault-review-report-v1.md",
+    "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-verify-report-20260831-2049-iv-guide-20260831-2118-verify-report-20260831-2339.md"
+  ],
+  "goal_doc": "docs/impl-guides/operator-findings-20260904-2115-session-close-impl-guide-20260904-2155-goal.md",
+  "first_guide": "docs/impl-guides/operator-findings-20260904-2115-session-close-impl-guide-20260904-2155.md",
+  "parent_cycle": "docs/impl-guides/review-cycle-delivery-20260904-2130.md",
+  "local_scratch": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-outcome",
+  "collection": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-outcome/collection.json",
+  "collection_command_text": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-outcome/collection-command.txt",
+  "verifier_calls": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-outcome/verifier-calls.json",
+  "admission_probe": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-outcome/admission-probe.json",
+  "launch_preconditions": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-outcome/launch-preconditions.json",
+  "preflight_result": "/private/tmp/claude-501/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/scratchpad/r29-outcome/preflight-result.json",
+  "execution_owner": "outcome:r29-claude-20260913",
+  "verdict_owner": "verdict:r29-outcome-claude-20260913",
+  "bot": {
+    "ssh": "botmateusz@macbook-bot-mateusz",
+    "worktree": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+    "scratch": "/private/tmp/plumbrule-r29-20260910/outcome",
+    "env": "export PATH=/Users/botmateusz/.claude/skills-runtime/bin:/usr/local/opt/node@22/bin:/Users/botmateusz/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin; export PYTHONPATH=/Users/botmateusz/.claude/skills-runtime/lib/python3.14/site-packages; unset VIRTUAL_ENV",
+    "vault_root": "/Users/botmateusz/workspaces/obsidian/brain"
+  },
+  "prior_outcome_report_shape": "docs/audits/outcome-review-operator-findings-20260908-2230-round-25-package-20260910-0746.md"
+}

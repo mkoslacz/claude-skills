@@ -1,0 +1,3 @@
+docs: record round 29's two ledger observations (independent verification, outcome review)
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>

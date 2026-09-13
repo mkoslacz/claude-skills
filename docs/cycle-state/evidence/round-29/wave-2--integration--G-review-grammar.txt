@@ -1,0 +1,12 @@
+fix(review): read shell comments by their own grammar in the diff measurement
+
+IMPL-4 follow-up measured on this delivery's own review evidence: the
+line-prefix approximation treated `/*` anywhere in a line as a C block-comment
+opener, so a shell glob such as `"$dir"/*.md` in brain-memory/setup/setup.sh
+turned the rest of the file into one 74-line comment (489 comment lines of
+552). tools/review_evidence.py now reads hash-comment languages (`.sh`, `.rb`)
+by a leading `#` alone and keeps the `//` and `/* … */` grammar for the
+C family, where a leading `*` continues a span only inside one and a
+preprocessor `#` line is code. tests/test_review_evidence.py pins both.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>

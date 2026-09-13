@@ -1,0 +1,6 @@
+session_files=581
+prior_session_citations=286
+reusable_lesson_sections=218
+blind_alley_sections=224
+review_after_markers=309
+overdue_review_after_markers=277 (as of 2026-09-13)

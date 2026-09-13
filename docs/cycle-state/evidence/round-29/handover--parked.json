@@ -1,0 +1,24 @@
+{
+  "root": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+  "branch": "wip/20260910-1238-review-cycle",
+  "base": "94c6ba1d9b701bc90c85d06fca4a72fc349616fa",
+  "head": "2c8dbf64ae1bb2b6b8e8482ba8c4c12705187e51",
+  "root_merge": "67b645a7bcedbcadb25028b5b1f922e84067e60b",
+  "paths": [
+    "CLAUDE.md",
+    "docs/handover/round-29-paused-20260910-1238.md",
+    "tests/test_context_packet.py",
+    "tests/test_lifecycle_gate_dispatch.py",
+    "tests/test_report_content_contract_2.py",
+    "tests/test_review_cycle_phase_contract.py",
+    "tests/test_round_close.py",
+    "tests/test_runtime_execution_contract.py",
+    "tools/codex_thread.py",
+    "tools/context_packet.py",
+    "tools/protected_runtime_record.py",
+    "tools/review_evidence.py",
+    "tools/round_close.py"
+  ],
+  "status": "clean",
+  "pushed": false
+}

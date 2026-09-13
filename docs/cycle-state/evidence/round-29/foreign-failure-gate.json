@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "python3",
+    "tools/lifecycle_gate_dispatch.py",
+    "--root",
+    ".",
+    "--path",
+    "docs/cycle-state/review-cycle-delivery-20260904-2130-failures-20260904-2130.md",
+    "--execute",
+    "--then-commit",
+    "--message-file",
+    "/private/tmp/plumbrule-r29-20260910/foreign-failure-message.txt",
+    "--capture-base",
+    "eb47b34b6d4656a3d3d185de835aa03e363e3a06",
+    "--capture-output",
+    "/private/tmp/plumbrule-r29-20260910/foreign-failure-capture.json",
+    "--capture-owner",
+    "orchestrator:foreign-reading-r29"
+  ],
+  "exit": 0,
+  "seconds": 43.324212401988916
+}

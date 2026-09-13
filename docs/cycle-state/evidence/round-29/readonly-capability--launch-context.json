@@ -1,0 +1,6 @@
+{
+  "task_class": "probe",
+  "record": "/private/tmp/plumbrule-r29-20260910/readonly-capability/native.jsonl",
+  "catalogue": "/private/tmp/plumbrule-r29-20260910/readonly-capability/model-list.json",
+  "calls": "/private/tmp/plumbrule-r29-20260910/readonly-capability/calls.json"
+}

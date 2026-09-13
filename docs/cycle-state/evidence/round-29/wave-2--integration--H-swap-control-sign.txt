@@ -1,0 +1,10 @@
+test: sign the credited-file swap control's deltas as the re-record writes them
+
+Integration repair from the first full release run at 3bee796f: the round-29
+re-record is the first whose second mover shrank (references/review-areas.md
+-346 B), and the swap control spelled every delta with a literal `+`, so its
+second replacement reached no claim and the control failed on a correct
+fixture. The deltas are now formatted `:+,`, the tool's own spelling;
+`tools/context_budget_rerecord.py check` stays clean.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>

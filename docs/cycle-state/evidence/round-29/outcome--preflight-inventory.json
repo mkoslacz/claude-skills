@@ -1,0 +1,20 @@
+{
+  "launch_calls": [
+    {
+      "id": "r29-claude-workflow-outcome",
+      "selected": true,
+      "receipt_producing_launch_call": "Claude Code Workflow tool: agent(<protected payload prompt from context_packet.py protected-payload>, {model: 'opus', effort: 'xhigh', isolation: 'worktree', label: 'outcome-review round 29'}) \u2014 launch receipt is the harness's own ~/.claude/projects/-Users-mkoslacz-Workspaces-claude-claude-skills/ac0d8518-b78a-4cdd-8380-1f1df41cbe74/subagents/workflows/<runId>/agent-<id>.jsonl; writer terminal evidence and admitted owners come from /private/tmp/plumbrule-r29-20260910/outcome/collection.json",
+      "accepted_parameters": {
+        "model": "claude-opus-5",
+        "effort": "xhigh"
+      },
+      "proves": [
+        "accepted_model",
+        "accepted_effort",
+        "no_history_run_id",
+        "admitted_writer_owners",
+        "writer_terminal_evidence"
+      ]
+    }
+  ]
+}

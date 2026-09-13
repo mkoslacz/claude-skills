@@ -1,0 +1,6 @@
+{
+  "wave_base": "eb47b34b6d4656a3d3d185de835aa03e363e3a06",
+  "record_head": "f684ee7c670daaa44000833f76ee4f3d24498372",
+  "close_checkout": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/r29-wave-1-close",
+  "reason": "F-136 was committed after the wave was cut. Preserve that evidence commit. The shipped close helper receives an exact-base disposable integration checkout; its unmodified writer commits are then merged into the original integration branch, and the integration capture is based on the writer head so it owns the F-136 record."
+}

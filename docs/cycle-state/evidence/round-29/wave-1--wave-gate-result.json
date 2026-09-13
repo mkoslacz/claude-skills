@@ -1,0 +1,259 @@
+{
+  "base": "eb47b34b6d4656a3d3d185de835aa03e363e3a06",
+  "collected": {
+    "manifest": {
+      "workers": [
+        {
+          "cards": [
+            "IMPL-5"
+          ],
+          "owned_paths": [
+            "references/scratch_workspace.py",
+            "tests/test_managed_probe_entrypoint_contract.py",
+            "tests/test_probe_runner.py",
+            "tests/test_scratch_workspace_contract.py",
+            "tools/probe_runner.py"
+          ],
+          "owner": "01a08a2f-7007-7800-981d-780ce036dcf3"
+        },
+        {
+          "cards": [
+            "IMPL-6"
+          ],
+          "owned_paths": [
+            "brain-memory/SKILL.md",
+            "brain-memory/setup/README.md",
+            "brain-memory/setup/doctor.sh",
+            "brain-memory/setup/lib.sh",
+            "brain-memory/setup/session_quality.py",
+            "brain-memory/setup/setup.sh",
+            "memory-curate/SKILL.md",
+            "pyproject.toml",
+            "references/memory-schema.md",
+            "tests/test_brain_memory_contract.py",
+            "tests/test_brain_memory_setup_contract.py",
+            "tests/test_dependency_contract.py",
+            "tests/test_memory_curate_terminal_gate.py"
+          ],
+          "owner": "01a08a2f-7007-7800-981d-782b9de08122"
+        },
+        {
+          "cards": [],
+          "owned_paths": [],
+          "owner": "orchestrator:r29-wave-1-gate",
+          "role": "integration"
+        }
+      ]
+    },
+    "receipts": [
+      {
+        "actual_changed_paths": [
+          "references/scratch_workspace.py",
+          "tests/test_managed_probe_entrypoint_contract.py",
+          "tests/test_probe_runner.py",
+          "tests/test_scratch_workspace_contract.py",
+          "tools/probe_runner.py"
+        ],
+        "cards": [
+          "IMPL-5"
+        ],
+        "collector_status": "normal",
+        "expected_base": "eb47b34b6d4656a3d3d185de835aa03e363e3a06",
+        "final_head": "a21480f6d7adbed3ce9ca4b5e14a850d5d440e6f",
+        "owner": "01a08a2f-7007-7800-981d-780ce036dcf3",
+        "schema": "worker-terminal-receipt-v1",
+        "terminal_state": "complete",
+        "workspace_closeout": "clean"
+      },
+      {
+        "actual_changed_paths": [
+          "brain-memory/SKILL.md",
+          "brain-memory/setup/README.md",
+          "brain-memory/setup/doctor.sh",
+          "brain-memory/setup/lib.sh",
+          "brain-memory/setup/session_quality.py",
+          "brain-memory/setup/setup.sh",
+          "memory-curate/SKILL.md",
+          "pyproject.toml",
+          "references/memory-schema.md",
+          "tests/test_brain_memory_contract.py",
+          "tests/test_brain_memory_setup_contract.py",
+          "tests/test_dependency_contract.py",
+          "tests/test_memory_curate_terminal_gate.py"
+        ],
+        "cards": [
+          "IMPL-6"
+        ],
+        "collector_status": "normal",
+        "expected_base": "eb47b34b6d4656a3d3d185de835aa03e363e3a06",
+        "final_head": "d194cdd3d8569769b2f9dffef6b50de76fe1df14",
+        "owner": "01a08a2f-7007-7800-981d-782b9de08122",
+        "schema": "worker-terminal-receipt-v1",
+        "terminal_state": "complete",
+        "workspace_closeout": "clean"
+      },
+      {
+        "actual_changed_paths": [],
+        "cards": [],
+        "collector_status": "no-op",
+        "expected_base": "0305e1a236a5fa504a929eccb04bbcdb4e6ee9f2",
+        "final_head": "0305e1a236a5fa504a929eccb04bbcdb4e6ee9f2",
+        "owner": "orchestrator:r29-wave-1-gate",
+        "schema": "worker-terminal-receipt-v1",
+        "terminal_state": "complete",
+        "workspace_closeout": "clean"
+      }
+    ],
+    "terminal_records": [
+      {
+        "actual_changed_paths": [
+          "references/scratch_workspace.py",
+          "tests/test_managed_probe_entrypoint_contract.py",
+          "tests/test_probe_runner.py",
+          "tests/test_scratch_workspace_contract.py",
+          "tools/probe_runner.py"
+        ],
+        "collector_status": "normal",
+        "expected_base": "eb47b34b6d4656a3d3d185de835aa03e363e3a06",
+        "final_head": "a21480f6d7adbed3ce9ca4b5e14a850d5d440e6f",
+        "owner": "01a08a2f-7007-7800-981d-780ce036dcf3",
+        "terminal_state": "complete",
+        "workspace_closeout": "clean"
+      },
+      {
+        "actual_changed_paths": [
+          "brain-memory/SKILL.md",
+          "brain-memory/setup/README.md",
+          "brain-memory/setup/doctor.sh",
+          "brain-memory/setup/lib.sh",
+          "brain-memory/setup/session_quality.py",
+          "brain-memory/setup/setup.sh",
+          "memory-curate/SKILL.md",
+          "pyproject.toml",
+          "references/memory-schema.md",
+          "tests/test_brain_memory_contract.py",
+          "tests/test_brain_memory_setup_contract.py",
+          "tests/test_dependency_contract.py",
+          "tests/test_memory_curate_terminal_gate.py"
+        ],
+        "collector_status": "normal",
+        "expected_base": "eb47b34b6d4656a3d3d185de835aa03e363e3a06",
+        "final_head": "d194cdd3d8569769b2f9dffef6b50de76fe1df14",
+        "owner": "01a08a2f-7007-7800-981d-782b9de08122",
+        "terminal_state": "complete",
+        "workspace_closeout": "clean"
+      },
+      {
+        "actual_changed_paths": [],
+        "collector_status": "no-op",
+        "expected_base": "0305e1a236a5fa504a929eccb04bbcdb4e6ee9f2",
+        "final_head": "0305e1a236a5fa504a929eccb04bbcdb4e6ee9f2",
+        "owner": "orchestrator:r29-wave-1-gate",
+        "terminal_state": "complete",
+        "workspace_closeout": "clean"
+      }
+    ],
+    "writers": [
+      {
+        "final_head": "a21480f6d7adbed3ce9ca4b5e14a850d5d440e6f",
+        "joined_at": "2026-09-10T09:22:14.632418+00:00",
+        "owner": "01a08a2f-7007-7800-981d-780ce036dcf3",
+        "terminal_receipt": {
+          "actual_changed_paths": [
+            "references/scratch_workspace.py",
+            "tests/test_managed_probe_entrypoint_contract.py",
+            "tests/test_probe_runner.py",
+            "tests/test_scratch_workspace_contract.py",
+            "tools/probe_runner.py"
+          ],
+          "cards": [
+            "IMPL-5"
+          ],
+          "collector_status": "normal",
+          "expected_base": "eb47b34b6d4656a3d3d185de835aa03e363e3a06",
+          "final_head": "a21480f6d7adbed3ce9ca4b5e14a850d5d440e6f",
+          "owner": "01a08a2f-7007-7800-981d-780ce036dcf3",
+          "schema": "worker-terminal-receipt-v1",
+          "terminal_state": "complete",
+          "workspace_closeout": "clean"
+        },
+        "workspace_closeout": "clean"
+      },
+      {
+        "final_head": "d194cdd3d8569769b2f9dffef6b50de76fe1df14",
+        "joined_at": "2026-09-10T09:22:15.415127+00:00",
+        "owner": "01a08a2f-7007-7800-981d-782b9de08122",
+        "terminal_receipt": {
+          "actual_changed_paths": [
+            "brain-memory/SKILL.md",
+            "brain-memory/setup/README.md",
+            "brain-memory/setup/doctor.sh",
+            "brain-memory/setup/lib.sh",
+            "brain-memory/setup/session_quality.py",
+            "brain-memory/setup/setup.sh",
+            "memory-curate/SKILL.md",
+            "pyproject.toml",
+            "references/memory-schema.md",
+            "tests/test_brain_memory_contract.py",
+            "tests/test_brain_memory_setup_contract.py",
+            "tests/test_dependency_contract.py",
+            "tests/test_memory_curate_terminal_gate.py"
+          ],
+          "cards": [
+            "IMPL-6"
+          ],
+          "collector_status": "normal",
+          "expected_base": "eb47b34b6d4656a3d3d185de835aa03e363e3a06",
+          "final_head": "d194cdd3d8569769b2f9dffef6b50de76fe1df14",
+          "owner": "01a08a2f-7007-7800-981d-782b9de08122",
+          "schema": "worker-terminal-receipt-v1",
+          "terminal_state": "complete",
+          "workspace_closeout": "clean"
+        },
+        "workspace_closeout": "clean"
+      },
+      {
+        "final_head": "0305e1a236a5fa504a929eccb04bbcdb4e6ee9f2",
+        "joined_at": "2026-09-10T09:22:15.650563+00:00",
+        "owner": "orchestrator:r29-wave-1-gate",
+        "terminal_receipt": {
+          "actual_changed_paths": [],
+          "cards": [],
+          "collector_status": "no-op",
+          "expected_base": "0305e1a236a5fa504a929eccb04bbcdb4e6ee9f2",
+          "final_head": "0305e1a236a5fa504a929eccb04bbcdb4e6ee9f2",
+          "owner": "orchestrator:r29-wave-1-gate",
+          "schema": "worker-terminal-receipt-v1",
+          "terminal_state": "complete",
+          "workspace_closeout": "clean"
+        },
+        "workspace_closeout": "clean"
+      }
+    ]
+  },
+  "guide": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/r29-wave-1-close/docs/impl-guides/round-29-flow-enforcement-impl-guide-20260910-0910.md",
+  "head": "0305e1a236a5fa504a929eccb04bbcdb4e6ee9f2",
+  "integration_base": "0305e1a236a5fa504a929eccb04bbcdb4e6ee9f2",
+  "receipts": [
+    {
+      "final_head": "a21480f6d7adbed3ce9ca4b5e14a850d5d440e6f",
+      "owner": "01a08a2f-7007-7800-981d-780ce036dcf3",
+      "terminal_state": "complete"
+    },
+    {
+      "final_head": "d194cdd3d8569769b2f9dffef6b50de76fe1df14",
+      "owner": "01a08a2f-7007-7800-981d-782b9de08122",
+      "terminal_state": "complete"
+    },
+    {
+      "final_head": "0305e1a236a5fa504a929eccb04bbcdb4e6ee9f2",
+      "owner": "orchestrator:r29-wave-1-gate",
+      "terminal_state": "complete"
+    }
+  ],
+  "schema": "codex-wave-close-integration-v1",
+  "tier_honouring": "AGENT    WAVE  CARDS   TIER  PROFILE  MODEL        EFFORT  VERDICT\nAgent 5  1     IMPL-5  high  default  gpt-5.6-sol  ultra   agree\nAgent 6  1     IMPL-6  high  default  gpt-5.6-sol  ultra   agree\n    Agent 5: resolution reason: resolved: gpt-5.6-sol/ultra from high/default\n    Agent 6: resolution reason: resolved: gpt-5.6-sol/ultra from high/default\nagents=2 agree=2 mismatch=0 unassigned=0 unmatched=0 refused=0 half-pair=0\n",
+  "tier_honouring_exit": 0,
+  "wave": 1,
+  "wave_gate_exit": 0
+}

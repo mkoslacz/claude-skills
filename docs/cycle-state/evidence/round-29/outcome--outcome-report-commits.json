@@ -1,0 +1,80 @@
+[
+  {
+    "report": "docs/audits/outcome-review-operator-findings-20260910-0900-flow-enforcement-20260913-1201.md",
+    "argv": [
+      "python3",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910/tools/lifecycle_gate_dispatch.py",
+      "--root",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+      "--path",
+      "docs/audits/outcome-review-operator-findings-20260910-0900-flow-enforcement-20260913-1201.md",
+      "--execute",
+      "--then-commit",
+      "--message-file",
+      "/private/tmp/plumbrule-r29-20260910/outcome/outcome-report-1-message.txt",
+      "--capture-base",
+      "71be3e68d347024e27c8ebd2c1c6fe5495911625",
+      "--capture-output",
+      "/private/tmp/plumbrule-r29-20260910/outcome/outcome-report-1-capture.json",
+      "--capture-owner",
+      "orchestrator:outcome-r29-1"
+    ],
+    "exit": 0,
+    "seconds": 39.44,
+    "stdout_tail": "9 insertions(+)\n create mode 100644 docs/audits/outcome-review-operator-findings-20260910-0900-flow-enforcement-20260913-1201.md\n{\"capture_path\": \"/private/tmp/plumbrule-r29-20260910/outcome/outcome-report-1-capture.json\", \"disposition\": \"exact\", \"gates\": [\"lossless\", \"markdown-finding-reader\", \"markdown-goal-reader\", \"markdown-report-reader\", \"markdown-review-cycle-reader\"], \"paths\": [{\"blob\": \"6f39b4ff19d3ffb1e5a237b79d4b7b266e4cae6c\", \"change\": \"A\", \"parse_shape\": \"handoff\", \"path\": \"docs/audits/outcome-review-operator-findings-20260910-0900-flow-enforcement-20260913-1201.md\", \"reason\": \"path role corroborated by staged parse shape\", \"role\": \"outcome-decision-merge\"}], \"reasons\": [], \"resolved_commit\": \"1ebf821b463e9ccfe32b3bad4c9f2979a38b81c1\"}\n1ebf821b463e9ccfe32b3bad4c9f2979a38b81c1\n",
+    "stderr_tail": "..\n----------------------------------------------------------------------\nRan 22 tests in 0.616s\n\nOK\ns..........sss....s\n----------------------------------------------------------------------\nRan 19 tests in 0.283s\n\nOK (skipped=5)\n........s....s........s...............s...ss.....s.........ss...........s...........s..s...s............s......s.....s........ss................s...s..........s...........................................................s............s.............s.........................s...ss..................s............\n----------------------------------------------------------------------\nRan 308 tests in 28.397s\n\nOK (skipped=28)\n.........................s.........\n----------------------------------------------------------------------\nRan 35 tests in 0.091s\n\nOK (skipped=1)\n",
+    "head": "1ebf821b463e9ccfe32b3bad4c9f2979a38b81c1"
+  },
+  {
+    "report": "docs/audits/outcome-review-vault-review-report-v1-20260913-1202.md",
+    "argv": [
+      "python3",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910/tools/lifecycle_gate_dispatch.py",
+      "--root",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+      "--path",
+      "docs/audits/outcome-review-vault-review-report-v1-20260913-1202.md",
+      "--execute",
+      "--then-commit",
+      "--message-file",
+      "/private/tmp/plumbrule-r29-20260910/outcome/outcome-report-2-message.txt",
+      "--capture-base",
+      "1ebf821b463e9ccfe32b3bad4c9f2979a38b81c1",
+      "--capture-output",
+      "/private/tmp/plumbrule-r29-20260910/outcome/outcome-report-2-capture.json",
+      "--capture-owner",
+      "orchestrator:outcome-r29-2"
+    ],
+    "exit": 0,
+    "seconds": 37.205,
+    "stdout_tail": "LT-05 unchanged\n 1 file changed, 178 insertions(+)\n create mode 100644 docs/audits/outcome-review-vault-review-report-v1-20260913-1202.md\n{\"capture_path\": \"/private/tmp/plumbrule-r29-20260910/outcome/outcome-report-2-capture.json\", \"disposition\": \"exact\", \"gates\": [\"lossless\", \"markdown-finding-reader\", \"markdown-goal-reader\", \"markdown-report-reader\", \"markdown-review-cycle-reader\"], \"paths\": [{\"blob\": \"4c857f5ca83a129f562912ece4d53fa93cc2d68f\", \"change\": \"A\", \"parse_shape\": \"handoff+findings+effects\", \"path\": \"docs/audits/outcome-review-vault-review-report-v1-20260913-1202.md\", \"reason\": \"path role corroborated by staged parse shape\", \"role\": \"outcome-decision-merge\"}], \"reasons\": [], \"resolved_commit\": \"c699128ca683a778df390102fd4800298f19ace2\"}\nc699128ca683a778df390102fd4800298f19ace2\n",
+    "stderr_tail": "..\n----------------------------------------------------------------------\nRan 22 tests in 0.542s\n\nOK\ns..........sss....s\n----------------------------------------------------------------------\nRan 19 tests in 0.244s\n\nOK (skipped=5)\n........s....s........s...............s...ss.....s.........ss...........s...........s..s...s............s......s.....s........ss................s...s..........s...........................................................s............s.............s.........................s...ss..................s............\n----------------------------------------------------------------------\nRan 308 tests in 27.202s\n\nOK (skipped=28)\n.........................s.........\n----------------------------------------------------------------------\nRan 35 tests in 0.084s\n\nOK (skipped=1)\n",
+    "head": "c699128ca683a778df390102fd4800298f19ace2"
+  },
+  {
+    "report": "docs/audits/outcome-review-operator-findings-20260830-1244-learning-ingest-impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-verify-report-20260831-2049-iv-guide-20260831-2118-verify-report-20260831-2339-20260913-1203.md",
+    "argv": [
+      "python3",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910/tools/lifecycle_gate_dispatch.py",
+      "--root",
+      "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+      "--path",
+      "docs/audits/outcome-review-operator-findings-20260830-1244-learning-ingest-impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-verify-report-20260831-2049-iv-guide-20260831-2118-verify-report-20260831-2339-20260913-1203.md",
+      "--execute",
+      "--then-commit",
+      "--message-file",
+      "/private/tmp/plumbrule-r29-20260910/outcome/outcome-report-3-message.txt",
+      "--capture-base",
+      "c699128ca683a778df390102fd4800298f19ace2",
+      "--capture-output",
+      "/private/tmp/plumbrule-r29-20260910/outcome/outcome-report-3-capture.json",
+      "--capture-owner",
+      "orchestrator:outcome-r29-3"
+    ],
+    "exit": 0,
+    "seconds": 49.971,
+    "stdout_tail": "rivate/tmp/plumbrule-r29-20260910/outcome/outcome-report-3-capture.json\", \"disposition\": \"exact\", \"gates\": [\"lossless\", \"markdown-finding-reader\", \"markdown-falsifiability-reader\", \"markdown-report-reader\", \"markdown-runtime-reader\"], \"paths\": [{\"blob\": \"2b91ed23599bd3521d2b6a8f3329f18c813ac2ec\", \"change\": \"A\", \"parse_shape\": \"handoff\", \"path\": \"docs/audits/outcome-review-operator-findings-20260830-1244-learning-ingest-impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-verify-report-20260831-2049-iv-guide-20260831-2118-verify-report-20260831-2339-20260913-1203.md\", \"reason\": \"path role corroborated by staged parse shape\", \"role\": \"verification\"}], \"reasons\": [], \"resolved_commit\": \"46c035599e078d66966c8193fefefa1ced35f1ee\"}\n46c035599e078d66966c8193fefefa1ced35f1ee\n",
+    "stderr_tail": "------------------------\nRan 103 tests in 0.319s\n\nOK (skipped=6)\n........s....s........s...............s...ss.....s.........ss...........s...........s..s...s............s......s.....s........ss................s...s..........s...........................................................s............s.............s.........................s...ss..................s............\n----------------------------------------------------------------------\nRan 308 tests in 26.624s\n\nOK (skipped=28)\n.......................s........s...s......s.s..s.........................s...s................................s.ssss.......................................................s........................s\n----------------------------------------------------------------------\nRan 198 tests in 13.336s\n\nOK (skipped=15)\n",
+    "head": "46c035599e078d66966c8193fefefa1ced35f1ee"
+  }
+]

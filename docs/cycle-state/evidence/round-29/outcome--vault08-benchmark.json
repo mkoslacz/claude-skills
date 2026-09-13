@@ -1,0 +1,329 @@
+{
+  "schema": "brain-memory-session-quality-v1",
+  "operation": "benchmark",
+  "status": "ok",
+  "temporary_inputs_removed_on_exit": true,
+  "queries": {
+    "deployment answer": {
+      "schema": "brain-memory-session-quality-v1",
+      "operation": "retrieve",
+      "status": "ok",
+      "vault": "/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmpo9d7p7dp/vault",
+      "query": "deployment answer",
+      "limits": {
+        "max_results": 5,
+        "max_content_bytes": 12000,
+        "returned_content_bytes": 1775,
+        "content_scope": "sum of compact UTF-8 JSON answer objects, including metadata",
+        "omitted_by_content_budget": 0,
+        "stale_days": 45
+      },
+      "index": {
+        "state": "stale",
+        "actual_notes": 4,
+        "declared_notes": 1,
+        "note_drift": 3,
+        "generated": "2020-01-01",
+        "newest_note": "2026-09-13",
+        "body_read": false
+      },
+      "current_state": {
+        "state": "stale",
+        "updated": "2026-09-10",
+        "snapshot_date": "2026-08-02",
+        "snapshot_lag_days": 39,
+        "body_read": false
+      },
+      "corpus": {
+        "session_files": 4,
+        "parsed": 4,
+        "yaml_errors": 0,
+        "errors": [],
+        "errors_truncated": 0
+      },
+      "matches": 1,
+      "projected_matches": 2,
+      "active_answers": [
+        {
+          "ref": "vault:AI/Sessions/2026-09-13-1200-codex-current-answer.md",
+          "match_route": "supersession",
+          "date": "2026-09-13",
+          "topic": "corrected rollout truth",
+          "summary": "current corrected rollout truth",
+          "answer_status": "current-supported",
+          "freshness": {
+            "state": "fresh",
+            "age_days": 0
+          },
+          "supersession": {
+            "state": "active",
+            "superseded_by": []
+          },
+          "provenance": {
+            "state": "supported",
+            "refs": [
+              {
+                "ref": "verify:repo:fixture@2ec8bb49af0b79ef89b6178242e0fa77b304166e:docs/report.md",
+                "role": "verify",
+                "status": "verified-local",
+                "repository": "fixture",
+                "commit": "2ec8bb49af0b79ef89b6178242e0fa77b304166e",
+                "path": "docs/report.md",
+                "object_type": "blob",
+                "verified": true
+              }
+            ],
+            "verified_count": 1
+          },
+          "delivery_binding": {
+            "state": "supported",
+            "required_roles": [
+              "verify"
+            ],
+            "supporting_refs": [
+              "verify:repo:fixture@2ec8bb49af0b79ef89b6178242e0fa77b304166e:docs/report.md"
+            ]
+          },
+          "reuse": {
+            "state": "absent",
+            "refs": [],
+            "effect": null
+          }
+        }
+      ],
+      "excluded_superseded": [
+        {
+          "ref": "vault:AI/Sessions/2026-06-15-1200-codex-old-answer.md",
+          "match_route": "direct",
+          "date": "2026-06-15",
+          "topic": "deployment answer",
+          "summary": "stale deployment answer",
+          "answer_status": "superseded",
+          "freshness": {
+            "state": "stale",
+            "age_days": 90
+          },
+          "supersession": {
+            "state": "superseded",
+            "superseded_by": [
+              "vault:AI/Sessions/2026-09-13-1200-codex-current-answer.md"
+            ]
+          },
+          "provenance": {
+            "state": "supported",
+            "refs": [
+              {
+                "ref": "verify:repo:fixture@2ec8bb49af0b79ef89b6178242e0fa77b304166e:docs/report.md",
+                "role": "verify",
+                "status": "verified-local",
+                "repository": "fixture",
+                "commit": "2ec8bb49af0b79ef89b6178242e0fa77b304166e",
+                "path": "docs/report.md",
+                "object_type": "blob",
+                "verified": true
+              }
+            ],
+            "verified_count": 1
+          },
+          "delivery_binding": {
+            "state": "supported",
+            "required_roles": [
+              "verify"
+            ],
+            "supporting_refs": [
+              "verify:repo:fixture@2ec8bb49af0b79ef89b6178242e0fa77b304166e:docs/report.md"
+            ]
+          },
+          "reuse": {
+            "state": "absent",
+            "refs": [],
+            "effect": null
+          }
+        }
+      ]
+    },
+    "unsupported receipt": {
+      "schema": "brain-memory-session-quality-v1",
+      "operation": "retrieve",
+      "status": "ok",
+      "vault": "/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmpo9d7p7dp/vault",
+      "query": "unsupported receipt",
+      "limits": {
+        "max_results": 5,
+        "max_content_bytes": 12000,
+        "returned_content_bytes": 712,
+        "content_scope": "sum of compact UTF-8 JSON answer objects, including metadata",
+        "omitted_by_content_budget": 0,
+        "stale_days": 45
+      },
+      "index": {
+        "state": "stale",
+        "actual_notes": 4,
+        "declared_notes": 1,
+        "note_drift": 3,
+        "generated": "2020-01-01",
+        "newest_note": "2026-09-13",
+        "body_read": false
+      },
+      "current_state": {
+        "state": "stale",
+        "updated": "2026-09-10",
+        "snapshot_date": "2026-08-02",
+        "snapshot_lag_days": 39,
+        "body_read": false
+      },
+      "corpus": {
+        "session_files": 4,
+        "parsed": 4,
+        "yaml_errors": 0,
+        "errors": [],
+        "errors_truncated": 0
+      },
+      "matches": 1,
+      "projected_matches": 1,
+      "active_answers": [
+        {
+          "ref": "vault:AI/Sessions/2026-09-13-1200-codex-unsupported.md",
+          "match_route": "direct",
+          "date": "2026-09-13",
+          "topic": "unsupported receipt",
+          "summary": "unsupported receipt without available repository",
+          "answer_status": "current-unresolved",
+          "freshness": {
+            "state": "fresh",
+            "age_days": 0
+          },
+          "supersession": {
+            "state": "active",
+            "superseded_by": []
+          },
+          "provenance": {
+            "state": "unresolved",
+            "refs": [
+              {
+                "ref": "report:repo:missing@2ec8bb49af0b79ef89b6178242e0fa77b304166e:docs/report.md",
+                "role": "report",
+                "status": "unresolved-repository",
+                "repository": "missing",
+                "verified": false
+              }
+            ],
+            "verified_count": 0
+          },
+          "delivery_binding": {
+            "state": "unresolved",
+            "required_roles": [
+              "verify"
+            ],
+            "supporting_refs": []
+          },
+          "reuse": {
+            "state": "absent",
+            "refs": [],
+            "effect": null
+          }
+        }
+      ],
+      "excluded_superseded": []
+    },
+    "reuse release gate": {
+      "schema": "brain-memory-session-quality-v1",
+      "operation": "retrieve",
+      "status": "ok",
+      "vault": "/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmpo9d7p7dp/vault",
+      "query": "reuse release gate",
+      "limits": {
+        "max_results": 5,
+        "max_content_bytes": 12000,
+        "returned_content_bytes": 962,
+        "content_scope": "sum of compact UTF-8 JSON answer objects, including metadata",
+        "omitted_by_content_budget": 0,
+        "stale_days": 45
+      },
+      "index": {
+        "state": "stale",
+        "actual_notes": 4,
+        "declared_notes": 1,
+        "note_drift": 3,
+        "generated": "2020-01-01",
+        "newest_note": "2026-09-13",
+        "body_read": false
+      },
+      "current_state": {
+        "state": "stale",
+        "updated": "2026-09-10",
+        "snapshot_date": "2026-08-02",
+        "snapshot_lag_days": 39,
+        "body_read": false
+      },
+      "corpus": {
+        "session_files": 4,
+        "parsed": 4,
+        "yaml_errors": 0,
+        "errors": [],
+        "errors_truncated": 0
+      },
+      "matches": 1,
+      "projected_matches": 1,
+      "active_answers": [
+        {
+          "ref": "vault:AI/Sessions/2026-09-13-1200-codex-reuse.md",
+          "match_route": "direct",
+          "date": "2026-09-13",
+          "topic": "reuse release gate",
+          "summary": "reuse release gate answer",
+          "answer_status": "current-supported",
+          "freshness": {
+            "state": "fresh",
+            "age_days": 0
+          },
+          "supersession": {
+            "state": "active",
+            "superseded_by": []
+          },
+          "provenance": {
+            "state": "supported",
+            "refs": [
+              {
+                "ref": "verify:repo:fixture@2ec8bb49af0b79ef89b6178242e0fa77b304166e:docs/report.md",
+                "role": "verify",
+                "status": "verified-local",
+                "repository": "fixture",
+                "commit": "2ec8bb49af0b79ef89b6178242e0fa77b304166e",
+                "path": "docs/report.md",
+                "object_type": "blob",
+                "verified": true
+              }
+            ],
+            "verified_count": 1
+          },
+          "delivery_binding": {
+            "state": "supported",
+            "required_roles": [
+              "verify"
+            ],
+            "supporting_refs": [
+              "verify:repo:fixture@2ec8bb49af0b79ef89b6178242e0fa77b304166e:docs/report.md"
+            ]
+          },
+          "reuse": {
+            "state": "evidence-backed",
+            "refs": [
+              "vault:AI/Sessions/2026-09-13-1200-codex-current-answer.md"
+            ],
+            "effect": "Avoided repeating the superseded deployment choice."
+          }
+        }
+      ],
+      "excluded_superseded": []
+    }
+  },
+  "measures": {
+    "fresh_current_selected": true,
+    "current_reached_by_reverse_supersession": true,
+    "superseded_excluded": true,
+    "unresolved_labeled": true,
+    "reuse_evidence_backed": true,
+    "stale_index_visible": true
+  }
+}

@@ -1,0 +1,267 @@
+[
+  {
+    "n": 1,
+    "w": 2,
+    "title": "Validate the protected brief at actual dispatch",
+    "refs": [
+      "docs/audits/operator-findings-20260910-0900-flow-enforcement.md#OP-01"
+    ],
+    "files": [
+      "tools/context_packet.py",
+      "tools/codex_thread.py",
+      "tools/launch_preconditions.py",
+      "tools/protected_runtime_record.py",
+      "tests/test_context_packet.py",
+      "tests/test_codex_thread.py",
+      "tests/test_launch_preconditions.py",
+      "tests/test_protected_runtime_record.py",
+      "references/runtime-execution.md"
+    ],
+    "new": [],
+    "steps": [
+      "Use the existing full-prefix generator to construct the complete protected prompt from an exact ordered source tuple and mechanical envelope. The actual prompt delivered to the transport, including a prompt-file path if supported, is validated immediately before dispatch; a digest of that actual payload is retained in the existing launch record.",
+      "Extend the existing protected record reader to verify this dispatch binding for new records. Keep existing immutable native records readable; distinguish opaque runtime ciphertext from a plaintext payload and never claim to reconstruct it. Reuse the current same-host protected route and admitted-state collection, preserving fresh independent ownership.",
+      "Provide the generated-payload route for verification and outcome callers without manually transcribing the prefix. No supplied admission field may substitute for missing payload validation. Keep old CLI behavior for non-protected probes."
+    ],
+    "dod": [
+      "A complete correct tuple reaches exactly one recorded transport call; truncated prefix, wrong tuple, a changed file after preparation and missing payload binding reach zero.",
+      "Existing same-host native admission and permitted delegated implementation still work; old immutable receipts stay readable without gaining new compliance claims.",
+      "The actual first reviewer of this delivery uses the new payload constructor/validator and its launch evidence identifies the sent bytes."
+    ],
+    "edge": [
+      "A source tuple with duplicate, reordered or additional semantic inputs refuses with its named mismatch.",
+      "A runtime-native encrypted message is reported as opaque and is never compared with or decoded into a forged plaintext prompt."
+    ],
+    "tests": [
+      "tests.test_context_packet",
+      "tests.test_codex_thread",
+      "tests.test_launch_preconditions",
+      "tests.test_protected_runtime_record"
+    ],
+    "blocked": "none",
+    "blocks": "IMPL-2, IMPL-3, IMPL-4"
+  },
+  {
+    "n": 2,
+    "w": 2,
+    "title": "Complete the existing closeout and progress route",
+    "refs": [
+      "docs/audits/operator-findings-20260910-0900-flow-enforcement.md#OP-02"
+    ],
+    "files": [
+      "tools/wave_driver.py",
+      "tools/round_close.py",
+      "tools/lifecycle_gate_dispatch.py",
+      "hooks/pre-commit",
+      "tests/test_wave_driver.py",
+      "tests/test_round_close.py",
+      "tests/test_lifecycle_gate_dispatch.py",
+      "references/continuous-mode.md",
+      "review-cycle/SKILL.md",
+      "progress-status/SKILL.md",
+      "tests/test_continuous_mode_contract.py",
+      "references/review-cycle-phase-contract.py",
+      "references/prototype-delivery-phase-machine.md",
+      "tests/test_review_cycle_phase_contract.py"
+    ],
+    "new": [],
+    "steps": [
+      "Connect the existing ordered closeout operations rather than introduce another engine or state file: actual returned bytes, capture, collection, explicit gates, commit, and a derived complete progress display. Generate required argv from the existing launch/guide records where possible; never guess ownership or silently skip a required step.",
+      "Make the installed hook route this toolkit's source-only changes through the dispatcher's existing staged-byte-bound gate-and-commit operation. Do not impose the toolkit's source layout on a foreign project; the target's resolved gate policy and supplied path set govern foreign commits. Test source, documentation and foreign inputs.",
+      "Provide a shipped progress renderer from committed lifecycle artifacts, available to the existing progress-status and emitted after successful closeout/observation transitions. Preserve unavailable denominators and historical owed rows. Read both standalone and inline stable-cycle metadata through existing readers.",
+      "Resume derives completed work from Git and the same launch records. Exercise failure after each meaningful boundary; refuse stale gate/index or incomplete mandatory inputs before commit. Preserve complete card Test baseline in generated briefs instead of duplicating the baseline contract.",
+      "Make resumed budget accounting derive the spent attempt count from committed continuous ledger evidence when historical verification links are incomplete. Keep prior verdicts unavailable and never fabricate a predecessor or reset spent cost. The current guide and stable package tuple remain exact; next attempt is checked against the existing bound. Implement this in the existing phase oracle/driver, not in a second state file."
+    ],
+    "dod": [
+      "A valid disposable source change closes through the shipped route, produces the expected commit/capture and prints derived progress.",
+      "Ordinary source-only commits, failed gates and stage mutations after a pass cannot produce an admitted commit; the false-success path is tested through real hook/dispatcher execution.",
+      "An interrupted closeout resumes without duplicate commits or records and with required capture plus collection refreshed before the next protected action.",
+      "Progress displays current-guide completion separately from the Goal source outcome fraction and does not invent overall SUCCESS.",
+      "An incomplete historical ledger with a committed spent-round count resumes cost-only without importing a verification verdict; missing/stale/contradictory evidence refuses, and a spent bound prevents any launch."
+    ],
+    "edge": [
+      "A finished current guide with historical owed stages does not yield a complete cycle claim.",
+      "A foreign dirty checkout is preserved; the route names the exact reason and a clean isolated continuation remains possible."
+    ],
+    "tests": [
+      "tests.test_wave_driver",
+      "tests.test_round_close",
+      "tests.test_lifecycle_gate_dispatch",
+      "tests.test_continuous_mode_contract",
+      "tests.test_review_cycle_phase_contract"
+    ],
+    "blocked": "IMPL-1",
+    "blocks": "IMPL-3, IMPL-4"
+  },
+  {
+    "n": 3,
+    "w": 2,
+    "title": "Run the creation ownership reader on current guides",
+    "refs": [
+      "docs/audits/operator-findings-20260910-0900-flow-enforcement.md#OP-03"
+    ],
+    "files": [
+      "tests/test_runtime_execution_contract.py",
+      "tests/fixtures/skill-behaviour/guide-plan-defect-baseline.json"
+    ],
+    "new": [],
+    "steps": [
+      "Reuse the current staged-plus-committed guide subject derivation and card_required_new_path_defects. Enforce the rule on staged-new guides and committed additions after the rule boundary; preserve measured historical defects through the same self-invalidating boundary mechanism already used by the other guide readers.",
+      "Test the live gate path, not just the function: stage a new guide requiring a created path absent from both Scope and its agent line, and run the existing selected runtime reader; correcting both declarations must pass. Also cover a newly committed defective guide and a quoted creation that is not an instruction.",
+      "Do not hand-edit a tool-owned fixture. If this fixture is code-owned, use its existing recorder; if no baseline change is needed, leave it unchanged."
+    ],
+    "dod": [
+      "The actual current-guide gate refuses the missing creation owner by card and path; restoring scope and agent ownership passes.",
+      "The same defect is found after the disposable guide is committed and is never waived as a historical ceiling.",
+      "A historical immutable boundary remains explicit and self-invalidating; newly introduced defects receive no ceiling."
+    ],
+    "edge": [
+      "A guide newly staged under either artifact root is included.",
+      "Untracked, unstaged guides remain outside the index measurement and cannot make another staged guide pass."
+    ],
+    "tests": [
+      "tests.test_runtime_execution_contract"
+    ],
+    "blocked": "IMPL-1, IMPL-2, IMPL-5",
+    "blocks": "nothing"
+  },
+  {
+    "n": 4,
+    "w": 2,
+    "title": "Bind real Karpathy and comment review evidence to the diff",
+    "refs": [
+      "docs/audits/operator-findings-20260910-0900-flow-enforcement.md#OP-04"
+    ],
+    "files": [
+      "tools/review_evidence.py",
+      "tests/test_review_evidence.py",
+      "references/review-areas.md",
+      "references/worker-execution-protocol.md",
+      "start-impl/SKILL.md",
+      "latest-changes-review/SKILL.md",
+      "extended-code-review/SKILL.md",
+      "impl-verify/SKILL.md",
+      "tests/test_tests_review_contract.py",
+      "tests/test_skill_behaviour.py",
+      "tests/test_report_content_contract.py"
+    ],
+    "new": [
+      "tools/review_evidence.py",
+      "tests/test_review_evidence.py"
+    ],
+    "steps": [
+      "Add one small stateless Git-backed measurement tool that emits the exact reviewed base/head and changed-source identities, actual comment/code and longest-block measurements, and repository medians/distribution. Read actual source blobs, handle paths safely, distinguish comment syntax from strings where the language parser supports it, and label approximations. A zero-code file has no ratio.",
+      "Define a compact report section or embedded record combining those machine-derived facts with specific human judgments for Think Before Coding, Simplicity First, Surgical Changes and Goal-Driven Execution. Each judgment cites the changed function/path and evidence or an explicit grounded non-applicability; a rule name or generic OK alone is insufficient. The reviewer decides semantics, the tool only validates identity/completeness.",
+      "Require the evidence on newly emitted applicable implementation/review/verification records through the existing report gate. Recompute binding and reject absent measurements, stale blobs, unrelated copied diffs and truncated decisions while leaving legacy reports immutable. Keep rollout prospective and classify roles structurally.",
+      "Use the measured relative comment lens to review this actual delivery: retain legitimate why-comments with a stated judgment and identify redundant what-comments with a concrete removal or extraction decision. Publish the real final record in the implementation and independent review artifacts; do not impose a global quota or add filler rationale."
+    ],
+    "dod": [
+      "The generated real-diff measurement can be recomputed byte-for-byte from its Git inputs and is included in this delivery's actual review evidence.",
+      "Removing measurements while retaining all rule prose, changing a source blob and copying another diff's record each refuse through the report gate.",
+      "A long legitimate rationale comment is accepted with its semantic judgment; a string containing comment-like text is not falsely counted by a supported syntax reader.",
+      "The four decisions assess the actual change and its tests; evidence does not claim that a structural validator proves semantic correctness."
+    ],
+    "edge": [
+      "Empty code diffs and pure documentation changes carry an explicit applicable-role decision without fabricated scan numbers.",
+      "Renames, deleted files, zero-code files, missing refs and mixed-language files are either measured correctly or explicitly refused/labeled; paths never become shell syntax."
+    ],
+    "tests": [
+      "tests.test_review_evidence",
+      "tests.test_tests_review_contract",
+      "tests.test_skill_behaviour",
+      "tests.test_report_content_contract"
+    ],
+    "blocked": "IMPL-1, IMPL-2",
+    "blocks": "nothing"
+  },
+  {
+    "n": 5,
+    "w": 1,
+    "title": "Admit and score real Node tests in managed probes",
+    "refs": [
+      "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-verify-report-20260831-2049-iv-guide-20260831-2118-verify-report-20260831-2339.md#IV-01",
+      "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-verify-report-20260831-2049-iv-guide-20260831-2118-verify-report-20260831-2339.md#IV-03"
+    ],
+    "files": [
+      "references/scratch_workspace.py",
+      "tools/probe_runner.py",
+      "tests/test_probe_runner.py",
+      "tests/test_scratch_workspace_contract.py",
+      "tests/test_managed_probe_entrypoint_contract.py"
+    ],
+    "new": [],
+    "steps": [
+      "Use tools.probe_runner.is_node_test_path in the virtual pre-allocation inventory so real Node test titles reach admission alongside Python tests. Preserve unknown-title refusal and do not depend on the extracted design-prototype checkout.",
+      "Teach the output readers Node TAP counts and failure identities while retaining unittest behavior. Handle actual node --test TAP including nested subtests, suite wrapper failures, skipped/todo tests, duplicate titles and malformed or missing summaries; ambiguous output must not produce a false match.",
+      "Run a tiny disposable foreign Node project through the real managed baseline/mutation/reset/restore route. The spec names a title that the same temporary project actually declares. Preserve the foreign source tree and Git state."
+    ],
+    "dod": [
+      "A declared Node title passes pre-allocation admission and an undeclared title refuses.",
+      "Real green and failing Node TAP are scored and the managed probe reaches match or mismatch instead of baseline-uncollected for recognized complete output.",
+      "Existing Python probe behavior passes unchanged, malformed/incomplete output refuses, and both successful and interrupted foreign probes leave source bytes and Git state unchanged."
+    ],
+    "edge": [
+      "A Node project without package.json can execute an explicit node --test command when no package install is required.",
+      "Nested child failures use a stable identity compatible with the enumerator and do not confuse duplicate bare titles with unique tests."
+    ],
+    "tests": [
+      "tests.test_probe_runner",
+      "tests.test_scratch_workspace_contract",
+      "tests.test_managed_probe_entrypoint_contract"
+    ],
+    "blocked": "none",
+    "blocks": "IMPL-3"
+  },
+  {
+    "n": 6,
+    "w": 1,
+    "title": "Validate memory provenance and return bounded current retrieval",
+    "refs": [
+      "docs/audits/vault-review-report-v1.md#VAULT-04",
+      "docs/audits/vault-review-report-v1.md#VAULT-05",
+      "docs/audits/vault-review-report-v1.md#VAULT-08"
+    ],
+    "files": [
+      "brain-memory/setup/doctor.sh",
+      "brain-memory/setup/setup.sh",
+      "brain-memory/setup/session_quality.py",
+      "brain-memory/SKILL.md",
+      "memory-curate/SKILL.md",
+      "references/memory-schema.md",
+      "tests/test_brain_memory_contract.py",
+      "tests/test_brain_memory_setup_contract.py",
+      "tests/test_memory_curate_terminal_gate.py",
+      "tests/test_dependency_contract.py",
+      "pyproject.toml",
+      "brain-memory/setup/lib.sh",
+      "brain-memory/setup/README.md"
+    ],
+    "new": [
+      "brain-memory/setup/session_quality.py"
+    ],
+    "steps": [
+      "Replace the doctor's YAML-shaped regex acceptance with a real YAML parser and validate session field types, duplicate keys and local repository/report/commit provenance. Install/resolve the parser through the existing portable runtime setup, not a global pip install; make unavailable repository evidence explicitly unresolved, never verified.",
+      "Provide a bounded fresh projection/retrieval route using existing session files as the authority: reverse supersession, unresolved provenance and stale index status are visible; query/token or result limits prevent loading the whole index by default. No new authoritative registry or cache.",
+      "Add optional reused_refs and reuse_effect only for actual prior-memory use, and a small fixed benchmark over real-shaped temporary receipts that measures retrieval freshness, supersession safety and evidence-backed reuse. Do not require filler on every note.",
+      "Validate against the local vault read-only and report exact historical YAML/provenance errors. Preserve original receipts and all vault manifests; any later corrective receipt is an explicit append-only correction, not a silent rewrite. Regenerate global blocks only through setup if the generator changes."
+    ],
+    "dod": [
+      "Valid block and flow YAML parse, malformed YAML and duplicate keys refuse, and unresolved/missing local reports or commits cannot impersonate verified delivery.",
+      "Bounded retrieval excludes superseded answers from the active answer set, labels unavailable evidence and reports index drift without a full-index startup read.",
+      "The fixed benchmark distinguishes stale/superseded/unresolved receipts from current supported answers, and optional reuse evidence is checked without making absence an error.",
+      "The real-vault read-only result states current invalid notes and unresolved evidence without changing historical content or claiming it was repaired."
+    ],
+    "edge": [
+      "A vault or repository unavailable on this host is named separately from malformed YAML or an invalid Git object.",
+      "A malicious YAML constructor, path traversal or shell-looking ref is treated as data and cannot execute code or escape the declared repository."
+    ],
+    "tests": [
+      "tests.test_brain_memory_contract",
+      "tests.test_brain_memory_setup_contract",
+      "tests.test_memory_curate_terminal_gate",
+      "tests.test_dependency_contract"
+    ],
+    "blocked": "none",
+    "blocks": "nothing"
+  }
+]

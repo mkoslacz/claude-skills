@@ -1,0 +1,8 @@
+docs: retire the round-29 handoff pointer and record two integration gotchas
+
+The parked-session pointer in CLAUDE.md is stale once the round resumes; the
+handover document itself stays. Two measured gotchas join the list: the hook's
+fail-closed interpreter resolution, and the bot host's non-login SSH PATH that
+hides git-lfs and shellcheck.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>

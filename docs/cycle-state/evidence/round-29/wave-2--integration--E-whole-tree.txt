@@ -1,0 +1,11 @@
+test: repair the whole-tree gates the round-29 writers reddened
+
+Integration repairs from the first whole-tree run after wave 2: thirteen
+post-rule prose-presence assertions from the wave-1 writers, the wave-2 worker
+and the F-140 root reader are either declared `prose-contract` (source-shape
+contracts over doctor.sh, session_quality.py and the PyYAML import) or made
+exact behavioural assertions over tool output, and the memory recall reader
+accepts the quoted resolved-toolkit retrieval recipe wave 1 wrote into
+brain-memory/SKILL.md. No guard, floor or assertion was removed.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>

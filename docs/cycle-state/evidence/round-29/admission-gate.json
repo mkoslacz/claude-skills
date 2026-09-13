@@ -1,0 +1,24 @@
+{
+  "argv": [
+    "python3",
+    "tools/lifecycle_gate_dispatch.py",
+    "--root",
+    ".",
+    "--path",
+    "docs/cycle-state/review-cycle-delivery-20260904-2130-decisions-20260904-2130.md",
+    "--path",
+    "docs/cycle-state/review-cycle-delivery-20260904-2130-failures-20260904-2130.md",
+    "--execute",
+    "--then-commit",
+    "--message-file",
+    "/private/tmp/plumbrule-r29-20260910/admission-message.txt",
+    "--capture-base",
+    "007784a3a8544fb52abdf41fe6308c94ebcc5d0a",
+    "--capture-output",
+    "/private/tmp/plumbrule-r29-20260910/admission-capture.json",
+    "--capture-owner",
+    "orchestrator:admission-r29"
+  ],
+  "exit": 0,
+  "seconds": 44.65789081901312
+}

@@ -1,0 +1,30 @@
+[
+  {
+    "name": "2026-07-30-0741-codex-dix-live-startup-scan.md",
+    "standalone_closing_line": 21,
+    "extractors_agree": false,
+    "standalone_fence": "valid",
+    "split_on_any_triple_hyphen": "while parsing a flow sequence"
+  },
+  {
+    "name": "2026-08-14-1353-codex-probe-worktree-verification-blocked.md",
+    "standalone_closing_line": 22,
+    "extractors_agree": false,
+    "standalone_fence": "valid",
+    "split_on_any_triple_hyphen": "while parsing a flow sequence"
+  },
+  {
+    "name": "2026-08-14-2332-codex-walidacja-teardown-worktree.md",
+    "standalone_closing_line": 21,
+    "extractors_agree": false,
+    "standalone_fence": "valid",
+    "split_on_any_triple_hyphen": "while parsing a flow sequence"
+  },
+  {
+    "name": "2026-08-21-1237-codex-routing-quality-mutation-package-plan.md",
+    "standalone_closing_line": 23,
+    "extractors_agree": false,
+    "standalone_fence": "valid",
+    "split_on_any_triple_hyphen": "while parsing a flow sequence"
+  }
+]

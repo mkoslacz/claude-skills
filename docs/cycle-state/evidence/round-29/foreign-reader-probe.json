@@ -1,0 +1,25 @@
+{
+  "defects_from_target_text": [
+    "card IMPL-1 must create `src/new_guard.py`, but its `#### Scope` omits it",
+    "card IMPL-1 must create `src/new_guard.py`, but its agent line omits it"
+  ],
+  "target_guide": "docs/impl-guides/guide-20260101-0900.md",
+  "target_start_profile": "phantom",
+  "command": [
+    "/usr/local/opt/python@3.14/bin/python3.14",
+    "-m",
+    "unittest",
+    "tests.test_runtime_execution_contract",
+    "tests.test_gate_reader_scope_contract"
+  ],
+  "command_cwd": "/Users/botmateusz/workspaces/claude/claude-skills-worktrees/review-cycle-r29-20260910",
+  "environment_binding": {
+    "LIFECYCLE_GATE_SCOPE": "staged-artifact",
+    "LIFECYCLE_GATE_STAGED_PATHS": "[\"docs/impl-guides/guide-20260101-0900.md\"]"
+  },
+  "exit": 0,
+  "seconds": 15.955585679039359,
+  "stdout": "",
+  "stderr": ".......................s........s...s......s.s..s...................s.....s...s................................s.sss.......................................................s........................s\n----------------------------------------------------------------------\nRan 197 tests in 15.597s\n\nOK (skipped=15)\n",
+  "target_status_unchanged": true
+}

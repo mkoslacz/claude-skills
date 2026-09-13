@@ -1,0 +1,4 @@
+{
+  "session-wrap-up/SKILL.md": "F-137: the real write-time caller ran a corpus audit and blocked valid new notes on unrelated YAML failures; route it to the exact new receipt.",
+  "AGENTS.md": "IMPL-6 integration: the Codex project entrypoint still instructed legacy-only vault resolution, contradicting the namespaced resolver and the corrected CLAUDE.md caller; align that direct reader instruction."
+}
