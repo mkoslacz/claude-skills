@@ -127,11 +127,17 @@ only a failed remainder against different evidence.
 
 ### Invocation-interface gate — open
 
-The three-argument form is active: cards `IMPL-02` and `IMPL-03` of
-`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md` are independently verified in
-`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514-verify-report-20260808-1916.md`.
-`python3 -m unittest tests.test_review_cycle_phase_contract` checks the interface.
-Pass the feedback path as the third argument; printing it before invocation is insufficient.
+The three-argument form above is **active**. Its gate opened on 2026-08-08: both
+`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02` and
+`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-03` are independently
+`verified` in
+`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514-verify-report-20260808-1916.md`, and
+`python3 -m unittest tests.test_review_cycle_phase_contract` is green. Documentation or passing
+tests without independent card verification never open a gate; this one was opened by both.
+
+The prelude this replaced required printing the verification-report path before invoking; a
+printed line proved nothing a fresh process cannot be handed directly. The path is now the third
+argument, which a validator reads instead of a caller printing it.
 
 ### Divergent blocked-ledger admission
 
@@ -149,9 +155,8 @@ guide begins attempt 7 of 12 without changing source scope. Only its `6/12` snap
 
 ## BEFORE YOU START
 
-**Ponytail:** Read `references/ponytail-integration.md` and
-`references/ponytail-implementation.md`. Apply within selected cards and
-DoD, including sequential work and integration; honor the adapter's mode and boundaries.
+Read `references/ponytail-integration.md` and `references/ponytail-implementation.md`.
+Apply their mode and bounds to selected cards, sequential work and integration.
 
 1. Read the guide **in full**: cards, dependencies, workstreams, and waves. Require its `Start
    profile`. The `goal-loop.md` five-value tuple must match guide, goal doc, and parent plan or be
@@ -184,15 +189,12 @@ DoD, including sequential work and integration; honor the adapter's mode and bou
 The worker's half of these two rules lives in `references/worker-execution-protocol.md`, which every
 launched agent transports, digests and reads in full; do not restate that procedure here.
 
-**Think Before Coding — the orchestrator.** Before a wave launches, read the selected cards for
-competing interpretations and surface them. Where a card admits more than one reading, name the
-readings and put them to the operator at an operator gate. The worker is forbidden to escalate, so
-an ambiguity you launch is an ambiguity that ships as a deviation instead of a decision.
+**Think Before Coding — the orchestrator.** Before a wave launches, identify competing card
+interpretations and put them to the operator at an operator gate. Workers cannot escalate and
+record remaining ambiguity as a deviation.
 
 **Goal-Driven Execution — the orchestrator.** Launch no agent whose success criteria you could not
-verify: the card's DoD, its exact test command, and the reading it records. A wave launched on weak
-criteria ("make it work") returns work no verification can close, and the cost lands one round
-later.
+verify: the card's DoD, its exact test command, and the reading it records.
 
 These two rules bias toward caution over speed; for a trivial single-card run, use judgment.
 
@@ -202,8 +204,7 @@ are re-read and gated — never in a comment block no gate reads again.
 
 ## PARALLEL EXECUTION
 
-**Follow the execution plan from the impl-guide.** If it says guide execution wave 1 has 3 parallel
-workstreams — launch 3 agents in parallel.
+**Follow the execution plan from the impl-guide**, including parallel workstream counts.
 
 **Resolve the runtime first.** Follow `references/runtime-execution.md`: enumerate launch calls,
 map tiers to its model/effort options and select workspace mode. It owns
@@ -264,8 +265,6 @@ Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> -
  - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
  - Card merges from step 7 of "Before you start"
  - Path to CLAUDE.md for project conventions
- - Resolved Ponytail paths, mode and adapter boundaries from BEFORE YOU START; the canonical
-   worker protocol requires their read before editing
  - Host facts: toolchain resolution on `PATH`, mandated-gate wall clocks, and explicit bounds above the harness default, with the brief naming each module the card's DoD runs at its measured seconds from the last whole-tree runner output — the number, not the category — and the background-then-block-once rule for any module above the foreground bound; a bound-kill is not a gate failure. Background a command that would exceed the foreground bound, then **block once** — an `until` loop on a completion marker, or a single wait on the job — never by re-reading the log, because each poll is a full model turn and a 4-second cadence spends the agent's budget, not the machine's. Never a detached process (`nohup`, `setsid`): it survives a stop, unconsumed
  - For delegated execution, carry `references/runtime-execution.md` → `## Delegated execution`'s
    process-inspection denial and measured module instances. Assign targeted tests; the delegated
@@ -435,10 +434,9 @@ refuses admission while the rule prose stays.
 
 ### Update CLAUDE.md (mandatory)
 
-Update CLAUDE.md after every guide execution wave. Record new architecture, shared mechanisms and conventions, changed
-module patterns, non-obvious gotchas, and shared root causes. Remove issues the cards fixed; add
-two-occurrence warnings and real failed-card debt. Future work must be able to find and reuse the
-new pattern instead of recreating the old one.
+Update CLAUDE.md after every guide execution wave: architecture, shared mechanisms, conventions,
+changed module patterns, gotchas and root causes. Remove fixed issues; add two-occurrence warnings
+and failed-card debt so later work can reuse the new patterns.
 
 ### Version bump (if defined)
 

@@ -7,7 +7,8 @@ MIT: `ponytail-LICENSE`. Upstream: `skills/<name>/SKILL.md`.
 Bundled mappings: `ponytail-audit` → `ponytail-audit.md`, `ponytail-review` →
 `ponytail-review.md`, `ponytail` → `ponytail-implementation.md`.
 
-Review copies are unchanged; implementation is adapted. Read bundled files directly;
+Review copies are unchanged; implementation is adapted. Prefer this bundled revision
+over other installed versions. Read bundled files directly;
 no plugin/hooks/network needed. Missing file: report unavailable, continue ordinary
 work. Update copies/license together from one reviewed commit.
 
