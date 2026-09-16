@@ -57,8 +57,14 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - Area 17 (Quality Feedback Loop) — apply proportionally per tier guidance in `references/quality-feedback-loop.md`
 - Areas 18-24 (LLM/Agentic) — mark as N/A if the project has no AI components. Area 24 (Output Language) — also N/A if output is English-only
 
-**Pragmatic pillar (optional, off by default):** the 24 areas never name removal as a remedy, so
-when the operator asks the subtractive question — is the repository circling its own machinery, does
+**Ponytail complexity pass (default):** Read `references/ponytail-integration.md` and
+`references/ponytail-audit.md`. Apply the bundled `ponytail-audit` skill to the review's
+source inventory within the selected areas, alongside the existing checks. Carry both paths
+and the adapter's scope/report boundaries to relevant reviewers; synthesis owns one findings set.
+
+**Pragmatic pillar (optional, off by default):** Ponytail covers code simplification; the broader
+cost/justification review remains opt-in. When the operator asks the subtractive question — is
+the repository circling its own machinery, does
 this deserve to exist at all — only then read `references/pragmatic-review-areas.md` (relative to
 this skill), apply its admission gate, and fold what survives into ordinary `CR-nn` rows. Skip it
 otherwise, or hand the whole question to `/pragmatic-review`, which owns this lens and its report.

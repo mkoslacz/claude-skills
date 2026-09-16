@@ -207,6 +207,11 @@ the whole tree at an earlier wave.
 
 These rules apply to every card, whether the orchestrator or a launched worker executes it.
 
+Before editing a card, read `<resolved-toolkit>/references/ponytail-integration.md` and
+`<resolved-toolkit>/references/ponytail-implementation.md`, resolving both absolute paths from
+the prefix's `Resolved toolkit`. Apply the adapter's implementation bounds and `full` default,
+honouring operator overrides. This instruction applies to card implementation, not cardless agents.
+
 ### Step 1: Diagnose the root cause
 
 Find the source before editing: missing shared layer, bypassed guard, swallowed error, duplicate

@@ -86,7 +86,17 @@ If the diff is empty — tell the user and stop.
 
 For each changed file, read the FULL file (not just the diff) — you need surrounding context to judge whether the change fits.
 
+Read that file's selected version: the index for `staged`, the selected commit for committed
+portions, and the working tree for unstaged portions. Unrelated working-tree changes cannot
+replace the version being reviewed or hide its defects.
+
 ### Step 3: Review against relevant areas
+
+**Ponytail complexity pass (default):** Read `references/ponytail-integration.md` and
+`references/ponytail-review.md`. Apply the bundled `ponytail-review` skill to exactly the
+diff scope selected in Step 1, after reading full context. Carry both paths and the adapter's
+scope/report boundaries to delegated reviewers; merge accepted candidates into the same
+`LCR-nn` findings, while continuing every ordinary review check.
 
 **Read `references/review-areas.md` (relative to this skill).** Do NOT review all 24 areas — only the ones relevant to the changes:
 

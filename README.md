@@ -90,6 +90,13 @@ Typical cycle:
 Use `/merge-reviews` only when several explicitly selected reports should feed one plan.
 `/latest-changes-review` stays chat-only when clean and saves a small report when it finds work.
 
+These two code reviews include Ponytail's complexity lens by default: `ponytail-audit` for the
+full review and `ponytail-review` for the selected diff. `/start-impl` uses Ponytail's minimal
+implementation ladder within its accepted cards. The three upstream skills are bundled as
+instructions, so no separate plugin install is required. Scope, required tests and lifecycle
+reports remain owned by plumbrule; see [Ponytail integration](references/ponytail-integration.md)
+for the pinned revision and boundaries.
+
 ## Installation
 
 ```bash

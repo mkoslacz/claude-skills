@@ -127,17 +127,11 @@ only a failed remainder against different evidence.
 
 ### Invocation-interface gate — open
 
-The three-argument form above is **active**. Its gate opened on 2026-08-08: both
-`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02` and
-`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-03` are independently
-`verified` in
-`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514-verify-report-20260808-1916.md`, and
-`python3 -m unittest tests.test_review_cycle_phase_contract` is green. Documentation or passing
-tests without independent card verification never open a gate; this one was opened by both.
-
-The prelude this replaced required printing the verification-report path before invoking; a
-printed line proved nothing a fresh process cannot be handed directly. The path is now the third
-argument, which a validator reads instead of a caller printing it.
+The three-argument form is active: cards `IMPL-02` and `IMPL-03` of
+`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md` are independently verified in
+`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514-verify-report-20260808-1916.md`.
+`python3 -m unittest tests.test_review_cycle_phase_contract` checks the interface.
+Pass the feedback path as the third argument; printing it before invocation is insufficient.
 
 ### Divergent blocked-ledger admission
 
@@ -154,6 +148,10 @@ guide begins attempt 7 of 12 without changing source scope. Only its `6/12` snap
 `begin_implementation_attempt` admission.
 
 ## BEFORE YOU START
+
+**Ponytail:** Read `references/ponytail-integration.md` and
+`references/ponytail-implementation.md`. Apply within selected cards and
+DoD, including sequential work and integration; honor the adapter's mode and boundaries.
 
 1. Read the guide **in full**: cards, dependencies, workstreams, and waves. Require its `Start
    profile`. The `goal-loop.md` five-value tuple must match guide, goal doc, and parent plan or be
@@ -266,6 +264,8 @@ Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> -
  - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
  - Card merges from step 7 of "Before you start"
  - Path to CLAUDE.md for project conventions
+ - Resolved Ponytail paths, mode and adapter boundaries from BEFORE YOU START; the canonical
+   worker protocol requires their read before editing
  - Host facts: toolchain resolution on `PATH`, mandated-gate wall clocks, and explicit bounds above the harness default, with the brief naming each module the card's DoD runs at its measured seconds from the last whole-tree runner output — the number, not the category — and the background-then-block-once rule for any module above the foreground bound; a bound-kill is not a gate failure. Background a command that would exceed the foreground bound, then **block once** — an `until` loop on a completion marker, or a single wait on the job — never by re-reading the log, because each poll is a full model turn and a 4-second cadence spends the agent's budget, not the machine's. Never a detached process (`nohup`, `setsid`): it survives a stop, unconsumed
  - For delegated execution, carry `references/runtime-execution.md` → `## Delegated execution`'s
    process-inspection denial and measured module instances. Assign targeted tests; the delegated
