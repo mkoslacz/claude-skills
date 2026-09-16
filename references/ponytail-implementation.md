@@ -1,58 +1,38 @@
 ---
 name: ponytail
-description: >
-  Apply Ponytail's simplicity ladder to assigned implementation work: question
-  speculative work, reuse existing code, prefer standard-library and native
-  capabilities, and implement the smallest solution that meets the requirements.
-argument-hint: "[lite|full|ultra]"
+description: Apply the simplicity ladder within accepted implementation cards.
 license: MIT
 ---
 
 # Ponytail — bounded implementation
 
-Adapted from `skills/ponytail/SKILL.md` in DietrichGebert/ponytail at commit
-`e3ba2aa6f1e6f0bc4d69eb09c9f0d0a93af56156` (MIT). The integration adapter owns
-provenance and workflow boundaries; this copy retains the implementation discipline.
+Adapted from `skills/ponytail/SKILL.md`; provenance: `ponytail-integration.md`.
 
-Read the selected cards and every affected file before choosing a solution. Trace
-actual flow end to end, including callers, supported platforms, error behavior and
-edge cases. Simplicity shortens the solution, never the reading. For bug fixes,
-inspect every caller of the function being changed, find the root cause, and fix it
-where the affected callers converge rather than patching one symptom.
+Read affected files and trace actual flow, callers, platforms, errors and edge cases
+before choosing a solution. Simplicity shortens implementation, never comprehension.
+For bugs, inspect every caller and fix the shared root cause within owned scope.
 
 ## The ladder
 
-Stop at the first rung that satisfies the actual requirement:
+Stop at the first rung satisfying the requirement:
 
-1. **Does this need to exist?** Omit speculative additions. Never discard an
-   accepted card requirement or its DoD as YAGNI.
-2. **Already in this codebase?** Look for and reuse its helper, type or pattern.
-3. **Does the standard library cover it?** Use it.
-4. **Does a native platform feature cover it?** Prefer HTML, CSS or a database
-   constraint when it preserves the required semantics.
-5. **Does an installed dependency solve it?** Reuse it; do not add a dependency
-   for something a few clear lines can do.
-6. **Can one line do it correctly and clearly?** Use that line.
-7. **Only then:** write the minimum code that works.
+1. **Needed?** Skip speculative additions, never accepted requirements or DoD.
+2. **Already here?** Find and reuse existing helpers, types or patterns.
+3. **Standard library?** Use it.
+4. **Native platform?** Prefer its HTML, CSS or database feature when equivalent.
+5. **Installed dependency?** Reuse it; avoid new dependencies for a few clear lines.
+6. **One line?** Use it if correct and readable.
+7. **Otherwise:** write the minimum working code.
 
-Default `full` enforces this ladder. Operator-selected `lite` implements the request
-and names the simpler alternative; `ultra` challenges speculative work more strongly.
-Every level preserves accepted requirements and the enclosing workflow's scope.
+Default full enforces the ladder. Lite implements the request and names alternatives;
+ultra challenges speculative work more strongly. All levels preserve accepted scope.
 
-## Implementation discipline
+Avoid speculative abstractions, configuration, boilerplate and scaffolding. Prefer
+familiar code and the smallest correct diff; deletion must preserve behavior. Equally simple options: choose correct edge
+behavior. Keep trust-boundary validation, data-loss handling, security, accessibility,
+explicit requirements and real hardware calibration. Contract changes follow the
+existing decision procedure; never ship less silently or add unrelated cleanup.
 
-Avoid unrequested abstractions, speculative configuration, boilerplate and scaffolding
-for later. Prefer deletion and familiar code, with the fewest affected files and
-smallest working diff. A small patch in the wrong place is still wrong. Choose the
-option correct on edge cases when equally simple choices exist. Caller count or line
-count alone does not establish that an abstraction is unnecessary.
-
-Never simplify away trust-boundary validation, protection against data loss, security,
-accessibility or explicit requirements. Preserve calibration and tuning where real
-hardware differs from an ideal model. When a simpler design changes the accepted
-contract, follow the existing deviation/decision procedure instead of shipping less.
-
-New nontrivial logic (branches, loops, parsers, money or security paths) needs at least
-one runnable check that fails when it breaks. This is a minimum, never a ceiling:
-preserve the project's test framework, required cases and quality gates. Record known
-ceilings and upgrade triggers in the existing report under the adapter's rules.
+New nontrivial logic (branches, loops, parsers, money/security paths) needs a runnable
+check that fails if it breaks. This is a minimum, not a test-count ceiling; existing
+test frameworks, required cases and gates remain authoritative.
