@@ -7491,6 +7491,722 @@ class OpenSetAndLineageTests(unittest.TestCase):
             snapshot.reject_entered_legacy(frozenset({legacy}))
 
 
+class ScopedOutcomeTests(unittest.TestCase):
+    CARD_C = f"{GUIDE}#IMPL-03"
+    REF_2 = f"{SOURCE}#OP-02"
+    REF_3 = f"{SOURCE}#OP-03"
+    REPORT = "docs/audits/scoped-outcome.md"
+    COMMIT = "a" * 40
+
+    def make_subject(
+        self, *, outcome: str = "partial", verify: bool = True, round_bound: int = 5
+    ) -> object:
+        refs = frozenset({SOURCE_OP_01, self.REF_2, self.REF_3, SECOND_SOURCE_OP_01})
+        subject = CONTRACT.DeliveryPhaseMachine(
+            pointers=CONTRACT.PhasePointers(
+                entry_projection=ENTRY_PROJECTION,
+                root_sources=(SOURCE, SECOND_SOURCE),
+                work_source=ENTRY_PROJECTION,
+                effect_source=None,
+                closure_guide=GUIDE,
+                current_guide=GUIDE,
+                outcome_pending=(SOURCE, SECOND_SOURCE),
+                target_open_refs=refs,
+                global_open_set=refs,
+                target_subset=refs,
+                round_bound=round_bound,
+            ),
+            target_cards=CARDS | {self.CARD_C},
+            target_findings=refs,
+            terminal_context=terminal_package_context(CONTRACT),
+        )
+        if verify:
+            admit_and_accept_implementation(
+                subject, implementation(IMPL_1, 1, subject.target_cards)
+            )
+            subject.accept_verification(
+                verification(
+                    report=VERIFY_1,
+                    implementation_report=IMPL_1,
+                    implementation_order=1,
+                    previous=None,
+                    outcomes={
+                        CARD_A: "verified",
+                        CARD_B: outcome,
+                        self.CARD_C: "verified",
+                    },
+                )
+            )
+        return subject
+
+    def mapping(self) -> dict[str, frozenset[str]]:
+        return {
+            CARD_A: frozenset({SOURCE_OP_01, self.REF_2}),
+            CARD_B: frozenset({self.REF_3}),
+            self.CARD_C: frozenset({SECOND_SOURCE_OP_01}),
+        }
+
+    def begin(self, subject: object, **overrides: object) -> object:
+        args = {
+            "source_report": SOURCE,
+            "verification_report": VERIFY_1,
+            "measurement_commit": self.COMMIT,
+            "outcome_report": self.REPORT,
+            "finding_refs": frozenset({SOURCE_OP_01, self.REF_2}),
+            "card_sources": self.mapping(),
+        }
+        args.update(overrides)
+        return subject.begin_scoped_outcome(**args)
+
+    def finish(self, subject: object, admitted: object, **overrides: object) -> object:
+        args = {
+            "admission": admitted,
+            "measured_refs": admitted.finding_refs,
+            "achieved_refs": admitted.finding_refs,
+        }
+        args.update(overrides)
+        return subject.finish_scoped_outcome(**args)
+
+    def repair(self, subject: object) -> None:
+        if subject.pointers.pending_implementation_attempt is None:
+            subject.begin_implementation_attempt(
+                guide=GUIDE, attempted_cards=frozenset({CARD_B})
+            )
+        subject.accept_implementation(
+            implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
+        )
+        subject.accept_verification(
+            verification(
+                report=VERIFY_2,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                previous=VERIFY_1,
+                outcomes={
+                    CARD_A: "not checked",
+                    CARD_B: "verified",
+                    self.CARD_C: "not checked",
+                },
+            )
+        )
+
+    def changes(
+        self,
+        *,
+        report: str | None = None,
+        changed: frozenset[str] = frozenset(),
+        verification_report: str = VERIFY_2,
+    ) -> object:
+        return CONTRACT.ScopedScopeChange(
+            outcome_report=self.REPORT if report is None else report,
+            measurement_commit=self.COMMIT,
+            closing_verification_report=verification_report,
+            changed_declared_scope=changed,
+        )
+
+    def assert_atomic(self, subject: object, action: object, message: str) -> None:
+        before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.ContractViolation, message):
+            action()
+        self.assertEqual(subject.__dict__, before)
+
+    def test_scoped_verified_subset_is_exact(self) -> None:
+        subject = self.make_subject()
+        before = subject.pointers
+        admission = self.begin(subject)
+        self.assertIs(type(admission), CONTRACT.ScopedOutcomeAdmission)
+        self.assertEqual(admission.finding_refs, frozenset({SOURCE_OP_01, self.REF_2}))
+        self.assertEqual(
+            dict(admission.verification_rows)[CARD_B], CONTRACT.CardOutcome.PARTIAL
+        )
+        self.assertEqual(admission.card_sources, tuple(sorted(self.mapping().items())))
+        self.assertEqual(
+            admission.command,
+            f"/outcome-review {SOURCE} {VERIFY_1} --scoped {SOURCE_OP_01},{self.REF_2}",
+        )
+        for value in (
+            "outcome_mode: scoped",
+            SOURCE,
+            VERIFY_1,
+            self.COMMIT,
+            self.REPORT,
+            CARD_A,
+        ):
+            self.assertIn(value, admission.render())
+        self.assertEqual(subject.pointers, before)
+        result = self.finish(subject, admission)
+        self.assertEqual(result.measured_refs, admission.finding_refs)
+        self.assertEqual(result.achieved_refs, admission.finding_refs)
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(subject.pointers.target_open_refs, before.target_open_refs)
+        self.assertEqual(subject.pointers.outcome_pending, (SOURCE, SECOND_SOURCE))
+        self.assertEqual(subject.pending_scoped_outcomes, ())
+        self.assertIn(self.REPORT, subject.terminal_report_inventory)
+
+    def test_scoped_dirty_cards_are_refused_with_outcome(self) -> None:
+        for outcome in ("partial", "failed", "blocked"):
+            with self.subTest(outcome=outcome):
+                subject = self.make_subject(outcome=outcome)
+                self.assert_atomic(
+                    subject,
+                    lambda subject=subject: self.begin(
+                        subject, finding_refs=frozenset({self.REF_3})
+                    ),
+                    f"{CARD_B}: {outcome}",
+                )
+                shared = self.mapping()
+                shared[CARD_B] |= {SOURCE_OP_01}
+                self.assert_atomic(
+                    subject,
+                    lambda subject=subject, shared=shared: self.begin(
+                        subject, card_sources=shared
+                    ),
+                    f"{CARD_B}: {outcome}",
+                )
+
+    def test_scoped_outcome_and_repair_coexist(self) -> None:
+        for repair_first in (False, True):
+            with self.subTest(repair_first=repair_first):
+                subject = self.make_subject()
+                if repair_first:
+                    subject.begin_implementation_attempt(
+                        guide=GUIDE, attempted_cards=frozenset({CARD_B})
+                    )
+                admission = self.begin(subject)
+                if not repair_first:
+                    subject.begin_implementation_attempt(
+                        guide=GUIDE, attempted_cards=frozenset({CARD_B})
+                    )
+                pending = subject.pointers.pending_implementation_attempt
+                effect = f"{self.REPORT}#EFF-01"
+                self.finish(
+                    subject,
+                    admission,
+                    achieved_refs=frozenset(),
+                    emitted_effect_refs=(effect,),
+                    entering_ref_accounting=entering_accounting(effect),
+                )
+                self.assertEqual(
+                    subject.pointers.pending_implementation_attempt, pending
+                )
+                self.assertEqual(subject.pointers.delivery_round, 2)
+                self.assertEqual(subject.pointers.current_guide, GUIDE)
+                self.assertEqual(
+                    subject.pointers.outcome_pending, (SOURCE, SECOND_SOURCE)
+                )
+                self.assertEqual(
+                    subject.outcomes.effect_pending,
+                    [CONTRACT.EffectBatch(self.REPORT, self.REPORT, (effect,))],
+                )
+                self.assertIn(effect, subject.pointers.global_entered)
+                self.assertIn(effect, subject.pointers.global_open_set)
+                self.assertIn(effect, subject.pointers.target_open_refs)
+                self.assertIn(effect, subject.terminal_target_lineage)
+                self.assertEqual(
+                    subject.scoped_outcomes[0].admission.source_report, SOURCE
+                )
+                self.repair(subject)
+                self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_CLEAN)
+                self.assertIn(effect, subject.pointers.target_open_refs)
+                self.assert_atomic(subject, subject.declare_success, "success requires")
+
+    def test_closing_remeasures_only_changed_scoped_achievements(self) -> None:
+        for changed in (frozenset(), frozenset({CARD_A}), frozenset({CARD_B})):
+            with self.subTest(changed=changed):
+                subject = self.make_subject()
+                self.finish(subject, self.begin(subject))
+                second_report = "docs/audits/scoped-second.md"
+                self.finish(
+                    subject,
+                    self.begin(
+                        subject,
+                        source_report=SECOND_SOURCE,
+                        outcome_report=second_report,
+                        finding_refs=frozenset({SECOND_SOURCE_OP_01}),
+                    ),
+                )
+                self.repair(subject)
+                record_target_closed(subject)
+                subject.enter_outcome()
+                subject.begin_next_outcome(
+                    VERIFY_2, scope_changes=(self.changes(changed=changed),)
+                )
+                scope = subject.current_closing_scope
+                reused = frozenset(row.finding_ref for row in scope.reused)
+                expected_reused = (
+                    frozenset()
+                    if CARD_A in changed
+                    else frozenset({SOURCE_OP_01, self.REF_2})
+                )
+                self.assertEqual(reused, expected_reused)
+                self.assertEqual(
+                    scope.fresh_refs,
+                    frozenset({SOURCE_OP_01, self.REF_2, self.REF_3}) - expected_reused,
+                )
+                self.assertEqual(
+                    scope.finding_refs,
+                    frozenset({SOURCE_OP_01, self.REF_2, self.REF_3}),
+                )
+                for row in scope.reused:
+                    self.assertEqual(
+                        (
+                            row.cards,
+                            row.outcome_report,
+                            row.verification_report,
+                            row.measurement_commit,
+                        ),
+                        (frozenset({CARD_A}), self.REPORT, VERIFY_1, self.COMMIT),
+                    )
+                subject.finish_outcome(
+                    outcome_report="docs/audits/closing-first.md",
+                    emitted_effect_refs=(),
+                    measured_refs=scope.fresh_refs,
+                )
+                subject.begin_next_outcome(
+                    VERIFY_2,
+                    scope_changes=(
+                        self.changes(report=second_report, changed=changed),
+                    ),
+                )
+                self.assertEqual(subject.current_closing_scope.fresh_refs, frozenset())
+                self.assertEqual(
+                    subject.current_closing_scope.reused[0].finding_ref,
+                    SECOND_SOURCE_OP_01,
+                )
+                subject.finish_outcome(
+                    outcome_report="docs/audits/closing-second.md",
+                    emitted_effect_refs=(),
+                    measured_refs=frozenset(),
+                )
+                subject.declare_success()
+                self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
+
+    def test_closing_requires_clean_and_covers_all_roots(self) -> None:
+        subject = self.make_subject()
+        self.finish(subject, self.begin(subject))
+        self.assert_atomic(subject, subject.enter_outcome, "cumulative clean")
+        self.repair(subject)
+        self.assert_atomic(subject, subject.enter_outcome, "empty target-open")
+        record_target_closed(subject)
+        subject.enter_outcome()
+        subject.begin_next_outcome(VERIFY_2, scope_changes=(self.changes(),))
+        self.assert_atomic(
+            subject,
+            lambda: subject.finish_outcome(
+                outcome_report="docs/audits/closing-first.md",
+                emitted_effect_refs=(),
+                measured_refs=frozenset(),
+            ),
+            "exactly the fresh",
+        )
+        subject.finish_outcome(
+            outcome_report="docs/audits/closing-first.md",
+            emitted_effect_refs=(),
+            measured_refs=frozenset({self.REF_3}),
+        )
+        self.assert_atomic(subject, subject.declare_success, "completed outcomes")
+        self.assertEqual(subject.begin_next_outcome(VERIFY_2), SECOND_SOURCE)
+        self.assertEqual(
+            subject.current_closing_scope.fresh_refs, frozenset({SECOND_SOURCE_OP_01})
+        )
+        subject.finish_outcome(
+            outcome_report="docs/audits/closing-second.md",
+            emitted_effect_refs=(),
+            measured_refs=frozenset({SECOND_SOURCE_OP_01}),
+        )
+        subject.declare_success()
+        self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
+
+    def test_scoped_absent_stale_foreign_empty_and_incomplete_mapping_are_atomic(
+        self,
+    ) -> None:
+        unverified = self.make_subject(verify=False)
+        self.assert_atomic(
+            unverified, lambda: self.begin(unverified), "current accepted verification"
+        )
+        subject = self.make_subject()
+        cases = (
+            ({"verification_report": VERIFY_2}, "current accepted verification"),
+            ({"verification_report": ""}, "exact Markdown"),
+            ({"source_report": SECOND_SOURCE}, "exact source report"),
+            ({"finding_refs": frozenset()}, "must not be empty"),
+            ({"finding_refs": frozenset({f"{SOURCE}#OP-99"})}, "no mapped cards"),
+            (
+                {"card_sources": {CARD_A: frozenset({SOURCE_OP_01})}},
+                "every target card.*IMPL-02",
+            ),
+            (
+                {
+                    "card_sources": dict.fromkeys(
+                        subject.target_cards, frozenset({SOURCE_OP_01})
+                    )
+                },
+                "exactly.*target findings",
+            ),
+            ({"measurement_commit": "HEAD"}, "exact Git commit"),
+            ({"outcome_report": VERIFY_1}, "fresh.*collide"),
+        )
+        for overrides, message in cases:
+            with self.subTest(overrides=overrides):
+                self.assert_atomic(
+                    subject,
+                    lambda overrides=overrides: self.begin(subject, **overrides),
+                    message,
+                )
+
+    def test_new_scoped_begin_cannot_use_historical_union_or_stale_report(self) -> None:
+        subject = self.make_subject()
+        self.repair(subject)
+        self.assertEqual(
+            subject.cumulative_outcomes[CARD_A], CONTRACT.CardOutcome.VERIFIED
+        )
+        self.assert_atomic(
+            subject, lambda: self.begin(subject), "current accepted verification"
+        )
+        self.assert_atomic(
+            subject,
+            lambda: self.begin(subject, verification_report=VERIFY_2),
+            f"{CARD_A}: not checked",
+        )
+        admission = self.begin(
+            subject, verification_report=VERIFY_2, finding_refs=frozenset({self.REF_3})
+        )
+        self.assertEqual(admission.verification_report, VERIFY_2)
+
+    def test_late_scoped_finish_uses_frozen_admission_and_joins_before_closing(
+        self,
+    ) -> None:
+        subject = self.make_subject()
+        admission = self.begin(subject)
+        self.repair(subject)
+        record_target_closed(subject)
+        self.assert_atomic(subject, subject.enter_outcome, "join pending scoped")
+        self.assert_atomic(subject, subject.declare_success, "joining pending scoped")
+        self.finish(subject, admission)
+        self.assertEqual(
+            subject.scoped_outcomes[0].admission.verification_report, VERIFY_1
+        )
+        self.assertEqual(subject.pointers.verification_chain_head, VERIFY_2)
+        subject.enter_outcome()
+        self.assert_atomic(subject, lambda: self.begin(subject), "cannot begin scoped")
+
+    def test_scoped_finish_rejects_forgery_partial_measurement_and_bad_eff_atomically(
+        self,
+    ) -> None:
+        subject = self.make_subject()
+        admission = self.begin(subject)
+        effect = f"{self.REPORT}#EFF-01"
+        cases = (
+            ({"measured_refs": frozenset({SOURCE_OP_01})}, "exactly the admitted"),
+            ({"achieved_refs": frozenset({self.REF_3})}, "subset of measured"),
+            (
+                {"admission": types.SimpleNamespace(**admission.__dict__)},
+                "exact ScopedOutcomeAdmission",
+            ),
+            (
+                {"admission": replace(admission, measurement_commit="b" * 40)},
+                "exact pending admission",
+            ),
+            ({"emitted_effect_refs": (effect,)}, "accounting"),
+            ({"emitted_effect_refs": [effect]}, "exact tuple"),
+            ({"emitted_effect_refs": (effect, effect)}, "duplicate-free"),
+            ({"emitted_effect_refs": (f"{SOURCE}#EFF-01",)}, "exact outcome report"),
+            ({"entering_ref_accounting": entering_accounting(effect)}, "accounting"),
+            (
+                {
+                    "emitted_effect_refs": (effect,),
+                    "entering_ref_accounting": entering_accounting(effect, effect),
+                },
+                "duplicate",
+            ),
+        )
+        for overrides, message in cases:
+            with self.subTest(overrides=overrides):
+                self.assert_atomic(
+                    subject,
+                    lambda overrides=overrides: self.finish(
+                        subject, admission, **overrides
+                    ),
+                    message,
+                )
+        self.finish(subject, admission)
+        self.assert_atomic(
+            subject, lambda: self.finish(subject, admission), "exact pending admission"
+        )
+        self.assert_atomic(subject, lambda: self.begin(subject), "fresh.*collide")
+
+    def test_scoped_public_values_are_copied_and_revalidated(self) -> None:
+        subject = self.make_subject()
+        admission = self.begin(subject)
+        before = copy.deepcopy(subject.__dict__)
+        object.__setattr__(admission, "verification_rows", ((CARD_A, "verified"),))
+        self.assert_atomic(
+            subject, lambda: self.finish(subject, admission), "exact CardOutcome"
+        )
+        self.assertEqual(subject.__dict__, before)
+        original = subject.pending_scoped_outcomes[0]
+        for field, bad in (
+            ("card_sources", []),
+            ("verification_rows", ((CARD_A,),)),
+            (
+                "verification_rows",
+                original.verification_rows + original.verification_rows,
+            ),
+        ):
+            forged = copy.deepcopy(original)
+            object.__setattr__(forged, field, bad)
+            self.assert_atomic(
+                subject,
+                lambda forged=forged: self.finish(subject, forged),
+                "pairs|duplicate",
+            )
+        self.finish(subject, original)
+        result = subject.scoped_outcomes[0]
+        object.__setattr__(result.admission, "measurement_commit", "forged")
+        self.assertEqual(
+            subject.scoped_outcomes[0].admission.measurement_commit, self.COMMIT
+        )
+
+    def test_scoped_eff_drains_normally_and_preserves_active_effect_repair(
+        self,
+    ) -> None:
+        subject = self.make_subject(round_bound=7)
+        admission = self.begin(subject)
+        effects = (f"{self.REPORT}#EFF-01", f"{self.REPORT}#EFF-02")
+        self.finish(
+            subject,
+            admission,
+            achieved_refs=frozenset(),
+            emitted_effect_refs=effects,
+            entering_ref_accounting=entering_accounting(*effects),
+        )
+        self.repair(subject)
+        record_target_closed(
+            subject,
+            remaining_global=frozenset(effects),
+            remaining_target=frozenset(effects),
+        )
+        subject.enter_outcome()
+        subject.begin_next_outcome(VERIFY_2)
+        self.assertEqual(subject.current_closing_scope.reused, ())
+        closing_report = "docs/audits/closing-root-eff.md"
+        closing_effect = f"{closing_report}#EFF-01"
+        subject.finish_outcome(
+            outcome_report=closing_report,
+            emitted_effect_refs=(closing_effect,),
+            entering_ref_accounting=entering_accounting(closing_effect),
+            measured_refs=frozenset({SOURCE_OP_01, self.REF_2, self.REF_3}),
+        )
+        subject.begin_next_outcome(VERIFY_2)
+        subject.finish_outcome(
+            outcome_report="docs/audits/closing-second.md",
+            emitted_effect_refs=(),
+            measured_refs=frozenset({SECOND_SOURCE_OP_01}),
+        )
+        self.assertEqual(
+            [batch.branch_origin for batch in subject.outcomes.effect_pending],
+            [self.REPORT, SOURCE],
+        )
+        effect_guide = "docs/impl-guides/scoped-effect-guide.md"
+        effect_cards = frozenset({f"{effect_guide}#IMPL-01", f"{effect_guide}#IMPL-02"})
+        effect_a, effect_b = sorted(effect_cards)
+        effect_mapping = {
+            effect_a: frozenset({effects[0]}),
+            effect_b: frozenset({effects[1]}),
+        }
+        admit_effect_guide(
+            subject,
+            guide=effect_guide,
+            target_cards=effect_cards,
+            invocation_interface_cards=frozenset(),
+            card_sources=effect_mapping,
+        )
+        effect_impl = "docs/impl-guides/scoped-effect-impl-report-1.md"
+        effect_verify = "docs/impl-guides/scoped-effect-verify-report-1.md"
+        admit_and_accept_implementation(
+            subject, implementation(effect_impl, 1, effect_cards, guide=effect_guide)
+        )
+        subject.accept_verification(
+            verification(
+                report=effect_verify,
+                implementation_report=effect_impl,
+                implementation_order=1,
+                previous=None,
+                guide=effect_guide,
+                outcomes={effect_a: "verified", effect_b: "partial"},
+            )
+        )
+        nested_report = "docs/audits/scoped-effect-outcome.md"
+        nested = subject.begin_scoped_outcome(
+            source_report=self.REPORT,
+            verification_report=effect_verify,
+            outcome_report=nested_report,
+            measurement_commit="b" * 40,
+            finding_refs=frozenset({effects[0]}),
+            card_sources=effect_mapping,
+        )
+        subject.begin_implementation_attempt(
+            guide=effect_guide, attempted_cards=frozenset({effect_b})
+        )
+        pending = subject.pointers.pending_implementation_attempt
+        nested_effect = f"{nested_report}#EFF-01"
+        subject.finish_scoped_outcome(
+            admission=nested,
+            measured_refs=nested.finding_refs,
+            achieved_refs=frozenset(),
+            emitted_effect_refs=(nested_effect,),
+            entering_ref_accounting=entering_accounting(nested_effect),
+        )
+        self.assertEqual(subject.pointers.current_effect_source, self.REPORT)
+        self.assertEqual(subject.pointers.effect_source, self.REPORT)
+        self.assertEqual(subject.pointers.pending_implementation_attempt, pending)
+        self.assertEqual(subject.pointers.outcome_pending, ())
+        effect_impl_2 = "docs/impl-guides/scoped-effect-impl-report-2.md"
+        effect_verify_2 = "docs/impl-guides/scoped-effect-verify-report-2.md"
+        subject.accept_implementation(
+            implementation(
+                effect_impl_2,
+                2,
+                frozenset({effect_b}),
+                effect_verify,
+                guide=effect_guide,
+            )
+        )
+        subject.accept_verification(
+            verification(
+                report=effect_verify_2,
+                implementation_report=effect_impl_2,
+                implementation_order=2,
+                previous=effect_verify,
+                guide=effect_guide,
+                outcomes={effect_a: "not checked", effect_b: "verified"},
+            )
+        )
+        remaining = frozenset({closing_effect, nested_effect})
+        record_target_closed(
+            subject, iteration=2, remaining_global=remaining, remaining_target=remaining
+        )
+        subject.enter_outcome()
+        self.assertEqual(subject.begin_next_outcome(effect_verify_2), self.REPORT)
+        subject.finish_outcome(
+            outcome_report="docs/audits/closed-scoped-effects.md",
+            emitted_effect_refs=(),
+            measured_refs=frozenset(effects),
+        )
+        for index, effect in enumerate((closing_effect, nested_effect), start=3):
+            self.assert_atomic(subject, subject.declare_success, "completed outcomes")
+            guide = f"docs/impl-guides/drain-{index}.md"
+            cards = frozenset({f"{guide}#IMPL-01"})
+            impl = f"docs/impl-guides/drain-impl-report-{index}.md"
+            verify = f"docs/impl-guides/drain-verify-report-{index}.md"
+            admit_effect_guide(
+                subject,
+                guide=guide,
+                target_cards=cards,
+                invocation_interface_cards=frozenset(),
+            )
+            admit_and_accept_implementation(
+                subject, implementation(impl, 1, cards, guide=guide)
+            )
+            subject.accept_verification(
+                verification(
+                    report=verify,
+                    implementation_report=impl,
+                    implementation_order=1,
+                    previous=None,
+                    outcomes=dict.fromkeys(cards, "verified"),
+                    guide=guide,
+                )
+            )
+            remaining -= {effect}
+            record_target_closed(
+                subject,
+                iteration=index,
+                remaining_global=remaining,
+                remaining_target=remaining,
+            )
+            subject.enter_outcome()
+            self.assertEqual(
+                subject.begin_next_outcome(verify), effect.rpartition("#")[0]
+            )
+            subject.finish_outcome(
+                outcome_report=f"docs/audits/drained-{index}.md",
+                emitted_effect_refs=(),
+                measured_refs=frozenset({effect}),
+            )
+        subject.declare_success()
+        self.assertEqual(subject.pointers.delivery_round, 6)
+        self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
+        self.assertTrue(subject.outcomes.empty)
+        self.assertFalse(subject.pointers.target_open_refs)
+
+    def test_later_nonachievement_replaces_older_achievement_even_with_late_finish(
+        self,
+    ) -> None:
+        subject = self.make_subject()
+        first = self.begin(subject)
+        second = self.begin(
+            subject,
+            outcome_report="docs/audits/scoped-later.md",
+            measurement_commit="b" * 40,
+        )
+        self.finish(subject, second, achieved_refs=frozenset())
+        self.finish(subject, first)
+        self.repair(subject)
+        record_target_closed(subject)
+        subject.enter_outcome()
+        subject.begin_next_outcome(VERIFY_2)
+        self.assertEqual(subject.current_closing_scope.reused, ())
+        self.assertEqual(
+            subject.current_closing_scope.fresh_refs,
+            frozenset({SOURCE_OP_01, self.REF_2, self.REF_3}),
+        )
+
+    def test_closing_refuses_missing_wrong_and_foreign_baseline_facts(self) -> None:
+        subject = self.make_subject()
+        self.finish(subject, self.begin(subject))
+        self.repair(subject)
+        record_target_closed(subject)
+        subject.enter_outcome()
+        valid = self.changes()
+        cases = (
+            ((), "baseline facts"),
+            (
+                (replace(valid, measurement_commit="b" * 40),),
+                "named measurement commit",
+            ),
+            (
+                (replace(valid, closing_verification_report=VERIFY_1),),
+                "current verification",
+            ),
+            ((replace(valid, outcome_report=SOURCE),), "baseline facts"),
+            ((valid, valid), "duplicate"),
+            ((types.SimpleNamespace(**valid.__dict__),), "exact ScopedScopeChange"),
+            (
+                (
+                    replace(
+                        valid, changed_declared_scope=frozenset({f"{GUIDE}#IMPL-99"})
+                    ),
+                ),
+                "non-target cards",
+            ),
+        )
+        for changes, message in cases:
+            with self.subTest(changes=changes):
+                self.assert_atomic(
+                    subject,
+                    lambda changes=changes: subject.begin_next_outcome(
+                        VERIFY_2, scope_changes=changes
+                    ),
+                    message,
+                )
+        subject.begin_next_outcome(VERIFY_2, scope_changes=(valid,))
+        scope = subject.current_closing_scope
+        object.__setattr__(scope.reused[0], "measurement_commit", "forged")
+        self.assertEqual(
+            subject.current_closing_scope.reused[0].measurement_commit, self.COMMIT
+        )
+
+
 class OutcomeAndTerminalTests(unittest.TestCase):
     def combined_machine(self) -> object:
         target_refs = frozenset({SOURCE_OP_01, SECOND_SOURCE_OP_01})

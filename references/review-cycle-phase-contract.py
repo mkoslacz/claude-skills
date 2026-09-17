@@ -2861,6 +2861,188 @@ def select_repair_cards(
 
 
 @dataclass(frozen=True)
+class ScopedOutcomeAdmission:
+    """Frozen Markdown rows for one measurement, independent of the repair cursor."""
+
+    source_report: str
+    verification_report: str
+    measurement_commit: str
+    outcome_report: str
+    finding_refs: frozenset[str]
+    card_sources: tuple[tuple[str, frozenset[str]], ...]
+    verification_rows: tuple[tuple[str, CardOutcome], ...]
+
+    def __post_init__(self) -> None:
+        for path in (self.source_report, self.outcome_report):
+            _exact_markdown_path(path, kind="scoped outcome source/destination")
+        _exact_markdown_path(
+            self.verification_report,
+            kind="scoped verification",
+            marker="-verify-report-",
+        )
+        if (
+            type(self.measurement_commit) is not str
+            or GIT_COMMIT_HEX.fullmatch(self.measurement_commit) is None
+        ):
+            raise EvidenceViolation("scoped measurement requires an exact Git commit")
+        refs = _normalise_ref_set(
+            self.finding_refs,
+            boundary="scoped outcome",
+            label="findings",
+            nonempty=True,
+        )
+        if {ref.rpartition("#")[0] for ref in refs} != {self.source_report}:
+            raise ScopeViolation(
+                "scoped findings must belong to the exact source report"
+            )
+        for rows in (self.card_sources, self.verification_rows):
+            if type(rows) is not tuple or any(
+                type(row) is not tuple or len(row) != 2 for row in rows
+            ):
+                raise EvidenceViolation(
+                    "scoped report rows must be exact pairs in a tuple"
+                )
+            cards = tuple(_exact_ref(row[0], prefix="IMPL-") for row in rows)
+            if len(set(cards)) != len(cards):
+                raise EvidenceViolation("scoped report rows contain duplicate cards")
+        sources = _normalise_card_source_mapping(
+            dict(self.card_sources), boundary="scoped outcome"
+        )
+        if any(
+            type(outcome) is not CardOutcome for _, outcome in self.verification_rows
+        ):
+            raise EvidenceViolation(
+                "scoped verification rows require exact CardOutcome values"
+            )
+        outcomes = dict(self.verification_rows)
+        if set(sources) != set(outcomes):
+            raise EvidenceViolation("scoped mapping must cover every verification card")
+        if not refs <= frozenset(ref for values in sources.values() for ref in values):
+            raise ScopeViolation("scoped findings have no mapped cards")
+        for card, values in sources.items():
+            if values & refs and outcomes[card] is not CardOutcome.VERIFIED:
+                raise EvidenceViolation(
+                    f"scoped finding blocked by {card}: {outcomes[card]}"
+                )
+        object.__setattr__(self, "finding_refs", refs)
+        object.__setattr__(self, "card_sources", tuple(sorted(sources.items())))
+        object.__setattr__(self, "verification_rows", tuple(sorted(outcomes.items())))
+
+    @property
+    def command(self) -> str:
+        return (
+            f"/outcome-review {self.source_report} {self.verification_report} "
+            f"--scoped {','.join(sorted(self.finding_refs))}"
+        )
+
+    def render(self) -> str:
+        cards = sorted(
+            card for card, refs in self.card_sources if refs & self.finding_refs
+        )
+        return "\n".join(
+            (
+                "outcome_mode: scoped",
+                f"source_report: {self.source_report}",
+                f"verification_report: {self.verification_report}",
+                f"measurement_commit: {self.measurement_commit}",
+                f"outcome_report: {self.outcome_report}",
+                f"measured_refs: {', '.join(sorted(self.finding_refs))}",
+                f"cards: {', '.join(cards)}",
+                f"command: {self.command}",
+            )
+        )
+
+
+def _normalise_scoped_admission(value: object) -> ScopedOutcomeAdmission:
+    if type(value) is not ScopedOutcomeAdmission:
+        raise EvidenceViolation("scoped outcome requires exact ScopedOutcomeAdmission")
+    return replace(value)
+
+
+@dataclass(frozen=True)
+class ScopedOutcomeEvidence:
+    admission: ScopedOutcomeAdmission
+    measured_refs: frozenset[str]
+    achieved_refs: frozenset[str]
+
+    def __post_init__(self) -> None:
+        admission = _normalise_scoped_admission(self.admission)
+        for label in ("measured_refs", "achieved_refs"):
+            object.__setattr__(
+                self,
+                label,
+                _normalise_ref_set(
+                    getattr(self, label), boundary="scoped finish", label=label
+                ),
+            )
+        if self.measured_refs != admission.finding_refs:
+            raise ScopeViolation(
+                "scoped finish must measure exactly the admitted findings"
+            )
+        if not self.achieved_refs <= self.measured_refs:
+            raise ScopeViolation(
+                "scoped achievements must be a subset of measured findings"
+            )
+        object.__setattr__(self, "admission", admission)
+
+
+@dataclass(frozen=True)
+class ScopedScopeChange:
+    """Caller-derived Git facts using the existing declared-card-scope predicate."""
+
+    outcome_report: str
+    measurement_commit: str
+    closing_verification_report: str
+    changed_declared_scope: frozenset[str]
+
+    def __post_init__(self) -> None:
+        _exact_markdown_path(self.outcome_report, kind="scoped change baseline report")
+        _exact_markdown_path(
+            self.closing_verification_report,
+            kind="scope change closing verification",
+            marker="-verify-report-",
+        )
+        if (
+            type(self.measurement_commit) is not str
+            or GIT_COMMIT_HEX.fullmatch(self.measurement_commit) is None
+        ):
+            raise EvidenceViolation(
+                "scope change requires the exact measurement commit"
+            )
+        object.__setattr__(
+            self,
+            "changed_declared_scope",
+            _normalise_ref_set(
+                self.changed_declared_scope,
+                boundary="scoped change",
+                label="changed cards",
+                prefix="IMPL-",
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class ScopedAchievement:
+    finding_ref: str
+    cards: frozenset[str]
+    outcome_report: str
+    verification_report: str
+    measurement_commit: str
+
+
+@dataclass(frozen=True)
+class ClosingOutcomeScope:
+    source_report: str
+    verification_report: str
+    fresh_refs: frozenset[str]
+    reused: tuple[ScopedAchievement, ...]
+
+    @property
+    def finding_refs(self) -> frozenset[str]:
+        return self.fresh_refs | frozenset(row.finding_ref for row in self.reused)
+
+
+@dataclass(frozen=True)
 class LineageClassification:
     target_findings: frozenset[str]
     target_cards: frozenset[str]
@@ -3533,6 +3715,12 @@ class DeliveryPhaseMachine:
         self._last_verified_implementation_order = 0
         self._last_global_checks: GlobalChecks | None = None
         self._outcome_closing_head: str | None = None
+        self._accepted_verification_report: str | None = None
+        self._current_verification_rows: tuple[tuple[str, CardOutcome], ...] = ()
+        self._scoped_admissions: dict[str, ScopedOutcomeAdmission] = {}
+        self._scoped_results: dict[str, ScopedOutcomeEvidence] = {}
+        self._current_closing_scope: ClosingOutcomeScope | None = None
+        self._closing_covered_refs: frozenset[str] = frozenset()
         self._empty_left_streak = 0
         self._last_ledger_iteration = 0
         self.requires_closing_reaudit = requires_closing_reaudit
@@ -4177,6 +4365,8 @@ class DeliveryPhaseMachine:
         self._last_verified_implementation_order = 0
         self._last_global_checks = None
         self._outcome_closing_head = None
+        self._accepted_verification_report = None
+        self._current_verification_rows = ()
         self._replace_pointers(
             work_source=work_source,
             effect_source=effect_source,
@@ -4969,6 +5159,8 @@ class DeliveryPhaseMachine:
         )
         self._last_verified_implementation_order = evidence.implementation_order
         self._last_global_checks = evidence.global_checks
+        self._accepted_verification_report = evidence.report
+        self._current_verification_rows = tuple(sorted(outcomes.items()))
         self._replace_pointers(verification_chain_head=evidence.report)
         clean_cards = all(
             self.cumulative_outcomes.get(card) is CardOutcome.VERIFIED
@@ -4982,7 +5174,213 @@ class DeliveryPhaseMachine:
         self._remember_report_path(evidence.report)
         return None
 
+    @property
+    def pending_scoped_outcomes(self) -> tuple[ScopedOutcomeAdmission, ...]:
+        return tuple(
+            _normalise_scoped_admission(row)
+            for report, row in self._scoped_admissions.items()
+            if report not in self._scoped_results
+        )
+
+    @property
+    def scoped_outcomes(self) -> tuple[ScopedOutcomeEvidence, ...]:
+        return tuple(
+            replace(self._scoped_results[report])
+            for report in self._scoped_admissions
+            if report in self._scoped_results
+        )
+
+    @property
+    def current_closing_scope(self) -> ClosingOutcomeScope | None:
+        scope = self._current_closing_scope
+        return (
+            replace(scope, reused=tuple(replace(row) for row in scope.reused))
+            if scope is not None
+            else None
+        )
+
+    def begin_scoped_outcome(
+        self,
+        *,
+        source_report: str,
+        verification_report: str,
+        measurement_commit: str,
+        outcome_report: str,
+        finding_refs: frozenset[str],
+        card_sources: Mapping[str, frozenset[str]],
+    ) -> ScopedOutcomeAdmission:
+        if self.phase in {Phase.BLOCKED, Phase.SUCCESS, Phase.OUTCOME}:
+            raise TransitionViolation(f"cannot begin scoped outcome from {self.phase}")
+        _exact_markdown_path(
+            verification_report, kind="scoped verification", marker="-verify-report-"
+        )
+        if (
+            self._accepted_verification_report is None
+            or verification_report != self._accepted_verification_report
+            or verification_report != self.pointers.verification_chain_head
+        ):
+            raise EvidenceViolation(
+                "scoped outcome requires the current accepted verification report"
+            )
+        sources = _normalise_card_source_mapping(
+            card_sources, boundary="scoped outcome"
+        )
+        if set(sources) != set(self.target_cards):
+            missing = sorted(self.target_cards - set(sources))
+            raise EvidenceViolation(
+                f"scoped mapping must cover every target card; missing {missing}"
+            )
+        mapped = frozenset(ref for refs in sources.values() for ref in refs)
+        if mapped != self.target_findings:
+            raise ScopeViolation(
+                "scoped mapping must cover exactly the current target findings"
+            )
+        if any(
+            row.card_sources != tuple(sorted(sources.items()))
+            for row in self._scoped_admissions.values()
+            if {card for card, _ in row.card_sources} == set(self.target_cards)
+        ):
+            raise EvidenceViolation(
+                "scoped card provenance contradicts the admitted guide mapping"
+            )
+        admission = ScopedOutcomeAdmission(
+            source_report=source_report,
+            verification_report=verification_report,
+            measurement_commit=measurement_commit,
+            outcome_report=outcome_report,
+            finding_refs=finding_refs,
+            card_sources=tuple(sources.items()),
+            verification_rows=self._current_verification_rows,
+        )
+        self._require_fresh_artifact_path(outcome_report, kind="scoped outcome report")
+        self._scoped_admissions[outcome_report] = admission
+        self._remember_artifact_path(outcome_report)
+        return _normalise_scoped_admission(admission)
+
+    def finish_scoped_outcome(
+        self,
+        *,
+        admission: ScopedOutcomeAdmission,
+        measured_refs: frozenset[str],
+        achieved_refs: frozenset[str],
+        emitted_effect_refs: tuple[str, ...] = (),
+        entering_ref_accounting: tuple[EnteringRefAccounting, ...] = (),
+    ) -> ScopedOutcomeEvidence:
+        if self.phase in {Phase.BLOCKED, Phase.SUCCESS}:
+            raise TransitionViolation(f"delivery is already terminal: {self.phase}")
+        admission = _normalise_scoped_admission(admission)
+        report = admission.outcome_report
+        if (
+            self._scoped_admissions.get(report) != admission
+            or report in self._scoped_results
+        ):
+            raise EvidenceViolation(
+                "scoped finish requires its exact pending admission"
+            )
+        result = ScopedOutcomeEvidence(admission, measured_refs, achieved_refs)
+        if type(emitted_effect_refs) is not tuple:
+            raise EvidenceViolation("emitted effect refs must be an exact tuple")
+        refs = tuple(_exact_ref(ref, prefix="EFF-") for ref in emitted_effect_refs)
+        if len(set(refs)) != len(refs):
+            raise EvidenceViolation("emitted effect refs must be duplicate-free")
+        batch = EffectBatch(report, report, refs) if refs else None
+        accounting = _normalise_entering_ref_accounting(
+            entering_ref_accounting, boundary="scoped finish entering-ref accounting"
+        )
+        new_refs = frozenset(refs)
+        target_open = self.pointers.target_open_refs | new_refs
+        batches = tuple(self.outcomes.effect_pending) + ((batch,) if batch else ())
+        next_pointers = replace(
+            self.pointers,
+            effect_queue=batches,
+            target_open_refs=target_open,
+            global_open_set=self.pointers.global_open_set | new_refs,
+            global_left=frozenset(),
+            global_entered=new_refs,
+            target_subset=target_open,
+            entering_ref_accounting=accounting,
+        )
+        self._pointers = next_pointers
+        if batch is not None:
+            self.outcomes.effect_pending.append(batch)
+        self._cycle_target_lineage |= new_refs
+        self._scoped_results[report] = result
+        self._remember_report_path(report)
+        return replace(result)
+
+    def _closing_scope(
+        self, source: str, changes: tuple[ScopedScopeChange, ...]
+    ) -> ClosingOutcomeScope:
+        if type(changes) is not tuple or any(
+            type(row) is not ScopedScopeChange for row in changes
+        ):
+            raise EvidenceViolation(
+                "closing scope changes require exact ScopedScopeChange rows"
+            )
+        exact_changes = tuple(replace(row) for row in changes)
+        facts = {row.outcome_report: row for row in exact_changes}
+        if len(facts) != len(changes):
+            raise EvidenceViolation("closing scope changes contain duplicate reports")
+        roots = frozenset(
+            ref
+            for ref in self._cycle_target_lineage
+            if ref.rpartition("#")[0] == source
+        )
+        latest = {
+            ref: result
+            for result in self.scoped_outcomes
+            for ref in result.measured_refs & roots
+        }
+        achieved = {ref: row for ref, row in latest.items() if ref in row.achieved_refs}
+        required_reports = {row.admission.outcome_report for row in achieved.values()}
+        if set(facts) != required_reports:
+            raise EvidenceViolation(
+                "closing requires exact scope-change baseline facts for scoped achievements; "
+                f"expected {sorted(required_reports)}"
+            )
+        reused = []
+        for ref, result in sorted(achieved.items()):
+            admission = result.admission
+            fact = facts[admission.outcome_report]
+            if (
+                fact.measurement_commit != admission.measurement_commit
+                or fact.closing_verification_report
+                != self.pointers.verification_chain_head
+            ):
+                raise EvidenceViolation(
+                    "closing scope changes must bind the named measurement commit and current verification"
+                )
+            cards = frozenset(card for card, _ in admission.card_sources)
+            changed = select_repair_cards(
+                target_cards=cards,
+                latest_measured_outcomes=dict(admission.verification_rows),
+                changed_declared_scope=fact.changed_declared_scope,
+            )
+            own_cards = frozenset(
+                card for card, refs in admission.card_sources if ref in refs
+            )
+            if not own_cards & changed:
+                reused.append(
+                    ScopedAchievement(
+                        ref,
+                        own_cards,
+                        admission.outcome_report,
+                        admission.verification_report,
+                        admission.measurement_commit,
+                    )
+                )
+        return ClosingOutcomeScope(
+            source,
+            cast(str, self.pointers.verification_chain_head),
+            roots - {row.finding_ref for row in reused},
+            tuple(reused),
+        )
+
     def enter_outcome(self) -> None:
+        if self.pending_scoped_outcomes:
+            raise TransitionViolation(
+                "join pending scoped measurements before closing outcome"
+            )
         if self.phase is not Phase.VERIFY_CLEAN:
             raise TransitionViolation(
                 "outcome requires a cumulative clean verification chain"
@@ -5009,7 +5407,12 @@ class DeliveryPhaseMachine:
             )
         self.phase = Phase.OUTCOME
 
-    def begin_next_outcome(self, closing_verification_chain_head: str) -> str:
+    def begin_next_outcome(
+        self,
+        closing_verification_chain_head: str,
+        *,
+        scope_changes: tuple[ScopedScopeChange, ...] = (),
+    ) -> str:
         if self.phase is not Phase.OUTCOME:
             raise TransitionViolation("outcome queue can run only in the outcome phase")
         _exact_markdown_path(
@@ -5023,13 +5426,28 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "outcome must bind the exact current verification-chain head"
             )
-        if self._outcome_closing_head is None:
-            self._outcome_closing_head = closing_verification_chain_head
-        elif closing_verification_chain_head != self._outcome_closing_head:
+        if (
+            self._outcome_closing_head is not None
+            and closing_verification_chain_head != self._outcome_closing_head
+        ):
             raise EvidenceViolation(
                 "all original root outcomes must share one closing chain head"
             )
+        scope = None
+        if self._scoped_admissions or scope_changes:
+            if self.outcomes.current_source is not None or self.outcomes.empty:
+                raise TransitionViolation(
+                    "closing requires the next idle outcome source"
+                )
+            next_source = (
+                self.outcomes.root_pending[0]
+                if self.outcomes.root_pending
+                else self.outcomes.effect_pending[0].source_report
+            )
+            scope = self._closing_scope(next_source, scope_changes)
         source = self.outcomes.begin_next()
+        self._outcome_closing_head = closing_verification_chain_head
+        self._current_closing_scope = scope
         self._sync_outcome_pointers()
         return source
 
@@ -5039,11 +5457,26 @@ class DeliveryPhaseMachine:
         outcome_report: str,
         emitted_effect_refs: tuple[str, ...],
         entering_ref_accounting: tuple[EnteringRefAccounting, ...] = (),
+        measured_refs: frozenset[str] | None = None,
     ) -> None:
         if self.phase in {Phase.BLOCKED, Phase.SUCCESS}:
             raise TransitionViolation(f"delivery is already terminal: {self.phase}")
         if self.outcomes.current_source is None:
             raise TransitionViolation("no outcome is currently running")
+        scope = self._current_closing_scope
+        if scope is not None:
+            measured = _normalise_ref_set(
+                measured_refs, boundary="closing outcome", label="measured findings"
+            )
+            if measured != scope.fresh_refs:
+                raise ScopeViolation(
+                    "closing must measure exactly the fresh findings and retain reused achievements"
+                )
+        covered = frozenset(
+            ref
+            for ref in self._cycle_target_lineage
+            if ref.rpartition("#")[0] == self.outcomes.current_source
+        )
         exact_outcome_report = _exact_markdown_path(
             outcome_report, kind="outcome report"
         )
@@ -5101,6 +5534,8 @@ class DeliveryPhaseMachine:
             )
             self.phase = Phase.EFFECT_PLAN
         self._remember_report_path(exact_outcome_report)
+        self._closing_covered_refs |= covered
+        self._current_closing_scope = None
 
     def accept_full_reaudit(
         self,
@@ -5540,6 +5975,10 @@ class DeliveryPhaseMachine:
         return self.blocked_handover
 
     def declare_success(self) -> None:
+        if self.pending_scoped_outcomes:
+            raise TransitionViolation(
+                "success requires joining pending scoped measurements"
+            )
         if self.terminal_reason is not None:
             raise TransitionViolation(
                 f"a {self.terminal_reason} stop is blocked, never success"
@@ -5556,6 +5995,16 @@ class DeliveryPhaseMachine:
             raise TransitionViolation(
                 "success requires an empty target-open OP/IV/EFF subset"
             )
+        if self._scoped_admissions:
+            required = frozenset(
+                ref
+                for ref in self._cycle_target_lineage
+                if ref.rpartition("#")[0] in self.pointers.root_sources
+            )
+            if not required <= self._closing_covered_refs:
+                raise TransitionViolation(
+                    "success requires closing coverage of every original-root finding"
+                )
         if self._last_global_checks is None:
             raise EvidenceViolation("success requires completed global checks")
         self._last_global_checks.require_complete()
