@@ -101,13 +101,15 @@ The lists below are both persisted plan and executable procedure.
    `{PROFILE}`: empty for `default`; exact ` --runtime-profile promoted` for `promoted`; planner is
    vendor-neutral.
 
+The delivery chain below uses **outcome** for the closing pass. Scoped measurement is the
+additional entry in `### Scoped outcome beside repair` and may run concurrently with dirty repair.
+
 ### `delivery` — the loop alone
 
 `/impl-guide` → `/start-impl` → gate-appropriate `/impl-verify` with a newer exact implementation
 report → `/outcome-review`, looped under the same terminators. The initial guide prepares the first
 attempt; every dirty result repairs only its exact selection in another `/start-impl` → fresh verify
-attempt. Closing outcome is legal only after cumulative clean; scoped measurement may run beside
-repair after verification. It runs no opening review or `/redo-code-review`.
+attempt. Outcome is legal only after cumulative clean. It runs no opening review or `/redo-code-review`.
 
 Before every `/start-impl`, run the phase machine's `begin_implementation_attempt` preflight and
 print its admission. It checks phase, exact cards, and the round bound before agents run; only an

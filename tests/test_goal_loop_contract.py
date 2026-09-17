@@ -59,8 +59,10 @@ from tests.contract_support import (
 )
 from tests.gate_scope import (
     CORPUS_SWEEP_SCOPE,
+    PROSE_CONTRACT_SUBJECT,
     STAGED_ARTIFACT_SCOPE,
     WHOLE_TREE_SCOPE,
+    assertion_subject,
     gate_scope,
     gate_scope_load_tests,
     staged_subject_paths,
@@ -992,6 +994,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_impl_guide_goal_summary_keeps_outcome_after_cumulative_clean(self) -> None:
         planner = " ".join(
             (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8").split()

@@ -2,15 +2,13 @@
 name: outcome-review
 description: >
   Measures whether a closed finding achieved its effect. Takes the source report whose
-  findings were verified and its verification report (closing, or current with --scoped), re-reads each
-  admitted finding's expected effect against
+  findings closed and the report that closed them, re-reads every finding's expected effect against
   the current artifact, and records the ones where the work conformed but the observable never
   moved. Trigger when the user says: "outcome review", "effect review", "did the fix work",
   "did it achieve anything", "measure the effect", "was the goal reached", "closed but did
   it help", "przegląd efektów", "audyt efektów", "czy to faktycznie zadziałało",
   "czy osiągnęliśmy cel", "zmierz efekt", "czy naprawa coś dała".
-  Arguments: two explicit paths — source report and verification report; optional --scoped with
-  exact finding refs admits only findings whose covering cards that current report marks verified.
+  Arguments: two explicit paths — the source report, and the report that closed its findings.
   It closes nothing, reopens nothing, and changes no earlier outcome.
 ---
 
@@ -73,37 +71,14 @@ Two explicit paths, both required as arguments:
 
 1. **Source report** — the report whose findings closed, e.g. `docs/audits/code-review-report-v10.md`
    or `docs/audits/operator-findings-20260803-1424.md`.
-2. **Verification report** — the independent closing verification-chain head by default, or the
-   current verification report for `--scoped`, e.g.
+2. **Closing report** — the independent verification report that closed them, e.g.
    `docs/impl-guides/{scope-stem}-verify-report-YYYYMMDD-HHMM.md`.
-
-The additive scoped form is `/outcome-review {source report} {current verification report}
---scoped {comma-separated exact finding refs}`. It always retains the verification report as its
-second argument. Admission requires every card covering every selected finding to be explicitly
-`verified` in that current report. Refuse the invocation if any selected finding is ineligible,
-naming each blocking card and its outcome; never silently shrink an explicitly requested subset.
-An absent verification report is refused before measurement. An empty automatic eligible set
-creates no invocation and therefore no synthetic EFF work.
-
-When this outcome runs inside Review Cycle, read `references/prototype-delivery-phase-machine.md`
-for scoped admission, concurrent repair, and closing reuse. Use its executable oracle, not a prose waiver. A scoped report says
-`scoped` and enumerates the exact measured finding refs, covering card refs, declared scopes and
-measured commit. A fresh pinned measurement may overlap dirty-card repair in another checkout;
-its accepted admission remains bound to its current report even if that repair advances the head.
-Any scoped EFF is ordinary effect work with ordinary consequences, never provisional.
-
-The default closing entry still requires cumulative clean and accounts for every original root.
-At closing, re-measure a scoped `achieved` finding if and only if any file in its cards' declared
-scope changed since the commit the scoped report names, using the existing card re-measurement
-rule. Otherwise carry the exact scoped report/ref/commit evidence as an achieved result without
-re-reading it. Missing provenance or scope-change evidence cannot authorize reuse. Every other
-admitted finding follows the unchanged measurement procedure below.
 
 Prefer explicit paths. Automatic selection considers only unambiguous complete five-field artifacts
 and never file time. If either path is ambiguous, ask — a wrong pairing measures the wrong findings
 and looks entirely plausible in the output.
 
-The impl-guide is **not** a third argument. Read its exact path from the verification report's `## Handoff`
+The impl-guide is **not** a third argument. Read its exact path from the closing report's `## Handoff`
 `Source:` field; it is what maps a card back to the finding refs the card claimed to address. If that
 field names more than one guide, ask which one is in scope.
 
@@ -134,6 +109,31 @@ launch with the canonical blocked handoff; its Card outcome is `not checked` and
 prior closure, while an ordinary `blocked` outcome retains IV-required semantics.
 
 The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two. This review consumes the collection only after that final capture; a stale collection refuses at the checkout's current `HEAD` and must be re-captured before this delegation.
+
+## Scoped admission
+
+For `--scoped`, the second input above is the current verification report, not a closing head.
+The additive scoped form is `/outcome-review {source report} {current verification report}
+--scoped {comma-separated exact finding refs}`. It always retains the verification report as its
+second argument. Admission requires every card covering every selected finding to be explicitly
+`verified` in that current report. Refuse the invocation if any selected finding is ineligible,
+naming each blocking card and its outcome; never silently shrink an explicitly requested subset.
+An absent verification report is refused before measurement. An empty automatic eligible set
+creates no invocation and therefore no synthetic EFF work.
+
+When this outcome runs inside Review Cycle, read `references/prototype-delivery-phase-machine.md`
+for scoped admission, concurrent repair, and closing reuse. Use its executable oracle, not a prose waiver. A scoped report says
+`scoped` and enumerates the exact measured finding refs, covering card refs, declared scopes and
+measured commit. A fresh pinned measurement may overlap dirty-card repair in another checkout;
+its accepted admission remains bound to its current report even if that repair advances the head.
+Any scoped EFF is ordinary effect work with ordinary consequences, never provisional.
+
+The default closing entry still requires cumulative clean and accounts for every original root.
+At closing, re-measure a scoped `achieved` finding if and only if any file in its cards' declared
+scope changed since the commit the scoped report names, using the existing card re-measurement
+rule. Otherwise carry the exact scoped report/ref/commit evidence as an achieved result without
+re-reading it. Missing provenance or scope-change evidence cannot authorize reuse. Every other
+admitted finding follows the unchanged measurement procedure below.
 
 ## Procedure
 
