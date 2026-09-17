@@ -2189,7 +2189,7 @@ def protected_admission_contract_defects(
             "`head_tree == index_tree`",
             "fresh unique run's semantic inputs exactly equal",
             "separate mechanical envelope",
-            "duplicate-free writer of the pinned measured snapshot is terminal",
+            "duplicate-free writer of the pinned snapshot is terminal",
             "at least `standard/promoted`",
             "`required_reasoning_tier`, which is derived as the maximum",
             "wrong-actor, or truncated tuple blocks",
