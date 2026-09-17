@@ -98,7 +98,7 @@ the second rather than overwriting it; write the next minute.
 
 ## Canonical rows
 
-Scoped outcome EFF findings use this same lifecycle; no provisional status exists.
+Scoped EFF findings follow this lifecycle without provisional status.
 
 Every actionable source item occurs exactly once in one `## Findings` table. First cell is a
 stable ID: `CR-nn`, `LCR-nn`, `PROD-nn`, `PR-nn`, `UX-nn`, `CONV-nn`, `LEG-nn`, `VAULT-nn`, `IV-nn`,
