@@ -7,12 +7,16 @@ import importlib.util
 import inspect
 import re
 import sys
+import tempfile
 import types
 import unittest
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
 from tests.test_skill_behaviour import mandatory_references
+from tools.round_evidence import card_scope_paths, card_sections, git, outside_ownership
+from tools.tier_honouring import normalise_card
+from tools.worker_terminal_record import git_changed_paths
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -7609,6 +7613,299 @@ class ScopedOutcomeTests(unittest.TestCase):
             action()
         self.assertEqual(subject.__dict__, before)
 
+    def carried_scope(self, *, dirty: bool = False) -> tuple[object, dict, object]:
+        subject, prior_report, prior_iv, current_report, current_iv = (
+            carried_target_iv_subject(CONTRACT)
+        )
+        guide = "docs/impl-guides/carried-current-iv-guide.md"
+        card, interface, covering = (f"{guide}#IMPL-{n:02}" for n in (1, 2, 3))
+        canonical = "docs/audits/carried-canonical-op.md#OP-01"
+        refs = frozenset({current_iv, prior_iv, canonical})
+        sources = {card: refs, interface: frozenset({current_iv})}
+        targets = frozenset({card, covering} if dirty else {card})
+        if dirty:
+            sources[covering] = refs
+        evidence = CONTRACT.TargetIVReplanEvidence(
+            guide=guide,
+            source_reports=frozenset({current_report}),
+            card_sources=sources,
+            carried_provenance=CONTRACT.CarriedTargetIVProvenance(
+                current_head=current_report,
+                direct_current_iv=current_iv,
+                predecessor_report=prior_report,
+                current_head_predecessor_reports=frozenset({prior_report}),
+                carried_predecessor_iv=prior_iv,
+                canonical_op=canonical,
+                canonical_op_parents=frozenset({current_iv}),
+            ),
+        )
+        subject.accept_target_iv_guide(
+            evidence=evidence,
+            target_cards=targets,
+            invocation_interface_cards=frozenset({interface}),
+        )
+        impl = "docs/impl-guides/carried-current-iv-impl-report-3.md"
+        report = "docs/impl-guides/carried-current-iv-verify-report-3.md"
+        admit_and_accept_implementation(
+            subject, implementation(impl, 1, targets, guide=guide)
+        )
+        subject.accept_verification(
+            verification(
+                report=report,
+                implementation_report=impl,
+                implementation_order=1,
+                previous=None,
+                guide=guide,
+                outcomes={
+                    c: "partial" if c == covering else "verified" for c in targets
+                },
+            )
+        )
+        return (
+            subject,
+            {
+                "source_report": current_report,
+                "verification_report": report,
+                "measurement_commit": self.COMMIT,
+                "outcome_report": self.REPORT,
+                "finding_refs": frozenset({current_iv}),
+                "card_sources": {c: sources[c] for c in targets},
+            },
+            evidence,
+        )
+
+    def test_scoped_preserves_carried_iv_provenance(self) -> None:
+        subject, args, evidence = self.carried_scope()
+        expected_sources = tuple(sorted(args["card_sources"].items()))
+        object.__setattr__(evidence, "card_sources", {})
+        subject = copy.deepcopy(subject)
+        admission = subject.begin_scoped_outcome(**args)
+        self.assertEqual(admission.card_sources, expected_sources)
+        self.assertEqual(len(admission.card_sources[0][1]), 3)
+        self.assertEqual(admission.finding_refs, args["finding_refs"])
+        self.assertEqual({c for c, _ in admission.card_sources}, subject.target_cards)
+        result = self.finish(subject, admission)
+        self.assertEqual(result.measured_refs, args["finding_refs"])
+        self.assertEqual(result.achieved_refs, args["finding_refs"])
+
+    def test_scoped_carried_provenance_refusals_are_atomic(self) -> None:
+        subject, args, evidence = self.carried_scope()
+        card = next(iter(args["card_sources"]))
+        refs = args["card_sources"][card]
+        canonical = evidence.carried_provenance.canonical_op
+        foreign = "docs/audits/foreign.md#OP-01"
+        for changed in (
+            refs - {canonical},
+            refs | {foreign},
+            refs - {canonical} | {foreign},
+        ):
+            with self.subTest(sources=changed):
+                self.assert_atomic(
+                    subject,
+                    lambda changed=changed: subject.begin_scoped_outcome(
+                        **(args | {"card_sources": {card: changed}})
+                    ),
+                    "provenance contradicts",
+                )
+        self.assert_atomic(
+            subject,
+            lambda: subject.begin_scoped_outcome(
+                **(
+                    args
+                    | {
+                        "source_report": canonical.split("#")[0],
+                        "finding_refs": frozenset({canonical}),
+                    }
+                )
+            ),
+            "current target findings",
+        )
+        self.assert_atomic(
+            subject,
+            lambda: subject.begin_scoped_outcome(
+                **(args | {"card_sources": evidence.card_sources})
+            ),
+            "every target card",
+        )
+        dirty, dirty_args, _ = self.carried_scope(dirty=True)
+        self.assert_atomic(
+            dirty,
+            lambda: dirty.begin_scoped_outcome(**dirty_args),
+            "IMPL-03: partial",
+        )
+
+    def test_scoped_mapping_authority_precedes_first_measurement(self) -> None:
+        initial = self.make_subject()
+        extra = self.mapping()
+        extra[CARD_A] |= {"docs/audits/foreign.md#OP-01"}
+        self.assert_atomic(
+            initial,
+            lambda: self.begin(initial, card_sources=extra),
+            "exactly the current target findings",
+        )
+        ivs = (f"{VERIFY_1}#IV-01", f"{VERIFY_1}#IV-02")
+        subject = dirty_target_iv_subject(
+            CONTRACT,
+            chain_head=VERIFY_1,
+            target_ivs={ivs[0]: frozenset({CARD_A}), ivs[1]: frozenset({CARD_B})},
+        )
+        guide = "docs/impl-guides/direct-scoped-guide.md"
+        cards = (f"{guide}#IMPL-01", f"{guide}#IMPL-02")
+        mapping = {card: frozenset({ref}) for card, ref in zip(cards, ivs, strict=True)}
+        subject.accept_target_iv_guide(
+            evidence=CONTRACT.TargetIVReplanEvidence(
+                guide=guide,
+                source_reports=frozenset({VERIFY_1}),
+                card_sources=mapping,
+            ),
+            target_cards=frozenset(cards),
+            invocation_interface_cards=frozenset(),
+        )
+        admit_and_accept_implementation(
+            subject, implementation(IMPL_2, 1, frozenset(cards), guide=guide)
+        )
+        subject.accept_verification(
+            verification(
+                report=VERIFY_2,
+                implementation_report=IMPL_2,
+                implementation_order=1,
+                previous=None,
+                guide=guide,
+                outcomes=dict.fromkeys(cards, "verified"),
+            )
+        )
+        args = {
+            "source_report": VERIFY_1,
+            "verification_report": VERIFY_2,
+            "finding_refs": frozenset({ivs[0]}),
+            "card_sources": mapping,
+        }
+        swapped = {cards[0]: mapping[cards[1]], cards[1]: mapping[cards[0]]}
+        self.assert_atomic(
+            subject,
+            lambda: self.begin(subject, **(args | {"card_sources": swapped})),
+            "provenance contradicts",
+        )
+        admission = self.begin(subject, **args)
+        self.assertEqual(admission.card_sources, tuple(sorted(mapping.items())))
+
+    def test_closing_scope_is_derived_from_committed_git_paths(self) -> None:
+        child = "src/feature/only.py"
+        sibling = "src/feature-extra/keep.py"
+        renamed = "elsewhere/moved.py"
+        cases = {
+            "directory": {child},
+            "exact": {"exact.py"},
+            "new": {"new.py"},
+            "rename": {child, renamed},
+            "delete": {child},
+            "unrelated": {"src/feature-other/change.py"},
+        }
+        for case, expected_paths in cases.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                git(root, "init", "-q")
+                git(root, "config", "user.email", "test@example.invalid")
+                git(root, "config", "user.name", "fixture")
+                guide = root / GUIDE
+                guide.parent.mkdir(parents=True)
+                guide.write_text(
+                    "### IMPL-01: Changed achievement\n#### Scope\n"
+                    "- Files: `exact.py`, `src/feature/`\n- New files: `new.py`\n\n"
+                    "### IMPL-02: Dirty repair\n#### Scope\n- Files: `repair.py`\n\n"
+                    "### IMPL-03: Untouched achievement\n#### Scope\n"
+                    "- Files: `src/feature-extra/`\n"
+                )
+                for path in (child, sibling, "exact.py", "repair.py"):
+                    file = root / path
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(f"original {path}\n")
+                git(root, "add", ".")
+                git(root, "commit", "-qm", "scoped measurement")
+                measured = git(root, "rev-parse", "HEAD").decode().strip()
+                self.assertRegex(measured, r"^[0-9a-f]{40}$")
+                subject = self.make_subject()
+                mapping = self.mapping() | {
+                    CARD_A: frozenset({SOURCE_OP_01}),
+                    self.CARD_C: frozenset({self.REF_2, SECOND_SOURCE_OP_01}),
+                }
+                admitted = self.begin(
+                    subject, measurement_commit=measured, card_sources=mapping
+                )
+                self.finish(subject, admitted)
+                self.assertEqual(admitted.measurement_commit, measured)
+                if case == "rename":
+                    (root / renamed).parent.mkdir()
+                    (root / child).rename(root / renamed)
+                elif case == "delete":
+                    (root / child).unlink()
+                    (root / child).parent.rmdir()
+                else:
+                    for path in expected_paths:
+                        file = root / path
+                        file.parent.mkdir(parents=True, exist_ok=True)
+                        file.write_text("repair\n")
+                git(root, "add", ".")
+                git(root, "commit", "-qm", "repair")
+                repair_commit = git(root, "rev-parse", "HEAD").decode().strip()
+                self.assertNotEqual(repair_commit, measured)
+                self.assertEqual(git(root, "status", "--porcelain"), b"")
+                paths = git_changed_paths(root, measured)
+                self.assertEqual(paths, expected_paths)
+                self.assertNotIn(sibling, paths)
+                sections = card_sections(
+                    git(root, "show", f"{measured}:{GUIDE}").decode()
+                )
+                changed = frozenset(
+                    card
+                    for card in subject.target_cards
+                    if set(paths)
+                    - set(
+                        outside_ownership(
+                            card_scope_paths(
+                                sections[normalise_card(card.split("#")[1])]
+                            ),
+                            sorted(paths),
+                        )
+                    )
+                )
+                expected_cards = (
+                    frozenset() if case == "unrelated" else frozenset({CARD_A})
+                )
+                self.assertEqual(changed, expected_cards)
+                selected = CONTRACT.select_repair_cards(
+                    target_cards=subject.target_cards,
+                    latest_measured_outcomes=dict(admitted.verification_rows),
+                    changed_declared_scope=changed,
+                )
+                self.assertEqual(selected, expected_cards | {CARD_B})
+                self.repair(subject)
+                record_target_closed(subject)
+                subject.enter_outcome()
+                subject.begin_next_outcome(
+                    VERIFY_2,
+                    scope_changes=(
+                        CONTRACT.ScopedScopeChange(
+                            outcome_report=self.REPORT,
+                            measurement_commit=measured,
+                            closing_verification_report=VERIFY_2,
+                            changed_declared_scope=changed,
+                        ),
+                    ),
+                )
+                scope = subject.current_closing_scope
+                reused = {row.finding_ref for row in scope.reused}
+                self.assertEqual(
+                    reused,
+                    {self.REF_2} if expected_cards else {SOURCE_OP_01, self.REF_2},
+                )
+                self.assertEqual(
+                    scope.fresh_refs, {SOURCE_OP_01, self.REF_2, self.REF_3} - reused
+                )
+                self.assertEqual(
+                    {row.measurement_commit for row in scope.reused}, {measured}
+                )
+
     def test_scoped_verified_subset_is_exact(self) -> None:
         subject = self.make_subject()
         before = subject.pointers
@@ -9197,6 +9494,10 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         self.assertEqual(subject.pointers.current_guide, next_guide)
         self.assertEqual(subject.pointers.root_sources, (report,))
         self.assertEqual(subject.pointers.delivery_round, 1)
+        self.assertEqual(
+            copy.deepcopy(subject)._admitted_card_sources,
+            ((next_card, frozenset({target})),),
+        )
 
         next_impl = "docs/impl-guides/redo-impl-report-20260808-1212.md"
         next_verify = "docs/impl-guides/redo-verify-report-20260808-1213.md"
@@ -9250,6 +9551,7 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         )
         self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
         self.assertEqual(subject.closing_reaudit_report, closing)
+        self.assertIsNone(subject._admitted_card_sources)
 
     def test_full_reaudit_scope_exception_rejects_simultaneous_outside_ref(
         self,

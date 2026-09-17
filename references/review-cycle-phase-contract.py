@@ -3701,6 +3701,9 @@ class DeliveryPhaseMachine:
         self._sealed_terminal_attestation: TerminalAttestation | None = None
         self.target_cards = target_cards
         self.target_findings = target_findings
+        self._admitted_card_sources: tuple[tuple[str, frozenset[str]], ...] | None = (
+            None
+        )
         # Immutable union of every OP/IV/EFF/CR target admitted during this
         # delivery cycle. ``target_findings`` remains the current guide-local
         # subset; terminal evidence proves closure against the cycle-wide union.
@@ -4306,6 +4309,7 @@ class DeliveryPhaseMachine:
         guide: str,
         target_cards: frozenset[str],
         target_findings: frozenset[str],
+        card_sources: Mapping[str, frozenset[str]],
         invocation_interface_cards: frozenset[str],
         work_source: str,
         target_open_refs: frozenset[str],
@@ -4355,6 +4359,9 @@ class DeliveryPhaseMachine:
 
         self.target_cards = target_cards
         self.target_findings = target_findings
+        self._admitted_card_sources = tuple(
+            (card, card_sources[card]) for card in sorted(target_cards)
+        )
         self._cycle_target_lineage = frozenset(
             self._cycle_target_lineage | target_findings
         )
@@ -4581,6 +4588,7 @@ class DeliveryPhaseMachine:
             guide=guide,
             target_cards=exact_target_cards,
             target_findings=batch_refs,
+            card_sources=card_sources,
             invocation_interface_cards=exact_interface_cards,
             work_source=batch.source_report,
             target_open_refs=frozenset(target_open),
@@ -4886,6 +4894,7 @@ class DeliveryPhaseMachine:
             guide=guide,
             target_cards=target_cards,
             target_findings=next_target_findings,
+            card_sources=card_sources,
             invocation_interface_cards=invocation_interface_cards,
             work_source=chain_head,
             target_open_refs=next_target_open_refs,
@@ -5230,8 +5239,17 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 f"scoped mapping must cover every target card; missing {missing}"
             )
-        mapped = frozenset(ref for refs in sources.values() for ref in refs)
-        if mapped != self.target_findings:
+        # Typed replans admit complete provenance, which can exceed selectable targets.
+        # Freeze their target-card rows independently of later caller-owned evidence.
+        if self._admitted_card_sources is not None:
+            if tuple(sorted(sources.items())) != self._admitted_card_sources:
+                raise EvidenceViolation(
+                    "scoped card provenance contradicts the admitted guide mapping"
+                )
+        elif (
+            frozenset(ref for refs in sources.values() for ref in refs)
+            != self.target_findings
+        ):
             raise ScopeViolation(
                 "scoped mapping must cover exactly the current target findings"
             )
@@ -5252,6 +5270,10 @@ class DeliveryPhaseMachine:
             card_sources=tuple(sources.items()),
             verification_rows=self._current_verification_rows,
         )
+        if not admission.finding_refs <= self.target_findings:
+            raise ScopeViolation(
+                "scoped selections must belong to current target findings"
+            )
         self._require_fresh_artifact_path(outcome_report, kind="scoped outcome report")
         self._scoped_admissions[outcome_report] = admission
         self._remember_artifact_path(outcome_report)
@@ -5907,6 +5929,7 @@ class DeliveryPhaseMachine:
             self._current_audit_version = report_version
             self.closing_reaudit_report = exact_report
             self.declare_success()
+            self._admitted_card_sources = None
             self._remember_report_path(exact_report)
             return None
 
@@ -5914,6 +5937,7 @@ class DeliveryPhaseMachine:
 
         self.target_cards = exact_cards
         self.target_findings = exact_targets
+        self._admitted_card_sources = tuple(sorted(normalised_sources.items()))
         self.latest_measured_outcomes = {}
         self.cumulative_outcomes = {}
         self.open_target_ivs = {}
