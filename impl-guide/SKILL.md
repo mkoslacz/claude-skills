@@ -678,6 +678,7 @@ another agent.
 **Goal mode (`--goal`):** Standalone, tell the user to review the goal-doc and paste the emitted
 condition after `/goal`. When invoked by Review Cycle, return the exact package to the parent; its
 `run` mode activates it without another user prompt, while `plan-only` stops here. The condition orchestrates start-impl → fresh impl-verify →
-repair/re-plan until cumulative clean → fresh outcome-review for every root/effect branch →
+repair/re-plan, with optional scoped outcome on each current verification's explicitly verified
+subset alongside repair, until cumulative clean → fresh closing outcome-review for every root/effect branch →
 business-verify, repeating IV/EFF work until success or a guardrail stop. No `/start-impl` step is
 needed first; iteration 1 runs it.

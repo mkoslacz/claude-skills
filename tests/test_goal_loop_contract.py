@@ -996,12 +996,20 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         planner = " ".join(
             (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8").split()
         )
+        self.assertIn(
+            "optional scoped outcome on each current verification's explicitly "
+            "verified subset alongside repair",
+            planner,
+        )
         self.assertRegex(
             planner,
             re.compile(
-                r"fresh impl-verify.{0,80}cumulative clean.{0,80}fresh "
-                r"outcome-review.{0,80}business-verify"
+                r"cumulative clean.{0,80}fresh closing outcome-review"
+                r".{0,80}business-verify"
             ),
+        )
+        self.assertLess(
+            planner.index("fresh impl-verify"), planner.index("cumulative clean")
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -2178,7 +2186,7 @@ def protected_admission_contract_defects(
             "`head_tree == index_tree`",
             "fresh unique run's semantic inputs exactly equal",
             "separate mechanical envelope",
-            "duplicate-free writer is terminal",
+            "duplicate-free writer of the pinned measured snapshot is terminal",
             "at least `standard/promoted`",
             "`required_reasoning_tier`, which is derived as the maximum",
             "wrong-actor, or truncated tuple blocks",
@@ -2970,7 +2978,10 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                 "independent verification",
                 "max(standard/promoted, strongest judged rung)",
             ),
-            ("outcome measurement", "max(standard/promoted, strongest closing rung)"),
+            (
+                "outcome measurement",
+                "max(standard/promoted, strongest measured verification rung)",
+            ),
             ("semantic review", "standard/promoted"),
         ):
             with self.subTest(task_class=task_class):
@@ -2981,6 +2992,10 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                 ]
                 self.assertEqual(len(rows), 1)
                 self.assertIn(floor, rows[0].replace("`", ""))
+                if task_class == "outcome measurement":
+                    self.assertIn("closing uses its closing rung", rows[0])
+                    self.assertIn("scoped uses its admitted current report", rows[0])
+                    self.assertIn("never economy", rows[0])
         for task_class, capability, invocation, paths in (
             (
                 "independent verification",

@@ -180,7 +180,8 @@ protected verifier admission.
 | drained `outcome` in `full` | fresh `/redo-code-review`; exact report ledger, and a new guide when target CRs remain | `success` or `implement` through `accept_full_reaudit` |
 | any nonterminal phase | bound, stall, recurrence, scope, or operator gate | `blocked` |
 
-`VERIFY_DIRTY -> OUTCOME` is always illegal. Re-running verification without a newer exact
+`VERIFY_DIRTY -> OUTCOME` is always illegal: `OUTCOME` is the closing phase. The additive scoped
+admission below leaves that phase unchanged and therefore does not take this transition. Re-running verification without a newer exact
 implementation report is always illegal. A report for another guide, a stale order, a missing
 previous chain head, or a non-target card fails closed.
 
@@ -251,7 +252,7 @@ a general ancestry collection; the direct-only, carried, and re-carried routes a
 Fold the verification chain in order. `not checked` is an abstention: it changes neither the latest
 measured outcome nor cumulative closure. `verified` remains cumulative closure even if a later report
 abstains. A later `partial`, `failed`, or `blocked` observation cannot erase that optimistic Markdown
-union; it must carry a target `IV-nn` naming the downgraded card, and that open IV blocks outcome.
+union; it must carry a target `IV-nn` naming the downgraded card, and that open IV blocks closing outcome. Scoped eligibility still requires every own card to be explicitly verified in the current report.
 
 After a dirty pass, select exactly:
 
@@ -272,7 +273,7 @@ verify-2: A=not checked, B=verified
 cumulative: A=verified, B=verified
 ```
 
-This chain may enter outcome only when `verify-2` names `implement-2`, names `verify-1` as its
+This chain may enter closing outcome only when `verify-2` names `implement-2`, names `verify-1` as its
 previous head, records all three global checks as complete, and the current target-IV set is empty.
 `implement-1 → verify-1` is round 1 and `implement-2 → verify-2` is round 2: a dirty repair never
 shares the earlier attempt's delivery-round budget.
@@ -310,16 +311,57 @@ combined guide can retain that OP report beside other original reports, but no p
 projection row, or admission helper becomes an outcome source. No caller recreates an executor or
 queue: `DeliveryPhaseMachine` remains the only conditional dispatch model.
 
+## Scoped outcome admission
+
+After verification, `begin_scoped_outcome` binds one exact source, the current accepted verification
+report, the complete current guide card-source map, selected finding refs, a fresh outcome-report
+path and the measured commit. Every covering card must be explicitly `verified` in that report;
+the refusal names any blocking card and its recorded outcome. Historic closure or `not checked`
+is insufficient for this entry. No verification, an empty subset, a foreign ref, stale report,
+or missing covering card refuses before admission changes state.
+
+The returned admission supplies the exact `/outcome-review {source} {current verification}
+--scoped {exact refs}` invocation and scope metadata. It freezes the evidence a fresh reviewer
+reads in a pinned separate checkout. It neither advances a delivery round nor consumes an original
+root. It may coexist with same-guide dirty repair in either admission order; repair may advance its
+head without invalidating completion of the already admitted measurement. Runtime isolation and
+host gate serialization still apply. New scoped admissions always bind the then-current report.
+
+`finish_scoped_outcome` reconciles the exact measured refs, achieved refs and ordinary emitted EFF
+refs against that admission. Every EFF retains the existing subject/cycle/cost accounting, enters
+normal target lineage/open sets, and contributes an ordinary queued effect branch. The scoped
+report is that branch's stable origin, so multiple reports measuring one root cannot overwrite one
+another. Completion leaves the active repair, guide, phase and closing root queue intact. Scoped
+reports identify their mode, verification, commit, exact findings/cards and declared scope evidence;
+these committed Markdown facts reconstruct the ephemeral admissions/results on resume.
+
+Closing waits for pending scoped runs to join. For each original root, its closing selection
+partitions eligible findings into fresh readings and carried achievements, retaining explicit
+exclusions for every other source finding. A scoped `achieved` finding is
+re-measured if and only if a file in any covering card's declared scope changed since the measured
+commit named by that scoped report. Derive the same `changed_declared_scope` card facts used by
+selective repair, separately for each named commit, and pass them to the oracle; no second predicate
+or store is added. Missing provenance/change facts refuses reuse. Closing records exact reused
+report/ref/commit evidence, reconciles the whole root, and freshly measures every other eligible
+finding. Open, rejected, and out-of-target findings keep their named exclusions.
+
+Pass these facts as `begin_next_outcome(head, scope_changes=(ScopedScopeChange(...), ...))`.
+Each row names its scoped outcome report, `measurement_commit`, closing verification report and
+`changed_declared_scope`. Supply exactly the latest achieved baselines for that source.
+`current_closing_scope` exposes `fresh_refs`, `reused` provenance and their complete `finding_refs`
+union. With scoped history, `finish_outcome(..., measured_refs=...)` must name exactly `fresh_refs`;
+an all-reused root supplies the empty set and still produces its closing report.
+
 ## Outcome queue
 
-For a combined-source delivery, measure every ordered original root separately in a fresh session,
-only after cumulative conformance is clean. Every outcome admission supplies the exact closing
+For a combined-source delivery, the closing outcome covers every ordered original root separately
+in a fresh session, only after cumulative conformance is clean. Every closing admission supplies the exact closing
 verification-chain head; missing, stale, or different evidence is rejected, and all original roots
-use the same head. The entry projection and package are not measured. An achieved effect emits no
+use the same head. Scoped results never satisfy this root-queue obligation by themselves. The entry projection and package are not measured. An achieved effect emits no
 row and never enters a queue. An outcome report that emits `EFF-nn` rows contributes one ordered
 effect branch.
 
-After every original root has been measured, process effect branches one at a time. The dequeued
+After every original root has been accounted for by a closing report, process effect branches one at a time. The dequeued
 outcome report becomes both `work_source` and `effect_source`; its plan, implementation, and selective
 verification target only its own emitted EFF refs. Its next outcome measures only that latest effect
 source after the branch has its own clean conformance chain. A newly emitted EFF report replaces only
@@ -372,7 +414,8 @@ into success.
 Round bound, two-observation global stall, subject recurrence, scope, material-decision, operator, and
 global-check gates are terminal `blocked` states with the immutable handover above. They are not
 successful exhaustion. Once any fires, no later `declare_success` call is legal. Success requires a
-clean cumulative chain, an empty target OP/IV/EFF set, all global checks, both initial root outcomes,
+clean cumulative chain, an empty target OP/IV/EFF set, all global checks, every original root outcome,
+no pending scoped measurement,
 and a fully drained effect queue whose latest measurement on every branch emits no further EFF.
 Unrelated legacy refs may remain in global `O(n)`; they are reported, not adopted and not a success
 condition.

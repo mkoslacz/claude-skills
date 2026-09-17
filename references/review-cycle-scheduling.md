@@ -21,17 +21,26 @@ Guides compose *waves* by reasoning tier and file ownership; that is the intra-a
 
 ## Step 1 — enumerate candidates
 
-One candidate per guide in flight, written as the exact invocation it would be. A guide with nothing
-owed contributes no candidate. Never invent a candidate for a guide the cycle has not admitted.
+Enumerate each guide's owed implementation/verification candidate and any scoped outcome selected
+after verification from a source's eligible subset. Write exact invocations. Thus one guide may contribute
+both a dirty repair and a scoped outcome. An empty eligible subset contributes no scoped candidate;
+never invent work for a guide the cycle has not admitted.
 
 ## Step 2 — derive legality by calling the contract
 
-Call the phase contract; do not restate its rules:
+Call the phase contract; do not restate its rules. Evaluate each candidate on its own disposable
+replay or deep copy of the current machine. In particular, `begin_scoped_outcome`, `enter_outcome`
+and `begin_next_outcome` mutate admissions or queues: candidate evaluation must never call them on
+the live machine. Apply the real admission to that machine only when dispatching the chosen action:
 
 - `classify_open_lineage` — which open refs belong to this cycle's target lineage.
 - `select_repair_cards` — the exact dirty card selection a repair attempt may carry.
 - `plan_implementation_invocation` — whether a `/start-impl` is legal, and its exact form.
 - `plan_verification_invocation` — whether an `/impl-verify` is legal, and its exact form.
+- `begin_scoped_outcome` — current-report verified-card eligibility and exact scoped invocation,
+  without taking the closing outcome transition.
+- `enter_outcome` and `begin_next_outcome` — cumulative-clean closing admission and complete root
+  coverage, with scoped achievements reused only under the existing declared-scope change rule.
 
 A call that returns an invocation makes its candidate legal. A call that raises
 `ContractViolation` — `EvidenceViolation`, `ScopeViolation`, or `TransitionViolation` — makes it
@@ -41,9 +50,14 @@ refusal, softens it, or schedules around it.
 
 ## Step 3 — derive conflict from the declared card scopes
 
-Two candidates conflict when the union of their cards' declared `Files` and `New files` paths
+For writers or measurements sharing a mutable checkout, two candidates conflict when the union of
+their cards' declared `Files` and `New files` paths
 intersects, and a candidate conflicts with work in flight by the same test. Read the paths from the
 guides; never infer them from a diff, a directory, or a recollection.
+
+A scoped outcome in its own checkout pinned to its admitted commit holds no repair write scope.
+It may therefore overlap repair even when declared files intersect: a later scope touch is accounted
+for at closing, not by revoking the admitted measurement. It still cannot share a mutable checkout.
 
 A conflict is an ordering fact, not a rejection: the conflicting candidate is ranked after the one
 it collides with, and stays in the schedule.
@@ -81,8 +95,8 @@ flight, one clean:
   decision that was made, and an empty print hides it.
 - **Zero phase-legal candidates.** Print the reason per rejected candidate. Never print an empty
   schedule with no explanation.
-- **Two candidates sharing one declared path.** Both are `legal but conflicting`; the schedule
-  orders them and drops neither.
+- **Two candidates sharing one declared path without the pinned-scoped exemption.** Both are
+  `legal but conflicting`; the schedule orders them and drops neither.
 - **A candidate the contract refuses.** It stays refused after scheduling. A schedule that runs one
   is invalid, whatever its rank would have been.
 - **A candidate whose guide declares no card scopes.** Treat it as conflicting with everything until

@@ -23,7 +23,7 @@ Steps 1–2 resolve each class's route, authority, and capability. `evidence-onl
 | mechanical evidence gathering | `economy`, `evidence-only`; preserve exact input/command/output/exit. |
 | semantic review | `standard/promoted`, `final`, domain-capable; seeded-defect miss requires fresh stronger review. |
 | independent verification | `max(standard/promoted, strongest judged rung)`, `final`, never economy. |
-| outcome measurement | `max(standard/promoted, strongest closing rung)`, `final`, never economy. |
+| outcome measurement | `max(standard/promoted, strongest measured verification rung)`, `final`, never economy; closing uses its closing rung, scoped uses its admitted current report. |
 | synthesis/integration | `standard/promoted`, `final`; preserve stronger parent/input. |
 | gates | economy runner; `standard/promoted`, `final` owner; failure-preserving output. |
 
@@ -137,8 +137,9 @@ physical checkout. The fresh
 unique run's semantic inputs exactly equal the current package's ordered invocation and complete
 ordered path tuple plus the untrusted-content rule and ban on implementation reasoning; a merely
 nonempty, wrong-actor, or truncated tuple blocks. Its separate mechanical envelope carries base/recovery, routing,
-owners, workspace, fallback, and escalation. Every duplicate-free writer is terminal before
-admission. Class, route, final authority, subject capability, and rung are exact and at least
+owners, workspace, fallback, and escalation. Every duplicate-free writer of the pinned measured snapshot is terminal before
+admission. A concurrent repair writer in a separate checkout is not a writer of that admitted
+snapshot; its later commit neither changes the snapshot nor revokes scoped outcome admission. Class, route, final authority, subject capability, and rung are exact and at least
 `standard/promoted` and `required_reasoning_tier`, which is derived as the maximum of that floor and
 the authoritative judged/closing/seeded-defect-required rung. A direct fresh protected verifier may
 also execute; evidence-only/economy execution or reuse instead requires a distinct protected
@@ -1020,7 +1021,7 @@ starts.
 | implementation beside verification | safe in separate checkouts; unsafe in one, and no commit may land on the measured branch | unsafe while both gate blocks run — serialize them |
 | two verifications | safe in separate checkouts; unsafe in one, where each staged re-run makes that index the measurement state | unsafe while both gate blocks run — serialize them |
 | two independent guides' attempts | safe in separate checkouts; the phase contract still decides whether each is legal | unsafe while both gate blocks run — serialize them |
-| outcome review beside anything | safe: it reads committed artifacts at a pinned commit | safe: it runs no gate block |
+| outcome review beside anything | safe in its own checkout pinned to its admitted commit; scoped outcome may overlap same-guide dirty repair, including shared declared files | safe: it runs no gate block |
 
 Read it by dimension, not by row: a pair safe on the left and unsafe on the right may still overlap
 up to the moment its gate blocks would run together. Per-agent isolation inside one wave belongs to

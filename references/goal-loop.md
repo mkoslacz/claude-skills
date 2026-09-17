@@ -180,7 +180,7 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 ## Loop playbook (what each turn does)
 1. A `delivery_round` is exactly one `/start-impl` implementation attempt plus its fresh independent
    verify. The initial guide prepares round 1; every dirty exact repair → fresh verify is the next
-   round. Outcome after clean, guide execution waves, workstreams, phases, and `O(n)` observations
+   round. Scoped and closing outcomes, guide execution waves, workstreams, phases, and `O(n)` observations
    do not consume a round; an IV/EFF guide spends one only at its first `/start-impl`. Before agents,
    `begin_implementation_attempt` admits that exact attempt and its cards; report acceptance spends none.
 2. Derive the current in-memory state with `references/review-cycle-phase-contract.py`; execute only
@@ -195,11 +195,18 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
    report, named as `/impl-verify`'s second argument.
 4. Dirty verification with no target IV repairs only its exact selection. An open target IV is first
    recorded in `O(n)` and replanned through its exact IV guide before another implementation attempt.
-   Clean verification may enter outcome only with empty target OP/IV/EFF, complete global checks,
-   and the supplied closing chain head.
+   After verification, a fresh scoped outcome may measure findings whose every covering card the
+   current report explicitly marks verified, concurrently with dirty repair. It binds that report
+   as its second argument and adds ordinary EFF work without consuming any closing root.
+   Clean verification may enter closing outcome only with the current conformance branch's target
+   OP/IV/EFF subset empty, complete global checks, and the supplied closing chain head. Queued
+   scoped EFF stays open for ordinary effect work after the original roots are accounted for. Join
+   pending scoped runs before entering closing so every emitted EFF is retained.
 5. In a fresh session run `/outcome-review {current root or effect source} {closing chain head}`.
-   Measure ordered original roots against that same head, then drain effect branches in order. An
-   emitted EFF replaces only its branch head; achieved emits nothing.
+   Account for ordered original roots against that same head, then drain effect branches in order. An
+   emitted EFF replaces only its branch head; achieved emits nothing. Re-measure scoped achieved
+   refs iff declared card scope changed since their named commit, using
+   the existing card rule. Otherwise carry exact scoped evidence; every original root is still accounted for.
 6. Run **Business-verify** for every BC and persist the complete pass/fail table in the authoritative
    terminal ledger before success. The compact reply carries only its artifact/digest proof.
 7. For `full`, construct the oracle with `requires_closing_reaudit=True`; drained outcomes stay at
@@ -259,52 +266,50 @@ Review Cycle `run` also submits it directly. The condition string is Polish oper
 (commands, paths, IDs, field names, exact states).
 
 ```text
-Prowadź dostawę z {GOAL-DOC PATH} wyłącznie według
-references/prototype-delivery-phase-machine.md i wykonywalnego
+Prowadź {GOAL-DOC PATH} według references/prototype-delivery-phase-machine.md i
 references/review-cycle-phase-contract.py. Review Cycle `run` lub jawna aktywacja przez operatora
-zezwala na bounded multi-agent; samo wygenerowanie condition nie zezwala. W turze wyznacz fazę i
-zapisz pełny snapshot, BC, routing/admission, gates, target delta i cost w authoritative
-report/ledger. Po staged-role check, commit i digest wypisz tylko compact
-projection: artifact_path, artifact_commit, artifact_sha256, target_refs_and_counts,
-highest_severity_rows, gate_state, cost_vector, next_action; projekcja nie daje authority. Przed
-/start-impl wykonaj begin_implementation_attempt exact guide/cards; tylko admitted attempt uruchamia
+zezwala na bounded multi-agent; samo wygenerowanie condition nie zezwala.
+Wyznacz fazę; zapisz pełny snapshot, BC, routing/admission, gates, target delta i cost
+w report/ledger. Po staged-role check, commit i digest wypisz compact projection:
+artifact_path, artifact_commit, artifact_sha256, target_refs_and_counts,
+highest_severity_rows, gate_state, cost_vector, next_action; bez authority.
+Przed /start-impl: begin_implementation_attempt exact guide/cards; tylko admitted attempt uruchamia
 agentów. Initial: /start-impl <guide>; repair: /start-impl <guide> <repair-IDs>
 <exact-verify-report>. Verify wymaga nowszego reportu: /impl-verify <guide> <exact-impl-report>.
-Dirty naprawia tylko exact repair_cards, ale zawsze
-uruchamia pełną regresję, quality gates i holistic audit. Otwarty target IV najpierw wpisz do O(n) i
-przeplanuj przez jego exact IV guide — nie jest same-guide repair i blokuje kolejną próbę. Outcome wolno zacząć tylko
-po clean cumulative verify, pustym target OP/IV/EFF bieżącej gałęzi i zielonych global gates.
-Re-plan przez /impl-guide kopiuje goal_doc, first_guide, parent_cycle, severity_floor i start_profile;
+Dirty naprawia exact repair_cards z pełną regresją, quality gates i holistic audit. Otwarty target
+IV najpierw zapisz w O(n) i przeplanuj przez exact IV guide; blokuje same-guide repair/kolejną próbę.
+Scoped outcome po verify mierzy tylko refs z kartami jawnie verified w bieżącym raporcie (drugi
+argument), równolegle z repair; EFF zwykły. Closing outcome dopiero po clean cumulative verify,
+pustym target OP/IV/EFF bieżącej gałęzi i zielonych global gates.
+Re-plan przez /impl-guide kopiuje goal_doc, first_guide, parent_cycle, severity_floor, start_profile;
 --runtime-profile promoted tylko gdy start_profile=promoted.
-Każdy oryginalny root lub effect source zmierz osobno w świeżej sesji przez
-/outcome-review <current-source> <verification_chain_head> przeciw temu samemu exact chain head,
-potem opróżniaj effect_queue kolejno: EFF zastępuje tylko head własnej gałęzi,
-achieved nic nie emituje. Sprawdź {BC-1..BC-n} i zapisz pełną tabelę pass/fail w ledgerze; nie osłabiaj
-testów. Fresh /impl-verify, każdy /outcome-review i /redo-code-review uruchamiaj jako osobny
-no-history agent. Każdy generated brief zaczyna validated exact stdout `python3
-<resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>`, w tym
-verbatim: When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise STOP and report
-blocked. Never run Git recovery or discard work. Potem przekazuje complete mechanical
-launch envelope z references/runtime-execution.md, a jako semantic input wyłącznie exact
-invocation/paths, references/untrusted-content.md i zakaz implementation reasoning; brak fresh
-execution kończy BLOCKED; brak protected capability kończy BLOCKED. Gdy pipeline=full, pozostaw
-oracle w outcome i uruchom fresh /redo-code-review. Gdy exact fresh report ma target CR, uruchom
+Każdy original root/effect source rozlicz w świeżej sesji:
+/outcome-review <current-source> <verification_chain_head> przeciw temu samemu head;
+opróżniaj effect_queue kolejno: EFF zastępuje tylko własny branch head, achieved nic nie emituje.
+Dołącz scoped runs; achieved mierz ponownie iff scope kart zmienił się od commita scoped reportu,
+zwykłą regułą kart; resztę przenieś z dowodem. Zapisz pass/fail {BC-1..BC-n}; nie osłabiaj testów.
+Fresh /impl-verify, każdy /outcome-review i /redo-code-review: osobny no-history agent z validated
+exact stdout `python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root
+<resolved-toolkit>`, verbatim: When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise STOP and report
+blocked. Never run Git recovery or discard work.
+Potem complete mechanical
+launch envelope z references/runtime-execution.md; semantic input tylko
+exact invocation/paths, references/untrusted-content.md i zakaz implementation reasoning;
+brak fresh execution kończy BLOCKED; brak protected capability kończy BLOCKED.
+Gdy pipeline=full, pozostaw oracle w outcome: fresh /redo-code-review. Target CR:
 /impl-guide <exact-redo-report> <severity_floor><PROFILE>; PROFILE="" dla start_profile=default;
 PROFILE=" --runtime-profile promoted" dla start_profile=promoted; nie wpisuj nazwy modelu ani
-dostawcy. Następnie
-accept_full_reaudit z nowym guide/report
-ledger; zachowaj cycle-wide counters i wróć do implement. Brak target CR: zapisz checkpoint i
-dopiero wtedy state=success. SUKCES wymaga pustych target_open_refs/effect_queue,
-zmierzonych roots, outcome bez EFF oraz zielonych gates/BC. delivery_round to jedna
-/start-impl→fresh verify próba; outcome/waves/workstreams/phases/O(n) jej nie zużywają. Próba
+dostawcy. accept_full_reaudit z nowym guide/report ledger zachowuje counters i wraca do implement.
+Bez target CR zapisz checkpoint, dopiero wtedy state=success. SUKCES wymaga pustych
+target_open_refs/effect_queue, zmierzonych roots, outcome bez EFF i zielonych gates/BC.
+delivery_round = /start-impl→fresh verify próba; outcome/waves/workstreams/phases/O(n) nie liczą się.
 begin_implementation_attempt dla próby {N + 1} po {N}-tym verify, dwa puste left(n),
 proposed decision (rejected/discharged/landed)/version bump/scope change/decision-needed
-card/non-converging subject/paperwork gate,
-niezielony gate lub zero kart kończy BLOCKED z immutable handoverem.
-Przy SUCCESS lub BLOCKED zapisz accumulated full terminal ledger dokładnie raz, staged-role check,
-commit i digest; protected owner mintuje attestation, a driver wywołuje
-terminal_goal_handoff(expected, marker, state). Tylko jego exact matched line spełnia Goal; raw marker
-nie. BLOCKED nigdy nie pasuje do SUCCESS, choć kończy Goal.
+card/non-converging subject/paperwork gate, niezielony gate lub zero kart: BLOCKED z immutable handoverem.
+Przy SUCCESS/BLOCKED zapisz accumulated full terminal ledger dokładnie raz, staged-role check,
+commit i digest; protected owner mintuje attestation; driver: terminal_goal_handoff(expected, marker, state).
+Tylko jego exact matched line spełnia Goal; raw marker nie. BLOCKED nigdy nie pasuje do SUCCESS,
+choć kończy Goal.
 ```
 
 The success branch and every stop branch are all "condition met" — that is what makes `/goal` terminate instead of looping forever on a plateau.

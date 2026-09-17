@@ -170,8 +170,12 @@ verification invocation signatures.
 If the admitted OP report is consolidated with other active reports, the resulting merge is a
 presentation projection only. The guide retains the exact ordered original report paths and every
 native finding ref; it never turns the package, a package trace, or the merge into an outcome
-source. Only one clean common verification-chain head conditionally dispatches one fresh outcome
-measurement per original report. Only an `EFF-nn` emitted by one of those measurements may become
+source. Closing retains its common-head dispatch: only one clean common verification-chain head
+conditionally dispatches one fresh outcome measurement per original report. Each closing session
+accounts for its root through fresh readings and permitted reused scoped achievements.
+An earlier scoped entry may measure the current verification
+report's explicitly verified subset beside repair; its ordinary EFF work remains queued, and it
+never removes an original root from the mandatory closing measurement. Only an `EFF-nn` emitted by one of those measurements may become
 that branch's next `work_source` and `effect_source`; it replaces only its own queued branch, and
 an achieved reading emits nothing. Use `references/prototype-delivery-phase-machine.md` for this
 conditional dispatch and its global gates rather than duplicating queue or executor state here.
