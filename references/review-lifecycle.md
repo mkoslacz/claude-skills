@@ -83,9 +83,7 @@ is about to append from the room left: `-impl-guide-YYYYMMDD-HHMM.md` costs 25 b
 leaves less room than its own hop refuses to mint the name — the write would fail, and a name that
 cannot be stored is not a shorter problem than a name that was never chosen. The deepest writable
 tracked basename is 209 bytes, so `(229 - 209) // 25` leaves **0** further hops on that lineage:
-the room is already gone, and the stem rule above is what recovers it. The two committed
-components already past the ceiling stay exempt by Git ancestry; they are not a precedent for any
-new name.
+the room is already gone, and the stem rule above is what recovers it. The two old names retain ancestry exemptions. An approved path/commit/blob exception is fixed in tests; no new names qualify.
 
 Nothing reads ancestry out of a name: a path yields a role marker and a minute stamp, never a
 lineage. Lineage is carried by `**Source:**` and `## Handoff` `Source:`, which is what the checker

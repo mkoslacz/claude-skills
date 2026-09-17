@@ -381,6 +381,12 @@ Read CI workflow-scoped with `gh api repos/:owner/:repo/actions/workflows/tests.
 never whole-account `gh run list`, which counts `Dependabot Updates` successes alongside this
 workflow's own failures.
 
+On 2026-09-17 the operator approved one immutable historical filename exception, bound by
+`HISTORICAL_PATH_COMPONENT_EXCEPTION` in `tests/test_lightweight_contract.py` to its exact
+path, adding commit and unchanged blob. See `references/review-lifecycle.md`, `## Artifact names`,
+and the scoped-outcome continuation decision register for the approval. Every new name retains
+the 229-byte limit; the original ancestry boundary and both older exemptions remain unchanged.
+
 This block answers whether a line executed, never whether anything would notice if it stopped
 working: every floor above is scoped to a source path, so a dead assertion inside a test body moves
 none of them and a green run does not prove the assertion is alive.

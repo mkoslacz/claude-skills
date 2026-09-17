@@ -3410,9 +3410,20 @@ PATH_COMPONENT_BOUNDARY_COMMIT = "8847c121ac2706509dbbdfe126057811151d4b02"
 # A floor, not an equality, and the only thing standing between this guard and a
 # vacuous pass: if the enumeration or the component split silently stopped matching,
 # every breach count would fall to zero and the assertion above it would pass by
-# measuring nothing. Two tracked components exceed the ceiling today and both are
-# immutable, so the set cannot legitimately shrink.
+# measuring nothing. The two ancestry-exempt components are immutable, so that
+# historical floor cannot legitimately shrink.
 EXEMPT_LONG_COMPONENT_FLOOR = 2
+
+# Operator approved this one historical identity on 2026-09-17.
+# The original ancestry boundary and 229-byte limit remain unchanged.
+HISTORICAL_PATH_COMPONENT_EXCEPTION = (
+    "docs/audits/outcome-review-operator-findings-20260830-1244-learning-ingest-"
+    "impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-"
+    "verify-report-20260831-2049-iv-guide-20260831-2118-verify-report-"
+    "20260831-2339-20260913-1203.md",
+    "46c035599e078d66966c8193fefefa1ced35f1ee",
+    "2b91ed23599bd3521d2b6a8f3329f18c813ac2ec",
+)
 
 
 def tracked_paths_added_before(boundary: str) -> set[str] | None:
@@ -3490,6 +3501,54 @@ def over_ceiling_components(records: list[str], exempt: set[str]) -> list[str]:
                     "path creates)"
                 )
     return breaches
+
+
+def historical_path_component_exemption(
+    root: Path = ROOT,
+    identity: tuple[str, str, str] = HISTORICAL_PATH_COMPONENT_EXCEPTION,
+) -> set[str]:
+    """Require the approved path's latest addition and unchanged stage-0 blob."""
+    path, adding_commit, blob = identity
+    added = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "log",
+            "--no-renames",
+            "--diff-filter=A",
+            "-1",
+            "--format=%H",
+            "--",
+            path,
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    indexed = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "--stage", "-z", "--", path],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    current = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", "HEAD:" + path],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if (
+        added.returncode
+        or indexed.returncode
+        or current.returncode
+        or current.stdout.strip() != blob
+        or added.stdout.strip() != adding_commit
+        or indexed.stdout != f"100644 {blob} 0\t{path}\0"
+        or not over_ceiling_components([path], set())
+    ):
+        raise AssertionError("historical filename exception is stale: " + path)
+    return {path}
 
 
 # A lifecycle artifact's basename is `{scope-stem}-{role}-YYYYMMDD-HHMM.md`
@@ -3723,7 +3782,65 @@ class RepeatableArtifactTests(unittest.TestCase):
                 "no Git work tree, or the recorded boundary commit does not resolve "
                 "(a shallow clone); the ancestry exemption cannot be derived"
             )
-        return exempt
+        return exempt | historical_path_component_exemption()
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_historical_filename_exception_protects_every_other_path(self) -> None:
+        exempt = self.exempt_long_paths()
+        path = HISTORICAL_PATH_COMPONENT_EXCEPTION[0]
+        self.assertEqual(over_ceiling_components([path], exempt), [])
+        fresh = "docs/audits/" + "a" * 227 + ".md"  # 230 bytes
+        copied = "docs/other/" + Path(path).name
+        unicode_name = "docs/audits/" + "é" * 113 + "a.md"  # 230 bytes
+        self.assertEqual(
+            over_ceiling_components([fresh, copied, unicode_name], exempt),
+            over_ceiling_components([fresh, copied, unicode_name], set()),
+        )
+        self.assertEqual(
+            len(over_ceiling_components([fresh, copied, unicode_name], exempt)), 3
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_historical_filename_exception_refuses_changed_removed_and_readded(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = "docs/audits/" + "x" * 227 + ".md"
+            target = root / path
+            target.parent.mkdir(parents=True)
+            target.write_text("original\n", encoding="utf-8")
+            self.git(root, "init", "-q")
+            self.git(root, "config", "user.email", "test@example.com")
+            self.git(root, "config", "user.name", "Test")
+            self.git(root, "add", path)
+            self.git(root, "commit", "-qm", "original")
+            commit = subprocess.check_output(
+                ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+            ).strip()
+            blob = subprocess.check_output(
+                ["git", "-C", str(root), "rev-parse", ":" + path], text=True
+            ).strip()
+            identity = (path, commit, blob)
+            self.assertEqual(
+                historical_path_component_exemption(root, identity), {path}
+            )
+            target.write_text("changed\n", encoding="utf-8")
+            self.git(root, "add", path)
+            with self.assertRaisesRegex(AssertionError, "exception is stale"):
+                historical_path_component_exemption(root, identity)
+            self.git(root, "rm", "-f", path)
+            with self.assertRaisesRegex(AssertionError, "exception is stale"):
+                historical_path_component_exemption(root, identity)
+            self.git(root, "commit", "-qm", "remove")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("original\n", encoding="utf-8")
+            self.git(root, "add", path)
+            with self.assertRaisesRegex(AssertionError, "exception is stale"):
+                historical_path_component_exemption(root, identity)
+            self.git(root, "commit", "-qm", "readd identical bytes")
+            with self.assertRaisesRegex(AssertionError, "exception is stale"):
+                historical_path_component_exemption(root, identity)
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_tracked_path_component_exceeds_the_write_path_ceiling(self) -> None:
@@ -3738,8 +3855,9 @@ class RepeatableArtifactTests(unittest.TestCase):
 
         The exemption is Git ancestry rather than a path list, and the two exempt
         components stay exempt because they are immutable and referenced by name from 11
-        tracked files. Everything added after the boundary — this repository's next
-        chained name included — is in scope.
+        tracked files. The separately approved historical exception is also bound to
+        its exact latest adding commit and stage-0 blob; every other post-boundary
+        name, including a later re-addition of that spelling, stays in scope.
 
         The staged gate narrows `records` to the staged subject alone — a component's
         length is a property of that one path, never of the corpus around it, so no
