@@ -44,6 +44,7 @@ import json
 import re
 import shlex
 import subprocess
+import sys
 import unittest
 import warnings
 from pathlib import Path
@@ -6027,8 +6028,9 @@ FINDING_REFERENCE_FORM = "{report}#{prefix}-{number:02d}"
 #: A path-qualified reference whose finding number carries a leading zero and three
 #: digits. Only a `path.md#OP-0nn` resolves to anything, so a prose mention of the bad
 #: shape — which the two round-13 artifacts describing this defect necessarily carry —
-#: is not a reference and is not this reader's subject.
-THREE_DIGIT_REFERENCE = re.compile(r"[A-Za-z0-9_./-]+\.md#([A-Z]{2,4}-0\d\d)")
+#: is not a reference and is not this reader's subject. The reader retains only the
+#: captured ID, so one allowed path character proves the required nonempty qualifier.
+THREE_DIGIT_REFERENCE = re.compile(r"[A-Za-z0-9_./-]\.md#([A-Z]{2,4}-0\d\d)")
 
 
 def mint_finding_reference(report: str, number: int, prefix: str = "OP") -> str:
@@ -6089,6 +6091,82 @@ class FindingReferenceMintingTests(unittest.TestCase):
         prose = "the tenth finding was minted `#OP-010` instead of `#OP-10`\n"
         self.assertEqual(
             three_digit_reference_defects([("docs/audits/report.md", prose)]), []
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_three_digit_reader_preserves_captured_reference_semantics(self) -> None:
+        first = (
+            "bad first.md#OP-010; adjacent first.md#OP-010second.md#IV-011; "
+            "valid valid.md#OP-10; prose #OP-012; "
+            "Unicode unicode.md#EFF-0١٢; duplicate copy.md#OP-010; "
+            "suffix suffix.md#CR-013.md#IV-014"
+        )
+        second = "the same ID remains report-local: second.md#OP-010"
+        self.assertEqual(
+            three_digit_reference_defects(
+                [
+                    ("docs/impl-guides/first.md", first),
+                    ("docs/audits/second.md", second),
+                ]
+            ),
+            [
+                "docs/impl-guides/first.md carries the three-digit finding "
+                "reference `#OP-010`",
+                "docs/impl-guides/first.md carries the three-digit finding "
+                "reference `#IV-011`",
+                "docs/impl-guides/first.md carries the three-digit finding "
+                "reference `#EFF-0١٢`",
+                "docs/impl-guides/first.md carries the three-digit finding "
+                "reference `#CR-013`",
+                "docs/audits/second.md carries the three-digit finding reference "
+                "`#OP-010`",
+            ],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_three_digit_reader_bounds_long_path_runs(self) -> None:
+        child = (
+            "import json\n"
+            "from tests.test_falsifiable_card_contract import "
+            "three_digit_reference_defects\n"
+            'path = "docs/impl-guides/child.md"\n'
+            'text = "before.md#OP-010 " + "a" * 1048576 + " after.md#IV-011"\n'
+            "print(json.dumps(three_digit_reference_defects([(path, text)])))\n"
+        )
+        try:
+            completed = subprocess.run(
+                [sys.executable, "-B", "-c", child],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            observed: dict[str, object] = {
+                "exit_status": completed.returncode,
+                "stdout": completed.stdout,
+                "error": completed.stderr,
+                "timed_out": False,
+            }
+        except subprocess.TimeoutExpired as error:
+            observed = {
+                "exit_status": None,
+                "stdout": error.stdout,
+                "error": error.stderr,
+                "timed_out": True,
+            }
+        self.assertEqual(
+            observed,
+            {
+                "exit_status": 0,
+                "stdout": (
+                    '["docs/impl-guides/child.md carries the three-digit finding '
+                    'reference `#OP-010`", "docs/impl-guides/child.md carries the '
+                    'three-digit finding reference `#IV-011`"]\n'
+                ),
+                "error": "",
+                "timed_out": False,
+            },
         )
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
