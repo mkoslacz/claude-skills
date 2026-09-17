@@ -5929,7 +5929,6 @@ class DeliveryPhaseMachine:
             self._current_audit_version = report_version
             self.closing_reaudit_report = exact_report
             self.declare_success()
-            self._admitted_card_sources = None
             self._remember_report_path(exact_report)
             return None
 

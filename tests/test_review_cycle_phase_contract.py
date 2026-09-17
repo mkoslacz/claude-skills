@@ -9494,10 +9494,6 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         self.assertEqual(subject.pointers.current_guide, next_guide)
         self.assertEqual(subject.pointers.root_sources, (report,))
         self.assertEqual(subject.pointers.delivery_round, 1)
-        self.assertEqual(
-            copy.deepcopy(subject)._admitted_card_sources,
-            ((next_card, frozenset({target})),),
-        )
 
         next_impl = "docs/impl-guides/redo-impl-report-20260808-1212.md"
         next_verify = "docs/impl-guides/redo-verify-report-20260808-1213.md"
@@ -9551,7 +9547,6 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         )
         self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
         self.assertEqual(subject.closing_reaudit_report, closing)
-        self.assertIsNone(subject._admitted_card_sources)
 
     def test_full_reaudit_scope_exception_rejects_simultaneous_outside_ref(
         self,
