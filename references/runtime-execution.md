@@ -23,7 +23,7 @@ Steps 1–2 resolve each class's route, authority, and capability. `evidence-onl
 | mechanical evidence gathering | `economy`, `evidence-only`; preserve exact input/command/output/exit. |
 | semantic review | `standard/promoted`, `final`, domain-capable; seeded-defect miss requires fresh stronger review. |
 | independent verification | `max(standard/promoted, strongest judged rung)`, `final`, never economy. |
-| outcome measurement | `max(standard/promoted, strongest measured verification rung)`, `final`, never economy; closing uses its closing rung, scoped uses its admitted current report. |
+| outcome measurement | `max(standard/promoted, strongest measured verification rung)`, `final`, never economy. |
 | synthesis/integration | `standard/promoted`, `final`; preserve stronger parent/input. |
 | gates | economy runner; `standard/promoted`, `final` owner; failure-preserving output. |
 

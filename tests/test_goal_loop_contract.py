@@ -2992,10 +2992,6 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                 ]
                 self.assertEqual(len(rows), 1)
                 self.assertIn(floor, rows[0].replace("`", ""))
-                if task_class == "outcome measurement":
-                    self.assertIn("closing uses its closing rung", rows[0])
-                    self.assertIn("scoped uses its admitted current report", rows[0])
-                    self.assertIn("never economy", rows[0])
         for task_class, capability, invocation, paths in (
             (
                 "independent verification",

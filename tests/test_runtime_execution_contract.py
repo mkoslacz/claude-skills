@@ -4412,8 +4412,6 @@ def task_class_policy_defects(text: str) -> list[str]:
             "max(standard/promoted, strongest measured verification rung)",
             "`final`",
             "never economy",
-            "closing uses its closing rung",
-            "scoped uses its admitted current report",
         ),
         "synthesis/integration": (
             "`standard/promoted`",
