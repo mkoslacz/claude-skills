@@ -12,6 +12,7 @@ import types
 import unittest
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
+from unittest.mock import patch
 
 from tests.test_skill_behaviour import mandatory_references
 from tools.round_evidence import card_scope_paths, card_sections, git, outside_ownership
@@ -809,6 +810,101 @@ def carried_target_iv_subject(
     ):
         raise AssertionError("current carried IV unexpectedly hit a terminal gate")
     return subject, predecessor_report, predecessor_iv, current_report, current_iv
+
+
+SCOPED_CARRIED_ADMISSION_READING_COMMAND = (
+    "python3 -B -c 'import json; from tests.test_review_cycle_phase_contract import "
+    "scoped_carried_admission_reading; "
+    "print(json.dumps(scoped_carried_admission_reading(), sort_keys=True))'"
+)
+
+
+def scoped_carried_admission_reading() -> dict[str, object]:
+    """Read the carried admission repaired for the immutable IV and current EFF.
+
+    Subject: `docs/impl-guides/scoped-outcome-verify-report-20260917-1313.md#IV-01`.
+    Effect: `docs/audits/outcome-review-scoped-outcome-verify-report-20260917-1313-20260917-1825.md#EFF-01`.
+    Run `SCOPED_CARRIED_ADMISSION_READING_COMMAND`. `admission-complete` means
+    the returned admission retains current IV, predecessor IV, and canonical OP;
+    `admission-incomplete` exposes its actual deficient mapping; `refusal` means
+    only the final scoped-admission call raised the production `ScopeViolation`.
+    """
+
+    subject, predecessor_report, predecessor_iv, current_report, current_iv = (
+        carried_target_iv_subject(CONTRACT)
+    )
+    guide = "docs/impl-guides/carried-current-iv-guide.md"
+    card = f"{guide}#IMPL-01"
+    canonical_op = "docs/audits/carried-canonical-op.md#OP-01"
+    required_mapping = {card: frozenset({current_iv, predecessor_iv, canonical_op})}
+    provenance = CONTRACT.CarriedTargetIVProvenance(
+        current_head=current_report,
+        direct_current_iv=current_iv,
+        predecessor_report=predecessor_report,
+        current_head_predecessor_reports=frozenset({predecessor_report}),
+        carried_predecessor_iv=predecessor_iv,
+        canonical_op=canonical_op,
+        canonical_op_parents=frozenset({current_iv}),
+    )
+    subject.accept_target_iv_guide(
+        evidence=CONTRACT.TargetIVReplanEvidence(
+            guide=guide,
+            source_reports=frozenset({current_report}),
+            card_sources=required_mapping,
+            carried_provenance=provenance,
+        ),
+        target_cards=frozenset({card}),
+        invocation_interface_cards=frozenset(),
+    )
+    implementation_report = "docs/impl-guides/carried-current-iv-impl-report-3.md"
+    verification_report = "docs/impl-guides/carried-current-iv-verify-report-3.md"
+    admit_and_accept_implementation(
+        subject,
+        implementation(implementation_report, 1, frozenset({card}), guide=guide),
+    )
+    subject.accept_verification(
+        verification(
+            report=verification_report,
+            implementation_report=implementation_report,
+            implementation_order=1,
+            previous=None,
+            outcomes={card: "verified"},
+            guide=guide,
+        )
+    )
+
+    try:
+        admission = subject.begin_scoped_outcome(
+            source_report=current_report,
+            verification_report=verification_report,
+            measurement_commit="a" * 40,
+            outcome_report="docs/audits/scoped-carried.md",
+            finding_refs=frozenset({current_iv}),
+            card_sources=required_mapping,
+        )
+    except CONTRACT.ScopeViolation as error:
+        return {
+            "admitted": False,
+            "complete_provenance": None,
+            "observation": "refusal",
+            "refusal": str(error),
+            "violation": type(error).__name__,
+        }
+
+    returned_mapping = dict(admission.card_sources)
+    complete_provenance = returned_mapping == required_mapping
+    return {
+        "admitted": True,
+        "card_sources": {
+            card_ref: sorted(source_refs)
+            for card_ref, source_refs in sorted(returned_mapping.items())
+        },
+        "complete_provenance": complete_provenance,
+        "finding_refs": sorted(admission.finding_refs),
+        "observation": (
+            "admission-complete" if complete_provenance else "admission-incomplete"
+        ),
+    }
 
 
 def recarried_target_iv_subject(
@@ -7493,6 +7589,69 @@ class OpenSetAndLineageTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(CONTRACT.ScopeViolation, "outside target lineage"):
             snapshot.reject_entered_legacy(frozenset({legacy}))
+
+
+class ScopedCarriedAdmissionReadingTests(unittest.TestCase):
+    def test_scoped_carried_admission_reading_reports_complete_returned_mapping(
+        self,
+    ) -> None:
+        self.assertEqual(
+            scoped_carried_admission_reading(),
+            {
+                "admitted": True,
+                "card_sources": {
+                    "docs/impl-guides/carried-current-iv-guide.md#IMPL-01": [
+                        "docs/audits/carried-canonical-op.md#OP-01",
+                        "docs/impl-guides/carried-current-verify-report-20260808-2313.md#IV-01",
+                        "docs/impl-guides/carried-predecessor-verify-report-20260808-2311.md#IV-01",
+                    ]
+                },
+                "complete_provenance": True,
+                "finding_refs": [
+                    "docs/impl-guides/carried-current-verify-report-20260808-2313.md#IV-01"
+                ],
+                "observation": "admission-complete",
+            },
+        )
+
+    def test_scoped_carried_admission_reading_normalizes_only_final_scope_refusal(
+        self,
+    ) -> None:
+        with patch.object(
+            CONTRACT.DeliveryPhaseMachine,
+            "begin_scoped_outcome",
+            side_effect=CONTRACT.ScopeViolation("recognized final refusal"),
+        ):
+            self.assertEqual(
+                scoped_carried_admission_reading(),
+                {
+                    "admitted": False,
+                    "complete_provenance": None,
+                    "observation": "refusal",
+                    "refusal": "recognized final refusal",
+                    "violation": "ScopeViolation",
+                },
+            )
+
+        with (
+            patch.object(
+                CONTRACT.DeliveryPhaseMachine,
+                "begin_scoped_outcome",
+                side_effect=RuntimeError("unrelated final failure"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "unrelated final failure"),
+        ):
+            scoped_carried_admission_reading()
+
+        with (
+            patch.object(
+                CONTRACT.DeliveryPhaseMachine,
+                "accept_target_iv_guide",
+                side_effect=CONTRACT.ScopeViolation("setup scope violation"),
+            ),
+            self.assertRaisesRegex(CONTRACT.ScopeViolation, "setup scope violation"),
+        ):
+            scoped_carried_admission_reading()
 
 
 class ScopedOutcomeTests(unittest.TestCase):
