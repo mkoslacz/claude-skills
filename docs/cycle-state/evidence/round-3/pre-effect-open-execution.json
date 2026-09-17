@@ -1,0 +1,13 @@
+{
+  "argv": [
+    "python3",
+    "references/finding_guard.py",
+    "open",
+    "--root",
+    "."
+  ],
+  "head": "84175b8a7c3c6f88f47694a30cfb34c0846047d1",
+  "status": 0,
+  "seconds": 9.769483366981149,
+  "stdout_sha256": "661594dbf46b0b2090ea190828929941aeeebd88b3879e89efee3878854f5883"
+}
