@@ -1021,7 +1021,7 @@ starts.
 | implementation beside verification | safe in separate checkouts; unsafe in one, and no commit may land on the measured branch | unsafe while both gate blocks run — serialize them |
 | two verifications | safe in separate checkouts; unsafe in one, where each staged re-run makes that index the measurement state | unsafe while both gate blocks run — serialize them |
 | two independent guides' attempts | safe in separate checkouts; the phase contract still decides whether each is legal | unsafe while both gate blocks run — serialize them |
-| outcome review beside anything | safe in separate pinned checkouts, including scoped outcome beside repair | safe: it runs no gate block |
+| outcome review beside anything | safe in separate pinned checkouts, including scoped repair overlap | safe: it runs no gate block |
 
 Read it by dimension, not by row: a pair safe on the left and unsafe on the right may still overlap
 up to the moment its gate blocks would run together. Per-agent isolation inside one wave belongs to
