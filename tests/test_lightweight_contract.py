@@ -1367,6 +1367,7 @@ class LightweightContractTests(unittest.TestCase):
                     self.assertTrue((ROOT / "references" / reference).is_file())
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_impl_guide_package_admission_has_one_explicit_rooted_input_contract(
         self,
     ) -> None:
@@ -1378,9 +1379,20 @@ class LightweightContractTests(unittest.TestCase):
         creating OP rows against the wrong target.
         """
         text = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
+        package_route = text.split("### Validated implementation-readiness package", 1)[
+            1
+        ].split("\n### ", 1)[0]
+        areas_path = "references/impl-guide-areas-10-18.md"
+        self.assertIn(
+            f"read Rules 10-15 moved to `{areas_path}`",
+            " ".join(package_route.split()),
+            "the package input must direct its reader to the owned input grammar",
+        )
+        areas = (ROOT / areas_path).read_text(encoding="utf-8")
         reference = (
             ROOT / "references" / "prototype-implementation-package.md"
         ).read_text(encoding="utf-8")
+        reachable_contract = f"{text}\n{areas}\n{reference}"
         for token in (
             "--package-root {exact-prototype-root}",
             "--package {relative-package-path}",
@@ -1391,11 +1403,11 @@ class LightweightContractTests(unittest.TestCase):
             "validate-implementation-package.js {relative-package-path} --require-ready",
         ):
             with self.subTest(token=token):
-                self.assertIn(token, f"{text}\n{reference}")
+                self.assertIn(token, reachable_contract)
 
         self.assertNotIn(
             "--package {exact-active-report-path}",
-            text,
+            reachable_contract,
             "a package must keep its own rooted argument rather than masquerading as a report",
         )
 

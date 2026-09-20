@@ -1479,6 +1479,10 @@ class RoundCloseReplayTests(unittest.TestCase):
     def save_facts(self, facts: dict[str, Any]) -> None:
         self.facts.write_text(json.dumps(facts), encoding="utf-8")
 
+    def assert_refused(self, diagnostic: str) -> None:
+        """Run the CLI and inspect its live refusal, separate from fixture reads."""
+        self.assertIn(diagnostic, self.refusal())
+
     def test_invalid_intake_is_rejected_before_any_package_files_are_read(self) -> None:
         for bound in ("unlimited", "bez limitu", "14", True, 14.5, 0, -1):
             with self.subTest(bound=bound):
@@ -1544,7 +1548,7 @@ class RoundCloseReplayTests(unittest.TestCase):
                 original = path.read_text()
                 path.write_text(original.replace(before, after))
                 try:
-                    self.assertIn(message, self.refusal())
+                    self.assert_refused(message)
                 finally:
                     path.write_text(original)
         facts = self.package()
@@ -1555,7 +1559,7 @@ class RoundCloseReplayTests(unittest.TestCase):
             )
         )
         self.save_facts(self.package())
-        self.assertIn("budget is not approved", self.refusal())
+        self.assert_refused("budget is not approved")
 
     def test_package_budget_ignores_fenced_approval_and_refuses_duplicates(
         self,
@@ -1582,7 +1586,7 @@ class RoundCloseReplayTests(unittest.TestCase):
                     )
                 )
                 self.save_facts(self.package())
-                self.assertIn(expected, self.refusal())
+                self.assert_refused(expected)
         goal.write_text(original)
 
     def prepare_metadata_correction(self) -> tuple[str, str]:
@@ -1652,7 +1656,7 @@ class RoundCloseReplayTests(unittest.TestCase):
         self.assertEqual(11, preview["committed_ledger_cost"]["spent_rounds"])
         self.assertIsNone(preview["inherited_verification_head"])
         self.assertEqual("unavailable", preview["prior_verdict"])
-        self.assertIn("staged or working-tree changes", self.refusal())
+        self.assert_refused("staged or working-tree changes")
         git(self.directory, "add", "--all", "--")
         git(
             self.directory,
@@ -1695,7 +1699,7 @@ class RoundCloseReplayTests(unittest.TestCase):
             self.ledger.write_text(
                 self.ledger.read_text().replace("| 27 | 11 |", f"| 27 | {altered} |")
             )
-            self.assertIn("preserved exactly in the baseline", self.refusal())
+            self.assert_refused("preserved exactly in the baseline")
             self.ledger.write_text(
                 self.ledger.read_text().replace(f"| 27 | {altered} |", "| 27 | 11 |")
             )
@@ -1708,21 +1712,21 @@ class RoundCloseReplayTests(unittest.TestCase):
         self.ledger.write_text(
             original + "\n**Cost predecessor:** `foreign.md` at `" + "a" * 40 + "`\n"
         )
-        self.assertIn("duplicate Cost predecessor", self.refusal())
+        self.assert_refused("duplicate Cost predecessor")
         self.ledger.write_text(original.replace("| 27 | 11 |", "| 27 | 0 |"))
-        self.assertIn("delivery rounds must be preserved", self.refusal())
+        self.assert_refused("delivery rounds must be preserved")
         self.ledger.write_text(
             original.replace(
                 "**Predecessor SHA-256:** `", "**Predecessor SHA-256:** `0"
             )
         )
-        self.assertIn("ledger digest differs", self.refusal())
+        self.assert_refused("ledger digest differs")
         self.ledger.write_text(original)
         source = self.directory / self.SOURCE
         source.write_text(
             source.read_text().replace("preserved requirement", "weakened requirement")
         )
-        self.assertIn("cannot rewrite source requirements", self.refusal())
+        self.assert_refused("cannot rewrite source requirements")
         source.write_text(
             source.read_text().replace("weakened requirement", "preserved requirement")
         )
@@ -1733,7 +1737,7 @@ class RoundCloseReplayTests(unittest.TestCase):
             goal.read_bytes()
         ).hexdigest()
         self.save_facts(facts)
-        self.assertIn("cannot change business criteria", self.refusal())
+        self.assert_refused("cannot change business criteria")
 
     def test_exact_iv_source_and_partial_open_subset_remain_valid(self) -> None:
         verify = "docs/impl-guides/source-verify-report-20260920-1300.md"

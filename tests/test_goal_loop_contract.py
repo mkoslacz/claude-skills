@@ -1269,6 +1269,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_unattempted_lcr_package_has_an_explicit_canonical_successor(self) -> None:
         """LCR-05: repair package shape by reissuing, never rewriting 11:55 history."""
         goal_loop = " ".join(self.goal_loop_text.split())

@@ -145,7 +145,10 @@ class VerifierReadinessTests(unittest.TestCase):
                 "actual_changed_paths"
             ],
         )
-        self.assertNotIn("verified", report.read_text())
+        parsed, _ = subject._guard()._artifact_from_text(
+            report_path, report.read_text()
+        )
+        self.assertEqual({}, parsed.verifications)
 
     def test_missing_reading_is_caught_before_verification(self):
         self.assertIn(

@@ -107,6 +107,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, NotRequired, TypedDict
 
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tests.support import load_guard
 from tools import (
     context_budget_rerecord,
@@ -8062,17 +8063,17 @@ class DowngradeVocabularyTests(unittest.TestCase):
         self.assertNotIn("not checked", guard_downgrade_vocabulary())
 
 
+@assertion_subject(PROSE_CONTRACT_SUBJECT)
 class ReMeasurementBranchTests(unittest.TestCase):
-    """OP-01/IMPL-7 — keep review-cycle's historical re-measurement boundary pinned.
+    """Retain re-measurement while aligning dirty-card repair with the oracle.
 
-    IMPL-03 deliberately removes `impl-verify` from this set: dirty current-guide cards now
-    route to exact selective repair, while only emitted target IV lineage creates a new guide.
-    `ImplVerifyInvocationContractTests` pins that stricter replacement contract below.
+    The asystent-2 correction removes the older failed-card replan instruction.
+    Dirty cards repair on their current guide; unplanned findings still need a
+    guide, and emitted IV lineage remains queued until repair finishes.
     """
 
     BOUNDARY_SENTENCE = (
-        "A finding no card plans, and a card that `failed` on a blocker, "
-        "still need a new guide"
+        "Unplanned findings need a guide; dirty cards repair first under the oracle"
     )
 
     # `IV-07` — named so `test_skills_membership_is_derived_both_directions` below can
@@ -8099,25 +8100,20 @@ class ReMeasurementBranchTests(unittest.TestCase):
                     self.BOUNDARY_SENTENCE,
                     text,
                     f"{skill}/SKILL.md states the re-measurement branch without its "
-                    "boundary: a finding no card plans, and a card that `failed` on a "
-                    "blocker, still need a new guide",
+                    "boundary: dirty cards repair before planning queued target IVs",
+                )
+                self.assertIn(
+                    "Retain each IV for its subsequent guide; operator gates stop", text
+                )
+                self.assertNotIn(
+                    "a card that `failed` on a blocker, still need a new guide", text
                 )
 
     def test_skills_membership_is_derived_both_directions(self) -> None:
-        """`IV-07` — `CLAUDE.md` shape 4 in miniature: `SKILLS` is a constant nothing
-        derived or counted. Unlike the probe-concurrency labels (`IV-02`, a fixed set of
-        hand-authored prose fragments with no independent source of truth), the correct
-        member set here *is* independently derivable: it is exactly the shipped skills
-        whose own `SKILL.md` states `BOUNDARY_SENTENCE`, discovered the same way
-        `test_each_skill_states_the_branch_and_its_own_boundary` reads each file, just
-        run over every skill rather than only the two named ones. That derivation makes
-        a bare length check unnecessary here, and both directions fall out of one
-        equality: trimming `SKILLS` to one entry still finds both files stating the
-        boundary, so the derived set stays `{impl-verify, review-cycle}` and no longer
-        equals the trimmed tuple; naming a skill that does not actually state the
-        boundary grows `SKILLS` past what the derived set contains. Either mismatch
-        reddens this test on its own, independent of how many `subTest`s the other test
-        method happens to run.
+        """Derive both directions so deleting a SKILLS entry cannot skip its rule.
+
+        The corrected boundary currently belongs to review-cycle. Other skills'
+        selective-repair boundaries have their own invocation-contract tests.
         """
         files = skill_files()
         boundary = re.sub(r"\s+", " ", self.BOUNDARY_SENTENCE)
@@ -9271,6 +9267,7 @@ class ImplVerifyInvocationContractTests(unittest.TestCase):
         self.assertIn("do not use this route for dirty card rows alone", recommendation)
 
 
+@assertion_subject(PROSE_CONTRACT_SUBJECT)
 class PhaseOrderingInstructionsTests(unittest.TestCase):
     def test_active_drivers_and_generated_goal_prompt_retain_dirty_first_order(
         self,

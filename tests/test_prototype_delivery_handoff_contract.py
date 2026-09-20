@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 IMPL_GUIDE = ROOT / "impl-guide" / "SKILL.md"
+PACKAGE_AREAS = ROOT / "references" / "impl-guide-areas-10-18.md"
 ADMISSION = ROOT / "references" / "prototype-implementation-package.md"
 INTAKE = ROOT / "references" / "operator-intake-research.md"
 MERGE_SKILL = ROOT / "merge-reviews" / "SKILL.md"
@@ -450,13 +451,24 @@ class ImplementationPackageAdmissionContractTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.guide = IMPL_GUIDE.read_text(encoding="utf-8")
+        self.package_areas = PACKAGE_AREAS.read_text(encoding="utf-8")
         self.admission = ADMISSION.read_text(encoding="utf-8")
         self.intake = INTAKE.read_text(encoding="utf-8")
-        self.combined = "\n".join((self.guide, self.admission, self.intake))
+        self.combined = "\n".join(
+            (self.guide, self.package_areas, self.admission, self.intake)
+        )
 
     def test_package_only_and_package_plus_review_forms_keep_the_custom_path_explicit(
         self,
     ) -> None:
+        package_route = self.guide.split(
+            "### Validated implementation-readiness package", 1
+        )[1].split("\n### ", 1)[0]
+        self.assertIn(
+            "read Rules 10-15 moved to `references/impl-guide-areas-10-18.md`",
+            " ".join(package_route.split()),
+            "the exact input grammar must remain reachable from the package input",
+        )
         for case, required in {
             "package-only": (
                 "/impl-guide --package-root {exact-prototype-root} --package "

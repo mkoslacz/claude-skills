@@ -116,6 +116,10 @@ class MeasurementCorrectionTests(unittest.TestCase):
             self.root, self.SUCCESSOR, self.successor if text is None else text
         )
 
+    def assert_refused(self, diagnostic: str, text: str | None = None) -> None:
+        """Run admission and inspect its diagnostic, independently of fixture authoring."""
+        self.assertIn(diagnostic, " ".join(self.errors(text)))
+
     def test_both_adjudicated_readers_carry_without_importing_source_closure(
         self,
     ) -> None:
@@ -164,7 +168,7 @@ class MeasurementCorrectionTests(unittest.TestCase):
         text = (self.root / self.ADJUDICATION).read_text().replace("OP-54's", "OP-26's")
         self.write(self.ADJUDICATION, text)
         self.commit()
-        self.assertIn("does not bind", " ".join(self.errors()))
+        self.assert_refused("does not bind")
 
     def test_a_partial_or_writer_claim_never_authorizes_measurement_change(
         self,
@@ -184,15 +188,15 @@ class MeasurementCorrectionTests(unittest.TestCase):
             (self.root / self.VERIFIED).read_text().replace(self.admission, ""),
         )
         self.commit()
-        self.assertIn("independent correction admission", " ".join(self.errors()))
+        self.assert_refused("independent correction admission")
 
     def test_uncommitted_history_edit_and_duplicate_override_are_refused(self) -> None:
         target = self.root / self.CORRECTION
         target.write_text(target.read_text() + "\nUncommitted change\n")
-        self.assertIn("not committed unchanged", " ".join(self.errors()))
+        self.assert_refused("not committed unchanged")
         evidence.git(self.root, "restore", self.CORRECTION)
         row = self.successor.splitlines()[-2]
-        self.assertIn("competing", " ".join(self.errors(self.successor + row + "\n")))
+        self.assert_refused("competing", self.successor + row + "\n")
 
     def test_committed_legacy_prose_does_not_weaken_new_draft_admission(self) -> None:
         from tools.report_preflight import admission_payload
@@ -220,9 +224,7 @@ class MeasurementCorrectionTests(unittest.TestCase):
             with self.subTest(altered=altered[-90:]):
                 self.write(self.VERIFIED, altered)
                 self.commit()
-                self.assertIn(
-                    "independent correction admission", " ".join(self.errors())
-                )
+                self.assert_refused("independent correction admission")
                 self.write(self.VERIFIED, legacy)
                 self.commit()
 
@@ -237,7 +239,7 @@ class MeasurementCorrectionTests(unittest.TestCase):
                     ),
                 )
                 self.commit()
-                self.assertIn("independent correction", " ".join(self.errors()))
+                self.assert_refused("independent correction")
                 self.write(self.VERIFIED, original)
                 self.commit()
 

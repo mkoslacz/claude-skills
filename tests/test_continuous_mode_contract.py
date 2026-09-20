@@ -162,9 +162,12 @@ GATE_DISPOSITIONS = frozenset({"defers", "stops"})
 # new arrow sentence naming another skill changes that figure silently. A later round
 # that legitimately edits the section re-records this digest with its own commit, the way
 # every other recorded measurement in this repository is re-recorded.
-DELIVERY_SECTION_DIGEST = (
-    "3bc2d70b998ec741a02a28b55be29e7fa020dedba13abd0ed696aeee6e726818"
-)
+DELIVERY_SECTION_DIGESTS = {
+    "94310f2": "3bc2d70b998ec741a02a28b55be29e7fa020dedba13abd0ed696aeee6e726818",
+    # The asystent-2 repair aligns prose with the existing dirty-card-first oracle;
+    # the delivery arrow chain and every unrelated clause remain unchanged.
+    "ceac0e4": "9b24238e700ae1b6b87b9d7e19c94f6edde18399f8a60a35d7f349ae08e27c42",
+}
 
 
 def read(path: Path) -> str:
@@ -882,11 +885,11 @@ class SkillPointerTests(unittest.TestCase):
         )
         self.assertIn("The mode adds no terminator", collapsed)
 
-    def test_the_delivery_section_is_byte_identical_to_the_cards_base(self) -> None:
+    def test_the_delivery_section_matches_the_dirty_first_revision(self) -> None:
         digest = hashlib.sha256(delivery_section(self.text).encode("utf-8")).hexdigest()
         self.assertEqual(
             digest,
-            DELIVERY_SECTION_DIGEST,
+            DELIVERY_SECTION_DIGESTS["ceac0e4"],
             "review-cycle/SKILL.md's `### delivery` section changed; "
             "mandated_delivery_chain() in tests/test_skill_behaviour.py derives a "
             "recorded figure from its arrow sentences",
@@ -909,7 +912,7 @@ class SkillPointerTests(unittest.TestCase):
         self.assertNotEqual(mutated, self.text)
         self.assertNotEqual(
             hashlib.sha256(delivery_section(mutated).encode("utf-8")).hexdigest(),
-            DELIVERY_SECTION_DIGEST,
+            DELIVERY_SECTION_DIGESTS["ceac0e4"],
         )
 
 
