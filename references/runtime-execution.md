@@ -1098,11 +1098,12 @@ and which card's `#### Scope`. This belongs with `### Generated round inputs` ab
 here because that section sits before an anchor `tests/test_runtime_execution_contract.py` pins by
 character offset.
 
-Because the cause is knowable while the guide is still editable, run the dry run before the wave:
-`python3 <resolved-toolkit>/tools/round_evidence.py plan-admission --guide <guide> --wave <N>` reads
-the plan alone — no captures, no writers, no repository — and exits 1 with the same diagnosis when a
-card's `#### Scope` names a path its own agent line omits. It refuses the **guide**, while the guide
-can still be edited, rather than the round after it is immutable.
+After the last card review/correction and before committing the guide, recompute ownership,
+dependencies, agent lines and the execution table from final card scopes. For every agent wave,
+run `python3 <resolved-toolkit>/tools/round_evidence.py plan-admission --guide <guide> --wave <N>`.
+It reads the final plan alone and refuses a Scope path its own agent line omits. A later card edit
+invalidates that read; `declare` repeats the same admission before resolving launch calls.
+Repair the editable plan, never launch with revised cards and stale agent lines.
 
 Both forms take `--failure-register <register> --observed-against <artifact or commit>` and append
 the diagnosis as one row of the run's failure register, by the same append a human writes. The

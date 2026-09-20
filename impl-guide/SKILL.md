@@ -47,6 +47,8 @@ The guide is authored by the orchestrating session. A delegated runtime may exec
 committed guide, but it does not author the guide or its verification; those responsibilities stay
 with the orchestrating session and the independent verification session.
 
+Inherit adjudicated readers under `references/review-lifecycle.md#inherited-measurement-corrections`; preserve source requirements.
+
 ## INPUT
 
 Accepts an argument — the path to the source report:
@@ -84,20 +86,10 @@ Step 7 without duplicating a guide/goal-doc or parsing either input as source fi
 
 ### Validated implementation-readiness package
 
-The package route remains explicit and fail-closed; a JSON file is never treated as an ordinary report
-path. Its contract surface is:
-
-```text
-/impl-guide --package-root {exact-prototype-root} --package {relative-package-path} [critical|medium|low] [--goal]
-/impl-guide --package-root {exact-prototype-root} --package {relative-package-path} --source {exact-active-report-path} [--source {exact-active-report-path}]... [critical|medium|low] [--goal]
-```
-
-The first form is **package-only**. The second is **package-plus-reviews**. `--package-root` and
-`--package` occur exactly once together; a custom configured output is supported without discovery.
-A package path supplied positionally, a missing root, or a discovered report/package path is
-rejected. When either form is supplied, read Rules 10-15 moved to
-`references/impl-guide-areas-10-18.md`; they own containment, exact `--source` behavior, package
-authority, and preservation of review refs.
+For explicit `--package-root` and `--package` input, read Rules 10-15 moved to
+`references/impl-guide-areas-10-18.md`: the exact package-only and package-plus-reviews commands,
+containment, `--source` behavior, package authority, and preservation of review refs. The route is
+fail-closed; never treat JSON or a discovered package as an ordinary source report.
 
 Optional arguments — the `critical` | `medium` | `low` severity filter, `--goal`, and
 `--runtime-profile promoted` — carry nine rules between them, held on demand in
@@ -240,6 +232,10 @@ Proportionality matters:
 - **Small fix** = 3-5 lines of description. Context + what to do + DoD.
 - **Large feature** = more context, scope breakdown, architecture notes. But still direction, not dictation.
 
+For a behavior spanning modules, trace entry → call site → write → read in `What to do` and its
+integration scenario. Name the real paths and put every required edit in Scope; a helper with no
+product caller does not deliver the behavior. Mark a nonexistent leg inapplicable with its reason.
+
 For a package-derived OP finding, use that emitted exact `OP-nn` as `**Source:**` and put every
 implemented package trace on its own `**Specification refs:**` line in the exact
 `package@commit::stable-ID` form. Never place a package ref in `Source:` or Handoff Scope. When a
@@ -310,9 +306,8 @@ An execution-plan agent line's files cell for a card that creates a minute-stamp
 that same trailing slash directory boundary (`docs/audits/`), never the `YYYYMMDD-HHMM` placeholder
 — the ownership reader admits exactly the two forms, an exact path or a trailing slash prefix.
 
-An agent line's `files:` field is the union of its cards' `- Files:`, `- New files:`, and required
-removal paths, a trailing-slash directory admitted as a prefix; a line naming fewer paths than that
-union is a plan defect.
+An agent line's `files:` field is the union of its final cards' `- Files:`, `- New files:`, and
+required removal paths; a trailing-slash directory admits its prefix. A narrower line is a plan defect.
 
 Say which of the three relations a step means in either derivation below, because only one is a
 change: a path a step merely cites as its source, or forbids touching, is neither a required change
@@ -405,10 +400,14 @@ Summarize these in the output (format below) so implementing agents know what ar
 Start profile is mandatory, even with no standard card. Emit all three in-loop identity fields or
 none. Goal mode resolves roots before save; Review Cycle supplies Parent cycle, standalone `none`.
 IV/EFF/full re-plans copy all five values without `--goal` or a new goal-doc.
-5. When the plan declares more than one admission, replay the proposed sequence against the phase machine
-   first (`references/prototype-delivery-phase-machine.md` `## Plan dry run`); a refused sequence
-   is a plan defect.
-6. Save, run the lossless check, and display to the user.
+5. After the last card review or correction, repeat Step 4 from the final scopes: rebuild ownership,
+   dependencies, agent lines, and the execution table. Never combine revised cards with an older plan.
+   Before committing, run `python3 <resolved-toolkit>/tools/round_evidence.py plan-admission --guide
+   <guide> --wave <N>` for every agent wave. Any later card edit invalidates that check. A refusal is
+   a plan defect, repaired while the guide is editable; `declare` repeats the check before launch.
+6. When the plan declares multiple admissions, replay the proposed sequence through `## Plan dry run`
+   (`references/prototype-delivery-phase-machine.md`); refusal is a plan defect. Save, run the
+   lossless check, and display.
 
 ### Step 7: Goal handoff package (only with `--goal`)
 

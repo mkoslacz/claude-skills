@@ -1786,6 +1786,55 @@ class RoundEvidenceTests(unittest.TestCase):
         # A card with no `#### Scope` requires nothing of its agent line.
         self.assertEqual(evidence.card_scope_paths("no scope here"), [])
 
+    def test_review_added_product_callsite_requires_recomposed_agent_ownership(
+        self,
+    ) -> None:
+        # asystent-2 IMPL-89: drain existed, but connecting the product required
+        # cli/control.py, which the immutable agent line did not own. Reproduce
+        # that change during editable card review, before any product is run.
+        runner = "src/asystent/extraction/runner.py"
+        control = "src/asystent/cli/control.py"
+        text = self.carded_guide(("Agent 1", "IMPL-89", runner, runner))
+        self.assertEqual(evidence.plan_admission(text, 1)["refusals"], [])
+        final_cards = text.replace(
+            f"- Files: `{runner}`", f"- Files: `{runner}`, `{control}`"
+        )
+        refusal = evidence.plan_admission(final_cards, 1)["refusals"][0]
+        self.assertEqual(refusal["unadmitted_paths"], [control])
+        self.assertEqual(refusal["repairs"][0]["cards_naming_it"], ["IMPL-89"])
+
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(final_cards)
+        output = Path(self.directory.name) / "declaration.json"
+        calls = [
+            {
+                "agent": "Agent 1",
+                "runtime": "claude",
+                "record": "agent-1.jsonl",
+                "arguments": {"model": "claude-opus-5", "effort": "medium"},
+            }
+        ]
+        with (
+            patch.object(evidence, "launch_pair") as resolve_launch,
+            self.assertRaisesRegex(evidence.OwnershipRefusal, "final cards require"),
+        ):
+            evidence.declare(plan, 1, calls, output)
+        resolve_launch.assert_not_called()
+        self.assertFalse(output.exists())
+
+        # Recompose only the stale agent line; the reviewed card remains intact.
+        recomposed = final_cards.replace(
+            f"— files: `{runner}`", f"— files: `{runner}`, `{control}`"
+        )
+        self.assertEqual(
+            evidence.card_sections(recomposed), evidence.card_sections(final_cards)
+        )
+        self.assertEqual(evidence.plan_admission(recomposed, 1)["refusals"], [])
+        plan.write_text(recomposed)
+        declared = evidence.declare(plan, 1, calls, output)
+        self.assertEqual([agent["agent"] for agent in declared["agents"]], ["Agent 1"])
+        self.assertTrue(output.is_file())
+
     def test_the_dry_run_cli_exits_on_the_guide_rather_than_on_the_round(self) -> None:
         plan = Path(self.directory.name) / "guide.md"
         plan.write_text(self.carded_guide(("Agent 1", "IMPL-1", "a.py", "b.py")))

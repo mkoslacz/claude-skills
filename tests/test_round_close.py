@@ -1253,7 +1253,41 @@ class RoundCloseReplayTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.facts = self.directory / "replay-facts.json"
+        self.write_package_artifacts()
         self.facts.write_text(json.dumps(self.package()), encoding="utf-8")
+        git(self.directory, "init", "--quiet")
+        git(self.directory, "config", "user.email", "resume@example.invalid")
+        git(self.directory, "config", "user.name", "Resume")
+        git(self.directory, "add", "--all", "--")
+        git(self.directory, "commit", "--quiet", "--message", "initial package")
+
+    def write_package_artifacts(
+        self, *, bound: int = 50, parent: str = "none — standalone goal"
+    ) -> None:
+        goal = str(Path(self.GUIDE).with_name(Path(self.GUIDE).stem + "-goal.md"))
+        package = (
+            f"**Goal doc:** `{goal}`\n**First guide:** `{self.GUIDE}`\n"
+            f"**Parent cycle:** `{parent}`\n**Severity floor:** medium\n"
+            "**Start profile:** default\n"
+        )
+        docs = {
+            goal: f"# Goal\n\n{package}**Source reports:** `{self.SOURCE}`\n"
+            f"**Round bound:** {bound}\n\n## Business acceptance criteria\n\n"
+            "| ID | Criterion | How to verify |\n|---|---|---|\n| BC-1 | preserved | read product |\n",
+            self.GUIDE: f"# Implementation guide\n\n{package}\n## Cards\n\n"
+            f"### IMPL-1: Product path\n\n**Source:** `{self.SOURCE}#OP-01`\n"
+            "\n#### Scope\n- Files: `src/path.py`\n\n## Execution plan\n\n"
+            "### Guide execution wave 1\n\n"
+            "- **Agent 1 — Workstream A: Product** — IMPL-1 — files: `src/path.py` — complexity: M — reasoning: high\n",
+            self.SOURCE: "# Source\n\n## Findings\n\n| ID | Severity | Description |\n"
+            "|---|---|---|\n| OP-01 | medium | preserved requirement |\n",
+        }
+        if parent != "none — standalone goal":
+            docs[parent] = f"# Cycle\n\n{package}**Round bound:** {bound}\n"
+        for path, text in docs.items():
+            target = self.directory / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
 
     def package(self) -> dict[str, Any]:
         return {
@@ -1268,8 +1302,15 @@ class RoundCloseReplayTests(unittest.TestCase):
                 "global_open_set": [f"{self.SOURCE}#OP-01"],
             },
             "terminal_context": {
-                "goal_doc": "docs/impl-guides/first-guide-goal.md",
-                "goal_sha256": "b" * 64,
+                "goal_doc": str(
+                    Path(self.GUIDE).with_name(Path(self.GUIDE).stem + "-goal.md")
+                ),
+                "goal_sha256": hashlib.sha256(
+                    (
+                        self.directory
+                        / Path(self.GUIDE).with_name(Path(self.GUIDE).stem + "-goal.md")
+                    ).read_bytes()
+                ).hexdigest(),
                 "first_guide": self.GUIDE,
                 "parent_cycle": "none — standalone goal",
                 "entry_guide": self.GUIDE,
@@ -1346,11 +1387,8 @@ class RoundCloseReplayTests(unittest.TestCase):
 
     def prepare_committed_resume(self, *, spent: int = 28, bound: int = 50) -> None:
         parent = "docs/impl-guides/cycle.md"
-        goal = "docs/impl-guides/first-guide-goal.md"
-        for path in (self.SOURCE, self.GUIDE, goal, parent):
-            target = self.directory / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(f"# {path}\n", encoding="utf-8")
+        goal = str(Path(self.GUIDE).with_name(Path(self.GUIDE).stem + "-goal.md"))
+        self.write_package_artifacts(bound=bound, parent=parent)
         row = (
             f"| 27 | {spent} | outcome review | `{'a' * 64}` · 1 | **empty** | "
             f"**empty** | `{self.SOURCE}#OP-01` | `{self.GUIDE}` | measured | "
@@ -1408,6 +1446,314 @@ class RoundCloseReplayTests(unittest.TestCase):
         self.assertIsNone(result["admission"])
         self.assertIn("delivery round bound reached", result["blocked"])
         self.assertEqual(result["prior_verdict"], "unavailable")
+        self.assertIn(
+            "no executable next attempt",
+            refuses(
+                self,
+                "package-preflight",
+                "--root",
+                str(self.directory),
+                "--facts",
+                str(self.facts),
+                "--ledger",
+                str(self.ledger),
+                "--stages",
+                str(self.stages),
+            ),
+        )
+
+    def preflight(self) -> dict[str, Any]:
+        return succeeds(
+            self,
+            "package-preflight",
+            "--root",
+            str(self.directory),
+            "--facts",
+            str(self.facts),
+            "--ledger",
+            str(self.ledger),
+            "--stages",
+            str(self.stages),
+        )
+
+    def save_facts(self, facts: dict[str, Any]) -> None:
+        self.facts.write_text(json.dumps(facts), encoding="utf-8")
+
+    def test_invalid_intake_is_rejected_before_any_package_files_are_read(self) -> None:
+        for bound in ("unlimited", "bez limitu", "14", True, 14.5, 0, -1):
+            with self.subTest(bound=bound):
+                facts = self.package()
+                facts["pointers"]["round_bound"] = bound
+                self.save_facts(facts)
+                self.assertIn(
+                    "positive int",
+                    refuses(self, "package-preflight", "--facts", str(self.facts)),
+                )
+        facts = self.package()
+        facts["terminal_context"]["goal_doc"] = "docs/impl-guides/source-goal.md"
+        self.save_facts(facts)
+        self.assertIn(
+            "derived from the exact first guide",
+            refuses(self, "package-preflight", "--facts", str(self.facts)),
+        )
+        self.save_facts(self.package())
+        identity = succeeds(self, "package-preflight", "--facts", str(self.facts))
+        self.assertEqual("package-identity-preflight-v1", identity["schema"])
+        self.assertIn("no execution admission", identity["limitation"])
+        self.assertIn(
+            "needs --root, --ledger and --stages",
+            refuses(
+                self,
+                "package-preflight",
+                "--facts",
+                str(self.facts),
+                "--root",
+                str(self.directory),
+            ),
+        )
+
+    def test_preflight_binds_goal_sources_cards_budget_and_final_ownership(
+        self,
+    ) -> None:
+        self.assertEqual("package-preflight-v1", self.preflight()["schema"])
+        cases = (
+            (
+                "goal_doc",
+                "**First guide:**",
+                "**First guide:** `foreign.md` ",
+                "Goal tuple",
+            ),
+            ("goal_doc", "BC-1 | preserved", "BC-2 | preserved", "Goal digest"),
+            (
+                "goal_doc",
+                "**Round bound:** 50",
+                "**Round bound:** unlimited",
+                "Goal digest",
+            ),
+            ("first_guide", "#OP-01`", "#OP-02`", "target findings"),
+            (
+                "first_guide",
+                "- Files: `src/path.py`",
+                "- Files: `src/path.py`, `cli/control.py`",
+                "ownership",
+            ),
+        )
+        for field, before, after, message in cases:
+            with self.subTest(field=field, after=after):
+                path = self.directory / self.package()["terminal_context"][field]
+                original = path.read_text()
+                path.write_text(original.replace(before, after))
+                try:
+                    self.assertIn(message, self.refusal())
+                finally:
+                    path.write_text(original)
+        facts = self.package()
+        goal = self.directory / facts["terminal_context"]["goal_doc"]
+        goal.write_text(
+            goal.read_text().replace(
+                "**Round bound:** 50", "**Budget state:** pending\n**Round bound:** 50"
+            )
+        )
+        self.save_facts(self.package())
+        self.assertIn("budget is not approved", self.refusal())
+
+    def test_package_budget_ignores_fenced_approval_and_refuses_duplicates(
+        self,
+    ) -> None:
+        facts = self.package()
+        goal = self.directory / facts["terminal_context"]["goal_doc"]
+        original = goal.read_text()
+        for metadata, expected in (
+            (
+                "```md\n**Budget state:** approved\n```\n**Budget state:** pending\n",
+                "budget is not approved",
+            ),
+            (
+                "**Budget state:** approved\n**Budget state:** pending\n",
+                "duplicate Budget state",
+            ),
+            ("**Round bound:** 50\n", "duplicate Round bound"),
+        ):
+            with self.subTest(metadata=metadata):
+                goal.write_text(
+                    original.replace(
+                        "## Business acceptance criteria",
+                        metadata + "\n## Business acceptance criteria",
+                    )
+                )
+                self.save_facts(self.package())
+                self.assertIn(expected, self.refusal())
+        goal.write_text(original)
+
+    def prepare_metadata_correction(self) -> tuple[str, str]:
+        """Asystent shape: attempted wrong Goal, eleven costs, new clean branch."""
+        self.prepare_committed_resume(spent=11, bound=14)
+        old_facts = json.loads(self.facts.read_text())
+        old_goal = old_facts["terminal_context"]["goal_doc"]
+        malformed_goal = "docs/impl-guides/source-goal.md"
+        old_parent = old_facts["terminal_context"]["parent_cycle"]
+        old_guide = self.GUIDE
+        for name in (old_goal, old_parent, old_guide):
+            path = self.directory / name
+            path.write_text(path.read_text().replace(old_goal, malformed_goal))
+        (self.directory / old_goal).rename(self.directory / malformed_goal)
+        git(self.directory, "add", "--all", "--")
+        git(
+            self.directory,
+            "commit",
+            "--quiet",
+            "--message",
+            "eleven attempted rounds with malformed Goal",
+        )
+        predecessor_commit = git(self.directory, "rev-parse", "HEAD").strip()
+        predecessor_hash = hashlib.sha256(self.ledger.read_bytes()).hexdigest()
+        old_ledger = self.ledger
+        self.GUIDE = "docs/impl-guides/recovery-guide.md"
+        parent = "docs/impl-guides/recovery-cycle.md"
+        self.write_package_artifacts(bound=14, parent=parent)
+        goal = self.directory / "docs/impl-guides/recovery-guide-goal.md"
+        goal.write_text(
+            goal.read_text().replace(
+                "## Business acceptance criteria",
+                (
+                    f"**Migration predecessor:** `{malformed_goal}`, `{old_guide}`, `{old_parent}`\n\n"
+                    "## Business acceptance criteria"
+                ),
+            )
+        )
+        self.ledger = self.directory / "successor-ledger.md"
+        self.ledger.write_text(
+            old_ledger.read_text()
+            .replace(old_parent, parent)
+            .replace(old_guide, self.GUIDE)
+            + f"\n**Cost predecessor:** `ledger.md` at `{predecessor_commit}`\n"
+            + f"**Predecessor SHA-256:** `{predecessor_hash}`\n"
+        )
+        self.stages.write_text(
+            STAGES.replace("`docs/impl-guides/older.md`", f"`{self.GUIDE}`")
+        )
+        facts = self.package()
+        facts["pointers"]["round_bound"] = 14
+        facts["terminal_context"]["parent_cycle"] = parent
+        self.save_facts(facts)
+        return predecessor_commit, predecessor_hash
+
+    def test_eleven_attempt_metadata_correction_preflight_then_real_replay(
+        self,
+    ) -> None:
+        predecessor_commit, predecessor_hash = self.prepare_metadata_correction()
+        preview = self.preflight()
+        self.assertEqual(12, preview["admission"]["delivery_round"])
+        self.assertEqual(14, preview["admission"]["round_bound"])
+        self.assertEqual(
+            predecessor_hash,
+            preview["metadata_correction_predecessor"]["ledger_sha256"],
+        )
+        self.assertEqual(11, preview["committed_ledger_cost"]["spent_rounds"])
+        self.assertIsNone(preview["inherited_verification_head"])
+        self.assertEqual("unavailable", preview["prior_verdict"])
+        self.assertIn("staged or working-tree changes", self.refusal())
+        git(self.directory, "add", "--all", "--")
+        git(
+            self.directory,
+            "commit",
+            "--quiet",
+            "--message",
+            "explicit metadata successor",
+        )
+        replay = self.replay()
+        self.assertEqual(12, replay["admission"]["delivery_round"])
+        self.assertEqual(
+            predecessor_commit,
+            replay["metadata_correction_predecessor"]["ledger_commit"],
+        )
+        self.assertIsNone(replay["inherited_verification_head"])
+        self.assertEqual(
+            predecessor_hash,
+            hashlib.sha256((self.directory / "ledger.md").read_bytes()).hexdigest(),
+        )
+        self.assertEqual(
+            [f"{self.SOURCE}#OP-01"],
+            json.loads(self.facts.read_text())["target_findings"],
+        )
+        # The permanent predecessor proves baseline 11, not a lifetime ceiling.
+        text = self.ledger.read_text()
+        row = next(line for line in text.splitlines() if line.startswith("| 27 |"))
+        self.ledger.write_text(
+            text.replace(row, row + "\n" + row.replace("| 27 | 11 |", "| 28 | 12 |"))
+        )
+        git(self.directory, "add", "--all", "--")
+        git(self.directory, "commit", "--quiet", "--message", "record twelfth attempt")
+        next_replay = self.replay()
+        self.assertEqual(13, next_replay["admission"]["delivery_round"])
+        self.assertEqual(12, next_replay["committed_ledger_cost"]["spent_rounds"])
+        self.assertEqual(
+            11, next_replay["metadata_correction_predecessor"]["spent_rounds"]
+        )
+        self.assertEqual(13, self.preflight()["admission"]["delivery_round"])
+        for altered in (0, 10):
+            self.ledger.write_text(
+                self.ledger.read_text().replace("| 27 | 11 |", f"| 27 | {altered} |")
+            )
+            self.assertIn("preserved exactly in the baseline", self.refusal())
+            self.ledger.write_text(
+                self.ledger.read_text().replace(f"| 27 | {altered} |", "| 27 | 11 |")
+            )
+
+    def test_metadata_correction_cannot_reset_cost_or_rewrite_requirements(
+        self,
+    ) -> None:
+        self.prepare_metadata_correction()
+        original = self.ledger.read_text()
+        self.ledger.write_text(
+            original + "\n**Cost predecessor:** `foreign.md` at `" + "a" * 40 + "`\n"
+        )
+        self.assertIn("duplicate Cost predecessor", self.refusal())
+        self.ledger.write_text(original.replace("| 27 | 11 |", "| 27 | 0 |"))
+        self.assertIn("delivery rounds must be preserved", self.refusal())
+        self.ledger.write_text(
+            original.replace(
+                "**Predecessor SHA-256:** `", "**Predecessor SHA-256:** `0"
+            )
+        )
+        self.assertIn("ledger digest differs", self.refusal())
+        self.ledger.write_text(original)
+        source = self.directory / self.SOURCE
+        source.write_text(
+            source.read_text().replace("preserved requirement", "weakened requirement")
+        )
+        self.assertIn("cannot rewrite source requirements", self.refusal())
+        source.write_text(
+            source.read_text().replace("weakened requirement", "preserved requirement")
+        )
+        goal = self.directory / self.package()["terminal_context"]["goal_doc"]
+        goal.write_text(goal.read_text().replace("BC-1 | preserved", "BC-1 | weakened"))
+        facts = json.loads(self.facts.read_text())
+        facts["terminal_context"]["goal_sha256"] = hashlib.sha256(
+            goal.read_bytes()
+        ).hexdigest()
+        self.save_facts(facts)
+        self.assertIn("cannot change business criteria", self.refusal())
+
+    def test_exact_iv_source_and_partial_open_subset_remain_valid(self) -> None:
+        verify = "docs/impl-guides/source-verify-report-20260920-1300.md"
+        path = self.directory / verify
+        path.write_text(
+            "# Verification\n\n## Findings\n\n| ID | Severity | Description |\n|---|---|---|\n| IV-01 | medium | correction |\n"
+        )
+        guide = self.directory / self.GUIDE
+        guide.write_text(
+            guide.read_text().replace(
+                f"`{self.SOURCE}#OP-01`", f"`{self.SOURCE}#OP-01`, `{verify}#IV-01`"
+            )
+        )
+        facts = self.package()
+        facts["pointers"]["work_source"] = verify
+        facts["target_findings"].append(f"{verify}#IV-01")
+        facts["pointers"]["target_open_refs"] = [f"{verify}#IV-01"]
+        facts["pointers"]["global_open_set"] = [f"{verify}#IV-01"]
+        self.save_facts(facts)
+        self.assertEqual(1, self.preflight()["admission"]["delivery_round"])
 
 
 class SplitRegisterTests(unittest.TestCase):

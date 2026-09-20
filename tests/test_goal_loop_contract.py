@@ -1292,9 +1292,10 @@ class GoalConditionLengthContractTests(unittest.TestCase):
                 self.assertIn(obligation, goal_loop)
         self.assertIn("explicit `goal-loop.md` migration", planner)
         self.assertIn(
-            "Only an explicit successor migrates an unattempted legacy package",
+            "If an attempted package has malformed metadata, read `references/package-intake.md`",
             executor,
         )
+        self.assertIn("replay must pass before execution", executor)
         self.assertIn(
             "only a successor migration may replace an unattempted legacy package",
             verifier,

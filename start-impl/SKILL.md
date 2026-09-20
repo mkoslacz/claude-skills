@@ -100,9 +100,9 @@ agent launches. A repair card closed entirely by a sibling's bytes, with no writ
 declared with `--closed-by <card>=<sibling>` and needs no launch record; note which sibling's
 closure covers it in the report.
 
-An open target `IV-nn` is not a same-guide repair. Record it in `O(n)`, issue its exact IV guide,
-and admit that replanned guide before agents run; no ordinary repair admission or implementation
-report may erase the IV.
+Record every open target `IV-nn` in `O(n)`. While measured dirty cards remain, repair the exact
+same-guide selection first; the IV stays open. Only after those cards are clean may the oracle
+admit the exact IV guide.
 
 - `feedback_path=exact`: one exact committed report; no latest/glob/directory/timestamp inference.
 - `feedback_guide=current`: Source, Handoff, and card rows belong to the exact guide.
@@ -160,7 +160,8 @@ Apply their mode and bounds to selected cards, sequential work and integration.
 
 1. Read the guide **in full**: cards, dependencies, workstreams, and waves. Require its `Start
    profile`. The `goal-loop.md` five-value tuple must match guide, goal doc, and parent plan or be
-   `BLOCKED`. Only an explicit successor migrates an unattempted legacy package; never execute it.
+   `BLOCKED`. If an attempted package has malformed metadata, read `references/package-intake.md`
+   for its explicit successor route; replay must pass before execution.
 2. Read its source report for the finding's cause and context, then `CLAUDE.md` for project rules.
 3. Follow "How to Read Memory" in `references/memory-schema.md`; prioritize `feedback`.
 4. Read each selected card's recorded **Test baseline** (whole-tree count, exact command, and
@@ -538,6 +539,8 @@ Every implementation report's `Attempted card subset`, Card results, and Handoff
 same exact admitted set, whether or not it is a repair.
 The implementation report must also carry the canonical worker terminal receipts and
 ownership result; a prose-only worker completion or path list is not evidence.
+Before verifier launch, complete `references/runtime-execution.md` → Draft report preflight:
+required readings and final writer union, including evidence-only repair.
 In-loop, Goal doc, First guide, Parent cycle, floor, and profile copy the package byte-for-byte; a
 report never reconstructs identity.
 

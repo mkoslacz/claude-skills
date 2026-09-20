@@ -312,6 +312,224 @@ def plan_admission(guide: str, wave: int) -> dict[str, Any]:
     }
 
 
+def measurement_correction_errors(root: Path, guide_path: str, guide: str) -> list[str]:
+    """Bind inherited reader changes to exact, already verified correction cards.
+
+    This is a plan read, not a verdict or a second lifecycle graph. The ordinary
+    guard owns identities/outcomes; independent verification still judges whether
+    the adopted reader preserves the unchanged source requirement.
+    """
+    from tools.report_preflight import _field, _guard, _visible, admission_payload
+    from tools.protected_runtime_record import validate_record_bytes
+
+    guard = _guard()
+    lines = _visible(guide)
+    heading = "## Measurement corrections"
+    if heading not in lines:
+        return []
+    errors: list[str] = []
+    header = [
+        "Source",
+        "Original card",
+        "Adjudication",
+        "Correction card",
+        "Verification",
+        "Rejected reading",
+        "Adopted reading",
+    ]
+    rows = [guard._cells(line) for line in guard._section(lines, heading)]
+    rows = [row for row in rows if row]
+    if lines.count(heading) != 1 or not rows or rows[0] != header:
+        return ["Measurement corrections needs the exact seven-column header"]
+    source_cards = guard.Artifact(guide_path)
+    guard._parse_cards(lines, source_cards)
+    retained = {source for card in source_cards.cards for source in card.sources}
+    canonical = guard._canonical_artifact_path
+    loaded: dict[str, tuple[Any, str]] = {}
+
+    def artifact(path: str) -> tuple[Any, str]:
+        if (
+            Path(path).is_absolute()
+            or ".." in Path(path).parts
+            or "\\" in path
+            or not path.endswith(".md")
+        ):
+            raise RoundEvidenceError(
+                f"not an exact repository-relative artifact: {path}"
+            )
+        if path not in loaded:
+            target = root / path
+            if target.is_symlink() or not target.resolve().is_relative_to(
+                root.resolve()
+            ):
+                raise RoundEvidenceError(
+                    f"correction evidence escapes the repository: {path}"
+                )
+            content = target.read_bytes().decode("utf-8")
+            if git(root, "show", f"HEAD:{path}").decode() != content:
+                raise RoundEvidenceError(
+                    f"correction evidence is not committed unchanged: {path}"
+                )
+            defects: list[str] = []
+            parsed = guard.parse_artifact(root, target, defects)
+            if defects or parsed.errors:
+                raise RoundEvidenceError("; ".join(defects + parsed.errors))
+            loaded[path] = (parsed, content)
+        return loaded[path]
+
+    def card(ref: str) -> tuple[Any, str]:
+        refs = guard._extract_refs(ref)
+        if len(refs) != 1 or not guard.CARD_ID.fullmatch(ref.rpartition("#")[2]):
+            raise RoundEvidenceError(f"not an exact correction card ref: {ref}")
+        path, _, identifier = ref.rpartition("#")
+        parsed, content = artifact(path)
+        key = f"{canonical(path)}#{identifier}"
+        cards = [item for item in parsed.cards if item.key == key]
+        if len(cards) != 1:
+            raise RoundEvidenceError(f"correction card does not resolve: {ref}")
+        return cards[0], re.split(
+            r"^## ",
+            card_sections("\n".join(_visible(content)))[
+                tier.normalise_card(identifier)
+            ],
+            maxsplit=1,
+            flags=re.M,
+        )[0]
+
+    seen: set[tuple[str, str]] = set()
+    count = 0
+    for cells in rows[1:]:
+        if all(re.fullmatch(r":?-+:?", cell) for cell in cells):
+            continue
+        count += 1
+        if len(cells) != len(header) or any(not cell.strip("` ") for cell in cells):
+            errors.append("Measurement corrections needs seven nonempty cells per row")
+            continue
+        source, original, adjudication, correction, verification, rejected, adopted = [
+            cell.strip("` ") for cell in cells
+        ]
+        try:
+            refs = guard._extract_refs(source)
+            if len(refs) != 1 or not guard.FINDING_ID.fullmatch(
+                source.rpartition("#")[2]
+            ):
+                raise RoundEvidenceError(f"not an exact unchanged source ref: {source}")
+            source_ref = refs[0]
+            source_artifact, _ = artifact(source.rpartition("#")[0])
+            original_card, original_body = card(original)
+            correction_card, correction_body = card(correction)
+            report, report_text = artifact(verification)
+            if source.rpartition("#")[2] not in source_artifact.findings:
+                raise RoundEvidenceError(f"unchanged source does not resolve: {source}")
+            if source_ref not in original_card.sources or source_ref not in retained:
+                raise RoundEvidenceError(
+                    f"unchanged source is not retained by original and successor: {source}"
+                )
+            adjudication_refs = guard._extract_refs(adjudication)
+            if (
+                len(adjudication_refs) != 1
+                or adjudication_refs[0] not in correction_card.sources
+            ):
+                raise RoundEvidenceError(
+                    "correction card must cite the exact adjudication finding"
+                )
+            adjudication_path, _, adjudication_id = adjudication.rpartition("#")
+            adjudication_artifact, adjudication_text = artifact(adjudication_path)
+            if (
+                not adjudication_id.startswith("IV-")
+                or adjudication_id not in adjudication_artifact.findings
+            ):
+                raise RoundEvidenceError(
+                    "measurement adjudication must resolve to an independent IV finding"
+                )
+            adjudication_lines = _visible(adjudication_text)
+            finding_rows = [
+                guard._cells(line)
+                for line in guard._finding_sections(adjudication_lines)
+                if guard._cells(line)[:1] == [adjudication_id]
+            ]
+            row_text = " ".join(finding_rows[0])
+            if source_ref not in guard._extract_refs(row_text):
+                # Legacy reports name OP IDs against their Source reports tuple.
+                # Resolve this one finite binding; never search unrelated history.
+                source_lines = [
+                    line for line in adjudication_lines if "**Source reports:**" in line
+                ]
+                paths = re.findall(r"docs/[^\s`;,()]+\.md", " ".join(source_lines))
+                matching = []
+                for path in dict.fromkeys(paths):
+                    candidate, _ = artifact(path)
+                    if source.rpartition("#")[2] in candidate.findings:
+                        matching.append(canonical(path))
+                if matching != [source_ref.rpartition("#")[0]] or source.rpartition(
+                    "#"
+                )[2] not in guard._bare_ids(row_text):
+                    raise RoundEvidenceError(
+                        "adjudication does not bind the unchanged source requirement"
+                    )
+            pair = (source_ref, original_card.key)
+            if pair in seen:
+                raise RoundEvidenceError(
+                    f"competing measurement corrections for {original}"
+                )
+            seen.add(pair)
+            if canonical(verification) in {
+                canonical(guide_path),
+                correction_card.key.rpartition("#")[0],
+            }:
+                raise RoundEvidenceError(
+                    "a planner or correction guide cannot adjudicate itself"
+                )
+            if report.verifications.get(correction_card.key) != "verified":
+                raise RoundEvidenceError(
+                    f"correction lacks an independent verified outcome: {correction}"
+                )
+            for independent_text in (adjudication_text, report_text):
+                payload, defects = admission_payload(
+                    independent_text, allow_legacy_prose=True
+                )
+                moment = guard._section(
+                    _visible(independent_text), "## Verification moment"
+                )
+                commit = _field(moment, "Commit")
+                matched = re.match(r"`?([0-9a-f]{40})(?:`|\s|$)", commit or "")
+                if matched is None:
+                    defects.append(
+                        "independent correction has no exact verification Commit"
+                    )
+                if payload is not None:
+                    defects.extend(
+                        validate_record_bytes(
+                            payload,
+                            admitted_head=matched[1] if matched else None,
+                            root=root,
+                        )
+                    )
+                if defects:
+                    raise RoundEvidenceError(
+                        "independent correction admission: " + "; ".join(defects)
+                    )
+
+            def flat(text: str) -> str:
+                return re.sub(r"\s+", " ", text).strip()
+
+            if flat(rejected) not in flat(original_body) or flat(adopted) not in flat(
+                correction_body
+            ):
+                raise RoundEvidenceError(
+                    "rejected/adopted reading must quote the original/verified correction card respectively"
+                )
+            if flat(rejected) == flat(adopted):
+                raise RoundEvidenceError(
+                    "measurement correction must identify the changed reading"
+                )
+        except (RoundEvidenceError, OSError, UnicodeError, KeyError) as error:
+            errors.append(f"Measurement correction {count}: {error}")
+    if not count:
+        errors.append("Measurement corrections has no correction rows")
+    return errors
+
+
 def append_failure_row(
     register: Path, diagnosis: Mapping[str, Any], observed_against: str
 ) -> str:
@@ -787,7 +1005,26 @@ def declare(
     output: Path,
     cards: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    plan = [agent for agent in tier.read_plan(guide.read_text()) if agent.wave == wave]
+    guide_text = guide.read_text()
+    # Read the final cards again at launch: a reviewer may have expanded Scope
+    # after the execution plan was composed. Reuse the editable-plan admission
+    # rather than waiting for the writer's already-produced bytes to be refused.
+    admission = plan_admission(guide_text, wave)
+    if admission["refusals"]:
+        refusal = admission["refusals"][0]
+        raise OwnershipRefusal(
+            "guide plan does not admit every path its final cards require: "
+            + refusal["reading"],
+            refusal,
+        )
+    if "## Measurement corrections" in guide_text:
+        root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
+        defects = measurement_correction_errors(
+            root, guide.resolve().relative_to(root).as_posix(), guide_text
+        )
+        if defects:
+            raise RoundEvidenceError("; ".join(defects))
+    plan = [agent for agent in tier.read_plan(guide_text) if agent.wave == wave]
     plan = wave_card_subset(plan, cards, wave)
     if not plan or {agent.name for agent in plan} != {
         call.get("agent") for call in calls
@@ -1372,6 +1609,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     dry_run = commands.add_parser("plan-admission")
     dry_run.add_argument("--guide", type=Path, required=True)
+    dry_run.add_argument("--root", type=Path, default=Path.cwd())
     dry_run.add_argument("--wave", type=int, required=True)
     for command in (collection, dry_run):
         command.add_argument(
@@ -1464,7 +1702,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 parse_integration_repairs(args.integration_repair),
             )
         elif args.command == "plan-admission":
-            result = plan_admission(args.guide.read_text(), args.wave)
+            guide_text = args.guide.read_text()
+            result = plan_admission(guide_text, args.wave)
+            if "## Measurement corrections" in guide_text:
+                guide_path = (
+                    args.guide.resolve().relative_to(args.root.resolve()).as_posix()
+                )
+                correction_errors = measurement_correction_errors(
+                    args.root.resolve(), guide_path, guide_text
+                )
+                if correction_errors:
+                    raise RoundEvidenceError("; ".join(correction_errors))
             if result["refusals"]:
                 print(canonical_json(result), end="")
                 for refusal in result["refusals"]:

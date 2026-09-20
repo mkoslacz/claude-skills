@@ -167,7 +167,9 @@ replacement guide.
 4. Read CLAUDE.md — use project conventions, architecture patterns, and its "When Writing New Code" checklist in step 2d; a missing file is a finding.
 5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`; focus on `feedback` (verification preferences and known deviations).
 
-**Re-measurement uses the original guide.** Re-run its current DoD and write a new minute-stamped
+**Re-measurement uses the original guide.** Apply independently adjudicated reader corrections
+under `references/review-lifecycle.md#inherited-measurement-corrections`, keeping its source
+requirement unchanged. Re-run the resulting DoD and write a new minute-stamped
 report; never edit an earlier report or create `## Finding decisions`. Still-`partial` stays
 partial; global regression uses `partial`, `failed`, or `blocked` and emits the required target `IV-nn`.
 
@@ -200,6 +202,10 @@ A verification fan-out has a width derived from the target repository's own slow
 from the harness concurrency cap. Verifiers beyond that width run in a later group at the same pinned
 base, so admission is unaffected; one pinned base does not require one launch.
 
+Before launching this verifier, complete `references/runtime-execution.md` → Draft report preflight:
+required readings and final writer union. Missing receipts/readings return to the report author
+before semantic verification. An externally invoked verifier still reports a real admission block.
+
 ### Whole-block evidence reuse
 
 Use `references/protected-delivery-evidence.md` → `## Whole-block evidence reuse`; recompute fields;
@@ -215,7 +221,9 @@ folds over the cumulative chain.
 Only an actually emitted target `IV-nn` is new finding lineage and therefore goes through
 `/impl-guide {exact-verify-report} {floor}{PROFILE}` in a package, or
 `/impl-guide {exact-verify-report} low` outside one. An ordinary dirty card row does not justify an
-IV. Immutable committed-report DoD uses the independently evidenced `discharged` route.
+IV. With both dirty cards and target IVs, repair cumulatively dirty cards first, carrying every
+open target IV in the next verification; admit the IV guide only after those cards are clean.
+Immutable committed-report DoD uses the independently evidenced `discharged` route.
 
 ### Step 2: Per-card verification
 
@@ -573,6 +581,9 @@ originating card's Definition of Done, which `## Card verification` already cove
 {one canonical `review-evidence-v1` JSON fence over the verified range: `python3 <resolved-toolkit>/tools/review_evidence.py build --root . --base <implementation base> --head <verified commit> --decisions <judgments.json>` — the verifier's own four judgments and comment decisions, never the implementation report's copy; the report gate recomputes it against Git}
 
 ## Recommendation
+
+Report probe results, current card outcomes, formally open OP/IV refs, and independently confirmed
+product effects separately. No count or green probe alone determines the repair set; use the oracle.
 
 [One of:]
 - ✅ **Implementation complete** — cumulative closure covers every target card, no target IV is

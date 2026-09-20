@@ -172,7 +172,7 @@ protected verifier admission.
 | Current phase | Required evidence | Legal next phase |
 |---|---|---|
 | `implement` | pre-start admission for the exact target cards starts one round; its matching implementation report accepts the pending attempt | `verify` |
-| `verify dirty` | with no open target IV, pre-start admission for the exact repair starts the next round; an emitted target IV is first recorded in `O(n)` and replanned into its new guide before any admission | `verify` or `implement` |
+| `verify dirty` | cumulatively dirty cards: admit the exact same-guide repair, retaining every open target IV; only after no target card is cumulatively dirty, admit its IV guide from the current head | `verify` or `implement` |
 | `verify` | a fresh report bound to that implementation report and the chain head | `verify clean` or `verify dirty` |
 | `verify clean` | every target card cumulatively verified, no target IV open, global checks complete | `outcome` |
 | `outcome` | every ordered root measurement and then every emitted effect batch | `success` or `effect plan` |
@@ -229,12 +229,14 @@ Legal recurrence and stall observations are committed before their immutable blo
 frozen; rejected non-terminal evidence leaves the report, snapshot, counters, and pointers reusable
 for one corrected atomic retry.
 
-When a dirty verification emits a target `IV-nn`, first print a fresh `O(n)` observation with that
-IV's exact entering-ref accounting. Its `/impl-guide` is rooted only in that exact verification
-report; admission replaces the current guide, target cards, and local verification chain. It does
-not spend a round until `begin_implementation_attempt` admits that guide's `/start-impl` before
-agents run. An open target IV is never a same-guide repair: no ordinary repair admission,
-implementation report, or verification may replace it before that IV guide is admitted.
+When a verification emits a target `IV-nn`, record its exact entering-ref accounting in `O(n)`.
+Cumulatively dirty cards take precedence: admit their exact same-guide repair and carry every open
+target IV through the new verification (`references/review-lifecycle.md`, Card verification). Only
+after no target card is cumulatively dirty, admit the required IV guide rooted in the current
+verification head; an older carried IV must be re-emitted there to satisfy that root. Admission
+replaces the guide, target cards and local verification chain, but spends no round until
+`begin_implementation_attempt` admits that guide's `/start-impl`. Open IVs then block further
+same-guide implementation; the ordering never drops their required replan.
 
 One finite direct-origin route lets that first target-IV guide retain the OP needed for direct
 Markdown closure without adding a second guide root. Its frozen evidence names exactly the current

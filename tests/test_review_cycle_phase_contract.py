@@ -3191,15 +3191,15 @@ class ContractShapeTests(unittest.TestCase):
 
     def test_target_iv_replan_gate_is_wired_through_operator_docs(self) -> None:
         documents = (
-            (REFERENCE, "An open target IV is never a same-guide repair"),
-            (REVIEW_CYCLE_SKILL, "An open target IV is never a same-guide repair"),
+            (REFERENCE, "Cumulatively dirty cards take precedence"),
+            (REVIEW_CYCLE_SKILL, "Cumulatively dirty cards take precedence"),
             (
                 GOAL_LOOP_REFERENCE,
-                "An open target IV is first recorded in `O(n)` and replanned",
+                "Cumulatively dirty cards repair their exact selection on the same guide, even with target IVs",
             ),
             (
                 START_IMPL_SKILL,
-                "An open target `IV-nn` is not a same-guide repair",
+                "While measured dirty cards remain, repair the exact same-guide selection first",
             ),
         )
         for document, required in documents:

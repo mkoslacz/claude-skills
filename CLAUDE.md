@@ -422,6 +422,17 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 ## Current state
 
 - Version: `15.0.0`.
+- Review Cycle repairs measured against the read-only asystent-2 case preserve the executable
+  dirty-card-first order: same-guide repair retains open IVs; target-IV replan follows clean
+  cumulative cards. Full package preflight uses the existing phase/context/plan readers before
+  publication and replay. An attempted metadata successor preserves exact predecessor refs,
+  unchanged requirements and spent attempts as cost only. Unsupported unlimited intake refuses
+  before package emission. Final card review invalidates earlier execution ownership; `declare`
+  repeats `plan_admission` before launch. Independently adjudicated measurement corrections retain
+  exact original/correction/verification provenance. Report preflight checks collected writers and
+  required recordings before verifier launch; evidence-only repair writes a new attributed report
+  without inventing product changes. Probe totals, card outcomes, open findings and measured product
+  effect remain separate readings.
 - Delivery-flow repairs from the operator's 2026-09-09 answers are executable:
   `resolve_head` compares HEAD without moving it, and durable cost projection accepts
   the template's Cost vector bullet only beside a valid digest-matched receipt.
@@ -452,8 +463,8 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   (`docs/audits/operator-findings-20260903-1121-context-ceilings-limit-capability.md#OP-01`) and
   the delegated-launch round (`IMPL-1`/`IMPL-2`/`IMPL-3` of
   `docs/impl-guides/operator-findings-20260905-1040-delegated-launch-impl-guide-20260905-1040.md`) last
-  re-recorded the maxima from a live re-derivation, so `review` is 188,656 B against
-  a 214,000 B ceiling and `delivery` is 230,848 B against a 255,000 B ceiling. Every figure in that
+  re-recorded the maxima from a live re-derivation, so `review` is 188,487 B against
+  a 214,000 B ceiling and `delivery` is 230,916 B against a 255,000 B ceiling. Every figure in that
   sentence is checked against `tests/fixtures/skill-behaviour/context-budget.json` — the source of
   truth for all five families — by `tests.test_version_consistency`, which also fails when the
   raise commit named here is not the one that fixture's `headroom_rule` names. That rule is now a

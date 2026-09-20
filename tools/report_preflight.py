@@ -56,13 +56,17 @@ def _guard() -> ModuleType:
     return module
 
 
-def admission_payload(text: str) -> tuple[str | None, list[str]]:
+def admission_payload(
+    text: str, *, allow_legacy_prose: bool = False
+) -> tuple[str | None, list[str]]:
     """The one real lower-case JSON fence in the exact direct-admission section.
 
     `reader_visible_markdown()` deliberately blanks fences, which is right for report
     identity but cannot inspect this payload. The common Markdown parser therefore owns
     the heading and fence maps here; raw source lines are used only to reject prose
     outside parser-recognized fences, never as a second fence grammar.
+    Committed historical adjudications may retain legacy surrounding prose; callers
+    prove immutable bytes before opting in. The JSON and record checks stay strict.
     """
     source, _visible, _quoted = _guard()._reader_visible(text)
     tokens = MarkdownIt("commonmark").parse(text)
@@ -124,7 +128,7 @@ def admission_payload(text: str) -> tuple[str | None, list[str]]:
     for fence in fences:
         assert fence.map is not None
         fenced_lines.update(range(fence.map[0], fence.map[1]))
-    if any(
+    if not allow_legacy_prose and any(
         source[index].strip()
         for index in range(heading_end, section_end)
         if index not in fenced_lines
@@ -316,6 +320,148 @@ def _line(value: object) -> str:
     ):
         raise DraftError("mechanical fields require nonempty single-line strings")
     return value
+
+
+def verifier_readiness_errors(
+    text: str, *, root: Path, artifact_path: str, readiness: Mapping[str, Any]
+) -> list[str]:
+    """Check collected writer provenance and required recordings before launch.
+
+    The caller derives recording obligations from the selected cards' DoD. This
+    checks their presence, not their truth; independent verification still owns
+    conformance. Collections are the existing collector output, never receipts
+    reconstructed from a report's prose.
+    """
+    from tools.round_evidence import RoundEvidenceError, collection_reaches, git
+    from tools.worker_terminal_record import WorkerReceiptError
+
+    if not isinstance(readiness, Mapping) or set(readiness) != {
+        "admitted_head",
+        "collection",
+        "required_readings",
+    }:
+        return ["before-verifier needs admitted_head, collection and required_readings"]
+    errors: list[str] = []
+    head = readiness["admitted_head"]
+    if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
+        errors.append("before-verifier admitted_head must be a full commit SHA")
+    else:
+        try:
+            if git(root, "rev-parse", "HEAD").decode().strip() != head:
+                raise RoundEvidenceError("admitted_head is not the current HEAD")
+            writers = collection_reaches(root, readiness["collection"], head)
+            report = PurePosixPath(artifact_path)
+            local = root / report
+            if (
+                report.is_absolute()
+                or ".." in report.parts
+                or "\\" in artifact_path
+                or report.suffix != ".md"
+                or not local.resolve().is_relative_to(root.resolve())
+            ):
+                raise RoundEvidenceError("implementation report path is not contained")
+            expected = text.encode("utf-8")
+            if (
+                git(root, "show", f"{head}:{artifact_path}") != expected
+                or local.read_bytes() != expected
+            ):
+                raise RoundEvidenceError(
+                    "implementation report bytes differ from admitted HEAD"
+                )
+            if not any(
+                artifact_path in writer["terminal_receipt"]["actual_changed_paths"]
+                for writer in writers
+            ):
+                raise RoundEvidenceError(
+                    "implementation report has no collected writer receipt"
+                )
+        except (
+            OSError,
+            RoundEvidenceError,
+            WorkerReceiptError,
+            KeyError,
+            TypeError,
+        ) as error:
+            errors.append(f"before-verifier writer provenance: {error}")
+
+    guard = _guard()
+    artifact, _ = guard._artifact_from_text(artifact_path, text)
+    required = readiness["required_readings"]
+    if not isinstance(required, list):
+        return [
+            *errors,
+            "required_readings must explicitly list the card recording obligations",
+        ]
+    source_lines, detail_lines, _quoted = guard._reader_visible(text)
+    visible = _visible(text)
+    tokens = MarkdownIt("commonmark").parse(text)
+    # The existing visible reader masks comments/strikethrough and all quoted
+    # blocks. Restore actual code blocks only: report stdout may be fenced, but
+    # hidden HTML must never satisfy a missing recorded reading.
+    for token in tokens:
+        if token.type in {"fence", "code_block"} and token.map is not None:
+            start, end = token.map
+            detail_lines[start:end] = source_lines[start:end]
+    table_rows = [guard._cells(line) for line in _section(visible, "## Card results")]
+    table_rows = [row for row in table_rows if row]
+    evidence_column = (
+        table_rows[0].index("Evidence")
+        if table_rows and "Evidence" in table_rows[0]
+        else None
+    )
+    seen: set[tuple[str, str]] = set()
+    for row in required:
+        if not isinstance(row, Mapping) or set(row) != {"card", "command", "result"}:
+            errors.append("required reading needs card, command and literal result")
+            continue
+        card, command, result = (row[key] for key in ("card", "command", "result"))
+        if not all(
+            isinstance(value, str) and value.strip()
+            for value in (card, command, result)
+        ):
+            errors.append("required reading fields must be nonempty strings")
+            continue
+        if card not in artifact.results:
+            errors.append(f"required reading card is outside Card results: {card}")
+            continue
+        if (card, command) in seen:
+            errors.append(f"duplicate required reading: {card}: {command}")
+        seen.add((card, command))
+        # Accept the existing Evidence cell or the card's own detailed section.
+        # An unrelated card's recording cannot fill this one's missing result.
+        regions = [
+            row[evidence_column]
+            for row in table_rows[1:]
+            if evidence_column is not None
+            and len(row) > evidence_column
+            and row[0].strip("`") == card
+        ]
+        card_id = card.rsplit("#", 1)[-1]
+        for index, token in enumerate(tokens):
+            if (
+                token.type != "heading_open"
+                or token.tag != "h3"
+                or token.map is None
+                or token.level != 0
+            ):
+                continue
+            title = tokens[index + 1].content
+            if not re.match(rf"{re.escape(card_id)}(?:\b|$)", title):
+                continue
+            end = len(source_lines)
+            for following in tokens[index + 2 :]:
+                if (
+                    following.type == "heading_open"
+                    and following.map is not None
+                    and following.level == 0
+                    and int(following.tag[1:]) <= int(token.tag[1:])
+                ):
+                    end = following.map[0]
+                    break
+            regions.append("\n".join(detail_lines[token.map[0] : end]))
+        if not any(command in region and result in region for region in regions):
+            errors.append(f"missing required recording for {card}: {command}")
+    return errors
 
 
 def _body(value: object) -> str:

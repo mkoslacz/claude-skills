@@ -186,14 +186,9 @@ never a row whose own ID is not `IV-nn`. The checker enforces it per card. `not 
 from the card and is not a downgrade.
 
 A verification that both leaves a target card `partial`, `failed` or `blocked` and emits a target
-`IV-nn` states an order rather than a choice: repair the dirty cards before the replan the IV
-mandates. The phase machine refuses that replan while any target card is cumulatively repairable,
-because the replan moves its single cursor to the new guide and no route returns it, so those card
-identities and their outcome history would be abandoned with nothing warning at replan time. The
-repair round is the admissible move until every target card is clean, and its verification must
-carry every target IV that was open when the round began — by its exact ref, or by that `IV-nn` ID
-re-emitted under the repair verification's own report, which is the only shape the replan can then
-be rooted in — so ordering the work never drops the mandated replan.
+`IV-nn` requires dirty-card repair first. Replan would abandon those cards' history, so the oracle
+refuses it until they are clean. Repair verification must carry every target IV open on entry:
+its exact ref, or its ID re-emitted in the current report so the IV guide can root there.
 
 A naming cell — the one the previous paragraph requires — may hold refs, IDs, and the punctuation
 joining them only; no descriptive word. `holistic / IMPL-4` is prose, not a naming cell, by that
@@ -204,6 +199,11 @@ HTML comment and a Markdown strikethrough span are each stripped, marker and con
 a rendered reader cannot see (`<!-- IMPL-01 -->`) or one shown crossed out (`~~IMPL-01~~`) must not
 license reopening a `verified` card on the strength of characters no reader is shown. A cell naming
 a card outside the stripped span still licenses via that ref.
+
+### Inherited measurement corrections
+
+When inheriting a corrected measurement, read `references/measurement-corrections.md` for exact
+independent adjudication. Preserve the source requirement; import no verdict.
 
 A merge or open-work snapshot creates no finding. Its `## Finding projection` table puts every
 original exact `path#ID` in the first cell exactly once; Handoff Scope contains the same refs.

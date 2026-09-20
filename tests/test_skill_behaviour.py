@@ -823,32 +823,32 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "review": {
         "previous_ceiling_bytes": 124_000,
         "previous_measured_max_bytes": 115_828,
-        "current_measured_max_bytes": 188_656,
-        "delta_bytes": 72_828,
+        "current_measured_max_bytes": 188_487,
+        "delta_bytes": 72_659,
         "trim_action": "none",
         "component_deltas": {
             "redo-code-review/SKILL.md": 509,
             "references/memory-schema.md": 3_404,
             "references/review-areas.md": 1_379,
-            "references/review-lifecycle.md": 19_820,
-            "references/runtime-execution.md": 45_705,
+            "references/review-lifecycle.md": 19_563,
+            "references/runtime-execution.md": 45_793,
             "references/artifact-roots.md": 2_011,
         },
     },
     "delivery": {
         "previous_ceiling_bytes": 137_000,
         "previous_measured_max_bytes": 127_591,
-        "current_measured_max_bytes": 230_848,
-        "delta_bytes": 103_257,
+        "current_measured_max_bytes": 230_916,
+        "delta_bytes": 103_325,
         "trim_action": "none",
         "previous_measured_max_skill": "impl-verify",
         "current_measured_max_skill": "start-impl",
         "component_deltas": {
-            "start-impl/SKILL.md": 19_099,
+            "start-impl/SKILL.md": 19_336,
             "references/gate-depth.md": 2_988,
             "references/memory-schema.md": 3_404,
-            "references/review-lifecycle.md": 19_820,
-            "references/runtime-execution.md": 45_705,
+            "references/review-lifecycle.md": 19_563,
+            "references/runtime-execution.md": 45_793,
             "references/worker-execution-protocol.md": 11_339,
             "the delivery maximum changing hands from impl-verify to start-impl": -4_771,
             "references/artifact-roots.md": 2_011,
@@ -859,11 +859,11 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "experience": {
         "previous_ceiling_bytes": 144_000,
         "previous_measured_max_bytes": 124_856,
-        "current_measured_max_bytes": 147_241,
-        "delta_bytes": 22_385,
+        "current_measured_max_bytes": 146_984,
+        "delta_bytes": 22_128,
         "trim_action": "none",
         "component_deltas": {
-            "references/review-lifecycle.md": 19_820,
+            "references/review-lifecycle.md": 19_563,
             "conversion-review/SKILL.md": 554,
             "references/artifact-roots.md": 2_011,
         },
@@ -871,13 +871,13 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "memory": {
         "previous_ceiling_bytes": 85_000,
         "previous_measured_max_bytes": 76_195,
-        "current_measured_max_bytes": 105_083,
-        "delta_bytes": 28_888,
+        "current_measured_max_bytes": 104_826,
+        "delta_bytes": 28_631,
         "trim_action": "none",
         "component_deltas": {
             "vault-review/SKILL.md": 3_653,
             "references/memory-schema.md": 3_404,
-            "references/review-lifecycle.md": 19_820,
+            "references/review-lifecycle.md": 19_563,
             "references/artifact-roots.md": 2_011,
         },
     },
@@ -9269,6 +9269,35 @@ class ImplVerifyInvocationContractTests(unittest.TestCase):
         self.assertIn("**New target IV planning required**", recommendation)
         self.assertIn("/impl-guide {this exact report path} low", recommendation)
         self.assertIn("do not use this route for dirty card rows alone", recommendation)
+
+
+class PhaseOrderingInstructionsTests(unittest.TestCase):
+    def test_active_drivers_and_generated_goal_prompt_retain_dirty_first_order(
+        self,
+    ) -> None:
+        # The executable sequence already runs in phase-contract's
+        # test_repair_before_replan_abandons_no_measured_dirty_card. These are the
+        # entry surfaces that contradicted that passing oracle in asystent-2.
+        for name in (
+            "review-cycle/SKILL.md",
+            "references/goal-loop.md",
+            "references/prototype-delivery-phase-machine.md",
+        ):
+            with self.subTest(name=name):
+                text = re.sub(r"\s+", " ", read(ROOT / name)).lower()
+                self.assertIn("cumulatively dirty", text)
+                self.assertIn("only after no target card is cumulatively dirty", text)
+                for rejected in (
+                    "dirty with no target iv",
+                    "dirty verification with no target iv",
+                    "an open target iv is never a same-guide repair",
+                    "before any further repair attempt",
+                    "blokuje same-guide repair",
+                ):
+                    self.assertNotIn(rejected, text)
+        goal = read(ROOT / "references/goal-loop.md")
+        activation = goal.split("Najpierw napraw cumulatively dirty cards", 1)[1]
+        self.assertIn("Każdy otwarty IV zachowaj w repair verify", activation)
 
 
 class FindingVocabularyTests(unittest.TestCase):

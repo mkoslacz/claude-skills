@@ -38,7 +38,7 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import report_preflight
+from tools import context_packet, report_preflight
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -1287,8 +1287,8 @@ def committed_ledger_cost(
         raise RoundCloseError(
             "replay/ledger: working ledger bytes differ from the committed HEAD blob"
         )
-    plan = CYCLE_PLAN_LINE.search(current.decode("utf-8"))
-    if plan is None or plan.group(1) != package.get("parent_cycle"):
+    plan = _package_field(current.decode("utf-8"), "Cycle plan")
+    if plan is None or plan.strip("`") != package.get("parent_cycle"):
         raise RoundCloseError(
             "replay/ledger: committed cycle plan differs from the current package parent cycle"
         )
@@ -1318,7 +1318,302 @@ def committed_ledger_cost(
     }
 
 
-def replay(*, facts_file: Path, ledger: Path, stages: Path) -> dict[str, Any]:
+def _package_field(text: str, label: str) -> str | None:
+    """One reader-visible metadata field; examples cannot approve a package."""
+    visible = "\n".join(report_preflight._visible(text))
+    values = [
+        match.group("value").strip()
+        for match in FIELD_VALUE.finditer(visible)
+        if match.group("label").strip() == label
+    ]
+    if len(values) > 1:
+        raise RoundCloseError(f"package: duplicate {label} metadata")
+    return values[0] if values else None
+
+
+def _package_text(root: Path, path: str) -> str:
+    candidate = (root / path).resolve()
+    if not candidate.is_relative_to(root) or candidate.suffix != ".md":
+        raise RoundCloseError(f"package: unsafe Markdown path {path!r}")
+    return candidate.read_text(encoding="utf-8")
+
+
+def _package_tuple(path: str, text: str) -> dict[str, str]:
+    """Reuse the CommonMark package reader; no second tuple grammar."""
+    try:
+        found = context_packet._package_tuple(
+            context_packet._document(path, text.encode("utf-8"))
+        )
+    except context_packet.PacketRefused as error:
+        raise RoundCloseError(f"package: {error}") from error
+    if found is None:
+        raise RoundCloseError(f"package: missing Goal tuple in {path}")
+    fields = {key: value.strip("`") for key, value in found[0].items()}
+    if "Severity filter" in fields:
+        fields["Severity floor"] = fields.pop("Severity filter")
+    return fields
+
+
+def _bc_rows(text: str) -> tuple[str, ...]:
+    return tuple(
+        line
+        for line in report_preflight._visible(text)
+        if re.match(r"^\|\s*BC-\d+\s*\|", line)
+    )
+
+
+def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
+    """Bind existing phase-contract facts to editable Markdown before freezing.
+
+    Identity, source/card syntax, correction adjudication and ownership retain
+    their existing readers. This joins their inputs; it creates no lifecycle state.
+    """
+    from tools import round_evidence, tier_honouring
+
+    pointers, package = facts["pointers"], facts["terminal_context"]
+    goal_path = package["goal_doc"]
+    paths = {goal_path, package["first_guide"], pointers["current_guide"]}
+    if package["parent_cycle"] != "none — standalone goal":
+        paths.add(package["parent_cycle"])
+    texts = {path: _package_text(root, path) for path in paths}
+    expected = {
+        "Goal doc": goal_path,
+        "First guide": package["first_guide"],
+        "Parent cycle": package["parent_cycle"],
+        "Severity floor": pointers["severity_floor"],
+        "Start profile": package["start_profile"],
+    }
+    for path, text in texts.items():
+        budget = _package_field(text, "Budget state")
+        if budget is not None and budget != "approved":
+            raise RoundCloseError(
+                f"package: budget is not approved in {path}: {budget}"
+            )
+        if _package_tuple(path, text) != expected:
+            raise RoundCloseError(f"package: Goal tuple differs in {path}")
+    goal = texts[goal_path]
+    if hashlib.sha256(goal.encode("utf-8")).hexdigest() != package["goal_sha256"]:
+        raise RoundCloseError("package: Goal digest differs from its current bytes")
+    bc_ids = tuple(row.split("|", 2)[1].strip() for row in _bc_rows(goal))
+    if bc_ids != tuple(package["business_criterion_ids"]):
+        raise RoundCloseError("package: BC inventory differs from Goal rows")
+    roots = tuple(BACKTICKED.findall(_package_field(goal, "Source reports") or ""))
+    if roots != tuple(pointers["root_sources"]):
+        raise RoundCloseError("package: ordered source roots differ from Goal")
+    bound_surfaces = {goal_path, package["parent_cycle"]} & paths
+    for path in bound_surfaces:
+        text = texts[path]
+        bound = _package_field(text, "Round bound")
+        if bound is None:
+            legacy = re.search(
+                r"(?m)^(?:\| round bound \| |- Max delivery rounds: )(\d+)\b",
+                "\n".join(report_preflight._visible(text)),
+            )
+            bound = legacy.group(1) if legacy else None
+        if bound != str(pointers["round_bound"]):
+            raise RoundCloseError(
+                f"package: {path} must record the selected positive Round bound; "
+                "unlimited is unsupported and must not be replaced by a default"
+            )
+    guard = report_preflight._guard()
+    guide_path = pointers["current_guide"]
+    guide = guard.parse_artifact(root, root / guide_path)
+    if guide.errors:
+        raise RoundCloseError("package: " + "; ".join(guide.errors))
+    canonical = guard._canonical_artifact_path
+    if {card.key for card in guide.cards} != {
+        canonical(ref) for ref in facts["target_cards"]
+    }:
+        raise RoundCloseError("package: target cards differ from current guide")
+    card_sources = {source for card in guide.cards for source in card.sources}
+    if card_sources != {canonical(ref) for ref in facts["target_findings"]}:
+        raise RoundCloseError(
+            "package: target findings differ from final card Source refs"
+        )
+    available: set[str] = set()
+    source_paths = set(roots) | {
+        ref.rpartition("#")[0] for ref in facts["target_findings"]
+    }
+    for path in source_paths:
+        _package_text(root, path)
+        source = guard.parse_artifact(root, root / path)
+        available.update(
+            f"{source.ref_path}#{identifier}" for identifier in source.findings
+        )
+    if card_sources - available:
+        raise RoundCloseError(
+            "package: card sources are missing from exact source reports"
+        )
+    if not set(pointers["target_open_refs"]).issubset(facts["target_findings"]):
+        raise RoundCloseError("package: open target subset contains unplanned findings")
+    guide_text = texts[guide_path]
+    correction_errors = round_evidence.measurement_correction_errors(
+        root, guide_path, guide_text
+    )
+    if correction_errors:
+        raise RoundCloseError("package: " + "; ".join(correction_errors))
+    for wave in sorted({agent.wave for agent in tier_honouring.read_plan(guide_text)}):
+        if round_evidence.plan_admission(guide_text, wave)["refusals"]:
+            raise RoundCloseError(
+                f"package: final execution-plan ownership refuses wave {wave}"
+            )
+
+
+def correction_predecessor(
+    root: Path, ledger: Path, facts: Mapping[str, Any], spent_rounds: int
+) -> dict[str, Any] | None:
+    """A metadata successor keeps committed predecessor cost, BCs and roots.
+
+    The committed ledger remains the sole counter. Historical tuple spelling is
+    retained as provenance, never passed off as a valid new terminal context.
+    """
+    text = ledger.read_text(encoding="utf-8")
+    predecessor = _package_field(text, "Cost predecessor")
+    if predecessor is None:
+        goal = _package_text(root, facts["terminal_context"]["goal_doc"])
+        if spent_rounds and _package_field(goal, "Migration predecessor") is not None:
+            raise RoundCloseError(
+                "package: attempted metadata correction needs a Cost predecessor"
+            )
+        return None
+    match = re.fullmatch(r"`([^`]+)` at `([0-9a-f]{40})`", predecessor)
+    if match is None:
+        raise RoundCloseError(
+            "package: Cost predecessor must name an exact ledger path and full commit"
+        )
+    path, commit = match.groups()
+    head = git(root, "package/head", "rev-parse", "HEAD")
+    if not _is_ancestor(root, commit, head):
+        raise RoundCloseError("package: predecessor commit is not reachable from HEAD")
+    blob = _committed_blob(root, commit, path, label="package/cost-predecessor")
+    digest = hashlib.sha256(blob).hexdigest()
+    if (_package_field(text, "Predecessor SHA-256") or "").strip("`") != digest:
+        raise RoundCloseError("package: predecessor ledger digest differs")
+    # The existing register reader owns row shape and the Delivery round column.
+    with tempfile.TemporaryDirectory() as scratch:
+        old_ledger = Path(scratch) / "ledger.md"
+        old_ledger.write_bytes(blob)
+        old_rounds = _ledger_spent_rounds(
+            old_ledger, _last_row(old_ledger, LEDGER_HEADER, step="package/predecessor")
+        )
+    _, _, successor_rows = _register_rows(
+        text.splitlines(), LEDGER_HEADER, step="package/successor-baseline"
+    )
+    successor_counts = [_ledger_spent_rounds(ledger, row) for _, row in successor_rows]
+    if (
+        not successor_counts
+        or successor_counts[0] != old_rounds
+        or successor_counts[-1] != spent_rounds
+        or any(
+            current < previous
+            for previous, current in zip(
+                successor_counts, successor_counts[1:], strict=False
+            )
+        )
+    ):
+        raise RoundCloseError(
+            "package: predecessor delivery rounds must be preserved exactly in the baseline; successor cost cannot decrease"
+        )
+    old_plan = _package_field(blob.decode("utf-8"), "Cycle plan")
+    if old_plan is None:
+        raise RoundCloseError("package: predecessor ledger names no Cycle plan")
+    plan_path = old_plan.strip("`")
+    old_tuple = _package_tuple(
+        plan_path,
+        _committed_blob(
+            root, commit, plan_path, label="package/predecessor-plan"
+        ).decode("utf-8"),
+    )
+    old_goal = _committed_blob(
+        root, commit, old_tuple["Goal doc"], label="package/predecessor-goal"
+    ).decode("utf-8")
+    _committed_blob(
+        root, commit, old_tuple["First guide"], label="package/predecessor-guide"
+    )
+    new_goal = _package_text(root, facts["terminal_context"]["goal_doc"])
+    exact_predecessors = {
+        old_tuple[key] for key in ("Goal doc", "First guide", "Parent cycle")
+    }
+    if (
+        set(BACKTICKED.findall(_package_field(new_goal, "Migration predecessor") or ""))
+        != exact_predecessors
+    ):
+        raise RoundCloseError(
+            "package: correction must preserve all exact predecessor package refs"
+        )
+    new_package = facts["terminal_context"]
+    if exact_predecessors & {
+        new_package[key] for key in ("goal_doc", "first_guide", "parent_cycle")
+    }:
+        raise RoundCloseError(
+            "package: correction must use new package paths without rewriting predecessors"
+        )
+    if _bc_rows(old_goal) != _bc_rows(new_goal):
+        raise RoundCloseError(
+            "package: metadata correction cannot change business criteria"
+        )
+    if _package_field(old_goal, "Source reports") != _package_field(
+        new_goal, "Source reports"
+    ):
+        raise RoundCloseError("package: metadata correction cannot change source roots")
+    current_tuple = _package_tuple(facts["terminal_context"]["goal_doc"], new_goal)
+    if any(
+        old_tuple[key] != current_tuple[key]
+        for key in ("Severity floor", "Start profile")
+    ):
+        raise RoundCloseError(
+            "package: metadata correction cannot change floor or profile"
+        )
+    for source in facts["pointers"]["root_sources"]:
+        if (
+            _committed_blob(root, commit, source, label="package/predecessor-source")
+            != (root / source).read_bytes()
+        ):
+            raise RoundCloseError(
+                "package: metadata correction cannot rewrite source requirements"
+            )
+    return {
+        "ledger_path": path,
+        "ledger_commit": commit,
+        "ledger_sha256": digest,
+        "spent_rounds": old_rounds,
+    }
+
+
+def _package_bootstrap(contract: Any, facts: Mapping[str, Any]) -> tuple[Any, Any]:
+    """The same executable identity and budget checks before drafts and at replay."""
+    pointers, package = facts["pointers"], facts["terminal_context"]
+    floor = contract.SeverityFloor(pointers["severity_floor"])
+    bootstrap = contract.PhasePointers(
+        entry_projection=pointers.get("entry_projection"),
+        root_sources=tuple(pointers["root_sources"]),
+        work_source=pointers["work_source"],
+        effect_source=None,
+        closure_guide=pointers["closure_guide"],
+        current_guide=pointers["current_guide"],
+        outcome_pending=tuple(pointers["root_sources"]),
+        severity_floor=floor,
+        target_open_refs=frozenset(pointers["target_open_refs"]),
+        global_open_set=frozenset(pointers["global_open_set"]),
+        target_subset=frozenset(pointers["target_open_refs"]),
+        round_bound=pointers["round_bound"],
+    )
+    terminal_context = contract.TerminalPackageContext(
+        goal_doc=package["goal_doc"],
+        goal_sha256=package["goal_sha256"],
+        first_guide=package["first_guide"],
+        parent_cycle=package["parent_cycle"],
+        entry_guide=package["entry_guide"],
+        severity_floor=contract.SeverityFloor(package["severity_floor"]),
+        start_profile=package["start_profile"],
+        business_criterion_ids=tuple(package["business_criterion_ids"]),
+    )
+    return bootstrap, terminal_context
+
+
+def replay(
+    *, facts_file: Path, ledger: Path, stages: Path, draft_root: Path | None = None
+) -> dict[str, Any]:
     """Rehydrate the phase machine over the registers and print the admission.
 
     The registers carry what the round already recorded — the guide the stage table
@@ -1339,39 +1634,30 @@ def replay(*, facts_file: Path, ledger: Path, stages: Path) -> dict[str, Any]:
             f"facts replay {pointers['current_guide']}"
         )
     previous = _last_row(ledger, LEDGER_HEADER, step="replay/ledger")
-    floor = contract.SeverityFloor(pointers["severity_floor"])
-    bootstrap = contract.PhasePointers(
-        entry_projection=pointers.get("entry_projection"),
-        root_sources=tuple(pointers["root_sources"]),
-        work_source=pointers["work_source"],
-        effect_source=None,
-        closure_guide=pointers["closure_guide"],
-        current_guide=pointers["current_guide"],
-        outcome_pending=tuple(pointers["root_sources"]),
-        severity_floor=floor,
-        target_open_refs=frozenset(pointers["target_open_refs"]),
-        global_open_set=frozenset(pointers["global_open_set"]),
-        target_subset=frozenset(pointers["target_open_refs"]),
-        round_bound=int(pointers["round_bound"]),
+    bootstrap, terminal_context = _package_bootstrap(contract, facts)
+    floor = bootstrap.severity_floor
+    root = draft_root or Path(
+        run_step(
+            "package/root",
+            ["git", "-C", str(ledger.parent), "rev-parse", "--show-toplevel"],
+        ).strip()
     )
-    terminal_context = contract.TerminalPackageContext(
-        goal_doc=package["goal_doc"],
-        goal_sha256=package["goal_sha256"],
-        first_guide=package["first_guide"],
-        parent_cycle=package["parent_cycle"],
-        entry_guide=package["entry_guide"],
-        severity_floor=floor,
-        start_profile=package["start_profile"],
-        business_criterion_ids=tuple(package["business_criterion_ids"]),
-    )
+    package_surfaces(root.resolve(), facts)
     spent_rounds = _ledger_spent_rounds(ledger, previous)
+    predecessor = correction_predecessor(root.resolve(), ledger, facts, spent_rounds)
     committed_cost: dict[str, Any] | None = None
     if spent_rounds:
-        committed_cost = committed_ledger_cost(
-            ledger,
-            spent_rounds=spent_rounds,
-            package=package,
-            current_guide=pointers["current_guide"],
+        committed_cost = (
+            predecessor
+            if draft_root is not None
+            and predecessor is not None
+            and predecessor["spent_rounds"] == spent_rounds
+            else committed_ledger_cost(
+                ledger,
+                spent_rounds=spent_rounds,
+                package=package,
+                current_guide=pointers["current_guide"],
+            )
         )
         identity = contract.ContinuationPackageIdentity(
             goal_doc=package["goal_doc"],
@@ -1386,7 +1672,7 @@ def replay(*, facts_file: Path, ledger: Path, stages: Path) -> dict[str, Any]:
             package_identity=identity,
             resume_guide=pointers["current_guide"],
             resume_roots=tuple(pointers["root_sources"]),
-            active_round_bound=int(pointers["round_bound"]),
+            active_round_bound=pointers["round_bound"],
             resume_cards=frozenset(facts["target_cards"]),
             target_findings=frozenset(facts["target_findings"]),
         )
@@ -1410,9 +1696,16 @@ def replay(*, facts_file: Path, ledger: Path, stages: Path) -> dict[str, Any]:
         guide=pointers["current_guide"],
         attempted_cards=frozenset(facts["attempted_cards"]),
     )
+    if draft_root is not None and blocked is not None:
+        raise RoundCloseError(
+            f"package: no executable next attempt: {blocked.render()}"
+        )
     admission = machine.pointers.pending_implementation_attempt
     return {
-        "schema": "round-close-replay-v1",
+        "schema": "package-preflight-v1"
+        if draft_root is not None
+        else "round-close-replay-v1",
+        "metadata_correction_predecessor": predecessor,
         "guide": pointers["current_guide"],
         "phase": str(machine.phase),
         "previous_observation": previous[:4],
@@ -1990,6 +2283,20 @@ def _parser() -> argparse.ArgumentParser:
         help="authoritative current root; repeat in source order for verification",
     )
 
+    preflight.add_argument(
+        "--before-verifier",
+        type=Path,
+        help="check exact writer receipts and required readings before independent verification",
+    )
+    package = commands.add_parser(
+        "package-preflight",
+        help="admit editable Goal/guide/parent package before freezing or launch",
+    )
+    package.add_argument("--root", type=Path)
+    package.add_argument("--facts", type=Path, required=True)
+    package.add_argument("--ledger", type=Path)
+    package.add_argument("--stages", type=Path)
+
     stage = commands.add_parser("stage-row")
     stage.add_argument("--stages", type=Path, required=True)
     stage.add_argument("--guide", required=True)
@@ -2099,6 +2406,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 root=args.root,
                 source_reports=args.source_reports,
             )
+            if args.before_verifier is not None:
+                if args.role != "implementation":
+                    raise RoundCloseError(
+                        "--before-verifier requires role implementation"
+                    )
+                errors.extend(
+                    report_preflight.verifier_readiness_errors(
+                        args.draft.read_text(encoding="utf-8"),
+                        root=args.root,
+                        artifact_path=args.artifact_path,
+                        readiness=json.loads(
+                            args.before_verifier.read_text(encoding="utf-8")
+                        ),
+                    )
+                )
             result = {
                 "schema": "report-preflight-v1",
                 "mechanically_valid": not errors,
@@ -2107,6 +2429,36 @@ def main(argv: Sequence[str] | None = None) -> int:
             }
             print(canonical_json(result), end="")
             return int(bool(errors))
+        elif args.command == "package-preflight":
+            if args.root is None and args.ledger is None and args.stages is None:
+                contract = _phase_contract()
+                facts = json.loads(args.facts.read_text(encoding="utf-8"))
+                bootstrap, terminal_context = _package_bootstrap(contract, facts)
+                machine = contract.DeliveryPhaseMachine(
+                    pointers=bootstrap,
+                    terminal_context=terminal_context,
+                    target_cards=frozenset(facts["target_cards"]),
+                    target_findings=frozenset(facts["target_findings"]),
+                )
+                machine.begin_implementation_attempt(
+                    guide=bootstrap.current_guide,
+                    attempted_cards=frozenset(facts["attempted_cards"]),
+                )
+                result = {
+                    "schema": "package-identity-preflight-v1",
+                    "limitation": "identity only; draft package, budget approval and resume evidence unchecked; no execution admission",
+                }
+            elif any(value is None for value in (args.root, args.ledger, args.stages)):
+                raise RoundCloseError(
+                    "package-preflight: full draft check needs --root, --ledger and --stages together"
+                )
+            else:
+                result = replay(
+                    facts_file=args.facts,
+                    ledger=args.ledger,
+                    stages=args.stages,
+                    draft_root=args.root,
+                )
         elif args.command == "stage-row":
             result = stage_row(
                 stages=args.stages,

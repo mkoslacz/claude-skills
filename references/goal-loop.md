@@ -94,6 +94,12 @@ If `Resume artifact` is a verification report, replay its committed implementati
 ancestry through the executable oracle before choosing a phase: clean goes to outcome; dirty or
 target-IV evidence goes to its legal repair/re-plan phase.
 
+## Package intake and metadata correction
+
+Before package authoring, emission, activation or attempted metadata correction, use
+`references/package-intake.md`: identity-only preflight, full editable-package validation, and
+committed replay. Unsupported unlimited budgets stop intake; successors preserve history and cost.
+
 ## Divergent blocked-ledger continuation
 
 Divergent: `DeliveryPhaseMachine.rehydrate_continuation`, not serial replay; caller-derived
@@ -121,7 +127,8 @@ normal Goal-resume input. Migrate it only when all of these are true:
 The successor's goal doc copies the legacy target/BC meaning and says it is an explicit migration;
 it does not claim the malformed Goal doc was a valid stable package. Do not edit, delete, overlay,
 or silently discover around the predecessor. Execute only the successor guide and verify only its
-newer report. If any attempted implementation or verification evidence names the legacy guide,
+newer report. Outside the explicit metadata-correction route above, if attempted implementation
+or verification evidence names the legacy guide,
 `BLOCKED`: a replacement would create competing card histories, so obtain an operator decision or
 plan a new reported finding instead.
 
@@ -163,6 +170,7 @@ replacement guides and reports copy the adopted tuple like any other package.
 **Parent cycle:** {exact Review Cycle plan path | none — standalone goal}
 **Severity floor:** {critical | medium | low}
 **Start profile:** {default | promoted, copied from the first guide}
+**Round bound:** {selected positive integer; historical attempts included}
 **Review Cycle pipeline:** {none | full | delivery | capability | direct-change}
 **Resume artifact:** {none | exact existing guide or verification report}
 **Source reports:** {ordered exact root paths copied from the first guide}
@@ -195,8 +203,9 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
    only when this goal-doc records `promoted`; never infer it from a failure or the current model.
 3. `implement` emits an exact implementation report. `verify` is legal only against a newer exact
    report, named as `/impl-verify`'s second argument.
-4. Dirty verification with no target IV repairs only its exact selection. An open target IV is first
-   recorded in `O(n)` and replanned through its exact IV guide before another implementation attempt.
+4. Cumulatively dirty cards repair their exact selection on the same guide, even with target IVs.
+   Record every IV in `O(n)` and carry it through repair verification. Only after no target card is
+   cumulatively dirty, admit the required IV guide before another implementation attempt.
    After verification, a fresh scoped outcome may measure findings whose every covering card the
    current report explicitly marks verified, concurrently with dirty repair. It binds that report
    as its second argument and adds ordinary EFF work without consuming any closing root.
@@ -278,8 +287,8 @@ highest_severity_rows, gate_state, cost_vector, next_action; bez authority.
 Przed /start-impl: begin_implementation_attempt exact guide/cards; tylko admitted attempt uruchamia
 agentów. Initial: /start-impl <guide>; repair: /start-impl <guide> <repair-IDs>
 <exact-verify-report>. Verify wymaga nowszego reportu: /impl-verify <guide> <exact-impl-report>.
-Dirty naprawia exact repair_cards z pełną regresją, quality gates i holistic audit. Otwarty target
-IV najpierw zapisz w O(n) i przeplanuj przez exact IV guide; blokuje same-guide repair/kolejną próbę.
+Najpierw napraw cumulatively dirty cards na tym samym guide; pełna regresja, gates i holistic audit.
+Każdy otwarty IV zachowaj w repair verify. IV guide dopiero po domknięciu dirty cards.
 Scoped outcome po verify mierzy tylko refs z kartami jawnie verified w bieżącym raporcie (drugi
 argument), równolegle z repair; EFF zwykły. Closing outcome dopiero po clean cumulative verify,
 pustym target OP/IV/EFF bieżącej gałęzi i zielonych global gates.

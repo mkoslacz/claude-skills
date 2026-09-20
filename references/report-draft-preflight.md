@@ -35,7 +35,7 @@ its content. Fix a mechanical refusal with the same author, then re-render and r
 dependent digest. A source-binding or JSON-format correction alone does not require another
 semantic launch. If a correction changes evidence, scope or a verdict, the independent owner must
 reassess that change. Committed reports remain immutable; a later defect takes the ordinary
-IV/EFF route. For new findings the author must still execute the exact Expected effects reading
+repair/IV/EFF route according to the current card outcomes. For new findings the author must still execute the exact Expected effects reading
 and establish its discrimination under `references/review-lifecycle.md`; structural checks cannot
 do that semantic work.
 
@@ -43,3 +43,47 @@ Keep editable drafts outside a protected clean checkout until original reads fin
 native receipts and gate logs once; pass their paths and compact diagnostics through orchestration
 instead of printing entire reports or canonical JSON repeatedly. Use `durable_projection.py` for
 the existing compact presentation. Neither compact output nor a clean preflight closes work.
+
+## Before launching an independent verifier
+
+Use the same preflight again after committing/capturing all report writers:
+
+```text
+python3 <resolved-toolkit>/tools/round_close.py preflight --root <target> --draft <implementation-report> --artifact-path <implementation-report> --role implementation --before-verifier <readiness.json>
+```
+
+The temporary input contains `admitted_head` (the full current HEAD), `collection` (the existing
+`round_evidence.py collect`/merged collection output), and `required_readings` (an explicit list
+of `{card, command, result}`). Derive this list from each attempted card's exact Read how and
+DoD recording obligations; retain the whole required stdout/row, including `at_target` when
+required. `card` is the exact guide path plus ID. The literal command and result must occur in
+that card's Evidence cell or its detailed `### IMPL-nn` section. An empty list means the cards
+have no recording obligations, never that their results were omitted. Presence is mechanical;
+truth and completeness against the original cards remain the independent owner's judgment.
+
+The existing `collection_reaches` proves the complete terminal writer union at that HEAD,
+and preflight binds the exact report path and bytes to both HEAD and its own writer receipt.
+Only the Card results Evidence cell or visible card detail counts; unrelated tables and hidden
+comments cannot supply a recording. Missing receipts or readings return local
+diagnostics before semantic launch. Do not generate receipts from report prose. Keep the input
+with the round's existing evidence if retained; it is not a new state store. The subsequent
+protected admission still checks independence, runtime, ownership and native launch evidence.
+
+## Evidence-only repair
+
+If a verifier confirmed the behavior but marked the card partial solely for missing recordings,
+select that exact dirty card through ordinary same-guide repair admission. Record
+`evidence-only repair` in the new implementation report: exact previous report and verification
+refs, omitted recording, its actual command/output and measurement commit, and the product diff
+(`none` only when Git proves it). Preserve original authorship; attribute any remeasurement to
+the new writer. No product edit or fictitious implementation commit is required. The admitted
+repair still consumes its real implementation→verification attempt; it is not free progress.
+
+Use a new minute-stamped report, retain historical reports unchanged, and collect the new report
+writer with the same existing capture/collection path before preflight. Missing historical native
+evidence cannot be invented: recover the actual receipt or obtain a newly attributed measurement
+and the complete admission provenance. A pre-admission-blocked report uses the existing
+`recover_pre_admission_block` transition. A fresh independent verifier checks the correction and
+the card's unchanged requirements; only its verdict can close the card. If no card is dirty and
+only an independent remeasurement is needed, use the existing remeasurement route instead of
+claiming another implementation. Never infer repair scope from an open OP count or green probes.
