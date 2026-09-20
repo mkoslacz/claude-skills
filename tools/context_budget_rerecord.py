@@ -611,6 +611,24 @@ def updated_budget(
                 components.get(label, 0) + sum(previous_paths.values()) - recorded[0]
             )
         spec["measured_max_bytes"], spec["measured_max_skill"] = size, skill
+        # An acknowledgement already bound to the previous measured maximum
+        # keeps its authored explanation; only its current figures move. Missing
+        # or unrelated stale acknowledgements still fail the ordinary policy gate.
+        acknowledgement = spec.get("headroom_acknowledgement")
+        if isinstance(acknowledgement, str) and size != recorded[0]:
+            match = re.match(
+                r"^(\s*)(\d{1,3}(?:,\d{3})*) B\b(?:(\s+\()\d+(?:\.\d+)?%)?",
+                acknowledgement,
+            )
+            ceiling = spec["ceiling_bytes"]
+            if match and int(match.group(2).replace(",", "")) == ceiling - recorded[0]:
+                headroom = ceiling - size
+                prefix = f"{match.group(1)}{headroom:,} B"
+                if match.group(3):
+                    prefix += f"{match.group(3)}{headroom / ceiling:.2%}"
+                spec["headroom_acknowledgement"] = (
+                    prefix + acknowledgement[match.end() :]
+                )
         record["current_measured_max_bytes"] = size
         record["delta_bytes"] = size - record["previous_measured_max_bytes"]
         if sum(components.values()) != record["delta_bytes"]:

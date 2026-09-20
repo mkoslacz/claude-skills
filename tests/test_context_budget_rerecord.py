@@ -665,6 +665,46 @@ class ContextBudgetRerecordTests(unittest.TestCase):
             contains=f"review's headroom_acknowledgement leads with {stale:,} B"
         )
 
+    def test_current_acknowledgement_rebinds_without_rewriting_historical_prose(self):
+        budget = copy.deepcopy(self.budget)
+        family = max(
+            (
+                name
+                for name, spec in budget["families"].items()
+                if "headroom_acknowledgement" in spec
+            ),
+            key=lambda name: (
+                budget["families"][name]["ceiling_bytes"] / 1.10
+                - self.live.maxima[name][0]
+            ),
+        )
+        spec = budget["families"][family]
+        before, skill = self.live.maxima[family]
+        headroom = spec["ceiling_bytes"] - before
+        history = (
+            " remain; extract detail before the next addition. "
+            "Prior acknowledgement: 12,345 B (7.89%) at its historical boundary."
+        )
+        acknowledgement = (
+            f"{headroom:,} B ({headroom / spec['ceiling_bytes']:.2%})" + history
+        )
+        spec["headroom_acknowledgement"] = acknowledgement
+        live = copy.deepcopy(self.live)
+        live.paths[skill][f"{skill}/SKILL.md"] += 19
+        live.maxima[family] = before + 19, skill
+        updated = writer.updated_budget(budget, self.live, live, False)
+        expected = (
+            f"{headroom - 19:,} B ({(headroom - 19) / spec['ceiling_bytes']:.2%})"
+            + history
+        )
+        self.assertEqual(
+            updated["families"][family]["headroom_acknowledgement"], expected
+        )
+        self.assertEqual(spec["headroom_acknowledgement"], acknowledgement)
+        self.assertEqual(
+            updated["families"][family]["ceiling_bytes"], spec["ceiling_bytes"]
+        )
+
     def test_missing_or_duplicate_literal_anchor_refuses(self):
         path = self.root / writer.MODULE
         original = path.read_text()
