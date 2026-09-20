@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [15.1.0] - 2026-09-20
+
+### Added
+
+- Scoped outcome can measure a current verification report's explicitly verified subset while
+  other cards remain dirty. Closing reuses achieved evidence only when declared scope files have
+  not changed; ordinary EFF findings remain queued work.
+- Ponytail's bounded review and implementation guidance is integrated through on-demand references.
+- Full package preflight composes the existing phase, context, source and ownership validators
+  before emission and replay. A metadata-correction successor preserves exact predecessors,
+  unchanged requirements and historical attempt cost without importing verdicts.
+
+### Fixed
+
+- Active skills, generated Goal prompts and phase documentation now agree with the executable
+  dirty-card-first order: repair on the current guide, retain open IVs, then replan after cards
+  are cumulatively clean. Unsupported unlimited budgets refuse at intake.
+- Final reviewed card scopes are checked against recomposed agent ownership before launch;
+  adding a required product callsite cannot retain stale execution lines.
+- Independently adjudicated measurement corrections retain their exact source and verification
+  chain instead of restoring rejected whole-stdout or recursive-state readers.
+- Report preflight checks required readings and the committed report's real writer receipts
+  before independent verification. Evidence-only repairs preserve authorship and history without
+  inventing product changes or findings closure.
+- Repeated review context uses bounded on-demand readers; editable-report preflight catches
+  structural failures before publication. Context and skill-size ceilings remain unchanged.
+
+Validation and the read-only asystent-2 replay boundary are recorded in
+[`docs/diagnostics/20260920-1728-asystent-cycle-repair.md`](docs/diagnostics/20260920-1728-asystent-cycle-repair.md).
+
 ## [15.0.0] - 2026-09-10
 
 ### Added

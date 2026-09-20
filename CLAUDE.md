@@ -421,18 +421,13 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `15.0.0`.
-- Review Cycle repairs measured against the read-only asystent-2 case preserve the executable
-  dirty-card-first order: same-guide repair retains open IVs; target-IV replan follows clean
-  cumulative cards. Full package preflight uses the existing phase/context/plan readers before
-  publication and replay. An attempted metadata successor preserves exact predecessor refs,
-  unchanged requirements and spent attempts as cost only. Unsupported unlimited intake refuses
-  before package emission. Final card review invalidates earlier execution ownership; `declare`
-  repeats `plan_admission` before launch. Independently adjudicated measurement corrections retain
-  exact original/correction/verification provenance. Report preflight checks collected writers and
-  required recordings before verifier launch; evidence-only repair writes a new attributed report
-  without inventing product changes. Probe totals, card outcomes, open findings and measured product
-  effect remain separate readings.
+- Version: `15.1.0`.
+- The asystent-2 repair aligns dirty-card-first instructions with the unchanged oracle, checks
+  package/ownership admission early, carries independent measurement adjudications, and admits
+  attributed evidence-only repair. Metadata successors retain exact predecessors and spent attempts
+  without verdict import. See the [controlled proof](docs/diagnostics/20260920-1728-asystent-cycle-repair.md)
+  and `references/package-intake.md`. The actual asystent-2 draft still requires a finite approved
+  budget, finalized metadata and a committed package before stock replay; simulation is not admission.
 - Delivery-flow repairs from the operator's 2026-09-09 answers are executable:
   `resolve_head` compares HEAD without moving it, and durable cost projection accepts
   the template's Cost vector bullet only beside a valid digest-matched receipt.
@@ -556,8 +551,9 @@ guard.
   `artifact.decisions`, not merely errored. The comment on the discharge path below it already
   stated that rule ("a refusal never doubles as the closure it refuses"); the plain conflict path
   did not apply it. Latent rather than live — both CLI paths fail closed on the error — but fixed.
-- Open review backlog lives in the graph, not here — `finding_guard.py check` prints the open
-  count on every run; `open` lists the exact refs.
+- Open review work is derived by `finding_guard.py open`, never stored as a second lifecycle state.
+  The [release wrap-up snapshot](docs/context/session-wrap-up-20260920-2111.md) preserves this
+  session's exact refs; derive them again before acting. `/open-threads` gives the prioritized view.
 - `tests/test_foreign_repo_gate.py` is the end-to-end guard for an external repository; extend it
   when a finding concerns what a target repository encounters.
 - Lifecycle identity has one reader-visible representation: CommonMark first identifies quoted
