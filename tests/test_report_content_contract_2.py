@@ -70,7 +70,6 @@ from tests.test_report_content_contract import (
     REVIEW_CYCLE_SKILL,
     ReaderVisibleMarkdown,
     START_IMPL_SKILL,
-    TABLE_MARKDOWN,
     TERMINATION_ELEMENT_KEYWORDS,
     TERMINATION_HEADING,
     TERMINATION_NUMBERED_HEADING,
@@ -1785,89 +1784,11 @@ def _admission_nonempty_text(value: object) -> bool:
 
 
 def _direct_protected_admission_payload(text: str) -> tuple[str | None, list[str]]:
-    """The one real lower-case JSON fence in the exact direct-admission section.
+    # Authoring preflight and the independent staged reader share the exact
+    # CommonMark section/fence grammar; the reader retains its binding checks.
+    from tools.report_preflight import admission_payload
 
-    `reader_visible_markdown()` deliberately blanks fences, which is right for report
-    identity but cannot inspect this payload. The common Markdown parser therefore owns
-    the heading and fence maps here; raw source lines are used only to reject prose
-    outside parser-recognized fences, never as a second fence grammar.
-    """
-    source, _visible, _quoted = GUARD._reader_visible(text)
-    tokens = TABLE_MARKDOWN.parse(text)
-    headings = [
-        (index, token)
-        for index, token in enumerate(tokens)
-        if token.type == "heading_open"
-        and token.tag == "h2"
-        and token.level == 0
-        and token.map is not None
-        and token.map[0] < len(source)
-        and source[token.map[0]] == DIRECT_PROTECTED_ADMISSION_REPORT_HEADING
-        and index + 1 < len(tokens)
-        and tokens[index + 1].type == "inline"
-        and tokens[index + 1].content == DIRECT_PROTECTED_ADMISSION_REPORT_HEADING[3:]
-    ]
-    if len(headings) != 1:
-        return (
-            None,
-            [
-                "expected exactly one reader-visible "
-                f"{DIRECT_PROTECTED_ADMISSION_REPORT_HEADING!r} section, "
-                f"found {len(headings)}"
-            ],
-        )
-
-    heading_index, heading = headings[0]
-    assert heading.map is not None
-    _heading_start, heading_end = heading.map
-    section_end = len(source)
-    for token in tokens[heading_index + 1 :]:
-        if (
-            token.type == "heading_open"
-            and token.tag == "h2"
-            and token.level == 0
-            and token.map is not None
-            and token.map[0] >= heading_end
-        ):
-            section_end = token.map[0]
-            break
-
-    fences = [
-        token
-        for token in tokens
-        if token.type == "fence"
-        and token.level == 0
-        and token.map is not None
-        and heading_end <= token.map[0]
-        and token.map[1] <= section_end
-    ]
-    errors: list[str] = []
-    if len(fences) != 1:
-        errors.append(
-            "expected exactly one JSON fence in "
-            f"{DIRECT_PROTECTED_ADMISSION_REPORT_HEADING!r}, found {len(fences)}"
-        )
-
-    fenced_lines: set[int] = set()
-    for fence in fences:
-        assert fence.map is not None
-        fenced_lines.update(range(fence.map[0], fence.map[1]))
-    if any(
-        source[index].strip()
-        for index in range(heading_end, section_end)
-        if index not in fenced_lines
-    ):
-        errors.append(
-            "direct protected-admission section contains prose or content outside "
-            "its JSON fence"
-        )
-    if len(fences) != 1:
-        return None, errors
-
-    fence = fences[0]
-    if fence.info != "json":
-        errors.append("direct protected-admission fence must be lower-case `json`")
-    return fence.content, errors
+    return admission_payload(text)
 
 
 def _parse_current_protected_envelope(text: str) -> Mapping[str, str] | None:

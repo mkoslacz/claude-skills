@@ -108,6 +108,10 @@ reconstructed in Markdown is not evidence. If preflight cannot prove a coordinat
 launch with the canonical blocked handoff; its Card outcome is `not checked` and does not alter
 prior closure, while an ordinary `blocked` outcome retains IV-required semantics.
 
+Explicit protected v2 dispatch permits owner-selected original reads under
+`references/runtime-execution.md` → `### Original reads on demand`. Eligibility and each finding's
+measurement obligations stay the same; v1 continues to require complete originals.
+
 The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two. This review consumes the collection only after that final capture; a stale collection refuses at the checkout's current `HEAD` and must be re-captured before this delegation.
 
 ## Scoped admission
@@ -207,7 +211,8 @@ observation is never evidence of success; its recommendation names what would pr
 
 ### Step 5 — write the report
 
-Write the sections below, run the lossless check, and present the report. Every `EFF-nn` row appears
+Write the sections below, apply `references/runtime-execution.md` → `### Draft report preflight`
+while the report is editable, run the lossless check, and present the report. Every `EFF-nn` row appears
 in `## Findings`, in `## Expected effects`, and in Handoff Scope.
 
 If the report ends with no fresh measurement, go to `## Empty runs` before writing the Handoff.

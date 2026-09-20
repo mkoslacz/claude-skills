@@ -257,6 +257,10 @@ delivery is the ledger's business, not this rule's. This paragraph, together wit
 `start-impl`'s Source-integrity template counts: worktree count beyond the primary checkout,
 `impl-save/*` tag count, and `worktree-wf_*` branch count.
 
+### Draft report preflight
+
+When assembling or checking an editable lifecycle report, read `references/report-draft-preflight.md`.
+
 ### Code-owned capability preflight
 
 The protected route is admitted by `tools/protected_runtime_record.py::preflight_launch` before
@@ -295,6 +299,10 @@ source row at `expected_base`, refusing a stale byte count or digest; a
 `direct-protected-admission-v1` record stays readable as `legacy-native-opaque` and gains no
 binding claim. The runtime's own stored message is ciphertext to this toolkit: no plaintext is
 reconstructed from it.
+
+### Original reads on demand
+
+When selecting or consuming protected-dispatch-request-v2, read `references/original-read-on-demand.md`.
 
 ### Direct protected-admission record
 

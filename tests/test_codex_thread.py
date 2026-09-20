@@ -24,6 +24,7 @@ from tests.test_launch_preconditions import (
     verifier_launch_fixture,
 )
 from tools import codex_thread as subject
+from tools import context_packet
 from tools.protected_runtime_record import ADAPTERS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -498,12 +499,22 @@ class CodexThreadTests(unittest.TestCase):
         mutate_prompt=None,
         mutate_target=None,
         include_binding: bool = True,
+        dispatch_schema=None,
     ):
         case = self.directory / name
         case.mkdir()
         _, context = verifier_launch_fixture(case)
         prompt = case / "verifier-prompt.txt"
         binding = case / "verifier-payload-binding.json"
+        if dispatch_schema is not None:
+            metadata = json.loads(context.read_text(encoding="utf-8"))
+            metadata["protected_dispatch"]["schema"] = dispatch_schema
+            context.write_text(json.dumps(metadata), encoding="utf-8")
+            payload, bound = context_packet.protected_payload(
+                metadata["protected_dispatch"]
+            )
+            prompt.write_bytes(payload)
+            binding.write_text(json.dumps(bound), encoding="utf-8")
         if mutate_context is not None:
             metadata = json.loads(context.read_text(encoding="utf-8"))
             mutate_context(metadata)
@@ -565,6 +576,23 @@ class CodexThreadTests(unittest.TestCase):
         retained = record_launch.call_args.kwargs["dispatch_payload_binding"]
         self.assertEqual(retained["payload_sha256"], hashlib.sha256(sent).hexdigest())
         self.assertEqual(retained["payload_bytes"], len(sent))
+
+    def test_protected_main_binds_on_demand_original_route_before_transport(self):
+        status, transport, record_launch = self.protected_main_case(
+            "on-demand-binding",
+            dispatch_schema=context_packet.PROTECTED_ON_DEMAND_REQUEST_SCHEMA,
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(transport.call_count, 1)
+        sent = transport.call_args.kwargs["prompt"].encode("utf-8")
+        retained = record_launch.call_args.kwargs["dispatch_payload_binding"]
+        self.assertTrue(sent.startswith(context_packet.full_worker_prefix()))
+        self.assertIn(b"independently choose", sent)
+        self.assertEqual(retained["payload_sha256"], hashlib.sha256(sent).hexdigest())
+        self.assertEqual(
+            [row["path"] for row in retained["source_tuple"]],
+            ["guide.md", "implementation-report.md"],
+        )
 
     def test_protected_main_refuses_each_invalid_binding_before_transport(self):
         def reorder(metadata):

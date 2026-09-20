@@ -54,6 +54,10 @@ Protected admission is an executable producer-to-consumer step: run
 runtime inventory before launching the fresh verifier, then consume the exact canonical bytes the
 selected Claude or Codex native-record adapter emits. Do not reconstruct or paste a direct receipt.
 
+For explicit protected v2 dispatch, `references/runtime-execution.md` → `### Original reads on
+demand` permits owner-selected original reads. Verify every card and the holistic audit regardless
+of reading route; v1 continues to require complete originals.
+
 Consume the generated ownership manifest, terminal records (including the integration writer for
 the orchestrator's own commits), and pre-launch `tier-resolution-v1` declaration. The producer is
 `python3 <resolved-toolkit>/tools/round_evidence.py collect --root <target-repository> --guide <guide>
@@ -347,6 +351,10 @@ the next minute. Cap **229 B** = `NAME_MAX` 255 - the 26-B `.tmp` sibling; this 
 On every repeat, that head is the previous attempt's exact path, never discovered/latest.
 
 **No short form:** the per-card narrative is the audit trail a reader checks without re-running.
+
+Before publication, follow `references/runtime-execution.md` → `### Draft report preflight` to
+render shared mechanical sections and check the editable report. The verifier supplies every
+judgment; a formatting refusal stays with that author and does not launch another semantic review.
 
 ```markdown
 # Implementation Verification Report

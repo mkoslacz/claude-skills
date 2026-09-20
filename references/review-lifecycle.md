@@ -316,6 +316,12 @@ Every report emitting `## Findings` rows carries one row here per emitted row; a
 a finding without a row, is a defect of the report. A merge or open-work snapshot mints no finding,
 so it carries none.
 
+Check new source/IV/EFF drafts before publication with `references/runtime-execution.md` →
+`### Draft report preflight`. Mechanical refusal leaves an editable draft with its author;
+it does not launch outcome review or create another guide. Execute and assess the exact reading
+under the rules below before committing: structural validity cannot prove admissibility.
+A defect discovered after commitment still follows the ordinary IV/EFF and closure rules.
+
 "No rows, no obligation" describes a report, not a template: an emitting skill's documented template
 carries a worked findings row and its matching effects row.
 

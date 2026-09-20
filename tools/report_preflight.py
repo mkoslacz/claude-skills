@@ -1,0 +1,494 @@
+"""Mechanical draft checks and assembly, before semantic review or publication.
+
+The supplied findings, readings, measurements and verdicts remain the author's.
+This module never runs a Read how, launches a reviewer, commits, or closes work.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import re
+import sys
+from collections.abc import Mapping, Sequence
+from functools import lru_cache
+from pathlib import Path, PurePosixPath
+from types import ModuleType
+from typing import Any
+
+from markdown_it import MarkdownIt
+
+from tools.durable_projection import (
+    ProjectionRefused,
+    artifact_content_digest,
+    extract_runtime_cost_receipt,
+)
+from tools.protected_runtime_record import (
+    ProtectedAdmissionError,
+    canonical_json,
+    produce_runtime_cost_receipt,
+    validate_record_bytes,
+    validate_runtime_cost_receipt,
+)
+
+SCHEMA = "mechanical-report-v1"
+ROLES = ("implementation", "verification", "outcome", "source", "decision")
+ADMISSION_HEADING = "## Protected independent admission"
+COST_HEADING = "Runtime cost receipt"
+LIMITATION = (
+    "Mechanical validity does not prove expected-effect admissibility. The author "
+    "must execute the exact Read how and demonstrate discrimination; independent "
+    "review, ordinary EFF findings and closure rules remain unchanged."
+)
+
+
+class DraftError(ValueError):
+    """A draft is mechanically invalid and must remain editable."""
+
+
+@lru_cache(maxsize=1)
+def _guard() -> ModuleType:
+    path = Path(__file__).resolve().parents[1] / "references" / "finding_guard.py"
+    spec = importlib.util.spec_from_file_location("_draft_finding_guard", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def admission_payload(text: str) -> tuple[str | None, list[str]]:
+    """The one real lower-case JSON fence in the exact direct-admission section.
+
+    `reader_visible_markdown()` deliberately blanks fences, which is right for report
+    identity but cannot inspect this payload. The common Markdown parser therefore owns
+    the heading and fence maps here; raw source lines are used only to reject prose
+    outside parser-recognized fences, never as a second fence grammar.
+    """
+    source, _visible, _quoted = _guard()._reader_visible(text)
+    tokens = MarkdownIt("commonmark").parse(text)
+    headings = [
+        (index, token)
+        for index, token in enumerate(tokens)
+        if token.type == "heading_open"
+        and token.tag == "h2"
+        and token.level == 0
+        and token.map is not None
+        and token.map[0] < len(source)
+        and source[token.map[0]] == ADMISSION_HEADING
+        and index + 1 < len(tokens)
+        and tokens[index + 1].type == "inline"
+        and tokens[index + 1].content == ADMISSION_HEADING[3:]
+    ]
+    if len(headings) != 1:
+        return (
+            None,
+            [
+                "expected exactly one reader-visible "
+                f"{ADMISSION_HEADING!r} section, "
+                f"found {len(headings)}"
+            ],
+        )
+
+    heading_index, heading = headings[0]
+    assert heading.map is not None
+    _heading_start, heading_end = heading.map
+    section_end = len(source)
+    for token in tokens[heading_index + 1 :]:
+        if (
+            token.type == "heading_open"
+            and token.tag == "h2"
+            and token.level == 0
+            and token.map is not None
+            and token.map[0] >= heading_end
+        ):
+            section_end = token.map[0]
+            break
+
+    fences = [
+        token
+        for token in tokens
+        if token.type == "fence"
+        and token.level == 0
+        and token.map is not None
+        and heading_end <= token.map[0]
+        and token.map[1] <= section_end
+    ]
+    errors: list[str] = []
+    if len(fences) != 1:
+        errors.append(
+            "expected exactly one JSON fence in "
+            f"{ADMISSION_HEADING!r}, found {len(fences)}"
+        )
+
+    fenced_lines: set[int] = set()
+    for fence in fences:
+        assert fence.map is not None
+        fenced_lines.update(range(fence.map[0], fence.map[1]))
+    if any(
+        source[index].strip()
+        for index in range(heading_end, section_end)
+        if index not in fenced_lines
+    ):
+        errors.append(
+            "direct protected-admission section contains prose or content outside "
+            "its JSON fence"
+        )
+    if len(fences) != 1:
+        return None, errors
+
+    fence = fences[0]
+    if fence.info != "json":
+        errors.append("direct protected-admission fence must be lower-case `json`")
+    return fence.content, errors
+
+
+def _visible(text: str) -> list[str]:
+    _raw, lines, quoted = _guard()._reader_visible(text)
+    return list(_guard()._drop_quoted(lines, quoted))
+
+
+def _section(lines: list[str], heading: str) -> list[str]:
+    return list(_guard()._section(lines, heading))
+
+
+def _field(lines: Sequence[str], label: str, *, bold: bool = True) -> str | None:
+    prefix = f"- **{label}:** " if bold else f"- {label}: "
+    values = [line[len(prefix) :].strip() for line in lines if line.startswith(prefix)]
+    return values[0] if len(values) == 1 else None
+
+
+def _tuple(value: str) -> list[str]:
+    values = re.findall(r"`([^`\r\n]+)`", value)
+    if not values or ", ".join(f"`{item}`" for item in values) != value:
+        raise DraftError("Source must be an exact comma-separated tuple of code spans")
+    return values
+
+
+def _bindings(role: str) -> tuple[str, tuple[str, ...]]:
+    return {
+        "implementation": (
+            "Summary",
+            ("Source guide", "Previous verification-chain head"),
+        ),
+        "verification": (
+            "Verification moment",
+            ("Impl guide", "Implementation report", "Previous verification-chain head"),
+        ),
+        "outcome": ("Review moment", ("Source report", "Verification report")),
+    }.get(role, ("", ()))
+
+
+def source_errors(
+    text: str, role: str, source_reports: Sequence[str] | None = None
+) -> list[str]:
+    """Bind repeated report fields to one exact tuple, without reading ancestry."""
+    lines = _visible(text)
+    standalone = [
+        line.removeprefix("**Source:** ")
+        for line in lines
+        if line.startswith("**Source:** ")
+    ]
+    heading, labels = _bindings(role)
+    moment = _section(lines, f"## {heading}")
+    # The native outcome template has no standalone Source line.
+    if role == "outcome" and not standalone:
+        values = [_field(moment, label) for label in labels]
+        standalone = [
+            ", ".join(f"`{value.strip('`')}`" for value in values if value is not None)
+        ]
+    if len(standalone) != 1:
+        return ["expected exactly one standalone Source tuple"]
+    try:
+        sources = _tuple(standalone[0])
+    except DraftError as error:
+        return [str(error)]
+    if labels and len(sources) != len(labels):
+        return [f"{role} Source tuple needs exactly {len(labels)} members"]
+    for index, source_path in enumerate(sources):
+        if (
+            source_path == "none"
+            and role in {"implementation", "verification"}
+            and index == len(sources) - 1
+        ):
+            continue
+        path = PurePosixPath(source_path)
+        if labels and (
+            path.is_absolute()
+            or ".." in path.parts
+            or "\\" in source_path
+            or path.suffix != ".md"
+        ):
+            return [
+                f"{role} Source tuple member is not an exact repository-relative Markdown path: {source_path}"
+            ]
+    errors = []
+    for label, expected in zip(labels, sources, strict=False):
+        value = _field(moment, label)
+        if value not in {expected, f"`{expected}`"}:
+            errors.append(f"{heading} {label} differs from Source tuple")
+    wanted = sources[:1] if role == "implementation" else sources
+    source = _field(_section(lines, "## Handoff"), "Source", bold=False)
+    if source != ", ".join(f"`{item}`" for item in wanted):
+        errors.append("Handoff Source differs from Source tuple")
+    if source_reports is not None:
+        expected_reports = ", ".join(f"`{item}`" for item in source_reports)
+        if _field(moment, "Source reports") != expected_reports:
+            errors.append(
+                "Source reports differs from the supplied authoritative source-report tuple"
+            )
+    return errors
+
+
+def draft_errors(
+    text: str,
+    *,
+    artifact_path: str,
+    role: str,
+    root: Path | None = None,
+    source_reports: Sequence[str] | None = None,
+) -> list[str]:
+    """Check editable bytes; this is never an admission or semantic verdict."""
+    if role not in ROLES:
+        return [f"unknown report role: {role}"]
+    lines = _visible(text)
+    artifact, shape = _guard()._artifact_from_text(artifact_path, text)
+    errors = list(artifact.errors)
+    if "swallowed" in shape:
+        errors.append("reader-invisible lifecycle content")
+    headings = [line for line in lines if line.startswith("## ")]
+    errors.extend(
+        f"duplicate section: {heading}"
+        for heading in set(headings)
+        if headings.count(heading) > 1
+    )
+    if headings.count("## Handoff") != 1:
+        errors.append("expected exactly one Handoff section")
+    errors.extend(_guard()._validate_scope(artifact))
+    # Source/decision templates permit descriptive provenance. Only delivery
+    # reports define the repeated exact-path tuple checked here.
+    if role in {"implementation", "verification", "outcome"}:
+        errors.extend(source_errors(text, role, source_reports))
+    if artifact.findings and headings.count("## Expected effects") != 1:
+        errors.append("new emitting draft needs exactly one Expected effects section")
+    if artifact.effect_row_cells:
+        errors.extend(
+            f"{ref}: Expected effects row needs exactly four rendered cells"
+            for ref in artifact.effect_row_cells
+        )
+    # Decisions always own their exact scope, even if another table would win
+    # the general lifecycle reader's role-precedence chain.
+    if artifact.decisions:
+        refs = set(_guard()._extract_refs(artifact.handoff.get("Scope", "")))
+        if refs != set(artifact.decisions):
+            errors.append("decision Handoff Scope must equal its exact decided refs")
+    if ADMISSION_HEADING in headings:
+        payload, defects = admission_payload(text)
+        errors.extend(defects)
+        if payload is not None:
+            commit = _field(_section(lines, "## Verification moment"), "Commit")
+            match = re.match(r"`?([0-9a-f]{40})(?:`|\s|$)", commit or "")
+            errors.extend(
+                validate_record_bytes(
+                    payload, admitted_head=match[1] if match else None, root=root
+                )
+            )
+    if "runtime-cost-receipt-v1" in text or f"## {COST_HEADING}" in headings:
+        try:
+            receipt = extract_runtime_cost_receipt(text)
+            errors.extend(
+                validate_runtime_cost_receipt(
+                    receipt, artifact_sha256=artifact_content_digest(text)
+                )
+            )
+            if receipt.get("artifact_path") != artifact_path:
+                errors.append("runtime cost receipt artifact path differs from draft")
+        except (ProjectionRefused, ProtectedAdmissionError) as error:
+            errors.append(str(error))
+    return list(dict.fromkeys(errors))
+
+
+def _line(value: object) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or "\n" in value
+        or "\r" in value
+    ):
+        raise DraftError("mechanical fields require nonempty single-line strings")
+    return value
+
+
+def _body(value: object) -> str:
+    if isinstance(value, str):
+        return value.rstrip("\n")
+    if not isinstance(value, Mapping):
+        raise DraftError("section must be prose, fields, or a columns/rows table")
+    if set(value) == {"fields"} and isinstance(value["fields"], Mapping):
+        return "\n".join(
+            f"- **{_line(key)}:** {_line(cell)}"
+            for key, cell in value["fields"].items()
+        )
+    if set(value) != {"columns", "rows"}:
+        raise DraftError("table section must contain exactly columns and rows")
+    columns, rows = value["columns"], value["rows"]
+    if not isinstance(columns, list) or not columns or not isinstance(rows, list):
+        raise DraftError("table columns and rows must be arrays")
+
+    def row(cells: object) -> str:
+        if not isinstance(cells, list) or len(cells) != len(columns):
+            raise DraftError("table row width differs from columns")
+        values = [_line(cell) for cell in cells]
+        if any("|" in cell for cell in values):
+            raise DraftError(
+                "table cell contains a literal bar; author a bar-free Read how "
+                "or encode a prose bar explicitly under the Expected effects contract"
+            )
+        return "| " + " | ".join(values) + " |"
+
+    return "\n".join(
+        [row(columns), row(["---"] * len(columns)), *(row(cells) for cells in rows)]
+    )
+
+
+def render_draft(
+    facts: Mapping[str, Any], *, artifact_path: str, root: Path | None = None
+) -> str:
+    """Assemble mechanical sections around independently authored report content.
+
+    ``sections`` preserves caller order, with prose strings or structured
+    ``fields`` / ``columns`` and ``rows``. Source, scope, JSON and the final cost
+    digest are generated once. No measurement, verdict or state is inferred.
+    """
+    if facts.get("schema") != SCHEMA or facts.get("role") not in ROLES:
+        raise DraftError("expected mechanical-report-v1 and an explicit report role")
+    role = str(facts["role"])
+    sources = facts.get("sources")
+    if not isinstance(sources, list) or not sources:
+        raise DraftError("sources must be an ordered nonempty tuple")
+    source = ", ".join(f"`{_line(item)}`" for item in sources)
+    _tuple(source)
+    source_reports = facts.get("source_reports")
+    if role == "verification" and (
+        not isinstance(source_reports, list)
+        or not source_reports
+        or len(set(map(str, source_reports))) != len(source_reports)
+    ):
+        raise DraftError(
+            "verification requires the ordered authoritative source_reports tuple"
+        )
+    sections = facts.get("sections")
+    if not isinstance(sections, Mapping):
+        raise DraftError("sections must be an ordered object")
+    bodies = dict(sections)
+    reserved = {"Handoff", COST_HEADING, ADMISSION_HEADING[3:]}
+    if reserved & set(bodies):
+        raise DraftError(
+            "Handoff, admission and cost sections are generated, never prose inputs"
+        )
+    heading, labels = _bindings(role)
+    if labels:
+        if len(sources) != len(labels):
+            raise DraftError(f"{role} Source tuple needs exactly {len(labels)} members")
+        section = bodies.get(heading)
+        if (
+            not isinstance(section, Mapping)
+            or set(section) != {"fields"}
+            or not isinstance(section["fields"], Mapping)
+        ):
+            raise DraftError(f"{heading} must supply structured fields")
+        fields = dict(section["fields"])
+        for label, item in zip(labels, sources, strict=True):
+            if label in fields and fields[label] not in {item, f"`{item}`"}:
+                raise DraftError(f"{heading} {label} differs from Source tuple")
+            fields[label] = f"`{item}`"
+        if role == "verification":
+            assert isinstance(source_reports, list)
+            expected_reports = ", ".join(f"`{_line(item)}`" for item in source_reports)
+            if (
+                "Source reports" in fields
+                and fields["Source reports"] != expected_reports
+            ):
+                raise DraftError(
+                    "Source reports differs from the supplied authoritative source-report tuple"
+                )
+            fields["Source reports"] = expected_reports
+        bodies[heading] = {"fields": fields}
+    lines = [f"# {_line(facts.get('title'))}", "", f"**Source:** {source}"]
+    if "delivery_round" in facts:
+        lines.extend([f"**Delivery round:** {_line(facts['delivery_round'])}"])
+    for heading, value in bodies.items():
+        lines.extend(["", f"## {_line(heading)}", "", _body(value)])
+    if "admission" in facts:
+        if not isinstance(facts["admission"], Mapping):
+            raise DraftError("admission must be the producer's JSON object")
+        lines.extend(
+            [
+                "",
+                ADMISSION_HEADING,
+                "",
+                "```json",
+                canonical_json(facts["admission"]),
+                "```",
+            ]
+        )
+    cost_payload = None
+    if "cost" in facts:
+        cost = facts["cost"]
+        if (
+            not isinstance(cost, Mapping)
+            or set(cost) - {"artifact_commit", "events", "local", "native"}
+            or not {"artifact_commit", "events", "local"} <= set(cost)
+        ):
+            raise DraftError(
+                "cost requires runtime artifact_commit, events, local and optional native"
+            )
+        cost_payload = produce_runtime_cost_receipt(
+            artifact_path=artifact_path, artifact_sha256="0" * 64, **cost
+        ).rstrip("\n")
+        lines.extend(["", f"## {COST_HEADING}", "", "```json", cost_payload, "```"])
+    draft = "\n".join(lines) + "\n"
+    artifact, _shape = _guard()._artifact_from_text(artifact_path, draft)
+    refs = {
+        "implementation": list(artifact.results),
+        "verification": list(artifact.verifications),
+        "decision": list(artifact.decisions),
+    }.get(role, [])
+    scope = [*refs, *artifact.findings]
+    handoff = facts.get("handoff")
+    if not isinstance(handoff, Mapping) or set(handoff) != {
+        "State",
+        "Evidence",
+        "Next",
+    }:
+        raise DraftError(
+            "handoff supplies State, Evidence and Next; Source and Scope are derived"
+        )
+    handoff_source = f"`{sources[0]}`" if role == "implementation" else source
+    lines.extend(
+        [
+            "",
+            "## Handoff",
+            f"- Source: {handoff_source}",
+            "- Scope: " + (", ".join(f"`{ref}`" for ref in scope) or "none"),
+        ]
+    )
+    lines.extend(
+        f"- {name}: {_line(handoff[name])}" for name in ("State", "Evidence", "Next")
+    )
+    rendered = "\n".join(lines) + "\n"
+    if cost_payload is not None:
+        bound_payload = cost_payload.replace(
+            '"artifact_sha256":"' + "0" * 64 + '"',
+            '"artifact_sha256":"' + artifact_content_digest(rendered) + '"',
+        )
+        rendered = rendered.replace(cost_payload, bound_payload, 1)
+    errors = draft_errors(
+        rendered,
+        artifact_path=artifact_path,
+        role=role,
+        root=root,
+        source_reports=source_reports,
+    )
+    if errors:
+        raise DraftError("; ".join(errors))
+    return rendered

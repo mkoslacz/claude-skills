@@ -436,6 +436,7 @@ without one is a defect its reader names.
 | count the git processes a module spawns, where a card's reading needs it | `<resolved-toolkit>/tools/git_spawn_census.py` |
 | capture the integration head and collect the admitted writer rows | `<resolved-toolkit>/tools/round_evidence.py capture`, `collect` and `admitted-state` |
 | mint and validate the protected-admission record | `<resolved-toolkit>/tools/protected_runtime_record.py` |
+| assemble/check an editable report before publication; no semantic launch | `<resolved-toolkit>/tools/round_close.py draft` and `preflight`, backed by `<resolved-toolkit>/tools/report_preflight.py`; `references/runtime-execution.md` → `### Draft report preflight` |
 | integrate the round and render its implementation report | `<resolved-toolkit>/tools/round_close.py integrate` and `report` |
 | write the stage-table row and the `O(n)` observation | `<resolved-toolkit>/tools/round_close.py stage-row` and `observe` |
 | render the after-stage progress display from committed artifacts | `<resolved-toolkit>/tools/round_close.py progress` |

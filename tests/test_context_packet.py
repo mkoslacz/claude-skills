@@ -135,6 +135,22 @@ class LosslessContextPacketTests(unittest.TestCase):
             "instruction": "Verify the admitted implementation.",
         }
 
+    def on_demand_request(self) -> dict[str, Any]:
+        return {
+            **self.protected_request(),
+            "schema": context_packet.PROTECTED_ON_DEMAND_REQUEST_SCHEMA,
+        }
+
+    def assert_original_read(self, plaintext: bytes, reading: dict[str, Any]) -> None:
+        total = 0
+        for row in reading["ranges"]:
+            blob = (self.root / row["path"]).read_bytes()
+            content = blob[row["start_byte"] : row["end_byte"]]
+            self.assertEqual(hashlib.sha256(content).hexdigest(), row["sha256"])
+            self.assertIn(content, plaintext)
+            total += len(content)
+        self.assertEqual(reading["content_bytes"], total)
+
     def test_exact_committed_bytes_digests_coverage_and_package_tuple(self) -> None:
         packet = self.packet()
         artifacts = {item["path"]: item for item in packet["artifacts"]}
@@ -1032,6 +1048,222 @@ class LosslessContextPacketTests(unittest.TestCase):
         )
         self.assertEqual(prompt.read_bytes(), expected)
         self.assertEqual(json.loads(binding.read_text()), expected_binding)
+
+    def test_on_demand_dispatch_preserves_manifest_and_full_protocol(self) -> None:
+        legacy = self.protected_request()
+        request = self.on_demand_request()
+        for schema in ("unsupported", []):
+            with (
+                self.subTest(schema=schema),
+                self.assertRaisesRegex(
+                    context_packet.PacketRefused, "PROTECTED_REQUEST_SCHEMA_MISMATCH"
+                ),
+            ):
+                context_packet.protected_payload({**request, "schema": schema})
+        legacy_payload, legacy_binding = context_packet.protected_payload(legacy)
+        payload, binding = context_packet.protected_payload(request)
+        self.assertEqual(binding["source_tuple"], legacy_binding["source_tuple"])
+        self.assertEqual(binding["schema"], legacy_binding["schema"])
+        self.assertTrue(payload.startswith(context_packet.full_worker_prefix()))
+        self.assertIn(b"read each in full", legacy_payload)
+        self.assertIn(b"independently choose", payload)
+        self.assertNotIn(b"read each in full", payload)
+        self.assertNotIn(b"Exact rows cite E-01", payload)
+        self.assertNotIn(b"bytes_b64", payload)
+        self.assertEqual(
+            context_packet.validate_protected_payload(request, payload, binding),
+            binding,
+        )
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused, "PROTECTED_ON_DEMAND_REQUEST_REQUIRED"
+        ):
+            context_packet.read_source(
+                legacy, legacy_binding, legacy["source_paths"][0]
+            )
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused, "PROTECTED_PAYLOAD_BINDING_MISMATCH"
+        ):
+            context_packet.read_source(
+                request, legacy_binding, request["source_paths"][0]
+            )
+
+    def test_on_demand_exact_heading_and_explicit_whole_original(self) -> None:
+        request = self.on_demand_request()
+        _, binding = context_packet.protected_payload(request)
+        path = request["source_paths"][0]
+        plaintext, reading = context_packet.read_source(
+            request, binding, path, selector="#### What to do"
+        )
+        self.assert_original_read(plaintext, reading)
+        self.assertEqual(reading["decision"], "selected-original")
+        self.assertIn(b"#### What to do\n\nRead exact rows.\n\n", plaintext)
+        self.assertIn(b"## Handoff", plaintext)
+        self.assertIn(b"**Goal doc:**", plaintext)
+        self.assertIn(b"**Toolkit version:**", plaintext)
+        self.assertLess(reading["content_bytes"], len(GUIDE.encode()))
+        self.assertNotIn(b"operator request", plaintext)
+        plaintext, reading = context_packet.read_source(request, binding, path)
+        self.assert_original_read(plaintext, reading)
+        self.assertEqual(reading["decision"], "full-read")
+        self.assertEqual(reading["content_bytes"], len(GUIDE.encode()))
+        self.assertEqual(len(reading["ranges"]), 1)
+
+    def test_on_demand_ref_and_heading_include_exact_transitive_evidence(self) -> None:
+        request = self.on_demand_request()
+        _, binding = context_packet.protected_payload(request)
+        for selector in ("IMPL-01", "### IMPL-01: Preserve exact evidence"):
+            with self.subTest(selector=selector):
+                plaintext, reading = context_packet.read_source(
+                    request, binding, request["source_paths"][0], selector=selector
+                )
+                self.assertEqual(reading["decision"], "selected-original")
+                self.assert_original_read(plaintext, reading)
+                self.assertEqual(
+                    {row["path"] for row in reading["ranges"]},
+                    set(request["source_paths"]),
+                )
+                for expected in (
+                    b"| ID | Severity | Area | Finding |",
+                    b"| Finding | Observable | Read how | Value at emission |",
+                    b"| Evidence ID | Kind | Exact source |",
+                    b"Exact rows cite E-01",
+                    b"| E-01 | local",
+                    b"| E-02 | local",
+                    b"| E-03 | local",
+                    b"EFFECT_MARKER",
+                ):
+                    self.assertIn(expected, plaintext)
+                self.assertNotIn(b"bytes_b64", plaintext)
+        self.assertFalse((self.root / "MARKER").exists())
+        self.assertFalse((self.root / "EFFECT_MARKER").exists())
+
+    def test_on_demand_unsupported_and_ambiguous_selectors_read_all_originals(
+        self,
+    ) -> None:
+        self.write("docs/audits/source.md", SOURCE + "\n## Findings\nAmbiguous.\n")
+        self.git("add", "--", "docs/audits/source.md")
+        self.git("commit", "-qm", "ambiguous heading")
+        self.commit = self.git("rev-parse", "HEAD").stdout.strip()
+        request = self.on_demand_request()
+        _, binding = context_packet.protected_payload(request)
+        for selector in ("## Findings", "OP-01", "missing", "## Absent"):
+            with self.subTest(selector=selector):
+                plaintext, reading = context_packet.read_source(
+                    request, binding, "docs/audits/source.md", selector=selector
+                )
+                self.assert_original_read(plaintext, reading)
+                self.assertEqual(reading["decision"], "full-read")
+                self.assertTrue(reading["reasons"])
+                self.assertEqual(
+                    reading["content_bytes"],
+                    sum(row["bytes"] for row in binding["source_tuple"]),
+                )
+
+    def test_on_demand_refuses_unbound_sources_and_dependencies(self) -> None:
+        request = self.on_demand_request()
+        _, binding = context_packet.protected_payload(request)
+        for path in ("docs/absent.md", "../outside.md", "/etc/passwd"):
+            with (
+                self.subTest(path=path),
+                self.assertRaises(context_packet.PacketRefused),
+            ):
+                context_packet.read_source(request, binding, path)
+        restricted = {**request, "source_paths": [request["source_paths"][0]]}
+        _, restricted_binding = context_packet.protected_payload(restricted)
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused, "PROTECTED_DEPENDENCY_NOT_BOUND"
+        ):
+            context_packet.read_source(
+                restricted,
+                restricted_binding,
+                restricted["source_paths"][0],
+                selector="IMPL-01",
+            )
+
+    def test_on_demand_refuses_mutated_binding_missing_original_and_stale_head(
+        self,
+    ) -> None:
+        request = self.on_demand_request()
+        _, binding = context_packet.protected_payload(request)
+        path = request["source_paths"][0]
+        altered = copy.deepcopy(binding)
+        altered["source_tuple"][0]["sha256"] = "0" * 64
+        for candidate in (None, {}, altered):
+            with (
+                self.subTest(binding=candidate),
+                self.assertRaisesRegex(
+                    context_packet.PacketRefused, "PROTECTED_PAYLOAD_BINDING_MISMATCH"
+                ),
+            ):
+                context_packet.read_source(request, candidate, path)
+        missing = {**request, "source_paths": [*request["source_paths"], "missing.md"]}
+        with self.assertRaisesRegex(context_packet.PacketRefused, "unavailable"):
+            context_packet.read_source(missing, binding, path)
+        self.git("commit", "--allow-empty", "-qm", "new head")
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused, "not the expected base"
+        ):
+            context_packet.read_source(request, binding, path)
+
+    def test_on_demand_refuses_dirty_checkout_before_content_is_returned(self) -> None:
+        request = self.on_demand_request()
+        _, binding = context_packet.protected_payload(request)
+        self.write("untracked.md", "not admitted")
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused, "PROTECTED_TARGET_CHANGED_AFTER_PREPARATION"
+        ):
+            context_packet.read_source(request, binding, request["source_paths"][0])
+
+    def test_on_demand_large_original_reduces_emitted_content_bytes(self) -> None:
+        # The preselected metric is original span bytes, not tokens, cost or quality.
+        unrelated = "\n## Unrelated history\n" + "Unrelated report detail.\n" * 4000
+        self.write("docs/audits/source.md", SOURCE + unrelated)
+        self.git("add", "--", "docs/audits/source.md")
+        self.git("commit", "-qm", "large original fixture")
+        self.commit = self.git("rev-parse", "HEAD").stdout.strip()
+        request = self.on_demand_request()
+        _, binding = context_packet.protected_payload(request)
+        plaintext, reading = context_packet.read_source(
+            request, binding, request["source_paths"][0], selector="IMPL-01"
+        )
+        self.assert_original_read(plaintext, reading)
+        self.assertEqual(reading["decision"], "selected-original")
+        full_content_bytes = sum(row["bytes"] for row in binding["source_tuple"])
+        self.assertLess(reading["content_bytes"], full_content_bytes / 10)
+        self.assertNotIn(b"Unrelated report detail", plaintext)
+        self.assertIn(b"| E-03 | local", plaintext)
+
+    def test_on_demand_cli_emits_plaintext_and_refuses_binding_tamper(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            context = Path(directory) / "launch.json"
+            binding_path = Path(directory) / "binding.json"
+            request = self.on_demand_request()
+            _, binding = context_packet.protected_payload(request)
+            context.write_text(json.dumps({"protected_dispatch": request}))
+            binding_path.write_text(json.dumps(binding))
+            command = [
+                "python3",
+                str(Path(context_packet.__file__).resolve()),
+                "read-source",
+                "--context",
+                str(context),
+                "--payload-binding",
+                str(binding_path),
+                "--source",
+                request["source_paths"][0],
+                "--selector",
+                "#### What to do",
+            ]
+            result = subprocess.run(command, check=True, capture_output=True)
+            expected, _ = context_packet.read_source(
+                request, binding, request["source_paths"][0], selector="#### What to do"
+            )
+            self.assertEqual(result.stdout, expected)
+            binding_path.write_text("{}")
+            refused = subprocess.run(command, check=False, capture_output=True)
+            self.assertEqual(refused.returncode, 2)
+            self.assertEqual(json.loads(refused.stdout)["decision"], "blocked")
+            self.assertNotIn(b"Read exact rows", refused.stdout)
 
 
 if __name__ == "__main__":

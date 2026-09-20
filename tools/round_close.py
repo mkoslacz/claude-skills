@@ -38,6 +38,8 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools import report_preflight
+
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
 #: One `finding_guard.py open` row: the ref is the backticked fourth cell.
@@ -683,7 +685,7 @@ def dispatcher_forwards_capture_owner(dispatcher: Path | None = None) -> bool:
 def report(
     *,
     root: Path,
-    guide: Path,
+    guide: Path | None,
     facts_file: Path,
     output: Path,
     message_file: Path,
@@ -715,9 +717,21 @@ def report(
         raise RoundCloseError(f"report/write: {output} lies outside {root}")
     relative = output.resolve().relative_to(root).as_posix()
     facts = json.loads(facts_file.read_text(encoding="utf-8"))
-    template = report_template(skill)
-    rendered = render_report(template, guide, facts)
-    validate_facts_shapes(template, rendered)
+    if facts.get("schema") == report_preflight.SCHEMA:
+        rendered = report_preflight.render_draft(
+            facts, artifact_path=relative, root=root
+        )
+    else:
+        if guide is None:
+            raise RoundCloseError("report/guide: v1 implementation facts need --guide")
+        template = report_template(skill)
+        rendered = render_report(template, guide, facts)
+        validate_facts_shapes(template, rendered)
+        errors = report_preflight.draft_errors(
+            rendered, artifact_path=relative, role="implementation", root=root
+        )
+        if errors:
+            raise RoundCloseError("report/preflight: " + "; ".join(errors))
     forwarded = (
         [DISPATCH_CAPTURE_OWNER_FLAG, capture_owner]
         if dispatcher_forwards_capture_owner()
@@ -763,7 +777,7 @@ def report(
         "schema": "round-close-report-v1",
         "guide": str(guide),
         "report": relative,
-        "cards": [str(entry["card"]) for entry in facts["cards"]],
+        "cards": [str(entry["card"]) for entry in facts.get("cards", [])],
         "committed_head": gate.strip().splitlines()[-1] if gate.strip() else None,
         "capture_owner": capture_owner,
         "capture_owner_forwarded": bool(forwarded),
@@ -1930,7 +1944,9 @@ def _parser() -> argparse.ArgumentParser:
 
     rendered = commands.add_parser("report")
     rendered.add_argument("--root", type=Path, default=Path.cwd())
-    rendered.add_argument("--guide", type=Path, required=True)
+    rendered.add_argument(
+        "--guide", type=Path, help="required for v1 implementation facts"
+    )
     rendered.add_argument("--facts", type=Path, required=True)
     rendered.add_argument("--output", type=Path, required=True)
     rendered.add_argument("--message-file", type=Path, required=True)
@@ -1946,6 +1962,32 @@ def _parser() -> argparse.ArgumentParser:
             "owner of the capture this render's commit takes; one owner per "
             "collection, so it may not be the wave's integration owner"
         ),
+    )
+
+    draft = commands.add_parser(
+        "draft",
+        help="render mechanical-report-v1 facts to stdout; no writes or review launch",
+    )
+    draft.add_argument("--root", type=Path, default=Path.cwd())
+    draft.add_argument("--facts", type=Path, required=True)
+    draft.add_argument(
+        "--artifact-path",
+        required=True,
+        help="intended repository-relative report path",
+    )
+    preflight = commands.add_parser(
+        "preflight",
+        help="check editable report bytes before requesting semantic review",
+    )
+    preflight.add_argument("--root", type=Path, default=Path.cwd())
+    preflight.add_argument("--draft", type=Path, required=True)
+    preflight.add_argument("--artifact-path", required=True)
+    preflight.add_argument("--role", choices=report_preflight.ROLES, required=True)
+    preflight.add_argument(
+        "--source-report",
+        action="append",
+        dest="source_reports",
+        help="authoritative current root; repeat in source order for verification",
     )
 
     stage = commands.add_parser("stage-row")
@@ -2039,6 +2081,32 @@ def main(argv: Sequence[str] | None = None) -> int:
                 skill=args.skill,
                 capture_owner=args.capture_owner,
             )
+        elif args.command == "draft":
+            facts = json.loads(args.facts.read_text(encoding="utf-8"))
+            print(
+                report_preflight.render_draft(
+                    facts, artifact_path=args.artifact_path, root=args.root
+                ),
+                end="",
+            )
+            print(report_preflight.LIMITATION, file=sys.stderr)
+            return 0
+        elif args.command == "preflight":
+            errors = report_preflight.draft_errors(
+                args.draft.read_text(encoding="utf-8"),
+                artifact_path=args.artifact_path,
+                role=args.role,
+                root=args.root,
+                source_reports=args.source_reports,
+            )
+            result = {
+                "schema": "report-preflight-v1",
+                "mechanically_valid": not errors,
+                "errors": errors,
+                "limitation": report_preflight.LIMITATION,
+            }
+            print(canonical_json(result), end="")
+            return int(bool(errors))
         elif args.command == "stage-row":
             result = stage_row(
                 stages=args.stages,

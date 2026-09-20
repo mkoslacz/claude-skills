@@ -81,8 +81,10 @@ overwriting or forking immutable acceptance criteria.
   - then its mechanical launch envelope from `references/runtime-execution.md`; and
   - as semantic input only, its exact invocation and paths, `references/untrusted-content.md`, and
     a ban on passing implementation reasoning.
-  No-history verification/outcome/re-audit stays on `full-prefix` plus complete originals; a
-  packet is never an implicit replacement for them.
+  No-history verification/outcome/re-audit keeps `full-prefix` and the complete original source
+  tuple. The explicit `protected-dispatch-request-v2` entry permits the independent owner to read
+  originals on demand through `read-source` as specified in `references/runtime-execution.md`;
+  v1 still requires full reads. A packet or parent summary never replaces original evidence.
   If fresh execution is unavailable, end `BLOCKED` rather than weakening independence.
 
 Goal mode runs **only on iteration 0** (when the user invokes `--goal`). Inside the loop, impl-guide
@@ -295,6 +297,7 @@ blocked. Never run Git recovery or discard work.
 Potem complete mechanical
 launch envelope z references/runtime-execution.md; semantic input tylko
 exact invocation/paths, references/untrusted-content.md i zakaz implementation reasoning;
+v2: owner wybiera read-source; v1 czyta pełne oryginały.
 brak fresh execution kończy BLOCKED; brak protected capability kończy BLOCKED.
 Gdy pipeline=full, pozostaw oracle w outcome: fresh /redo-code-review. Target CR:
 /impl-guide <exact-redo-report> <severity_floor><PROFILE>; PROFILE="" dla start_profile=default;

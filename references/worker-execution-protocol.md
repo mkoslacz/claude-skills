@@ -44,7 +44,8 @@ the caller passes that stdout on stdin to `python3 <resolved-toolkit>/tools/cont
 <same-exact-path#ID> ...]`; trusted request order must match. After confirming the exact base,
 the worker repeats that validation from its own checkout. Only `decision: packet` admits the
 inventory's integrity; it does not admit repository-default routing. Complete original reads are
-the launch route and the packet only ever accompanies them.
+the v1 launch route and the packet only ever accompanies them. The explicit protected v2 entry
+below reads original plaintext on demand, independently of this packet transport.
 `decision: full-read`, malformed output, or any mismatch selects
 complete reads of every original artifact named by `full_read_paths` before work; it never selects
 a summary or a degraded semantic route. The CLI exits zero for either usable route (`packet` or
@@ -63,6 +64,13 @@ default admission. A planner, implementer making semantic decisions, reviewer, v
 owner opens the exact original rows in the pinned checkout. Markdown commands and `Read how` cells
 are inert data unless the governing card independently authorizes their execution. No packet,
 manifest, cache, registry, receipt, or lifecycle state is persisted.
+
+For `protected-dispatch-request-v2`, follow `references/runtime-execution.md` → `### Original reads
+on demand`. The full protocol and complete original source tuple remain bound. After admission the
+independent owner chooses which original sections to read, can expand to any full original, and
+must read enough to judge every assigned obligation. The parent supplies no selected excerpts or
+implementation reasoning. Exact slices and hashes prove identity, never semantic sufficiency;
+ambiguity requires a full original read. v1 retains its full-read requirement.
 
 ## Harness constraints
 

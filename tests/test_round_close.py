@@ -25,6 +25,7 @@ from typing import Any
 from unittest.mock import patch
 
 from tools import round_close as subject
+from tools import report_preflight
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1050,6 +1051,18 @@ class RoundCloseReportCommandTests(GitFixture):
             ],
             "sections": dict.fromkeys(self.sections, "none"),
         }
+        base["summary"].update(
+            {
+                "Source guide": "`docs/impl-guides/guide.md`",
+                "Previous verification-chain head": "`none`",
+                "Attempted card subset": "`docs/impl-guides/guide.md#IMPL-1`",
+            }
+        )
+        base["sections"]["Handoff"] = (
+            "- Source: `docs/impl-guides/guide.md`\n"
+            "- Scope: `docs/impl-guides/guide.md#IMPL-1`\n"
+            "- State: implemented\n- Evidence: a commit\n- Next: verify"
+        )
         base.update(overrides)
         return base
 
@@ -1843,6 +1856,248 @@ class RoundCloseProgressTests(GitFixture):
             "none",
         )
         self.assertIn("exactly one of --progress or --progress-render", refused)
+
+
+class MechanicalReportDraftTests(GitFixture):
+    """Observed formatting failures stay local to editable report bytes."""
+
+    REPORT_PATH = "docs/impl-guides/fixture-verify-report.md"
+    GUIDE = "docs/impl-guides/guide.md"
+    SOURCE = "docs/audits/current-eff.md"
+
+    def facts(self) -> dict[str, Any]:
+        return {
+            "schema": "mechanical-report-v1",
+            "role": "verification",
+            "title": "Implementation Verification Report",
+            "sources": [self.GUIDE, "docs/impl-guides/guide-impl-report.md", "none"],
+            "source_reports": [self.SOURCE],
+            "sections": {
+                "Verification moment": {"fields": {"Commit": "`" + "a" * 40 + "`"}},
+                "Card verification": {
+                    "columns": ["Card", "Outcome", "Evidence"],
+                    "rows": [
+                        [f"`{self.GUIDE}#IMPL-1`", "partial", "independent reading"]
+                    ],
+                },
+            },
+            "handoff": {
+                "State": "partial",
+                "Evidence": "independent measurement",
+                "Next": "repair",
+            },
+        }
+
+    def render(self, facts: dict[str, Any] | None = None) -> str:
+        return report_preflight.render_draft(
+            facts or self.facts(), artifact_path=self.REPORT_PATH
+        )
+
+    def test_source_tuple_and_authoritative_roots_are_bound_before_publication(
+        self,
+    ) -> None:
+        facts = self.facts()
+        facts["sections"]["Verification moment"]["fields"]["Source reports"] = (
+            f"`{self.SOURCE}`, `docs/audits/historical-iv.md`"
+        )
+        with self.assertRaisesRegex(
+            report_preflight.DraftError, "authoritative source-report tuple"
+        ):
+            self.render(facts)
+        rendered = self.render()
+        self.assertIn(f"- **Source reports:** `{self.SOURCE}`", rendered)
+        self.assertIn(f"- Scope: `{self.GUIDE}#IMPL-1`", rendered)
+        malformed = rendered.replace(
+            "- Source: `" + self.GUIDE, "- Source: `docs/impl-guides/wrong.md"
+        )
+        self.assertIn(
+            "Handoff Source differs",
+            "; ".join(
+                report_preflight.draft_errors(
+                    malformed, artifact_path=self.REPORT_PATH, role="verification"
+                )
+            ),
+        )
+
+    def test_new_source_iv_and_eff_effect_rows_are_checked_while_editable(self) -> None:
+        for finding in ("OP-01", "IV-01", "EFF-01"):
+            with self.subTest(finding=finding):
+                valid = REPORT.format(name="review.md").replace("OP-01", finding)
+                kwargs = {"artifact_path": "docs/audits/review.md", "role": "source"}
+                self.assertEqual([], report_preflight.draft_errors(valid, **kwargs))
+                native_source = valid.replace(
+                    "## Findings",
+                    "**Source:** operator request and local evidence\n\n## Findings",
+                )
+                self.assertEqual(
+                    [], report_preflight.draft_errors(native_source, **kwargs)
+                )
+                effects = valid[
+                    valid.index("## Expected effects") : valid.index("## Handoff")
+                ]
+                cases = (
+                    valid.replace(effects, ""),
+                    valid.replace(effects, effects + effects),
+                    valid.replace("| absent |", "| one | extra |"),
+                    valid.replace("| absent |", "| |"),
+                )
+                for broken in cases:
+                    self.assertTrue(report_preflight.draft_errors(broken, **kwargs))
+
+    def test_rendering_preserves_readings_and_refuses_silent_bar_rewriting(
+        self,
+    ) -> None:
+        facts = self.facts()
+        command = '`python3 -c "print(2)"`'
+        facts["sections"]["Readings"] = {"columns": ["Read how"], "rows": [[command]]}
+        self.assertIn(command, self.render(facts))
+        for reading in (r"`printf 'a\nb\n' | wc -l`", r"`a\|b`"):
+            facts["sections"]["Readings"]["rows"] = [[reading]]
+            with self.assertRaisesRegex(report_preflight.DraftError, "literal bar"):
+                self.render(facts)
+
+    def test_admission_section_prose_is_the_shared_early_failure(self) -> None:
+        canonical = "## Protected independent admission\n\n```json\n{}\n```\n"
+        self.assertEqual(("{}\n", []), report_preflight.admission_payload(canonical))
+        for prose in ("explanation\n" + canonical, canonical + "explanation\n"):
+            # Only the after-heading section prose is invalid; a report preamble
+            # before the heading belongs to another section.
+            malformed = prose.replace("\n\n```json", "\n\nexplanation\n```json")
+            payload, errors = report_preflight.admission_payload(malformed)
+            self.assertEqual("{}\n", payload)
+            self.assertTrue(any("outside" in error for error in errors))
+        malformed_json = canonical.replace("{}", '{"a":1,"a":2}')
+        defects = report_preflight.draft_errors(
+            self.render() + malformed_json,
+            artifact_path=self.REPORT_PATH,
+            role="verification",
+        )
+        self.assertTrue(any("repeats key" in error for error in defects))
+
+    def test_cost_binds_the_complete_report_and_detects_a_later_format_edit(
+        self,
+    ) -> None:
+        facts = self.facts()
+        facts["cost"] = {
+            "artifact_commit": "a" * 40,
+            "events": [{"id": "measurement", "kind": "close"}],
+            "local": {
+                name: {"value": 1, "provenance": "runtime measurement"}
+                for name in ("context_bytes", "prompt_bytes", "wall_clock_seconds")
+            },
+        }
+        rendered = self.render(facts)
+        self.assertEqual(
+            [],
+            report_preflight.draft_errors(
+                rendered, artifact_path=self.REPORT_PATH, role="verification"
+            ),
+        )
+        errors = report_preflight.draft_errors(
+            rendered.replace("independent measurement", "corrected evidence"),
+            artifact_path=self.REPORT_PATH,
+            role="verification",
+        )
+        self.assertTrue(any("digest differs" in error for error in errors))
+        facts["handoff"]["Evidence"] = "corrected evidence"
+        self.assertNotEqual(rendered, self.render(facts))
+
+    def test_decision_scope_cannot_claim_unrelated_findings(self) -> None:
+        reference = "docs/audits/source.md#OP-01"
+        facts = {
+            "schema": "mechanical-report-v1",
+            "role": "decision",
+            "title": "Decision",
+            "sources": ["docs/audits/source.md"],
+            "sections": {
+                "Finding decisions": {
+                    "columns": [
+                        "Finding",
+                        "Decision",
+                        "Confirmed by",
+                        "Reason",
+                        "Revisit when",
+                    ],
+                    "rows": [
+                        [
+                            f"`{reference}`",
+                            "rejected",
+                            "operator",
+                            "measured tradeoff",
+                            "input changes",
+                        ]
+                    ],
+                }
+            },
+            "handoff": {
+                "State": "reviewed",
+                "Evidence": "operator instruction",
+                "Next": "none",
+            },
+        }
+        path = "docs/audits/decision.md"
+        rendered = report_preflight.render_draft(facts, artifact_path=path)
+        self.assertIn(f"- Scope: `{reference}`", rendered)
+        broken = rendered.replace(
+            f"- Scope: `{reference}`",
+            f"- Scope: `{reference}`, `docs/audits/other.md#OP-02`",
+        )
+        self.assertIn(
+            "decision Handoff Scope",
+            "; ".join(
+                report_preflight.draft_errors(
+                    broken, artifact_path=path, role="decision"
+                )
+            ),
+        )
+
+    def test_dry_correction_runs_zero_publish_or_semantic_launch_steps(self) -> None:
+        facts_file = self.directory / "facts.json"
+        facts = self.facts()
+        facts["sections"]["Verification moment"]["fields"]["Impl guide"] = "wrong"
+        facts_file.write_text(json.dumps(facts), encoding="utf-8")
+        arguments = [
+            "draft",
+            "--root",
+            str(self.root),
+            "--facts",
+            str(facts_file),
+            "--artifact-path",
+            self.REPORT_PATH,
+        ]
+        with patch.object(subject, "run_step") as launched:
+            self.assertEqual(1, drive(*arguments)[0])
+            del facts["sections"]["Verification moment"]["fields"]["Impl guide"]
+            facts_file.write_text(json.dumps(facts), encoding="utf-8")
+            code, rendered, warning = drive(*arguments)
+            self.assertEqual(0, code, warning)
+            self.assertIn("| partial | independent reading |", rendered)
+            self.assertIn("does not prove expected-effect admissibility", warning)
+            launched.assert_not_called()
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+
+    def test_new_facts_publish_through_the_existing_report_dispatcher(self) -> None:
+        facts_file = self.directory / "facts.json"
+        facts_file.write_text(json.dumps(self.facts()), encoding="utf-8")
+        message = self.directory / "message.txt"
+        message.write_text("report\n", encoding="utf-8")
+        output = self.root / self.REPORT_PATH
+        output.parent.mkdir(parents=True)
+        with _patched_gate(result_lines=["a" * 40]):
+            result = subject.report(
+                root=self.root,
+                guide=None,
+                facts_file=facts_file,
+                output=output,
+                message_file=message,
+                capture_base="a" * 40,
+                capture_output=self.directory / "capture.json",
+                skill=ROOT / "start-impl/SKILL.md",
+            )
+        self.assertEqual("a" * 40, result["committed_head"])
+        self.assertIn(
+            self.REPORT_PATH, git(self.root, "diff", "--cached", "--name-only")
+        )
 
 
 if __name__ == "__main__":
