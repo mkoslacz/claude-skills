@@ -77,9 +77,14 @@ class ReaderAdjudicationTests(unittest.TestCase):
                 self.assertTrue(row["source"].endswith(f"#OP-{op}"))
                 self.assertTrue(row["card"].endswith(f"#IMPL-{card}"))
                 self.assertEqual(row["preserved_acceptance"], PRESERVED)
-        self.assertIn(
-            "The product consequence belongs to OP-50's own card.",
-            bindings["IV-12"]["adopted_reading"],
+        recommendations = {
+            cells[0]: cells[6]
+            for line in text.splitlines()
+            if len(cells := _guard()._cells(line)) == 7
+        }
+        self.assertEqual(
+            {iv: row["adopted_reading"] for iv, row in bindings.items()},
+            {iv: recommendations[iv] for iv in bindings},
         )
 
     def test_all_three_real_reports_ignore_problem_word_order(self) -> None:
@@ -162,9 +167,11 @@ class ReaderAdjudicationTests(unittest.TestCase):
     def test_new_reports_require_explicit_contract_before_publication(self) -> None:
         path, text = self.report()
         self.assertTrue(reader_adjudication_errors(text, artifact_path=path))
-        self.assertIn(
-            "Probe defect findings require explicit Reader adjudications before publication",
-            draft_errors(text, artifact_path=path, role="verification"),
+        self.assertEqual(
+            draft_errors(text, artifact_path=path, role="verification").count(
+                "Probe defect findings require explicit Reader adjudications before publication"
+            ),
+            1,
         )
         explicit = self.explicit(text, path)
         self.assertEqual(reader_adjudication_errors(explicit, artifact_path=path), [])

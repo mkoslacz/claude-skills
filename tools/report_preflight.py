@@ -314,7 +314,10 @@ def verification_global_checks(
         if line.strip() and not line.startswith("#") and line.strip() != "---"
     ]
     audit_status = None
-    if audit_lines:
+    if audit_lines and not re.fullmatch(
+        r"(?:none|n/a|unknown|todo|tbd|pending)(?:[.:— ].*)?",
+        plain(audit_lines[0]).lower(),
+    ):
         audit_status = not bool(
             re.fullmatch(
                 r"(?:not run|not checked|skipped|incomplete|not performed|unavailable|blocked|failed)(?:[.:— ].*)?",

@@ -93,6 +93,27 @@ class PreservedReaderDependencyTests(unittest.TestCase):
             [],
         )
 
+    def test_new_dependency_cannot_replace_independent_evidence_with_a_placeholder(
+        self,
+    ):
+        explicit = self.supplement.replace(
+            subject.SUPPLEMENT_HEADING, subject.REPORT_HEADING
+        )
+        evidence = self.deps[self.iv]["dependency_evidence"]
+        for placeholder in ("none", "n/a", "TODO", "dependency", "—"):
+            with (
+                self.subTest(placeholder=placeholder),
+                self.assertRaisesRegex(
+                    ValueError, "missing independent dependency evidence"
+                ),
+            ):
+                subject.report_dependencies(
+                    self.text + "\n" + explicit.replace(evidence, placeholder),
+                    REAL_REPORT,
+                    self.guide,
+                    allow_legacy=False,
+                )
+
     def test_missing_reader_is_refused_before_dispatch_without_disappearing_card(self):
         selected = frozenset({f"{REAL_GUIDE}#IMPL-108"})
         errors = subject.feasibility_errors(
@@ -145,6 +166,41 @@ class PreservedReaderDependencyTests(unittest.TestCase):
             [],
             subject.feasibility_errors(
                 self.text, REAL_REPORT, self.guide, admitted, selected
+            ),
+        )
+
+    def test_carried_original_readers_keep_latest_known_prerequisites(self):
+        future = "docs/impl-guides/carried-head-20260922-0101.md"
+        original = REAL_REPORT.replace("2258.md", "1759.md")
+        carried = (
+            f"## Verification moment\n- **Previous verification-chain head:** `{REAL_REPORT}`\n"
+            "## Carried target IVs\n| Finding | Card |\n|---|---|\n"
+            + "\n".join(
+                f"| `{original}#IV-{number:02}` | `{REAL_GUIDE}#IMPL-111` |"
+                for number in (9, 10, 11)
+            )
+        )
+
+        def load(path):
+            text = (FIXTURES / Path(path).name).read_text()
+            return report_preflight._guard()._artifact_from_text(path, text)[0], text
+
+        selected = frozenset({f"{REAL_GUIDE}#IMPL-111"})
+        errors = subject.feasibility_errors(
+            carried, future, self.guide, (), selected, loader=load
+        )
+        self.assertEqual(len(errors), 3)
+        for number in (9, 10, 11):
+            self.assertTrue(any(f"{REAL_REPORT}#IV-{number:02}" in e for e in errors))
+        self.assertEqual(
+            [],
+            subject.feasibility_errors(
+                carried,
+                future,
+                self.guide,
+                tuple(self.rows[f"IV-{number:02}"] for number in (9, 10, 11)),
+                selected,
+                loader=load,
             ),
         )
 

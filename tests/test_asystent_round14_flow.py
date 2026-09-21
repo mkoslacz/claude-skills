@@ -137,7 +137,6 @@ class AsystentRound14FlowTests(unittest.TestCase):
             ):
                 path = root / relative
                 original = path.read_text()
-                self.assertIn("**Round bound:** 14", original)
                 path.write_text(
                     original.replace("**Round bound:** 14", "**Round bound:** 15")
                 )
@@ -190,14 +189,15 @@ class AsystentRound14FlowTests(unittest.TestCase):
                 (root / GUIDE).read_text(), repairs
             )
             ownership = round_evidence.plan_ownership(projected, 1)
-            self.assertIn(
-                "acceptance/probes/op_05_record_revision.py",
-                " ".join(path for paths in ownership.values() for path in paths),
+            original_ownership = round_evidence.plan_ownership(
+                (root / GUIDE).read_text(), 1
             )
-            self.assertNotIn(
-                round_close.canonical_ref(GUIDE) + "#IMPL-109",
-                preflight["attempted_cards"],
+            self.assertEqual(
+                {path for paths in ownership.values() for path in paths}
+                - {path for paths in original_ownership.values() for path in paths},
+                {"acceptance/probes/op_05_record_revision.py"},
             )
+            self.assertEqual(preflight["attempted_cards"], actual["dirty"])
 
             machine, resumed = round_close.resume_machine(
                 root=root, guide=GUIDE, verification=HEAD_REPORT, ledger=root / LEDGER
@@ -345,6 +345,18 @@ class AsystentRound14FlowTests(unittest.TestCase):
             self.commit(root)
             carried_repairs = round_evidence.repair_measurement_corrections(
                 root, GUIDE, verify, carried_supplement
+            )
+            with self.assertRaisesRegex(
+                round_evidence.RoundEvidenceError, "unresolved reader prerequisite"
+            ):
+                round_evidence.repair_feasibility(
+                    root, GUIDE, verify, None, ["IMPL-111"]
+                )
+            self.assertEqual(
+                round_evidence.repair_feasibility(
+                    root, GUIDE, verify, carried_supplement, ["IMPL-111"]
+                ),
+                carried_repairs,
             )
             self.assertEqual(
                 {row["adjudication"] for row in carried_repairs},

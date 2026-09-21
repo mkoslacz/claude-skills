@@ -104,7 +104,7 @@ Record every open target `IV-nn` in `O(n)`. While measured dirty cards remain, r
 same-guide selection first; the IV stays open. Only after those cards are clean may the oracle
 admit the exact IV guide.
 
-If the head adjudicates a reader defect, follow `references/measurement-corrections.md` for
+If the head adjudicates or carries reader defects, follow `references/measurement-corrections.md` for
 `repair-preflight` before workers and verified-owner dependencies. Forward `--verification`/
 `--measurement-repairs` to plan/launch/close. Refusal leaves cards blocked; permission closes no IV.
 

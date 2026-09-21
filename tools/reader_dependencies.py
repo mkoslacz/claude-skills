@@ -31,6 +31,13 @@ def _rows(text: str, heading: str) -> list[list[str]]:
         len(row) != 4 or any(not cell.strip("` ") for cell in row) for row in rows[1:]
     ):
         raise ValueError(f"{heading}: malformed dependency row")
+    if any(
+        not row[3].strip(" `—-.")
+        or row[3].strip("` ").lower()
+        in {"none", "n/a", "unknown", "todo", "tbd", "pending", "dependency"}
+        for row in rows[1:]
+    ):
+        raise ValueError(f"{heading}: missing independent dependency evidence")
     return rows[1:]
 
 
@@ -225,34 +232,58 @@ def feasibility_errors(
     # containing another OP or an unrelated product's failure.
     guard = _guard()
     canonical = guard._canonical_artifact_path
-    findings = {
-        row[0]: row
-        for line in guard._finding_sections(_visible(report_text))
-        if len(row := guard._cells(line)) == 7 and row[1].lower() == "probe defect"
-    }
-    for line in _section(_visible(report_text), "## Expected effects"):
-        row = guard._cells(line)
-        if len(row) != 4 or not re.search(
-            r"\bat_target\s*:\s*false\b", row[3].replace("`", "")
-        ):
-            continue
-        refs = guard._extract_refs(row[0])
-        if len(refs) != 1 or refs[0].rpartition("#")[0] != canonical(report):
-            continue
-        iv = refs[0]
-        finding = findings.get(iv.rpartition("#")[2])
-        if finding is None:
-            continue
-        named = finding[3].strip("` ")
-        owner_cards = {
-            card.key
-            for card in guide.cards
-            if named in {card.key, card.key.rpartition("#")[2]}
+    current, _ = guard._artifact_from_text(report, report_text)
+    history = {current.ref_path: (current, report_text)}
+    if current.carried_ivs and loader is not None:
+        predecessor = current.previous_verification
+        while predecessor and predecessor not in history:
+            previous, previous_text = loader(predecessor)
+            history[previous.ref_path] = previous, previous_text
+            predecessor = previous.previous_verification
+    aliases, defects = (
+        guard.finding_identity_aliases([item for item, _ in history.values()])
+        if current.carried_ivs
+        else ({}, [])
+    )
+    if defects:
+        raise ValueError("; ".join(defects))
+    seen: set[str] = set()
+    for artifact, text in history.values():
+        effects = {
+            refs[0]: row
+            for line in _section(_visible(text), "## Expected effects")
+            if len(row := guard._cells(line)) == 4
+            and len(refs := guard._extract_refs(row[0])) == 1
         }
-        if owner_cards & selected and iv not in present:
-            errors.append(
-                f"unresolved reader prerequisite {iv} is not admitted for {', '.join(sorted(owner_cards & selected))}"
-            )
+        for line in guard._finding_sections(_visible(text)):
+            finding = guard._cells(line)
+            if len(finding) != 7 or finding[1].lower() != "probe defect":
+                continue
+            iv = f"{artifact.ref_path}#{finding[0]}"
+            identity = aliases.get(iv, iv)
+            if identity in seen or (
+                artifact.ref_path != canonical(report)
+                and identity not in current.carried_ivs
+            ):
+                continue
+            # The newest explicit occurrence owns the reading. An older red
+            # value cannot override a newer positive one merely through carry.
+            seen.add(identity)
+            effect = effects.get(iv)
+            if effect is None or not re.search(
+                r"\bat_target\s*:\s*false\b", effect[3].replace("`", "")
+            ):
+                continue
+            named = finding[3].strip("` ")
+            owner_cards = {
+                card.key
+                for card in guide.cards
+                if named in {card.key, card.key.rpartition("#")[2]}
+            }
+            if owner_cards & selected and iv not in present and identity not in present:
+                errors.append(
+                    f"unresolved reader prerequisite {iv} is not admitted for {', '.join(sorted(owner_cards & selected))}"
+                )
     return errors
 
 

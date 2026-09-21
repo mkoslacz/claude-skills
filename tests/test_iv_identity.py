@@ -35,9 +35,11 @@ class IVIdentityTests(unittest.TestCase):
             artifact_path=PREFIX + name,
             role="verification",
         )
-        self.assertIn(
-            "new reports must use ## Carried target IVs with original refs; do not re-emit old findings",
-            errors,
+        self.assertEqual(
+            errors.count(
+                "new reports must use ## Carried target IVs with original refs; do not re-emit old findings"
+            ),
+            1,
         )
 
     def test_real_ledger_checks_historical_digests_before_projecting_identity(self):
@@ -118,7 +120,8 @@ class IVIdentityTests(unittest.TestCase):
         self.assertEqual(errors, [])
         analysis = GUARD.Analysis(artifacts, [], finding_aliases=aliases)
         self.assertEqual(len(analysis.findings), 21)
-        self.assertNotIn(f"{unrelated.path}#IV-01", aliases)
+        unrelated_ref = f"{unrelated.path}#IV-01"
+        self.assertEqual(analysis.canonical_finding(unrelated_ref), unrelated_ref)
 
     def test_foreign_predecessor_changed_card_subject_and_cycle_are_refused(self):
         for mutation in ("predecessor", "card", "location", "missing", "cycle"):

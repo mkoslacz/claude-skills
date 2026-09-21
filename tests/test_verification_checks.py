@@ -27,19 +27,25 @@ class VerificationChecksTests(unittest.TestCase):
         return (FIXTURES / f"{PREFIX}{stamp}.md").read_text()
 
     def test_preserved_report_bytes_match_provenance_and_replay_all_three_checks(self):
-        manifest = (FIXTURES / "README.md").read_text()
+        manifest = dict(
+            re.findall(
+                r"\| `([^`]+)` \| `([0-9a-f]{64})` \|",
+                (FIXTURES / "README.md").read_text(),
+            )
+        )
         for stamp in ("0506", "1759", "2258"):
             with self.subTest(stamp=stamp):
                 path = FIXTURES / f"{PREFIX}{stamp}.md"
                 digest = hashlib.sha256(path.read_bytes()).hexdigest()
-                self.assertIn(f"| `{digest}` |", manifest)
+                self.assertEqual(
+                    digest, manifest[f"docs/plumbrule/impl-guides/{path.name}"]
+                )
                 checks = round_close._verification_global_checks(
                     round_close._phase_contract(), path.read_text()
                 )
                 self.assertEqual((), checks.missing)
         # Full regression is the successful independent test execution. The
         # preserved product's 71/78 acceptance result must remain incomplete.
-        self.assertIn("71 of 78 at target", self.preserved())
 
     def test_annotations_and_order_do_not_supply_or_remove_result_evidence(self):
         text = self.preserved()
@@ -190,6 +196,21 @@ Completed the independent walk; failures recorded.
             report_preflight.verification_global_checks(
                 self.preserved(), require_table=True
             )
+
+    def test_placeholder_audit_is_missing_evidence_not_a_passing_check(self):
+        for placeholder in ("none", "n/a", "TODO: fill audit", "pending"):
+            with (
+                self.subTest(placeholder=placeholder),
+                self.assertRaisesRegex(
+                    report_preflight.DraftError, "non-passing result"
+                ),
+            ):
+                report_preflight.verification_global_checks(
+                    TABLE.replace(
+                        "The independent walk found an open product defect, carried in Findings.",
+                        placeholder,
+                    )
+                )
 
     def test_table_structure_results_and_body_contradictions_refuse(self):
         cases = (

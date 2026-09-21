@@ -193,8 +193,8 @@ type and location. Guard, planning, closure and resume retain these identities a
 validate original ledger digests before canonical projection. IV replan evidence binds the current
 head's carried refs in `TargetIVReplanEvidence.carried_target_ivs`; its cards cite those originals.
 
-A naming cell permits only refs, IDs and joining punctuation: `holistic / IMPL-4` is prose;
-write `IMPL-4`. This fail-safe rule deliberately does not diagnose the offending cell. Before
+A naming cell may hold refs, IDs, and the punctuation joining them only; no descriptive word.
+`holistic / IMPL-4` is prose, not a naming cell; write `IMPL-4`. This fail-safe rule deliberately does not diagnose the offending cell. Before
 checking it, strip HTML comments and Markdown strikethrough spans with their content: hidden
 `<!-- IMPL-01 -->` and crossed-out `~~IMPL-01~~` cannot license a downgrade. A visible card ref
 outside those spans still licenses it.
