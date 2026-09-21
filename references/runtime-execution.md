@@ -203,13 +203,8 @@ without its own writer takes `collect`'s repeatable `--closed-by <card>=<sibling
 capture, `declare`, or launch record of its own. `admitted-state`'s own repeatable `--collected`
 then merges every wave's collection into one admission, validating their union against the
 checkout's actual HEAD; a non-empty integration capture belongs to exactly one of them.
-Both `admitted-state --probe` and the full verifier form require `--guide <guide>`; add
-`--cards <exact admitted subset>` for selective repair, or omit it to require every card in the
-guide plan. The required set comes from that execution scope, never from the supplied receipts.
-Every required card needs its own manifest-matched card receipt, including legal no-op and
-retained evidence admitted for reuse. Integration receipts carry no cards and cannot replace a
-missing worker. Merge complete collections with their manifests; missing card IDs are reported
-before launch. The implementation report preflight independently checks its attempted-card set.
+`admitted-state` requires `--guide`, plus `--cards` for a repair subset. Before verifier launch,
+read `references/report-draft-preflight.md` for card coverage; writer freshness alone is insufficient.
 
 **Wave close.** Close the wave with `python3 <resolved-toolkit>/tools/codex_wave.py close --guide
 <guide> --wave <N> --base <wave base> --records <records dir> --worktrees <worktrees dir>
@@ -300,12 +295,8 @@ recomputes both from the same request: a truncated prefix, a duplicated, reorder
 source path, a file changed after preparation, a missing binding, or a binding that no longer
 matches refuses by name and starts no thread, while the complete payload reaches exactly one
 call and its binding is retained as `dispatch_payload_binding` in the launch record.
-When the source tuple contains the current implementation report, the launch context also
-names `before_verifier: <readiness.json>` from the existing report preflight. The dispatch reads
-that report's attempted-card set and checks complete receipt attribution and required readings
-again before opening a log or transport. Missing scope evidence starts no verifier. The readiness
-head must equal the protected request's HEAD; protected review/outcome sources without an
-implementation report retain their existing route.
+For an implementation verifier, supply `before_verifier: <readiness.json>` in launch context;
+`references/report-draft-preflight.md` defines the mandatory pre-dispatch check.
 `tools/protected_runtime_record.py --dispatch-calls <calls.json>` copies that binding into a
 `direct-protected-admission-v2` record, and `--validate <record> --root <target>` re-reads every
 source row at `expected_base`, refusing a stale byte count or digest; a

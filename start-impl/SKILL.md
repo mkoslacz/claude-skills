@@ -104,7 +104,7 @@ Record every open target `IV-nn` in `O(n)`. While measured dirty cards remain, r
 same-guide selection first; the IV stays open. Only after those cards are clean may the oracle
 admit the exact IV guide.
 
-For a reader defect adjudicated by that head, use the same-guide supplement in
+If that head adjudicates a reader defect, use the same-guide supplement in
 `references/measurement-corrections.md` during this repair. It admits only the adjudicated reader
 edit, preserves acceptance and requires independent verification; it never closes the IV.
 

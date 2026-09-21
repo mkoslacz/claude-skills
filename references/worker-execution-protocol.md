@@ -389,19 +389,15 @@ When you did not commit, say so in the workstream report and list the files you 
 ### Step 7: If the root cause is massive
 
 Ask before a layer rewrite or new architecture; the scope decision is material.
-Connecting an existing module to its production caller is ordinary implementation when the
-accepted behavior requires it. Name the actual layer/contract change before invoking this gate;
-missing wiring alone neither proves an architecture change nor justifies a no-op.
+Wiring an existing module is ordinary implementation; name an actual layer/contract change to
+invoke this gate. Missing wiring alone never justifies a no-op.
 
 ### When you're stuck
 
 - Unclear card → read its source report; code conflict → trust code and note the deviation.
-- Incomplete Scope → trace the Source finding's input, mechanism, production call and observable
-  result; report the exact missing paths, blocked finding/card, required change, dependency owner
-  and integration owner. Escalate that concrete plan defect before repeating the same work in a
-  later round. Preserve immutable guides: use an explicit successor or admitted supplement, never
-  silently broaden file ownership. A terminal no-op receipt records unchanged bytes, not completion;
-  without evidence of all acceptance conditions, report blocked/failed and the needed scope correction.
+- Incomplete Scope → name the blocked finding/card, missing paths, required change and dependency/
+  integration owners. Escalate before retrying; correct scope explicitly without rewriting immutable
+  guides. A no-op receipt proves unchanged bytes, not completion: unmet acceptance is blocked/failed.
 - Impossible (missing dependency/API) → mark ❌ and move on. An impossible card is not a hard card and never escalates.
 - Card failed at its rung but is not impossible → re-attempt it at the next calibrated rung, once, per
   `references/runtime-execution.md` Step 2; if it fails there too, mark ❌ and report both attempts.
