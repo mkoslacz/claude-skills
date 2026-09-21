@@ -104,6 +104,10 @@ Record every open target `IV-nn` in `O(n)`. While measured dirty cards remain, r
 same-guide selection first; the IV stays open. Only after those cards are clean may the oracle
 admit the exact IV guide.
 
+For a reader defect adjudicated by that head, use the same-guide supplement in
+`references/measurement-corrections.md` during this repair. It admits only the adjudicated reader
+edit, preserves acceptance and requires independent verification; it never closes the IV.
+
 - `feedback_path=exact`: one exact committed report; no latest/glob/directory/timestamp inference.
 - `feedback_guide=current`: Source, Handoff, and card rows belong to the exact guide.
 - `feedback_head=current`: the report is the current head, not stale, unrelated, ambiguous, reused,
@@ -139,19 +143,14 @@ The prelude this replaced required printing the verification-report path before 
 printed line proved nothing a fresh process cannot be handed directly. The path is now the third
 argument, which a validator reads instead of a caller printing it.
 
-### Divergent blocked-ledger admission
+### Restore before admission
 
-A divergent ledger has no pointer/serial chain. Before direct
-`/start-impl`, derive immutable Markdown/Git facts, caller-derived `ContinuationResumeScope`
-(Goal tuple/roots/bound/cards/findings), fresh `O(0)`; call
-`DeliveryPhaseMachine.rehydrate_continuation` on a clean round-zero bootstrap.
-It adopts cost/provenance only: derives spent count; the verification-chain head,
-outcomes, target IVs, and global checks remain empty. A manual `delivery_round = 6` or copied head is
-refused; a serial ledger replays normally.
-
-Cycle A's existing 19-card `docs/impl-guides/session-learnings-impl-guide-20260819-1620.md`
-guide begins attempt 7 of 12 without changing source scope. Only its `6/12` snapshot permits usual
-`begin_implementation_attempt` admission.
+Read `references/package-intake.md` when resuming a cycle. `round_close.py replay` only
+bootstraps carried historical cost through `ContinuationResumeScope` and
+`DeliveryPhaseMachine.rehydrate_continuation`; it imports no verification-chain head or outcomes.
+An active guide with completed reports uses `round_close.py resume --root <repo> --guide <guide>
+--verification <exact head> --ledger <ledger>` to reconstruct its rounds and dirty subset first.
+Never reset cost or copy a head onto a bootstrap to admit another attempt.
 
 ## BEFORE YOU START
 
@@ -615,7 +614,9 @@ card whose named artifact is neither present nor deviated may not be recorded `i
 
 The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two.
 
-Before any verifier launch, the orchestrator runs `python3 <resolved-toolkit>/tools/round_evidence.py admitted-state --probe …` against current HEAD with the round's collection; it must exit 0, and a refusal is repaired by a capture to HEAD and a re-collect before launch, never discovered by the verifier.
+Before verifier launch, run `python3 <resolved-toolkit>/tools/round_evidence.py admitted-state
+--probe --guide <guide> --cards <attempted IDs> …` at current HEAD. Require exit 0; repair missing
+card receipts or stale writer evidence, then re-collect before launch.
 
 - **Verify next:** in a fresh session run
   `/impl-verify {guide} {latest-impl-report}` using this exact implementation-report path; never

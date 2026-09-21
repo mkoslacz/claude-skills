@@ -225,21 +225,31 @@ def source_errors(
             return [
                 f"{role} Source tuple member is not an exact repository-relative Markdown path: {source_path}"
             ]
+    canonical = _guard()._canonical_artifact_path
+
+    def same_tuple(value: str | None, expected: Sequence[str]) -> bool:
+        try:
+            return [canonical(item) for item in _tuple(value or "")] == [
+                canonical(item) for item in expected
+            ]
+        except DraftError:
+            return False
+
     errors = []
     for label, expected in zip(labels, sources, strict=False):
         value = _field(moment, label)
-        if value not in {expected, f"`{expected}`"}:
+        if value is None or canonical(value.strip("`")) != canonical(expected):
             errors.append(f"{heading} {label} differs from Source tuple")
     wanted = sources[:1] if role == "implementation" else sources
     source = _field(_section(lines, "## Handoff"), "Source", bold=False)
-    if source != ", ".join(f"`{item}`" for item in wanted):
+    if not same_tuple(source, wanted):
         errors.append("Handoff Source differs from Source tuple")
-    if source_reports is not None:
-        expected_reports = ", ".join(f"`{item}`" for item in source_reports)
-        if _field(moment, "Source reports") != expected_reports:
-            errors.append(
-                "Source reports differs from the supplied authoritative source-report tuple"
-            )
+    if source_reports is not None and not same_tuple(
+        _field(moment, "Source reports"), source_reports
+    ):
+        errors.append(
+            "Source reports differs from the supplied authoritative source-report tuple"
+        )
     return errors
 
 
@@ -341,7 +351,32 @@ def verifier_readiness_errors(
         "required_readings",
     }:
         return ["before-verifier needs admitted_head, collection and required_readings"]
+    guard = _guard()
+    canonical = guard._canonical_artifact_path
+    artifact, _ = guard._artifact_from_text(artifact_path, text)
     errors: list[str] = []
+    sources = [
+        line.removeprefix("**Source:** ")
+        for line in _visible(text)
+        if line.startswith("**Source:** ")
+    ]
+    if sources:
+        try:
+            source_tuple = _tuple(sources[0])
+            if len(sources) != 1 or len(source_tuple) != 2:
+                raise DraftError("implementation needs one two-member Source tuple")
+            foreign = [
+                card
+                for card in artifact.results
+                if card.rpartition("#")[0] != canonical(source_tuple[0])
+            ]
+            if foreign:
+                errors.append(
+                    "Card results name a different source guide: "
+                    + ", ".join(sorted(foreign))
+                )
+        except DraftError as error:
+            errors.append(str(error))
     head = readiness["admitted_head"]
     if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
         errors.append("before-verifier admitted_head must be a full commit SHA")
@@ -349,7 +384,12 @@ def verifier_readiness_errors(
         try:
             if git(root, "rev-parse", "HEAD").decode().strip() != head:
                 raise RoundEvidenceError("admitted_head is not the current HEAD")
-            writers = collection_reaches(root, readiness["collection"], head)
+            writers = collection_reaches(
+                root,
+                readiness["collection"],
+                head,
+                required_cards=list(artifact.results),
+            )
             report = PurePosixPath(artifact_path)
             local = root / report
             if (
@@ -384,8 +424,6 @@ def verifier_readiness_errors(
         ) as error:
             errors.append(f"before-verifier writer provenance: {error}")
 
-    guard = _guard()
-    artifact, _ = guard._artifact_from_text(artifact_path, text)
     required = readiness["required_readings"]
     if not isinstance(required, list):
         return [
@@ -421,6 +459,7 @@ def verifier_readiness_errors(
         ):
             errors.append("required reading fields must be nonempty strings")
             continue
+        card = canonical(card)
         if card not in artifact.results:
             errors.append(f"required reading card is outside Card results: {card}")
             continue
@@ -434,7 +473,7 @@ def verifier_readiness_errors(
             for row in table_rows[1:]
             if evidence_column is not None
             and len(row) > evidence_column
-            and row[0].strip("`") == card
+            and canonical(row[0].strip("`")) == card
         ]
         card_id = card.rsplit("#", 1)[-1]
         for index, token in enumerate(tokens):

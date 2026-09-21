@@ -530,6 +530,276 @@ def measurement_correction_errors(root: Path, guide_path: str, guide: str) -> li
     return errors
 
 
+def repair_measurement_corrections(
+    root: Path, guide_path: str, verification_path: str, supplement_path: str
+) -> tuple[dict[str, str], ...]:
+    """Read an immutable permission supplement; never import a card verdict.
+
+    The admitted IV supplies the entire change instruction. A performer cannot
+    choose a narrower quotation which omits a surviving product requirement.
+    """
+    from tools.report_preflight import _field, _guard, _visible, admission_payload
+    from tools.protected_runtime_record import validate_record_bytes
+
+    guard = _guard()
+    canonical = guard._canonical_artifact_path
+    loaded: dict[str, tuple[Any, str]] = {}
+
+    def artifact(path: str) -> tuple[Any, str]:
+        if (
+            not isinstance(path, str)
+            or Path(path).is_absolute()
+            or ".." in Path(path).parts
+            or "\\" in path
+            or not path.endswith(".md")
+        ):
+            raise RoundEvidenceError(
+                f"measurement repair needs an exact artifact: {path}"
+            )
+        if path not in loaded:
+            target = root / path
+            if not target.exists() and path.startswith(
+                ("docs/audits/", "docs/impl-guides/")
+            ):
+                target = root / path.replace("docs/", "docs/plumbrule/", 1)
+            if target.is_symlink() or not target.resolve().is_relative_to(
+                root.resolve()
+            ):
+                raise RoundEvidenceError(
+                    f"measurement repair artifact escapes repository: {path}"
+                )
+            actual = target.relative_to(root).as_posix()
+            content = target.read_text()
+            if git(root, "show", f"HEAD:{actual}").decode() != content:
+                raise RoundEvidenceError(
+                    f"measurement repair evidence is not committed unchanged: {path}"
+                )
+            additions = (
+                git(root, "log", "--diff-filter=A", "--format=%H", "--", actual)
+                .decode()
+                .splitlines()
+            )
+            if (
+                not additions
+                or git(root, "show", f"{additions[-1]}:{actual}").decode() != content
+            ):
+                raise RoundEvidenceError(
+                    f"measurement repair immutable artifact was rewritten: {path}"
+                )
+            defects: list[str] = []
+            parsed = guard.parse_artifact(root, target, defects)
+            if defects or parsed.errors:
+                raise RoundEvidenceError("; ".join(defects + parsed.errors))
+            loaded[path] = parsed, content
+        return loaded[path]
+
+    guide, _ = artifact(guide_path)
+    report, report_text = artifact(verification_path)
+    _, supplement = artifact(supplement_path)
+    if canonical(supplement_path) in {
+        canonical(guide_path),
+        canonical(verification_path),
+    }:
+        raise RoundEvidenceError(
+            "measurement repair needs a new supplement, never a history edit"
+        )
+    payload, defects = admission_payload(report_text, allow_legacy_prose=True)
+    moment = guard._section(_visible(report_text), "## Verification moment")
+    declared_guide = (_field(moment, "Impl guide") or "").strip("` ")
+    if canonical(declared_guide) != canonical(guide_path):
+        raise RoundEvidenceError(
+            "measurement repair IV report belongs to another guide"
+        )
+    commit = _field(moment, "Commit") or ""
+    matched = re.match(r"`?([0-9a-f]{40})(?:`|\s|$)", commit)
+    if matched is None:
+        defects.append("independent IV has no exact verification Commit")
+    if payload is not None:
+        defects.extend(
+            validate_record_bytes(
+                payload, admitted_head=matched[1] if matched else None, root=root
+            )
+        )
+    if defects:
+        raise RoundEvidenceError(
+            "independent measurement adjudication admission: " + "; ".join(defects)
+        )
+    lines = _visible(supplement)
+    heading = "## Repair measurement corrections"
+    header = ["Source", "Card", "Adjudication", "Reader scope", "Preserved acceptance"]
+    rows = [guard._cells(line) for line in guard._section(lines, heading)]
+    rows = [
+        row
+        for row in rows
+        if row and not all(re.fullmatch(r":?-+:?", cell) for cell in row)
+    ]
+    if lines.count(heading) != 1 or not rows or rows[0] != header or len(rows) < 2:
+        raise RoundEvidenceError(
+            "Repair measurement corrections needs the exact five-column table"
+        )
+    finding_rows = {
+        cells[0]: cells
+        for line in guard._finding_sections(_visible(report_text))
+        if len(cells := guard._cells(line)) == 7 and cells[0].startswith("IV-")
+    }
+    result: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for row in rows[1:]:
+        if len(row) != len(header):
+            raise RoundEvidenceError("measurement repair table has a malformed row")
+        source, card, adjudication = (cell.strip("` ") for cell in row[:3])
+        reader_scope, preserved = row[3:]
+        refs = [guard._extract_refs(value) for value in (source, card, adjudication)]
+        if any(len(values) != 1 for values in refs):
+            raise RoundEvidenceError(
+                "measurement repair requires exact source, card and IV refs"
+            )
+        source, card, adjudication = (values[0] for values in refs)
+        if preserved != "source requirement; at_target; all other acceptance conjuncts":
+            raise RoundEvidenceError(
+                "measurement repair cannot weaken product acceptance"
+            )
+        if adjudication.rpartition("#")[0] != canonical(verification_path):
+            raise RoundEvidenceError(
+                "measurement repair requires the exact independent IV head"
+            )
+        iv_id = adjudication.rpartition("#")[2]
+        finding = finding_rows.get(iv_id)
+        if (
+            iv_id not in report.findings
+            or finding is None
+            or finding[1].lower() != "probe defect"
+        ):
+            raise RoundEvidenceError(
+                "measurement repair requires an independent probe-defect IV"
+            )
+        exact_cards = [item for item in guide.cards if item.key == card]
+        if len(exact_cards) != 1 or card.rpartition("#")[2] not in guard._bare_ids(
+            finding[3]
+        ):
+            raise RoundEvidenceError(
+                "measurement repair card is not the IV's exact guide card"
+            )
+        if source not in exact_cards[0].sources:
+            raise RoundEvidenceError("measurement repair must retain the card's source")
+        source_reports = [
+            canonical(path)
+            for path in re.findall(
+                r"docs/[^\s`;,()]+\.md",
+                _field(_visible(report_text), "Source reports") or "",
+            )
+        ]
+        if source.rpartition("#")[0] not in source_reports:
+            raise RoundEvidenceError(
+                "measurement repair source is absent from the IV source reports"
+            )
+        source_id = source.rpartition("#")[2]
+        source_artifact, _ = artifact(source.rpartition("#")[0])
+        problem_ids = re.findall(
+            r"\b(?:OP|CR|LCR|PR|UX|CONV|LEG|VAULT|EFF)-\d+\b", finding[5]
+        )
+        if (
+            source_id not in source_artifact.findings
+            or not problem_ids
+            or problem_ids[0] != source_id
+        ):
+            raise RoundEvidenceError(
+                "measurement repair source is not the adjudicated requirement"
+            )
+        if reader_scope != finding[4]:
+            raise RoundEvidenceError(
+                "measurement repair reader scope differs from independent IV"
+            )
+        if (source, card) in seen:
+            raise RoundEvidenceError(
+                "competing measurement repairs for one card/source"
+            )
+        seen.add((source, card))
+        result.append(
+            {
+                "supplement": canonical(supplement_path),
+                "source": source,
+                "card": card,
+                "adjudication": adjudication,
+                "reader_scope": reader_scope,
+                "adopted_reading": finding[6],
+                "preserved_acceptance": preserved,
+            }
+        )
+    return tuple(result)
+
+
+def effective_repair_guide(guide: str, corrections: Sequence[Mapping[str, str]]) -> str:
+    """Project exact IV reader-file ownership into agent lines, without rewriting a guide."""
+    result = guide
+    for correction in corrections:
+        card = tier.normalise_card(correction["card"].rpartition("#")[2])
+        reader = re.match(r"`([^`]+?)(?:::|`)", correction["reader_scope"])
+        if reader is None:
+            raise RoundEvidenceError(
+                "adjudicated reader scope must begin with one exact backticked file"
+            )
+        path = reader[1]
+        if (
+            Path(path).is_absolute()
+            or ".." in Path(path).parts
+            or not Path(path).suffix
+        ):
+            raise RoundEvidenceError(
+                "adjudicated reader file is not repository-relative"
+            )
+        owners = [
+            agent
+            for agent in tier.read_plan(guide)
+            if card in {tier.normalise_card(c) for c in agent.cards}
+        ]
+        if len(owners) != 1:
+            raise RoundEvidenceError(
+                f"measurement repair needs one planned owner for {card}"
+            )
+        entry = re.search(
+            rf"^- \*\*{re.escape(owners[0].name)}\b.*?(?=^- \*\*Agent|^##|\Z)",
+            result,
+            re.M | re.S,
+        )
+        if entry is None:
+            raise RoundEvidenceError("measurement repair owner has no agent entry")
+
+        def append_reader(found: re.Match[str], reader_path: str = path) -> str:
+            return found[1] + f", `{reader_path}`" + found[2]
+
+        amended, count = re.subn(
+            r"( — files: .*?)( — complexity:)",
+            append_reader,
+            entry[0],
+            count=1,
+            flags=re.S,
+        )
+        if not count:
+            raise RoundEvidenceError(
+                "measurement repair owner has no mechanical files cell"
+            )
+        result = result[: entry.start()] + amended + result[entry.end() :]
+    return result
+
+
+def repair_guide_text(
+    root: Path, guide: Path, supplement: str | None, verification: str | None
+) -> str:
+    if (supplement is None) != (verification is None):
+        raise RoundEvidenceError(
+            "measurement repair needs both supplement and verification"
+        )
+    text = guide.read_text()
+    if supplement is None or verification is None:
+        return text
+    guide_path = guide.resolve().relative_to(root.resolve()).as_posix()
+    corrections = repair_measurement_corrections(
+        root.resolve(), guide_path, verification, supplement
+    )
+    return effective_repair_guide(text, corrections)
+
+
 def append_failure_row(
     register: Path, diagnosis: Mapping[str, Any], observed_against: str
 ) -> str:
@@ -1004,8 +1274,14 @@ def declare(
     calls: Sequence[Mapping[str, Any]],
     output: Path,
     cards: Sequence[str] | None = None,
+    *,
+    measurement_repairs: str | None = None,
+    verification: str | None = None,
 ) -> dict[str, Any]:
     guide_text = guide.read_text()
+    if measurement_repairs is not None or verification is not None:
+        root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
+        guide_text = repair_guide_text(root, guide, measurement_repairs, verification)
     # Read the final cards again at launch: a reviewer may have expanded Scope
     # after the execution plan was composed. Reuse the editable-plan admission
     # rather than waiting for the writer's already-produced bytes to be refused.
@@ -1410,15 +1686,112 @@ def generate_round(
     return result
 
 
+def admission_cards(guide: str, cards: Sequence[str] | None = None) -> list[str]:
+    """Resolve a verifier's explicit scope from its guide and admitted subset."""
+    planned = required_card_ids(
+        [card for agent in tier.read_plan(guide) for card in agent.cards]
+    )
+    selected = planned if cards is None else required_card_ids(cards)
+    outside = selected - planned
+    if outside:
+        raise RoundEvidenceError(
+            "required cards are outside the guide plan: " + ", ".join(sorted(outside))
+        )
+    return sorted(selected)
+
+
+def required_card_ids(cards: Sequence[str]) -> set[str]:
+    """Read card IDs from an explicit execution scope, never from its receipts."""
+    result = set()
+    guides = set()
+    for card in cards:
+        identifier = card.rsplit("#", 1)[-1] if isinstance(card, str) else ""
+        if not re.fullmatch(r"IMPL-\d+", identifier):
+            raise RoundEvidenceError(f"invalid required card: {card!r}")
+        if "#" in card:
+            guides.add(card.rsplit("#", 1)[0])
+        result.add(tier.normalise_card(identifier))
+    if len(guides) > 1:
+        raise RoundEvidenceError(
+            "card coverage cannot combine different guide identities"
+        )
+    if not result:
+        raise RoundEvidenceError("card coverage needs a nonempty execution scope")
+    return result
+
+
+def collection_card_coverage(
+    collected: Mapping[str, Any], required_cards: Sequence[str]
+) -> None:
+    """Bind all required cards to their collected, non-integration writers.
+
+    Git's union can start at a later wave and still be complete from that base.
+    Its completeness therefore says nothing about cards from earlier waves. The
+    separate scope comes from the report or the guide/selected repair, never from
+    the collection that is being checked. Legal no-op and retained receipts keep
+    their original attribution; Git still validates their delivered bytes.
+    """
+    required = required_card_ids(required_cards)
+    manifest = collected.get("manifest", {})
+    entries = manifest.get("workers") if isinstance(manifest, Mapping) else None
+    if not isinstance(entries, list) or not entries:
+        raise RoundEvidenceError("card coverage needs the collected ownership manifest")
+    attribution: dict[str, dict[str, list[str]]] = {}
+    integration: set[str] = set()
+    for entry in entries:
+        normalized, errors = normalize_ownership([entry])
+        if errors:
+            raise RoundEvidenceError("card attribution: " + "; ".join(errors))
+        owner = next(iter(normalized))
+        if owner in attribution:
+            raise RoundEvidenceError(f"duplicate card manifest owner: {owner!r}")
+        attribution[owner] = normalized[owner]
+        if entry.get("role") == "integration":
+            integration.add(owner)
+            if normalized[owner]["cards"]:
+                raise RoundEvidenceError(
+                    f"integration writer {owner!r} cannot supply card receipts"
+                )
+    receipts = collected["receipts"]
+    if {row["owner"] for row in receipts} != set(attribution):
+        raise RoundEvidenceError("card manifest owners differ from terminal receipts")
+    covered: dict[str, str] = {}
+    for receipt in receipts:
+        owner = receipt["owner"]
+        own = attribution[owner]
+        if sorted(receipt["cards"]) != sorted(own["cards"]) or sorted(
+            receipt["actual_changed_paths"]
+        ) != sorted(own["owned_paths"]):
+            raise RoundEvidenceError(
+                f"writer {owner!r} card/path attribution differs from collected manifest"
+            )
+        if owner in integration:
+            continue
+        for card in required_card_ids(own["cards"]):
+            if card in covered:
+                raise RoundEvidenceError(
+                    f"card {card} is attributed to more than one writer: "
+                    f"{covered[card]!r}, {owner!r}"
+                )
+            covered[card] = owner
+    missing = required - covered.keys()
+    if missing:
+        raise RoundEvidenceError("missing card receipts: " + ", ".join(sorted(missing)))
+
+
 def collection_reaches(
-    root: Path, collected: Mapping[str, Any], head: str
+    root: Path,
+    collected: Mapping[str, Any],
+    head: str,
+    *,
+    required_cards: Sequence[str] | None = None,
 ) -> list[Any]:
     """Derive the collection side of admission and return its writer projection.
 
     The projection must be the receipts themselves, the writer union must produce
-    exactly the tree at ``head``, and every closeout must be clean. This is the
-    whole of what a probe can check before a verifier exists, and the full form
-    checks nothing else about the collection.
+    exactly the tree at ``head``, and every closeout must be clean. Verifier
+    launch additionally supplies the execution's required cards; the optional
+    form remains the historical Git-only freshness read, never proof of scope.
     """
     writers = collected["writers"]
     if [row["terminal_receipt"] for row in writers] != sorted(
@@ -1428,6 +1801,8 @@ def collection_reaches(
             "collected writer projection differs from terminal receipts"
         )
     validate_writer_provenance(root, collected["receipts"], admitted_head=head)
+    if required_cards is not None:
+        collection_card_coverage(collected, required_cards)
     return list(writers)
 
 
@@ -1447,6 +1822,8 @@ def merge_collections(
         raise RoundEvidenceError("admission needs at least one collection")
     writers: list[Any] = []
     receipts: list[Any] = []
+    manifests: list[Any] = []
+    complete_manifests = True
     seen: set[str] = set()
     for one in collections:
         for writer in one["writers"]:
@@ -1458,14 +1835,27 @@ def merge_collections(
             seen.add(owner)
             writers.append(writer)
         receipts.extend(one["receipts"])
-    return {
+        manifest = one.get("manifest", {})
+        entries = manifest.get("workers") if isinstance(manifest, Mapping) else None
+        if isinstance(entries, list):
+            manifests.extend(entries)
+        else:
+            complete_manifests = False
+    result: dict[str, Any] = {
         "writers": sorted(writers, key=lambda row: row["owner"]),
         "receipts": receipts,
     }
+    if complete_manifests:
+        result["manifest"] = {"workers": manifests}
+    return result
 
 
 def admitted_probe(
-    root: Path, collected: Mapping[str, Any] | Sequence[Mapping[str, Any]], head: str
+    root: Path,
+    collected: Mapping[str, Any] | Sequence[Mapping[str, Any]],
+    head: str,
+    *,
+    required_cards: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Answer the collection half of admission with no verifier record at all.
 
@@ -1489,7 +1879,9 @@ def admitted_probe(
         "expected_base": head,
         "execution_owner": "probe",
         "verdict_owner": "probe",
-        "writers": collection_reaches(root, merge_collections(collected), head),
+        "writers": collection_reaches(
+            root, merge_collections(collected), head, required_cards=required_cards
+        ),
     }
 
 
@@ -1501,6 +1893,8 @@ def admitted_state(
     execution_owner: str,
     verdict_owner: str,
     orchestrator_runtime: str | None = None,
+    *,
+    required_cards: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Project the collection(s) and verifier's own native record into admission.
 
@@ -1516,7 +1910,9 @@ def admitted_state(
         orchestrator_runtime=orchestrator_runtime,
     ).adapter.read_verifier(native)
     head = git(root, "rev-parse", "HEAD").decode().strip()
-    writers = collection_reaches(root, merge_collections(collected), head)
+    writers = collection_reaches(
+        root, merge_collections(collected), head, required_cards=required_cards
+    )
     return {
         "canonical_cwd": str(root.resolve()),
         **(
@@ -1621,8 +2017,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             "--observed-against",
             help="the artifact or commit the refusal was observed against",
         )
+    correction = commands.add_parser("measurement-repair")
+    correction.add_argument("--root", type=Path, required=True)
+    correction.add_argument("--guide", required=True)
+    correction.add_argument("--verification", required=True)
+    correction.add_argument("--supplement", required=True)
+    for command in (declaration, collection, dry_run):
+        command.add_argument(
+            "--measurement-repairs",
+            help="exact committed same-guide reader repair supplement",
+        )
+        command.add_argument(
+            "--verification", help="exact admitted independent feedback report"
+        )
     admission = commands.add_parser("admitted-state")
     admission.add_argument("--root", type=Path, required=True)
+    admission.add_argument("--guide", type=Path)
+    admission.add_argument(
+        "--cards",
+        help="exact admitted repair subset; omitted means every card in the guide plan",
+    )
     admission.add_argument(
         "--collected",
         type=Path,
@@ -1668,6 +2082,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
         missing = [name for name, value in required if value is None]
+        if args.guide is None:
+            missing.append("--guide")
         if missing:
             admission.error(f"admitted-state needs {', '.join(missing)}")
     register = getattr(args, "failure_register", None)
@@ -1678,7 +2094,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "declare":
             result = declare(
-                args.guide, args.wave, read_calls(args.calls), args.output, cards
+                args.guide,
+                args.wave,
+                read_calls(args.calls),
+                args.output,
+                cards,
+                measurement_repairs=args.measurement_repairs,
+                verification=args.verification,
             )
         elif args.command == "capture":
             result = capture(
@@ -1692,7 +2114,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "collect":
             result = generate_round(
                 args.root,
-                args.guide.read_text(),
+                repair_guide_text(
+                    args.root, args.guide, args.measurement_repairs, args.verification
+                ),
                 args.wave,
                 [json.loads(path.read_text()) for path in args.capture],
                 args.admitted_head,
@@ -1702,7 +2126,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 parse_integration_repairs(args.integration_repair),
             )
         elif args.command == "plan-admission":
-            guide_text = args.guide.read_text()
+            guide_text = repair_guide_text(
+                args.root, args.guide, args.measurement_repairs, args.verification
+            )
             result = plan_admission(guide_text, args.wave)
             if "## Measurement corrections" in guide_text:
                 guide_path = (
@@ -1724,9 +2150,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 1
+        elif args.command == "measurement-repair":
+            result = {
+                "measurement_corrections": repair_measurement_corrections(
+                    args.root, args.guide, args.verification, args.supplement
+                )
+            }
         elif args.probe:
             collected = [json.loads(path.read_text()) for path in args.collected]
-            result = admitted_probe(args.root, collected, args.head)
+            result = admitted_probe(
+                args.root,
+                collected,
+                args.head,
+                required_cards=admission_cards(args.guide.read_text(), cards),
+            )
             if args.output is not None:
                 with args.output.open("x", encoding="utf-8") as stream:
                     stream.write(canonical_json(result))
@@ -1740,6 +2177,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.execution_owner,
                 args.verdict_owner,
                 args.orchestrator_runtime,
+                required_cards=admission_cards(args.guide.read_text(), cards),
             )
             with args.output.open("x", encoding="utf-8") as stream:
                 stream.write(canonical_json(result))

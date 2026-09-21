@@ -50,12 +50,42 @@ The records this mode requires, at minimum:
 
 **This table is open.** A record added later takes one row and inherits every rule below unchanged.
 
-On resume, the iteration ledger's newest `Delivery round` cell is the only cost the phase machine
-adopts. `python3 <resolved-toolkit>/tools/round_close.py replay` binds that committed blob — its
-path, commit and digest — through `DeliveryPhaseMachine.rehydrate_committed_ledger_cost`, keeps
-every prior verdict, predecessor and verification head unavailable, and checks the next attempt
-against the existing bound before any launch; a ledger with staged or working-tree changes, or one
-whose cycle plan differs from the current package, refuses rather than resuming.
+`round_close.py replay` is a **cost-only bootstrap** for a fresh current guide, including a
+metadata successor: it imports the committed ledger's historical count and no verdict. It refuses
+once current delivery reports exist. Repeating bootstrap after verification would erase verified
+cards and restart work; it is not resume.
+
+For a completed current same-guide chain use the read-only command:
+
+```bash
+python3 <resolved-toolkit>/tools/round_close.py resume --root <repo> --guide <guide> \
+  --verification <exact-current-verification-report> --ledger <absolute-ledger-path>
+```
+
+The first committed ledger observation supplies historical cost; linked implementation and
+independently admitted verification reports replay ordinary phase transitions through the exact
+head. Each pair must name the same Goal package, guide, attempted set, prior head and delivery
+round; the chain must cover baseline + 1 through the ledger's current cost. The output preserves
+cumulative verified cards, dirty selection, open IVs and the next round, but does not launch or
+admit an attempt. It reconstructs prior open sets by reversing the committed exact left/entered
+deltas from the current guard reading, checks every recorded cardinality/digest (retaining legacy
+physical spelling for historical digest checks), and replays each observation through
+`record_iteration`. The next observation therefore keeps its ordinal and stall history. A report correction explicitly superseding an earlier report with the same
+attempted set and result commit is one attempt. Physical `docs/plumbrule/{audits,impl-guides}`
+paths and bare aliases share the guard's identity for comparisons, sets and digests; filesystem
+and Git reads still use the unique physical path. Uncommitted evidence, ambiguous roots, missing
+independent admission, changed package identity or a cost gap refuses. Other guide transitions and
+interrupted verification use their existing typed oracle transitions; never replace them with a
+cost-only bootstrap. New independent verification records `**Global checks:** full regression,
+quality gates, holistic audit` only for checks whose evidence it actually measured; legacy reports
+are read from their Dashboard test totals, Handoff gate exit/stage count and Holistic audit.
+
+A repair implementation report names its immutable `**Measurement repair supplement:**` path;
+the subsequent verification records `## Repair measurement verification` with `Adjudication`,
+`Outcome`, `Evidence` columns and `checked` per independently re-measured IV. Resume validates the
+supplement against the previous admitted head and feeds these checks to the same executable
+correction contract. No original guide/report is edited to make resume work.
+
 Nothing in this section is phrased as "the three records", no rule is restated once per record, and
 the `Read back by the loop` column is where a record that is pure evidence says so. A reader adding
 a fourth record adds a row, never a section.

@@ -61,13 +61,20 @@ that card's Evidence cell or its detailed `### IMPL-nn` section. An empty list m
 have no recording obligations, never that their results were omitted. Presence is mechanical;
 truth and completeness against the original cards remain the independent owner's judgment.
 
-The existing `collection_reaches` proves the complete terminal writer union at that HEAD,
-and preflight binds the exact report path and bytes to both HEAD and its own writer receipt.
+The existing `collection_reaches` proves the complete terminal writer union at that HEAD and,
+given the report's attempted-card set, requires a manifest-matched receipt for every card.
+Integration receipts cannot cover cards; a union that starts at the last wave cannot hide the
+earlier waves' missing receipts. Selective repair requires only its attempted cards; legal no-op
+and evidence admitted for reuse retain their own card receipts and Git provenance. Preflight
+binds the exact report path and bytes to both HEAD and its own writer receipt.
 Only the Card results Evidence cell or visible card detail counts; unrelated tables and hidden
 comments cannot supply a recording. Missing receipts or readings return local
 diagnostics before semantic launch. Do not generate receipts from report prose. Keep the input
 with the round's existing evidence if retained; it is not a new state store. The subsequent
 protected admission still checks independence, runtime, ownership and native launch evidence.
+For a protected `codex_thread.py` implementation verifier, set the launch context's
+`before_verifier` to this existing readiness file. The dispatcher derives the current report
+from its bound original source tuple and repeats the same check before starting a thread.
 
 ## Evidence-only repair
 

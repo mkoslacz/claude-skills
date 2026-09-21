@@ -485,7 +485,7 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(dispatch["payload_bytes"], len(prompt))
         self.assertEqual(
             [row["path"] for row in dispatch["source_tuple"]],
-            ["guide.md", "implementation-report.md"],
+            ["docs/impl-guides/guide.md", "implementation-report.md"],
         )
         self.assertEqual(dispatch["native_message"], "opaque")
         self.assertEqual(set(call).intersection({"agent"}), set())
@@ -577,6 +577,59 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(retained["payload_sha256"], hashlib.sha256(sent).hexdigest())
         self.assertEqual(retained["payload_bytes"], len(sent))
 
+    def test_missing_card_evidence_refuses_before_any_verifier_transport(self):
+        def omit_card_receipt(metadata):
+            path = Path(metadata["before_verifier"])
+            ready = json.loads(path.read_text())
+            collection = ready["collection"]
+            for entry in collection["manifest"]["workers"]:
+                entry["cards"] = []
+                entry["role"] = "integration"
+            for receipt in collection["receipts"]:
+                receipt["cards"] = []
+            for writer in collection["writers"]:
+                writer["terminal_receipt"]["cards"] = []
+            path.write_text(json.dumps(ready))
+
+        for name, mutation, diagnostic in (
+            ("missing-card", omit_card_receipt, "missing card receipts: IMPL-1"),
+            (
+                "missing-readiness",
+                lambda metadata: metadata.pop("before_verifier"),
+                "needs before_verifier readiness path",
+            ),
+        ):
+            with self.subTest(name=name), redirect_stderr(io.StringIO()) as stderr:
+                status, transport, record = self.protected_main_case(
+                    name, mutate_context=mutation
+                )
+            self.assertEqual(status, 1)
+            self.assertIn(diagnostic, stderr.getvalue())
+            transport.assert_not_called()
+            record.assert_not_called()
+
+    def test_omitted_report_guide_refuses_before_verifier_transport(self):
+        def omit_guide_and_bind_payload(metadata):
+            request = metadata["protected_dispatch"]
+            request["source_paths"] = ["implementation-report.md"]
+            payload, binding = context_packet.protected_payload(request)
+            directory = Path(metadata["before_verifier"]).parent
+            (directory / "verifier-prompt.txt").write_bytes(payload)
+            (directory / "verifier-payload-binding.json").write_text(
+                json.dumps(binding)
+            )
+
+        with redirect_stderr(io.StringIO()) as stderr:
+            status, transport, record = self.protected_main_case(
+                "omitted-guide", mutate_context=omit_guide_and_bind_payload
+            )
+        self.assertEqual(status, 1)
+        self.assertIn(
+            "Source guide is absent from protected source tuple", stderr.getvalue()
+        )
+        transport.assert_not_called()
+        record.assert_not_called()
+
     def test_protected_main_binds_on_demand_original_route_before_transport(self):
         status, transport, record_launch = self.protected_main_case(
             "on-demand-binding",
@@ -591,7 +644,7 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(retained["payload_sha256"], hashlib.sha256(sent).hexdigest())
         self.assertEqual(
             [row["path"] for row in retained["source_tuple"]],
-            ["guide.md", "implementation-report.md"],
+            ["docs/impl-guides/guide.md", "implementation-report.md"],
         )
 
     def test_protected_main_refuses_each_invalid_binding_before_transport(self):
@@ -620,9 +673,9 @@ class CodexThreadTests(unittest.TestCase):
             (
                 "changed-source",
                 {
-                    "mutate_target": lambda root: (root / "guide.md").write_text(
-                        "changed", encoding="utf-8"
-                    )
+                    "mutate_target": lambda root: (
+                        root / "docs/impl-guides/guide.md"
+                    ).write_text("changed", encoding="utf-8")
                 },
                 None,
                 "PROTECTED_TARGET_CHANGED_AFTER_PREPARATION",

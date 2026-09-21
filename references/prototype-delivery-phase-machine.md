@@ -249,6 +249,26 @@ target subset to exactly those two refs. Missing, multiple, stale, foreign, cros
 relations fail before reset or implementation admission. This is a separate typed finite form, not
 a general ancestry collection; the direct-only, carried, and re-carried routes are unchanged.
 
+### Adjudicated measurement repair on the current guide
+
+A current independent `Probe defect` IV may authorize a reader correction while its card is dirty;
+it does not need to wait for the IV replan or for a previously verified correction card.
+`references/measurement-corrections.md` owns the immutable supplement and artifact reader.
+Pass its `RepairMeasurementCorrection` rows into the ordinary
+`begin_implementation_attempt(measurement_corrections=...)`. The oracle requires the exact current
+head, the IV's admitted card, the unchanged target source and a selected cumulatively dirty card.
+The fixed preserved-acceptance field forbids weakening the source, `at_target` or other conjuncts.
+This is the same-guide next attempt, with the same guide/roots, closed cards and round counter.
+The supplement gives the existing card owner only the IV's exact reader-file ownership.
+
+The new implementation report names `Measurement repair supplement`; the subsequent protected
+verification must independently check every admitted correction and supply the exact IV set in
+`VerificationEvidence.measurement_corrections_checked`, backed by its
+`## Repair measurement verification` table. Missing checks refuse the transition. Reader permission
+never closes a finding: a corrected OP-54 work census with `recalc=exit4` is still off target, and
+all product acceptance and the ordinary target-IV carry rule continue to apply. Existing inherited
+corrections retain their already-verified route. Neither route edits an immutable guide or report.
+
 ## Cumulative closure and selective repair
 
 Fold the verification chain in order. `not checked` is an abstention: it changes neither the latest

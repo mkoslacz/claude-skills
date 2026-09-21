@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import copy
 import inspect
 import io
 import json
@@ -109,6 +110,13 @@ class RoundEvidenceTests(unittest.TestCase):
             [worker["cards"] for worker in result["manifest"]["workers"]], [["IMPL-2"]]
         )
         self.assertEqual([r["cards"] for r in result["receipts"]], [["IMPL-2"]])
+        evidence.admitted_probe(self.root, result, head, required_cards=["IMPL-2"])
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "missing card receipts: IMPL-1"
+        ):
+            evidence.admitted_probe(
+                self.root, result, head, required_cards=["IMPL-1", "IMPL-2"]
+            )
         with self.assertRaisesRegex(
             evidence.RoundEvidenceError, "cover the card subset exactly once"
         ):
@@ -307,6 +315,9 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertEqual(len(result["receipts"]), 3)
         self.assertEqual(result["receipts"][2]["collector_status"], "no-op")
         self.assertEqual(result["receipts"][2]["actual_changed_paths"], [])
+        evidence.collection_reaches(
+            self.root, result, head, required_cards=["IMPL-1", "IMPL-2", "IMPL-3"]
+        )
 
     def test_capture_retains_deletion_rename_binary_mode_and_new_paths(self) -> None:
         (self.root / "old").write_bytes(b"\x00old")
@@ -1387,6 +1398,8 @@ class RoundEvidenceTests(unittest.TestCase):
         plan, snapshots, _, admitted = self.two_commit_fixture()
         collected = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
         directory = Path(self.directory.name)
+        guide_path = directory / "guide.md"
+        guide_path.write_text(plan)
         collection = directory / "collected.json"
         collection.write_text(json.dumps(collected))
         verifier = directory / "verifier.jsonl"
@@ -1409,6 +1422,8 @@ class RoundEvidenceTests(unittest.TestCase):
                     "admitted-state",
                     "--root",
                     str(self.root),
+                    "--guide",
+                    str(guide_path),
                     "--collected",
                     str(collection),
                     "--runtime",
@@ -1457,6 +1472,8 @@ class RoundEvidenceTests(unittest.TestCase):
         plan, snapshots, _, admitted = self.two_commit_fixture()
         collected = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
         directory = Path(self.directory.name)
+        guide_path = directory / "guide.md"
+        guide_path.write_text(plan)
         collection = directory / "codex-collected.json"
         collection.write_text(json.dumps(collected))
         verifier = directory / "codex-verifier.jsonl"
@@ -1487,6 +1504,8 @@ class RoundEvidenceTests(unittest.TestCase):
                     "admitted-state",
                     "--root",
                     str(self.root),
+                    "--guide",
+                    str(guide_path),
                     "--collected",
                     str(collection),
                     "--runtime",
@@ -1536,6 +1555,131 @@ class RoundEvidenceTests(unittest.TestCase):
                 self.root, collected, "claude", verifier, "exec", "verdict"
             )
 
+    def test_round12_collection_cannot_cover_six_cards_with_one_card_writer(
+        self,
+    ) -> None:
+        # Reduced from asystent-2 round-12/readiness3.json and verifier 0506:
+        # a valid late-wave writer union starts after the five missing workers.
+        # Integration receipts reach HEAD but do not establish their card work.
+        plan, snapshots, _, head = self.two_commit_fixture()
+        plan = plan.replace("IMPL-1", "IMPL-113")
+        collected = evidence.generate_round(self.root, plan, 1, snapshots, head)
+        self.assertEqual(
+            len(evidence.collection_reaches(self.root, collected, head)), 2
+        )
+        cards = [
+            f"docs/impl-guides/recovery.md#IMPL-{number}" for number in range(108, 114)
+        ]
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError,
+            r"missing card receipts: IMPL-108, IMPL-109, IMPL-110, IMPL-111, IMPL-112",
+        ):
+            evidence.collection_reaches(
+                self.root, collected, head, required_cards=cards
+            )
+
+    def test_integrator_cannot_impersonate_a_missing_card_writer(self) -> None:
+        plan, snapshots, _, head = self.two_commit_fixture()
+        collected = evidence.generate_round(self.root, plan, 1, snapshots, head)
+        integration = next(row for row in collected["receipts"] if not row["cards"])
+        integration["cards"] = ["IMPL-2"]
+        for entry in collected["manifest"]["workers"]:
+            if entry.get("role") == "integration":
+                entry["cards"] = ["IMPL-2"]
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError,
+            "integration writer .* cannot supply card receipts",
+        ):
+            evidence.collection_reaches(
+                self.root, collected, head, required_cards=["IMPL-1", "IMPL-2"]
+            )
+
+    def test_receipt_cannot_reassign_its_cards_or_paths_from_the_manifest(self) -> None:
+        plan, snapshots, _, head = self.two_commit_fixture()
+        original = evidence.generate_round(self.root, plan, 1, snapshots, head)
+        for field, value in (("cards", ["IMPL-2"]), ("owned_paths", [])):
+            with self.subTest(field=field):
+                collected = copy.deepcopy(original)
+                collected["manifest"]["workers"][0][field] = value
+                with self.assertRaisesRegex(
+                    evidence.RoundEvidenceError, "attribution differs"
+                ):
+                    evidence.collection_reaches(
+                        self.root, collected, head, required_cards=["IMPL-1"]
+                    )
+
+    def test_cross_wave_admission_keeps_reused_and_noop_card_receipts(self) -> None:
+        first_plan = guide(("Agent 1", "IMPL-1", "a.py"))
+        (self.root / "a.py").write_text("first wave\n")
+        first_head = self.commit("first wave")
+        first = evidence.generate_round(
+            self.root, first_plan, 1, [self.capture()], first_head
+        )
+        noop = self.capture("Agent 2", "worker:B", first_head)
+        (self.root / "docs/audits").mkdir(parents=True)
+        (self.root / "docs/audits/report.md").write_text("round evidence\n")
+        head = self.commit("report")
+        integration = evidence.capture(
+            self.root, first_head, integration_owner="orchestrator:report"
+        )
+        second_plan = guide(("Agent 2", "IMPL-2", "b.py")).replace("wave 1", "wave 2")
+        second = evidence.generate_round(
+            self.root, second_plan, 2, [noop, integration], head
+        )
+        merged = evidence.merge_collections([first, second])
+        self.assertEqual(len(merged["manifest"]["workers"]), 3)
+        evidence.admitted_probe(
+            self.root, [first, second], head, required_cards=["IMPL-1", "IMPL-2"]
+        )
+        self.assertEqual(first["receipts"][0]["final_head"], first_head)
+        self.assertEqual(second["receipts"][0]["collector_status"], "no-op")
+
+    def test_coverage_refuses_missing_manifest_and_duplicate_card_attribution(
+        self,
+    ) -> None:
+        plan, snapshots, _, head = self.two_commit_fixture()
+        collected = evidence.generate_round(self.root, plan, 1, snapshots, head)
+        without_manifest = {
+            key: value for key, value in collected.items() if key != "manifest"
+        }
+        with self.assertRaisesRegex(evidence.RoundEvidenceError, "ownership manifest"):
+            evidence.collection_reaches(
+                self.root, without_manifest, head, required_cards=["IMPL-1"]
+            )
+        duplicate = copy.deepcopy(collected["receipts"][0])
+        duplicate["owner"] = "other:writer"
+        collected["receipts"].append(duplicate)
+        collected["manifest"]["workers"].append(
+            {
+                "owner": duplicate["owner"],
+                "cards": duplicate["cards"],
+                "owned_paths": duplicate["actual_changed_paths"],
+            }
+        )
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "attributed to more than one writer"
+        ):
+            evidence.collection_card_coverage(collected, ["IMPL-1"])
+
+    def test_admission_scope_comes_from_guide_or_exact_selective_repair(self) -> None:
+        plan = guide(("Agent 1", "IMPL-1", "a.py"), ("Agent 2", "IMPL-2", "b.py"))
+        self.assertEqual(evidence.admission_cards(plan), ["IMPL-1", "IMPL-2"])
+        self.assertEqual(evidence.admission_cards(plan, ["IMPL-2"]), ["IMPL-2"])
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "outside the guide plan: IMPL-3"
+        ):
+            evidence.admission_cards(plan, ["IMPL-3"])
+        for cards in ([], ["OP-1"], [None]):
+            with (
+                self.subTest(cards=cards),
+                self.assertRaises(evidence.RoundEvidenceError),
+            ):
+                evidence.required_card_ids(cards)
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "different guide identities"
+        ):
+            evidence.required_card_ids(["first.md#IMPL-1", "foreign.md#IMPL-1"])
+
     # IMPL-6 (…-0421) / OP-06 / E-11. The rule both skills publish says admission
     # must pass before a verifier is launched, but the full form reads that
     # verifier's own native record — which does not exist yet. The one round that
@@ -1544,8 +1688,12 @@ class RoundEvidenceTests(unittest.TestCase):
     # collection half alone and needs no runtime, no native record and no owners.
     def probe_cli(self, *arguments: str) -> tuple[int, str, str]:
         stdout, stderr = io.StringIO(), io.StringIO()
+        guide_path = Path(self.directory.name) / "probe-guide.md"
+        guide_path.write_text(guide(("Agent 1", "IMPL-1", "code/")))
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            status = evidence.main(["admitted-state", "--probe", *arguments])
+            status = evidence.main(
+                ["admitted-state", "--probe", "--guide", str(guide_path), *arguments]
+            )
         return status, stdout.getvalue(), stderr.getvalue()
 
     def test_probe_admits_the_collection_without_any_verifier_record(self) -> None:

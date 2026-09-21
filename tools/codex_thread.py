@@ -33,6 +33,7 @@ from tools.launch_preconditions import (
     PROBE_TASK_CLASS,
     VERIFICATION_SANDBOX,
     VERIFICATION_TASK_CLASS,
+    assert_verifier_readiness,
     argv_flag_value,
     codex_home,
     launch_context_catalogue,
@@ -632,6 +633,7 @@ def protected_dispatch_prompt(
         )
     except context_packet.PacketRefused as error:
         raise ValueError(str(error)) from error
+    assert_verifier_readiness(metadata)
     try:
         return payload.decode("utf-8"), verified
     except UnicodeDecodeError as error:

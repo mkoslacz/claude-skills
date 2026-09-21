@@ -232,9 +232,10 @@ Proportionality matters:
 - **Small fix** = 3-5 lines of description. Context + what to do + DoD.
 - **Large feature** = more context, scope breakdown, architecture notes. But still direction, not dictation.
 
-For a behavior spanning modules, trace entry → call site → write → read in `What to do` and its
-integration scenario. Name the real paths and put every required edit in Scope; a helper with no
-product caller does not deliver the behavior. Mark a nonexistent leg inapplicable with its reason.
+Trace each Source's input → mechanism → production call → observable result (entry → call site →
+write → read), explaining inapplicable legs. In `What to do` and integration tests, assign real paths
+to this card or named dependencies, plus integration owner and acceptance reading. Reconcile
+Scope/Agents with that path. An unowned required leg blocks; a helper without a caller is incomplete.
 
 For a package-derived OP finding, use that emitted exact `OP-nn` as `**Source:**` and put every
 implemented package trace on its own `**Specification refs:**` line in the exact

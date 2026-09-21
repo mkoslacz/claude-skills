@@ -10,6 +10,30 @@ from tools import report_preflight as subject
 from tools import round_evidence as evidence
 
 
+class SourceIdentityTests(unittest.TestCase):
+    def test_aliases_preserve_order_and_reject_other_sources(self):
+        text = (
+            "**Source:** `docs/plumbrule/impl-guides/g.md`, `none`\n\n"
+            "## Summary\n"
+            "- **Source guide:** docs/impl-guides/g.md\n"
+            "- **Previous verification-chain head:** none\n\n"
+            "## Handoff\n- Source: `docs/impl-guides/g.md`\n"
+        )
+        self.assertEqual([], subject.source_errors(text, "implementation"))
+        self.assertIn(
+            "Handoff Source differs",
+            "; ".join(
+                subject.source_errors(
+                    text.replace(
+                        "- Source: `docs/impl-guides/g.md`",
+                        "- Source: `docs/impl-guides/other.md`",
+                    ),
+                    "implementation",
+                )
+            ),
+        )
+
+
 class VerifierReadinessTests(unittest.TestCase):
     CARD = "docs/impl-guides/guide.md#IMPL-88"
     COMMAND = "python3 acceptance/run.py --op OP-01 --no-cache"
@@ -103,6 +127,34 @@ class VerifierReadinessTests(unittest.TestCase):
             "historical report missing readings", self.git("show", "HEAD:old-report.md")
         )
         self.assertNotIn("verified", self.text)
+
+    def test_one_of_six_card_receipts_refuses_even_without_reading_obligations(self):
+        rows = "\n".join(
+            f"| `{self.CARD.replace('IMPL-88', f'IMPL-{number}')}` | failed | needs repair |"
+            for number in range(89, 94)
+        )
+        self.rewrite_report(
+            self.text.replace("\n\n### IMPL-88", f"\n{rows}\n\n### IMPL-88")
+        )
+        self.ready["required_readings"] = []
+        self.assertIn(
+            "missing card receipts: IMPL-89, IMPL-90, IMPL-91, IMPL-92, IMPL-93",
+            "; ".join(self.errors()),
+        )
+
+    def test_foreign_guide_cannot_borrow_a_same_id_card_receipt(self):
+        source = "**Source:** `docs/plumbrule/impl-guides/guide.md`, `none`\n\n"
+        self.rewrite_report(source + self.text)
+        self.assertEqual([], self.errors())
+        self.rewrite_report(
+            self.text.replace(
+                f"`{self.CARD}`", f"`{self.CARD.replace('guide.md', 'foreign.md')}`"
+            )
+        )
+        self.ready["required_readings"] = []
+        self.assertIn(
+            "Card results name a different source guide", "; ".join(self.errors())
+        )
 
     def test_same_guide_report_repair_uses_noop_worker_and_real_report_writer(self):
         # The original guide owns product.py, not the later implementation
@@ -222,6 +274,36 @@ class VerifierReadinessTests(unittest.TestCase):
             )
         )
         self.assertEqual([], self.errors())
+
+    def test_physical_card_path_and_alias_have_one_recording_identity(self):
+        physical = self.CARD.replace("docs/impl-guides/", "docs/plumbrule/impl-guides/")
+        self.rewrite_report(
+            self.text.split("### IMPL-88", 1)[0]
+            .replace(self.CARD, physical)
+            .replace(
+                "recording corrected; no product edit",
+                f"`{self.COMMAND}` → `{self.RESULT}`",
+            )
+        )
+        self.ready["required_readings"][0]["card"] = physical
+        self.assertEqual([], self.errors())
+        self.ready["required_readings"][0]["card"] = self.CARD
+        self.assertEqual([], self.errors())
+
+    def test_alias_cannot_duplicate_or_borrow_another_cards_reading(self):
+        physical = self.CARD.replace("docs/impl-guides/", "docs/plumbrule/impl-guides/")
+        self.ready["required_readings"].append(
+            {"card": physical, "command": self.COMMAND, "result": self.RESULT}
+        )
+        self.assertIn("duplicate required reading", "; ".join(self.errors()))
+        self.ready["required_readings"] = [
+            {
+                "card": physical.replace("guide.md", "other.md"),
+                "command": self.COMMAND,
+                "result": self.RESULT,
+            }
+        ]
+        self.assertIn("outside Card results", "; ".join(self.errors()))
 
     def test_malformed_or_unrelated_recordings_fail_closed(self):
         cases = [

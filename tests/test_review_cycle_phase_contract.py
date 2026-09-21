@@ -2008,6 +2008,113 @@ class CumulativeClosureTests(unittest.TestCase):
             )
 
 
+class DirtyMeasurementRepairTests(unittest.TestCase):
+    """The OP-54 round-12 shape keeps a real recalc failure after reader repair."""
+
+    def subject(self):
+        subject = machine()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "partial"},
+                target_ivs={f"{VERIFY_1}#IV-02": frozenset({CARD_B})},
+            )
+        )
+        return subject
+
+    def correction(self, **changes):
+        values = {
+            "supplement": "docs/impl-guides/reader-repair-20260921-0600.md",
+            "source": SOURCE_OP_01,
+            "card": CARD_B,
+            "adjudication": f"{VERIFY_1}#IV-02",
+            "reader_scope": "`acceptance/probes/op_54.py::_census`",
+            "adopted_reading": "Count instruction-triggered work only; recalc=same_source_id remains required.",
+        }
+        values.update(changes)
+        return CONTRACT.RepairMeasurementCorrection(**values)
+
+    def test_dirty_reader_is_executable_before_verified_and_later_requires_independent_check(
+        self,
+    ):
+        subject = self.subject()
+        original_roots = subject.pointers.root_sources
+        subject.begin_implementation_attempt(
+            guide=GUIDE,
+            attempted_cards=frozenset({CARD_B}),
+            measurement_corrections=(self.correction(),),
+        )
+        self.assertEqual(subject.pointers.delivery_round, 2)
+        self.assertEqual(
+            subject.cumulative_outcomes[CARD_A], CONTRACT.CardOutcome.VERIFIED
+        )
+        self.assertEqual(subject.pointers.root_sources, original_roots)
+        subject.accept_implementation(
+            implementation(IMPL_2, 2, frozenset({CARD_B}), feedback=VERIFY_1)
+        )
+        next_report = verification(
+            report=VERIFY_2,
+            implementation_report=IMPL_2,
+            implementation_order=2,
+            previous=VERIFY_1,
+            outcomes={CARD_A: "not checked", CARD_B: "partial"},
+            target_ivs={f"{VERIFY_1}#IV-02": frozenset({CARD_B})},
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "independent verification must check"
+        ):
+            subject.accept_verification(next_report)
+        subject.accept_verification(
+            replace(
+                next_report,
+                measurement_corrections_checked=frozenset({f"{VERIFY_1}#IV-02"}),
+            )
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(subject.required_implementation_cards(), frozenset({CARD_B}))
+        self.assertEqual(subject.pointers.delivery_round, 2)
+        self.assertIn(f"{VERIFY_1}#IV-02", subject.open_target_ivs)
+
+    def test_wrong_card_source_head_or_self_weakening_is_refused_before_spending(self):
+        for change, diagnostic in (
+            ({"card": CARD_A}, "selected dirty card"),
+            ({"source": SECOND_SOURCE_OP_01}, "target source"),
+            ({"adjudication": f"{VERIFY_2}#IV-02"}, "exact independent"),
+            ({"adjudication": f"{VERIFY_1}#IV-99"}, "admitted IV"),
+            ({"preserved_acceptance": "ignore recalc"}, "cannot weaken"),
+        ):
+            with self.subTest(change=change):
+                subject = self.subject()
+                with self.assertRaisesRegex(CONTRACT.ContractViolation, diagnostic):
+                    subject.begin_implementation_attempt(
+                        guide=GUIDE,
+                        attempted_cards=frozenset({CARD_B}),
+                        measurement_corrections=(self.correction(**change),),
+                    )
+                self.assertEqual(subject.pointers.delivery_round, 1)
+                self.assertIsNone(subject.pointers.pending_implementation_attempt)
+
+    def test_unadjudicated_initial_reader_change_and_competing_rows_are_refused(self):
+        subject = machine()
+        with self.assertRaisesRegex(CONTRACT.TransitionViolation, "dirty repair"):
+            subject.begin_implementation_attempt(
+                guide=GUIDE,
+                attempted_cards=CARDS,
+                measurement_corrections=(self.correction(),),
+            )
+        subject = self.subject()
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "competing"):
+            subject.begin_implementation_attempt(
+                guide=GUIDE,
+                attempted_cards=frozenset({CARD_B}),
+                measurement_corrections=(self.correction(), self.correction()),
+            )
+
+
 class CycleAContinuationTests(unittest.TestCase):
     """The blocked Cycle A ledger may resume only through typed adoption."""
 
@@ -2989,19 +3096,17 @@ class CycleAContinuationDocumentationTests(unittest.TestCase):
         ),
         "start-impl": (
             START_IMPL_SKILL,
-            "### Divergent blocked-ledger admission",
+            "### Restore before admission",
             (
+                "round_close.py replay",
+                "bootstraps carried historical cost",
+                "ContinuationResumeScope",
                 "DeliveryPhaseMachine.rehydrate_continuation",
-                "fresh `O(0)`",
-                "caller-derived `ContinuationResumeScope`",
-                "cost/provenance only",
-                "verification-chain head, outcomes, target IVs, and global checks remain empty",
-                "manual `delivery_round = 6`",
-                "serial ledger",
-                "19-card",
-                "session-learnings-impl-guide-20260819-1620.md",
-                "attempt 7 of 12",
-                "`6/12` snapshot",
+                "imports no verification-chain head or outcomes",
+                "round_close.py resume",
+                "--verification <exact head> --ledger <ledger>",
+                "reconstruct its rounds and dirty subset first",
+                "Never reset cost or copy a head onto a bootstrap",
             ),
         ),
     }
@@ -3106,7 +3211,11 @@ class CycleAContinuationDocumentationTests(unittest.TestCase):
                 text = path.read_text(encoding="utf-8")
                 section = self._section(text, heading)
                 cost_clause = (
-                    "cost-only" if "cost-only" in section else "cost/provenance only"
+                    "cost-only"
+                    if "cost-only" in section
+                    else "bootstraps carried historical cost"
+                    if label == "start-impl"
+                    else "cost/provenance only"
                 )
                 self.assertIn(cost_clause, section)
                 mutated = text.replace(

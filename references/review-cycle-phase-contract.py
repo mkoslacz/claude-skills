@@ -342,6 +342,15 @@ def _exact_sha256(value: object, *, label: str) -> str:
     return value
 
 
+def _canonical_artifact_ref(ref: str) -> str:
+    """Match finding_guard identity without using a physical path as identity."""
+    return (
+        ref.replace("docs/plumbrule/", "docs/", 1)
+        if ref.startswith(("docs/plumbrule/audits/", "docs/plumbrule/impl-guides/"))
+        else ref
+    )
+
+
 def _open_set_digest(refs: frozenset[str]) -> str:
     """Digest one open set canonically, so iteration order never changes it.
 
@@ -351,7 +360,9 @@ def _open_set_digest(refs: frozenset[str]) -> str:
     value reproducible from the reconstruction the oracle recomputes.
     """
 
-    payload = "\n".join(sorted(refs)).encode("utf-8")
+    payload = "\n".join(sorted({_canonical_artifact_ref(ref) for ref in refs})).encode(
+        "utf-8"
+    )
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -1315,6 +1326,56 @@ class ImplementationInvocation:
     command: str
 
 
+REPAIR_MEASUREMENT_PRESERVATION = (
+    "source requirement; at_target; all other acceptance conjuncts"
+)
+
+
+@dataclass(frozen=True)
+class RepairMeasurementCorrection:
+    """One committed supplement read against an admitted independent probe IV.
+
+    The artifact reader supplies the IV's exact location and recommendation; this
+    oracle checks its current-head/card/target binding before spending a round.
+    It grants permission to implement a reader repair, never a verified outcome.
+    """
+
+    supplement: str
+    source: str
+    card: str
+    adjudication: str
+    reader_scope: str
+    adopted_reading: str
+    preserved_acceptance: str = REPAIR_MEASUREMENT_PRESERVATION
+
+    def __post_init__(self) -> None:
+        _exact_markdown_path(self.supplement, kind="measurement repair supplement")
+        _exact_ref(self.source)
+        _exact_ref(self.card, prefix="IMPL-")
+        _exact_ref(self.adjudication, prefix="IV-")
+        for label, value in (
+            ("reader scope", self.reader_scope),
+            ("adopted reading", self.adopted_reading),
+        ):
+            if type(value) is not str or not value.strip():
+                raise EvidenceViolation(f"measurement repair requires exact {label}")
+        if self.preserved_acceptance != REPAIR_MEASUREMENT_PRESERVATION:
+            raise ScopeViolation("measurement repair cannot weaken product acceptance")
+
+
+def _normalise_measurement_corrections(
+    values: object,
+) -> tuple[RepairMeasurementCorrection, ...]:
+    if type(values) is not tuple or any(
+        type(value) is not RepairMeasurementCorrection for value in values
+    ):
+        raise EvidenceViolation("measurement corrections require exact typed tuple")
+    rows = tuple(replace(value) for value in values)
+    if len({(row.card, row.source) for row in rows}) != len(rows):
+        raise EvidenceViolation("competing measurement repairs for one card/source")
+    return rows
+
+
 @dataclass(frozen=True)
 class ImplementationAttemptAdmission:
     """A preflight accepted before `/start-impl` can launch agents."""
@@ -1324,8 +1385,14 @@ class ImplementationAttemptAdmission:
     attempted_cards: frozenset[str]
     verification_feedback: str | None
     round_bound: int = DEFAULT_ROUND_BOUND
+    measurement_corrections: tuple[RepairMeasurementCorrection, ...] = ()
 
     def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "measurement_corrections",
+            _normalise_measurement_corrections(self.measurement_corrections),
+        )
         _exact_markdown_path(self.guide, kind="implementation-attempt guide")
         if type(self.delivery_round) is not int or self.delivery_round < 1:
             raise EvidenceViolation("implementation-attempt round must be positive")
@@ -2280,8 +2347,19 @@ class VerificationEvidence:
     outcomes: Mapping[str, CardOutcome | str]
     target_open_ivs: Mapping[str, frozenset[str] | set[str] | tuple[str, ...]]
     global_checks: GlobalChecks
+    measurement_corrections_checked: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "measurement_corrections_checked",
+            _normalise_ref_set(
+                self.measurement_corrections_checked,
+                boundary="verification",
+                label="measurement corrections checked",
+                prefix="IV-",
+            ),
+        )
         _exact_markdown_path(
             self.report, kind="verification evidence", marker="-verify-report-"
         )
@@ -2329,6 +2407,7 @@ def _normalise_verification_evidence(
         outcomes=value.outcomes,
         target_open_ivs=value.target_open_ivs,
         global_checks=value.global_checks,
+        measurement_corrections_checked=value.measurement_corrections_checked,
     )
 
 
@@ -3111,7 +3190,11 @@ class IterationSnapshot:
             raise ContractViolation(
                 "O(0) has no previous set; every later O(n) requires O(n-1)"
             )
-        previous = frozenset() if previous_open is None else previous_open
+        previous = frozenset(
+            _canonical_artifact_ref(ref) for ref in (previous_open or ())
+        )
+        current_open = frozenset(_canonical_artifact_ref(ref) for ref in current_open)
+        target_subset = frozenset(_canonical_artifact_ref(ref) for ref in target_subset)
         if not target_subset <= current_open:
             raise ScopeViolation("target subset must be a subset of O(n)")
         open_set = frozenset(current_open)
@@ -3183,7 +3266,7 @@ def _normalise_iteration_snapshot(
                 raise EvidenceViolation(
                     f"{boundary} snapshot {label} must contain exact ref strings"
                 )
-            normalised.append(_exact_ref(ref))
+            normalised.append(_canonical_artifact_ref(_exact_ref(ref)))
         return frozenset(normalised)
 
     exact_open_set = exact_refs(open_set, label="open_set")
@@ -3313,6 +3396,7 @@ def _normalise_phase_pointers(
                 marker="-verify-report-",
             ),
             round_bound=pending_attempt.round_bound,
+            measurement_corrections=pending_attempt.measurement_corrections,
         )
     exact_latest_implementation_report = optional_path(
         latest_implementation_report,
@@ -3715,6 +3799,9 @@ class DeliveryPhaseMachine:
         self.cumulative_outcomes: dict[str, CardOutcome] = {}
         self.open_target_ivs: dict[str, frozenset[str]] = {}
         self._latest_implementation: ImplementationEvidence | None = None
+        self._active_measurement_corrections: tuple[
+            RepairMeasurementCorrection, ...
+        ] = ()
         self._last_verified_implementation_order = 0
         self._last_global_checks: GlobalChecks | None = None
         self._outcome_closing_head: str | None = None
@@ -4231,6 +4318,7 @@ class DeliveryPhaseMachine:
         guide: str,
         attempted_cards: frozenset[str],
         changed_declared_scope: frozenset[str] = frozenset(),
+        measurement_corrections: tuple[RepairMeasurementCorrection, ...] = (),
     ) -> BlockedHandover | None:
         """Admit `/start-impl` before agents or an implementation report exist.
 
@@ -4291,12 +4379,43 @@ class DeliveryPhaseMachine:
                 "implementation attempt must equal the repair selection; "
                 f"expected {sorted(expected)}, got {sorted(exact_attempted_cards)}"
             )
+        corrections = _normalise_measurement_corrections(measurement_corrections)
+        for correction in corrections:
+            if self.phase is not Phase.VERIFY_DIRTY:
+                raise TransitionViolation(
+                    "measurement correction requires dirty repair"
+                )
+            if (
+                correction.adjudication.rpartition("#")[0]
+                != self.pointers.verification_chain_head
+            ):
+                raise EvidenceViolation(
+                    "measurement correction requires the exact independent verification head"
+                )
+            if (
+                correction.card not in exact_attempted_cards
+                or correction.card not in self._dirty_target_cards()
+            ):
+                raise ScopeViolation(
+                    "measurement correction must belong to a selected dirty card"
+                )
+            if correction.card not in self.open_target_ivs.get(
+                correction.adjudication, frozenset()
+            ):
+                raise EvidenceViolation(
+                    "measurement correction requires the admitted IV for its exact card"
+                )
+            if correction.source not in self.target_findings:
+                raise ScopeViolation(
+                    "measurement correction must retain the target source requirement"
+                )
         admission = ImplementationAttemptAdmission(
             guide=guide,
             delivery_round=self._spent_delivery_round + 1,
             attempted_cards=exact_attempted_cards,
             verification_feedback=self.pointers.verification_chain_head,
             round_bound=self._round_bound,
+            measurement_corrections=corrections,
         )
         self._advance_delivery_round(
             pending_implementation_attempt=admission,
@@ -4961,6 +5080,7 @@ class DeliveryPhaseMachine:
             evidence.report, kind="implementation evidence"
         )
         self._latest_implementation = evidence
+        self._active_measurement_corrections = admission.measurement_corrections
         self._replace_pointers(
             pending_implementation_attempt=None,
             latest_implementation_report=evidence.report,
@@ -5089,6 +5209,15 @@ class DeliveryPhaseMachine:
             )
             self._remember_report_path(evidence.report)
             return handover
+        required_correction_checks = frozenset(
+            row.adjudication for row in self._active_measurement_corrections
+        )
+        if evidence.measurement_corrections_checked != required_correction_checks:
+            raise EvidenceViolation(
+                "independent verification must check exactly the admitted measurement corrections; "
+                f"expected {sorted(required_correction_checks)}, "
+                f"got {sorted(evidence.measurement_corrections_checked)}"
+            )
         outcomes = _normalise_outcomes(evidence.outcomes)
         target_open_ivs = _normalise_iv_cards(evidence.target_open_ivs)
         if set(outcomes) != set(self.target_cards):

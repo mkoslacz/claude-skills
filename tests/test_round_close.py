@@ -364,6 +364,30 @@ class RoundCloseObserveTests(GitFixture):
             *extra,
         )
 
+    def test_alias_only_snapshot_change_has_no_open_set_movement(self) -> None:
+        first = self.observe(0)
+        previous = self.directory / "physical-observation.json"
+        previous.write_text(
+            json.dumps(
+                {
+                    "refs": [
+                        ref.replace("docs/", "docs/plumbrule/", 1)
+                        for ref in first["refs"]
+                    ]
+                }
+            )
+        )
+        second = self.observe(1, "--previous", str(previous))
+        self.assertEqual(
+            ([], [], 1, first["digest"]),
+            (
+                second["left"],
+                second["entered"],
+                second["cardinality"],
+                second["digest"],
+            ),
+        )
+
     def test_two_open_sets_give_the_digest_and_the_left_and_entered_lists(self) -> None:
         first = self.observe(0)
         self.assertEqual(["docs/audits/first-report.md#OP-01"], first["refs"])
@@ -539,6 +563,23 @@ class RoundCloseObserveTests(GitFixture):
 
 class OpenSetDigestAgreementTests(unittest.TestCase):
     """The ledger's digest and the phase machine's are one value, not two claims."""
+
+    def test_phase_observation_collapses_aliases_before_delta_and_digest(self) -> None:
+        contract = subject._phase_contract()
+        bare = "docs/audits/source.md#OP-01"
+        physical = bare.replace("docs/", "docs/plumbrule/", 1)
+        snapshot = contract.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=frozenset({physical}),
+            current_open=frozenset({bare, physical}),
+            target_subset=frozenset({physical}),
+        )
+        self.assertEqual(frozenset({bare}), snapshot.open_set)
+        self.assertEqual(frozenset({bare}), snapshot.target_subset)
+        self.assertFalse(snapshot.left | snapshot.entered)
+        self.assertEqual(subject.open_set_digest([bare]), snapshot.open_set_digest)
+        self.assertIn("|1;", snapshot.render())
+        contract._normalise_iteration_snapshot(snapshot, boundary="test")
 
     def test_the_digest_matches_the_phase_machine_s_own_open_set_digest(self) -> None:
         spec = importlib.util.spec_from_file_location(
@@ -1907,6 +1948,304 @@ class SplitRegisterTests(unittest.TestCase):
         self.assertEqual(before, self.register.read_text())
 
 
+class RoundCloseResumeTests(unittest.TestCase):
+    """A reduced round-12 history: historical cost + corrected report + fresh verdict."""
+
+    def setUp(self) -> None:
+        fixture = RoundCloseReplayTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.fixture = fixture
+        self.root = fixture.directory
+        self.guide = fixture.GUIDE
+        self.ledger = fixture.ledger
+        self.impl = "docs/impl-guides/first-guide-impl-report-20260101-1000.md"
+        self.verification = (
+            "docs/impl-guides/first-guide-verify-report-20260101-1100.md"
+        )
+        guide = self.root / self.guide
+        guide.write_text(
+            guide.read_text()
+            + f"\n### IMPL-2: Still dirty\n\n**Source:** `{fixture.SOURCE}#OP-02`\n"
+        )
+        source_file = self.root / fixture.SOURCE
+        source_file.write_text(
+            source_file.read_text().replace(
+                "| OP-01 | medium | preserved requirement |",
+                "| OP-01 | medium | preserved requirement |\n| OP-02 | medium | remaining requirement |",
+            )
+        )
+        package = "\n".join(
+            line
+            for line in guide.read_text().splitlines()
+            if line.startswith("**") and not line.startswith("**Source:")
+        )
+        implemented = f"""# Implementation report
+**Delivery round:** 4 of 50
+**Source:** `{self.guide}`, `none`
+{package}
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{self.guide}#IMPL-1` | implemented | changed behavior |
+| `{self.guide}#IMPL-2` | implemented | remaining product gap |
+"""
+        (self.root / self.impl).write_text(implemented)
+        old = self.impl.replace("1000", "0950")
+        (self.root / old).write_text(implemented)
+        (self.root / self.impl).write_text(
+            implemented
+            + f"\n## Superseded report\n\nThis report supersedes `{old}` for the same delivery round and the same attempted card subset.\n"
+        )
+        verify = f"""# Verification
+**Delivery round:** 4 of 50
+**Source:** `{self.guide}`, `{self.impl}`, `none`
+{package}
+**Previous verification-chain head:** `none`
+**Global checks:** full regression, quality gates, holistic audit
+
+## Protected independent admission
+
+```json
+{{"fixture": "independence validation is isolated in these chain tests"}}
+```
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{self.guide}#IMPL-1` | verified | independent observed behavior |
+| `{self.guide}#IMPL-2` | partial | independent remaining product gap |
+
+## Findings
+| ID | Card | Severity | Problem |
+|---|---|---|---|
+| IV-01 | IMPL-2 | medium | rejected measurement |
+"""
+        (self.root / self.verification).write_text(verify)
+        card_refs = f"`{self.guide}#IMPL-1`, `{self.guide}#IMPL-2`"
+        for path, source, scope, state in (
+            (fixture.SOURCE, "operator", "OP-01, OP-02", "open"),
+            (
+                self.guide,
+                fixture.SOURCE,
+                f"`{fixture.SOURCE}#OP-01`, `{fixture.SOURCE}#OP-02`",
+                "planned",
+            ),
+            (self.impl, self.guide, card_refs, "implemented"),
+            (old, self.guide, card_refs, "implemented"),
+            (self.verification, self.guide, card_refs + ", IV-01", "partial"),
+        ):
+            artifact = self.root / path
+            artifact.write_text(
+                artifact.read_text()
+                + f"\n## Handoff\n- Source: `{source}`\n- Scope: {scope}\n- State: `{state}`\n- Evidence: `fixture`\n- Next: `none`\n"
+            )
+        original = f"{fixture.SOURCE}#OP-01"
+        remaining = f"{fixture.SOURCE}#OP-02"
+        entered = f"{self.verification}#IV-01"
+        first = f"| 0 | 3 | intake | `{subject.open_set_digest([original, remaining])}` · 2 | none | none | `{original}`, `{remaining}` | `{self.guide}` | 3 | baseline | none | none |"
+        last = f"| 1 | 4 | verify-complete | `{subject.open_set_digest([remaining, entered])}` · 2 | `{original}` | `{entered}` | `{remaining}`, `{entered}` | `{self.guide}` | 1 | verified | none | none |"
+        text = "**Cycle plan:** `none — standalone goal`\n\n" + LEDGER.replace(
+            "\n## A prose section",
+            "\n" + first + "\n" + last + "\n\n## A prose section",
+        )
+        self.ledger.write_text(text)
+        self.commit()
+
+    def commit(self) -> None:
+        git(self.root, "add", "--all")
+        git(self.root, "commit", "-qm", "fixture update")
+
+    def resume(self) -> tuple[Any, dict[str, Any]]:
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            return subject.resume_machine(
+                root=self.root,
+                guide=self.guide,
+                verification=self.verification,
+                ledger=self.ledger,
+            )
+
+    def test_completed_round_restores_outcomes_head_cost_and_exact_next_selection(
+        self,
+    ) -> None:
+        machine, result = self.resume()
+        self.assertEqual(self.verification, result["verification_head"])
+        self.assertEqual([f"{self.guide}#IMPL-1"], result["verified"])
+        self.assertEqual([f"{self.guide}#IMPL-2"], result["dirty"])
+        self.assertEqual([f"{self.verification}#IV-01"], result["open_target_ivs"])
+        self.assertEqual(
+            (3, 1, 4, 50, 5),
+            tuple(
+                result[k]
+                for k in (
+                    "historical_rounds",
+                    "completed_current_rounds",
+                    "spent_rounds",
+                    "round_bound",
+                    "next_attempt",
+                )
+            ),
+        )
+        self.assertFalse(result["launch_admitted"])
+        contract = subject._phase_contract()
+        self.assertEqual(1, result["ledger_iteration"])
+        self.assertEqual(
+            frozenset({f"{self.verification}#IV-01", f"{self.fixture.SOURCE}#OP-02"}),
+            machine.pointers.global_open_set,
+        )
+        next_observation = contract.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=machine.pointers.global_open_set,
+            current_open=machine.pointers.global_open_set,
+            target_subset=machine.pointers.target_subset,
+        )
+        self.assertIsNone(machine.record_iteration(next_observation))
+        self.assertIsNone(
+            machine.begin_implementation_attempt(
+                guide=self.guide, attempted_cards=frozenset(result["dirty"])
+            )
+        )
+        self.assertEqual(
+            5, machine.pointers.pending_implementation_attempt.delivery_round
+        )
+        self.assertEqual(
+            self.verification,
+            machine.pointers.pending_implementation_attempt.verification_feedback,
+        )
+
+    def test_bootstrap_refuses_completed_current_reports_instead_of_forgetting_them(
+        self,
+    ) -> None:
+        error = refuses(
+            self,
+            "replay",
+            "--facts",
+            str(self.fixture.facts),
+            "--ledger",
+            str(self.ledger),
+            "--stages",
+            str(self.fixture.stages),
+        )
+        self.assertIn("cost-only bootstrap", error)
+        self.assertIn("use resume", error)
+
+    def test_resume_refuses_uncommitted_report_and_wrong_current_cost(self) -> None:
+        check = self.root / self.verification
+        check.write_text(check.read_text() + "\nchanged\n")
+        with self.assertRaisesRegex(subject.RoundCloseError, "uncommitted changes"):
+            self.resume()
+        self.commit()
+        self.ledger.write_text(
+            self.ledger.read_text().replace("| 1 | 4 |", "| 1 | 5 |")
+        )
+        self.commit()
+        with self.assertRaisesRegex(subject.RoundCloseError, "do not cover ledger"):
+            self.resume()
+
+    def test_resume_refuses_pending_budget_and_parent_bound_drift(self) -> None:
+        goal = self.root / "docs/impl-guides/first-guide-goal.md"
+        goal.write_text(goal.read_text() + "\n**Budget state:** pending\n")
+        self.commit()
+        with self.assertRaisesRegex(subject.RoundCloseError, "budget is not approved"):
+            self.resume()
+        goal.write_text(
+            goal.read_text().replace(
+                "**Budget state:** pending", "**Budget state:** approved"
+            )
+        )
+        parent = "docs/impl-guides/cycle.md"
+        for path in (self.root / "docs/impl-guides").glob("*.md"):
+            path.write_text(
+                path.read_text().replace(
+                    "**Parent cycle:** `none — standalone goal`",
+                    f"**Parent cycle:** `{parent}`",
+                )
+            )
+        parent_text = "\n".join(
+            line for line in goal.read_text().splitlines() if line.startswith("**")
+        )
+        (self.root / parent).write_text(
+            parent_text.replace("**Round bound:** 50", "**Round bound:** 51")
+        )
+        self.ledger.write_text(
+            self.ledger.read_text().replace(
+                "**Cycle plan:** `none — standalone goal`",
+                f"**Cycle plan:** `{parent}`",
+            )
+        )
+        self.commit()
+        with self.assertRaisesRegex(subject.RoundCloseError, "Round bound differs"):
+            self.resume()
+
+    def test_resume_refuses_a_ledger_pointing_at_another_current_guide(self) -> None:
+        text = self.ledger.read_text()
+        lines = [
+            line.replace(f"`{self.guide}`", "`docs/impl-guides/successor.md`")
+            if line.startswith("| 1 |")
+            else line
+            for line in text.splitlines()
+        ]
+        self.ledger.write_text("\n".join(lines) + "\n")
+        self.commit()
+        with self.assertRaisesRegex(subject.RoundCloseError, "Current guide differs"):
+            self.resume()
+
+    def test_supersession_needs_evidence_for_the_same_attempt(self) -> None:
+        old = "docs/impl-guides/g-impl-report-20260101-1000.md"
+        new = "docs/impl-guides/g-impl-report-20260101-1010.md"
+        body = f"**Source:** `{self.guide}`, `none`\n\n| `{self.guide}#IMPL-1` | implemented | recorded |\n"
+        successor = f"\n## Superseded report\n\nThis report supersedes `{old}` for the same delivery round and attempted cards.\n"
+        with self.assertRaisesRegex(subject.RoundCloseError, "delivery round"):
+            subject._implementation_attempt_reports(
+                [old, new], {old: body, new: body + successor}
+            )
+        for commit in ("a" * 40, "b" * 40):
+            verified = "**Result commit:** `" + commit + "`\n" + body
+            self.assertEqual(
+                [new],
+                subject._implementation_attempt_reports(
+                    [old, new], {old: verified, new: verified + successor}
+                ),
+            )
+
+    def test_resume_requires_actual_protected_admission_not_report_prose(self) -> None:
+        with self.assertRaisesRegex(subject.RoundCloseError, "resume:"):
+            subject.resume_machine(
+                root=self.root,
+                guide=self.guide,
+                verification=self.verification,
+                ledger=self.ledger,
+            )
+        check = self.root / self.verification
+        check.write_text(
+            check.read_text().replace(
+                "## Protected independent admission", "## Claimed independent admission"
+            )
+        )
+        self.commit()
+        with self.assertRaisesRegex(
+            subject.RoundCloseError, "missing protected independent admission"
+        ):
+            self.resume()
+
+    def test_measurement_verification_receipt_refuses_missing_or_ambiguous_evidence(
+        self,
+    ) -> None:
+        valid = f"## Repair measurement verification\n\n| Adjudication | Outcome | Evidence |\n|---|---|---|\n| `{self.verification}#IV-01` | checked | independent conjunction retained |\n"
+        self.assertEqual(
+            frozenset({f"{self.verification}#IV-01"}),
+            subject._measurement_corrections_checked(valid),
+        )
+        for text in (
+            valid.replace("| checked |", "| assumed |"),
+            valid.replace("independent conjunction retained", ""),
+            valid + valid.splitlines()[-1] + "\n",
+        ):
+            with self.subTest(text=text), self.assertRaises(subject.RoundCloseError):
+                subject._measurement_corrections_checked(text)
+
+
 class RoundCloseContractTests(unittest.TestCase):
     """IMPL-1 and IMPL-7: the runtime contract names the tool and the retention."""
 
@@ -2142,6 +2481,69 @@ class RoundCloseProgressTests(GitFixture):
         self.assertIn("`opus-5` at `xhigh`", display)
         self.assertIn("verified 1", display)
         self.assertIn("Open IV: 0. Open EFF: 0.", display)
+
+    def test_toolkit_root_aliases_and_same_attempt_report_successor(self) -> None:
+        self.with_reports()
+        stem = self.GUIDE.removesuffix(".md")
+        old = f"{stem}-impl-report-20260101-1000.md"
+        successor = f"{stem}-impl-report-20260101-1030.md"
+        (self.root / successor).write_text(
+            PROGRESS_IMPLEMENTATION
+            + f"\n## Superseded report\n\nThis report supersedes `{old}` "
+            "for the same delivery round and the same attempted card subset.\n",
+            encoding="utf-8",
+        )
+        verify = self.root / f"{stem}-verify-report-20260101-1100.md"
+        verify.write_text(verify.read_text().replace(old, successor))
+        (self.root / "docs/plumbrule").mkdir()
+        for kind in ("impl-guides", "audits"):
+            shutil.move(self.root / "docs" / kind, self.root / "docs/plumbrule" / kind)
+        for path in (self.root / "docs/plumbrule").rglob("*.md"):
+            path.write_text(
+                path.read_text()
+                .replace("docs/impl-guides/", "docs/plumbrule/impl-guides/")
+                .replace("docs/audits/", "docs/plumbrule/audits/")
+            )
+        self.commit("physical lifecycle root and report correction")
+        rendered = subject.render_progress(
+            self.root, self.GUIDE.replace("docs/", "docs/plumbrule/", 1)
+        )
+        rows = self.rows(rendered)
+        self.assertEqual("1", rows["plan"]["done"])
+        self.assertEqual("1", rows["cards"]["done"])
+        self.assertEqual("1", rows["taken this round"]["done"])
+        self.assertEqual("1", rows["repair round"]["of"])
+        self.assertEqual(
+            "1 done / 0 running / unavailable planned", rows["rounds"]["position"]
+        )
+        self.assertEqual(
+            rendered["rows"], subject.render_progress(self.root, self.GUIDE)["rows"]
+        )
+
+    def test_progress_reads_partial_and_failed_outcomes_not_guard_aggregate(
+        self,
+    ) -> None:
+        self.with_reports()
+        report = (
+            self.root
+            / "docs/impl-guides/fixture-impl-guide-20260101-0900-verify-report-20260101-1100.md"
+        )
+        report.write_text(
+            report.read_text()
+            .replace("| verified |", "| partial |")
+            .replace("| not checked |", "| failed |")
+        )
+        self.commit("independent dirty outcomes")
+        rendered = subject.render_progress(self.root, self.GUIDE)
+        self.assertEqual({"partial": 1, "failed": 1}, rendered["outcomes"])
+        self.assertIn("failed 1, partial 1", rendered["display"])
+
+    def test_aliases_and_duplicates_do_not_change_open_set_digest(self) -> None:
+        bare = "docs/audits/source.md#OP-01"
+        physical = bare.replace("docs/", "docs/plumbrule/", 1)
+        self.assertEqual(
+            subject.open_set_digest([bare]), subject.open_set_digest([bare, physical])
+        )
 
     def test_the_cli_prints_the_display_and_observe_render_writes_the_derived_line(
         self,

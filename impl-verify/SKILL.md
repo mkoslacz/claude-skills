@@ -73,7 +73,7 @@ and `writers`), the pre-launch declaration, its own native verifier record, and 
 `--writer-runtime` / `--writer-native` value for each native writer record that remains necessary.
 Derive the only admissible `--state` file with `python3
 <resolved-toolkit>/tools/round_evidence.py admitted-state --root <target-repository> --collected
-<collection.json> --runtime <verifier runtime> --orchestrator-runtime <host runtime> --native
+<collection.json> --guide <guide> --cards <attempted IDs> --runtime <verifier runtime> --orchestrator-runtime <host runtime> --native
 <verifier record> --execution-owner <id> --verdict-owner <id> --output <state.json>`, then pass that output unchanged to
 `protected_runtime_record.py --state`; no writer row or verifier coordinate is hand-authored.
 
@@ -409,7 +409,9 @@ implementation metadata, inherited setting, or default substitutes a field.
 
 The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two.
 
-Before any verifier launch, the orchestrator runs `python3 <resolved-toolkit>/tools/round_evidence.py admitted-state --probe …` against current HEAD with the round's collection; it must exit 0, and a refusal is repaired by a capture to HEAD and a re-collect before launch, never discovered by the verifier.
+Before verifier launch, run `python3 <resolved-toolkit>/tools/round_evidence.py admitted-state
+--probe --guide <guide> --cards <attempted IDs> …` at current HEAD. Require exit 0; repair missing
+card receipts or stale writer evidence, then re-collect before launch.
 Run that check through `python3 <resolved-toolkit>/tools/launch_preconditions.py --expected-base <HEAD> --admission-collection <the round's collection JSON>`, which reads the same refusal beside the base-commit and disjoint-ownership preconditions, and emit no verifier launch while it exits non-zero.
 
 ## Dashboard

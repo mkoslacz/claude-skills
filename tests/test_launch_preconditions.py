@@ -323,8 +323,9 @@ def verifier_launch_fixture(
         cwd=target,
         check=True,
     )
-    sources = ("guide.md", "implementation-report.md")
+    sources = ("docs/impl-guides/guide.md", "implementation-report.md")
     for source in sources:
+        (target / source).parent.mkdir(parents=True, exist_ok=True)
         (target / source).write_text(f"# {source}\n", encoding="utf-8")
     subprocess.run(["git", "add", "--", *sources], cwd=target, check=True)
     subprocess.run(
@@ -339,6 +340,63 @@ def verifier_launch_fixture(
         capture_output=True,
         text=True,
     ).stdout.strip()
+    (target / "implementation-report.md").write_text(
+        "# Implementation Report\n\n"
+        "**Source:** `docs/impl-guides/guide.md`, `none`\n\n"
+        "## Summary\n"
+        "- **Source guide:** `docs/impl-guides/guide.md`\n"
+        "- **Previous verification-chain head:** `none`\n\n"
+        "## Card results\n\n"
+        "| Card | Outcome | Evidence |\n|---|---|---|\n"
+        "| `docs/impl-guides/guide.md#IMPL-1` | implemented | fixture reading |\n\n"
+        "## Handoff\n"
+        "- Source: `docs/impl-guides/guide.md`\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        ["git", "add", "--", "implementation-report.md"], cwd=target, check=True
+    )
+    subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "implementation"],
+        cwd=target,
+        check=True,
+    )
+    admitted = head_sha(target)
+    native = directory / "implementation-native.jsonl"
+    native.write_text(
+        "\n".join(
+            json.dumps(row)
+            for row in (
+                {
+                    "type": "session_meta",
+                    "timestamp": "2026-09-20T10:00:00Z",
+                    "payload": {"session_id": "fixture:writer"},
+                },
+                {"type": "event_msg", "payload": {"type": "task_complete"}},
+            )
+        )
+    )
+    capture = round_evidence.capture(
+        target, expected_base, agent="Agent 1", runtime="codex", record=native
+    )
+    collection = round_evidence.generate_round(
+        target,
+        FIXTURE_GUIDE.replace("code/", "implementation-report.md"),
+        1,
+        [capture],
+        admitted,
+    )
+    readiness = directory / "before-verifier.json"
+    readiness.write_text(
+        json.dumps(
+            {
+                "admitted_head": admitted,
+                "collection": collection,
+                "required_readings": [],
+            }
+        )
+    )
+    expected_base = admitted
     protected_dispatch = {
         "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
         "root": str(target.resolve()),
@@ -361,6 +419,7 @@ def verifier_launch_fixture(
                 "catalogue": metadata["catalogue"],
                 "calls": str(directory / "verifier-calls.json"),
                 "protected_dispatch": protected_dispatch,
+                "before_verifier": str(readiness),
             }
         )
     )
@@ -679,6 +738,53 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         self.assertEqual(calls[0]["execution_runtime"], "codex")
         self.assertEqual(set(calls[0]).intersection({"agent"}), set())
         self.assertFalse((directory / "tier-resolution.json").exists())
+
+    def test_report_readiness_keeps_other_protected_routes_and_binds_current_head(
+        self,
+    ) -> None:
+        directory = Path(tempfile.mkdtemp(dir=self.directory))
+        _, context = verifier_launch_fixture(directory)
+        metadata = json.loads(context.read_text())
+        launch_preconditions.assert_verifier_readiness(metadata)
+        readiness = Path(metadata["before_verifier"])
+        ready = json.loads(readiness.read_text())
+        ready["admitted_head"] = "0" * 40
+        readiness.write_text(json.dumps(ready))
+        with self.assertRaisesRegex(ValueError, "readiness head differs"):
+            launch_preconditions.assert_verifier_readiness(metadata)
+        metadata.pop("before_verifier")
+        metadata["protected_dispatch"]["source_paths"] = ["docs/impl-guides/guide.md"]
+        launch_preconditions.assert_verifier_readiness(metadata)
+
+    def test_protected_report_readiness_binds_card_guide_to_source_and_dispatch(
+        self,
+    ) -> None:
+        directory = Path(tempfile.mkdtemp(dir=self.directory))
+        _, context = verifier_launch_fixture(directory)
+        metadata = json.loads(context.read_text())
+        metadata["protected_dispatch"]["source_paths"] = ["implementation-report.md"]
+        with self.assertRaisesRegex(
+            ValueError, "Source guide is absent from protected source tuple"
+        ):
+            launch_preconditions.assert_verifier_readiness(metadata)
+        metadata = json.loads(context.read_text())
+        root = Path(metadata["protected_dispatch"]["root"])
+        original = (root / "implementation-report.md").read_text()
+        for before, after, diagnostic in (
+            ("**Source:**", "**Unbound source:**", "standalone Source tuple"),
+            (
+                "docs/impl-guides/guide.md#IMPL-1",
+                "docs/impl-guides/foreign.md#IMPL-1",
+                "another implementation guide",
+            ),
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                head = _commit(
+                    root, "implementation-report.md", original.replace(before, after)
+                )
+                metadata["protected_dispatch"]["expected_base"] = head
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    launch_preconditions.assert_verifier_readiness(metadata)
 
     def test_a_cross_host_verifier_refuses_before_recording_a_call(self) -> None:
         directory = Path(tempfile.mkdtemp(dir=self.directory))

@@ -562,6 +562,78 @@ def require_protected_launch_context(
     return metadata
 
 
+def assert_verifier_readiness(metadata: Mapping[str, Any]) -> None:
+    """Require existing report readiness before an implementation verdict dispatch.
+
+    The protected source tuple identifies the implementation report. Other
+    protected work (reviews/outcome reading) carries no such source and keeps its
+    existing route. This checks the original report mechanically, never runs a
+    probe or substitutes a semantic verdict.
+    """
+    from tools import report_preflight
+    from tools.round_evidence import git
+
+    request = metadata["protected_dispatch"]
+    root = Path(request["root"])
+    guard = report_preflight._guard()
+    reports = []
+    for path in request["source_paths"]:
+        if not path.endswith(".md"):
+            continue
+        text = git(root, "show", f"{request['expected_base']}:{path}").decode("utf-8")
+        artifact, _ = guard._artifact_from_text(path, text)
+        if (
+            artifact.results
+            or guard._named_lifecycle_role(path) == guard.StagedRole.IMPLEMENTATION
+        ):
+            reports.append((path, text))
+    if not reports:
+        return
+    if len(reports) != 1:
+        raise ValueError(
+            "BEFORE_VERIFIER: source tuple must name one current implementation report"
+        )
+    path, text = reports[0]
+    errors = report_preflight.source_errors(text, "implementation")
+    if errors:
+        raise ValueError("BEFORE_VERIFIER: " + "; ".join(errors))
+    source_guide = report_preflight._field(
+        report_preflight._section(report_preflight._visible(text), "## Summary"),
+        "Source guide",
+    )
+    assert source_guide is not None  # source_errors established the repeated binding
+    guide = guard._canonical_artifact_path(source_guide.strip("`"))
+    if guide not in {
+        guard._canonical_artifact_path(source) for source in request["source_paths"]
+    }:
+        raise ValueError(
+            "BEFORE_VERIFIER: implementation Source guide is absent from protected source tuple"
+        )
+    artifact, _ = guard._artifact_from_text(path, text)
+    if any(ref.rpartition("#")[0] != guide for ref in artifact.results):
+        raise ValueError(
+            "BEFORE_VERIFIER: Card results refer to another implementation guide"
+        )
+    ready_path = metadata.get("before_verifier")
+    if not isinstance(ready_path, str) or not ready_path:
+        raise ValueError(
+            "BEFORE_VERIFIER: implementation verification needs before_verifier readiness path"
+        )
+    ready = json.loads(Path(ready_path).read_text(encoding="utf-8"))
+    if (
+        not isinstance(ready, Mapping)
+        or ready.get("admitted_head") != request["expected_base"]
+    ):
+        raise ValueError(
+            "BEFORE_VERIFIER: readiness head differs from protected dispatch"
+        )
+    errors = report_preflight.verifier_readiness_errors(
+        text, root=root, artifact_path=path, readiness=ready
+    )
+    if errors:
+        raise ValueError("BEFORE_VERIFIER: " + "; ".join(errors))
+
+
 def record_launch(
     context: Path,
     argv: list[str],

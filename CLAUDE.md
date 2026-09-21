@@ -81,6 +81,27 @@ form in `references/review-cycle-phase-contract.py`: one dirty verification head
 original guide card, and that card's sole OP source. The direct head remains the only guide root;
 there is no generic ancestry list, artifact discovery, or second lifecycle state store.
 
+An independently adjudicated reader defect blocking a dirty card uses the same-guide committed
+supplement in `references/measurement-corrections.md`. Its full IV recommendation constrains the
+reader-only edit; the executable attempt records the correction and the next independent verifier
+must check it. This permission is not a verified correction or a product closure. Keep other
+acceptance conjuncts intact (round-12 OP-54's `recalc` product failure survives its `work` correction).
+Never edit an immutable guide to grant this permission.
+
+`round_close.py replay` is cost-only bootstrap. Once current-guide reports exist, use `resume`
+with the exact verification head and ledger; it replays their normal phase transitions and retains
+verified/dirty cards, open IVs and spent rounds. Alias folding belongs to identity comparisons and
+open-set digests; Git reads use the uniquely resolved physical artifact path. A report explicitly
+superseding the same implementation attempt does not consume another delivery round.
+
+Before an implementation verifier launches, compare collected receipts with the report's attempted
+cards as well as the Git writer union. A union starting at the last wave cannot prove earlier cards
+were collected. Integration writers cover integration/report changes and cannot fill absent card
+receipts. The existing before-verifier readiness input also gates protected dispatch before its
+record/socket call. Scope planning traces each source requirement through its production caller
+and observable result with named dependency/integration owners; Scope/Agents syntax alone is
+insufficient, and wiring an existing module is not by itself an architecture rewrite.
+
 Every emitted finding carries an expected effect (`references/review-lifecycle.md`): the observable,
 how to read it, and its value at emission. An inadmissible expected effect is a defect of the
 finding, not the implementation, and `outcome-review` measures it without closing or mutating any

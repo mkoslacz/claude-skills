@@ -32,6 +32,7 @@ import sys
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import context_packet, report_preflight
+from tools.protected_runtime_record import validate_record_bytes
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -927,6 +929,28 @@ def append_row(
     }
 
 
+def canonical_ref(value: str) -> str:
+    """Use the lifecycle reader's identity for comparisons, sets and digests."""
+    return str(report_preflight._guard()._canonical_artifact_path(value))
+
+
+def artifact_file(root: Path, value: str) -> Path:
+    """Resolve an identity to its physical file; never use aliases as Git paths."""
+    identity = canonical_ref(value).partition("#")[0]
+    choices = [root / identity]
+    if identity.startswith(("docs/audits/", "docs/impl-guides/")):
+        choices.append(root / identity.replace("docs/", "docs/plumbrule/", 1))
+    present = [path for path in choices if path.is_file()]
+    if len(present) != 1:
+        raise RoundCloseError(
+            f"artifact path {value!r} resolves to {len(present)} files"
+        )
+    result = present[0].resolve()
+    if not result.is_relative_to(root.resolve()):
+        raise RoundCloseError(f"artifact path {value!r} escapes the repository")
+    return result
+
+
 def open_refs(root: Path) -> tuple[str, ...]:
     """Every open ref `finding_guard.py open` prints, in the order it prints them."""
 
@@ -947,7 +971,7 @@ def open_refs(root: Path) -> tuple[str, ...]:
     ]
     if not refs:
         raise RoundCloseError("observe/open: the guard printed no open finding rows")
-    return tuple(refs)
+    return tuple(dict.fromkeys(canonical_ref(ref) for ref in refs))
 
 
 def open_set_digest(refs: Iterable[str]) -> str:
@@ -958,7 +982,9 @@ def open_set_digest(refs: Iterable[str]) -> str:
     the same value, so the two must agree on the payload byte for byte.
     """
 
-    return hashlib.sha256("\n".join(sorted(refs)).encode("utf-8")).hexdigest()
+    return hashlib.sha256(
+        "\n".join(sorted({canonical_ref(ref) for ref in refs})).encode("utf-8")
+    ).hexdigest()
 
 
 def _ref_cell(refs: Sequence[str]) -> str:
@@ -999,7 +1025,7 @@ def observe(
             "`— (first observation)`, and a movement nobody measured is never it"
         )
     refs = open_refs(root.resolve())
-    current = frozenset(refs)
+    current = frozenset(canonical_ref(ref) for ref in refs)
     digest = open_set_digest(current)
     if previous is None:
         prior: frozenset[str] | None = None
@@ -1008,7 +1034,7 @@ def observe(
         entered: list[str] = []
     else:
         loaded = json.loads(previous.read_text(encoding="utf-8"))
-        prior = frozenset(str(ref) for ref in loaded["refs"])
+        prior = frozenset(canonical_ref(str(ref)) for ref in loaded["refs"])
         left = sorted(prior - current)
         entered = sorted(current - prior)
         left_cell, entered_cell = _ref_cell(left), _ref_cell(entered)
@@ -1189,6 +1215,7 @@ def retain(
     }
 
 
+@lru_cache(maxsize=1)
 def _phase_contract() -> Any:
     path = TOOLKIT_ROOT / "references" / "review-cycle-phase-contract.py"
     spec = importlib.util.spec_from_file_location("review_cycle_phase_contract", path)
@@ -1628,7 +1655,7 @@ def replay(
     pointers = dict(facts["pointers"])
     package = dict(facts["terminal_context"])
     stage_guide = _last_row(stages, STAGE_HEADER, step="replay/stages")[0].strip("`")
-    if stage_guide != pointers["current_guide"]:
+    if canonical_ref(stage_guide) != canonical_ref(pointers["current_guide"]):
         raise RoundCloseError(
             f"replay/stages: the stage table's last row names {stage_guide}, the "
             f"facts replay {pointers['current_guide']}"
@@ -1642,6 +1669,17 @@ def replay(
             ["git", "-C", str(ledger.parent), "rev-parse", "--show-toplevel"],
         ).strip()
     )
+    if draft_root is None:
+        guide_name = Path(pointers["current_guide"]).stem
+        candidates = _tracked(
+            root.resolve(),
+            f"docs/impl-guides/{guide_name}-*report-*.md",
+            f"docs/plumbrule/impl-guides/{guide_name}-*report-*.md",
+        )
+        if candidates:
+            raise RoundCloseError(
+                "replay is cost-only bootstrap; current delivery reports exist: use resume --root --guide --verification --ledger with the exact committed head (finish an interrupted verification first)"
+            )
     package_surfaces(root.resolve(), facts)
     spent_rounds = _ledger_spent_rounds(ledger, previous)
     predecessor = correction_predecessor(root.resolve(), ledger, facts, spent_rounds)
@@ -1722,6 +1760,567 @@ def replay(
             "attempted_cards": sorted(admission.attempted_cards),
         },
     }
+
+
+def _committed_text(root: Path, value: str) -> tuple[str, str]:
+    path = artifact_file(root, value)
+    physical = path.relative_to(root).as_posix()
+    head = git(root, "resume/head", "rev-parse", "HEAD")
+    blob = _committed_blob(root, head, physical, label="resume/committed-artifact")
+    if blob != path.read_bytes() or git(
+        root, "resume/status", "status", "--porcelain", "--", physical
+    ):
+        raise RoundCloseError(f"resume: {physical} has uncommitted changes")
+    return physical, blob.decode("utf-8")
+
+
+def _verification_global_checks(contract: Any, text: str) -> Any:
+    """Read recorded gate evidence; never rerun a target repository's commands."""
+    explicit = _field(text, "Global checks")
+    if explicit is not None:
+        values = {part.strip() for part in explicit.split(",")}
+        return contract.GlobalChecks(
+            *(
+                name in values
+                for name in ("full regression", "quality gates", "holistic audit")
+            )
+        )
+    # The existing verification template reports test totals in Dashboard and
+    # the full gate's literal exit in Handoff; the audit owns its own section.
+    lines = report_preflight._visible(text)
+    dashboard = "\n".join(report_preflight._section(lines, "## Dashboard"))
+    tests = re.search(r"\| Tests passing \| (\d+) / (\d+) \|", dashboard)
+    handoff = "\n".join(report_preflight._section(lines, "## Handoff"))
+    evidence = re.search(
+        r"`[^`]+` (?:recorded )?exit(?: status)? 0, (\d+) of (\d+) stages", handoff
+    )
+    return contract.GlobalChecks(
+        full_regression=bool(tests and int(tests[1]) > 0 and tests[1] == tests[2]),
+        quality_gates=bool(
+            evidence and int(evidence[1]) > 0 and evidence[1] == evidence[2]
+        ),
+        holistic_audit=bool(report_preflight._section(lines, "## Holistic audit")),
+    )
+
+
+def _verification_ivs(
+    guard: Any, text: str, report: str, guide: str
+) -> dict[str, frozenset[str]]:
+    result: dict[str, frozenset[str]] = {}
+    for line in guard._finding_sections(report_preflight._visible(text)):
+        cells = guard._cells(line)
+        if not cells or not re.fullmatch(r"IV-\d+", cells[0]):
+            continue
+        cards = {
+            canonical_ref(ref if "#" in ref else f"{guide}#{ref}")
+            for cell in cells[1:]
+            for ref in guard._naming_mentions(cell)
+        }
+        if not cards:
+            raise RoundCloseError(f"resume: {report}#{cells[0]} names no target card")
+        result[f"{canonical_ref(report)}#{cells[0]}"] = frozenset(cards)
+    return result
+
+
+def _measurement_corrections_checked(text: str) -> frozenset[str]:
+    lines = report_preflight._section(
+        report_preflight._visible(text), "## Repair measurement verification"
+    )
+    if not lines:
+        return frozenset()
+    guard = report_preflight._guard()
+    rows = [guard._cells(line) for line in lines if line.startswith("|")]
+    if not rows or rows[0] != ["Adjudication", "Outcome", "Evidence"]:
+        raise RoundCloseError(
+            "resume: Repair measurement verification needs Adjudication / Outcome / Evidence columns"
+        )
+    checked: set[str] = set()
+    for cells in rows[2:]:
+        if len(cells) != 3 or cells[1] != "checked" or not cells[2].strip():
+            raise RoundCloseError(
+                "resume: measurement correction needs independently checked evidence"
+            )
+        refs = guard._extract_refs(cells[0])
+        if len(refs) != 1 or "#IV-" not in refs[0] or refs[0] in checked:
+            raise RoundCloseError(
+                "resume: measurement correction must name one unique adjudicated IV"
+            )
+        checked.add(canonical_ref(refs[0]))
+    return frozenset(checked)
+
+
+def _resume_package_tuple(text: str) -> dict[str, str]:
+    fields = (
+        "Goal doc",
+        "First guide",
+        "Parent cycle",
+        "Severity floor",
+        "Start profile",
+    )
+    budget = _package_field(text, "Budget state")
+    if budget is not None and budget != "approved":
+        raise RoundCloseError(f"resume: budget is not approved: {budget}")
+    values = {key: _package_field(text, key) for key in fields}
+    if values["Severity floor"] is None:
+        values["Severity floor"] = _package_field(text, "Severity filter")
+    if any(value is None for value in values.values()):
+        raise RoundCloseError("resume: incomplete Goal package tuple")
+    return {key: canonical_ref(str(value).strip("`")) for key, value in values.items()}
+
+
+def _ledger_refs(cell: str) -> frozenset[str]:
+    # Legacy retained rows sometimes put a comma-separated set in one code span.
+    return frozenset(re.findall(r"docs/[^,`\s|]+?\.md#[A-Z]+-\d+", cell))
+
+
+def _resume_observations(
+    ledger: Path, rows: Sequence[tuple[int, list[str]]], opened: frozenset[str]
+) -> list[dict[str, Any]]:
+    """Invert exact committed deltas from O(n), then validate every prior reading."""
+    columns = _table_columns(ledger, LEDGER_HEADER, step="resume/ledger")
+    records = [dict(zip(columns, cells, strict=True)) for _, cells in rows]
+    records.sort(key=lambda row: int(row["Iter"]))
+    if [int(row["Iter"]) for row in records] != list(range(len(records))):
+        raise RoundCloseError(
+            "resume: ledger observations must be continuous O(0)..O(n)"
+        )
+    derived: list[dict[str, Any]] = []
+    current = opened
+    for row in reversed(records):
+        number = int(row["Iter"])
+        left = frozenset(
+            canonical_ref(ref) for ref in _ledger_refs(row["exact left(n)"])
+        )
+        entered = frozenset(
+            canonical_ref(ref) for ref in _ledger_refs(row["exact entered(n)"])
+        )
+        raw_target = _ledger_refs(row["exact target subset"])
+        target = frozenset(canonical_ref(ref) for ref in raw_target)
+        reading = re.fullmatch(
+            r"`([0-9a-f]{64})` · (\d+)", row["O(n) digest + cardinality"]
+        )
+        legacy_physical = {
+            ref.replace("docs/", "docs/plumbrule/", 1)
+            if ref.startswith(("docs/audits/", "docs/impl-guides/"))
+            else ref
+            for ref in current
+        }
+        possible_digests = {
+            open_set_digest(current),
+            hashlib.sha256("\n".join(sorted(legacy_physical)).encode()).hexdigest(),
+        }
+        if target == current:
+            possible_digests.add(
+                hashlib.sha256("\n".join(sorted(raw_target)).encode()).hexdigest()
+            )
+        if (
+            reading is None
+            or int(reading[2]) != len(current)
+            or reading[1] not in possible_digests
+        ):
+            raise RoundCloseError(
+                f"resume: O({number}) cardinality/digest does not bind the reconstructed canonical set"
+            )
+        if (
+            not target <= current
+            or left & current
+            or not entered <= current
+            or left & entered
+        ):
+            raise RoundCloseError(
+                f"resume: O({number}) target or deltas contradict the recorded set"
+            )
+        if number == 0 and (left or entered):
+            raise RoundCloseError("resume: bootstrap observation must have no deltas")
+        derived.append(
+            {
+                "iteration": number,
+                "delivery_round": int(row["Delivery round"].split()[0]),
+                "open_set": current,
+                "target_subset": target,
+                "left": left,
+                "entered": entered,
+            }
+        )
+        current = (current - entered) | left
+    return list(reversed(derived))
+
+
+def _entering_accounting(
+    contract: Any, root: Path, refs: frozenset[str], number: int
+) -> tuple[Any, ...]:
+    """New IV subjects and cycle-local cost come from their immutable finding rows."""
+    guard = report_preflight._guard()
+    result = []
+    for ref in sorted(refs):
+        path, _, identifier = ref.rpartition("#")
+        _, text = _committed_text(root, path)
+        matches = [
+            cells
+            for line in guard._finding_sections(report_preflight._visible(text))
+            if (cells := guard._cells(line)) and cells[0] == identifier
+        ]
+        if len(matches) != 1 or not identifier.startswith("IV-"):
+            raise RoundCloseError(
+                f"resume: entering subject needs explicit IV finding evidence: {ref}"
+            )
+        # A fresh IV identity has no earlier cycle occurrence. Subject text is the
+        # whole row, so unrelated findings never collapse to one invented label.
+        result.append(
+            contract.EnteringRefAccounting(
+                ref=ref,
+                subject=" | ".join(matches[0][1:]),
+                prior_cycle_count=0,
+                current_cycle_cost=number,
+            )
+        )
+    return tuple(result)
+
+
+def resume_machine(
+    *, root: Path, guide: str, verification: str, ledger: Path
+) -> tuple[Any, dict[str, Any]]:
+    """Reconstruct a committed same-guide verification chain through the oracle.
+
+    The ledger's first observation supplies historical cost only. Each linked
+    current-package implementation/verification pair is then accepted once through
+    the ordinary transitions. No verdict is imported from a bootstrap facts file.
+    """
+    root = root.resolve()
+    guard, contract = report_preflight._guard(), _phase_contract()
+    guide, guide_text = _committed_text(root, guide)
+    guide_id = canonical_ref(guide)
+    package = _resume_package_tuple(guide_text)
+    goal_path, goal_text = _committed_text(root, package["Goal doc"])
+    if _resume_package_tuple(goal_text) != package:
+        raise RoundCloseError("resume: guide and Goal package identity differ")
+    parent = package["Parent cycle"]
+    if parent != "none — standalone goal":
+        parent_path, parent_text = _committed_text(root, parent)
+        if _resume_package_tuple(parent_text) != package:
+            raise RoundCloseError("resume: parent cycle package identity differs")
+    bound = int(_package_field(goal_text, "Round bound") or "0")
+    if parent != "none — standalone goal" and _package_field(
+        parent_text, "Round bound"
+    ) != str(bound):
+        raise RoundCloseError("resume: parent cycle Round bound differs from Goal")
+    roots = tuple(
+        canonical_ref(p)
+        for p in BACKTICKED.findall(_field(goal_text, "Source reports") or "")
+    )
+    for source_path in roots:
+        _committed_text(root, source_path)
+    artifact, _ = guard._artifact_from_text(guide, guide_text)
+    if artifact.errors:
+        raise RoundCloseError("resume: " + "; ".join(artifact.errors))
+    cards = frozenset(card.key for card in artifact.cards)
+    findings = frozenset(ref for card in artifact.cards for ref in card.sources)
+    ledger_path = ledger.resolve().relative_to(root).as_posix()
+    _, ledger_text = _committed_text(root, ledger_path)
+    if canonical_ref(
+        (_package_field(ledger_text, "Cycle plan") or "").strip("`")
+    ) != canonical_ref(parent):
+        raise RoundCloseError("resume: ledger Cycle plan differs from package")
+    _, _, rows = _register_rows(
+        ledger_text.splitlines(), LEDGER_HEADER, step="resume/ledger"
+    )
+    if not rows:
+        raise RoundCloseError("resume: ledger carries no bootstrap observation")
+    baseline = _ledger_spent_rounds(ledger, rows[0][1])
+    spent = _ledger_spent_rounds(
+        ledger, _last_row(ledger, LEDGER_HEADER, step="resume/ledger")
+    )
+    latest_row = dict(
+        zip(
+            _table_columns(ledger, LEDGER_HEADER, step="resume/ledger"),
+            _last_row(ledger, LEDGER_HEADER, step="resume/ledger"),
+            strict=True,
+        )
+    )
+    if canonical_ref(latest_row["Current guide"].strip("`")) != guide_id:
+        raise RoundCloseError(
+            "resume: ledger Current guide differs from requested guide"
+        )
+    opened = frozenset(_open_refs_or_empty(root))
+    observations = _resume_observations(ledger, rows, opened)
+    chain: list[tuple[str, str, str, str, int]] = []
+    seen: set[str] = set()
+    current: str | None = verification
+    while current is not None:
+        current, verify_text = _committed_text(root, current)
+        identity = canonical_ref(current)
+        if identity in seen:
+            raise RoundCloseError("resume: cyclic verification chain")
+        seen.add(identity)
+        source = BACKTICKED.findall(_field(verify_text, "Source") or "")
+        if len(source) != 3 or canonical_ref(source[0]) != guide_id:
+            raise RoundCloseError(
+                "resume: verification must name the exact current guide, implementation and previous head"
+            )
+        if _resume_package_tuple(verify_text) != package:
+            raise RoundCloseError(
+                "resume: verification belongs to another Goal package"
+            )
+        previous = _unquoted(_field(verify_text, "Previous verification-chain head"))
+        if canonical_ref(source[2]) != canonical_ref(previous or "none"):
+            raise RoundCloseError(
+                "resume: previous verification head differs from Source tuple"
+            )
+        impl_path, impl_text = _committed_text(root, source[1])
+        impl_sources = BACKTICKED.findall(_field(impl_text, "Source") or "")
+        if [canonical_ref(p) for p in impl_sources] != [
+            guide_id,
+            canonical_ref(previous or "none"),
+        ]:
+            raise RoundCloseError(
+                "resume: implementation guide or feedback differs from verification"
+            )
+        if _resume_package_tuple(impl_text) != package:
+            raise RoundCloseError(
+                "resume: implementation belongs to another Goal package"
+            )
+        for report_text in (impl_text, verify_text):
+            declared_roots = _field(report_text, "Source reports")
+            if (
+                declared_roots is not None
+                and tuple(
+                    canonical_ref(ref) for ref in BACKTICKED.findall(declared_roots)
+                )
+                != roots
+            ):
+                raise RoundCloseError(
+                    "resume: report Source reports differ from Goal roots"
+                )
+        round_match = DELIVERY_ROUND_FIELD.search(verify_text)
+        if round_match is None or int(round_match[2]) != bound:
+            raise RoundCloseError(
+                "resume: verification needs the package Delivery round and bound"
+            )
+        payload, defects = report_preflight.admission_payload(verify_text)
+        if payload is None:
+            defects.append("missing protected independent admission")
+        else:
+            admitted = re.match(
+                r"`?([0-9a-f]{40})(?:`|\s|$)", _field(verify_text, "Commit") or ""
+            )
+            defects.extend(
+                validate_record_bytes(
+                    payload, admitted_head=admitted[1] if admitted else None, root=root
+                )
+            )
+        if defects:
+            raise RoundCloseError("resume: " + "; ".join(defects))
+        chain.append((current, verify_text, impl_path, impl_text, int(round_match[1])))
+        current = previous
+    chain.reverse()
+    requested_head = canonical_ref(verification)
+    for candidate in _tracked(
+        root,
+        "docs/impl-guides/*-verify-report-*.md",
+        "docs/plumbrule/impl-guides/*-verify-report-*.md",
+    ):
+        candidate_text = (root / candidate).read_text()
+        if (
+            canonical_ref(
+                _unquoted(_field(candidate_text, "Previous verification-chain head"))
+                or ""
+            )
+            == requested_head
+        ):
+            raise RoundCloseError(
+                f"resume: supplied verification has a committed successor: {candidate}"
+            )
+    if [row[4] for row in chain] != list(range(baseline + 1, spent + 1)):
+        raise RoundCloseError(
+            "resume: linked completed attempts do not cover ledger baseline + 1 through current cost"
+        )
+    context = contract.TerminalPackageContext(
+        goal_doc=canonical_ref(goal_path),
+        goal_sha256=hashlib.sha256(goal_text.encode()).hexdigest(),
+        first_guide=canonical_ref(package["First guide"]),
+        parent_cycle=canonical_ref(parent),
+        entry_guide=guide_id,
+        severity_floor=contract.SeverityFloor(package["Severity floor"]),
+        start_profile=package["Start profile"],
+        business_criterion_ids=tuple(
+            row.split("|", 2)[1].strip() for row in _bc_rows(goal_text)
+        ),
+    )
+    pointers = contract.PhasePointers(
+        entry_projection=None,
+        root_sources=roots,
+        work_source=roots[0],
+        effect_source=None,
+        closure_guide=context.first_guide,
+        current_guide=guide_id,
+        outcome_pending=roots,
+        severity_floor=context.severity_floor,
+        target_open_refs=findings,
+        global_open_set=observations[0]["open_set"],
+        target_subset=findings,
+        round_bound=bound,
+    )
+    if baseline:
+        scope = contract.ContinuationResumeScope(
+            package_identity=contract.ContinuationPackageIdentity(
+                goal_doc=context.goal_doc,
+                goal_sha256=context.goal_sha256,
+                first_guide=context.first_guide,
+                parent_cycle=context.parent_cycle,
+                severity_floor=context.severity_floor,
+                start_profile=context.start_profile,
+                business_criterion_ids=context.business_criterion_ids,
+            ),
+            resume_guide=guide_id,
+            resume_roots=roots,
+            active_round_bound=bound,
+            resume_cards=cards,
+            target_findings=findings,
+        )
+        machine = contract.DeliveryPhaseMachine.rehydrate_committed_ledger_cost(
+            bootstrap_pointers=pointers,
+            resume_scope=scope,
+            evidence=contract.CommittedLedgerCostEvidence(
+                resume_scope=scope,
+                ledger_path=ledger_path,
+                ledger_commit=git(root, "resume/head", "rev-parse", "HEAD"),
+                ledger_sha256=hashlib.sha256(ledger_text.encode()).hexdigest(),
+                spent_rounds=baseline,
+            ),
+            terminal_context=context,
+        )
+    else:
+        machine = contract.DeliveryPhaseMachine(
+            pointers=pointers,
+            target_cards=cards,
+            target_findings=findings,
+            terminal_context=context,
+        )
+    for report, verify_text, implementation, impl_text, number in chain:
+        impl, _ = guard._artifact_from_text(implementation, impl_text)
+        check, _ = guard._artifact_from_text(report, verify_text)
+        if impl.errors or check.errors:
+            raise RoundCloseError("resume: " + "; ".join(impl.errors + check.errors))
+        selection = frozenset(
+            impl.attempted_card_subset
+            if impl.attempted_card_subset is not None
+            else impl.results
+        )
+        supplement = _unquoted(_field(impl_text, "Measurement repair supplement"))
+        corrections: tuple[Any, ...] = ()
+        if supplement is not None:
+            from tools.round_evidence import repair_measurement_corrections
+
+            corrections = tuple(
+                contract.RepairMeasurementCorrection(**row)
+                for row in repair_measurement_corrections(
+                    root, guide, machine.pointers.verification_chain_head, supplement
+                )
+            )
+        blocked = machine.begin_implementation_attempt(
+            guide=guide_id,
+            attempted_cards=selection,
+            measurement_corrections=corrections,
+        )
+        if blocked is not None:
+            raise RoundCloseError("resume: " + blocked.render())
+        prior_head = machine.pointers.verification_chain_head
+        machine.accept_implementation(
+            contract.ImplementationEvidence(
+                report=canonical_ref(implementation),
+                guide=guide_id,
+                order=number,
+                attempted_cards=selection,
+                feedback_verification=prior_head,
+            )
+        )
+        blocked = machine.accept_verification(
+            contract.VerificationEvidence(
+                report=canonical_ref(report),
+                guide=guide_id,
+                implementation_report=canonical_ref(implementation),
+                implementation_order=number,
+                previous_verification_report=prior_head,
+                outcomes=check.verifications,
+                target_open_ivs=_verification_ivs(guard, verify_text, report, guide_id),
+                global_checks=_verification_global_checks(contract, verify_text),
+                measurement_corrections_checked=_measurement_corrections_checked(
+                    verify_text
+                ),
+            )
+        )
+        if blocked is not None:
+            raise RoundCloseError("resume: " + blocked.render())
+        for observation in observations[1:]:
+            if observation["delivery_round"] != number:
+                continue
+            snapshot = contract.IterationSnapshot.derive(
+                iteration=observation["iteration"],
+                previous_open=machine.pointers.global_open_set,
+                current_open=observation["open_set"],
+                target_subset=observation["target_subset"],
+            )
+            if (
+                snapshot.left != observation["left"]
+                or snapshot.entered != observation["entered"]
+            ):
+                raise RoundCloseError(
+                    "resume: ledger deltas differ from ordinary phase replay"
+                )
+            stopped = machine.record_iteration(
+                snapshot,
+                entering_ref_accounting=_entering_accounting(
+                    contract, root, snapshot.entered, number
+                ),
+                repair_cards=machine._dirty_target_cards(),
+            )
+            if stopped is not None:
+                raise RoundCloseError("resume: " + stopped.render())
+    if machine._last_ledger_iteration != observations[-1]["iteration"]:
+        raise RoundCloseError(
+            "resume: a ledger observation has no matching completed delivery round"
+        )
+    verified = sorted(
+        card
+        for card, outcome in machine.cumulative_outcomes.items()
+        if outcome is contract.CardOutcome.VERIFIED
+    )
+    dirty = sorted(machine._dirty_target_cards())
+    return machine, {
+        "schema": "round-close-resume-v1",
+        "guide": guide,
+        "phase": str(machine.phase),
+        "verification_head": artifact_file(
+            root, machine.pointers.verification_chain_head
+        )
+        .relative_to(root)
+        .as_posix(),
+        "verified": verified,
+        "dirty": dirty,
+        "open_target_ivs": sorted(machine.open_target_ivs),
+        "ledger_iteration": machine._last_ledger_iteration,
+        "open_set_digest": open_set_digest(machine.pointers.global_open_set),
+        "open_set_cardinality": len(machine.pointers.global_open_set),
+        "historical_rounds": baseline,
+        "completed_current_rounds": len(chain),
+        "spent_rounds": spent,
+        "round_bound": bound,
+        "next_attempt": spent + 1 if spent < bound else None,
+        "open_counts": {
+            prefix: sum(f"#{prefix}-" in ref for ref in opened)
+            for prefix in ("OP", "IV", "EFF")
+        },
+        "next_action": "same-guide selective repair; validate any measurement-correction supplement before admitting the attempt",
+        "launch_admitted": False,
+    }
+
+
+def resume(
+    *, root: Path, guide: str, verification: str, ledger: Path
+) -> dict[str, Any]:
+    return resume_machine(
+        root=root, guide=guide, verification=verification, ledger=ledger
+    )[1]
 
 
 # --- progress display (OP-02, round 29) ----------------------------------------------
@@ -1839,7 +2438,7 @@ def guard_card_states(root: Path, guide: str) -> dict[str, tuple[str, str, str]]
     for ref, outcome, attempted, verified in GUARD_CARD_ROW.findall(
         _guard_output(root, "cards")
     ):
-        if ref.startswith(f"{guide}#"):
+        if canonical_ref(ref).startswith(f"{canonical_ref(guide)}#"):
             states[ref.rpartition("#")[2]] = (
                 outcome.strip(),
                 attempted.strip(),
@@ -1865,10 +2464,63 @@ def _report_texts(root: Path, paths: Sequence[str]) -> dict[str, str]:
     return {path: (root / path).read_text(encoding="utf-8") for path in paths}
 
 
+def _implementation_attempt_reports(
+    paths: Sequence[str], texts: Mapping[str, str]
+) -> list[str]:
+    """An explicit same-attempt replacement is a report revision, never new cost."""
+    by_identity = {canonical_ref(path): path for path in paths}
+    replaced: set[str] = set()
+    for path in paths:
+        section = report_preflight._section(
+            report_preflight._visible(texts[path]), "## Superseded report"
+        )
+        declaration = re.search(r"This report supersedes `([^`]+)`", "\n".join(section))
+        if declaration is None:
+            continue
+        old = by_identity.get(canonical_ref(declaration[1]))
+        if old is None or old == path or _stamp(old) >= _stamp(path):
+            raise RoundCloseError(
+                f"progress/supersession: {path} names an unavailable or non-earlier report"
+            )
+
+        def cards(report: str) -> set[str]:
+            return {canonical_ref(ref) for ref in CARD_REF_ROW.findall(texts[report])}
+
+        def result(report: str) -> str | None:
+            return _field(texts[report], RESULT_COMMIT_LABEL)
+
+        rounds = [DELIVERY_ROUND_FIELD.search(texts[report]) for report in (old, path)]
+        if (
+            cards(old) != cards(path)
+            or not cards(old)
+            or result(old) != result(path)
+            or (not result(old) and (rounds[0] is None or rounds[1] is None))
+            or [
+                canonical_ref(ref)
+                for ref in BACKTICKED.findall(_field(texts[old], "Source") or "")
+            ]
+            != [
+                canonical_ref(ref)
+                for ref in BACKTICKED.findall(_field(texts[path], "Source") or "")
+            ]
+            or (
+                rounds[0] is not None
+                and rounds[1] is not None
+                and rounds[0].groups() != rounds[1].groups()
+            )
+        ):
+            raise RoundCloseError(
+                f"progress/supersession: {path} changes the attempted cards, result commit or delivery round"
+            )
+        replaced.add(old)
+    return [path for path in paths if path not in replaced]
+
+
 def render_progress(root: Path, guide: str) -> dict[str, Any]:
     """Render the three-part progress display from committed artifacts alone."""
 
     root = root.resolve()
+    guide = artifact_file(root, guide).relative_to(root).as_posix()
     text = (root / guide).read_text(encoding="utf-8")
     stem = Path(guide).stem
     first_guide = _unquoted(_field(text, "First guide"))
@@ -1898,11 +2550,16 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
     impl_reports = sorted((m for m in members if "-impl-report-" in m), key=_stamp)
     verify_reports = sorted((m for m in members if "-verify-report-" in m), key=_stamp)
     texts = _report_texts(root, [*impl_reports, *verify_reports])
+    impl_reports = _implementation_attempt_reports(impl_reports, texts)
     previous_heads = {
         _unquoted(_field(texts[report], "Previous verification-chain head"))
         for report in verify_reports
     }
-    heads = [report for report in verify_reports if report not in previous_heads]
+    heads = [
+        report
+        for report in verify_reports
+        if canonical_ref(report) not in {canonical_ref(p) for p in previous_heads if p}
+    ]
     chain_head = (
         heads[-1] if heads else (verify_reports[-1] if verify_reports else None)
     )
@@ -1961,11 +2618,23 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
                 "—" if not left_out else f"{left_out} card(s) record no wave",
             )
         )
-    verified_rounds = sum(
-        1
-        for report in impl_reports
-        if any(_stamp(check) > _stamp(report) for check in verify_reports)
-    )
+    report_rounds: dict[str, int] = {}
+    completed: set[str] = set()
+    for check in verify_reports:
+        linked = {
+            canonical_ref(ref)
+            for ref in BACKTICKED.findall(_field(texts[check], "Source") or "")
+        }
+        number = DELIVERY_ROUND_FIELD.search(texts[check])
+        for report in impl_reports:
+            if canonical_ref(report) in linked:
+                completed.add(report)
+                if number:
+                    report_rounds[report] = int(number[1])
+    for index, report in enumerate(impl_reports, 1):
+        number = DELIVERY_ROUND_FIELD.search(texts[report])
+        report_rounds.setdefault(report, int(number[1]) if number else index)
+    verified_rounds = len(completed)
     round_field = (
         DELIVERY_ROUND_FIELD.search(texts[newest_report]) if newest_report else None
     )
@@ -1980,7 +2649,7 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
             "repair round", position, verified_rounds, len(impl_reports), read_from
         )
     )
-    if goal_doc is None or not (root / goal_doc).is_file():
+    if goal_doc is None:
         rows.append(
             ProgressRow(
                 "outcome round",
@@ -1992,7 +2661,7 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
             )
         )
     else:
-        goal_text = (root / goal_doc).read_text(encoding="utf-8")
+        goal_text = artifact_file(root, goal_doc).read_text(encoding="utf-8")
         roots = BACKTICKED.findall(_field(goal_text, "Source reports") or "")
         outcomes = _tracked(
             root,
@@ -2003,9 +2672,14 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         for source in roots:
             for outcome in outcomes:
                 outcome_text = (root / outcome).read_text(encoding="utf-8")
-                if _unquoted(_field(outcome_text, "Source report")) == source and (
+                if canonical_ref(
+                    _unquoted(_field(outcome_text, "Source report")) or ""
+                ) == canonical_ref(source) and (
                     chain_head is not None
-                    and _unquoted(_field(outcome_text, "Closing report")) == chain_head
+                    and canonical_ref(
+                        _unquoted(_field(outcome_text, "Closing report")) or ""
+                    )
+                    == canonical_ref(chain_head)
                 ):
                     measured += 1
                     break
@@ -2046,24 +2720,23 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         )
     else:
         sources = {
-            ref.rpartition("#")[0]
-            for ref in REF_TOKEN.findall(_field(text, "Source") or "")
+            canonical_ref(ref).rpartition("#")[0] for ref in REF_TOKEN.findall(text)
         }
 
         def in_cycle(ref: str) -> bool:
-            report = ref.rpartition("#")[0]
+            report = canonical_ref(ref).rpartition("#")[0]
             if report in sources:
                 return True
             identity = ref.rpartition("#")[2]
-            if (
-                not identity.startswith(("IV-", "EFF-"))
-                or not (root / report).is_file()
-            ):
+            if not identity.startswith(("IV-", "EFF-")):
                 return False
             parent = _unquoted(
-                _field((root / report).read_text(encoding="utf-8"), "Parent cycle")
+                _field(
+                    artifact_file(root, report).read_text(encoding="utf-8"),
+                    "Parent cycle",
+                )
             )
-            return parent == parent_cycle
+            return canonical_ref(parent or "") == canonical_ref(parent_cycle)
 
         cycle_open = [ref for ref in opened if in_cycle(ref)]
         ever = {ref for ref in [*opened, *_closed_refs(root)] if in_cycle(ref)}
@@ -2081,7 +2754,7 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
             {
                 ref
                 for ref in CARD_REF_ROW.findall(texts[newest_impl])
-                if ref.startswith(f"{guide}#")
+                if canonical_ref(ref).startswith(f"{canonical_ref(guide)}#")
             }
         )
         if newest_impl
@@ -2146,9 +2819,22 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         for report in verify_reports
         if _field(texts[report], "Reasoning tier applied")
     ]
+    measured_outcomes: dict[str, str] = {}
+    for report in verify_reports:
+        artifact, _ = report_preflight._guard()._artifact_from_text(
+            report, texts[report]
+        )
+        for ref, outcome in artifact.verifications.items():
+            if (
+                canonical_ref(ref).startswith(f"{canonical_ref(guide)}#")
+                and outcome != "not checked"
+            ):
+                measured_outcomes[ref.rpartition("#")[2]] = outcome
     tallies: dict[str, int] = {}
     for card in cards:
-        outcome = states.get(card, ("not attempted",))[0] or "not attempted"
+        outcome = measured_outcomes.get(
+            card, "awaiting verification" if card in attempted else "not attempted"
+        )
         tallies[outcome] = tallies.get(outcome, 0) + 1
     tally = ", ".join(f"{name} {count}" for name, count in sorted(tallies.items()))
     open_iv = sum(1 for ref in opened if "#IV-" in ref)
@@ -2187,8 +2873,8 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         "Rounds detail: "
         + (
             "; ".join(
-                f"round {index}: "
-                + ("done" if index <= verified_rounds else "running")
+                f"round {report_rounds[report]}: "
+                + ("done" if report in completed else "running")
                 + f" — {Path(report).stem}"
                 for index, report in enumerate(impl_reports, 1)
             )
@@ -2204,6 +2890,23 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         "guide": guide,
         "read_at": head,
         "eli5": eli5,
+        "outcomes": tallies,
+        "attempted": len(attempted),
+        "verified": len(verified),
+        "completed_current_rounds": verified_rounds,
+        "spent_rounds": int(round_field[1]) if round_field else len(impl_reports),
+        "round_bound": int(round_field[2]) if round_field else 5,
+        "next_attempt": (
+            int(round_field[1]) + 1
+            if int(round_field[1]) < int(round_field[2])
+            else None
+        )
+        if round_field
+        else len(impl_reports) + 1,
+        "open_counts": {
+            prefix: sum(f"#{prefix}-" in ref for ref in opened)
+            for prefix in ("OP", "IV", "EFF")
+        },
         "rows": [
             dict(
                 zip(
@@ -2356,7 +3059,19 @@ def _parser() -> argparse.ArgumentParser:
     retention.add_argument("--from", dest="records", type=Path, required=True)
     retention.add_argument("--file", action="append", dest="files", default=[])
 
-    rehydration = commands.add_parser("replay")
+    continuation = commands.add_parser(
+        "resume",
+        help="read-only replay of the exact committed current verification chain",
+    )
+    continuation.add_argument("--root", type=Path, default=Path.cwd())
+    continuation.add_argument("--guide", required=True)
+    continuation.add_argument("--verification", required=True)
+    continuation.add_argument("--ledger", type=Path, required=True)
+
+    rehydration = commands.add_parser(
+        "replay",
+        help="cost-only bootstrap; use resume once current verification exists",
+    )
     rehydration.add_argument("--facts", type=Path, required=True)
     rehydration.add_argument("--ledger", type=Path, required=True)
     rehydration.add_argument("--stages", type=Path, required=True)
@@ -2498,6 +3213,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not args.json:
                 print(result["display"], end="")
                 return 0
+        elif args.command == "resume":
+            result = resume(
+                root=args.root,
+                guide=args.guide,
+                verification=args.verification,
+                ledger=args.ledger,
+            )
         elif args.command == "retain":
             result = retain(
                 root=args.root,

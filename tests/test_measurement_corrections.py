@@ -248,5 +248,173 @@ class MeasurementCorrectionTests(unittest.TestCase):
             self.assertEqual(self.errors("### IMPL-1: ordinary card\n"), [])
 
 
+class DirtyRepairMeasurementTests(unittest.TestCase):
+    """Small round-12 shape: OP-54's reader is wrong but recalc still fails."""
+
+    SOURCE = MeasurementCorrectionTests.SOURCE
+    ORIGINAL = MeasurementCorrectionTests.ORIGINAL
+    ADJUDICATION = MeasurementCorrectionTests.ADJUDICATION
+    CORRECTION = MeasurementCorrectionTests.CORRECTION
+    VERIFIED = MeasurementCorrectionTests.VERIFIED
+    SUCCESSOR = MeasurementCorrectionTests.SUCCESSOR
+    CASES = MeasurementCorrectionTests.CASES
+
+    def write(self, path: str, text: str) -> None:
+        if path == self.ORIGINAL and "## Execution plan" not in text:
+            from tests.test_round_evidence import guide
+
+            text += "\n" + guide(
+                ("Agent 1", "IMPL-78", "src/"), ("Agent 2", "IMPL-11", "src/")
+            )
+        MeasurementCorrectionTests.write(self, path, text)
+
+    commit = MeasurementCorrectionTests.commit
+    SUPPLEMENT = "docs/impl-guides/alpha-repair-measurement-20260921-0600.md"
+    READER = "`acceptance/probes/op_54.py::_census` and the `work=+0` conjunct"
+    PRESERVED = "source requirement; at_target; all other acceptance conjuncts"
+
+    def setUp(self) -> None:
+        MeasurementCorrectionTests.setUp(self)
+        self.ADJUDICATION = "docs/impl-guides/alpha-verify-report-0506.md"
+        self.write(
+            self.ADJUDICATION,
+            f"- **Source reports:** {self.SOURCE}\n\n## Findings\n\n"
+            "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
+            "|---|---|---|---|---|---|---|\n"
+            f"| IV-04 | Probe defect | critical | IMPL-78 | {self.READER} | "
+            "OP-54 counts normal intake work. recalc=exit4 is a separate product defect. | "
+            "Correct only the instruction-triggered work census. Keep at_target unchanged "
+            "and repair recalc=same_source_id as product work. |\n"
+            + self.admission.replace(
+                "## Verification moment\n",
+                f"## Verification moment\n- **Impl guide:** {self.ORIGINAL}\n",
+            ),
+        )
+        self.supplement = (
+            "## Repair measurement corrections\n\n"
+            "| Source | Card | Adjudication | Reader scope | Preserved acceptance |\n"
+            "|---|---|---|---|---|\n"
+            f"| `{self.SOURCE}#OP-54` | `{self.ORIGINAL}#IMPL-78` | "
+            f"`{self.ADJUDICATION}#IV-04` | {self.READER} | {self.PRESERVED} |\n"
+        )
+        self.write(self.SUPPLEMENT, self.supplement)
+        self.commit()
+
+    def repairs(self) -> tuple[dict[str, str], ...]:
+        return evidence.repair_measurement_corrections(
+            self.root, self.ORIGINAL, self.ADJUDICATION, self.SUPPLEMENT
+        )
+
+    def test_adjudication_admits_dirty_reader_without_a_verified_correction_card(
+        self,
+    ) -> None:
+        (self.root / self.CORRECTION).unlink()
+        (self.root / self.VERIFIED).unlink()
+        self.commit()
+        rows = self.repairs()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["adjudication"], f"{self.ADJUDICATION}#IV-04")
+        self.assertIn("recalc=same_source_id", rows[0]["adopted_reading"])
+        self.assertEqual(rows[0]["source"], f"{self.SOURCE}#OP-54")
+
+    def test_reader_scope_and_acceptance_cannot_be_weakened_by_the_performer(
+        self,
+    ) -> None:
+        for number, (before, after, diagnostic) in enumerate(
+            (
+                (
+                    self.READER,
+                    "`acceptance/probes/op_54.py::at_target`",
+                    "reader scope",
+                ),
+                (self.PRESERVED, "ignore recalc and accept any work", "acceptance"),
+                ("#OP-54` |", "#OP-26` |", "source"),
+                ("#IMPL-78` |", "#IMPL-11` |", "card"),
+                ("#IV-04` |", "#IV-99` |", "IV"),
+            )
+        ):
+            with self.subTest(after=after):
+                self.SUPPLEMENT = f"docs/impl-guides/reader-repair-{number}.md"
+                self.write(self.SUPPLEMENT, self.supplement.replace(before, after))
+                self.commit()
+                with self.assertRaisesRegex(evidence.RoundEvidenceError, diagnostic):
+                    self.repairs()
+
+    def test_unadmitted_or_self_declared_probe_defect_is_refused(self) -> None:
+        original = (self.root / self.ADJUDICATION).read_text()
+        for number, altered in enumerate(
+            (
+                original.replace(
+                    "## Protected independent admission", "## Not an admission"
+                ),
+                original.replace("Probe defect", "Missing test"),
+                original.replace(
+                    f"**Impl guide:** {self.ORIGINAL}",
+                    "**Impl guide:** docs/impl-guides/foreign.md",
+                ),
+                original.replace(
+                    f"**Source reports:** {self.SOURCE}",
+                    "**Source reports:** docs/audits/foreign.md",
+                ),
+            )
+        ):
+            previous = self.ADJUDICATION
+            self.ADJUDICATION = f"docs/impl-guides/foreign-verify-report-{number}.md"
+            self.SUPPLEMENT = f"docs/impl-guides/foreign-supplement-{number}.md"
+            self.supplement = self.supplement.replace(previous, self.ADJUDICATION)
+            self.write(self.ADJUDICATION, altered)
+            self.write(self.SUPPLEMENT, self.supplement)
+            self.commit()
+            with self.assertRaises(evidence.RoundEvidenceError):
+                self.repairs()
+
+    def test_adjudicated_reader_file_reaches_its_card_owner_without_editing_guide(
+        self,
+    ) -> None:
+        original = (self.root / self.ORIGINAL).read_text()
+        effective = evidence.repair_guide_text(
+            self.root, self.root / self.ORIGINAL, self.SUPPLEMENT, self.ADJUDICATION
+        )
+        self.assertEqual(
+            evidence.plan_ownership(effective, 1),
+            {"Agent 1": ["src/", "acceptance/probes/op_54.py"], "Agent 2": ["src/"]},
+        )
+        self.assertEqual((self.root / self.ORIGINAL).read_text(), original)
+        self.assertEqual(evidence.plan_admission(effective, 1)["refusals"], [])
+        output = self.root / "declaration.json"
+        result = evidence.declare(
+            self.root / self.ORIGINAL,
+            1,
+            [
+                {
+                    "agent": "Agent 1",
+                    "runtime": "claude",
+                    "record": "reader.jsonl",
+                    "arguments": {"model": "claude-opus-5", "effort": "medium"},
+                }
+            ],
+            output,
+            ["IMPL-78"],
+            measurement_repairs=self.SUPPLEMENT,
+            verification=self.ADJUDICATION,
+        )
+        self.assertEqual(result["agents"][0]["agent"], "Agent 1")
+
+    def test_history_and_supplement_are_committed_unchanged_and_guide_is_not_edited(
+        self,
+    ) -> None:
+        before = (self.root / self.ORIGINAL).read_bytes()
+        self.assertTrue(self.repairs())
+        self.assertEqual((self.root / self.ORIGINAL).read_bytes(), before)
+        self.write(self.SUPPLEMENT, self.supplement + "Uncommitted edit\n")
+        with self.assertRaisesRegex(evidence.RoundEvidenceError, "committed unchanged"):
+            self.repairs()
+        self.commit()
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "immutable artifact was rewritten"
+        ):
+            self.repairs()
+
+
 if __name__ == "__main__":
     unittest.main()
