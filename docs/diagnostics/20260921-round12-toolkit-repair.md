@@ -43,6 +43,9 @@ Asystent was read-only throughout: no implementation, acceptance sweep, document
 | Next attempt | 13 |
 | Launch admitted by resume | false |
 
+The restored machine also retains ledger observation 1 and its canonical 47-member open set;
+the state is available to the next transition, not only printed as a status projection.
+
 The retained `readiness3.json` still proves its narrower four-writer Git union at `f2fab63`.
 Against the six attempted cards, the new check refuses with:
 `missing card receipts: IMPL-108, IMPL-109, IMPL-110, IMPL-111, IMPL-112`.
@@ -72,6 +75,16 @@ it has not been installed in Asystent. It must carry:
 | IV-03 | OP-10 / IMPL-108 | Read a D8.4 wrapped title's text when resolving the series title |
 
 Use the IV's exact Location cell and full Recommendation through the validator, not this summary.
+After committing the new supplement in Asystent, validate it from the toolkit checkout:
+
+```sh
+python3 tools/round_evidence.py measurement-repair \
+  --root /Users/botmateusz/workspaces/asystent-2 \
+  --guide docs/plumbrule/impl-guides/i1-alpha-recovery-impl-guide-20260920-1531.md \
+  --verification docs/plumbrule/impl-guides/i1-alpha-recovery-impl-guide-20260920-1531-verify-report-20260921-0506.md \
+  --supplement <exact-new-committed-supplement-path>
+```
+
 For OP-54, `recalc=exit4` remains a product failure against `recalc=same_source_id`; correcting
 `work` cannot satisfy the card. `at_target` and all other acceptance conjuncts remain unchanged.
 IV-04 remains ordinary test-coverage repair inside IMPL-112's owned test file, without a required
@@ -132,4 +145,28 @@ demonstrates execution permission followed by mandatory independent checking; OP
 when its separate recalc requirement fails. This is permission and verification-path evidence,
 not an assertion that any Asystent probe was repaired here.
 
-Final full-gate results and delivery reference follow after integration.
+The published local gate was exercised on this delivery:
+
+- `python3 tools/concurrent_test_run.py`: 3,705 tests across 60 modules in 293.2 s. Three
+  modules exposed stale prose-contract expectations after the command/example changes, plus two
+  behavioural-output assertions misclassified as prose checks. The expected commands/fingerprint
+  were updated to the new contract, and those two assertions now compare exact action results.
+  No production code changed after this full run. The five edited test modules were rerun together:
+  `python3 -m unittest tests.test_artifact_roots tests.test_lightweight_contract
+  tests.test_runtime_execution_contract tests.test_codex_thread tests.test_round_close` — all
+  573 tests passed in 122.266 s. Other modules passed in the full run; the costly full suite was
+  not repeated without a production change.
+- All unchanged coverage floors passed: finding guard 93% (floor 91), tools 86% (83), scratch
+  workspace 88% (83), executable phase contract 87% (85), learning-report guard 98% (95).
+- Ruff format/check, mypy (27 source files), shellcheck, skill payload budget and context-budget
+  provenance check passed. Neither skill/context ceiling nor coverage floor was raised.
+- `finding_guard.py check --root . --base HEAD` passed with the final staged delivery. No lifecycle
+  artifact was rewritten. `./install.sh` installed the existing 30-skill package for Claude and
+  Codex (60 managed links), without handwritten copies.
+
+Implementation commits start at `288cd96ee537a8193b2c72d7b189a9c9b1305e57`; final production code
+and context provenance are at `9664a25759edb4faa9b3c5bec508053a1104d93a`, followed only by this
+diagnostic and test-contract alignment. Delivery is local on `codex/round12-toolkit-repairs`:
+committed and installed, not pushed or merged. Asystent remains clean at
+`cb1323550716cba573fb4378d4649e4c8cdec057`; no round-13 implementation or product acceptance run
+was started.

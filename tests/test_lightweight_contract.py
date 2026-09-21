@@ -5272,11 +5272,9 @@ VERIFIER_ADMISSION_FILES = ("start-impl/SKILL.md", "impl-verify/SKILL.md")
 # got `writer joins at or after admission start` for its trouble. `--probe` is the
 # form that answers the collection half alone, so the pre-launch step names it.
 VERIFIER_ADMISSION_SENTENCE = (
-    "Before any verifier launch, the orchestrator runs `python3 "
-    "<resolved-toolkit>/tools/round_evidence.py admitted-state --probe …` against "
-    "current HEAD with the round's collection; it must exit 0, and a refusal is "
-    "repaired by a capture to HEAD and a re-collect before launch, never discovered "
-    "by the verifier."
+    "Before verifier launch, run `python3 <resolved-toolkit>/tools/round_evidence.py admitted-state\n"
+    "--probe --guide <guide> --cards <attempted IDs> …` at current HEAD. Require exit 0; repair missing\n"
+    "card receipts or stale writer evidence, then re-collect before launch."
 )
 
 # The exact reader `OP-01` records, kept verbatim so the finding's own `Read how` and
@@ -5506,10 +5504,12 @@ class VerifierAdmissionContractTests(unittest.TestCase):
         self.assertEqual(
             {
                 "both_skills_name_the_probe_form": all(
-                    "admitted-state --probe" in text for text in shipped.values()
+                    "admitted-state --probe --guide <guide> --cards <attempted IDs>"
+                    in " ".join(text.split())
+                    for text in shipped.values()
                 ),
                 "both_skills_require_admission_before_launch": all(
-                    "Before any verifier launch" in text for text in shipped.values()
+                    "Before verifier launch" in text for text in shipped.values()
                 ),
                 "control_both_files_were_read": min(map(len, shipped.values())) > 1000,
             },

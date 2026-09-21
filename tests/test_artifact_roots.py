@@ -158,8 +158,8 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
         "0198ef8d8eb98012b1cbe767de3c533aeb8b16d03c0fa9f94fc3b2f5d611c3b4",
     ),
     "start-impl/SKILL.md": (
-        8,
-        "abccbec7441b1035b3eb497620bfeb943268eebb782c6bca8be3ecb2e2b29a0b",
+        7,
+        "047ef8ca4eac0891d5765af53b8ec47609480942e0521546691e8d66bbfe1944",
     ),
     "tests-review/SKILL.md": (
         4,

@@ -755,7 +755,7 @@ ROUND_DELIVERY_CONTRACT_CLAUSES = (
         "references/runtime-execution.md",
         "Turn the collection into the verifier's state only with `python3 "
         "<resolved-toolkit>/tools/round_evidence.py admitted-state --root "
-        "<target-repository> --collected <collection.json> --runtime <verifier "
+        "<target-repository> --collected <collection.json> --guide <guide> --runtime <verifier "
         "runtime> --orchestrator-runtime <host runtime> --native <verifier record> "
         "--execution-owner <id> --verdict-owner <id> --output <state.json>`; the "
         "command derives every writer row from "
@@ -846,7 +846,8 @@ ROUND_DELIVERY_CONTRACT_CLAUSES = (
         "`--writer-native` value for each native writer record that remains necessary. "
         "Derive the only admissible `--state` file with `python3 "
         "<resolved-toolkit>/tools/round_evidence.py admitted-state --root "
-        "<target-repository> --collected <collection.json> --runtime <verifier "
+        "<target-repository> --collected <collection.json> --guide <guide> "
+        "--cards <attempted IDs> --runtime <verifier "
         "runtime> --orchestrator-runtime <host runtime> --native <verifier record> "
         "--execution-owner <id> --verdict-owner <id> --output <state.json>`, then "
         "pass that output unchanged to "

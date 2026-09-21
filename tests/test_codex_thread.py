@@ -624,8 +624,10 @@ class CodexThreadTests(unittest.TestCase):
                 "omitted-guide", mutate_context=omit_guide_and_bind_payload
             )
         self.assertEqual(status, 1)
-        self.assertIn(
-            "Source guide is absent from protected source tuple", stderr.getvalue()
+        self.assertEqual(
+            "delegated thread blocked: BEFORE_VERIFIER: implementation Source guide "
+            "is absent from protected source tuple\n",
+            stderr.getvalue(),
         )
         transport.assert_not_called()
         record.assert_not_called()

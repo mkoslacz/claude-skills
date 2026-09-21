@@ -2536,7 +2536,10 @@ class RoundCloseProgressTests(GitFixture):
         self.commit("independent dirty outcomes")
         rendered = subject.render_progress(self.root, self.GUIDE)
         self.assertEqual({"partial": 1, "failed": 1}, rendered["outcomes"])
-        self.assertIn("failed 1, partial 1", rendered["display"])
+        self.assertEqual(
+            "Card outcomes: failed 1, partial 1",
+            rendered["display"].splitlines()[-1].partition(". Open IV:")[0],
+        )
 
     def test_aliases_and_duplicates_do_not_change_open_set_digest(self) -> None:
         bare = "docs/audits/source.md#OP-01"
