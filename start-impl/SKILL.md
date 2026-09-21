@@ -104,9 +104,9 @@ Record every open target `IV-nn` in `O(n)`. While measured dirty cards remain, r
 same-guide selection first; the IV stays open. Only after those cards are clean may the oracle
 admit the exact IV guide.
 
-For repair preflight, follow `references/measurement-corrections.md`, including verified-owner
-dependencies and `repair-preflight` before workers. Forward `--verification`/`--measurement-repairs`
-to plan/launch/close tools. Refusal leaves the card blocked; permission closes no IV.
+If the head adjudicates a reader defect, follow `references/measurement-corrections.md` for
+`repair-preflight` before workers and verified-owner dependencies. Forward `--verification`/
+`--measurement-repairs` to plan/launch/close. Refusal leaves cards blocked; permission closes no IV.
 
 - `feedback_path=exact`: one exact committed report; no latest/glob/directory/timestamp inference.
 - `feedback_guide=current`: Source, Handoff, and card rows belong to the exact guide.

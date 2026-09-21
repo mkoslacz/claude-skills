@@ -185,30 +185,19 @@ in a cell that *is* that ref or ID by itself — any column, never a sentence co
 never a row whose own ID is not `IV-nn`. The checker enforces it per card. `not checked` abstains
 from the card and is not a downgrade.
 
-A verification that both leaves a target card `partial`, `failed` or `blocked` and emits a target
-`IV-nn` requires dirty-card repair first. Replan would abandon those cards' history, so the oracle
-refuses it until they are clean. Repair verification must carry every target IV open on entry:
-its original exact ref in `## Carried target IVs` (`Finding | Card`), also retained in Handoff
-Scope. Findings and Expected effects contain only new findings. Carry is a projection, not a new
-finding or closure. The current head can root later IV planning while cards cite those originals.
-The guard reconciles historical copies only when a row explicitly declares `Carried from` an
-exact IV in its declared predecessor chain with matching card, type and location. It preserves
-every occurrence as provenance; unrelated reports sharing a number never merge. Open sets, planning,
-closure and resume use the same derived identity, with no persisted registry. Historical ledger
-digests are checked against their original refs before projecting aliases to canonical identities.
-For the eventual dirty-clean IV replan, populate `TargetIVReplanEvidence.carried_target_ivs` from
-the current head's exact carried projection; the new guide's cards cite those original IV refs
-once. The phase gate rejects absent or foreign projected identities.
+Dirty target cards require same-guide repair before IV replan. Each verification carries all open
+target IVs by original exact ref in `## Carried target IVs` (`Finding | Card`) and Handoff Scope;
+Findings and Expected effects contain only new issues. Carry creates no finding or closure.
+Historical `Carried from` copies resolve only through exact predecessor refs with matching card,
+type and location. Guard, planning, closure and resume retain these identities and provenance;
+validate original ledger digests before canonical projection. IV replan evidence binds the current
+head's carried refs in `TargetIVReplanEvidence.carried_target_ivs`; its cards cite those originals.
 
-A naming cell — the one the previous paragraph requires — may hold refs, IDs, and the punctuation
-joining them only; no descriptive word. `holistic / IMPL-4` is prose, not a naming cell, by that
-rule; write the bare ref (`IMPL-4`) instead so the row licenses cleanly. This is a decision, not a
-gap: the rejection direction is fail-safe, and naming the offending cell in a refusal error was
-declined — the rule is simpler to state than to detect generically. Before that rule is applied, an
-HTML comment and a Markdown strikethrough span are each stripped, marker and content together: an ID
-a rendered reader cannot see (`<!-- IMPL-01 -->`) or one shown crossed out (`~~IMPL-01~~`) must not
-license reopening a `verified` card on the strength of characters no reader is shown. A cell naming
-a card outside the stripped span still licenses via that ref.
+A naming cell permits only refs, IDs and joining punctuation: `holistic / IMPL-4` is prose;
+write `IMPL-4`. This fail-safe rule deliberately does not diagnose the offending cell. Before
+checking it, strip HTML comments and Markdown strikethrough spans with their content: hidden
+`<!-- IMPL-01 -->` and crossed-out `~~IMPL-01~~` cannot license a downgrade. A visible card ref
+outside those spans still licenses it.
 
 ### Inherited measurement corrections
 
