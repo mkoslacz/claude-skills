@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from types import ModuleType
-from typing import Any
+from typing import Any, NoReturn
 
 from markdown_it import MarkdownIt
 
@@ -253,6 +253,184 @@ def source_errors(
     return errors
 
 
+GLOBAL_CHECK_NAMES = ("full regression", "quality gates", "holistic audit")
+
+
+def verification_global_checks(
+    text: str, *, require_table: bool = False
+) -> tuple[bool, bool, bool]:
+    """Read recorded checks, separating bad evidence from a measured failed gate.
+
+    New reports own an explicit outcome/evidence table. Historical summaries are
+    only claims: the Dashboard, Handoff and audit must substantiate them. Neither
+    path runs commands, treats acceptance at-target totals as test-suite totals,
+    nor treats an audit's product findings as an incomplete audit.
+    """
+    lines = _visible(text)
+
+    def refuse(reason: str) -> NoReturn:
+        raise DraftError("global-check evidence: " + reason)
+
+    def unique_status(values: set[bool], name: str) -> bool | None:
+        if len(values) > 1:
+            refuse(f"contradictory results for {name}")
+        return next(iter(values)) if values else None
+
+    def plain(value: str) -> str:
+        return value.replace("`", "").replace("*", "")
+
+    for heading in ("## Dashboard", "## Handoff", "## Holistic audit"):
+        if lines.count(heading) > 1:
+            refuse(f"duplicate evidence section: {heading}")
+    dashboard = "\n".join(_section(lines, "## Dashboard"))
+    tests = re.findall(r"\|\s*Tests passing\s*\|\s*(\d+)\s*/\s*(\d+)\s*\|", dashboard)
+    test_status = unique_status(
+        {int(passed) > 0 and passed == total for passed, total in tests},
+        "full regression",
+    )
+    handoff = plain("\n".join(_section(lines, "## Handoff")))
+    gates = re.findall(r"exit(?: status)?\s+(-?\d+),?\s+(\d+) of (\d+) stages", handoff)
+    gate_results = {
+        int(exit_code) == 0 and int(passed) > 0 and passed == total
+        for exit_code, passed, total in gates
+    }
+    gate_commands = re.findall(
+        r"`([^`]+)` (?:recorded )?exit(?: status)?",
+        "\n".join(_section(lines, "## Handoff")),
+    )
+    for line in _section(lines, "## Holistic audit"):
+        if any(
+            f"`{command}`" in line or f"`{command.split()[-1]}`" in line
+            for command in gate_commands
+        ):
+            gate_results.update(
+                int(code) == 0
+                for code in re.findall(r"exit(?: status)?\s+(-?\d+)\b", plain(line))
+            )
+    gate_status = unique_status(gate_results, "quality gates")
+    audit_lines = [
+        line.strip()
+        for line in _section(lines, "## Holistic audit")
+        if line.strip() and not line.startswith("#") and line.strip() != "---"
+    ]
+    audit_status = None
+    if audit_lines:
+        audit_status = not bool(
+            re.fullmatch(
+                r"(?:not run|not checked|skipped|incomplete|not performed|unavailable|blocked|failed)(?:[.:— ].*)?",
+                plain(audit_lines[0]).lower(),
+            )
+        )
+    recorded = (test_status, gate_status, audit_status)
+    headings = [line for line in lines if line == "## Global checks"]
+    summaries = [
+        line.removeprefix("**Global checks:** ")
+        for line in lines
+        if line.startswith("**Global checks:** ")
+    ]
+    if len(headings) > 1 or len(summaries) > 1:
+        refuse("duplicate Global checks declaration")
+    if headings:
+        if summaries:
+            refuse("table and legacy Global checks summary cannot coexist")
+        table = _section(lines, "## Global checks")
+        rows = [_guard()._cells(line) for line in table if line.startswith("|")]
+        if not rows or rows[0] != ["Check", "Outcome", "Evidence"]:
+            refuse("Global checks needs Check / Outcome / Evidence columns")
+        outcomes: dict[str, bool] = {}
+        for cells in rows[1:]:
+            if cells and all(re.fullmatch(r":?-+:?", cell) for cell in cells):
+                continue
+            if len(cells) != 3:
+                refuse("Global checks row needs exactly three cells")
+            name, outcome, evidence = cells
+            if name not in GLOBAL_CHECK_NAMES or name in outcomes:
+                refuse(f"unknown or repeated check: {name}")
+            if outcome not in {"PASS", "FAIL", "NOT RUN"}:
+                refuse(f"invalid outcome for {name}: {outcome}")
+            if not evidence.strip(" `—-.") or evidence.strip().lower() in {
+                "none",
+                "n/a",
+                "unknown",
+            }:
+                refuse(f"missing evidence for {name}")
+            passed = outcome == "PASS"
+            observed = recorded[GLOBAL_CHECK_NAMES.index(name)]
+            if observed is not None and observed != passed:
+                refuse(f"contradictory results for {name}")
+            clean = plain(evidence)
+            valid: bool | None = None
+            if name in {"full regression", "quality gates"}:
+                label = "tests" if name == "full regression" else "stages"
+                counts = re.findall(rf"{label}\s+(\d+)\s*/\s*(\d+)", clean)
+                exits = re.findall(r"exit(?: status)?\s+(-?\d+)\b", clean)
+                if counts or exits:
+                    valid = (
+                        exits == ["0"]
+                        and len(counts) == 1
+                        and int(counts[0][0]) > 0
+                        and counts[0][0] == counts[0][1]
+                    )
+            else:
+                valid = "## Holistic audit" in evidence and audit_status is True
+            if passed and valid is not True:
+                refuse(f"missing or non-passing result evidence for {name}")
+            if not passed and valid is True:
+                refuse(f"contradictory result evidence for {name}")
+            outcomes[name] = passed
+        if set(outcomes) != set(GLOBAL_CHECK_NAMES):
+            refuse("Global checks must record all three checks exactly once")
+        return (
+            outcomes[GLOBAL_CHECK_NAMES[0]],
+            outcomes[GLOBAL_CHECK_NAMES[1]],
+            outcomes[GLOBAL_CHECK_NAMES[2]],
+        )
+    if require_table:
+        refuse("new verification requires the Global checks outcome/evidence table")
+    declared: set[str] = set()
+    if summaries:
+        # An annotation is opaque display text. Split only top-level commas;
+        # unknown names or unbalanced annotations are format defects, not FAIL.
+        chunks: list[str] = []
+        depth = 0
+        start = 0
+        for index, char in enumerate(summaries[0]):
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            elif char == "," and depth == 0:
+                chunks.append(summaries[0][start:index].strip())
+                start = index + 1
+            if depth < 0:
+                refuse("unbalanced Global checks annotation")
+        if depth:
+            refuse("unbalanced Global checks annotation")
+        chunks.append(summaries[0][start:].strip())
+        for chunk in chunks:
+            matched = re.fullmatch(
+                r"(full regression|quality gates|holistic audit)(?: \(.+\))?", chunk
+            )
+            if matched is None or matched[1] in declared:
+                refuse(f"unknown or repeated legacy check: {chunk}")
+            if re.search(
+                r"\b(?:fail(?:ed|ure)?|not run|not checked|blocked|incomplete|skipped)\b",
+                chunk,
+                re.IGNORECASE,
+            ) or any(
+                int(code) != 0
+                for code in re.findall(r"exit(?: status)?\s+(-?\d+)\b", plain(chunk))
+            ):
+                refuse(f"negative outcome annotation in PASS summary: {matched[1]}")
+            declared.add(matched[1])
+    for name, result in zip(GLOBAL_CHECK_NAMES, recorded, strict=True):
+        if result is None:
+            refuse(f"missing recorded result for {name}")
+        if name in declared and result is False:
+            refuse(f"PASS summary contradicts recorded failure for {name}")
+    return (recorded[0] is True, recorded[1] is True, recorded[2] is True)
+
+
 def draft_errors(
     text: str,
     *,
@@ -278,6 +456,34 @@ def draft_errors(
     if headings.count("## Handoff") != 1:
         errors.append("expected exactly one Handoff section")
     errors.extend(_guard()._validate_scope(artifact))
+    if role == "verification":
+        if getattr(artifact, "finding_carries", None):
+            errors.append(
+                "new reports must use ## Carried target IVs with original refs; do not re-emit old findings"
+            )
+        if artifact.carried_ivs:
+            if root is None:
+                errors.append(
+                    "Carried target IVs validation requires the repository root"
+                )
+            else:
+                existing = _guard().analyze(root).artifacts
+                reports = [
+                    item for item in existing if item.ref_path != artifact.ref_path
+                ]
+                _aliases, carry_errors = _guard().finding_identity_aliases(
+                    [*reports, artifact]
+                )
+                errors.extend(carry_errors)
+        try:
+            verification_global_checks(text, require_table=True)
+        except DraftError as error:
+            errors.append(str(error))
+        from tools.reader_adjudications import reader_adjudication_errors
+
+        errors.extend(
+            reader_adjudication_errors(text, artifact_path=artifact_path, root=root)
+        )
     # Source/decision templates permit descriptive provenance. Only delivery
     # reports define the repeated exact-path tuple checked here.
     if role in {"implementation", "verification", "outcome"}:

@@ -288,7 +288,12 @@ class DirtyRepairMeasurementTests(unittest.TestCase):
             + self.admission.replace(
                 "## Verification moment\n",
                 f"## Verification moment\n- **Impl guide:** {self.ORIGINAL}\n",
-            ),
+            )
+            + "\n## Reader adjudications\n\n"
+            "| Finding | Source | Card | Reader scope | Preserved acceptance |\n"
+            "|---|---|---|---|---|\n"
+            f"| `{self.ADJUDICATION}#IV-04` | `{self.SOURCE}#OP-54` | "
+            f"`{self.ORIGINAL}#IMPL-78` | {self.READER} | {self.PRESERVED} |\n",
         )
         self.supplement = (
             "## Repair measurement corrections\n\n"

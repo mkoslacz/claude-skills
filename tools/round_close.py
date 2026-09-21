@@ -41,6 +41,7 @@ if __package__ in {None, ""}:
 
 from tools import context_packet, report_preflight
 from tools.protected_runtime_record import validate_record_bytes
+from tools.reader_dependencies import checked_dependencies
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -1775,36 +1776,20 @@ def _committed_text(root: Path, value: str) -> tuple[str, str]:
 
 
 def _verification_global_checks(contract: Any, text: str) -> Any:
-    """Read recorded gate evidence; never rerun a target repository's commands."""
-    explicit = _field(text, "Global checks")
-    if explicit is not None:
-        values = {part.strip() for part in explicit.split(",")}
-        return contract.GlobalChecks(
-            *(
-                name in values
-                for name in ("full regression", "quality gates", "holistic audit")
-            )
-        )
-    # The existing verification template reports test totals in Dashboard and
-    # the full gate's literal exit in Handoff; the audit owns its own section.
-    lines = report_preflight._visible(text)
-    dashboard = "\n".join(report_preflight._section(lines, "## Dashboard"))
-    tests = re.search(r"\| Tests passing \| (\d+) / (\d+) \|", dashboard)
-    handoff = "\n".join(report_preflight._section(lines, "## Handoff"))
-    evidence = re.search(
-        r"`[^`]+` (?:recorded )?exit(?: status)? 0, (\d+) of (\d+) stages", handoff
-    )
-    return contract.GlobalChecks(
-        full_regression=bool(tests and int(tests[1]) > 0 and tests[1] == tests[2]),
-        quality_gates=bool(
-            evidence and int(evidence[1]) > 0 and evidence[1] == evidence[2]
-        ),
-        holistic_audit=bool(report_preflight._section(lines, "## Holistic audit")),
-    )
+    """Use the same evidence contract as editable-report preflight."""
+    try:
+        checks = report_preflight.verification_global_checks(text)
+    except report_preflight.DraftError as error:
+        raise RoundCloseError(f"resume/report-format: {error}") from error
+    return contract.GlobalChecks(*checks)
 
 
 def _verification_ivs(
-    guard: Any, text: str, report: str, guide: str
+    guard: Any,
+    text: str,
+    report: str,
+    guide: str,
+    aliases: Mapping[str, str] | None = None,
 ) -> dict[str, frozenset[str]]:
     result: dict[str, frozenset[str]] = {}
     for line in guard._finding_sections(report_preflight._visible(text)):
@@ -1818,7 +1803,10 @@ def _verification_ivs(
         }
         if not cards:
             raise RoundCloseError(f"resume: {report}#{cells[0]} names no target card")
-        result[f"{canonical_ref(report)}#{cells[0]}"] = frozenset(cards)
+        raw = f"{canonical_ref(report)}#{cells[0]}"
+        result[(aliases or {}).get(raw, raw)] = frozenset(cards)
+    artifact, _ = guard._artifact_from_text(report, text)
+    result.update(artifact.carried_ivs)
     return result
 
 
@@ -1874,7 +1862,10 @@ def _ledger_refs(cell: str) -> frozenset[str]:
 
 
 def _resume_observations(
-    ledger: Path, rows: Sequence[tuple[int, list[str]]], opened: frozenset[str]
+    ledger: Path,
+    rows: Sequence[tuple[int, list[str]]],
+    opened: frozenset[str],
+    aliases: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Invert exact committed deltas from O(n), then validate every prior reading."""
     columns = _table_columns(ledger, LEDGER_HEADER, step="resume/ledger")
@@ -1886,6 +1877,9 @@ def _resume_observations(
         )
     derived: list[dict[str, Any]] = []
     current = opened
+    aliases = aliases or {}
+    # Old ledgers counted each explicitly re-emitted occurrence. Validate those
+    # exact bytes/digests first; only then project identity for phase replay.
     for row in reversed(records):
         number = int(row["Iter"])
         left = frozenset(
@@ -1899,6 +1893,11 @@ def _resume_observations(
         reading = re.fullmatch(
             r"`([0-9a-f]{64})` · (\d+)", row["O(n) digest + cardinality"]
         )
+        expanded = current | frozenset(
+            ref for ref, origin in aliases.items() if origin in current
+        )
+        if reading is not None and int(reading[2]) == len(expanded):
+            current = expanded
         legacy_physical = {
             ref.replace("docs/", "docs/plumbrule/", 1)
             if ref.startswith(("docs/audits/", "docs/impl-guides/"))
@@ -1943,7 +1942,16 @@ def _resume_observations(
             }
         )
         current = (current - entered) | left
-    return list(reversed(derived))
+    ordered = list(reversed(derived))
+    for index, observation in enumerate(ordered):
+        for key in ("open_set", "target_subset"):
+            observation[key] = frozenset(
+                aliases.get(ref, ref) for ref in observation[key]
+            )
+        previous = ordered[index - 1]["open_set"] if index else observation["open_set"]
+        observation["left"] = previous - observation["open_set"]
+        observation["entered"] = observation["open_set"] - previous
+    return ordered
 
 
 def _entering_accounting(
@@ -2042,7 +2050,13 @@ def resume_machine(
             "resume: ledger Current guide differs from requested guide"
         )
     opened = frozenset(_open_refs_or_empty(root))
-    observations = _resume_observations(ledger, rows, opened)
+    analysis = guard.analyze(root)
+    if analysis.errors:
+        raise RoundCloseError(
+            "resume: invalid finding identity: " + "; ".join(analysis.errors)
+        )
+    aliases = analysis.finding_aliases
+    observations = _resume_observations(ledger, rows, opened, aliases)
     chain: list[tuple[str, str, str, str, int]] = []
     seen: set[str] = set()
     current: str | None = verification
@@ -2092,9 +2106,11 @@ def resume_machine(
                     "resume: report Source reports differ from Goal roots"
                 )
         round_match = DELIVERY_ROUND_FIELD.search(verify_text)
-        if round_match is None or int(round_match[2]) != bound:
+        if round_match is None or not (
+            int(round_match[1]) <= int(round_match[2]) <= bound
+        ):
             raise RoundCloseError(
-                "resume: verification needs the package Delivery round and bound"
+                "resume: verification needs a Delivery round within its recorded bound and the current package bound"
             )
         payload, defects = report_preflight.admission_payload(verify_text)
         if payload is None:
@@ -2242,10 +2258,15 @@ def resume_machine(
                 implementation_order=number,
                 previous_verification_report=prior_head,
                 outcomes=check.verifications,
-                target_open_ivs=_verification_ivs(guard, verify_text, report, guide_id),
+                target_open_ivs=_verification_ivs(
+                    guard, verify_text, report, guide_id, aliases
+                ),
                 global_checks=_verification_global_checks(contract, verify_text),
                 measurement_corrections_checked=_measurement_corrections_checked(
                     verify_text
+                ),
+                measurement_dependencies_checked=checked_dependencies(
+                    verify_text, corrections
                 ),
             )
         )
@@ -2298,6 +2319,7 @@ def resume_machine(
         "verified": verified,
         "dirty": dirty,
         "open_target_ivs": sorted(machine.open_target_ivs),
+        "historical_iv_copies": dict(sorted(aliases.items())),
         "ledger_iteration": machine._last_ledger_iteration,
         "open_set_digest": open_set_digest(machine.pointers.global_open_set),
         "open_set_cardinality": len(machine.pointers.global_open_set),
@@ -2305,12 +2327,17 @@ def resume_machine(
         "completed_current_rounds": len(chain),
         "spent_rounds": spent,
         "round_bound": bound,
+        "budget_state": "exhausted" if spent >= bound else "available",
         "next_attempt": spent + 1 if spent < bound else None,
         "open_counts": {
             prefix: sum(f"#{prefix}-" in ref for ref in opened)
             for prefix in ("OP", "IV", "EFF")
         },
-        "next_action": "same-guide selective repair; validate any measurement-correction supplement before admitting the attempt",
+        "next_action": (
+            "BOUND: no further attempt without an operator-approved budget"
+            if spent >= bound
+            else "same-guide selective repair; validate any measurement-correction supplement before admitting the attempt"
+        ),
         "launch_admitted": False,
     }
 

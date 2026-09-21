@@ -1347,12 +1347,23 @@ class RepairMeasurementCorrection:
     reader_scope: str
     adopted_reading: str
     preserved_acceptance: str = REPAIR_MEASUREMENT_PRESERVATION
+    dependency_card: str | None = None
+    dependency_source: str | None = None
+    dependency_evidence: str | None = None
+    finding_identity: str | None = None
+    verification_head: str | None = None
 
     def __post_init__(self) -> None:
         _exact_markdown_path(self.supplement, kind="measurement repair supplement")
         _exact_ref(self.source)
         _exact_ref(self.card, prefix="IMPL-")
         _exact_ref(self.adjudication, prefix="IV-")
+        if self.finding_identity is not None:
+            _exact_ref(self.finding_identity, prefix="IV-")
+        if self.verification_head is not None:
+            _exact_markdown_path(
+                self.verification_head, kind="measurement repair verification head"
+            )
         for label, value in (
             ("reader scope", self.reader_scope),
             ("adopted reading", self.adopted_reading),
@@ -1361,6 +1372,23 @@ class RepairMeasurementCorrection:
                 raise EvidenceViolation(f"measurement repair requires exact {label}")
         if self.preserved_acceptance != REPAIR_MEASUREMENT_PRESERVATION:
             raise ScopeViolation("measurement repair cannot weaken product acceptance")
+        dependency = (
+            self.dependency_card,
+            self.dependency_source,
+            self.dependency_evidence,
+        )
+        if any(value is not None for value in dependency):
+            if not all(type(value) is str and value.strip() for value in dependency):
+                raise EvidenceViolation(
+                    "reader dependency needs card, source and independent evidence"
+                )
+            assert (
+                self.dependency_card is not None and self.dependency_source is not None
+            )
+            _exact_ref(self.dependency_card, prefix="IMPL-")
+            _exact_ref(self.dependency_source)
+            if self.dependency_card == self.card:
+                raise ScopeViolation("reader dependency must name another card")
 
 
 def _normalise_measurement_corrections(
@@ -2348,8 +2376,19 @@ class VerificationEvidence:
     target_open_ivs: Mapping[str, frozenset[str] | set[str] | tuple[str, ...]]
     global_checks: GlobalChecks
     measurement_corrections_checked: frozenset[str] = frozenset()
+    measurement_dependencies_checked: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "measurement_dependencies_checked",
+            _normalise_ref_set(
+                self.measurement_dependencies_checked,
+                boundary="verification",
+                label="measurement dependencies checked",
+                prefix="IV-",
+            ),
+        )
         object.__setattr__(
             self,
             "measurement_corrections_checked",
@@ -2408,6 +2447,7 @@ def _normalise_verification_evidence(
         target_open_ivs=value.target_open_ivs,
         global_checks=value.global_checks,
         measurement_corrections_checked=value.measurement_corrections_checked,
+        measurement_dependencies_checked=value.measurement_dependencies_checked,
     )
 
 
@@ -2764,6 +2804,7 @@ class TargetIVReplanEvidence:
     direct_origin_provenance: DirectTargetIVOriginProvenance | None = None
     carried_provenance: CarriedTargetIVProvenance | None = None
     recarried_provenance: RecarriedTargetIVProvenance | None = None
+    carried_target_ivs: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         _exact_markdown_path(self.guide, kind="target IV replan guide")
@@ -2808,6 +2849,16 @@ class TargetIVReplanEvidence:
             for provenance in (direct_origin, carried, recarried)
             if provenance is not None
         )
+        carried_targets = _normalise_ref_set(
+            self.carried_target_ivs,
+            boundary="target IV replan evidence",
+            label="carried target IVs",
+            prefix="IV-",
+        )
+        if carried_targets and provenance_forms:
+            raise EvidenceViolation(
+                "carried target IV projection cannot mix typed provenance forms"
+            )
         if len(provenance_forms) > 1:
             raise EvidenceViolation(
                 "target-IV provenance must use either one direct-origin, one-carry, "
@@ -2851,9 +2902,13 @@ class TargetIVReplanEvidence:
             boundary="target IV replan evidence",
         )
         for exact_sources in exact_card_sources.values():
-            if {
-                source.rpartition("#")[0] for source in exact_sources
-            } - permitted_reports:
+            foreign_sources = {
+                source
+                for source in exact_sources
+                if source.rpartition("#")[0] not in permitted_reports
+            }
+            foreign_sources -= carried_targets
+            if foreign_sources:
                 raise EvidenceViolation(
                     "target IV replan card sources must belong to its direct or typed transitive provenance reports"
                 )
@@ -2862,6 +2917,7 @@ class TargetIVReplanEvidence:
         object.__setattr__(self, "direct_origin_provenance", direct_origin)
         object.__setattr__(self, "carried_provenance", carried)
         object.__setattr__(self, "recarried_provenance", recarried)
+        object.__setattr__(self, "carried_target_ivs", carried_targets)
 
 
 def _normalise_target_iv_replan_evidence(
@@ -2878,6 +2934,7 @@ def _normalise_target_iv_replan_evidence(
         direct_origin_provenance=value.direct_origin_provenance,
         carried_provenance=value.carried_provenance,
         recarried_provenance=value.recarried_provenance,
+        carried_target_ivs=value.carried_target_ivs,
     )
 
 
@@ -4386,13 +4443,25 @@ class DeliveryPhaseMachine:
                     "measurement correction requires dirty repair"
                 )
             if (
-                correction.adjudication.rpartition("#")[0]
-                != self.pointers.verification_chain_head
-            ):
+                correction.verification_head
+                or correction.adjudication.rpartition("#")[0]
+            ) != self.pointers.verification_chain_head:
                 raise EvidenceViolation(
                     "measurement correction requires the exact independent verification head"
                 )
-            if (
+            if correction.dependency_card is not None:
+                if (
+                    correction.dependency_card not in exact_attempted_cards
+                    or correction.dependency_card not in self._dirty_target_cards()
+                    or correction.dependency_source not in self.target_findings
+                    or correction.card not in self.target_cards
+                    or self.cumulative_outcomes.get(correction.card)
+                    is not CardOutcome.VERIFIED
+                ):
+                    raise ScopeViolation(
+                        "reader dependency requires a verified owner and a selected dirty target source/card"
+                    )
+            elif (
                 correction.card not in exact_attempted_cards
                 or correction.card not in self._dirty_target_cards()
             ):
@@ -4400,7 +4469,7 @@ class DeliveryPhaseMachine:
                     "measurement correction must belong to a selected dirty card"
                 )
             if correction.card not in self.open_target_ivs.get(
-                correction.adjudication, frozenset()
+                correction.finding_identity or correction.adjudication, frozenset()
             ):
                 raise EvidenceViolation(
                     "measurement correction requires the admitted IV for its exact card"
@@ -4793,6 +4862,13 @@ class DeliveryPhaseMachine:
                 raise EvidenceViolation(
                     "target IV guide sources must equal the exact dirty verification report"
                 )
+            carried_targets = frozenset(
+                ref for ref in target_ivs if ref.rpartition("#")[0] != chain_head
+            )
+            if evidence.carried_target_ivs != carried_targets:
+                raise EvidenceViolation(
+                    "target IV carry projection must equal the accepted original open IV refs"
+                )
             if self.pointers.target_open_refs != target_ivs:
                 raise ScopeViolation(
                     "a direct-only target-IV replan requires its IVs to be the "
@@ -4810,10 +4886,8 @@ class DeliveryPhaseMachine:
                 raise EvidenceViolation(
                     "target IV replan target-card sources must cover every emitted target IV"
                 )
-            if {finding.rpartition("#")[0] for finding in target_ivs} != {chain_head}:
-                raise EvidenceViolation(
-                    "target IV guide must be rooted only in the exact dirty verification report"
-                )
+            # The head's validated carry table projects the still-open original
+            # identities. A repair round does not mint replacement IV sources.
             next_target_findings = target_ivs
         elif direct_origin is not None:
             # The finite direct-origin route binds one current IV to the exact
@@ -5218,6 +5292,17 @@ class DeliveryPhaseMachine:
                 f"expected {sorted(required_correction_checks)}, "
                 f"got {sorted(evidence.measurement_corrections_checked)}"
             )
+        required_dependency_checks = frozenset(
+            row.adjudication
+            for row in self._active_measurement_corrections
+            if row.dependency_card is not None
+        )
+        if evidence.measurement_dependencies_checked != required_dependency_checks:
+            raise EvidenceViolation(
+                "independent verification must check exactly the affected reader dependencies; "
+                f"expected {sorted(required_dependency_checks)}, "
+                f"got {sorted(evidence.measurement_dependencies_checked)}"
+            )
         outcomes = _normalise_outcomes(evidence.outcomes)
         target_open_ivs = _normalise_iv_cards(evidence.target_open_ivs)
         if set(outcomes) != set(self.target_cards):
@@ -5250,22 +5335,21 @@ class DeliveryPhaseMachine:
             # The repair round admitted while cards are dirty must not empty the
             # IV set on its way out; that would lose the mandated replan, the
             # mirror image of the loss the replan-ordering refusal closes.  A
-            # still-open IV is retained either by its exact ref or by its own ID
-            # re-emitted under this report, which is how a fresh head carries a
-            # persisting finding forward and the only shape a later direct-only
-            # replan can be rooted in.
-            reemitted_ids = {finding.rpartition("#")[2] for finding in target_open_ivs}
-            dropped_target_ivs = frozenset(
-                finding
-                for finding in entry_target_ivs
-                if finding not in target_open_ivs
-                and finding.rpartition("#")[2] not in reemitted_ids
-            )
+            # still-open IV is retained by its exact original ref. Historical
+            # explicitly declared copies are reconciled by the artifact reader.
+            dropped_target_ivs = entry_target_ivs - target_open_ivs.keys()
             if dropped_target_ivs:
                 raise EvidenceViolation(
                     "a repair verification must carry every target IV open on entry, "
-                    "by its exact ref or by that ID re-emitted under this report; "
+                    "by its exact original ref; "
                     f"missing {sorted(dropped_target_ivs)}"
+                )
+            if any(
+                target_open_ivs[ref] != self.open_target_ivs[ref]
+                for ref in entry_target_ivs
+            ):
+                raise EvidenceViolation(
+                    "a carried target IV must retain its exact original card binding"
                 )
         downgraded = {
             card

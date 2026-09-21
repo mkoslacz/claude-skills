@@ -233,7 +233,8 @@ When a verification emits a target `IV-nn`, record its exact entering-ref accoun
 Cumulatively dirty cards take precedence: admit their exact same-guide repair and carry every open
 target IV through the new verification (`references/review-lifecycle.md`, Card verification). Only
 after no target card is cumulatively dirty, admit the required IV guide rooted in the current
-verification head; an older carried IV must be re-emitted there to satisfy that root. Admission
+verification head; an older IV is projected there by its original exact ref in Carried target IVs,
+never re-emitted. `TargetIVReplanEvidence.carried_target_ivs` binds that projection. Admission
 replaces the guide, target cards and local verification chain, but spends no round until
 `begin_implementation_attempt` admits that guide's `/start-impl`. Open IVs then block further
 same-guide implementation; the ordering never drops their required replan.

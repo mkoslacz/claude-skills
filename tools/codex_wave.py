@@ -292,6 +292,31 @@ def _read_prompts(
     return prompts
 
 
+def _repair_wave_guide(
+    root: Path,
+    guide: Path,
+    cards: Sequence[str] | None,
+    verification: str | None,
+    measurement_repairs: str | None,
+) -> str:
+    """Check the exact repair feedback before inventory, worktrees or dispatch."""
+    text = guide.read_text(encoding="utf-8")
+    if verification is None:
+        if measurement_repairs is not None:
+            raise CodexWaveError(
+                "CODEX_WAVE_REPAIR: reader supplement needs verification feedback"
+            )
+        return text
+    corrections = round_evidence.repair_feasibility(
+        root,
+        guide.relative_to(root).as_posix(),
+        verification,
+        measurement_repairs,
+        cards,
+    )
+    return round_evidence.effective_repair_guide(text, corrections)
+
+
 def prepare_wave(
     *,
     root: Path,
@@ -304,13 +329,18 @@ def prepare_wave(
     sandbox: str = "workspace-write",
     prompt_files: Sequence[Path] = (),
     cards: Sequence[str] | None = None,
+    verification: str | None = None,
+    measurement_repairs: str | None = None,
 ) -> PreparedWave:
     """Cut N worktrees and declare N exact app-server calls before dispatch."""
 
     root = root.resolve()
     guide = guide.resolve()
     _validate_source(root, base)
-    wave_agents = read_wave_agents(guide.read_text(encoding="utf-8"), wave, cards)
+    guide_text = _repair_wave_guide(
+        root, guide, cards, verification, measurement_repairs
+    )
+    wave_agents = read_wave_agents(guide_text, wave, cards)
     prompts = _read_prompts(prompt_files, wave_agents)
     if sandbox not in {"read-only", "workspace-write"}:
         raise CodexWaveError(f"CODEX_WAVE_SANDBOX: unsupported sandbox {sandbox!r}")
@@ -388,6 +418,15 @@ def prepare_wave(
                 "catalogue": str(catalogue_path),
                 "calls": str(calls_path),
                 "output": str(declaration_path),
+                **(
+                    {
+                        "verification": verification,
+                        "measurement_repairs": measurement_repairs,
+                        "cards": list(cards) if cards is not None else None,
+                    }
+                    if verification is not None
+                    else {}
+                ),
             },
         )
         prepared.append(
@@ -407,7 +446,13 @@ def prepare_wave(
 
     _write_json(calls_path, calls)
     round_evidence.declare(
-        guide, wave, round_evidence.read_calls(calls_path), declaration_path, cards
+        guide,
+        wave,
+        round_evidence.read_calls(calls_path),
+        declaration_path,
+        cards,
+        verification=verification,
+        measurement_repairs=measurement_repairs,
     )
     return PreparedWave(
         guide=guide,
@@ -575,6 +620,8 @@ def execute_wave(
     sandbox: str = "workspace-write",
     prompt_files: Sequence[Path] = (),
     cards: Sequence[str] | None = None,
+    verification: str | None = None,
+    measurement_repairs: str | None = None,
     admission_collections: Sequence[Path] = (),
     skip_declarations: Sequence[str] = (),
 ) -> dict[str, Any]:
@@ -609,7 +656,10 @@ def execute_wave(
         }
     else:
         raise CodexWaveError(f"CODEX_WAVE_ADMISSION_REQUIRED: {ADMISSION_MISSING}")
-    agents = read_wave_agents(guide.read_text(encoding="utf-8"), wave, cards)
+    guide_text = _repair_wave_guide(
+        root, guide, cards, verification, measurement_repairs
+    )
+    agents = read_wave_agents(guide_text, wave, cards)
     _read_prompts(prompt_files, agents)
     path = control_socket() if socket_path is None else socket_path
     catalogue = read_live_catalogue(path, min(timeout, 30))
@@ -624,6 +674,8 @@ def execute_wave(
         sandbox=sandbox,
         prompt_files=prompt_files,
         cards=cards,
+        verification=verification,
+        measurement_repairs=measurement_repairs,
     )
     outcomes = launch_wave(prepared, socket_path=path, timeout=timeout)
     return {
@@ -748,6 +800,8 @@ def close_wave(
     message_files: Sequence[Path],
     runtime: str = "codex",
     cards: Sequence[str] | None = None,
+    verification: str | None = None,
+    measurement_repairs: str | None = None,
 ) -> dict[str, Any]:
     """Commit each writer's captured bytes in its own worktree, then cherry-pick.
 
@@ -762,7 +816,10 @@ def close_wave(
     """
 
     root, guide = root.resolve(), guide.resolve()
-    agents = read_wave_agents(guide.read_text(encoding="utf-8"), wave, cards)
+    guide_text = _repair_wave_guide(
+        root, guide, cards, verification, measurement_repairs
+    )
+    agents = read_wave_agents(guide_text, wave, cards)
     if len(message_files) != len(agents):
         raise CodexWaveError(
             "CODEX_WAVE_CLOSE_MESSAGES: pass one --message-file per agent in plan order"
@@ -848,6 +905,8 @@ def close_integration(
     integration_owner: str = "orchestrator:integration",
     runtime: str = "codex",
     cards: Sequence[str] | None = None,
+    verification: str | None = None,
+    measurement_repairs: str | None = None,
 ) -> dict[str, Any]:
     """Capture the integrator, collect the round, then run both wave gates.
 
@@ -861,7 +920,7 @@ def close_integration(
     """
 
     root, guide = root.resolve(), guide.resolve()
-    text = guide.read_text(encoding="utf-8")
+    text = _repair_wave_guide(root, guide, cards, verification, measurement_repairs)
     agents = read_wave_agents(text, wave, cards)
     if _git(root, "status", "--porcelain"):
         raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
@@ -1155,6 +1214,12 @@ def _parser() -> argparse.ArgumentParser:
         metavar="STEP=REASON",
         help="record why admission is intentionally omitted",
     )
+    parser.add_argument(
+        "--verification", help="exact committed repair verification head"
+    )
+    parser.add_argument(
+        "--measurement-repairs", help="exact committed reader-correction supplement"
+    )
     parser.add_argument("--output", type=Path)
     return parser
 
@@ -1190,6 +1255,8 @@ def _close_parser() -> argparse.ArgumentParser:
         help="repeat once per plan-order agent; the producing commit's message",
     )
     close.add_argument("--runtime", choices=tuple(ADAPTERS), default="codex")
+    close.add_argument("--verification", help="same exact repair head as launch")
+    close.add_argument("--measurement-repairs", help="same reader supplement as launch")
     close.add_argument(
         "--cards",
         help=(
@@ -1272,6 +1339,8 @@ def _close_main(argv: Sequence[str]) -> int:
                 integration_owner=args.integration_owner,
                 runtime=args.runtime,
                 cards=cards,
+                verification=args.verification,
+                measurement_repairs=args.measurement_repairs,
             )
             if args.integration
             else close_wave(
@@ -1284,6 +1353,8 @@ def _close_main(argv: Sequence[str]) -> int:
                 message_files=args.message_file,
                 runtime=args.runtime,
                 cards=cards,
+                verification=args.verification,
+                measurement_repairs=args.measurement_repairs,
             )
         )
         if args.output is not None:
@@ -1333,6 +1404,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             sandbox=args.sandbox,
             prompt_files=args.prompt_file,
             cards=parse_cards(args.cards),
+            verification=args.verification,
+            measurement_repairs=args.measurement_repairs,
             admission_collections=args.admission_collection,
             skip_declarations=args.skip,
         )

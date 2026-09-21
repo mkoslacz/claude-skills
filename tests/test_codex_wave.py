@@ -450,6 +450,121 @@ class CodexWaveTests(unittest.TestCase):
         self.assertFalse(fixture.records.exists())
         self.assertFalse(fixture.worktrees.exists())
 
+    def test_known_reader_refusal_precedes_catalogue_worktree_and_worker(self) -> None:
+        fixture = WaveFixture(self)
+        with (
+            patch.object(
+                subject.round_evidence,
+                "repair_feasibility",
+                side_effect=round_evidence.RoundEvidenceError(
+                    "unresolved reader prerequisite IV-09"
+                ),
+            ) as feasibility,
+            patch.object(subject, "read_live_catalogue") as catalogue,
+            patch.object(subject, "launch_wave") as launch,
+            self.assertRaisesRegex(
+                round_evidence.RoundEvidenceError,
+                "unresolved reader prerequisite IV-09",
+            ),
+        ):
+            subject.execute_wave(
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.records,
+                worktrees=fixture.worktrees,
+                prompt_files=fixture.prompts[:1],
+                cards=["IMPL-1"],
+                verification="docs/impl-guides/verified.md",
+                skip_declarations=["admission=fixture initial admission"],
+            )
+        feasibility.assert_called_once()
+        catalogue.assert_not_called()
+        launch.assert_not_called()
+        self.assertFalse(fixture.records.exists())
+        self.assertFalse(fixture.worktrees.exists())
+
+    def test_repair_reader_projection_and_feedback_reach_declaration_and_context(
+        self,
+    ) -> None:
+        fixture = WaveFixture(self)
+        verification = "docs/impl-guides/verified.md"
+        supplement = "docs/impl-guides/readers.md"
+        corrections = (
+            {
+                "card": "docs/impl-guides/guide.md#IMPL-2",
+                "dependency_card": "docs/impl-guides/guide.md#IMPL-1",
+                "reader_scope": "`acceptance/reader.py::measure`",
+            },
+        )
+        with (
+            patch.object(
+                subject.round_evidence, "repair_feasibility", return_value=corrections
+            ) as feasibility,
+            patch.object(
+                subject.round_evidence,
+                "repair_measurement_corrections",
+                return_value=corrections,
+            ),
+        ):
+            prepared = subject.prepare_wave(
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=1,
+                base=fixture.base,
+                catalogue=seven_model_catalogue(),
+                records=fixture.records,
+                worktrees=fixture.worktrees,
+                prompt_files=fixture.prompts[:1],
+                cards=["IMPL-1"],
+                verification=verification,
+                measurement_repairs=supplement,
+            )
+        ownership = subject.round_evidence.plan_ownership(
+            "## Execution plan\n\n### Guide execution wave 1\n\n"
+            + prepared.agents[0].wave_agent.entry,
+            1,
+        )[prepared.agents[0].wave_agent.plan.name]
+        self.assertEqual(
+            subject.round_evidence.outside_ownership(
+                ownership, ["acceptance/reader.py"]
+            ),
+            [],
+        )
+        self.assertEqual(
+            subject.round_evidence.outside_ownership(
+                ownership, ["acceptance/other.py"]
+            ),
+            ["acceptance/other.py"],
+        )
+        self.assertEqual(len(prepared.agents), 1)
+        context = json.loads(prepared.agents[0].context.read_text())
+        self.assertEqual(context["verification"], verification)
+        self.assertEqual(context["measurement_repairs"], supplement)
+        self.assertEqual(context["cards"], ["IMPL-1"])
+        self.assertTrue(
+            all(
+                call.args[2:4] == (verification, supplement)
+                for call in feasibility.call_args_list
+            )
+        )
+        # The same immutable inputs are accepted by both close routes; collection
+        # must read the reader owner that launch declared.
+        parsed = subject._close_parser().parse_args(
+            [
+                "close",
+                "--verification",
+                verification,
+                "--measurement-repairs",
+                supplement,
+            ]
+        )
+        self.assertEqual(
+            (parsed.verification, parsed.measurement_repairs),
+            (verification, supplement),
+        )
+
     def test_catalogue_is_read_once_with_all_pages_retained(self) -> None:
         client = CatalogueClient()
         catalogue = subject.read_model_catalogue(client)

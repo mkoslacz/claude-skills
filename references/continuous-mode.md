@@ -76,9 +76,13 @@ paths and bare aliases share the guard's identity for comparisons, sets and dige
 and Git reads still use the unique physical path. Uncommitted evidence, ambiguous roots, missing
 independent admission, changed package identity or a cost gap refuses. Other guide transitions and
 interrupted verification use their existing typed oracle transitions; never replace them with a
-cost-only bootstrap. New independent verification records `**Global checks:** full regression,
-quality gates, holistic audit` only for checks whose evidence it actually measured; legacy reports
-are read from their Dashboard test totals, Handoff gate exit/stage count and Holistic audit.
+cost-only bootstrap. New independent verification records the `## Global checks` table from
+`impl-verify`: exact check, `PASS`/`FAIL`/`NOT RUN`, and result evidence. Draft preflight validates
+it before publication using the same reader as resume. Historical summaries permit descriptive
+parenthesized annotations; Dashboard test totals, Handoff gate exit/stage count and the substantive
+Holistic audit must support them. Missing/malformed/contradictory evidence is a report-format
+refusal, distinct from a measured negative gate. Acceptance at-target counts do not replace test
+totals or require all product findings to be closed.
 
 A repair implementation report names its immutable `**Measurement repair supplement:**` path;
 the subsequent verification records `## Repair measurement verification` with `Adjudication`,

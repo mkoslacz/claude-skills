@@ -2003,7 +2003,15 @@ class RoundCloseResumeTests(unittest.TestCase):
 **Source:** `{self.guide}`, `{self.impl}`, `none`
 {package}
 **Previous verification-chain head:** `none`
-**Global checks:** full regression, quality gates, holistic audit
+## Global checks
+| Check | Outcome | Evidence |
+|---|---|---|
+| full regression | PASS | `python3 -m unittest` exit 0; tests 4/4 |
+| quality gates | PASS | `./check.sh` exit 0; stages 3/3 |
+| holistic audit | PASS | See `## Holistic audit`; completed independent walk |
+
+## Holistic audit
+Independent walk found the remaining product gap recorded below.
 
 ## Protected independent admission
 
@@ -2190,6 +2198,23 @@ class RoundCloseResumeTests(unittest.TestCase):
         self.commit()
         with self.assertRaisesRegex(subject.RoundCloseError, "Current guide differs"):
             self.resume()
+
+    def test_historical_report_bound_may_be_lower_but_never_exceed_current_budget(
+        self,
+    ) -> None:
+        path = self.root / self.verification
+        original = path.read_text()
+        path.write_text(original.replace("4 of 50", "4 of 4"))
+        self.commit()
+        self.assertEqual(self.resume()[1]["round_bound"], 50)
+        for invalid in ("4 of 3", "4 of 51"):
+            path.write_text(original.replace("4 of 50", invalid))
+            self.commit()
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaisesRegex(subject.RoundCloseError, "recorded bound"),
+            ):
+                self.resume()
 
     def test_supersession_needs_evidence_for_the_same_attempt(self) -> None:
         old = "docs/impl-guides/g-impl-report-20260101-1000.md"
@@ -2629,6 +2654,23 @@ class MechanicalReportDraftTests(GitFixture):
             "source_reports": [self.SOURCE],
             "sections": {
                 "Verification moment": {"fields": {"Commit": "`" + "a" * 40 + "`"}},
+                "Global checks": {
+                    "columns": ["Check", "Outcome", "Evidence"],
+                    "rows": [
+                        [
+                            "full regression",
+                            "PASS",
+                            "`python3 -m unittest` exit 0; tests 4/4",
+                        ],
+                        ["quality gates", "PASS", "`./check.sh` exit 0; stages 3/3"],
+                        [
+                            "holistic audit",
+                            "PASS",
+                            "See `## Holistic audit`; completed independent walk",
+                        ],
+                    ],
+                },
+                "Holistic audit": "Independent walk found the recorded product gap.",
                 "Card verification": {
                     "columns": ["Card", "Outcome", "Evidence"],
                     "rows": [
@@ -2647,6 +2689,36 @@ class MechanicalReportDraftTests(GitFixture):
         return report_preflight.render_draft(
             facts or self.facts(), artifact_path=self.REPORT_PATH
         )
+
+    def test_global_check_outcomes_validate_before_publication_and_share_resume_reader(
+        self,
+    ) -> None:
+        rendered = self.render()
+        checks = subject._verification_global_checks(
+            subject._phase_contract(), rendered
+        )
+        self.assertEqual((), checks.missing)
+        facts = self.facts()
+        facts["sections"]["Global checks"]["rows"][0][2] = (
+            "`python3 -m unittest` exit 1; tests 3/4"
+        )
+        with self.assertRaisesRegex(
+            report_preflight.DraftError, "non-passing result evidence"
+        ):
+            self.render(facts)
+        facts["sections"]["Global checks"]["rows"][0][1] = "FAIL"
+        failed = self.render(facts)
+        self.assertEqual(
+            ("full regression",),
+            subject._verification_global_checks(
+                subject._phase_contract(), failed
+            ).missing,
+        )
+        del facts["sections"]["Global checks"]
+        with self.assertRaisesRegex(
+            report_preflight.DraftError, "new verification requires"
+        ):
+            self.render(facts)
 
     def test_source_tuple_and_authoritative_roots_are_bound_before_publication(
         self,

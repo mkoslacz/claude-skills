@@ -188,7 +188,17 @@ from the card and is not a downgrade.
 A verification that both leaves a target card `partial`, `failed` or `blocked` and emits a target
 `IV-nn` requires dirty-card repair first. Replan would abandon those cards' history, so the oracle
 refuses it until they are clean. Repair verification must carry every target IV open on entry:
-its exact ref, or its ID re-emitted in the current report so the IV guide can root there.
+its original exact ref in `## Carried target IVs` (`Finding | Card`), also retained in Handoff
+Scope. Findings and Expected effects contain only new findings. Carry is a projection, not a new
+finding or closure. The current head can root later IV planning while cards cite those originals.
+The guard reconciles historical copies only when a row explicitly declares `Carried from` an
+exact IV in its declared predecessor chain with matching card, type and location. It preserves
+every occurrence as provenance; unrelated reports sharing a number never merge. Open sets, planning,
+closure and resume use the same derived identity, with no persisted registry. Historical ledger
+digests are checked against their original refs before projecting aliases to canonical identities.
+For the eventual dirty-clean IV replan, populate `TargetIVReplanEvidence.carried_target_ivs` from
+the current head's exact carried projection; the new guide's cards cite those original IV refs
+once. The phase gate rejects absent or foreign projected identities.
 
 A naming cell — the one the previous paragraph requires — may hold refs, IDs, and the punctuation
 joining them only; no descriptive word. `holistic / IMPL-4` is prose, not a naming cell, by that

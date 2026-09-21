@@ -4511,7 +4511,20 @@ class EvidenceAndTransitionTests(unittest.TestCase):
         self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
 
         reemitted = f"{repair_verify}#IV-01"
-        self.assertIsNone(
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "exact original card binding"
+        ):
+            subject.accept_verification(
+                verification(
+                    report=repair_verify,
+                    implementation_report=IMPL_2,
+                    implementation_order=2,
+                    previous=feedback,
+                    outcomes={CARD_A: "not checked", CARD_B: "verified"},
+                    target_ivs={target_iv: frozenset({CARD_B})},
+                )
+            )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact original ref"):
             subject.accept_verification(
                 verification(
                     report=repair_verify,
@@ -4522,8 +4535,19 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                     target_ivs={reemitted: frozenset({CARD_B})},
                 )
             )
+        self.assertIsNone(
+            subject.accept_verification(
+                verification(
+                    report=repair_verify,
+                    implementation_report=IMPL_2,
+                    implementation_order=2,
+                    previous=feedback,
+                    outcomes={CARD_A: "not checked", CARD_B: "verified"},
+                    target_ivs={target_iv: frozenset({CARD_A})},
+                )
+            )
         )
-        self.assertEqual(subject.open_target_ivs, {reemitted: frozenset({CARD_B})})
+        self.assertEqual(subject.open_target_ivs, {target_iv: frozenset({CARD_A})})
 
     def test_repair_before_replan_abandons_no_measured_dirty_card(self) -> None:
         """IMPL-4 / #OP-01 — the whole ordered sequence, end to end.
@@ -4544,11 +4568,15 @@ class EvidenceAndTransitionTests(unittest.TestCase):
 
         def replan(*, chain_head: str, target_iv: str) -> None:
             subject.accept_target_iv_guide(
-                evidence=target_iv_replan_evidence(
-                    CONTRACT,
+                evidence=CONTRACT.TargetIVReplanEvidence(
                     guide=iv_guide,
                     source_reports=frozenset({chain_head}),
                     card_sources={iv_card: frozenset({target_iv})},
+                    carried_target_ivs=(
+                        frozenset({target_iv})
+                        if target_iv.rpartition("#")[0] != chain_head
+                        else frozenset()
+                    ),
                 ),
                 target_cards=frozenset({iv_card}),
                 invocation_interface_cards=frozenset(),
@@ -4575,7 +4603,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             subject.enter_outcome()
 
         repair_verify = "docs/impl-guides/guide-verify-report-20260808-1426.md"
-        second_iv = f"{repair_verify}#IV-01"
+        second_iv = first_iv
         self.assertIsNone(
             subject.accept_verification(
                 verification(
@@ -4584,7 +4612,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                     implementation_order=2,
                     previous=first_head,
                     outcomes={CARD_A: "not checked", CARD_B: "verified"},
-                    target_ivs={second_iv: frozenset({CARD_B})},
+                    target_ivs={second_iv: frozenset({CARD_A})},
                 )
             )
         )
@@ -4599,14 +4627,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                     current_open=frozenset({second_iv}),
                     target_subset=frozenset({second_iv}),
                 ),
-                entering_ref_accounting=(
-                    CONTRACT.EnteringRefAccounting(
-                        ref=second_iv,
-                        subject="re-emitted target IV after the ordered repair",
-                        prior_cycle_count=2,
-                        current_cycle_cost=3,
-                    ),
-                ),
+                entering_ref_accounting=(),
             )
         )
 
@@ -4620,6 +4641,13 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                 CARD_B: CONTRACT.CardOutcome.VERIFIED,
             },
         )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "accepted original open IV refs"
+        ):
+            replan(
+                chain_head=repair_verify,
+                target_iv="docs/impl-guides/unrelated-verify-report.md#IV-01",
+            )
         replan(chain_head=repair_verify, target_iv=second_iv)
         self.assertEqual(subject.pointers.current_guide, iv_guide)
         self.assertEqual(subject.target_cards, frozenset({iv_card}))
@@ -4920,6 +4948,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                     direct_origin_provenance=None,
                     carried_provenance=None,
                     recarried_provenance=None,
+                    carried_target_ivs=frozenset(),
                 ),
             ),
             (

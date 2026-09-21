@@ -603,27 +603,36 @@ def repair_measurement_corrections(
         raise RoundEvidenceError(
             "measurement repair needs a new supplement, never a history edit"
         )
-    payload, defects = admission_payload(report_text, allow_legacy_prose=True)
-    moment = guard._section(_visible(report_text), "## Verification moment")
-    declared_guide = (_field(moment, "Impl guide") or "").strip("` ")
-    if canonical(declared_guide) != canonical(guide_path):
-        raise RoundEvidenceError(
-            "measurement repair IV report belongs to another guide"
-        )
-    commit = _field(moment, "Commit") or ""
-    matched = re.match(r"`?([0-9a-f]{40})(?:`|\s|$)", commit)
-    if matched is None:
-        defects.append("independent IV has no exact verification Commit")
-    if payload is not None:
-        defects.extend(
-            validate_record_bytes(
-                payload, admitted_head=matched[1] if matched else None, root=root
+
+    validated_independent: set[str] = set()
+
+    def independent(text: str) -> None:
+        if text in validated_independent:
+            return
+        payload, defects = admission_payload(text, allow_legacy_prose=True)
+        moment = guard._section(_visible(text), "## Verification moment")
+        declared_guide = (_field(moment, "Impl guide") or "").strip("` ")
+        if canonical(declared_guide) != canonical(guide_path):
+            raise RoundEvidenceError(
+                "measurement repair IV report belongs to another guide"
             )
-        )
-    if defects:
-        raise RoundEvidenceError(
-            "independent measurement adjudication admission: " + "; ".join(defects)
-        )
+        commit = _field(moment, "Commit") or ""
+        matched = re.match(r"`?([0-9a-f]{40})(?:`|\s|$)", commit)
+        if matched is None:
+            defects.append("independent IV has no exact verification Commit")
+        if payload is not None:
+            defects.extend(
+                validate_record_bytes(
+                    payload, admitted_head=matched[1] if matched else None, root=root
+                )
+            )
+        if defects:
+            raise RoundEvidenceError(
+                "independent measurement adjudication admission: " + "; ".join(defects)
+            )
+        validated_independent.add(text)
+
+    independent(report_text)
     lines = _visible(supplement)
     heading = "## Repair measurement corrections"
     header = ["Source", "Card", "Adjudication", "Reader scope", "Preserved acceptance"]
@@ -637,11 +646,32 @@ def repair_measurement_corrections(
         raise RoundEvidenceError(
             "Repair measurement corrections needs the exact five-column table"
         )
-    finding_rows = {
-        cells[0]: cells
-        for line in guard._finding_sections(_visible(report_text))
-        if len(cells := guard._cells(line)) == 7 and cells[0].startswith("IV-")
-    }
+    from tools.reader_adjudications import (
+        ReaderAdjudicationError,
+        read_reader_adjudications,
+    )
+
+    try:
+        adjudications = read_reader_adjudications(
+            report_text,
+            artifact_path=verification_path,
+            loader=lambda path: artifact(path)[0],
+            allow_legacy=True,
+        )
+    except ReaderAdjudicationError as error:
+        raise RoundEvidenceError(str(error)) from error
+    adjudicated_reports = {canonical(verification_path): adjudications}
+    identity_reports = {report.ref_path: report}
+    predecessor = report.previous_verification
+    while predecessor and predecessor not in identity_reports:
+        prior, _ = artifact(predecessor)
+        identity_reports[prior.ref_path] = prior
+        predecessor = prior.previous_verification
+    aliases, identity_errors = guard.finding_identity_aliases(
+        list(identity_reports.values())
+    )
+    if identity_errors:
+        raise RoundEvidenceError("; ".join(identity_errors))
     result: list[dict[str, str]] = []
     seen: set[tuple[str, str]] = set()
     for row in rows[1:]:
@@ -659,54 +689,69 @@ def repair_measurement_corrections(
             raise RoundEvidenceError(
                 "measurement repair cannot weaken product acceptance"
             )
-        if adjudication.rpartition("#")[0] != canonical(verification_path):
-            raise RoundEvidenceError(
-                "measurement repair requires the exact independent IV head"
-            )
         iv_id = adjudication.rpartition("#")[2]
-        finding = finding_rows.get(iv_id)
-        if (
-            iv_id not in report.findings
-            or finding is None
-            or finding[1].lower() != "probe defect"
-        ):
+        if adjudication.rpartition("#")[0] == canonical(verification_path):
+            finding = adjudications.get(iv_id)
+        elif aliases.get(adjudication, adjudication) in report.carried_ivs:
+            identity = aliases.get(adjudication, adjudication)
+            # The current head carries identity, not stale recommendation bytes.
+            # Its exact predecessor chain preserves newer independent caveats on
+            # historical copies; the performer cannot select an earlier reading.
+            latest = next(
+                (
+                    f"{prior.ref_path}#{identifier}"
+                    for prior in identity_reports.values()
+                    for identifier in prior.findings
+                    if aliases.get(
+                        f"{prior.ref_path}#{identifier}",
+                        f"{prior.ref_path}#{identifier}",
+                    )
+                    == identity
+                ),
+                None,
+            )
+            if latest is None:
+                raise RoundEvidenceError(
+                    "carried reader has no adjudication in its exact chain"
+                )
+            adjudication = latest
+            origin_path, _, iv_id = adjudication.rpartition("#")
+            _, origin_text = artifact(origin_path)
+            independent(origin_text)
+            try:
+                if origin_path not in adjudicated_reports:
+                    adjudicated_reports[origin_path] = read_reader_adjudications(
+                        origin_text,
+                        artifact_path=origin_path,
+                        loader=lambda path: artifact(path)[0],
+                        allow_legacy=True,
+                    )
+                finding = adjudicated_reports[origin_path].get(iv_id)
+            except ReaderAdjudicationError as error:
+                raise RoundEvidenceError(str(error)) from error
+            if finding is not None and report.carried_ivs[identity] != frozenset(
+                {finding["card"]}
+            ):
+                raise RoundEvidenceError(
+                    "carried reader adjudication changed its exact card"
+                )
+        else:
+            raise RoundEvidenceError(
+                "measurement repair requires the exact independent IV head or its original carried IV"
+            )
+        if finding is None:
             raise RoundEvidenceError(
                 "measurement repair requires an independent probe-defect IV"
             )
-        exact_cards = [item for item in guide.cards if item.key == card]
-        if len(exact_cards) != 1 or card.rpartition("#")[2] not in guard._bare_ids(
-            finding[3]
-        ):
+        if finding["card"] != card:
             raise RoundEvidenceError(
                 "measurement repair card is not the IV's exact guide card"
             )
-        if source not in exact_cards[0].sources:
-            raise RoundEvidenceError("measurement repair must retain the card's source")
-        source_reports = [
-            canonical(path)
-            for path in re.findall(
-                r"docs/[^\s`;,()]+\.md",
-                _field(_visible(report_text), "Source reports") or "",
-            )
-        ]
-        if source.rpartition("#")[0] not in source_reports:
-            raise RoundEvidenceError(
-                "measurement repair source is absent from the IV source reports"
-            )
-        source_id = source.rpartition("#")[2]
-        source_artifact, _ = artifact(source.rpartition("#")[0])
-        problem_ids = re.findall(
-            r"\b(?:OP|CR|LCR|PR|UX|CONV|LEG|VAULT|EFF)-\d+\b", finding[5]
-        )
-        if (
-            source_id not in source_artifact.findings
-            or not problem_ids
-            or problem_ids[0] != source_id
-        ):
+        if source != finding["source"]:
             raise RoundEvidenceError(
                 "measurement repair source is not the adjudicated requirement"
             )
-        if reader_scope != finding[4]:
+        if reader_scope != finding["reader_scope"]:
             raise RoundEvidenceError(
                 "measurement repair reader scope differs from independent IV"
             )
@@ -721,19 +766,30 @@ def repair_measurement_corrections(
                 "source": source,
                 "card": card,
                 "adjudication": adjudication,
+                "verification_head": canonical(verification_path),
+                "finding_identity": aliases.get(adjudication, adjudication),
                 "reader_scope": reader_scope,
-                "adopted_reading": finding[6],
+                "adopted_reading": finding["adopted_reading"],
                 "preserved_acceptance": preserved,
             }
         )
-    return tuple(result)
+    from tools.reader_dependencies import bind_dependencies
+
+    try:
+        return bind_dependencies(
+            supplement, report_text, verification_path, guide, result, loader=artifact
+        )
+    except ValueError as error:
+        raise RoundEvidenceError(str(error)) from error
 
 
 def effective_repair_guide(guide: str, corrections: Sequence[Mapping[str, str]]) -> str:
     """Project exact IV reader-file ownership into agent lines, without rewriting a guide."""
     result = guide
     for correction in corrections:
-        card = tier.normalise_card(correction["card"].rpartition("#")[2])
+        card = tier.normalise_card(
+            correction.get("dependency_card", correction["card"]).rpartition("#")[2]
+        )
         reader = re.match(r"`([^`]+?)(?:::|`)", correction["reader_scope"])
         if reader is None:
             raise RoundEvidenceError(
@@ -786,7 +842,7 @@ def effective_repair_guide(guide: str, corrections: Sequence[Mapping[str, str]])
 def repair_guide_text(
     root: Path, guide: Path, supplement: str | None, verification: str | None
 ) -> str:
-    if (supplement is None) != (verification is None):
+    if supplement is not None and verification is None:
         raise RoundEvidenceError(
             "measurement repair needs both supplement and verification"
         )
@@ -798,6 +854,85 @@ def repair_guide_text(
         root.resolve(), guide_path, verification, supplement
     )
     return effective_repair_guide(text, corrections)
+
+
+def repair_feasibility(
+    root: Path,
+    guide_path: str,
+    verification: str,
+    supplement: str | None,
+    cards: Sequence[str] | None,
+) -> tuple[dict[str, str], ...]:
+    from tools.report_preflight import _guard
+    from tools.round_close import _committed_text
+    from tools.reader_dependencies import feasibility_errors
+
+    guard = _guard()
+    corrections = (
+        repair_measurement_corrections(root, guide_path, verification, supplement)
+        if supplement is not None
+        else ()
+    )
+    guide = guard.parse_artifact(root, root / guide_path)
+    _, report_text = _committed_text(root, verification)
+
+    def load_origin(path: str) -> tuple[Any, str]:
+        physical, text = _committed_text(root, path)
+        return guard._artifact_from_text(physical, text)[0], text
+
+    selected = frozenset(
+        card.key
+        for card in guide.cards
+        if cards is None
+        or tier.normalise_card(card.key.rpartition("#")[2])
+        in {tier.normalise_card(value.rpartition("#")[2]) for value in cards}
+    )
+    errors = feasibility_errors(
+        report_text, verification, guide, corrections, selected, loader=load_origin
+    )
+    if errors:
+        raise RoundEvidenceError(
+            "repair infeasible before dispatch: " + "; ".join(errors)
+        )
+    return corrections
+
+
+def repair_preflight(
+    root: Path,
+    guide: str,
+    verification: str,
+    ledger: Path,
+    supplement: str,
+    cards: Sequence[str],
+) -> dict[str, Any]:
+    """Reconstruct and price the real attempt before any execution is dispatched."""
+    from tools import round_close
+
+    machine, state = round_close.resume_machine(
+        root=root, guide=guide, verification=verification, ledger=ledger
+    )
+    if state["spent_rounds"] >= state["round_bound"]:
+        return {"launch_admitted": False, "reason": "BOUND", "state": state}
+    corrections = repair_feasibility(root, guide, verification, supplement, cards)
+    contract = round_close._phase_contract()
+    selected = frozenset(
+        f"{round_close.canonical_ref(guide)}#{card.rpartition('#')[2]}"
+        for card in cards
+    )
+    blocked = machine.begin_implementation_attempt(
+        guide=round_close.canonical_ref(guide),
+        attempted_cards=selected,
+        measurement_corrections=tuple(
+            contract.RepairMeasurementCorrection(**row) for row in corrections
+        ),
+    )
+    return {
+        "launch_admitted": blocked is None,
+        "reason": None if blocked is None else blocked.render(),
+        "state": state,
+        "attempted_cards": sorted(selected),
+        "measurement_corrections": corrections,
+    }
 
 
 def append_failure_row(
@@ -1282,6 +1417,14 @@ def declare(
     if measurement_repairs is not None or verification is not None:
         root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
         guide_text = repair_guide_text(root, guide, measurement_repairs, verification)
+        if verification is not None:
+            repair_feasibility(
+                root,
+                guide.resolve().relative_to(root).as_posix(),
+                verification,
+                measurement_repairs,
+                cards,
+            )
     # Read the final cards again at launch: a reviewer may have expanded Scope
     # after the execution plan was composed. Reuse the editable-plan admission
     # rather than waiting for the writer's already-produced bytes to be refused.
@@ -2007,6 +2150,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     dry_run.add_argument("--guide", type=Path, required=True)
     dry_run.add_argument("--root", type=Path, default=Path.cwd())
     dry_run.add_argument("--wave", type=int, required=True)
+    dry_run.add_argument("--cards", help="exact selected repair card IDs")
     for command in (collection, dry_run):
         command.add_argument(
             "--failure-register",
@@ -2022,6 +2166,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     correction.add_argument("--guide", required=True)
     correction.add_argument("--verification", required=True)
     correction.add_argument("--supplement", required=True)
+    preflight = commands.add_parser("repair-preflight")
+    preflight.add_argument("--root", type=Path, required=True)
+    preflight.add_argument("--guide", required=True)
+    preflight.add_argument("--verification", required=True)
+    preflight.add_argument("--ledger", type=Path, required=True)
+    preflight.add_argument("--supplement", required=True)
+    preflight.add_argument("--cards", required=True)
     for command in (declaration, collection, dry_run):
         command.add_argument(
             "--measurement-repairs",
@@ -2129,6 +2280,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             guide_text = repair_guide_text(
                 args.root, args.guide, args.measurement_repairs, args.verification
             )
+            if args.verification is not None:
+                repair_feasibility(
+                    args.root.resolve(),
+                    args.guide.resolve().relative_to(args.root.resolve()).as_posix(),
+                    args.verification,
+                    args.measurement_repairs,
+                    cards,
+                )
             result = plan_admission(guide_text, args.wave)
             if "## Measurement corrections" in guide_text:
                 guide_path = (
@@ -2156,6 +2315,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.root, args.guide, args.verification, args.supplement
                 )
             }
+        elif args.command == "repair-preflight":
+            result = repair_preflight(
+                args.root.resolve(),
+                args.guide,
+                args.verification,
+                args.ledger,
+                args.supplement,
+                cards or [],
+            )
+            if not result["launch_admitted"]:
+                print(canonical_json(result), end="")
+                return 1
         elif args.probe:
             collected = [json.loads(path.read_text()) for path in args.collected]
             result = admitted_probe(

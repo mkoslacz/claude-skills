@@ -240,6 +240,10 @@ class Artifact:
     handoff: dict[str, str] = field(default_factory=dict)
     scope_open_refs: set[str] = field(default_factory=set)
     findings: list[str] = field(default_factory=list)
+    finding_carries: dict[str, str] = field(default_factory=dict)
+    finding_subjects: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    carried_ivs: dict[str, frozenset[str]] = field(default_factory=dict)
+    previous_verification: str | None = None
     downgrade_refs: set[str] = field(default_factory=set)
     cards: list[Card] = field(default_factory=list)
     projections: list[str] = field(default_factory=list)
@@ -326,11 +330,16 @@ class Analysis:
     # entirely, which is what the success line must say instead of implying a
     # clean one.
     compared: Compared | None = None
+    finding_aliases: dict[str, str] = field(default_factory=dict)
+
+    def canonical_finding(self, ref: str) -> str:
+        ref = _canonical_artifact_path(ref)
+        return self.finding_aliases.get(ref, ref)
 
     @property
     def findings(self) -> set[str]:
         return {
-            f"{artifact.ref_path}#{finding}"
+            self.canonical_finding(f"{artifact.ref_path}#{finding}")
             for artifact in self.artifacts
             if artifact.active
             for finding in artifact.findings
@@ -339,7 +348,9 @@ class Analysis:
     @property
     def cards(self) -> dict[str, Card]:
         return {
-            card.key: card
+            card.key: Card(
+                card.key, tuple(self.canonical_finding(ref) for ref in card.sources)
+            )
             for artifact in self.artifacts
             if artifact.active
             for card in artifact.cards
@@ -348,7 +359,7 @@ class Analysis:
     @property
     def decided(self) -> set[str]:
         return {
-            ref
+            self.canonical_finding(ref)
             for artifact in self.artifacts
             if artifact.active
             for ref in artifact.decisions
@@ -1308,6 +1319,7 @@ def _parse_findings(lines: list[str], artifact: Artifact) -> None:
     separator lines, and malformed rows create no identity and carry nothing.
     """
     severity_column: int | None = None
+    columns: list[str] = []
     case_variants: set[str] = set()
     for line in _finding_sections(lines):
         cells = _cells(line)
@@ -1327,6 +1339,8 @@ def _parse_findings(lines: list[str], artifact: Artifact) -> None:
             # table heads it `Severity` at index 2, so a positional read returns
             # a finding type or an area name as a severity.
             heading = [cell.strip("* `").lower() for cell in cells]
+            if heading[0] == "id":
+                columns = heading
             if any(name in SEVERITY_HEADINGS for name in heading):
                 severity_column = next(
                     index
@@ -1345,6 +1359,21 @@ def _parse_findings(lines: list[str], artifact: Artifact) -> None:
             continue
         for cell in cells[1:]:
             artifact.downgrade_refs.update(_naming_mentions(cell))
+        row = dict(zip(columns, cells, strict=False))
+        artifact.finding_subjects[cells[0]] = tuple(
+            row.get(name, "") for name in ("type", "source", "location")
+        )
+        # Compatibility is an explicit identity declaration, not a search for a
+        # similar sentence or an equal local number in another report.
+        declarations = re.findall(
+            r"(?i)\bcarried from\s+(`[^`]+\.md#IV-\d+`)", row.get("problem", "")
+        )
+        if declarations:
+            refs = [ref for value in declarations for ref in _extract_refs(value)]
+            if len(refs) != 1:
+                artifact.errors.append(f"{cells[0]}: ambiguous carried IV identity")
+            else:
+                artifact.finding_carries[cells[0]] = refs[0]
     if case_variants:
         # Every offender, derived from the collected set — not a count and not
         # the first one. An author who fixes the row the message names and
@@ -1362,6 +1391,122 @@ def _parse_findings(lines: list[str], artifact: Artifact) -> None:
     )
     if duplicates:
         artifact.errors.append(f"duplicate finding rows: {', '.join(duplicates)}")
+
+
+def _parse_iv_carry(lines: list[str], artifact: Artifact) -> None:
+    previous = [
+        match[1].strip(" `")
+        for line in lines
+        if (
+            match := re.fullmatch(
+                r"- \*\*Previous verification-chain head:\*\*\s*(.+)", line
+            )
+        )
+    ]
+    if len(previous) == 1 and previous[0] != "none":
+        artifact.previous_verification = _canonical_artifact_path(previous[0])
+    for line in _section(lines, "## Carried target IVs"):
+        cells = _cells(line)
+        if not cells or cells[0].lower() == "finding" or set(cells[0]) <= {"-", ":"}:
+            continue
+        refs = _extract_refs(cells[0])
+        cards = _extract_refs(cells[1]) if len(cells) == 2 else []
+        if (
+            len(refs) != 1
+            or not refs[0].rpartition("#")[2].startswith("IV-")
+            or not cards
+            or any(not ref.rpartition("#")[2].startswith("IMPL-") for ref in cards)
+            or refs[0] in artifact.carried_ivs
+        ):
+            artifact.errors.append(
+                "Carried target IVs requires unique exact Finding | Card refs"
+            )
+            continue
+        artifact.carried_ivs[refs[0]] = frozenset(cards)
+
+
+def finding_identity_aliases(
+    artifacts: Sequence[Artifact],
+) -> tuple[dict[str, str], list[str]]:
+    """Reconcile explicit historical copies without removing their addressability.
+
+    The exact predecessor, same verification guide and same typed row subject
+    corroborate each declaration. Numbers and prose similarity confer no identity.
+    No carry is closure evidence; downstream planning uses the original ref.
+    """
+    reports = {artifact.ref_path: artifact for artifact in artifacts if artifact.active}
+    direct: dict[str, str] = {}
+    errors: list[str] = []
+    for path, artifact in reports.items():
+        for identifier, parent in artifact.finding_carries.items():
+            parent_path, _, parent_id = parent.rpartition("#")
+            previous = reports.get(parent_path)
+            subject = artifact.finding_subjects[identifier]
+            if (
+                previous is None
+                or parent_id not in previous.findings
+                or artifact.previous_verification != parent_path
+                or not artifact.verifications
+                or set(artifact.verifications) != set(previous.verifications)
+                or not all(subject)
+                or subject != previous.finding_subjects.get(parent_id)
+            ):
+                errors.append(
+                    f"{path}#{identifier}: carried IV must name its exact predecessor's same card and subject"
+                )
+                continue
+            direct[f"{path}#{identifier}"] = parent
+    aliases: dict[str, str] = {}
+    for ref in direct:
+        seen: set[str] = set()
+        current = ref
+        while current in direct and current not in seen:
+            seen.add(current)
+            current = direct[current]
+        if current in seen:
+            errors.append(f"{ref}: cyclic carried IV identity")
+        else:
+            aliases[ref] = current
+    for path, artifact in reports.items():
+        for ref, cards in artifact.carried_ivs.items():
+            source = reports.get(ref.rpartition("#")[0])
+            predecessor = reports.get(artifact.previous_verification or "")
+            inherited = set(predecessor.carried_ivs) if predecessor else set()
+            if predecessor:
+                inherited.update(
+                    aliases.get(
+                        f"{predecessor.ref_path}#{item}",
+                        f"{predecessor.ref_path}#{item}",
+                    )
+                    for item in predecessor.finding_subjects
+                )
+            named = (
+                finding_target_cards(source, ref.rpartition("#")[2])
+                if source
+                else frozenset()
+            )
+            if (
+                source is None
+                or ref.rpartition("#")[2] not in source.findings
+                or ref in aliases
+                or ref not in inherited
+                or cards != named
+                or not cards <= set(artifact.verifications)
+            ):
+                errors.append(
+                    f"{path}: carried target IV must retain an original ref from the exact predecessor: {ref}"
+                )
+    return aliases, errors
+
+
+def finding_target_cards(artifact: Artifact, identifier: str) -> frozenset[str]:
+    subject = artifact.finding_subjects.get(identifier, ())
+    named = _naming_mentions(subject[1]) if len(subject) > 1 else set()
+    return frozenset(
+        card
+        for card in artifact.verifications
+        if card in named or card.rpartition("#")[2] in named
+    )
 
 
 def _card_source_groups(segment: list[str]) -> list[str]:
@@ -1925,6 +2070,7 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
         lines, artifact.handoff.get("Scope", "")
     )
     _parse_findings(lines, artifact)
+    _parse_iv_carry(lines, artifact)
     _parse_cards(lines, artifact)
     _parse_projection(lines, artifact)
     _parse_decisions(lines, artifact)
@@ -2314,6 +2460,9 @@ def _validate_scope(artifact: Artifact) -> list[str]:
             f"Handoff Scope finding IDs differ: expected {sorted(finding_ids)}, got {sorted(bare)}"
         )
     allowed_extra_refs = set(artifact.scope_open_refs)
+    allowed_extra_refs.update(artifact.carried_ivs)
+    if set(artifact.carried_ivs) - exact_refs:
+        errors.append("Handoff Scope must include every Carried target IV original ref")
     if _is_zero_card_cycle_plan(artifact):
         allowed_extra_refs.update(exact_refs - expected_refs)
     unallowed_extra_refs = (exact_refs - expected_refs) - allowed_extra_refs
@@ -2584,9 +2733,15 @@ def analyze(root: Path) -> Analysis:
     artifacts = [item.artifact for item in parsed]
     parse_errors = [error for item in parsed for error in item.errors]
     active = [artifact for artifact in artifacts if artifact.active]
+    aliases, identity_errors = finding_identity_aliases(active)
+
+    def identity(ref: str) -> str:
+        return aliases.get(ref, ref)
+
     errors = (
         list(discover_errors)
         + parse_errors
+        + identity_errors
         + [
             f"{artifact.path}: {error}"
             for artifact in artifacts
@@ -2599,7 +2754,11 @@ def analyze(root: Path) -> Analysis:
         for artifact in active
         for finding in artifact.findings
     }
-    cards = {card.key: card for artifact in active for card in artifact.cards}
+    cards = {
+        card.key: Card(card.key, tuple(identity(ref) for ref in card.sources))
+        for artifact in active
+        for card in artifact.cards
+    }
     planned: dict[str, list[str]] = defaultdict(list)
     for card in cards.values():
         for source in card.sources:
@@ -2655,13 +2814,13 @@ def analyze(root: Path) -> Analysis:
         conflicted = [
             finding_ref
             for finding_ref in artifact.decisions
-            if finding_ref in planned
+            if identity(finding_ref) in planned
             and finding_ref not in artifact.discharges
-            and finding_ref not in abandoned
+            and identity(finding_ref) not in abandoned
         ]
         errors.extend(
             f"{artifact.path}: decision on {finding_ref} conflicts with "
-            f"{', '.join(sorted(planned[finding_ref]))}; a rejection closes only "
+            f"{', '.join(sorted(planned[identity(finding_ref)]))}; a rejection closes only "
             "work no active guide plans"
             for finding_ref in conflicted
         )
@@ -2690,9 +2849,13 @@ def analyze(root: Path) -> Analysis:
             _strip_decisions(artifact, [finding_ref])
         for finding_ref, cited in artifact.discharges.items():
             refusals = (
-                _one_card_discharge(finding_ref, cited, cards, planned, outcomes)
+                _one_card_discharge(
+                    identity(finding_ref), cited, cards, planned, outcomes
+                )
                 if len(cited) == 1
-                else _discharge_errors(finding_ref, cited, cards, planned, verified)
+                else _discharge_errors(
+                    identity(finding_ref), cited, cards, planned, verified
+                )
             )
             if not refusals:
                 continue
@@ -2715,7 +2878,7 @@ def analyze(root: Path) -> Analysis:
                     f"{artifact.path}: Card verification must cover every card in {guide}; "
                     f"expected {sorted(expected)}, got {sorted(actual)}"
                 )
-    return Analysis(artifacts, errors)
+    return Analysis(artifacts, errors, finding_aliases=aliases)
 
 
 # Every one of this module's Git calls runs *inside the audited project*, whose
@@ -3148,6 +3311,7 @@ def _artifact_from_text(path: str, content: str) -> tuple[Artifact, str]:
     artifact = Artifact(path)
     _parse_handoff(lines, artifact)
     _parse_findings(lines, artifact)
+    _parse_iv_carry(lines, artifact)
     _parse_cards(lines, artifact)
     artifact.attempted_card_subset = _parse_attempted_card_subset(lines, artifact)
     _parse_projection(lines, artifact)
@@ -4096,6 +4260,10 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
                 f"{path}: committed lifecycle artifact is immutable; write a new file"
             )
         artifact = current.get(path)
+        if artifact and not active and artifact.finding_carries:
+            errors.append(
+                f"{path}: new reports must use Carried target IVs with original refs; re-emission creates no new task"
+            )
         if (
             artifact
             and (
@@ -4159,7 +4327,7 @@ def card_evidence(analysis: Analysis) -> CardEvidence:
         for card in artifact.cards:
             guide = card.key.rsplit("#", 1)[0]
             for source in card.sources:
-                by_finding[source][guide].append(card.key)
+                by_finding[analysis.canonical_finding(source)][guide].append(card.key)
         for card_ref, outcome in artifact.results.items():
             attempts[card_ref].add(outcome)
             attempt_evidence[card_ref].append(f"{artifact.path}:{outcome}")
@@ -4283,7 +4451,7 @@ def closed_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
         if not artifact.active:
             continue
         for ref in artifact.decisions:
-            deciding[ref].append(artifact.path)
+            deciding[analysis.canonical_finding(ref)].append(artifact.path)
     rows: list[tuple[str, str, str]] = []
     for finding in sorted(analysis.findings):
         if finding in decided:

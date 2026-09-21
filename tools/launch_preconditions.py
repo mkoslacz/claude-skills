@@ -744,6 +744,9 @@ def record_launch(
         metadata["wave"],
         read_calls(calls_path),
         Path(metadata["output"]),
+        metadata.get("cards"),
+        verification=metadata.get("verification"),
+        measurement_repairs=metadata.get("measurement_repairs"),
     )
 
 

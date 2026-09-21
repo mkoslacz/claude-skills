@@ -1,0 +1,259 @@
+"""Replay preserved verifier bytes, not an idealized rewrite of their summaries."""
+
+import hashlib
+import re
+import unittest
+from pathlib import Path
+
+from tools import report_preflight, round_close
+
+FIXTURES = Path(__file__).parent / "fixtures" / "asystent-round14"
+PREFIX = "i1-alpha-recovery-impl-guide-20260920-1531-verify-report-20260921-"
+TABLE = """## Global checks
+| Check | Outcome | Evidence |
+|---|---|---|
+| full regression | PASS | `python3 -m unittest` exit 0; tests 4/4 |
+| quality gates | PASS | `./check.sh` exit 0; stages 3/3 |
+| holistic audit | PASS | `## Holistic audit`; independent walk completed |
+
+## Holistic audit
+The independent walk found an open product defect, carried in Findings.
+"""
+
+
+class VerificationChecksTests(unittest.TestCase):
+    @staticmethod
+    def preserved(stamp="2258"):
+        return (FIXTURES / f"{PREFIX}{stamp}.md").read_text()
+
+    def test_preserved_report_bytes_match_provenance_and_replay_all_three_checks(self):
+        manifest = (FIXTURES / "README.md").read_text()
+        for stamp in ("0506", "1759", "2258"):
+            with self.subTest(stamp=stamp):
+                path = FIXTURES / f"{PREFIX}{stamp}.md"
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                self.assertIn(f"| `{digest}` |", manifest)
+                checks = round_close._verification_global_checks(
+                    round_close._phase_contract(), path.read_text()
+                )
+                self.assertEqual((), checks.missing)
+        # Full regression is the successful independent test execution. The
+        # preserved product's 71/78 acceptance result must remain incomplete.
+        self.assertIn("71 of 78 at target", self.preserved())
+
+    def test_annotations_and_order_do_not_supply_or_remove_result_evidence(self):
+        text = self.preserved()
+        header = next(
+            line for line in text.splitlines() if "**Global checks:**" in line
+        )
+        for replacement in (
+            "**Global checks:** holistic audit, quality gates (`./check.sh`, all stages), full regression (78-probe sweep)",
+            "**Global checks:** full regression, quality gates, holistic audit",
+            "",
+        ):
+            with self.subTest(header=replacement):
+                self.assertEqual(
+                    (True, True, True),
+                    report_preflight.verification_global_checks(
+                        text.replace(header, replacement)
+                    ),
+                )
+
+    def test_bad_summary_is_a_format_refusal_never_a_reported_test_failure(self):
+        text = self.preserved()
+        for bad in (
+            text.replace("full regression (78-probe sweep)", "full regresion"),
+            text.replace("(78-probe sweep)", "(78-probe sweep"),
+            text.replace("(78-probe sweep)", "78-probe sweep)"),
+            text.replace("(78-probe sweep)", "(failed)"),
+            text.replace("(78-probe sweep)", "(exit 1)"),
+            text.replace("holistic audit\n", "holistic audit, holistic audit\n", 1),
+            text.replace(
+                "**Global checks:**",
+                "**Global checks:** holistic audit\n**Global checks:**",
+                1,
+            ),
+        ):
+            with (
+                self.subTest(summary=bad[:160]),
+                self.assertRaisesRegex(
+                    round_close.RoundCloseError,
+                    "resume/report-format: global-check evidence",
+                ),
+            ):
+                round_close._verification_global_checks(
+                    round_close._phase_contract(), bad
+                )
+
+    def test_missing_and_contradictory_real_recordings_never_pass(self):
+        text = self.preserved()
+        cases = (
+            (
+                text.replace("| Tests passing | 2069 / 2069 |", ""),
+                "missing recorded result for full regression",
+            ),
+            (
+                text.replace(
+                    "| Tests passing | 2069 / 2069 |", "| Tests passing | 2068 / 2069 |"
+                ),
+                "contradicts recorded failure",
+            ),
+            (
+                text.replace(
+                    "recorded exit status 0, 7 of 7 stages",
+                    "recorded exit status 1, 6 of 7 stages",
+                ),
+                "contradictory results for quality gates",
+            ),
+            (
+                text.replace(
+                    "recorded exit status 0, 7 of 7 stages", "gate log missing"
+                ),
+                "missing recorded result for quality gates",
+            ),
+            (
+                text.replace("## Holistic audit", "## Missing audit"),
+                "missing recorded result for holistic audit",
+            ),
+            (
+                text.replace(
+                    "| Tests passing | 2069 / 2069 |",
+                    "| Tests passing | 2069 / 2069 |\n| Tests passing | 2068 / 2069 |",
+                ),
+                "contradictory results for full regression",
+            ),
+        )
+        for bad, expected in cases:
+            with (
+                self.subTest(expected=expected),
+                self.assertRaisesRegex(report_preflight.DraftError, expected),
+            ):
+                report_preflight.verification_global_checks(bad)
+
+    def test_legacy_measured_failure_is_a_negative_check_without_false_pass_summary(
+        self,
+    ):
+        text = self.preserved("0506")
+        text = text.replace(
+            "| Tests passing | 2038 / 2038 |", "| Tests passing | 2037 / 2038 |"
+        )
+        self.assertEqual(
+            (False, True, True), report_preflight.verification_global_checks(text)
+        )
+        # Keep a single uncontradicted gate recording, without the successful
+        # historical audit body; this is an isolated negative reader example.
+        negative = """## Dashboard
+| Tests passing | 2 / 3 |
+## Holistic audit
+Completed the independent walk; failures recorded.
+## Handoff
+- Evidence: `./check.sh` recorded exit status 1, 2 of 3 stages
+"""
+        self.assertEqual(
+            (False, False, True), report_preflight.verification_global_checks(negative)
+        )
+        self.assertEqual(
+            (False, False, False),
+            report_preflight.verification_global_checks(
+                negative.replace(
+                    "Completed the independent walk; failures recorded.",
+                    "Not run: interrupted.",
+                )
+            ),
+        )
+
+    def test_canonical_table_pass_fail_and_not_run_are_explicit(self):
+        self.assertEqual(
+            (True, True, True),
+            report_preflight.verification_global_checks(TABLE, require_table=True),
+        )
+        for outcome in ("FAIL", "NOT RUN"):
+            failed = TABLE.replace(
+                "full regression | PASS | `python3 -m unittest` exit 0; tests 4/4",
+                f"full regression | {outcome} | suite unavailable after a failed prerequisite",
+            )
+            self.assertEqual(
+                (False, True, True), report_preflight.verification_global_checks(failed)
+            )
+        failed = TABLE.replace(
+            "full regression | PASS | `python3 -m unittest` exit 0; tests 4/4",
+            "full regression | FAIL | `python3 -m unittest` exit 1; tests 3/4",
+        )
+        self.assertEqual(
+            (False, True, True), report_preflight.verification_global_checks(failed)
+        )
+
+    def test_new_reports_cannot_publish_a_summary_without_result_table(self):
+        with self.assertRaisesRegex(
+            report_preflight.DraftError, "new verification requires"
+        ):
+            report_preflight.verification_global_checks(
+                self.preserved(), require_table=True
+            )
+
+    def test_table_structure_results_and_body_contradictions_refuse(self):
+        cases = (
+            (
+                TABLE.replace(
+                    "| Check | Outcome | Evidence |", "| Check | Evidence | Outcome |"
+                ),
+                "needs Check / Outcome / Evidence",
+            ),
+            (
+                TABLE.replace(
+                    "| quality gates | PASS |", "| quality gates | PASS | extra |"
+                ),
+                "exactly three cells",
+            ),
+            (
+                TABLE.replace("full regression |", "full regressions |"),
+                "unknown or repeated",
+            ),
+            (
+                TABLE.replace("quality gates |", "full regression |"),
+                "unknown or repeated",
+            ),
+            (
+                TABLE.replace("full regression | PASS", "full regression | pass"),
+                "invalid outcome",
+            ),
+            (
+                TABLE.replace("`./check.sh` exit 0; stages 3/3", "none"),
+                "missing evidence",
+            ),
+            (TABLE.replace("tests 4/4", "tests 3/4"), "non-passing result"),
+            (TABLE.replace("stages 3/3", "stages 2/3"), "non-passing result"),
+            (
+                TABLE.replace("`./check.sh` exit 0", "`./check.sh` exit 1"),
+                "non-passing result",
+            ),
+            (TABLE.replace("`## Holistic audit`;", "see audit;"), "non-passing result"),
+            (
+                TABLE.replace("## Holistic audit\nThe", "## Missing audit\nThe"),
+                "non-passing result",
+            ),
+            (
+                TABLE + "\n## Dashboard\n| Tests passing | 3 / 4 |\n",
+                "contradictory results",
+            ),
+            (TABLE + "\n## Global checks\n", "duplicate Global checks"),
+            (TABLE + "\n## Holistic audit\nNot run\n", "duplicate evidence section"),
+            ("**Global checks:** full regression\n" + TABLE, "cannot coexist"),
+            (re.sub(r"\| quality gates[^\n]+\n", "", TABLE), "all three checks"),
+        )
+        for text, expected in cases:
+            with (
+                self.subTest(expected=expected, text=text[:90]),
+                self.assertRaisesRegex(report_preflight.DraftError, expected),
+            ):
+                report_preflight.verification_global_checks(text)
+
+    def test_hidden_success_cannot_supply_recorded_evidence(self):
+        for hidden in (
+            f"```markdown\n{TABLE}\n```",
+            "\n".join("> " + line for line in TABLE.splitlines()),
+        ):
+            with self.assertRaisesRegex(
+                report_preflight.DraftError, "missing recorded result"
+            ):
+                report_preflight.verification_global_checks(hidden)

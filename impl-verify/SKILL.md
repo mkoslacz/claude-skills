@@ -414,6 +414,21 @@ Before verifier launch, run `python3 <resolved-toolkit>/tools/round_evidence.py 
 card receipts or stale writer evidence, then re-collect before launch.
 Run that check through `python3 <resolved-toolkit>/tools/launch_preconditions.py --expected-base <HEAD> --admission-collection <the round's collection JSON>`, which reads the same refusal beside the base-commit and disjoint-ownership preconditions, and emit no verifier launch while it exits non-zero.
 
+## Global checks
+
+| Check | Outcome | Evidence |
+|---|---|---|
+| full regression | PASS | `{exact suite command}` exit 0; tests N/N; `{measured commit}` |
+| quality gates | PASS | `{complete gate command}` exit 0; stages N/N; `{measured commit}` |
+| holistic audit | PASS | `## Holistic audit`; completed independent walk at `{measured commit}` |
+
+Use all three exact check names and `PASS`, `FAIL`, or `NOT RUN`; record the measured result or
+non-execution reason. `PASS` needs positive equal test/stage totals, literal exit 0, and a substantive
+audit section. Product acceptance at-target totals are separate from test totals; an audit can
+complete while emitting findings. Draft preflight and resume share this reader. An annotation
+belongs in Evidence. Missing, malformed or contradictory evidence is a report defect, never a
+claim that tests failed. Historical annotated summaries are read with their recorded evidence.
+
 ## Dashboard
 
 | Metric | Value |
@@ -552,11 +567,25 @@ cells. `Reddened` is measured, never predicted; partial discrimination invalidat
 Only genuine new target `IV-nn` findings belong here and become input to `/impl-guide`. A dirty card
 row alone is repair evidence for the same guide, not a reason to emit a finding.
 
+Carry every still-open earlier IV by its original exact reference in `## Carried target IVs`:
+
+| Finding | Card |
+|---|---|
+| exact original report#IV-ID | exact guide#IMPL-ID |
+
+Retain these refs in Handoff Scope. Do not re-emit them in Findings or Expected effects. Use the
+guard's canonical identities for historical explicit copies; preserve their occurrence provenance.
+
 | ID | Type | Severity | Source | Location | Problem | Recommendation |
 |----|------|----------|--------|----------|---------|----------------|
 | IV-01 | DoD gap | ❌ crit. | IMPL-3 | src/api/users.ts | Missing input validation | Add schema validation |
 | IV-02 | Missing test | ⚠️ med. | IMPL-1 | tests/ | Missing error path test | Add test for 4xx |
 | IV-03 | Regression | ❌ crit. | holistic | src/auth.ts | Existing test fails | Fix auth middleware |
+
+For each new `Probe defect`, emit `## Reader adjudications` as specified in
+`references/measurement-corrections.md`: exact finding → unchanged source → guide card → reader
+scope, preserved acceptance, and the full Findings recommendation. Draft preflight checks this
+before publication. Problem wording and identifier order grant no reader permission.
 
 ## Expected effects
 
@@ -635,7 +664,8 @@ shared checkout.
 Commit exactly what this gate passed and nothing else: never commit while foreign or unrelated work is staged, and re-derive the plan immediately before committing, because a path added, removed or re-staged since the gate — an integrator repair to a writer's file included — is its own staged gate and its own commit.
 
 Run the lossless check before presenting the report. It must prove that every guide card has one
-verification row and every `IV-nn` appears in Findings and Handoff Scope.
+verification row and every new `IV-nn` appears in Findings and Handoff Scope; earlier IVs occur in
+Carried target IVs and Handoff Scope under their original exact refs.
 
 After staged-role check and commit, return only the eight-field compact projection in
 `references/review-lifecycle.md`; it never replaces report evidence.

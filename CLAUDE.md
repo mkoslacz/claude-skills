@@ -88,6 +88,15 @@ must check it. This permission is not a verified correction or a product closure
 acceptance conjuncts intact (round-12 OP-54's `recalc` product failure survives its `work` correction).
 Never edit an immutable guide to grant this permission.
 
+Reader adjudications bind exact source/card/IV/scope in a validated report table, never by the first
+identifier in Problem prose. Immutable legacy reports use their matching Expected effects observable
+and selector. A verified card's reader can support a selected dirty card only through the independent
+dependency supplement; preflight checks prerequisites before dispatch and fresh verification checks
+the reader plus affected behavior without changing cumulative status. Global-check rows distinguish
+PASS/FAIL/NOT RUN from format/evidence errors; legacy descriptive annotations do not change verdicts.
+Carried IVs retain original exact refs. Explicit historical copies are reconciled in memory by the
+guard, and raw ledger digests are validated before the canonical identity projection used by resume.
+
 `round_close.py replay` is cost-only bootstrap. Once current-guide reports exist, use `resume`
 with the exact verification head and ledger; it replays their normal phase transitions and retains
 verified/dirty cards, open IVs and spent rounds. Alias folding belongs to identity comparisons and
