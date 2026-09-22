@@ -834,18 +834,19 @@ Capability requirements work the same way. `**Requires:** isolated workspace` me
 would otherwise be written by two agents at once; if the runtime cannot provide isolation, use the
 shared-directory path below or move the card into its own guide execution wave — do not ignore it.
 
-## Advisory calibration (measured 2026-08-03; Codex route amended 2026-08-15)
+## Advisory calibration (measured 2026-08-03; Codex route amended 2026-08-15; model update 2026-09-22)
 
-The mapping rules above stay model-name-free; this table is the one deliberate exception — dated
-advisory calibration for the two families this toolkit runs on today. The runtime's enumerated
-values always win: consult the table only after Step 2 has listed what the session
-accepts, pick the strongest available match, and record any degradation in the implementation
-report (the existing rule). Revisit the table when either vendor ships a new family.
+This advisory names models. Step 2's enumerated values always win: use the strongest match,
+record degradation in the implementation report; revisit on new families.
+
+Opus 5.5 needs client v2.1.280+. Use its ID below or pin
+`ANTHROPIC_DEFAULT_OPUS_MODEL`; check the `opus` alias and native record against it.
+Admission/mismatch rules apply. Efforts retained, not remeasured; API default is `medium`.
 
 | Tier | Claude family ($/MTok in/out) | GPT-5.6 family ($/MTok in/out) |
 |---|---|---|
-| `high` | Opus 5 at `xhigh` ($5/$25) or Fable 5 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (`default`; active 2026-08-15 Codex API: `ultra`; $5/$30) → Astra at its strongest accepted effort (`promoted`) |
-| `standard` | Sonnet 5 at `xhigh` (`default`; $3/$15) → Opus 5 at `medium` (`promoted`) | Luna at its strongest accepted effort (`default`) → Terra at its strongest accepted effort (`promoted`) |
+| `high` | Opus 5.5 at `xhigh` ($4/$20; `claude-opus-5-5`) or Fable 5 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (`default`; active 2026-08-15 Codex API: `ultra`; $5/$30) → Astra at its strongest accepted effort (`promoted`) |
+| `standard` | Sonnet 5 at `xhigh` (`default`; $3/$15) → Opus 5.5 at `medium` (`promoted`) | Luna at its strongest accepted effort (`default`) → Terra at its strongest accepted effort (`promoted`) |
 | `economy` | Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low` | Luna at its strongest accepted effort |
 
 ### Delegated Codex CLI calibration (measured 2026-09-05)
@@ -867,7 +868,7 @@ resolution rules, and the code-owned resolver, the grants and the evidence contr
 child on the binding `## Delegated execution` states.
 
 - Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5 `xhigh` → sole
-  retry Opus 5 `medium`; promoted starts on Opus 5 `medium` → sole retry high/Opus 5 `xhigh`.
+  retry Opus 5.5 `medium`; promoted starts on Opus 5.5 `medium` → sole retry high/Opus 5.5 `xhigh`.
   Codex: default Luna → sole retry Terra; promoted starts on Terra → sole retry high/Sol.
 - The active Codex collaboration API on 2026-08-15 exposed Luna through `max` and Terra/Sol through
   `ultra`. Enumerate again before launch: operator shorthand such as “ultra” means the strongest
@@ -878,7 +879,7 @@ child on the binding `## Delegated execution` states.
 - **Within a row, the first-listed combination is the default unless an ordered promoted rung is
   shown.** Pick another alternative only for a named reason and record it with the resolved
   combination. A prior `failed` attempt is evidence, not prediction: it selects the next calibrated
-  rung described above. At `high`, that buys `Fable 5 xhigh/high` over `Opus 5 xhigh`; for Sol it
+  rung described above. At `high`, that buys `Fable 5 xhigh/high` over `Opus 5.5 xhigh`; for Sol it
   buys the strongest accepted effort only when the initial call was constrained below it. A Sol
   call already at the strongest accepted effort promotes to Astra at its strongest accepted
   effort, the `high` row's own next calibrated rung. The only other

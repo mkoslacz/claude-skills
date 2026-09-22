@@ -428,6 +428,14 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             routes["high"][0],
             subject.resolve_launch_pair("high", "default", toolkit=ROOT),
         )
+        self.assertEqual(
+            ("claude-opus-5-5", "xhigh"),
+            subject.resolve_launch_pair("high", "default", toolkit=ROOT),
+        )
+        self.assertEqual(
+            ("claude-opus-5-5", "medium"),
+            subject.resolve_launch_pair("standard", "promoted", toolkit=ROOT),
+        )
         with self.assertRaises(subject.WaveDriverError) as refusal:
             subject.resolve_launch_pair("economy", "default", toolkit=ROOT)
         self.assertIn("WAVE_DRIVER_TIER", str(refusal.exception))

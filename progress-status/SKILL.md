@@ -108,7 +108,7 @@ restatement, not a replacement.
 **Chain head:** `{exact newest verification report path | none}`
 **Card source:** {`finding_guard.py {command}` | `## Card results` ∪ `## Card verification`}
 **Delegated implementer:** {the newest implementation report's `Runtime and workspace mode` field, or `unavailable — no implementation report yet`}
-**Implementation-agent stats:** {tier × model counts tallied across the chain's implementation reports' `Reasoning tier applied` entries, e.g. `standard/sonnet-5: 4, promoted/opus-5: 1`, or `none recorded`}
+**Implementation-agent stats:** {tier × model counts tallied across the chain's implementation reports' `Reasoning tier applied` entries, e.g. `standard/sonnet-5: 4, promoted/opus-5-5: 1`, or `none recorded`}
 **Other-agent stats:** {the same tally across every other report type in the chain, so the delegated share reads against the total, or `none recorded`}
 
 | Level | Position | Done | Of | % | Read from | Unavailable — reason |

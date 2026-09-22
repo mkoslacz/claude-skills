@@ -671,7 +671,12 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertIn("claude-opus-5", message)
 
     def test_declare_records_the_canonical_claude_id_untranslated(self) -> None:
-        for model in ("claude-opus-5", "claude-sonnet-5", "claude-fable-5-1"):
+        for model in (
+            "claude-opus-5-5",
+            "claude-opus-5",
+            "claude-sonnet-5",
+            "claude-fable-5-1",
+        ):
             with self.subTest(model=model):
                 self.assertEqual(
                     evidence.launch_pair(

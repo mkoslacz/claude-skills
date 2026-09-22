@@ -7301,7 +7301,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         expected_bindings = {
             "Claude family ($/MTok in/out)": (
                 ("default", "Sonnet 5 at `xhigh`"),
-                ("promoted", "Opus 5 at `medium`"),
+                ("promoted", "Opus 5.5 at `medium`"),
             ),
             "GPT-5.6 family ($/MTok in/out)": (
                 ("default", "Luna at its strongest accepted effort"),
@@ -7471,8 +7471,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             ladders,
             {
                 "Claude": (
-                    "default Sonnet 5 `xhigh` → sole retry Opus 5 `medium`",
-                    "promoted starts on Opus 5 `medium` → sole retry high/Opus 5 "
+                    "default Sonnet 5 `xhigh` → sole retry Opus 5.5 `medium`",
+                    "promoted starts on Opus 5.5 `medium` → sole retry high/Opus 5.5 "
                     "`xhigh`",
                 ),
                 "Codex": (
@@ -7485,8 +7485,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         contradictory = reference.replace(
             "Codex: default Luna → sole retry Terra; promoted starts on Terra → sole "
             "retry high/Sol.",
-            "Claude: default Sonnet 5 `xhigh` → sole retry high/Opus 5 `xhigh`; "
-            "promoted starts on Opus 5 `medium` → sole retry high/Opus 5 `xhigh`. "
+            "Claude: default Sonnet 5 `xhigh` → sole retry high/Opus 5.5 `xhigh`; "
+            "promoted starts on Opus 5.5 `medium` → sole retry high/Opus 5.5 `xhigh`. "
             "Codex: default Luna → sole retry Terra; promoted starts on Terra → sole "
             "retry high/Sol.",
         )

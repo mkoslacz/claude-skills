@@ -370,7 +370,7 @@ def advisory_claude_routes(contract: str) -> dict[str, tuple[tuple[str, str], ..
     """Each tier's ordered `(model, effort)` arms, read from the contract itself.
 
     The model half is the canonical transcript identifier the Claude adapter
-    reads — `claude-opus-5`, never the `opus` alias the launch tool is handed —
+    reads — `claude-opus-5-5`, never the `opus` alias the launch tool is handed —
     because `tools/round_evidence.py::launch_pair` refuses an alias outright and
     keeps no translation table.
     """

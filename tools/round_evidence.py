@@ -970,7 +970,7 @@ def append_failure_row(
 
 
 # The canonical runtime identifier the Claude adapter reads from a transcript, e.g.
-# `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5-1`. A harness alias (`opus`,
+# `claude-opus-5-5`, `claude-sonnet-5`, `claude-fable-5-1`. A harness alias (`opus`,
 # `sonnet`) never matches it — there is no alias table, so `launch_pair` refuses
 # rather than guessing a translation.
 CANONICAL_CLAUDE_MODEL_ID = re.compile(r"^claude-[a-z]+-\d+(-\d+)?$")
@@ -1157,7 +1157,7 @@ def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
                 "DECLARED_MODEL_IS_AN_ALIAS: "
                 f"{model!r} is a harness alias, not the canonical runtime "
                 "identifier the Claude adapter reads from the transcript "
-                "(claude-<family>-<version>, e.g. claude-opus-5, claude-sonnet-5, "
+                "(claude-<family>-<version>, e.g. claude-opus-5-5, claude-sonnet-5, "
                 "claude-fable-5-1); declare the exact transcript id — no alias "
                 "table, no translation"
             )
