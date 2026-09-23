@@ -8,11 +8,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import uuid
 from pathlib import Path
 from typing import Any
 
 from tools import context_packet, report_preflight, round_close, round_evidence
-from tools.launch_preconditions import resolve_codex_pair
+from tools.launch_preconditions import (
+    RUNTIME_EXECUTION_CONTRACT,
+    require_protected_launch_context,
+    resolve_codex_pair,
+)
 from tools.protected_runtime_record import (
     ADAPTERS,
     produce_record,
@@ -153,13 +163,13 @@ def validate_context(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         )
     if request["expected_base"] != spec["expected_base"]:
         raise ValueError("terminal owner: admission HEAD differs from dispatch")
-    if (
-        metadata.get("orchestrator_runtime") != "codex"
-        or metadata.get("execution_runtime") != "codex"
-    ):
-        raise ValueError(
-            "terminal owner: public transport requires the existing same-family Codex runtime"
-        )
+    round_evidence.admit_capability(
+        metadata.get("execution_runtime"),
+        "verification",
+        orchestrator_runtime=metadata.get("orchestrator_runtime"),
+    )
+    if not metadata.get("orchestrator_runtime"):
+        raise ValueError("terminal owner: actual orchestrator runtime is required")
     return machine, summary
 
 
@@ -237,6 +247,10 @@ def _native_result(record: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     if not isinstance(last, str):
         raise ValueError("terminal owner: native completion has no returned result")
     result = json.loads(last)
+    return native, _validated_result(result)
+
+
+def _validated_result(result: Any) -> dict[str, Any]:
     if (
         not isinstance(result, dict)
         or set(result)
@@ -253,7 +267,7 @@ def _native_result(record: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         raise ValueError("terminal owner: malformed independent result")
     if not isinstance(result["assessment"], str) or not result["assessment"].strip():
         raise ValueError("terminal owner: independent assessment is missing")
-    return native, result
+    return result
 
 
 def _rows(value: Any, identities: tuple[str, ...]) -> tuple[dict[str, Any], ...]:
@@ -299,10 +313,292 @@ def instruction(machine: Any) -> str:
     )
 
 
+def _resolved_pair(metadata: dict[str, Any], machine: Any) -> tuple[str, str]:
+    profile = machine.terminal_package_context.start_profile
+    tier = "standard" if profile == "promoted" else "high"
+    runtime = round_evidence.registered_runtime(metadata["execution_runtime"])
+    if runtime.runtime_family == "codex":
+        return resolve_codex_pair(
+            tier, profile, json.loads(Path(metadata["catalogue"]).read_text())
+        )
+    # Only the two terminal floors are needed. Read their existing advisory
+    # cells, including the explicit canonical ID; never maintain an alias map.
+    contract = RUNTIME_EXECUTION_CONTRACT.read_text()
+    cells = {}
+    for line in contract.splitlines():
+        match = re.match(r"^\| `(high|standard)` \| (.*?) \|", line)
+        if match:
+            if match[1] in cells:
+                raise ValueError("terminal owner: ambiguous Claude advisory floor")
+            cells[match[1]] = match[2]
+    high = re.fullmatch(
+        r"(.+?) at `([^`]+)` .*?`(claude-[a-z]+-\d+(?:-\d+)*)`.*",
+        cells.get("high", "").split(" or ")[0],
+    )
+    if high is None:
+        raise ValueError("terminal owner: unreadable Claude advisory floor")
+    if profile == "default":
+        return high[3], high[2]
+    arms = cells.get("standard", "").split("→")
+    promoted = re.match(r"\s*(.+?) at `([^`]+)`", arms[-1])
+    if len(arms) != 2 or promoted is None or promoted[1] != high[1]:
+        raise ValueError("terminal owner: unreadable promoted Claude floor")
+    return high[3], promoted[2]
+
+
+def _claude_argv(binary: str, session: str, model: str, effort: str) -> list[str]:
+    return [
+        binary,
+        "--print",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--session-id",
+        session,
+        "--model",
+        model,
+        "--effort",
+        effort,
+        "--restricted",
+        "--safe-mode",
+        "--tools",
+        "Read,Glob,Grep",
+        "--permission-mode",
+        "dontAsk",
+        "--permission-prompts",
+        "none",
+        "--strict-mcp-config",
+        "--mcp-config",
+        '{"mcpServers":{}}',
+        "--setting-sources",
+        "",
+        "--disable-slash-commands",
+    ]
+
+
+def _claude_native_path(root: Path, session: str) -> Path:
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
+    return (
+        home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(root)) / f"{session}.jsonl"
+    )
+
+
+def _launch_claude(
+    context: Path,
+    metadata: dict[str, Any],
+    payload: bytes,
+    binding: dict[str, Any],
+    timeout: float,
+) -> None:
+    """One fresh native CLI session, retained after a caller wait timeout."""
+    require_protected_launch_context(
+        context,
+        metadata["orchestrator_runtime"],
+        execution_runtime=metadata["execution_runtime"],
+    )
+    context_packet.validate_protected_payload(
+        metadata["protected_dispatch"], payload, binding
+    )
+    binary = shutil.which("claude")
+    if binary is None:
+        raise ValueError("terminal owner: Claude Code runtime is unavailable")
+    version = subprocess.run(
+        [binary, "--version"], capture_output=True, text=True, check=True, timeout=10
+    ).stdout.strip()
+    root = Path(metadata["terminal_owner"]["root"]).resolve()
+    session = str(uuid.uuid4())
+    native = _claude_native_path(root, session)
+    if native.exists():
+        raise ValueError("terminal owner: fresh Claude session already exists")
+    envelope = metadata["protected_dispatch"]["envelope"]
+    argv = _claude_argv(
+        str(Path(binary).absolute()), session, envelope["model"], envelope["effort"]
+    )
+    call = {
+        "runtime": metadata["execution_runtime"],
+        "orchestrator_runtime": metadata["orchestrator_runtime"],
+        "execution_runtime": metadata["execution_runtime"],
+        "provenance": "verification",
+        "record": metadata["record"],
+        "arguments": {"model": envelope["model"], "effort": envelope["effort"]},
+        "launcher": {
+            "route": "claude-print",
+            "binary": argv[0],
+            "version": version,
+            "argv": argv,
+            "session_id": session,
+            "native_path": str(native),
+        },
+        "dispatch_payload_binding": binding,
+    }
+    round_evidence.launch_pair(call)
+    round_close._write_exclusive(
+        Path(metadata["calls"]),
+        round_close.canonical_json([call]),
+        step="terminal/calls",
+    )
+    # stdin is a retained file, stdout/stderr are retained files, and the child
+    # has its own process session: an expired wait never kills/relaunches it.
+    environment = dict(os.environ)
+    environment.pop("CLAUDECODE", None)
+    with (
+        context.with_suffix(".prompt.txt").open("rb") as prompt,
+        context.with_suffix(".log.jsonl").open("xb") as log,
+        context.with_suffix(".stderr.txt").open("xb") as errors,
+    ):
+        child = subprocess.Popen(
+            argv,
+            cwd=root,
+            stdin=prompt,
+            stdout=log,
+            stderr=errors,
+            env=environment,
+            start_new_session=True,
+        )
+        try:
+            status = child.wait(timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            threading.Thread(target=child.wait, daemon=True).start()
+            raise ValueError(
+                "terminal owner: Claude wait timed out; use terminal --collect with "
+                "the same context to receive this session; no owner was relaunched"
+            ) from error
+    if status:
+        raise ValueError(
+            f"terminal owner: Claude runtime exited {status}; native result unconfirmed; "
+            f"inspect {context.with_suffix('.stderr.txt')} and {context.with_suffix('.log.jsonl')}"
+        )
+
+
+def _claude_native_result(
+    context: Path, metadata: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    calls = round_evidence.read_calls(Path(metadata["calls"]))
+    if len(calls) != 1:
+        raise ValueError("terminal owner: Claude requires one recorded native launch")
+    call = calls[0]
+    root = Path(metadata["terminal_owner"]["root"]).resolve()
+    launcher = call.get("launcher", {})
+    session = launcher.get("session_id")
+    native_path = Path(launcher.get("native_path", ""))
+    argv = launcher.get("argv", [])
+    model, effort = round_evidence.launch_pair(call)
+    if (
+        launcher.get("route") != "claude-print"
+        or not isinstance(launcher.get("binary"), str)
+        or not Path(launcher["binary"]).is_absolute()
+        or Path(launcher["binary"]).name != "claude"
+        or not launcher.get("version")
+        or call.get("runtime") != metadata["execution_runtime"]
+        or call.get("orchestrator_runtime") != metadata["orchestrator_runtime"]
+        or call.get("execution_runtime") != metadata["execution_runtime"]
+        or call.get("provenance") != "verification"
+        or Path(call.get("record", "")).resolve() != Path(metadata["record"]).resolve()
+        or not session
+        or native_path != _claude_native_path(root, session)
+        or native_path.is_symlink()
+        or argv != _claude_argv(launcher.get("binary"), session, model, effort)
+    ):
+        raise ValueError("terminal owner: altered Claude native launch coordinates")
+    if _digest(context.with_suffix(".prompt.txt").read_text()) != call[
+        "dispatch_payload_binding"
+    ].get("payload_sha256"):
+        raise ValueError(
+            "terminal owner: retained Claude payload differs from native launch"
+        )
+    # A still-written final JSONL line is unavailable, never a success or a
+    # reason to start another owner. The next collect can read the same file.
+    try:
+        stream = [
+            json.loads(line)
+            for line in context.with_suffix(".log.jsonl").read_text().splitlines()
+            if line.strip()
+        ]
+        results = [row for row in stream if row.get("type") == "result"]
+        if len(results) != 1 or results[0].get("session_id") != session:
+            raise ValueError(
+                "terminal owner: exact Claude session has not returned once"
+            )
+        returned = results[0]
+        if returned.get("is_error") or returned.get("subtype") != "success":
+            raise ValueError(
+                "terminal owner: Claude runtime did not return a successful native completion"
+            )
+        data = native_path.read_bytes()
+        rows = [json.loads(line) for line in data.decode().splitlines() if line.strip()]
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(
+            "terminal owner: Claude native completion is not yet readable"
+        ) from error
+    prompts = []
+    for row in rows:
+        if row.get("type") != "user":
+            continue
+        content = row.get("message", {}).get("content")
+        text = (
+            content
+            if isinstance(content, str)
+            else "".join(
+                block.get("text", "")
+                for block in content or []
+                if isinstance(block, dict) and block.get("type") == "text"
+            )
+        )
+        if text:
+            prompts.append((row, text))
+    assistants = [row for row in rows if row.get("type") == "assistant"]
+    if (
+        len(prompts) != 1
+        or not assistants
+        or prompts[0][1].strip()
+        != context.with_suffix(".prompt.txt").read_text().strip()
+        or any(
+            row.get("sessionId") != session
+            or row.get("agentId")
+            or Path(row.get("cwd", "")).resolve() != root
+            for row in [prompt[0] for prompt in prompts] + assistants
+        )
+        or any(
+            block.get("type") == "tool_use"
+            and block.get("name") not in {"Read", "Glob", "Grep"}
+            for row in assistants
+            for block in row["message"]["content"]
+        )
+        or assistants[-1]["message"].get("stop_reason") == "tool_use"
+    ):
+        raise ValueError(
+            "terminal owner: continued, delegated or substituted Claude native return"
+        )
+    text = "".join(
+        block["text"]
+        for block in assistants[-1]["message"]["content"]
+        if block.get("type") == "text"
+    )
+    if text != returned.get("result"):
+        raise ValueError("terminal owner: Claude result differs from native transcript")
+    native = dict(ADAPTERS[metadata["execution_runtime"]].read_verifier(native_path))
+    if native["no_history_run_id"] != session or any(
+        row["message"].get("model") != native["accepted_model"]
+        or row.get("effort") != native["accepted_effort"]
+        for row in assistants
+    ):
+        raise ValueError("terminal owner: Claude native identity differs from launch")
+    record = Path(metadata["record"])
+    if record.exists():
+        if record.read_bytes() != data:
+            raise ValueError(
+                "terminal owner: Claude native evidence changed after collection"
+            )
+    else:
+        with record.open("xb") as destination:
+            destination.write(data)
+    return native, _validated_result(json.loads(text))
+
+
 def launch(
     context: Path, *, socket: str | None = None, timeout: float = 3600
 ) -> dict[str, Any]:
-    """Launch a fresh protected owner through the shipped app-server transport."""
+    """Launch a fresh protected owner through its same-family native transport."""
     metadata = json.loads(context.read_text())
     spec = metadata["terminal_owner"]
     root = Path(spec["root"]).resolve()
@@ -314,15 +610,12 @@ def launch(
         raise ValueError("terminal owner: expected base is stale")
     collected = [json.loads(Path(path).read_text()) for path in spec["collected"]]
     round_evidence.admitted_probe(root, collected, head)
-    catalogue = json.loads(Path(metadata["catalogue"]).read_text())
     tier = (
         "standard"
         if machine.terminal_package_context.start_profile == "promoted"
         else "high"
     )
-    model, effort = resolve_codex_pair(
-        tier, machine.terminal_package_context.start_profile, catalogue
-    )
+    model, effort = _resolved_pair(metadata, machine)
     source_paths = sorted(
         {
             round_close.artifact_file(root, path).relative_to(root).as_posix()
@@ -364,6 +657,14 @@ def launch(
     round_close._write_exclusive(
         binding_path, round_close.canonical_json(binding), step="terminal/binding"
     )
+    if (
+        round_evidence.registered_runtime(metadata["execution_runtime"]).runtime_family
+        == "claude"
+    ):
+        if socket is not None:
+            raise ValueError("terminal owner: Claude CLI takes no Codex socket")
+        _launch_claude(context, metadata, payload, binding, timeout)
+        return collect(context)
     argv = [
         round_close._python(),
         str(round_close.TOOLKIT_ROOT / "tools/codex_thread.py"),
@@ -378,7 +679,7 @@ def launch(
         "--task-class",
         "verification",
         "--orchestrator-runtime",
-        "codex",
+        metadata["orchestrator_runtime"],
         "--launch-context",
         str(context.resolve()),
         "--prompt-file",
@@ -441,21 +742,22 @@ def collect(context: Path) -> dict[str, Any]:
         changed_paths.discard("")
         if current != head or changed_paths != {spec["output"]}:
             raise ValueError("terminal owner: source tree changed after admission")
-    _recover_native(context, metadata)
-    native, result = _native_result(Path(metadata["record"]))
+    runtime = metadata["execution_runtime"]
+    if round_evidence.registered_runtime(runtime).runtime_family == "claude":
+        native, result = _claude_native_result(context, metadata)
+    else:
+        _recover_native(context, metadata)
+        native, result = _native_result(Path(metadata["record"]))
     owner_id = native["no_history_run_id"]
     if owner_id == spec["orchestrator_owner"] or result["state"] != machine.phase.value:
         raise ValueError("terminal owner: self-issued or contradictory verdict")
     envelope = request["envelope"]
-    catalogue = json.loads(Path(metadata["catalogue"]).read_text())
     tier = (
         "standard"
         if machine.terminal_package_context.start_profile == "promoted"
         else "high"
     )
-    pair = resolve_codex_pair(
-        tier, machine.terminal_package_context.start_profile, catalogue
-    )
+    pair = _resolved_pair(metadata, machine)
     if (native["accepted_model"], native["accepted_effort"]) != pair or (
         envelope["model"],
         envelope["effort"],
@@ -487,7 +789,7 @@ def collect(context: Path) -> dict[str, Any]:
             "terminal owner: native return differs from the launched owner"
         )
     record = produce_record(
-        "codex",
+        runtime,
         Path(metadata["record"]),
         state,
         dispatch_calls_path=Path(metadata["calls"]),

@@ -481,10 +481,11 @@ registry, cache, sidecar, or lifecycle artifact.
 ### Public terminal-owner driver
 
 `python3 <resolved-toolkit>/tools/round_close.py terminal --context <launch-context.json>`
-now runs the owner through the existing protected Codex app-server transport and receives its native
-completion. Use this route from a Codex orchestrator; other runtime families fail closed before
-socket access. Obtain the current catalogue and writer collections through the existing runtime
-procedures. Keep these retained launch inputs outside the target checkout so it remains frozen:
+runs a fresh independent owner in the orchestrator's actual runtime family: Claude Code uses its
+native CLI; Codex uses its app-server transport. Both receive native completion before publication.
+Declare the actual host and executor; Claude→Codex and Codex→Claude remain refused by the existing
+protected capability rule. Obtain writer collections through the existing runtime procedures, plus
+the current catalogue for Codex. Keep launch inputs outside the frozen target checkout:
 
 ```json
 {
@@ -510,6 +511,26 @@ procedures. Keep these retained launch inputs outside the target checkout so it 
 }
 ```
 
+For Claude Code set `orchestrator_runtime` to `claude` or `claude-code`, set `execution_runtime` to
+one of those aliases, and omit `catalogue`. `orchestrator_owner` is the real hosting Claude session
+ID; the driver generates a different fresh child session UUID. The public command is unchanged:
+
+```bash
+python3 <resolved-toolkit>/tools/round_close.py terminal --context <claude-context.json> --timeout 60
+python3 <resolved-toolkit>/tools/round_close.py terminal --context <same-file.json> --collect
+```
+
+Claude's model and effort come from the existing advisory table's first high arm (`default`) or
+promoted standard arm. The CLI pins both, `--restricted --safe-mode`, only `Read,Glob,Grep`,
+`dontAsk`, no permission prompts, no MCP, settings, skills, code tools or delegated agents.
+Authentication remains the installed CLI's own; no credential or permission configuration is
+changed. The native session transcript must expose the accepted model, effort, timestamp and UUID.
+Collection verifies its sole actual user task against the exact bound payload, every assistant's
+session/model/effort, native completion and returned JSON; it rejects continued or delegated verdicts.
+Retain the same `CLAUDE_CONFIG_DIR` (when set) for collection. Missing runtime/authentication,
+unavailable native evidence or an unsupported CLI flag is an environment refusal, not a product
+verdict; account-free protocol tests do not establish a successful live Claude execution.
+
 The input ledger and new output ledger are different exact paths; output uses the existing parent
 cycle (or standalone First guide) stem and a fresh minute stamp. The driver reconstructs the current
 verification chain, derives an exhausted dirty/open-target stop as BOUND, and never admits another
@@ -520,9 +541,9 @@ refuses; it cannot be replaced by an asserted SUCCESS. The current public recons
 same-guide histories; other phase/replan histories still need their existing phase driver.
 
 The driver creates the protected prompt/binding in the launch-input directory, resolves the protected
-pair from the catalogue and frozen profile, and pins `read-only` with approvals disabled. The owner
+pair from its runtime's advisory resolution and frozen profile, with read-only tools and approvals disabled. The owner
 may read and return an assessment; it cannot edit the product, mint markers, change approvals, or
-consume budget. Its exact native `task_complete` result supplies BC/gate rows and evidence. Caller
+consume budget. Its exact native completion supplies BC/gate rows and evidence. Caller
 JSON, an old writer receipt, an orchestrator-owned run, missing results and a contradictory state
 cannot substitute for that return. Terminal-role readiness is admitted only for the exact reconstructed
 source inventory and driver-authored terminal instruction; it is no implementation-verifier bypass.
@@ -533,4 +554,4 @@ new ledger. Only after reading back the committed bytes does it mint the termina
 emit the driver-owned Goal handoff. A BOUND result has `product_success: false` and a `blocked`
 handoff. It changes no finding or card verdict. `terminal --context <same file> --collect` receives a
 completed native launch without spending another launch, or deterministically rechecks the same
-committed ledger. After a transport timeout, it recovers only the exact completed thread from the retained thread/start log and native rollout. After a staged-gate refusal, it retries only an unchanged pending ledger from that return. Source drift or altered evidence refuses. It never fabricates a replacement verdict.
+committed ledger. After a transport timeout, it recovers only the exact completed Codex thread from its retained log/rollout or the same Claude CLI session from its retained stdout/native transcript. Claude's detached process continues after the caller's wait expires; `--collect` only reads, and another launch with that context refuses. Do not resume the CLI conversation or launch a replacement owner. A still-running session remains unavailable until it returns. After a staged-gate refusal, retry only the unchanged pending ledger from that return. Source drift or altered evidence refuses. No replacement verdict is fabricated.

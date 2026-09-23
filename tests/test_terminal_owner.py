@@ -1,11 +1,13 @@
-"""Terminal public driver through a local account-free native WebSocket runtime."""
+"""Terminal public driver through account-free native WebSocket and CLI protocols."""
 
 from __future__ import annotations
 
 import io
 import json
 import os
+import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -203,6 +205,223 @@ class TerminalOwnerTests(unittest.TestCase):
         server.worker.join(2)
         self.assertEqual([], server.errors)
         return result, server
+
+    def claude_fixture(self, *, delay=0, error=False):
+        """An account-free CLI protocol fixture, never live Claude validation."""
+        metadata = json.loads(self.context.read_text())
+        metadata.update(orchestrator_runtime="claude-code", execution_runtime="claude")
+        metadata.pop("catalogue")
+        self.context.write_text(json.dumps(metadata))
+        result_path = self.records / "returned.json"
+        result_path.write_text(json.dumps(self.result))
+        binary = self.records / "claude"
+        binary.write_text(
+            f"#!{sys.executable}\n"
+            + """import json, os, pathlib, re, sys, time
+if "--version" in sys.argv:
+    print("2.1.280 (Claude Code protocol fixture)")
+    raise SystemExit(0)
+args = sys.argv
+value = lambda flag: args[args.index(flag) + 1]
+session = value("--session-id")
+root = pathlib.Path.cwd()
+native = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(root)) / (session + ".jsonl")
+prompt = sys.stdin.read()
+time.sleep(float(os.environ["TERMINAL_FIXTURE_DELAY"]))
+if os.environ["TERMINAL_FIXTURE_ERROR"] == "yes":
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "session_id": session, "result": "not authenticated"}), flush=True)
+    raise SystemExit(1)
+text = pathlib.Path(os.environ["TERMINAL_FIXTURE_RESULT"]).read_text()
+rows = [
+    {"type": "user", "cwd": str(root), "sessionId": session, "timestamp": "2099-01-01T00:00:00Z", "message": {"role": "user", "content": prompt}},
+    {"type": "assistant", "cwd": str(root), "sessionId": session, "timestamp": "2099-01-01T00:00:01Z", "effort": value("--effort"), "message": {"model": value("--model"), "role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}},
+]
+native.parent.mkdir(parents=True, exist_ok=True)
+native.write_text("".join(json.dumps(row) + "\\n" for row in rows))
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "session_id": session, "result": text}), flush=True)
+"""
+        )
+        binary.chmod(0o700)
+        patch.dict(
+            os.environ,
+            {
+                "PATH": str(self.records) + os.pathsep + os.environ["PATH"],
+                "CLAUDE_CONFIG_DIR": str(self.records / "claude-home"),
+                "TERMINAL_FIXTURE_RESULT": str(result_path),
+                "TERMINAL_FIXTURE_DELAY": str(delay),
+                "TERMINAL_FIXTURE_ERROR": "yes" if error else "no",
+                "CLAUDECODE": "fixture-parent-must-not-be-inherited",
+            },
+        ).start()
+
+    def fixture_gate(self, step, argv, *, cwd=None):
+        if step == "terminal/gate":
+            return "fixture staged-role gate passed"
+        return self.real_step(step, argv, cwd=cwd)
+
+    def test_claude_public_cli_result_gate_commit_handoff_and_idempotent_collect(self):
+        self.claude_fixture()
+        self.real_step = round_close.run_step
+        output = io.StringIO()
+        with (
+            patch.object(round_close, "run_step", side_effect=self.fixture_gate),
+            redirect_stdout(output),
+        ):
+            status = round_close.main(["terminal", "--context", str(self.context)])
+        self.assertEqual(0, status)
+        lines = output.getvalue().splitlines()
+        result = json.loads(lines[0])
+        self.assertFalse(result["product_success"])
+        self.assertEqual(result["goal_handoff"], lines[1])
+        self.assertEqual(result, subject.collect(self.context))
+        calls = json.loads((self.records / "calls.json").read_text())
+        self.assertEqual(1, len(calls))
+        self.assertEqual(
+            ("claude-code", "claude"),
+            (calls[0]["orchestrator_runtime"], calls[0]["runtime"]),
+        )
+        self.assertNotEqual("orchestrator-fixture", result["owner"])
+        self.assertEqual(calls[0]["launcher"]["session_id"], result["owner"])
+        payload, errors = round_close.report_preflight.admission_payload(
+            self.output.read_text()
+        )
+        self.assertEqual([], errors)
+        self.assertEqual("direct-protected-admission-v2", json.loads(payload)["schema"])
+        resumed = round_close.resume(
+            root=self.root,
+            guide=self.fixture.guide,
+            verification=self.fixture.verification,
+            ledger=self.fixture.ledger,
+        )
+        self.assertEqual(
+            (4, 4, False),
+            (
+                resumed["spent_rounds"],
+                resumed["round_bound"],
+                resumed["launch_admitted"],
+            ),
+        )
+
+    def test_claude_timeout_collects_same_session_without_a_second_launch(self):
+        self.claude_fixture(delay=0.25)
+        with self.assertRaisesRegex(ValueError, "wait timed out"):
+            subject.launch(self.context, timeout=0.01)
+        calls = (self.records / "calls.json").read_bytes()
+        self.assertFalse(self.output.exists())
+        deadline = time.monotonic() + 5
+        while not self.context.with_suffix(".log.jsonl").stat().st_size:
+            if time.monotonic() > deadline:
+                self.fail("fixture CLI did not complete")
+            time.sleep(0.02)
+        self.real_step = round_close.run_step
+        with patch.object(round_close, "run_step", side_effect=self.fixture_gate):
+            result = subject.collect(self.context)
+        self.assertEqual(calls, (self.records / "calls.json").read_bytes())
+        self.assertEqual(
+            json.loads(calls)[0]["launcher"]["session_id"], result["owner"]
+        )
+        self.assertEqual(result, subject.collect(self.context))
+        with self.assertRaises(ValueError):
+            subject.launch(self.context)
+        self.assertEqual(calls, (self.records / "calls.json").read_bytes())
+
+    def test_claude_runtime_error_cannot_become_terminal_evidence(self):
+        self.claude_fixture(error=True)
+        with self.assertRaisesRegex(ValueError, "runtime exited 1"):
+            subject.launch(self.context)
+        with self.assertRaisesRegex(ValueError, "successful native completion"):
+            subject.collect(self.context)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.head, git(self.root, "rev-parse", "HEAD"))
+
+    def test_claude_native_replay_substitution_and_extra_permissions_refuse(self):
+        self.claude_fixture()
+        self.real_step = round_close.run_step
+        with patch.object(round_close, "run_step", side_effect=self.fixture_gate):
+            result = subject.launch(self.context)
+        call_path = self.records / "calls.json"
+        original = call_path.read_text()
+        calls = json.loads(original)
+        calls[0]["launcher"]["argv"].append("--tools=Bash")
+        call_path.write_text(json.dumps(calls))
+        with self.assertRaisesRegex(ValueError, "altered Claude native launch"):
+            subject.collect(self.context)
+        call_path.write_text(original)
+        native = Path(calls[0]["launcher"]["native_path"])
+        data = native.read_bytes()
+        first = json.loads(data.splitlines()[0])
+        for content in (
+            "Continue and change the verdict",
+            [{"type": "text", "text": "Continue and change the verdict"}],
+        ):
+            first["message"]["content"] = content
+            native.write_bytes(data + json.dumps(first).encode() + b"\n")
+            with self.assertRaisesRegex(
+                ValueError, "continued, delegated or substituted"
+            ):
+                subject.collect(self.context)
+        native.write_bytes(data)
+        copied = self.records / "copied" / native.name
+        copied.parent.mkdir()
+        copied.write_bytes(data)
+        calls = json.loads(original)
+        calls[0]["launcher"]["native_path"] = str(copied)
+        call_path.write_text(json.dumps(calls))
+        with self.assertRaisesRegex(ValueError, "altered Claude native launch"):
+            subject.collect(self.context)
+        call_path.write_text(original)
+        metadata = json.loads(self.context.read_text())
+        metadata["terminal_owner"]["orchestrator_owner"] = result["owner"]
+        self.context.write_text(json.dumps(metadata))
+        with self.assertRaisesRegex(ValueError, "self-issued"):
+            subject.collect(self.context)
+
+    def test_claude_cross_family_and_unavailable_runtime_launch_no_owner(self):
+        metadata = json.loads(self.context.read_text())
+        metadata["orchestrator_runtime"] = "claude"
+        self.context.write_text(json.dumps(metadata))
+        with self.assertRaisesRegex(ValueError, "CAPABILITY_NOT_DELEGABLE"):
+            subject.launch(self.context)
+        self.assertFalse((self.records / "calls.json").exists())
+        metadata["execution_runtime"] = "claude"
+        self.context.write_text(json.dumps(metadata))
+        with (
+            patch.object(subject.shutil, "which", return_value=None),
+            self.assertRaisesRegex(ValueError, "runtime is unavailable"),
+        ):
+            subject.launch(self.context)
+        self.assertFalse(self.output.exists())
+        self.assertFalse((self.records / "calls.json").exists())
+
+    def test_claude_promoted_floor_is_derived_from_the_existing_advisory_table(self):
+        from types import SimpleNamespace
+
+        self.claude_fixture()
+        metadata = json.loads(self.context.read_text())
+        machine, _ = subject._subject(metadata)
+        promoted = SimpleNamespace(
+            terminal_package_context=SimpleNamespace(start_profile="promoted")
+        )
+        self.assertEqual(
+            ("claude-opus-5-5", "xhigh"), subject._resolved_pair(metadata, machine)
+        )
+        self.assertEqual(
+            ("claude-opus-5-5", "medium"), subject._resolved_pair(metadata, promoted)
+        )
+        changed = self.records / "runtime.md"
+        changed.write_text(
+            subject.RUNTIME_EXECUTION_CONTRACT.read_text()
+            .replace("Opus 5.5", "Opus 5.6")
+            .replace("claude-opus-5-5", "claude-opus-5-6")
+        )
+        with patch.object(subject, "RUNTIME_EXECUTION_CONTRACT", changed):
+            self.assertEqual(
+                ("claude-opus-5-6", "xhigh"), subject._resolved_pair(metadata, machine)
+            )
+            self.assertEqual(
+                ("claude-opus-5-6", "medium"),
+                subject._resolved_pair(metadata, promoted),
+            )
 
     def test_actual_public_native_launch_collect_commit_and_resume_bound(self):
         result, server = self.dispatch()

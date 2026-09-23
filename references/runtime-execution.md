@@ -94,7 +94,7 @@ observation, and it satisfies no reading that names a delta.
 
 ## Protected independent admission
 
-`round_close.py terminal` admits a fresh single-turn protected read-only Codex owner for exact reports and task.
+`round_close.py terminal` admits a fresh single-turn protected read-only native owner for exact reports and task.
 Its native result is required; `--collect` resumes it and cannot admit an implementation verifier.
 
 Before `impl-verify`, `outcome-review`, or closing `redo-code-review` reads implementation meaning,
@@ -534,8 +534,8 @@ is recorded with `provenance` naming the probe, no wave being declared because a
 A protected verifier instead uses a guide-less `verification` context: argv and context name
 `orchestrator_runtime`, the context also names `execution_runtime`, and the registry admits the
 same-family pair before log or socket access. Its call has `provenance: verification`, no agent,
-wave or declaration; Codex binds the returned rollout under read-only, leaving host-only gates to
-the orchestrator.
+wave or declaration. The terminal driver supports same-family Claude CLI and Codex owners;
+its phase-machine contract owns collection, timeout recovery and host-only gates.
 
 **A delegated runtime never commits, and the orchestrating session commits on its behalf.** A
 linked worktree's `.git` is a pointer file whose index lock resolves to
