@@ -208,7 +208,14 @@ class TerminalOwnerTests(unittest.TestCase):
         result, server = self.dispatch()
         self.assertFalse(result["product_success"])
         self.assertEqual((4, 4), (result["spent_rounds"], result["round_bound"]))
-        self.assertIn(":blocked:", result["goal_handoff"])
+        self.assertEqual(
+            [
+                "review-cycle-terminal-goal-handoff/v1",
+                "blocked",
+                result["marker"].split(":")[2],
+            ],
+            result["goal_handoff"].split(":"),
+        )
         start = next(
             message
             for message in server.messages
@@ -217,7 +224,19 @@ class TerminalOwnerTests(unittest.TestCase):
         self.assertEqual("read-only", start["params"]["sandbox"])
         self.assertEqual("never", start["params"]["approvalPolicy"])
         self.assertEqual("thread-fixture", result["owner"])
-        self.assertIn("direct-protected-admission-v2", self.output.read_text())
+        payload, errors = round_close.report_preflight.admission_payload(
+            self.output.read_text()
+        )
+        self.assertEqual([], errors)
+        admission = json.loads(payload)
+        self.assertEqual("direct-protected-admission-v2", admission["schema"])
+        self.assertEqual(
+            ("thread-fixture", "thread-fixture", self.head),
+            tuple(
+                admission["direct_launch_receipt"][key]
+                for key in ("execution_owner", "verdict_owner", "expected_base")
+            ),
+        )
         self.assertEqual("", git(self.root, "status", "--porcelain"))
         self.assertEqual(result, subject.collect(self.context))
         output = io.StringIO()
@@ -309,7 +328,14 @@ class TerminalOwnerTests(unittest.TestCase):
         self.result["business_criteria"][0]["passed"] = True
         result, _ = self.dispatch()
         self.assertTrue(result["product_success"])
-        self.assertIn(":success:", result["goal_handoff"])
+        self.assertEqual(
+            [
+                "review-cycle-terminal-goal-handoff/v1",
+                "success",
+                result["marker"].split(":")[2],
+            ],
+            result["goal_handoff"].split(":"),
+        )
         self.assertEqual((4, 4), (result["spent_rounds"], result["round_bound"]))
         self.assertEqual(result, subject.collect(self.context))
 
@@ -394,12 +420,18 @@ class TerminalOwnerTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_failed_staged_gate_emits_no_marker_and_does_not_commit(self):
-        with self.assertRaisesRegex(round_close.RoundCloseError, "gate refused"):
+        contract = round_close._phase_contract()
+        with (
+            patch.object(
+                contract.DeliveryPhaseMachine, "mint_terminal_attestation"
+            ) as mint,
+            patch.object(contract, "terminal_goal_handoff") as handoff,
+            self.assertRaisesRegex(round_close.RoundCloseError, "gate refused"),
+        ):
             self.dispatch(gate_failure=True)
+        mint.assert_not_called()
+        handoff.assert_not_called()
         self.assertEqual(self.head, git(self.root, "rev-parse", "HEAD"))
-        self.assertNotIn(
-            "review-cycle-terminal-attestation/v1:", self.output.read_text()
-        )
 
     def test_nonterminal_or_cross_runtime_context_never_reaches_socket(self):
         data = json.loads(self.context.read_text())
