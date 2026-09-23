@@ -330,6 +330,19 @@ class TerminalOwnerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "driver-owned task"):
             subject.collect(self.context)
 
+    def test_real_staged_role_gate_checks_the_external_terminal_ledger(self):
+        # Keep the expensive live model out of regression tests, but use the real
+        # public staged-role reader and Git boundary after the native wire fixture.
+        server = TerminalServer(self.records)
+        server.result = self.result
+        self.addCleanup(server.worker.join, 2)
+        result = subject.launch(
+            self.context, socket=str(server.path.resolve()), timeout=30
+        )
+        self.assertFalse(result["product_success"])
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+        self.assertEqual(result, subject.collect(self.context))
+
     def test_bound_cannot_be_reported_as_product_success(self):
         self.result["state"] = "success"
         with self.assertRaisesRegex(ValueError, "contradictory verdict"):

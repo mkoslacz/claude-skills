@@ -3345,15 +3345,20 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
         passed over. The fixture floor is a property of the corpus and stays in the
         gate that has one.
         """
-        discovered, errors = GUARD._discover(ROOT)
+        staged = staged_subject_paths()
+        target = (
+            Path(os.environ.get("LIFECYCLE_GATE_TARGET_ROOT", str(ROOT))).resolve()
+            if staged is not None
+            else ROOT
+        )
+        discovered, errors = GUARD._discover(target)
         reachable = [
-            (path.relative_to(ROOT).as_posix(), path)
+            (path.relative_to(target).as_posix(), path)
             for path in discovered
-            if path.relative_to(ROOT)
+            if path.relative_to(target)
             .as_posix()
             .startswith(("docs/audits/", "docs/impl-guides/"))
         ]
-        staged = staged_subject_paths()
 
         if staged is None:
             self.assertEqual(errors, [])
