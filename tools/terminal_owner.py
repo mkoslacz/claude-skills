@@ -10,8 +10,10 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import tempfile
 import threading
 import uuid
 from pathlib import Path
@@ -31,6 +33,16 @@ from tools.protected_runtime_record import (
 
 ROLE = "review-cycle-terminal-owner-v1"
 RESULT = "review-cycle-terminal-result-v1"
+BOOTSTRAP_GUIDANCE = (
+    "Before semantic review, use Bash to execute each read_only_bootstrap command "
+    "exactly and separately. Compare every SHA256 with the protocol/source binding, "
+    "HEAD with expected_base, and require empty clean output. Read the canonical "
+    "protocol and originals in full with Read. No other shell commands, compound "
+    "commands, background execution or unsandboxed fallback are admitted. A missing "
+    "capability, tool error or mismatch requires an explanatory refusal. A tool_result "
+    "marked is_error is a failed check even when stdout contains the expected hashes: "
+    "a runtime bookkeeping failure is an environment refusal, not a product verdict."
+)
 
 
 def _digest(data: str) -> str:
@@ -163,6 +175,15 @@ def validate_context(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         )
     if request["expected_base"] != spec["expected_base"]:
         raise ValueError("terminal owner: admission HEAD differs from dispatch")
+    if round_evidence.registered_runtime(
+        metadata["execution_runtime"]
+    ).runtime_family == "claude" and (
+        request["envelope"].get("read_only_bootstrap") != _bootstrap_commands(request)
+        or request["envelope"].get("bootstrap_guidance") != BOOTSTRAP_GUIDANCE
+    ):
+        raise ValueError(
+            "terminal owner: Claude bootstrap capabilities differ from dispatch"
+        )
     round_evidence.admit_capability(
         metadata.get("execution_runtime"),
         "verification",
@@ -246,8 +267,22 @@ def _native_result(record: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     last = completions[-1].get("last_agent_message")
     if not isinstance(last, str):
         raise ValueError("terminal owner: native completion has no returned result")
-    result = json.loads(last)
-    return native, _validated_result(result)
+    return native, _returned_result(last)
+
+
+def _returned_result(text: str) -> dict[str, Any]:
+    try:
+        result = json.loads(text)
+    except json.JSONDecodeError as error:
+        # Preserve the owner's actual refusal as quoted data, never a driver
+        # marker or an unhelpful JSON decoder exception.
+        reason = json.dumps(
+            text.strip()[:4000] or "empty native return", ensure_ascii=False
+        )
+        raise ValueError(
+            "terminal owner: independent owner refused or returned non-JSON: " + reason
+        ) from error
+    return _validated_result(result)
 
 
 def _validated_result(result: Any) -> dict[str, Any]:
@@ -266,7 +301,10 @@ def _validated_result(result: Any) -> dict[str, Any]:
     ):
         raise ValueError("terminal owner: malformed independent result")
     if not isinstance(result["assessment"], str) or not result["assessment"].strip():
-        raise ValueError("terminal owner: independent assessment is missing")
+        raise ValueError(
+            "terminal owner: independent assessment must be a non-empty string; "
+            f"received {type(result['assessment']).__name__}"
+        )
     return result
 
 
@@ -292,8 +330,10 @@ def instruction(machine: Any) -> str:
         "check the phase snapshot, report provenance, every business criterion, global gates, "
         "remaining target refs and costs. No product edits, report edits, new attempt, approvals, "
         "or lifecycle closure. BOUND is blocked, never product success. Return only JSON with "
-        f"schema={RESULT!r}, state={machine.phase.value!r}, assessment (reasoned evidence and limitations), "
-        "business_criteria and global_gates arrays of {id, passed: boolean, evidence: exact report/reading}. "
+        f"schema={RESULT!r}, state={machine.phase.value!r}, assessment as one non-empty STRING "
+        "containing reasoned evidence and limitations (never an object or array), "
+        "business_criteria and global_gates arrays of {id: string, passed: boolean, "
+        "evidence: non-empty string with exact report/reading}. "
         "Use these exact ordered identities: "
         + json.dumps(
             {
@@ -301,7 +341,9 @@ def instruction(machine: Any) -> str:
                 "global_gates": round_close._phase_contract().TERMINAL_GLOBAL_GATE_NAMES,
             }
         )
-        + ". costs must contain tokens, money, wall clock, coordination with evidence; unavailable telemetry stays unavailable. "
+        + ". costs must be an object with exactly four keys: tokens, money, wall clock, coordination. "
+        "Each cost value must be a non-empty STRING combining the value and its evidence, "
+        "never a nested object; unavailable telemetry stays unavailable. "
         "If the reconstructed terminal state is unsound, return an explanatory refusal instead of a result. "
         "Never author an attestation marker or Goal handoff. Derived phase snapshot follows:\n"
         + str(machine.pointers.render())
@@ -346,7 +388,158 @@ def _resolved_pair(metadata: dict[str, Any], machine: Any) -> tuple[str, str]:
     return high[3], promoted[2]
 
 
-def _claude_argv(binary: str, session: str, model: str, effort: str) -> list[str]:
+def _bootstrap_commands(request: dict[str, Any]) -> dict[str, str]:
+    root = Path(request["root"])
+    protocol = Path(request["toolkit_root"]) / context_packet.PROTOCOL_PATH
+    paths = [protocol, *(root / path for path in request["source_paths"])]
+    if any(any(char in str(path) for char in "\n\r*?[]()") for path in paths):
+        raise ValueError(
+            "terminal owner: bootstrap path contains permission-rule metacharacters"
+        )
+    # The macOS /usr/bin/git shim can try to populate xcrun caches before Git
+    # starts. Use the installed toolchain binary directly in the read-only child.
+    direct_git = Path("/Library/Developer/CommandLineTools/usr/bin/git")
+    git_command = shlex.join(
+        [
+            "/usr/bin/env",
+            "GIT_CONFIG_NOSYSTEM=1",
+            "GIT_ATTR_NOSYSTEM=1",
+            "GIT_CONFIG_GLOBAL=/dev/null",
+            str(direct_git) if direct_git.is_file() else "/usr/bin/git",
+            "--no-optional-locks",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.excludesFile=/dev/null",
+            "-c",
+            "core.attributesFile=/dev/null",
+        ]
+    )
+    return {
+        "sha256": shlex.join(["/usr/bin/shasum", "-a", "256", "--", *map(str, paths)]),
+        "head": git_command + " rev-parse HEAD",
+        "clean": git_command + " status --porcelain --untracked-files=all",
+    }
+
+
+def _check_claude_runtime_scratch(scratch: Path) -> None:
+    # Claude 2.1.280 Wpe() falls back to the shared /tmp/claude-<uid> when
+    # this *per-uid* path exceeds 44 bytes, regardless of CLAUDE_CODE_TMPDIR.
+    native_tmp = scratch / f"claude-{getattr(os, 'getuid', lambda: 0)()}"
+    if len(str(native_tmp).encode("utf-8")) > 44:
+        raise ValueError(
+            "terminal owner: private runtime scratch is too long; "
+            "refusing Claude's shared temporary-directory fallback"
+        )
+
+
+def _new_claude_runtime_scratch() -> Path:
+    scratch = Path(tempfile.mkdtemp(prefix="prt-", dir="/tmp")).resolve()
+    try:
+        _check_claude_runtime_scratch(scratch)
+    except ValueError:
+        scratch.rmdir()
+        raise
+    return scratch
+
+
+def _claude_sandbox_settings(request: dict[str, Any]) -> dict[str, Any]:
+    """Keep native shell bookkeeping writable, with source and host data read-only.
+
+    Claude adds cwd, add-dir and device/default temp grants to allowWrite. Explicit
+    denies remove the source and shared-temp grants; only this invocation's private
+    runtime scratch and standard device I/O remain writable. Read grants deliberately
+    exclude shell snapshots and the authentication/configuration directory.
+    """
+    root = Path(request["root"]).resolve()
+    toolkit = Path(request["toolkit_root"]).resolve()
+    scratch = Path(request["envelope"]["runtime_scratch"]).resolve()
+    home = Path.home().resolve()
+    if any(
+        scratch.is_relative_to(path) or path.is_relative_to(scratch)
+        for path in (root, toolkit, home)
+    ):
+        raise ValueError("terminal owner: runtime scratch overlaps a protected root")
+    administration = [
+        str(
+            (
+                root / round_close.git(root, "terminal/git-scope", "rev-parse", option)
+            ).resolve()
+        )
+        for option in ("--absolute-git-dir", "--git-common-dir")
+    ]
+    return {
+        # --restricted already fences Read/Glob/Grep. The redundant
+        # blockReadsOutsideWorkingDirectories flag hangs CLI 2.1.280 startup
+        # when combined with this explicit sandbox policy, before empty-input
+        # validation. Keep the OS read boundary and write-tool denials instead.
+        "permissions": {"deny": ["Edit", "Write", "NotebookEdit"]},
+        "sandbox": {
+            "enabled": True,
+            "failIfUnavailable": True,
+            "allowUnsandboxedCommands": False,
+            "autoAllowBashIfSandboxed": False,
+            "excludedCommands": [],
+            "filesystem": {
+                "disabled": False,
+                "allowWrite": [str(scratch), "/dev/null"],
+                "denyWrite": list(
+                    dict.fromkeys(
+                        [
+                            str(root),
+                            str(toolkit),
+                            str(home),
+                            *administration,
+                            "/tmp/claude",
+                            "/private/tmp/claude",
+                        ]
+                    )
+                ),
+                "denyRead": ["/"],
+                "allowRead": list(
+                    dict.fromkeys(
+                        [
+                            str(root),
+                            str(toolkit / "references"),
+                            str(scratch),
+                            *administration,
+                            "/bin",
+                            "/usr/bin",
+                            "/usr/lib",
+                            "/usr/share",
+                            "/System/Library",
+                            "/Library/Perl",
+                            "/Library/Developer/CommandLineTools",
+                            "/dev/null",
+                            "/dev/fd",
+                            "/dev/zero",
+                            "/dev/random",
+                            "/dev/urandom",
+                            "/dev/dtracehelper",
+                            "/dev/stdin",
+                            "/dev/stdout",
+                            "/dev/stderr",
+                        ]
+                    )
+                ),
+            },
+            "network": {
+                "allowedDomains": [],
+                "deniedDomains": ["*"],
+                "strictAllowlist": True,
+                "allowAllUnixSockets": False,
+                "allowLocalBinding": False,
+            },
+        },
+    }
+
+
+def _claude_argv(
+    binary: str, session: str, model: str, effort: str, request: dict[str, Any]
+) -> list[str]:
+    commands = _bootstrap_commands(request)
     return [
         binary,
         "--print",
@@ -362,7 +555,13 @@ def _claude_argv(binary: str, session: str, model: str, effort: str) -> list[str
         "--restricted",
         "--safe-mode",
         "--tools",
-        "Read,Glob,Grep",
+        "Read,Glob,Grep,Bash",
+        "--add-dir",
+        str(Path(request["toolkit_root"]) / "references"),
+        "--allowedTools",
+        *[f"Bash({command})" for command in commands.values()],
+        "--settings",
+        json.dumps(_claude_sandbox_settings(request), sort_keys=True),
         "--permission-mode",
         "dontAsk",
         "--permission-prompts",
@@ -381,6 +580,92 @@ def _claude_native_path(root: Path, session: str) -> Path:
     return (
         home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(root)) / f"{session}.jsonl"
     )
+
+
+def _validate_bootstrap(
+    rows: list[dict[str, Any]], metadata: dict[str, Any], binding: dict[str, Any]
+) -> None:
+    """A native tool return, not the owner's assertion, proves each hash check ran."""
+    request = metadata["protected_dispatch"]
+    commands = _bootstrap_commands(request)
+    expected_hashes = {
+        str(Path(request["toolkit_root"]) / context_packet.PROTOCOL_PATH): binding[
+            "protocol_sha256"
+        ],
+        **{
+            str(Path(request["root"]) / source["path"]): source["sha256"]
+            for source in binding["source_tuple"]
+        },
+    }
+    uses = {}
+    for row in rows:
+        if row.get("type") != "assistant":
+            continue
+        for block in row["message"]["content"]:
+            if block.get("type") != "tool_use" or block.get("name") != "Bash":
+                continue
+            arguments = block.get("input", {})
+            command = arguments.get("command")
+            if (
+                command not in commands.values()
+                or arguments.get("dangerouslyDisableSandbox")
+                or arguments.get("run_in_background")
+            ):
+                raise ValueError(
+                    "terminal owner: native Bash exceeded the read-only bootstrap grant"
+                )
+            uses[block["id"]] = command
+    completed = set()
+    for row in rows:
+        if row.get("type") != "user" or not isinstance(
+            row.get("message", {}).get("content"), list
+        ):
+            continue
+        for block in row["message"]["content"]:
+            command = uses.get(block.get("tool_use_id"))
+            if (
+                block.get("type") != "tool_result"
+                or command is None
+                or block.get("is_error")
+            ):
+                continue
+            result = row.get("toolUseResult", row.get("tool_use_result", {}))
+            if (
+                not isinstance(result, dict)
+                or result.get("interrupted")
+                or result.get("stderr")
+            ):
+                continue
+            stdout = result.get("stdout")
+            if not isinstance(stdout, str):
+                continue
+            if command == commands["sha256"]:
+                hashes = {}
+                for line in stdout.strip().splitlines():
+                    match = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
+                    if match is None or match[2] in hashes:
+                        raise ValueError(
+                            "terminal owner: malformed native bootstrap hashes"
+                        )
+                    hashes[match[2]] = match[1]
+                if hashes != expected_hashes:
+                    raise ValueError(
+                        "terminal owner: native bootstrap hashes differ from bound originals"
+                    )
+            elif (
+                command == commands["head"]
+                and stdout.strip() != request["expected_base"]
+            ):
+                raise ValueError(
+                    "terminal owner: native bootstrap HEAD differs from admission"
+                )
+            elif command == commands["clean"] and stdout.strip():
+                raise ValueError("terminal owner: native bootstrap checkout is dirty")
+            completed.add(command)
+    if completed != set(commands.values()):
+        raise ValueError(
+            "terminal owner: native return lacks successful protocol/source hash, HEAD or clean bootstrap checks"
+        )
 
 
 def _launch_claude(
@@ -412,7 +697,11 @@ def _launch_claude(
         raise ValueError("terminal owner: fresh Claude session already exists")
     envelope = metadata["protected_dispatch"]["envelope"]
     argv = _claude_argv(
-        str(Path(binary).absolute()), session, envelope["model"], envelope["effort"]
+        str(Path(binary).absolute()),
+        session,
+        envelope["model"],
+        envelope["effort"],
+        metadata["protected_dispatch"],
     )
     call = {
         "runtime": metadata["execution_runtime"],
@@ -441,6 +730,9 @@ def _launch_claude(
     # has its own process session: an expired wait never kills/relaunches it.
     environment = dict(os.environ)
     environment.pop("CLAUDECODE", None)
+    environment["CLAUDE_CODE_SHELL"] = "/bin/bash"
+    environment["CLAUDE_CODE_TMPDIR"] = envelope["runtime_scratch"]
+    environment["TMPDIR"] = envelope["runtime_scratch"]
     with (
         context.with_suffix(".prompt.txt").open("rb") as prompt,
         context.with_suffix(".log.jsonl").open("xb") as log,
@@ -497,7 +789,14 @@ def _claude_native_result(
         or not session
         or native_path != _claude_native_path(root, session)
         or native_path.is_symlink()
-        or argv != _claude_argv(launcher.get("binary"), session, model, effort)
+        or argv
+        != _claude_argv(
+            launcher.get("binary"),
+            session,
+            model,
+            effort,
+            metadata["protected_dispatch"],
+        )
     ):
         raise ValueError("terminal owner: altered Claude native launch coordinates")
     if _digest(context.with_suffix(".prompt.txt").read_text()) != call[
@@ -560,7 +859,7 @@ def _claude_native_result(
         )
         or any(
             block.get("type") == "tool_use"
-            and block.get("name") not in {"Read", "Glob", "Grep"}
+            and block.get("name") not in {"Read", "Glob", "Grep", "Bash"}
             for row in assistants
             for block in row["message"]["content"]
         )
@@ -592,7 +891,9 @@ def _claude_native_result(
     else:
         with record.open("xb") as destination:
             destination.write(data)
-    return native, _validated_result(json.loads(text))
+    result = _returned_result(text)
+    _validate_bootstrap(rows, metadata, call["dispatch_payload_binding"])
+    return native, result
 
 
 def launch(
@@ -602,6 +903,10 @@ def launch(
     metadata = json.loads(context.read_text())
     spec = metadata["terminal_owner"]
     root = Path(spec["root"]).resolve()
+    if Path(metadata["calls"]).exists() or context.with_suffix(".prompt.txt").exists():
+        raise ValueError(
+            "terminal owner: context already launched; use terminal --collect"
+        )
     if round_close.git(root, "terminal/clean", "status", "--porcelain"):
         raise ValueError("terminal owner: source tree must be clean before launch")
     machine, _ = _subject(metadata)
@@ -645,6 +950,19 @@ def launch(
             "sandbox": "read-only",
         },
     }
+    if (
+        round_evidence.registered_runtime(metadata["execution_runtime"]).runtime_family
+        == "claude"
+    ):
+        metadata["protected_dispatch"]["envelope"]["runtime_scratch"] = str(
+            _new_claude_runtime_scratch()
+        )
+        metadata["protected_dispatch"]["envelope"]["read_only_bootstrap"] = (
+            _bootstrap_commands(metadata["protected_dispatch"])
+        )
+        metadata["protected_dispatch"]["envelope"]["bootstrap_guidance"] = (
+            BOOTSTRAP_GUIDANCE
+        )
     validate_context(metadata)
     # This is the caller's retained launch context, never a second lifecycle store.
     context.write_text(round_close.canonical_json(metadata))

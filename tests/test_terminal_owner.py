@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -206,7 +206,7 @@ class TerminalOwnerTests(unittest.TestCase):
         self.assertEqual([], server.errors)
         return result, server
 
-    def claude_fixture(self, *, delay=0, error=False):
+    def claude_fixture(self, *, delay=0, error=False, bootstrap=True):
         """An account-free CLI protocol fixture, never live Claude validation."""
         metadata = json.loads(self.context.read_text())
         metadata.update(orchestrator_runtime="claude-code", execution_runtime="claude")
@@ -217,7 +217,7 @@ class TerminalOwnerTests(unittest.TestCase):
         binary = self.records / "claude"
         binary.write_text(
             f"#!{sys.executable}\n"
-            + """import json, os, pathlib, re, sys, time
+            + """import json, os, pathlib, re, shlex, subprocess, sys, time
 if "--version" in sys.argv:
     print("2.1.280 (Claude Code protocol fixture)")
     raise SystemExit(0)
@@ -231,11 +231,33 @@ time.sleep(float(os.environ["TERMINAL_FIXTURE_DELAY"]))
 if os.environ["TERMINAL_FIXTURE_ERROR"] == "yes":
     print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "session_id": session, "result": "not authenticated"}), flush=True)
     raise SystemExit(1)
+envelope = json.loads(prompt.split("--- protected dispatch envelope ---\\n", 1)[1].split("\\n\\n--- protected task ---", 1)[0])
+commands = envelope["envelope"]["read_only_bootstrap"]
+protocol_root = prompt.split("Resolved toolkit: ", 1)[1].splitlines()[0]
+assert value("--add-dir") == str(pathlib.Path(protocol_root) / "references")
+assert "Bash" in value("--tools").split(",")
+settings = json.loads(value("--settings"))["sandbox"]
+assert settings["enabled"] and settings["failIfUnavailable"] and not settings["allowUnsandboxedCommands"]
+assert str(root) in settings["filesystem"]["denyWrite"]
+assert str(pathlib.Path.home()) in settings["filesystem"]["denyWrite"]
+assert not settings["filesystem"]["disabled"]
+assert settings["filesystem"]["denyRead"] == ["/"]
+assert settings["filesystem"]["allowWrite"] == [envelope["envelope"]["runtime_scratch"], "/dev/null"]
+assert os.environ["CLAUDE_CODE_TMPDIR"] == envelope["envelope"]["runtime_scratch"]
+assert settings["network"]["deniedDomains"] == ["*"]
+assert all("Bash(" + command + ")" in args for command in commands.values())
 text = pathlib.Path(os.environ["TERMINAL_FIXTURE_RESULT"]).read_text()
 rows = [
     {"type": "user", "cwd": str(root), "sessionId": session, "timestamp": "2099-01-01T00:00:00Z", "message": {"role": "user", "content": prompt}},
     {"type": "assistant", "cwd": str(root), "sessionId": session, "timestamp": "2099-01-01T00:00:01Z", "effort": value("--effort"), "message": {"model": value("--model"), "role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}},
 ]
+final = rows.pop()
+for number, command in enumerate(commands.values() if os.environ["TERMINAL_FIXTURE_BOOTSTRAP"] == "yes" else []):
+    checked = subprocess.run(shlex.split(command), capture_output=True, text=True, check=True)
+    tool = "bootstrap-" + str(number)
+    rows.append({"type": "assistant", "cwd": str(root), "sessionId": session, "timestamp": "2099-01-01T00:00:01Z", "effort": value("--effort"), "message": {"model": value("--model"), "role": "assistant", "stop_reason": "tool_use", "content": [{"type": "tool_use", "name": "Bash", "id": tool, "input": {"command": command}}]}})
+    rows.append({"type": "user", "cwd": str(root), "sessionId": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool, "content": checked.stdout, "is_error": False}]}, "toolUseResult": {"stdout": checked.stdout, "stderr": checked.stderr, "interrupted": False}})
+rows.append(final)
 native.parent.mkdir(parents=True, exist_ok=True)
 native.write_text("".join(json.dumps(row) + "\\n" for row in rows))
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "session_id": session, "result": text}), flush=True)
@@ -250,6 +272,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
                 "TERMINAL_FIXTURE_RESULT": str(result_path),
                 "TERMINAL_FIXTURE_DELAY": str(delay),
                 "TERMINAL_FIXTURE_ERROR": "yes" if error else "no",
+                "TERMINAL_FIXTURE_BOOTSTRAP": "yes" if bootstrap else "no",
                 "CLAUDECODE": "fixture-parent-must-not-be-inherited",
             },
         ).start()
@@ -301,6 +324,99 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
                 resumed["launch_admitted"],
             ),
         )
+
+    def test_claude_protocol_refusal_preserves_reason_without_terminal_publication(
+        self,
+    ):
+        self.claude_fixture(bootstrap=False)
+        reason = (
+            "BLOCKED: canonical protocol is outside cwd; cannot recompute its SHA256."
+        )
+        (self.records / "returned.json").write_text(reason)
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            status = round_close.main(["terminal", "--context", str(self.context)])
+        self.assertEqual(status, 1)
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(
+            errors.getvalue().strip(),
+            "round close blocked: terminal owner: independent owner refused or returned non-JSON: "
+            + json.dumps(reason),
+        )
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.head, git(self.root, "rev-parse", "HEAD"))
+
+    def test_claude_missing_independent_hash_execution_cannot_publish(self):
+        self.claude_fixture(bootstrap=False)
+        with self.assertRaisesRegex(
+            ValueError, "lacks successful protocol/source hash"
+        ):
+            subject.launch(self.context)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.head, git(self.root, "rev-parse", "HEAD"))
+
+    def test_claude_nested_assessment_reports_actual_shape_and_cannot_publish(self):
+        # Shape returned by the live owner before the prompt specified string values.
+        self.result["assessment"] = {"verdict": "Bound is exhausted", "evidence": []}
+        self.claude_fixture()
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            status = round_close.main(["terminal", "--context", str(self.context)])
+        self.assertEqual(1, status)
+        self.assertEqual("", output.getvalue())
+        self.assertEqual(
+            "round close blocked: terminal owner: independent assessment must be a "
+            "non-empty string; received dict",
+            errors.getvalue().strip(),
+        )
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.head, git(self.root, "rev-parse", "HEAD"))
+
+    def test_claude_bootstrap_rejects_changed_hashes_commands_and_missing_results(self):
+        self.claude_fixture()
+        self.real_step = round_close.run_step
+        with patch.object(round_close, "run_step", side_effect=self.fixture_gate):
+            subject.launch(self.context)
+        metadata = json.loads(self.context.read_text())
+        call = json.loads((self.records / "calls.json").read_text())[0]
+        rows = [
+            json.loads(line)
+            for line in Path(call["launcher"]["native_path"]).read_text().splitlines()
+        ]
+        binding = call["dispatch_payload_binding"]
+        for mutation in ("hash", "command", "sandbox", "missing", "dirty", "head"):
+            with self.subTest(mutation=mutation):
+                changed = json.loads(json.dumps(rows))
+                if mutation == "hash":
+                    for row in changed:
+                        if "toolUseResult" in row:
+                            row["toolUseResult"]["stdout"] = row["toolUseResult"][
+                                "stdout"
+                            ].replace(binding["protocol_sha256"], "0" * 64)
+                elif mutation == "command":
+                    changed[1]["message"]["content"][0]["input"]["command"] += (
+                        " && touch forbidden"
+                    )
+                elif mutation == "sandbox":
+                    changed[1]["message"]["content"][0]["input"][
+                        "dangerouslyDisableSandbox"
+                    ] = True
+                elif mutation == "missing":
+                    changed[2]["message"]["content"][0]["is_error"] = True
+                elif mutation == "dirty":
+                    # The JSON envelope is key-sorted; commands run clean/head/sha256.
+                    for row in changed:
+                        if row.get("toolUseResult", {}).get("stdout") == "":
+                            row["toolUseResult"]["stdout"] = " M product.py"
+                else:
+                    for row in changed:
+                        if (
+                            row.get("toolUseResult", {}).get("stdout", "").strip()
+                            == self.head
+                        ):
+                            row["toolUseResult"]["stdout"] = "0" * 40
+                with self.assertRaises(ValueError):
+                    subject._validate_bootstrap(changed, metadata, binding)
 
     def test_claude_timeout_collects_same_session_without_a_second_launch(self):
         self.claude_fixture(delay=0.25)

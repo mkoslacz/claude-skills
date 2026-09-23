@@ -521,13 +521,24 @@ python3 <resolved-toolkit>/tools/round_close.py terminal --context <same-file.js
 ```
 
 Claude's model and effort come from the existing advisory table's first high arm (`default`) or
-promoted standard arm. The CLI pins both, `--restricted --safe-mode`, only `Read,Glob,Grep`,
-`dontAsk`, no permission prompts, no MCP, settings, skills, code tools or delegated agents.
+promoted standard arm. The CLI pins both and keeps `--restricted --safe-mode`, `dontAsk`, no
+permission prompts, MCP, inherited settings, skills or delegated agents. `Read,Glob,Grep` can read
+the checkout and canonical toolkit references. Three exact Bash commands in the bound envelope
+independently recompute protocol/source SHA256, HEAD and cleanliness; execute each separately.
+Bash runs in a required OS sandbox with bounded original/runtime reads, no network or unsandboxed
+fallback. Only a fresh private runtime scratch directory and runtime I/O devices are writable;
+the CLI needs its cwd receipt there. Source trees, Git administration, the toolkit and home stay
+write-protected. Only those bootstrap commands are preapproved; native
+read-only command defaults remain subject to the same OS boundary, and collection rejects any
+Bash command outside the exact bootstrap set. Native tool results must prove all three checks,
+including every original's hash; merely returning verdict JSON cannot skip bootstrap.
 Authentication remains the installed CLI's own; no credential or permission configuration is
 changed. The native session transcript must expose the accepted model, effort, timestamp and UUID.
 Collection verifies its sole actual user task against the exact bound payload, every assistant's
 session/model/effort, native completion and returned JSON; it rejects continued or delegated verdicts.
-Retain the same `CLAUDE_CONFIG_DIR` (when set) for collection. Missing runtime/authentication,
+A textual owner refusal is returned with its real reason, without a ledger, attestation or handoff.
+Pass the same process-only `CLAUDE_CONFIG_DIR` to controller, children and collection when using
+an explicit authentication profile; do not change Keychain or global settings. Missing runtime/authentication,
 unavailable native evidence or an unsupported CLI flag is an environment refusal, not a product
 verdict; account-free protocol tests do not establish a successful live Claude execution.
 
