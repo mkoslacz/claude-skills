@@ -220,11 +220,11 @@ rows when this is its only correction):
 
 | Source | Original card | Closure | Adjudication | Owner | Reader scope | Preserved acceptance |
 |---|---|---|---|---|---|---|
-| exact original source ref | exact historical card ref | exact protected independent report verifying that card | exact new independent probe IV | one existing execution-plan Agent name | verbatim IV Location | source requirement; at_target; all other acceptance conjuncts |
+| exact original source ref | exact historical card ref | exact unchanged historical report verifying that card | exact new independent probe IV | one existing execution-plan Agent name | verbatim IV Location | source requirement; at_target; all other acceptance conjuncts |
 
 `measurement-repair` resolves the source in the current Goal's original Source reports, proves it
-belongs to the original card and is absent from recovery cards, validates the historical independent
-closure and new adjudication, and binds the current Goal's exact path and byte digest. The owner is
+belongs to the original card and is absent from recovery cards, validates the historical verified
+row separately from the new protected adjudication, and binds the current Goal's exact path and byte digest. The owner is
 an execution allocation only; it does not assert a fabricated relationship to a recovery card.
 Only the exact reader file is added to that existing owner's scope, and that owner must participate
 in the admitted attempt. No product paths, acceptance changes or new Goal package are imported.
@@ -236,3 +236,19 @@ original requirement. Resume requires that fresh check. The historical closure r
 current card outcomes remain governed by their own acceptance, and no IV closes from permission
 or this measurement row. OP-16's timing correction can use this route after exact independent
 adjudication; existing diagnostic prose alone does not authorize changing its reader.
+
+
+### A legacy closure without protected admission
+
+Historical `verified` records remain history even when their original report has no native receipt.
+When acquiring fresh proof for that case, follow `references/historical-reader-adjudication.md`:
+use the explicit read-only `/impl-verify --reader-adjudication` mode and public
+`round_evidence.py historical-adjudication` preparation/check. It needs no new implementation report,
+issues no card verdict and spends no attempt. Today's protected owner binds the exact original
+source/card, unchanged closure digest, reader, current Goal and measured HEAD in a new attestation.
+A malformed present receipt cannot use this compatibility route. The old closure is never rewritten.
+
+The fresh standalone IV enters the ordinary open set; use existing `round_close.py observe` on a new
+ledger copy to retain that entry at the same delivery-round cost before resume. Then the ordinary
+supplement, `measurement-repair`, budget preflight, bounded owner dispatch and fresh correction
+verification apply. Preparation and evidence admission cannot bypass Asystent's unchanged 16/16.

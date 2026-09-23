@@ -531,7 +531,12 @@ def measurement_correction_errors(root: Path, guide_path: str, guide: str) -> li
 
 
 def repair_measurement_corrections(
-    root: Path, guide_path: str, verification_path: str, supplement_path: str
+    root: Path,
+    guide_path: str,
+    verification_path: str,
+    supplement_path: str,
+    *,
+    recheck_readers: bool = True,
 ) -> tuple[dict[str, str], ...]:
     """Read an immutable permission supplement; never import a card verdict.
 
@@ -777,7 +782,10 @@ def repair_measurement_corrections(
             }
         )
     from tools.reader_dependencies import bind_dependencies
-    from tools.reader_adjudications import historical_measurement_corrections
+    from tools.reader_adjudications import (
+        historical_measurement_corrections,
+        validate_historical_attestation,
+    )
     from tools.round_close import _committed_text
 
     try:
@@ -789,6 +797,9 @@ def repair_measurement_corrections(
             artifact=artifact,
             independent=independent,
             goal_text_loader=lambda path: _committed_text(root.resolve(), path)[1],
+            fresh_attestation=lambda text, subject: validate_historical_attestation(
+                root, text, subject, recheck_readers=recheck_readers
+            ),
         )
         return (
             bind_dependencies(
@@ -866,7 +877,12 @@ def effective_repair_guide(guide: str, corrections: Sequence[Mapping[str, str]])
 
 
 def repair_guide_text(
-    root: Path, guide: Path, supplement: str | None, verification: str | None
+    root: Path,
+    guide: Path,
+    supplement: str | None,
+    verification: str | None,
+    *,
+    recheck_readers: bool = True,
 ) -> str:
     if supplement is not None and verification is None:
         raise RoundEvidenceError(
@@ -877,7 +893,11 @@ def repair_guide_text(
         return text
     guide_path = guide.resolve().relative_to(root.resolve()).as_posix()
     corrections = repair_measurement_corrections(
-        root.resolve(), guide_path, verification, supplement
+        root.resolve(),
+        guide_path,
+        verification,
+        supplement,
+        recheck_readers=recheck_readers,
     )
     return effective_repair_guide(text, corrections)
 
@@ -898,7 +918,9 @@ def repair_feasibility(
 
     guard = _guard()
     corrections = (
-        repair_measurement_corrections(root, guide_path, verification, supplement)
+        repair_measurement_corrections(
+            root, guide_path, verification, supplement, recheck_readers=recheck_readers
+        )
         if supplement is not None
         else ()
     )
@@ -2315,6 +2337,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             "--observed-against",
             help="the artifact or commit the refusal was observed against",
         )
+    historical = commands.add_parser("historical-adjudication")
+    historical.add_argument("--root", type=Path, required=True)
+    historical.add_argument("--guide", required=True, help="current recovery guide")
+    historical.add_argument("--source", required=True, help="exact original source ref")
+    historical.add_argument("--card", required=True, help="exact original card ref")
+    historical.add_argument(
+        "--closure", required=True, help="unchanged historical report"
+    )
+    historical.add_argument("--reader-scope", required=True)
+    historical.add_argument(
+        "--draft",
+        type=Path,
+        help="validate fresh independent adjudication before publication",
+    )
     correction = commands.add_parser("measurement-repair")
     correction.add_argument("--root", type=Path, required=True)
     correction.add_argument("--guide", required=True)
@@ -2443,7 +2479,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = generate_round(
                 args.root,
                 repair_guide_text(
-                    args.root, args.guide, args.measurement_repairs, args.verification
+                    args.root,
+                    args.guide,
+                    args.measurement_repairs,
+                    args.verification,
+                    recheck_readers=False,
                 ),
                 args.wave,
                 [json.loads(path.read_text()) for path in args.capture],
@@ -2487,6 +2527,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 1
+        elif args.command == "historical-adjudication":
+            from tools.reader_adjudications import historical_adjudication_subject
+
+            result = historical_adjudication_subject(
+                args.root,
+                guide=args.guide,
+                source=args.source,
+                card=args.card,
+                closure=args.closure,
+                reader_scope=args.reader_scope,
+                draft=args.draft,
+            )
         elif args.command == "measurement-repair":
             result = {
                 "measurement_corrections": repair_measurement_corrections(

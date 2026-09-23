@@ -2230,7 +2230,11 @@ def resume_machine(
             corrections = tuple(
                 contract.RepairMeasurementCorrection(**row)
                 for row in repair_measurement_corrections(
-                    root, guide, machine.pointers.verification_chain_head, supplement
+                    root,
+                    guide,
+                    machine.pointers.verification_chain_head,
+                    supplement,
+                    recheck_readers=False,
                 )
             )
         blocked = machine.begin_implementation_attempt(

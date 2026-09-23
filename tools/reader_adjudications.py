@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -259,6 +261,7 @@ def historical_measurement_corrections(
     artifact: Callable[[str], tuple[Any, str]],
     independent: Callable[[str, str], None],
     goal_text_loader: Callable[[str], str],
+    fresh_attestation: Callable[[str, dict[str, str]], None] | None = None,
 ) -> tuple[dict[str, str], ...]:
     """Admit an original closed requirement's reader without inventing a recovery card.
 
@@ -360,11 +363,39 @@ def historical_measurement_corrections(
                 "historical reader scope differs from independent adjudication"
             )
         closure, closure_text = artifact(closure_path)
-        independent(closure_text, original_path)
         if closure.verifications.get(card) != "verified":
             raise ReaderAdjudicationError(
-                "historical reader needs independent verified original-card closure"
+                "historical reader needs verified original-card historical closure"
             )
+        from tools.report_preflight import admission_payload
+
+        _payload, legacy_defects = admission_payload(
+            closure_text, allow_legacy_prose=True
+        )
+        if (
+            _payload is None
+            and len(legacy_defects) == 1
+            and "found 0" in legacy_defects[0]
+        ):
+            if fresh_attestation is None:
+                raise ReaderAdjudicationError(
+                    "legacy closure needs fresh historical attestation"
+                )
+            fresh_attestation(
+                origin_text,
+                {
+                    "source": source,
+                    "card": card,
+                    "closure": canonical(closure_path),
+                    "closure_sha256": hashlib.sha256(closure_text.encode()).hexdigest(),
+                    "reader_scope": row[5],
+                    "preserved_acceptance": row[6],
+                    "guide": canonical(guide_path),
+                    "goal_doc": canonical(goal_path),
+                },
+            )
+        else:
+            independent(closure_text, original_path)
         owners = [owner for owner in plan if owner.name == row[4].strip("` ")]
         if len(owners) != 1:
             raise ReaderAdjudicationError(
@@ -389,3 +420,328 @@ def historical_measurement_corrections(
     if len({(row["source"], row["card"]) for row in result}) != len(result):
         raise ReaderAdjudicationError("duplicate historical reader correction")
     return tuple(result)
+
+
+HISTORICAL_ATTESTATION = "## Historical closure attestation"
+HISTORICAL_HEADER = [
+    "Source",
+    "Original card",
+    "Closure",
+    "Closure SHA256",
+    "Reader scope",
+    "Preserved acceptance",
+    "Evidence",
+]
+
+
+def validate_historical_attestation(
+    root: Path, text: str, subject: dict[str, str], *, recheck_readers: bool = True
+) -> None:
+    """Authenticate today's bounded adjudication; never backfill yesterday's receipt."""
+    from tools.report_preflight import admission_payload
+    from tools.protected_runtime_record import validate_record_bytes
+    from tools.round_evidence import git
+
+    guard = _guard()
+    lines = _visible(text)
+    rows = [
+        guard._cells(line) for line in guard._section(lines, HISTORICAL_ATTESTATION)
+    ]
+    rows = [
+        row
+        for row in rows
+        if row and not all(re.fullmatch(r":?-+:?", cell) for cell in row)
+    ]
+    expected = [
+        subject[key]
+        for key in (
+            "source",
+            "card",
+            "closure",
+            "closure_sha256",
+            "reader_scope",
+            "preserved_acceptance",
+        )
+    ]
+    if (
+        lines.count(HISTORICAL_ATTESTATION) != 1
+        or len(rows) != 2
+        or rows[0] != HISTORICAL_HEADER
+        or len(rows[1]) != 7
+        or [cell.strip("` ") for cell in rows[1][:4]] != expected[:4]
+        or rows[1][4:6] != expected[4:]
+        or not rows[1][6].strip()
+    ):
+        raise ReaderAdjudicationError(
+            "legacy closure needs one exact fresh historical attestation"
+        )
+    artifact, _ = guard._artifact_from_text("docs/audits/reader-adjudication.md", text)
+    if artifact.verifications or artifact.results or artifact.decisions:
+        raise ReaderAdjudicationError(
+            "historical attestation cannot issue card outcomes or closure"
+        )
+    payload, defects = admission_payload(text)
+    moment = guard._section(lines, "## Verification moment")
+    matched = re.fullmatch(r"`?([0-9a-f]{40})`?", _field(moment, "Commit") or "")
+    if payload is None or defects or matched is None:
+        raise ReaderAdjudicationError(
+            "fresh historical attestation needs current protected admission"
+        )
+    head = matched[1]
+    defects = validate_record_bytes(payload, admitted_head=head, root=root)
+    if defects:
+        raise ReaderAdjudicationError(
+            "fresh historical attestation admission is invalid: " + "; ".join(defects)
+        )
+    record = json.loads(payload)
+    binding = record.get("dispatch_payload_binding", {})
+    bound = {
+        guard._canonical_artifact_path(row["path"])
+        for row in binding.get("source_tuple", [])
+    }
+    required = {
+        subject["source"].rpartition("#")[0],
+        subject["card"].rpartition("#")[0],
+        subject["closure"],
+        subject["guide"],
+        subject["goal_doc"],
+    }
+    reader = re.match(r"`([^`]+?)(?:::|`)", subject["reader_scope"])
+    assert reader is not None
+    expected_subject = dict(subject)
+    expected_subject["reader_sha256"] = hashlib.sha256(
+        git(root, "show", f"{head}:{reader[1]}")
+    ).hexdigest()
+    if (
+        binding.get("instruction_sha256")
+        != hashlib.sha256(historical_instruction(expected_subject).encode()).hexdigest()
+    ):
+        raise ReaderAdjudicationError(
+            "fresh historical attestation was dispatched for a different task"
+        )
+    if defects or not required <= bound:
+        raise ReaderAdjudicationError(
+            "fresh historical attestation needs bound original sources and current delivery"
+        )
+    for row in binding["source_tuple"]:
+        if guard._canonical_artifact_path(row["path"]) not in required:
+            continue
+        committed = git(root, "show", f"HEAD:{row['path']}")
+        if (
+            git(root, "show", f"{head}:{row['path']}") != committed
+            or (root / row["path"]).read_bytes() != committed
+        ):
+            raise ReaderAdjudicationError(
+                "fresh historical attestation source or Goal changed"
+            )
+    if git(root, "merge-base", head, "HEAD").decode().strip() != head:
+        raise ReaderAdjudicationError(
+            "fresh historical attestation has a foreign measured commit"
+        )
+    reader = re.match(r"`([^`]+?)(?:::|`)", subject["reader_scope"])
+    assert reader is not None
+    changed = git(root, "diff", "--name-only", head, "HEAD").decode().splitlines()
+    changed += git(root, "diff", "--name-only", "HEAD").decode().splitlines()
+    changed += (
+        git(root, "ls-files", "--others", "--exclude-standard").decode().splitlines()
+    )
+    # Conservative footprint: unrelated lifecycle publication is allowed; every
+    # executable/configuration change and the reader itself requires a fresh owner.
+    if recheck_readers and any(
+        path == reader[1]
+        or not path.startswith(
+            (
+                "docs/audits/",
+                "docs/impl-guides/",
+                "docs/plumbrule/audits/",
+                "docs/plumbrule/impl-guides/",
+                "docs/cycle-state/",
+                "docs/diagnostics/",
+            )
+        )
+        for path in changed
+    ):
+        raise ReaderAdjudicationError(
+            "fresh historical attestation is stale after reader or dependency changes"
+        )
+
+
+def historical_adjudication_subject(
+    root: Path,
+    *,
+    guide: str,
+    source: str,
+    card: str,
+    closure: str,
+    reader_scope: str,
+    draft: Path | None = None,
+) -> dict[str, Any]:
+    """Public read-only preparation/check of a historical reader adjudication.
+
+    A source packet grants no implementation round, card verdict or reader edit.
+    The fresh independent owner uses normal protected dispatch and authors the IV.
+    """
+    from tools.round_close import _committed_text
+    from tools.round_evidence import git
+
+    root = root.resolve()
+    guard = _guard()
+    canonical = guard._canonical_artifact_path
+    source, card = canonical(source), canonical(card)
+    if len(guard._extract_refs(source)) != 1 or len(guard._extract_refs(card)) != 1:
+        raise ReaderAdjudicationError(
+            "historical adjudication needs exact source/card refs"
+        )
+    loaded: dict[str, tuple[Any, str]] = {}
+
+    def artifact(path: str) -> tuple[Any, str]:
+        physical, content = _committed_text(root, path)
+        actual = root / physical
+        additions = (
+            git(root, "log", "--diff-filter=A", "--format=%H", "--", physical)
+            .decode()
+            .splitlines()
+        )
+        if (
+            not additions
+            or git(root, "show", f"{additions[-1]}:{physical}").decode() != content
+        ):
+            raise ReaderAdjudicationError(
+                "historical adjudication artifact was rewritten"
+            )
+        parsed = guard.parse_artifact(root, actual)
+        if parsed.errors:
+            raise ReaderAdjudicationError("; ".join(parsed.errors))
+        loaded[canonical(path)] = (parsed, content)
+        return parsed, content
+
+    recovery, recovery_text = artifact(guide)
+    original, _ = artifact(card.rpartition("#")[0])
+    original_source, _ = artifact(source.rpartition("#")[0])
+    historical, closure_text = artifact(closure)
+    goal = (
+        _field(
+            [
+                "- " + line if line.startswith("**") else line
+                for line in _visible(recovery_text)
+            ],
+            "Goal doc",
+        )
+        or ""
+    ).strip("` ")
+    _, goal_text = _committed_text(root, goal)
+    goal_sources = {
+        canonical(path)
+        for path in re.findall(
+            r"docs/[^\s`;,()]+\.md",
+            _field(
+                [
+                    "- " + line if line.startswith("**") else line
+                    for line in _visible(goal_text)
+                ],
+                "Source reports",
+            )
+            or "",
+        )
+    }
+    matching = [value for value in original.cards if value.key == card]
+    if (
+        len(matching) != 1
+        or source not in matching[0].sources
+        or source.rpartition("#")[2] not in original_source.findings
+        or historical.verifications.get(card) != "verified"
+        or source.rpartition("#")[0] not in goal_sources
+        or any(source in value.sources for value in recovery.cards)
+    ):
+        raise ReaderAdjudicationError(
+            "historical adjudication must bind original closed acceptance absent from recovery"
+        )
+    reader = re.fullmatch(r"`([^`]+?)(?:::[^`]+)?`", reader_scope)
+    if reader is None or Path(reader[1]).is_absolute() or ".." in Path(reader[1]).parts:
+        raise ReaderAdjudicationError(
+            "historical adjudication needs one exact reader file"
+        )
+    if (
+        not (root / reader[1]).is_file()
+        or git(root, "show", f"HEAD:{reader[1]}").decode()
+        != (root / reader[1]).read_text()
+    ):
+        raise ReaderAdjudicationError(
+            "historical adjudication reader must be committed unchanged"
+        )
+    subject = {
+        "source": source,
+        "card": card,
+        "closure": canonical(closure),
+        "closure_sha256": hashlib.sha256(closure_text.encode()).hexdigest(),
+        "reader_scope": reader_scope,
+        "preserved_acceptance": PRESERVED,
+        "guide": canonical(guide),
+        "goal_doc": canonical(goal),
+    }
+    subject["reader_sha256"] = hashlib.sha256(
+        git(root, "show", f"HEAD:{reader[1]}")
+    ).hexdigest()
+    if draft is not None:
+        draft = draft.resolve()
+        text = draft.read_text()
+        validate_historical_attestation(root, text, subject)
+        from tools.report_preflight import draft_errors
+
+        draft_path = draft.relative_to(root).as_posix()
+        defects = draft_errors(text, artifact_path=draft_path, role="source", root=root)
+        if defects:
+            raise ReaderAdjudicationError("; ".join(defects))
+        bindings = read_reader_adjudications(
+            text,
+            artifact_path=draft.name
+            if not draft.is_relative_to(root)
+            else draft.relative_to(root).as_posix(),
+            loader=lambda path: artifact(path)[0],
+        )
+        if len(bindings) != 1 or any(
+            binding[key] != subject[key]
+            for binding in bindings.values()
+            for key in ("source", "card", "reader_scope", "preserved_acceptance")
+        ):
+            raise ReaderAdjudicationError(
+                "historical adjudication must contain exactly its bound reader IV"
+            )
+    return {
+        "schema": "historical-reader-adjudication-v1",
+        "expected_base": git(root, "rev-parse", "HEAD").decode().strip(),
+        "subject": subject,
+        "source_paths": sorted(
+            str(_committed_text(root, path)[0]) for path in {*loaded, canonical(goal)}
+        ),
+        "instruction": historical_instruction(subject),
+        "checked": draft is not None,
+    }
+
+
+def validate_historical_context(metadata: dict[str, Any]) -> None:
+    """The real protected launch validates the same bounded public preparation."""
+    spec = metadata["historical_reader_adjudication"]
+    request = metadata["protected_dispatch"]
+    if (
+        set(spec) != {"guide", "source", "card", "closure", "reader_scope"}
+        or "terminal_owner" in metadata
+    ):
+        raise ReaderAdjudicationError(
+            "historical adjudication launch needs its exact bounded subject"
+        )
+    prepared = historical_adjudication_subject(Path(request["root"]), **spec)
+    if any(
+        request[key] != prepared[key]
+        for key in ("expected_base", "source_paths", "instruction")
+    ):
+        raise ReaderAdjudicationError(
+            "historical adjudication dispatch differs from current exact subject"
+        )
+
+
+def historical_instruction(subject: dict[str, str]) -> str:
+    return (
+        "Independently adjudicate only this original requirement's reader at the admitted HEAD. Read the exact original source/card and historical closure; closure remains history and has no reconstructed admission. Inspect actual reader and material callers; measure the alleged mismatch with discriminating positive/negative cases in a managed isolated workspace. Preserve source requirement, at_target and all other acceptance conjuncts. Return a new reader-adjudication report with exactly one Probe defect IV and Reader adjudications binding if evidence establishes the defect, plus Historical closure attestation binding the supplied exact history and evidence. Otherwise refuse. No implementation report, Card verification/results, decisions, product edits, new attempt or closure. Use today's own protected admission and Verification moment, never the old receipt. Subject: "
+        + json.dumps(subject, sort_keys=True)
+    )

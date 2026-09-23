@@ -124,11 +124,21 @@ carrier and does not re-derive the refused host, platform, or resource fact.
 The interface gate opened on 2026-08-08: `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02`
 and `#IMPL-03` are `verified` in
 `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514-verify-report-20260808-1916.md`, and
-`python3 -m unittest tests.test_review_cycle_phase_contract` is green. The only grammar is:
+`python3 -m unittest tests.test_review_cycle_phase_contract` is green. The ordinary verification grammar is:
 
 ```text
 /impl-verify {guide} {latest-impl-report}
 ```
+
+One separate read-only mode is `/impl-verify --reader-adjudication {recovery-guide} {source#ID}
+{original-guide#IMPL-N} {historical-closure} {reader-scope}`. When invoked with this mode, follow
+`references/measurement-corrections.md`'s acquisition procedure: public subject preflight, fresh
+protected owner, current evidence and closure attestation, draft check and ordinary publication
+gate. It needs no implementation report, emits no card verdict and spends no attempt. An old
+closure remains historical evidence; never fabricate its admission or an implementation. This
+exception applies only to that bounded reader adjudication. Complete that procedure and return;
+do not continue into ordinary INPUT or Step 1. The ordinary two-argument grammar and implementation
+verification readiness requirements below remain unchanged.
 
 Both arguments are exact repository-relative Markdown paths; the implementation report is mandatory
 even for selective re-measurement. fail closed unless:

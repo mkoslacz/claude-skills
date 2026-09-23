@@ -122,6 +122,40 @@ class HistoricalReaderCorrectionTests(unittest.TestCase):
         self.assertNotEqual(row["goal_sha256"], original_digest)
         self.assertEqual(row["source"], f"{self.SOURCE}#OP-54")
 
+    def test_legacy_absence_needs_fresh_proof_and_corrupt_present_admission_is_not_legacy(
+        self,
+    ):
+        original_path = self.closure
+        original = (self.root / original_path).read_text()
+        for index, admission in enumerate(
+            ("No record was emitted.\n", "```json\n{}\n```\n")
+        ):
+            with self.subTest(admission=admission):
+                self.closure = (
+                    f"docs/impl-guides/legacy-verify-report-20260923-12{index:02d}.md"
+                )
+                self.SUPPLEMENT = (
+                    f"docs/impl-guides/legacy-supplement-20260923-12{index:02d}.md"
+                )
+                self.write(
+                    self.closure,
+                    original.split("## Protected independent admission")[0]
+                    + "## Protected independent admission\n"
+                    + admission,
+                )
+                self.write(
+                    self.SUPPLEMENT,
+                    self.supplement.replace(original_path, self.closure),
+                )
+                self.commit()
+                with self.assertRaisesRegex(
+                    evidence.RoundEvidenceError,
+                    "fresh historical attestation"
+                    if index == 0
+                    else "independent measurement adjudication admission",
+                ):
+                    self.rows()
+
     def test_original_closure_and_adjudication_must_be_independent(self):
         self.closure = "docs/impl-guides/unverified-verify-report-20260923-1100.md"
         original = (

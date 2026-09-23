@@ -570,6 +570,11 @@ def assert_verifier_readiness(metadata: Mapping[str, Any]) -> None:
     existing route. This checks the original report mechanically, never runs a
     probe or substitutes a semantic verdict.
     """
+    if "historical_reader_adjudication" in metadata:
+        from tools.reader_adjudications import validate_historical_context
+
+        validate_historical_context(dict(metadata))
+        return
     if "terminal_owner" in metadata:
         from tools.terminal_owner import validate_context
 
