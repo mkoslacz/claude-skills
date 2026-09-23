@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -218,6 +220,15 @@ class TerminalOwnerTests(unittest.TestCase):
         self.assertIn("direct-protected-admission-v2", self.output.read_text())
         self.assertEqual("", git(self.root, "status", "--porcelain"))
         self.assertEqual(result, subject.collect(self.context))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            status = round_close.main(
+                ["terminal", "--collect", "--context", str(self.context)]
+            )
+        lines = output.getvalue().splitlines()
+        self.assertEqual(0, status)
+        self.assertEqual(result, json.loads(lines[0]))
+        self.assertEqual([result["goal_handoff"]], lines[1:])
         resumed = round_close.resume(
             root=self.root,
             guide=self.fixture.guide,

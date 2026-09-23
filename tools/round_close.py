@@ -3284,6 +3284,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"round close blocked: {error}", file=sys.stderr)
         return 1
     print(canonical_json(result), end="")
+    if args.command == "terminal":
+        print(result["goal_handoff"])
     return 0
 
 

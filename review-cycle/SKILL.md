@@ -46,9 +46,9 @@ Only explicit “tylko zaplanuj” / “bez implementacji” / “plan-only” /
 `plan-only`; bare planning language still selects `run`. Meta-questions belong to `toolkit-help`
 and start no delivery. Both modes perform intake and `/impl-guide`; `plan-only` stops before `/start-impl`.
 
-In `run`, follow `references/goal-loop.md` and invoke every legal next skill. Only the six gates
-below ask for product/scope/lifecycle decisions; intake and runtime prerequisites retain their
-cited owners. An unavailable independent executor ends `BLOCKED`. Review-to-re-audit needs
+In `run`, follow `references/goal-loop.md` and invoke every legal next skill. Only the six cycle-governance gates
+below ask for product/scope/lifecycle decisions; pre-package intake gates and runtime-resolution questions
+retain their cited owners. An unavailable independent executor ends `BLOCKED`. Review-to-re-audit needs
 explicit current-turn opt-in.
 
 **Future Review Cycle handover:** a request for a handover prompt belongs to `handover`; do not
@@ -619,9 +619,10 @@ agent counts.
 ```
 
 Accumulate ledger rows in memory; complete evidence stays in immutable reports, not repeated chat.
-Never append to the committed plan. At a terminator (floor met, stall, bound, or gate), write rows
+It is never appended to this plan file: the immutability guard forbids rewriting one.
+At a terminator (floor met, stall, bound, or gate), write rows
 once to `{implementation-guide-directory}/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md`:
-a new minute-stamped artifact, never appended again.
+a new minute-stamped artifact, never a day stamp, never appended again.
 Use `round_close.py terminal --context <launch-context.json>` per
 `references/prototype-delivery-phase-machine.md` → Public terminal-owner driver; `--collect`
 receives the same native result. Stage-role check, commit, and digest that full artifact before the

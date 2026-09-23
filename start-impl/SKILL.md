@@ -135,9 +135,9 @@ The three-argument form is **active** since 2026-08-08: both
 `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-03` are independently
 `verified` in
 `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514-verify-report-20260808-1916.md`, and
-`python3 -m unittest tests.test_review_cycle_phase_contract` is green. Gates require independent
-card verification, not just documentation or tests. The third argument replaces the old printed
-path prelude: the validator consumes the exact report directly.
+`python3 -m unittest tests.test_review_cycle_phase_contract` is green. Documentation or passing
+tests without independent card verification never open a gate. The third argument replaces the
+printed path prelude: the validator consumes the exact report.
 
 ### Restore before admission
 
