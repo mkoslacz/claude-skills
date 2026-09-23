@@ -136,8 +136,8 @@ The three-argument form is **active** since 2026-08-08: both
 `verified` in
 `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514-verify-report-20260808-1916.md`, and
 `python3 -m unittest tests.test_review_cycle_phase_contract` is green. Documentation or passing
-tests without independent card verification never open a gate. The third argument replaces the
-printed path prelude: the validator consumes the exact report.
+tests without independent card verification never open a gate. The prelude this replaced required printing
+the path; the third argument supplies it directly to validation.
 
 ### Restore before admission
 
