@@ -193,7 +193,14 @@ class CurrentReaderEvidenceTests(unittest.TestCase):
         self.assertFalse(self.repaired())
         self.write("src/dependency.py", "changed dependency\n")
         self.assertFalse(self.repaired(scoped))
-        for invalid in ("../escape", "/tmp/foreign", "src/*", "."):
+        for invalid in (
+            "../escape",
+            "/tmp/foreign",
+            "src/*",
+            ".",
+            "./src/dependency.py",
+            "src//dependency.py",
+        ):
             with self.subTest(invalid=invalid):
                 self.assertFalse(
                     self.repaired(scoped.replace("`src/dependency.py`", f"`{invalid}`"))

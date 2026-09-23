@@ -839,13 +839,13 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "delivery": {
         "previous_ceiling_bytes": 137_000,
         "previous_measured_max_bytes": 127_591,
-        "current_measured_max_bytes": 231_690,
-        "delta_bytes": 104_099,
+        "current_measured_max_bytes": 231_625,
+        "delta_bytes": 104_034,
         "trim_action": "none",
         "previous_measured_max_skill": "impl-verify",
         "current_measured_max_skill": "start-impl",
         "component_deltas": {
-            "start-impl/SKILL.md": 19_354,
+            "start-impl/SKILL.md": 19_289,
             "references/gate-depth.md": 2_988,
             "references/memory-schema.md": 3_404,
             "references/review-lifecycle.md": 19_466,

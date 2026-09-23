@@ -345,6 +345,7 @@ def _unchanged_dependencies(evidence: str, reader: str, changed: Sequence[str]) 
         paths = re.findall(r"`([^`]+)`", declarations[0])
         if not paths or any(
             Path(path).is_absolute()
+            or Path(path).as_posix() + ("/" if path.endswith("/") else "") != path
             or ".." in Path(path).parts
             or any(c in path for c in "*?[]{}\\")
             or path in {".", "./"}
