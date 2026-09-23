@@ -94,12 +94,8 @@ observation, and it satisfies no reading that names a delta.
 
 ## Protected independent admission
 
-For a final terminal owner, `round_close.py terminal` uses the same protected Codex verification
-transport with read-only authority. Its exact reconstructed report inventory and driver-authored
-instruction replace implementation-verifier readiness only for that terminal role. The actual
-native result must bind that payload and independent owner; caller-supplied verdicts grant nothing.
-Resume collection after a wait timeout without relaunching. See
-`prototype-delivery-phase-machine.md` → Public terminal-owner driver for retained inputs and limits.
+`round_close.py terminal` binds a protected Codex read-only owner to its exact terminal
+inventory/instruction and native result; `--collect` resumes receipt, never implementation-verifier admission.
 
 Before `impl-verify`, `outcome-review`, or closing `redo-code-review` reads implementation meaning,
 the protected verdict owner recomputes and reports this complete ephemeral envelope:

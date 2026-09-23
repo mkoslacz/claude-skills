@@ -618,18 +618,18 @@ agent counts.
 
 ```
 
-The ledger accumulates in memory while every observation's complete evidence remains in its
-authoritative immutable report; it is not duplicated into each reply. It is never appended to this
-plan file. The plan is a committed lifecycle artifact and the immutability guard forbids rewriting
-one. At a terminator (floor met, stall, bound, or gate), write the accumulated rows exactly once
-to a new, separate ledger artifact,
-`{implementation-guide-directory}/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md` — minute-stamped per
-this repository's repeatable-artifact convention, never a day stamp, and itself never appended to
-again. Use `round_close.py terminal --context <launch-context.json>` per
+Accumulate ledger rows in memory; complete evidence stays in immutable reports, not repeated chat.
+Never append to the committed plan. At a terminator (floor met, stall, bound, or gate), write rows
+once to `{implementation-guide-directory}/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md`:
+a new minute-stamped artifact, never appended again.
+Use `round_close.py terminal --context <launch-context.json>` per
 `references/prototype-delivery-phase-machine.md` → Public terminal-owner driver; `--collect`
-receives an existing native result. Stage-role check, commit, and digest precede its frozen v1
-attestation and `terminal_goal_handoff`. Only the matched driver line satisfies Goal; BOUND remains
-blocked with `product_success: false` and admits no attempt.
+receives the same native result. Stage-role check, commit, and digest that full artifact before the
+protected phase owner mints the frozen v1 terminal attestation. The direct driver calls
+`terminal_goal_handoff` with the sealed expected object and observed marker; only its reserved
+matched line joins the compact projection in chat.
+The evaluator exact-matches that line and never interprets ledger, projection, or raw marker.
+BOUND remains blocked, never product success.
 
 ## Edge cases
 
