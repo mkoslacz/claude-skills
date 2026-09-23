@@ -306,6 +306,25 @@ class TerminalOwnerTests(unittest.TestCase):
         expected, _ = self.dispatch()
         (self.records / "native.json").unlink()
         self.assertEqual(expected, subject.collect(self.context))
+        wrapper = json.loads((self.records / "native.json").read_text())
+        rollout = Path(wrapper["path"])
+        native_text = rollout.read_text()
+        with rollout.open("a") as stream:
+            stream.write(
+                "\n"
+                + json.dumps(
+                    {
+                        "type": "event_msg",
+                        "payload": {
+                            "type": "task_complete",
+                            "last_agent_message": json.dumps(self.result),
+                        },
+                    }
+                )
+            )
+        with self.assertRaisesRegex(ValueError, "continued history"):
+            subject.collect(self.context)
+        rollout.write_text(native_text)
         calls_path = self.records / "calls.json"
         calls = json.loads(calls_path.read_text())
         original = calls_path.read_text()

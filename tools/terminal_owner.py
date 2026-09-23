@@ -221,6 +221,16 @@ def _native_result(record: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         if row.get("type") == "event_msg"
         and row.get("payload", {}).get("type") in {"task_complete", "turn_aborted"}
     ]
+    starts = [
+        row
+        for row in rows
+        if row.get("type") == "event_msg"
+        and row.get("payload", {}).get("type") == "task_started"
+    ]
+    if len(completions) > 1 or len(starts) > 1:
+        raise ValueError(
+            "terminal owner: continued history cannot replace a fresh independent return"
+        )
     if not completions or completions[-1].get("type") != "task_complete":
         raise ValueError("terminal owner: no native terminal completion")
     last = completions[-1].get("last_agent_message")
