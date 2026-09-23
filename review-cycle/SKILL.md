@@ -43,7 +43,7 @@ Derive state read-only, without a registry or cache.
 
 A target plus requested outcomes or an actionable named delivery artifact defaults to `run`; do not ask for another prompt.
 Only explicit “tylko zaplanuj” / “bez implementacji” / “plan-only” / “do not implement” selects
-`plan-only`; bare planning language still selects `run`. Meta-questions belong to `toolkit-help`
+`plan-only`. Bare planning language still selects `run`. Meta-questions belong to `toolkit-help`
 and start no delivery. Both modes perform intake and `/impl-guide`; `plan-only` stops before `/start-impl`.
 
 In `run`, follow `references/goal-loop.md` and invoke every legal next skill. Only the six cycle-governance gates
