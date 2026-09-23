@@ -94,8 +94,8 @@ observation, and it satisfies no reading that names a delta.
 
 ## Protected independent admission
 
-`round_close.py terminal` binds a protected Codex read-only owner to its exact terminal
-inventory/instruction and native result; `--collect` resumes, never implementation-verifier admission.
+`round_close.py terminal` admits a protected read-only Codex owner for exact reports and task.
+Its native result is required; `--collect` resumes it and cannot admit an implementation verifier.
 
 Before `impl-verify`, `outcome-review`, or closing `redo-code-review` reads implementation meaning,
 the protected verdict owner recomputes and reports this complete ephemeral envelope:

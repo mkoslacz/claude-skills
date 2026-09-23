@@ -105,6 +105,7 @@ If the head adjudicates or carries reader defects, follow `references/measuremen
 Retain the preflight JSON as `--attempt-context` through plan/launch/close when a prerequisite
 belongs to another worker. It revalidates the whole admitted attempt; explicit `--cards` remains
 only this worker's selection. Never widen that selection or omit it to satisfy dependencies.
+Collection preserves admitted scope after writer edits; it grants no new launch or verdict.
 
 - `feedback_path=exact`: one exact committed report; no latest/glob/directory/timestamp inference.
 - `feedback_guide=current`: Source, Handoff, and card rows belong to the exact guide.
@@ -129,17 +130,14 @@ only a failed remainder against different evidence.
 
 ### Invocation-interface gate — open
 
-The three-argument form above is **active**. Its gate opened on 2026-08-08: both
+The three-argument form is **active** since 2026-08-08: both
 `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02` and
 `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-03` are independently
 `verified` in
 `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514-verify-report-20260808-1916.md`, and
-`python3 -m unittest tests.test_review_cycle_phase_contract` is green. Documentation or passing
-tests without independent card verification never open a gate; this one was opened by both.
-
-The prelude this replaced required printing the verification-report path before invoking; a
-printed line proved nothing a fresh process cannot be handed directly. The path is now the third
-argument, which a validator reads instead of a caller printing it.
+`python3 -m unittest tests.test_review_cycle_phase_contract` is green. Gates require independent
+card verification, not just documentation or tests. The third argument replaces the old printed
+path prelude: the validator consumes the exact report directly.
 
 ### Restore before admission
 
