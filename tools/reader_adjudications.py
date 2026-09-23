@@ -248,3 +248,144 @@ def reader_adjudication_errors(
     except (ValueError, OSError, UnicodeError) as error:
         return [str(error)]
     return []
+
+
+def historical_measurement_corrections(
+    supplement: str,
+    *,
+    supplement_path: str,
+    guide_path: str,
+    verification_path: str,
+    artifact: Callable[[str], tuple[Any, str]],
+    independent: Callable[[str, str], None],
+    goal_text_loader: Callable[[str], str],
+) -> tuple[dict[str, str], ...]:
+    """Admit an original closed requirement's reader without inventing a recovery card.
+
+    The named existing worker owns only execution. Original ownership and closure
+    remain exact historical facts, and the Goal bytes bind the unchanged delivery.
+    """
+    import hashlib
+    from tools import tier_honouring as tier
+
+    guard = _guard()
+    canonical = guard._canonical_artifact_path
+    heading = "## Historical measurement corrections"
+    visible = _visible(supplement)
+    if heading not in visible:
+        return ()
+    rows = [guard._cells(line) for line in guard._section(visible, heading)]
+    rows = [
+        row
+        for row in rows
+        if row and not all(re.fullmatch(r":?-+:?", cell) for cell in row)
+    ]
+    header = [
+        "Source",
+        "Original card",
+        "Closure",
+        "Adjudication",
+        "Owner",
+        "Reader scope",
+        "Preserved acceptance",
+    ]
+    if visible.count(heading) != 1 or len(rows) < 2 or rows[0] != header:
+        raise ReaderAdjudicationError(
+            "Historical measurement corrections needs its exact seven-column table"
+        )
+    guide, guide_text = artifact(guide_path)
+    goal_path = (
+        _field(
+            [
+                "- " + line if line.startswith("**") else line
+                for line in _visible(guide_text)
+            ],
+            "Goal doc",
+        )
+        or ""
+    ).strip("` ")
+    if not goal_path:
+        raise ReaderAdjudicationError(
+            "historical reader correction needs the existing Goal doc"
+        )
+    goal_text = goal_text_loader(goal_path)
+    sources = {
+        canonical(path)
+        for path in re.findall(
+            r"docs/[^\s`;,()]+\.md",
+            _field(
+                [
+                    "- " + line if line.startswith("**") else line
+                    for line in _visible(goal_text)
+                ],
+                "Source reports",
+            )
+            or "",
+        )
+    }
+    plan = tier.read_plan(guide_text)
+    result: list[dict[str, str]] = []
+    for row in rows[1:]:
+        if len(row) != len(header):
+            raise ReaderAdjudicationError("malformed historical reader correction")
+        refs = [guard._extract_refs(value) for value in (row[0], row[1], row[3])]
+        if any(len(value) != 1 for value in refs):
+            raise ReaderAdjudicationError(
+                "historical correction needs exact source/card/IV refs"
+            )
+        source, card, iv = (values[0] for values in refs)
+        closure_path = row[2].strip("` ")
+        original_path = card.rpartition("#")[0]
+        if source.rpartition("#")[0] not in sources or any(
+            source in value.sources for value in guide.cards
+        ):
+            raise ReaderAdjudicationError(
+                "historical source must belong to original Goal acceptance and be absent from recovery cards"
+            )
+        origin, origin_text = artifact(iv.rpartition("#")[0])
+        independent(origin_text, original_path)
+        bindings = read_reader_adjudications(
+            origin_text,
+            artifact_path=origin.ref_path,
+            loader=lambda path: artifact(path)[0],
+        )
+        binding = bindings.get(iv.rpartition("#")[2])
+        if binding is None or (
+            binding["source"],
+            binding["card"],
+            binding["reader_scope"],
+            binding["preserved_acceptance"],
+        ) != (source, card, row[5], row[6]):
+            raise ReaderAdjudicationError(
+                "historical reader scope differs from independent adjudication"
+            )
+        closure, closure_text = artifact(closure_path)
+        independent(closure_text, original_path)
+        if closure.verifications.get(card) != "verified":
+            raise ReaderAdjudicationError(
+                "historical reader needs independent verified original-card closure"
+            )
+        owners = [owner for owner in plan if owner.name == row[4].strip("` ")]
+        if len(owners) != 1:
+            raise ReaderAdjudicationError(
+                "historical reader needs one existing execution owner"
+            )
+        result.append(
+            {
+                "supplement": canonical(supplement_path),
+                "source": source,
+                "card": card,
+                "adjudication": iv,
+                "verification_head": canonical(verification_path),
+                "reader_scope": row[5],
+                "adopted_reading": binding["adopted_reading"],
+                "preserved_acceptance": row[6],
+                "historical_closure": canonical(closure_path),
+                "execution_owner": owners[0].name,
+                "goal_doc": canonical(goal_path),
+                "goal_sha256": hashlib.sha256(goal_text.encode()).hexdigest(),
+            }
+        )
+    if len({(row["source"], row["card"]) for row in result}) != len(result):
+        raise ReaderAdjudicationError("duplicate historical reader correction")
+    return tuple(result)

@@ -124,13 +124,24 @@ compact. A product-choice decision may carry one recommendation only when the ev
 best cost/benefit; otherwise use `none — options are equally supported` and retain the question.
 `Recommendation reason:` must name that evidence or the reason no recommendation is permissible.
 
-The operator reply parser accepts exactly one complete, case-sensitive displayed code after
-trimming whitespace. It resolves that code to exactly one option. An unknown code, a code not
-matching the displayed `D{n}-{letter}` form, an empty reply, a reply containing two or more codes,
-or a reply whose displayed codes are duplicate or case-fold-colliding is ambiguous: select
-nothing and ask again. Do not search prose for a code, accept a partial code, normalize case, or
-guess which option was intended. The parser must reject a duplicate code in the reply as well as
-multiple different codes. A repeated `A` is valid only when its full decision prefix differs.
+For each decision, accept one complete, case-sensitive displayed code after trimming whitespace.
+Several decisions may be answered together, one leading code per line; trailing questions or
+explanations are retained and answered. Never search arbitrary prose for an embedded code or infer
+consent from a question. Unknown, partial, duplicate or conflicting codes for one decision leave
+that decision unresolved; preserve unambiguous choices for other decisions. Duplicate or
+case-fold-colliding displayed codes are a defective walkthrough. A repeated `A` is valid when its
+full decision prefix differs.
+
+Answer a question accompanying a choice in the same reply. For example, `D1-D` followed by
+`D2-A ale nie rozumiem czym jest ten approval reference` records both displayed choices and explains
+that an approval reference is a link or identifier of the actual decision record, not another
+approval. The assistant creates that identifier in the existing decision register from the real
+answer, its date and exact approved scope; never ask the operator to invent a technical identifier.
+An existing fixture exception remains authorized within its original scope. A selected approach
+does not approve unseen concrete content: first prepare and show that content, then ask one exact
+remaining question if content review is required. Never fabricate acceptance or ask again for an
+already granted permission. This walkthrough itself creates no state; the calling workflow owns
+the decision record.
 
 The exact bulk token `all-recommended` is displayed and accepted only when every included decision
 has one recommendation and every recommended option is selectable without an irreversible-action,

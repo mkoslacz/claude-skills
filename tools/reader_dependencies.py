@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
+from pathlib import Path
+import subprocess
 
 from tools.report_preflight import _guard, _section, _visible
 
@@ -201,6 +203,7 @@ def feasibility_errors(
     selected: frozenset[str],
     *,
     loader: Callable[[str], tuple[Any, str]] | None = None,
+    root: Path | None = None,
 ) -> list[str]:
     """Refuse known missing readers before a card-carrying worker is dispatched."""
     dependencies = report_dependencies(report_text, report, guide, loader=loader)
@@ -212,8 +215,15 @@ def feasibility_errors(
             row.get("finding_identity", row["adjudication"]),
         }
     }
+    repaired = (
+        current_reader_repairs(root, report_text, report, loader=loader)
+        if root is not None
+        else frozenset()
+    )
     errors = []
     for iv, dependency in dependencies.items():
+        if iv in repaired:
+            continue
         if dependency["dependency_card"] not in selected:
             continue
         correction = present.get(iv)
@@ -261,9 +271,14 @@ def feasibility_errors(
                 continue
             iv = f"{artifact.ref_path}#{finding[0]}"
             identity = aliases.get(iv, iv)
-            if identity in seen or (
-                artifact.ref_path != canonical(report)
-                and identity not in current.carried_ivs
+            if (
+                identity in repaired
+                or iv in repaired
+                or identity in seen
+                or (
+                    artifact.ref_path != canonical(report)
+                    and identity not in current.carried_ivs
+                )
             ):
                 continue
             # The newest explicit occurrence owns the reading. An older red
@@ -285,6 +300,319 @@ def feasibility_errors(
                     f"unresolved reader prerequisite {iv} is not admitted for {', '.join(sorted(owner_cards & selected))}"
                 )
     return errors
+
+
+def _positive_and_negative(evidence: str, *, dependency: bool = False) -> bool:
+    """Finite legacy evidence grammar; the word 'checked' is never a verdict."""
+    plain = evidence.replace("`", "")
+    parts: tuple[re.Match[str] | None, ...]
+    if dependency:
+        reader = re.search(
+            r"Reader, positive:(.*?)Reader, negative:(.*?)(?=Affected |$)", plain, re.S
+        )
+        affected = re.search(
+            r"Affected [A-Z]+-\d+, positive:(.*?)Affected [A-Z]+-\d+, negative:(.*)",
+            plain,
+            re.S,
+        )
+        parts = (reader, affected)
+    else:
+        parts = (re.search(r"Positive:(.*?)Negative:(.*)", plain, re.S),)
+    return all(
+        part is not None
+        and re.search(r"\bat target\b", part[1])
+        and not re.search(
+            r"\boff target\b|\b(?:not|never|no|isn[’']t|wasn[’']t)\s+at target\b|at_target\s*[:=]\s*false",
+            part[1],
+            re.I,
+        )
+        and re.search(r"\boff target\b|\breddens\b", part[2])
+        and not re.search(
+            r"\b(?:not|never|no)\s+(?:off target|reddens)\b", part[2], re.I
+        )
+        for part in parts
+    )
+
+
+def _unchanged_dependencies(evidence: str, reader: str, changed: Sequence[str]) -> bool:
+    """An optional verifier-owned footprint narrows only freshness, never scope."""
+    if reader in changed:
+        return False
+    if "Dependencies:" in evidence:
+        declarations = re.findall(r"Dependencies: ((?:`[^`]+`(?:,\s*)?)+);", evidence)
+        if len(declarations) != 1 or evidence.count("Dependencies:") != 1:
+            return False
+        paths = re.findall(r"`([^`]+)`", declarations[0])
+        if not paths or any(
+            Path(path).is_absolute()
+            or ".." in Path(path).parts
+            or any(c in path for c in "*?[]{}\\")
+            or path in {".", "./"}
+            for path in paths
+        ):
+            return False
+        return not any(
+            path == candidate or candidate.endswith("/") and path.startswith(candidate)
+            for candidate in (reader, *paths)
+            for path in changed
+        )
+    return not any(
+        path
+        and path not in {"CLAUDE.md", "AGENTS.md", "README.md"}
+        and not path.startswith(
+            (
+                "docs/audits/",
+                "docs/impl-guides/",
+                "docs/plumbrule/",
+                "docs/cycle-state/",
+                "docs/context/",
+                "docs/diagnostics/",
+            )
+        )
+        for path in changed
+    )
+
+
+def current_reader_repairs(
+    root: Path,
+    text: str,
+    report: str,
+    *,
+    loader: Callable[[str], tuple[Any, str]] | None,
+) -> frozenset[str]:
+    """Resolve newest exact reader measurements along the committed resume chain."""
+    if loader is None:
+        return frozenset()
+    from functools import cache
+
+    load = cache(loader)
+    guard = _guard()
+    history = []
+    current = guard._artifact_from_text(report, text)[0]
+    visited: set[str] = set()
+    while current.ref_path not in visited:
+        visited.add(current.ref_path)
+        history.append((current, text))
+        if not current.previous_verification:
+            break
+        current, text = load(current.previous_verification)
+    aliases, defects = guard.finding_identity_aliases([item for item, _ in history])
+    if defects:
+        raise ValueError("; ".join(defects))
+    reused: set[str] = set()
+    seen: set[str] = set()
+    for current, content in history:
+        rows = [
+            guard._cells(line)
+            for line in _section(
+                _visible(content), "## Repair measurement verification"
+            )
+        ]
+        mentioned = {
+            refs[0]
+            for row in rows
+            if len(row) == 3 and len(refs := guard._extract_refs(row[0])) == 1
+        }
+        dependency_readings = [
+            guard._cells(line)
+            for line in _section(_visible(content), "## Reader dependency verification")
+        ]
+        # A later explicit dependency reading or red reader emission supersedes
+        # older proof even when the verifier did not repeat the repair table.
+        mentioned.update(
+            refs[0]
+            for row in dependency_readings
+            if len(row) == 6 and len(refs := guard._extract_refs(row[0])) == 1
+        )
+        failed_dependencies = [
+            row
+            for row in dependency_readings
+            if len(row) == 6 and not _positive_and_negative(row[5], dependency=True)
+        ]
+        if failed_dependencies:
+            from tools.report_preflight import _field
+
+            guide_path = (
+                _field(
+                    _section(_visible(content), "## Verification moment"), "Impl guide"
+                )
+                or ""
+            ).strip("` ")
+            if guide_path:
+                known = report_dependencies(
+                    content, current.ref_path, load(guide_path)[0], loader=load
+                )
+                mentioned.update(
+                    iv
+                    for iv, dependency in known.items()
+                    if any(
+                        guard._extract_refs(row[2]) == [dependency["dependency_card"]]
+                        and guard._extract_refs(row[3])
+                        == [dependency["dependency_source"]]
+                        for row in failed_dependencies
+                    )
+                )
+        red_effects = {
+            refs[0]
+            for line in _section(_visible(content), "## Expected effects")
+            if len(row := guard._cells(line)) == 4
+            and len(refs := guard._extract_refs(row[0])) == 1
+            and re.search(r"\bat_target\s*:\s*false\b", row[3].replace("`", ""))
+        }
+        mentioned.update(
+            f"{current.ref_path}#{row[0]}"
+            for line in guard._finding_sections(_visible(content))
+            if len(row := guard._cells(line)) == 7
+            and row[1].lower() == "probe defect"
+            and f"{current.ref_path}#{row[0]}" in red_effects
+        )
+        fresh = {iv for iv in mentioned if aliases.get(iv, iv) not in seen}
+        if fresh:
+            success = _reader_repairs_at(root, content, current.ref_path, loader=load)
+            for iv in fresh & success:
+                reused.update((iv, aliases.get(iv, iv)))
+            seen.update(aliases.get(iv, iv) for iv in fresh)
+    return frozenset(reused)
+
+
+def _reader_repairs_at(
+    root: Path,
+    text: str,
+    report: str,
+    *,
+    loader: Callable[[str], tuple[Any, str]] | None,
+) -> frozenset[str]:
+    """Reuse exact protected independent readings without closing their IVs.
+
+    No arbitrary timestamp or status wins. Only protected paired
+    positive/negative reader evidence is reusable, and any non-documentary tree
+    change since its measured commit invalidates it conservatively. This includes
+    probe helpers, fixtures, runtime configuration and production dependencies.
+    """
+    if loader is None:
+        return frozenset()
+    from tools.protected_runtime_record import validate_record_bytes
+    from tools.report_preflight import _field, admission_payload
+    from tools.reader_adjudications import read_reader_adjudications
+
+    guard = _guard()
+    visible = _visible(text)
+    moment = _section(visible, "## Verification moment")
+    commit = re.match(r"`?([0-9a-f]{40})(?:`|\s|$)", _field(moment, "Commit") or "")
+    payload, defects = admission_payload(text, allow_legacy_prose=True)
+    if commit is None or payload is None or defects:
+        return frozenset()
+    if validate_record_bytes(payload, admitted_head=commit[1], root=root):
+        return frozenset()
+
+    def git(*args: str) -> bytes:
+        result = subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, check=False
+        )
+        if result.returncode:
+            raise ValueError("reader evidence cannot resolve its measured tree")
+        return result.stdout
+
+    # Source history and uncommitted edits both matter. A later report commit is
+    # harmless; a changed dependency or added fixture is not.
+    try:
+        git("merge-base", "--is-ancestor", commit[1], "HEAD")
+        changed = git("diff", "--name-only", "-z", commit[1], "--").decode().split("\0")
+        changed += (
+            git("ls-files", "--others", "--exclude-standard", "-z").decode().split("\0")
+        )
+    except (ValueError, UnicodeError, OSError):
+        return frozenset()
+    rows = [
+        guard._cells(line)
+        for line in _section(visible, "## Repair measurement verification")
+    ]
+    dependency_rows = [
+        guard._cells(line)
+        for line in _section(visible, "## Reader dependency verification")
+    ]
+    guide_path = (_field(moment, "Impl guide") or "").strip("` ")
+    dependencies = report_dependencies(
+        text, report, loader(guide_path)[0], loader=loader
+    )
+    reused: set[str] = set()
+    binding_cache: dict[str, dict[str, dict[str, str]]] = {}
+
+    def binding_for(iv: str) -> dict[str, str] | None:
+        origin, origin_text = loader(iv.rpartition("#")[0])
+        if origin.ref_path not in binding_cache:
+            binding_cache[origin.ref_path] = read_reader_adjudications(
+                origin_text,
+                artifact_path=origin.ref_path,
+                loader=lambda path: loader(path)[0],
+                allow_legacy=True,
+            )
+        return binding_cache[origin.ref_path].get(iv.rpartition("#")[2])
+
+    def dependency_proved(row: list[str], expected: Mapping[str, str]) -> bool:
+        if (
+            len(row) != 6
+            or row[4] != "checked"
+            or not _positive_and_negative(row[5], dependency=True)
+        ):
+            return False
+        refs = [guard._extract_refs(cell) for cell in row[:4]]
+        if any(len(value) != 1 for value in refs):
+            return False
+        proof_iv, source, card, affected = (value[0] for value in refs)
+        proof_binding = binding_for(proof_iv)
+        proof_dependency = dependencies.get(proof_iv)
+        affected_id = affected.rpartition("#")[2]
+        proof_reader = (
+            re.match(r"`([^`]+?)(?:::|`)", proof_binding["reader_scope"])
+            if proof_binding
+            else None
+        )
+        if proof_reader is None or not _unchanged_dependencies(
+            row[5], proof_reader[1], changed
+        ):
+            return False
+        git("cat-file", "-e", f"{commit[1]}:{proof_reader[1]}")
+        return bool(
+            proof_binding is not None
+            and source == proof_binding["source"]
+            and proof_dependency is not None
+            and card
+            == expected["dependency_card"]
+            == proof_dependency["dependency_card"]
+            and affected
+            == expected["dependency_source"]
+            == proof_dependency["dependency_source"]
+            and f"Affected {affected_id}, positive:" in row[5]
+            and f"Affected {affected_id}, negative:" in row[5]
+        )
+
+    for row in rows:
+        if len(row) != 3 or row[1] != "checked" or not _positive_and_negative(row[2]):
+            continue
+        refs = guard._extract_refs(row[0])
+        if len(refs) != 1:
+            continue
+        iv = refs[0]
+        try:
+            binding = binding_for(iv)
+            if binding is None:
+                continue
+            reader = re.match(r"`([^`]+?)(?:::|`)", binding["reader_scope"])
+            if reader is None or not _unchanged_dependencies(
+                row[2], reader[1], changed
+            ):
+                continue
+            git("cat-file", "-e", f"{commit[1]}:{reader[1]}")
+            dependency = dependencies.get(iv)
+            if dependency is not None and not any(
+                dependency_proved(value, dependency) for value in dependency_rows
+            ):
+                continue
+            reused.add(iv)
+        except (ValueError, OSError, UnicodeError):
+            continue
+    return frozenset(reused)
 
 
 def checked_dependencies(text: str, corrections: Sequence[Any]) -> frozenset[str]:

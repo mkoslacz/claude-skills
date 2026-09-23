@@ -36,6 +36,16 @@ low-level context, execute the child runner directly, or own a probe subprocess.
   or object maintenance. The boundary is macOS-only and deliberately non-reentrant on Darwin, and
   does not promise network or hostile-code confinement; off Darwin the route refuses before
   allocation and the card records that refusal.
+- Hard-link publication is supported inside the managed checkout, including its remapped temporary
+  directory. The native profile permits a link source only inside that root and checks destination
+  writes independently; the checkout's `.git` pointer remains protected. Links to or from the source
+  repository, shared Git administration or other outside paths remain refused, including through
+  symlinks. File cloning is still denied. The pre-allocation capability probe performs an actual
+  contained hard link: `environment-hard-link-capability` means the environment could not establish
+  that operation, no product test ran, and no product PASS/FAIL can be inferred. This qualifies the
+  native sandbox operation, not every filesystem or fixture. Keep any test-specific unsupported
+  storage/path refusal distinct from an application assertion failure, and retain the test's own
+  baseline and mutation evidence. Do not repeat a refusal outside the runner to bypass containment.
 - The owner releases its exact registered path on success, setup/child failure, exception,
   `SIGINT`, or `SIGTERM`. It Git-cleans only that checkout while its exact valid row is registered,
   revalidates before unlock/removal, and fails closed if a physical path remains. Unregistered

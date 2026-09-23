@@ -35,22 +35,21 @@ For repair, cumulative verification, multiple sources, or effects, **MUST** disp
 
 ## What this skill produces
 
-Always write a cycle plan. Change entries also write the OP source; planning writes the first guide,
-goal-doc, and Goal condition. `run` continues through verification, outcome, and IV/EFF branches;
-`plan-only` stops with the package. Derive state read-only; add no registry or cache.
+Write a cycle plan; change entries add the OP source. Planning produces the first guide, goal-doc
+and Goal condition. `run` executes verification/outcome/IV/EFF; `plan-only` stops with the package.
+Derive state read-only, without a registry or cache.
 
 ## Execution ownership and pause boundary
 
-A target plus requested outcomes or an actionable named delivery artifact defaults to `run`; do not ask for another prompt. Only explicit
-“tylko zaplanuj” / “bez implementacji” / “plan-only” / “do not implement” selects `plan-only`; a meta-question starts no
-delivery — see `toolkit-help`. Bare planning language without a no-implementation clause still selects `run`. Both modes
-perform intake and `/impl-guide`; `plan-only` stops before `/start-impl`.
+A target plus requested outcomes or an actionable named delivery artifact defaults to `run`; do not ask for another prompt.
+Only explicit “tylko zaplanuj” / “bez implementacji” / “plan-only” / “do not implement” selects
+`plan-only`; bare planning language still selects `run`. Meta-questions belong to `toolkit-help`
+and start no delivery. Both modes perform intake and `/impl-guide`; `plan-only` stops before `/start-impl`.
 
-In `run`, follow `references/goal-loop.md`'s parent contract and invoke every legal next skill. The
-six cycle-governance gates below are the only phase transitions that ask for a product, scope, or
-lifecycle decision; pre-package intake gates and runtime-resolution questions remain separate
-prerequisites owned by their cited references, and an unavailable independent executor ends
-`BLOCKED`. The longer review-to-re-audit route still needs explicit current-turn opt-in.
+In `run`, follow `references/goal-loop.md` and invoke every legal next skill. Only the six gates
+below ask for product/scope/lifecycle decisions; intake and runtime prerequisites retain their
+cited owners. An unavailable independent executor ends `BLOCKED`. Review-to-re-audit needs
+explicit current-turn opt-in.
 
 **Future Review Cycle handover:** a request for a handover prompt belongs to `handover`; do not
 create a package, admission, gate run, or lifecycle artifact before the receiving session begins.
@@ -340,6 +339,10 @@ Six gates, enumerated; each ends the run `blocked` with complete state and an op
 
 Print fired or waived gates in the ledger; none passes silently.
 
+Use `guide-me/SKILL.md` for a choice and answer questions accompanying it. Keep fixture
+exceptions and consent. Record its approval reference yourself; prepare unseen content before
+one question. Never invent consent.
+
 ## Continuous mode — optional, entered explicitly, never inferred
 
 An unattended run happens only when the operator asks for one ("continuous", "uninterrupted", "run
@@ -622,10 +625,11 @@ one. At a terminator (floor met, stall, bound, or gate), write the accumulated r
 to a new, separate ledger artifact,
 `{implementation-guide-directory}/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md` — minute-stamped per
 this repository's repeatable-artifact convention, never a day stamp, and itself never appended to
-again. Stage-role check, commit, and digest that full artifact before the protected phase owner mints
-the frozen v1 terminal attestation. The direct driver calls `terminal_goal_handoff` with the sealed
-expected object and observed marker; only its reserved matched line joins the compact projection in
-chat. The evaluator exact-matches that line and never interprets ledger, projection, or raw marker.
+again. Use `round_close.py terminal --context <launch-context.json>` per
+`references/prototype-delivery-phase-machine.md` → Public terminal-owner driver; `--collect`
+receives an existing native result. Stage-role check, commit, and digest precede its frozen v1
+attestation and `terminal_goal_handoff`. Only the matched driver line satisfies Goal; BOUND remains
+blocked with `product_success: false` and admits no attempt.
 
 ## Edge cases
 

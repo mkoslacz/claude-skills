@@ -10773,5 +10773,36 @@ class DecisionBlockHeadingTests(unittest.TestCase):
         )
 
 
+class VerificationMechanismObligationsTests(unittest.TestCase):
+    """Instruction regression only; real caller judgments are measured separately.
+
+    These clauses are in the per-card reading path, not a new full-audit ceremony.
+    A prose test cannot establish that a model follows them on arbitrary code.
+    """
+
+    def test_shared_publication_callers_and_distinct_requests_reach_per_card_review(
+        self,
+    ) -> None:
+        text = read(skill_files()["impl-verify"])
+        tests = " ".join(
+            text.split("#### 2c. Tests", 1)[1].split("#### 2d.", 1)[0].split()
+        )
+        obligations = (
+            "unchanged source requirement and inherited acceptance",
+            "green test encoding a contrary result is a test defect",
+            "older bug inside that obligation still prevents `verified`",
+            "material real callers through the observable result",
+            "failure propagation, persisted success flags, queued retry and eventual recovery",
+            "without adding a full audit or another agent per card",
+            "replay of the same operation and two distinct operations",
+            "two in one container and across containers",
+            "each request's visible item and evidence",
+            "control that would detect dropped evidence",
+        )
+        for obligation in obligations:
+            with self.subTest(obligation=obligation):
+                self.assertIn(obligation, tests)
+
+
 if __name__ == "__main__":
     unittest.main()

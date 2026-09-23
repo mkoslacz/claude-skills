@@ -149,6 +149,11 @@ readers are admitted. Retain both inputs on `codex_wave.py close` and its `--int
 collection reads the same reader ownership. Feedback feasibility runs before catalogue, worktrees
 and workers. Initial card filtering supplies no repair head; never disguise a repair as that form.
 
+Post-write `collect`/`close` revalidate admitted scope, corrections and phase, without requiring
+pre-write reader evidence to remain green after the worker's own changes. They grant no new launch
+or verdict. Every later launch checks current dependencies; fresh independent verification still
+measures changed readers and affected behavior.
+
 The fresh protected verifier adds `## Reader dependency verification`:
 
 | Adjudication | Reader source | Required by | Affected source | Outcome | Evidence |
@@ -163,3 +168,71 @@ reader and dependent behavior receive new independent measurements. No IV closes
 For preserved 2258, IV-15/OP-05/IMPL-109 is such a dependency of OP-17/IMPL-108; IV-16/OP-28/IMPL-110
 is the sibling dirty-card reader correction. The real cycle remains bounded at 14 until a separate
 operator budget decision.
+
+## Reuse an independently repaired reader without closing its IV
+
+Open IV identity and unresolved execution dependency are separate facts. Before admitting the same
+reader again, `reader_dependencies.current_reader_repairs` reads the current protected independent
+verification chain's newest explicit `Repair measurement verification` rows per IV. A carry or
+abstention retains earlier matching positive proof; a newer explicit failed or unproven row, dependency reading or red reader Expected effect masks it. `checked` alone, a carry row, a writer
+claim or a green card supplies no success. Reusable evidence binds the exact adjudication, contains
+an explicit `Positive:` observation **at target** and `Negative:` control **off target**, and names
+the exact measured commit in Verification moment. A dependent reader also needs the matching
+`Reader dependency verification` evidence with successful `Reader, positive:` / `Affected OP-n, positive:`
+and discriminating negative controls for both. An affected-behavior proof shared by two reader
+prerequisites must still bind its own exact reader source, required card and affected source to the
+independent dependency adjudication; each reader also retains its own positive/negative proof. Keep the entire original recommendation and every
+remaining acceptance condition; reader success imports no product closure.
+
+The protected launch record must validate against that measured commit, which must be an ancestor
+of HEAD. Any changed or newly added reader, fixture, product code, probe helper or configuration
+invalidates reuse. The Evidence cell may declare ``Dependencies: `path`, `directory/`;`` for the complete independently
+inspected footprint (product callers, helpers, fixtures and configuration); the exact reader is
+always included, even under a documentation directory. This optional footprint narrows freshness,
+never execution scope. Relative exact paths only: traversal, globs and absolute paths refuse reuse.
+Without that declaration the legacy fallback conservatively invalidates on any change outside
+known lifecycle/context/diagnostic documentation and root instruction/readme files. Documentation
+beneath product reference/fixture paths remains material. Fresh independent evidence can restore reuse. Report rows and IV identities
+stay immutable, and the canonical open set and delivery-round cost do not change.
+
+## One attempt context, bounded worker selections
+
+Retain the successful `repair-preflight` JSON as an ephemeral command input, then pass
+`--attempt-context <json>` to `plan-admission`, `declare`, `collect` and `codex_wave` launch/close.
+Each entry point re-runs the exact ledger/head preflight before dispatch. `--cards` is always the
+explicit worker subset and must fit the full admitted attempt. Cross-worker reader prerequisites
+are checked against `attempted_cards` from that validated context; another worker's card or file
+never becomes this worker's scope. A missing repair `--cards`, altered/stale context, stale head or
+BOUND refuses. This is a read-only projection of existing Markdown and ledger evidence, not a new
+state registry. Do not use a broader card selection to bypass one worker's prerequisite check.
+
+## An original closed requirement absent from recovery cards
+
+A reader defect in the original Goal's acceptance can be corrected within that same delivery even
+when no recovery card retains its source. Preserve the historical verified card and report. Obtain
+an independent protected adjudication report on the **original guide/card**, with an exact
+`Probe defect` IV and the ordinary explicit `Reader adjudications` binding. Its full recommendation
+must limit the reader change and preserve the source requirement, `at_target` and all other
+conjuncts. A diagnosis or a source ID mentioned in prose is insufficient.
+
+The same committed supplement may contain this additional table (and may omit ordinary repair
+rows when this is its only correction):
+
+| Source | Original card | Closure | Adjudication | Owner | Reader scope | Preserved acceptance |
+|---|---|---|---|---|---|---|
+| exact original source ref | exact historical card ref | exact protected independent report verifying that card | exact new independent probe IV | one existing execution-plan Agent name | verbatim IV Location | source requirement; at_target; all other acceptance conjuncts |
+
+`measurement-repair` resolves the source in the current Goal's original Source reports, proves it
+belongs to the original card and is absent from recovery cards, validates the historical independent
+closure and new adjudication, and binds the current Goal's exact path and byte digest. The owner is
+an execution allocation only; it does not assert a fabricated relationship to a recovery card.
+Only the exact reader file is added to that existing owner's scope, and that owner must participate
+in the admitted attempt. No product paths, acceptance changes or new Goal package are imported.
+
+The ordinary attempt and round bound still apply; this route grants no extra attempt. The fresh
+protected verifier records the adjudication in `Repair measurement verification`, checks the
+reader-only diff and unchanged predicate, and measures positive/negative controls against the
+original requirement. Resume requires that fresh check. The historical closure remains history,
+current card outcomes remain governed by their own acceptance, and no IV closes from permission
+or this measurement row. OP-16's timing correction can use this route after exact independent
+adjudication; existing diagnostic prose alone does not authorize changing its reader.

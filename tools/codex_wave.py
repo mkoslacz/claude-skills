@@ -298,21 +298,26 @@ def _repair_wave_guide(
     cards: Sequence[str] | None,
     verification: str | None,
     measurement_repairs: str | None,
+    attempt_context: Path | None = None,
+    *,
+    recheck_readers: bool = True,
 ) -> str:
     """Check the exact repair feedback before inventory, worktrees or dispatch."""
     text = guide.read_text(encoding="utf-8")
     if verification is None:
-        if measurement_repairs is not None:
+        if measurement_repairs is not None or attempt_context is not None:
             raise CodexWaveError(
                 "CODEX_WAVE_REPAIR: reader supplement needs verification feedback"
             )
         return text
-    corrections = round_evidence.repair_feasibility(
+    corrections = round_evidence.repair_dispatch_context(
         root,
         guide.relative_to(root).as_posix(),
         verification,
         measurement_repairs,
         cards,
+        attempt_context,
+        recheck_readers=recheck_readers,
     )
     return round_evidence.effective_repair_guide(text, corrections)
 
@@ -331,6 +336,7 @@ def prepare_wave(
     cards: Sequence[str] | None = None,
     verification: str | None = None,
     measurement_repairs: str | None = None,
+    attempt_context: Path | None = None,
 ) -> PreparedWave:
     """Cut N worktrees and declare N exact app-server calls before dispatch."""
 
@@ -338,7 +344,7 @@ def prepare_wave(
     guide = guide.resolve()
     _validate_source(root, base)
     guide_text = _repair_wave_guide(
-        root, guide, cards, verification, measurement_repairs
+        root, guide, cards, verification, measurement_repairs, attempt_context
     )
     wave_agents = read_wave_agents(guide_text, wave, cards)
     prompts = _read_prompts(prompt_files, wave_agents)
@@ -422,6 +428,9 @@ def prepare_wave(
                     {
                         "verification": verification,
                         "measurement_repairs": measurement_repairs,
+                        "attempt_context": str(attempt_context.resolve())
+                        if attempt_context is not None
+                        else None,
                         "cards": list(cards) if cards is not None else None,
                     }
                     if verification is not None
@@ -453,6 +462,7 @@ def prepare_wave(
         cards,
         verification=verification,
         measurement_repairs=measurement_repairs,
+        attempt_context=attempt_context,
     )
     return PreparedWave(
         guide=guide,
@@ -622,6 +632,7 @@ def execute_wave(
     cards: Sequence[str] | None = None,
     verification: str | None = None,
     measurement_repairs: str | None = None,
+    attempt_context: Path | None = None,
     admission_collections: Sequence[Path] = (),
     skip_declarations: Sequence[str] = (),
 ) -> dict[str, Any]:
@@ -657,7 +668,7 @@ def execute_wave(
     else:
         raise CodexWaveError(f"CODEX_WAVE_ADMISSION_REQUIRED: {ADMISSION_MISSING}")
     guide_text = _repair_wave_guide(
-        root, guide, cards, verification, measurement_repairs
+        root, guide, cards, verification, measurement_repairs, attempt_context
     )
     agents = read_wave_agents(guide_text, wave, cards)
     _read_prompts(prompt_files, agents)
@@ -676,6 +687,7 @@ def execute_wave(
         cards=cards,
         verification=verification,
         measurement_repairs=measurement_repairs,
+        attempt_context=attempt_context,
     )
     outcomes = launch_wave(prepared, socket_path=path, timeout=timeout)
     return {
@@ -802,6 +814,7 @@ def close_wave(
     cards: Sequence[str] | None = None,
     verification: str | None = None,
     measurement_repairs: str | None = None,
+    attempt_context: Path | None = None,
 ) -> dict[str, Any]:
     """Commit each writer's captured bytes in its own worktree, then cherry-pick.
 
@@ -817,7 +830,13 @@ def close_wave(
 
     root, guide = root.resolve(), guide.resolve()
     guide_text = _repair_wave_guide(
-        root, guide, cards, verification, measurement_repairs
+        root,
+        guide,
+        cards,
+        verification,
+        measurement_repairs,
+        attempt_context,
+        recheck_readers=False,
     )
     agents = read_wave_agents(guide_text, wave, cards)
     if len(message_files) != len(agents):
@@ -907,6 +926,7 @@ def close_integration(
     cards: Sequence[str] | None = None,
     verification: str | None = None,
     measurement_repairs: str | None = None,
+    attempt_context: Path | None = None,
 ) -> dict[str, Any]:
     """Capture the integrator, collect the round, then run both wave gates.
 
@@ -920,7 +940,15 @@ def close_integration(
     """
 
     root, guide = root.resolve(), guide.resolve()
-    text = _repair_wave_guide(root, guide, cards, verification, measurement_repairs)
+    text = _repair_wave_guide(
+        root,
+        guide,
+        cards,
+        verification,
+        measurement_repairs,
+        attempt_context,
+        recheck_readers=False,
+    )
     agents = read_wave_agents(text, wave, cards)
     if _git(root, "status", "--porcelain"):
         raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
@@ -1220,6 +1248,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--measurement-repairs", help="exact committed reader-correction supplement"
     )
+    parser.add_argument(
+        "--attempt-context",
+        type=Path,
+        help="whole repair-preflight result; --cards remain worker scope",
+    )
     parser.add_argument("--output", type=Path)
     return parser
 
@@ -1255,6 +1288,9 @@ def _close_parser() -> argparse.ArgumentParser:
         help="repeat once per plan-order agent; the producing commit's message",
     )
     close.add_argument("--runtime", choices=tuple(ADAPTERS), default="codex")
+    close.add_argument(
+        "--attempt-context", type=Path, help="same repair-preflight result as launch"
+    )
     close.add_argument("--verification", help="same exact repair head as launch")
     close.add_argument("--measurement-repairs", help="same reader supplement as launch")
     close.add_argument(
@@ -1341,6 +1377,7 @@ def _close_main(argv: Sequence[str]) -> int:
                 cards=cards,
                 verification=args.verification,
                 measurement_repairs=args.measurement_repairs,
+                attempt_context=args.attempt_context,
             )
             if args.integration
             else close_wave(
@@ -1355,6 +1392,7 @@ def _close_main(argv: Sequence[str]) -> int:
                 cards=cards,
                 verification=args.verification,
                 measurement_repairs=args.measurement_repairs,
+                attempt_context=args.attempt_context,
             )
         )
         if args.output is not None:
@@ -1406,6 +1444,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             cards=parse_cards(args.cards),
             verification=args.verification,
             measurement_repairs=args.measurement_repairs,
+            attempt_context=args.attempt_context,
             admission_collections=args.admission_collection,
             skip_declarations=args.skip,
         )

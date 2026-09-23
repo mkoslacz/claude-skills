@@ -477,3 +477,60 @@ author that line, and a raw or well-shaped fabricated marker cannot satisfy Goal
 exact-matches only this driver-emitted line and interprets no report/projection. BLOCKED can end the
 binary loop only as BLOCKED and never matches required SUCCESS. This is process-local handoff, not a
 registry, cache, sidecar, or lifecycle artifact.
+
+### Public terminal-owner driver
+
+`python3 <resolved-toolkit>/tools/round_close.py terminal --context <launch-context.json>`
+now runs the owner through the existing protected Codex app-server transport and receives its native
+completion. Use this route from a Codex orchestrator; other runtime families fail closed before
+socket access. Obtain the current catalogue and writer collections through the existing runtime
+procedures. Keep these retained launch inputs outside the target checkout so it remains frozen:
+
+```json
+{
+  "task_class": "verification",
+  "orchestrator_runtime": "codex",
+  "execution_runtime": "codex",
+  "catalogue": "/absolute/current-model-list.json",
+  "record": "/absolute/new-terminal-native.json",
+  "calls": "/absolute/new-terminal-calls.json",
+  "terminal_owner": {
+    "schema": "review-cycle-terminal-owner-v1",
+    "root": "/absolute/target",
+    "guide": "docs/impl-guides/current-guide.md",
+    "verification": "docs/impl-guides/current-guide-verify-report-YYYYMMDD-HHMM.md",
+    "ledger": "docs/impl-guides/current-cycle-ledger-YYYYMMDD-HHMM.md",
+    "expected_base": "<full current HEAD>",
+    "orchestrator_owner": "<actual current runtime session id>",
+    "collected": ["/absolute/current-writer-collection.json"],
+    "outcomes": [],
+    "output": "docs/impl-guides/current-cycle-ledger-YYYYMMDD-HHMM.md",
+    "message_file": "/absolute/terminal-commit-message.txt"
+  }
+}
+```
+
+The input ledger and new output ledger are different exact paths; output uses the existing parent
+cycle (or standalone First guide) stem and a fresh minute stamp. The driver reconstructs the current
+verification chain, derives an exhausted dirty/open-target stop as BOUND, and never admits another
+attempt. For a cumulative clean chain, `outcomes` must give the exact committed closing outcome
+reports in root order; their protected admissions and complete `achieved` measurements are checked
+before ordinary outcome transitions and `declare_success`. Missing or unsupported closing evidence
+refuses; it cannot be replaced by an asserted SUCCESS. The current public reconstruction supports
+same-guide histories; other phase/replan histories still need their existing phase driver.
+
+The driver creates the protected prompt/binding in the launch-input directory, resolves the protected
+pair from the catalogue and frozen profile, and pins `read-only` with approvals disabled. The owner
+may read and return an assessment; it cannot edit the product, mint markers, change approvals, or
+consume budget. Its exact native `task_complete` result supplies BC/gate rows and evidence. Caller
+JSON, an old writer receipt, an orchestrator-owned run, missing results and a contradictory state
+cannot substitute for that return. Terminal-role readiness is admitted only for the exact reconstructed
+source inventory and driver-authored terminal instruction; it is no implementation-verifier bypass.
+
+The orchestrator mechanically publishes that returned assessment with the phase snapshot, digest
+inventory, native admission and costs, runs the existing staged-role gate, and commits exactly the
+new ledger. Only after reading back the committed bytes does it mint the terminal evidence and
+emit the driver-owned Goal handoff. A BOUND result has `product_success: false` and a `blocked`
+handoff. It changes no finding or card verdict. `terminal --context <same file> --collect` receives a
+completed native launch without spending another launch, or deterministically rechecks the same
+committed ledger. After a transport timeout, it recovers only the exact completed thread from the retained thread/start log and native rollout. After a staged-gate refusal, it retries only an unchanged pending ledger from that return. Source drift or altered evidence refuses. It never fabricates a replacement verdict.

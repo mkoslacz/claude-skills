@@ -58,6 +58,36 @@ def accepts_bulk(decisions: tuple[Decision, ...]) -> bool:
     )
 
 
+def parse_answer_lines(
+    reply: str, decisions: tuple[Decision, ...]
+) -> tuple[dict[str, Option], list[str]]:
+    """Fixture model of per-decision consent; prose is retained, never consent."""
+    chosen: dict[str, Option] = {}
+    conflicted: set[str] = set()
+    questions: list[str] = []
+    for line in reply.splitlines():
+        match = re.fullmatch(r"(D[1-9][0-9]*-[A-Z])(?:\s+(.*))?", line.strip())
+        if match is None:
+            questions.append(line)
+            continue
+        code, remainder = match.groups()
+        decision = code.split("-")[0]
+        option = parse_reply(code, decisions)
+        if (
+            option is None
+            or decision in chosen
+            or re.search(r"\bD[1-9][0-9]*-[A-Z]\b", remainder or "")
+        ):
+            conflicted.add(decision)
+        else:
+            chosen[decision] = option
+        if remainder:
+            questions.append(remainder)
+    return {
+        key: value for key, value in chosen.items() if key not in conflicted
+    }, questions
+
+
 def step_four_slice(text: str) -> str:
     """The exact Step-4 slice the finding's own reader counts fields inside."""
     return text.split("## Step 4 — emit the walkthrough", 1)[1].split(
@@ -293,6 +323,49 @@ class GuideMeContractTests(unittest.TestCase):
             ),
         )
         self.assertIsNone(parse_reply("D1-A", collision))
+
+    def test_round16_choices_survive_accompanying_approval_reference_question(
+        self,
+    ) -> None:
+        decisions = (
+            Decision(
+                "product choice",
+                None,
+                (Option("D1-D", "re-pin and fixture exception"),),
+            ),
+            Decision(
+                "product choice",
+                None,
+                (Option("D2-A", "pure read"), Option("D2-B", "defer")),
+            ),
+        )
+        selected, questions = parse_answer_lines(
+            "D1-D\nD2-A ale nie rozumiem czym jest ten approval reference", decisions
+        )
+        self.assertEqual(
+            {key: value.code for key, value in selected.items()},
+            {"D1": "D1-D", "D2": "D2-A"},
+        )
+        self.assertEqual(
+            questions, ["ale nie rozumiem czym jest ten approval reference"]
+        )
+        for conflict in ("D2-A\nD2-B", "D2-A\nD2-A", "D2-A or D2-B", "why D2-A?"):
+            with self.subTest(conflict=conflict):
+                selected, _ = parse_answer_lines("D1-D\n" + conflict, decisions)
+                self.assertEqual(set(selected), {"D1"})
+        normalized_skill = normalized(SKILL)
+        for obligation in (
+            "questions or explanations are retained and answered",
+            "not another approval",
+            "never ask the operator to invent a technical identifier",
+            "first prepare and show that content",
+            "Never fabricate acceptance",
+            "already granted permission",
+        ):
+            self.assertIn(obligation, normalized_skill)
+        cycle = normalized((ROOT / "review-cycle/SKILL.md").read_text())
+        self.assertIn("answer questions accompanying it", cycle)
+        self.assertIn("fixture exceptions", cycle)
 
     def test_all_recommended_is_only_available_for_wholly_recommendable_fixtures(
         self,

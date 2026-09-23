@@ -606,13 +606,13 @@ def repair_measurement_corrections(
 
     validated_independent: set[str] = set()
 
-    def independent(text: str) -> None:
+    def independent(text: str, expected_guide: str = guide_path) -> None:
         if text in validated_independent:
             return
         payload, defects = admission_payload(text, allow_legacy_prose=True)
         moment = guard._section(_visible(text), "## Verification moment")
         declared_guide = (_field(moment, "Impl guide") or "").strip("` ")
-        if canonical(declared_guide) != canonical(guide_path):
+        if canonical(declared_guide) != canonical(expected_guide):
             raise RoundEvidenceError(
                 "measurement repair IV report belongs to another guide"
             )
@@ -642,7 +642,10 @@ def repair_measurement_corrections(
         for row in rows
         if row and not all(re.fullmatch(r":?-+:?", cell) for cell in row)
     ]
-    if lines.count(heading) != 1 or not rows or rows[0] != header or len(rows) < 2:
+    historical_heading = "## Historical measurement corrections"
+    if not rows and historical_heading in lines:
+        rows = [header]
+    elif lines.count(heading) != 1 or not rows or rows[0] != header or len(rows) < 2:
         raise RoundEvidenceError(
             "Repair measurement corrections needs the exact five-column table"
         )
@@ -774,10 +777,29 @@ def repair_measurement_corrections(
             }
         )
     from tools.reader_dependencies import bind_dependencies
+    from tools.reader_adjudications import historical_measurement_corrections
+    from tools.round_close import _committed_text
 
     try:
-        return bind_dependencies(
-            supplement, report_text, verification_path, guide, result, loader=artifact
+        historical = historical_measurement_corrections(
+            supplement,
+            supplement_path=supplement_path,
+            guide_path=guide_path,
+            verification_path=verification_path,
+            artifact=artifact,
+            independent=independent,
+            goal_text_loader=lambda path: _committed_text(root.resolve(), path)[1],
+        )
+        return (
+            bind_dependencies(
+                supplement,
+                report_text,
+                verification_path,
+                guide,
+                result,
+                loader=artifact,
+            )
+            + historical
         )
     except ValueError as error:
         raise RoundEvidenceError(str(error)) from error
@@ -807,7 +829,11 @@ def effective_repair_guide(guide: str, corrections: Sequence[Mapping[str, str]])
         owners = [
             agent
             for agent in tier.read_plan(guide)
-            if card in {tier.normalise_card(c) for c in agent.cards}
+            if (
+                agent.name == correction["execution_owner"]
+                if correction.get("historical_closure")
+                else card in {tier.normalise_card(c) for c in agent.cards}
+            )
         ]
         if len(owners) != 1:
             raise RoundEvidenceError(
@@ -862,6 +888,9 @@ def repair_feasibility(
     verification: str,
     supplement: str | None,
     cards: Sequence[str] | None,
+    *,
+    attempt_cards: Sequence[str] | None = None,
+    recheck_readers: bool = True,
 ) -> tuple[dict[str, str], ...]:
     from tools.report_preflight import _guard
     from tools.round_close import _committed_text
@@ -880,15 +909,63 @@ def repair_feasibility(
         physical, text = _committed_text(root, path)
         return guard._artifact_from_text(physical, text)[0], text
 
-    selected = frozenset(
-        card.key
-        for card in guide.cards
-        if cards is None
-        or tier.normalise_card(card.key.rpartition("#")[2])
-        in {tier.normalise_card(value.rpartition("#")[2]) for value in cards}
-    )
-    errors = feasibility_errors(
-        report_text, verification, guide, corrections, selected, loader=load_origin
+    def exact_selection(values: Sequence[str] | None) -> frozenset[str]:
+        if not values:
+            raise RoundEvidenceError(
+                "repair dispatch requires explicit nonempty --cards"
+            )
+        known = {
+            tier.normalise_card(card.key.rpartition("#")[2]): card.key
+            for card in guide.cards
+        }
+        normalized = [tier.normalise_card(value.rpartition("#")[2]) for value in values]
+        if (
+            len(set(normalized)) != len(normalized)
+            or not set(normalized) <= known.keys()
+        ):
+            raise RoundEvidenceError(
+                "repair cards contain duplicates or unknown guide cards"
+            )
+        if any(
+            "#" in value and value != known[card]
+            for value, card in zip(values, normalized, strict=True)
+        ):
+            raise RoundEvidenceError("repair cards name a different guide")
+        return frozenset(known[card] for card in normalized)
+
+    launched = exact_selection(cards)
+    selected = exact_selection(attempt_cards) if attempt_cards is not None else launched
+    if not launched <= selected:
+        raise RoundEvidenceError("worker cards escape the admitted attempt")
+    for correction in corrections:
+        if correction.get("historical_closure"):
+            owner = next(
+                (
+                    agent
+                    for agent in tier.read_plan((root / guide_path).read_text())
+                    if agent.name == correction["execution_owner"]
+                ),
+                None,
+            )
+            if owner is None or not any(
+                f"{guide.ref_path}#{tier.normalise_card(card)}" in selected
+                for card in owner.cards
+            ):
+                raise RoundEvidenceError(
+                    "historical reader owner is absent from the admitted attempt"
+                )
+    errors = (
+        feasibility_errors(
+            report_text,
+            verification,
+            guide,
+            corrections,
+            selected,
+            loader=load_origin,
+            root=root,
+        )
+        if recheck_readers
+        else []
     )
     if errors:
         raise RoundEvidenceError(
@@ -902,8 +979,10 @@ def repair_preflight(
     guide: str,
     verification: str,
     ledger: Path,
-    supplement: str,
+    supplement: str | None,
     cards: Sequence[str],
+    *,
+    recheck_readers: bool = True,
 ) -> dict[str, Any]:
     """Reconstruct and price the real attempt before any execution is dispatched."""
     from tools import round_close
@@ -913,7 +992,9 @@ def repair_preflight(
     )
     if state["spent_rounds"] >= state["round_bound"]:
         return {"launch_admitted": False, "reason": "BOUND", "state": state}
-    corrections = repair_feasibility(root, guide, verification, supplement, cards)
+    corrections = repair_feasibility(
+        root, guide, verification, supplement, cards, recheck_readers=recheck_readers
+    )
     contract = round_close._phase_contract()
     selected = frozenset(
         f"{round_close.canonical_ref(guide)}#{card.rpartition('#')[2]}"
@@ -932,7 +1013,76 @@ def repair_preflight(
         "state": state,
         "attempted_cards": sorted(selected),
         "measurement_corrections": corrections,
+        "inputs": {
+            "guide": guide,
+            "verification": verification,
+            "ledger": ledger.resolve().relative_to(root.resolve()).as_posix(),
+            "supplement": supplement,
+        },
     }
+
+
+def repair_dispatch_context(
+    root: Path,
+    guide: str,
+    verification: str,
+    supplement: str | None,
+    cards: Sequence[str] | None,
+    context: Path | None,
+    *,
+    recheck_readers: bool = True,
+) -> tuple[dict[str, str], ...]:
+    """Recompute the existing preflight result; it is context, never scope authority."""
+    attempt_cards = None
+    if context is not None:
+        try:
+            value = json.loads(context.read_text())
+            inputs = value["inputs"]
+            if (
+                inputs
+                != {
+                    "guide": guide,
+                    "verification": verification,
+                    "ledger": inputs["ledger"],
+                    "supplement": supplement,
+                }
+                or not value["launch_admitted"]
+            ):
+                raise ValueError("attempt context differs from dispatch")
+            ledger = Path(inputs["ledger"])
+            if ledger.is_absolute() or ".." in ledger.parts:
+                raise ValueError("attempt ledger escapes repository")
+            attempt_cards = value["attempted_cards"]
+            if not isinstance(attempt_cards, list) or not all(
+                isinstance(card, str) for card in attempt_cards
+            ):
+                raise ValueError("attempt context has no exact card set")
+            fresh = repair_preflight(
+                root,
+                guide,
+                verification,
+                root / ledger,
+                supplement,
+                attempt_cards,
+                recheck_readers=recheck_readers,
+            )
+            if not fresh["launch_admitted"]:
+                raise ValueError(f"attempt is no longer admitted: {fresh['reason']}")
+            if canonical_json(fresh) != canonical_json(value):
+                raise ValueError(
+                    "attempt context is stale or altered; repeat repair-preflight"
+                )
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            raise RoundEvidenceError(f"invalid attempt context: {error}") from error
+    return repair_feasibility(
+        root,
+        guide,
+        verification,
+        supplement,
+        cards,
+        attempt_cards=attempt_cards,
+        recheck_readers=recheck_readers,
+    )
 
 
 def append_failure_row(
@@ -1412,18 +1562,22 @@ def declare(
     *,
     measurement_repairs: str | None = None,
     verification: str | None = None,
+    attempt_context: Path | None = None,
 ) -> dict[str, Any]:
     guide_text = guide.read_text()
+    if attempt_context is not None and verification is None:
+        raise RoundEvidenceError("attempt context requires exact repair verification")
     if measurement_repairs is not None or verification is not None:
         root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
         guide_text = repair_guide_text(root, guide, measurement_repairs, verification)
         if verification is not None:
-            repair_feasibility(
+            repair_dispatch_context(
                 root,
                 guide.resolve().relative_to(root).as_posix(),
                 verification,
                 measurement_repairs,
                 cards,
+                attempt_context,
             )
     # Read the final cards again at launch: a reviewer may have expanded Scope
     # after the execution plan was composed. Reuse the editable-plan admission
@@ -2171,9 +2325,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     preflight.add_argument("--guide", required=True)
     preflight.add_argument("--verification", required=True)
     preflight.add_argument("--ledger", type=Path, required=True)
-    preflight.add_argument("--supplement", required=True)
+    preflight.add_argument("--supplement")
     preflight.add_argument("--cards", required=True)
     for command in (declaration, collection, dry_run):
+        command.add_argument(
+            "--attempt-context",
+            type=Path,
+            help="repair-preflight JSON for the whole admitted attempt; worker --cards remain exact",
+        )
         command.add_argument(
             "--measurement-repairs",
             help="exact committed same-guide reader repair supplement",
@@ -2243,6 +2402,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         # against is not written at all.
         parser.error("--failure-register needs --observed-against")
     try:
+        if (
+            getattr(args, "attempt_context", None) is not None
+            and getattr(args, "verification", None) is None
+        ):
+            raise RoundEvidenceError(
+                "attempt context requires exact repair verification"
+            )
         if args.command == "declare":
             result = declare(
                 args.guide,
@@ -2252,6 +2418,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 cards,
                 measurement_repairs=args.measurement_repairs,
                 verification=args.verification,
+                attempt_context=args.attempt_context,
             )
         elif args.command == "capture":
             result = capture(
@@ -2263,6 +2430,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 integration_owner=args.integration_owner,
             )
         elif args.command == "collect":
+            if args.verification is not None:
+                repair_dispatch_context(
+                    args.root.resolve(),
+                    args.guide.resolve().relative_to(args.root.resolve()).as_posix(),
+                    args.verification,
+                    args.measurement_repairs,
+                    cards,
+                    args.attempt_context,
+                    recheck_readers=False,
+                )
             result = generate_round(
                 args.root,
                 repair_guide_text(
@@ -2281,12 +2458,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.root, args.guide, args.measurement_repairs, args.verification
             )
             if args.verification is not None:
-                repair_feasibility(
+                repair_dispatch_context(
                     args.root.resolve(),
                     args.guide.resolve().relative_to(args.root.resolve()).as_posix(),
                     args.verification,
                     args.measurement_repairs,
                     cards,
+                    args.attempt_context,
                 )
             result = plan_admission(guide_text, args.wave)
             if "## Measurement corrections" in guide_text:

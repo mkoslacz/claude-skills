@@ -3095,6 +3095,18 @@ def _parser() -> argparse.ArgumentParser:
     continuation.add_argument("--verification", required=True)
     continuation.add_argument("--ledger", type=Path, required=True)
 
+    terminal = commands.add_parser(
+        "terminal", help="launch/receive the independent protected terminal owner"
+    )
+    terminal.add_argument("--context", type=Path, required=True)
+    terminal.add_argument(
+        "--collect",
+        action="store_true",
+        help="receive an already completed native launch without launching again",
+    )
+    terminal.add_argument("--socket")
+    terminal.add_argument("--timeout", type=float, default=3600)
+
     rehydration = commands.add_parser(
         "replay",
         help="cost-only bootstrap; use resume once current verification exists",
@@ -3246,6 +3258,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 guide=args.guide,
                 verification=args.verification,
                 ledger=args.ledger,
+            )
+        elif args.command == "terminal":
+            from tools import terminal_owner
+
+            result = (
+                terminal_owner.collect(args.context)
+                if args.collect
+                else terminal_owner.launch(
+                    args.context, socket=args.socket, timeout=args.timeout
+                )
             )
         elif args.command == "retain":
             result = retain(

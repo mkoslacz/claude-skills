@@ -1438,6 +1438,205 @@ with ScratchWorkspace(
             )
         self.assertEqual(status, 1, output.getvalue())
 
+    @unittest.skipUnless(
+        sys.platform == "darwin", "the managed child boundary is macOS-only"
+    )
+    def test_hard_links_publish_without_clobber_and_refuse_protected_endpoints(
+        self,
+    ) -> None:
+        identity = resolve_repository(self.repository)
+        outside = self.temp_root / "outside.txt"
+        outside.write_bytes(b"outside sentinel")
+        protected = [
+            self.repository / "tracked.txt",
+            identity.common_dir / "config",
+            identity.common_dir / "index",
+            outside,
+        ]
+        before = {path: path.read_bytes() for path in protected}
+        script = """
+import errno, json, os, tempfile
+from pathlib import Path
+
+root = Path.cwd()
+protected = [Path(value) for value in json.loads(os.environ['LINK_TEST_PATHS'])]
+protected.append(root / '.git')
+git_pointer = (root / '.git').read_bytes()
+with tempfile.TemporaryDirectory() as directory:
+    work = Path(directory)
+    assert work.is_relative_to(root)
+    stage = work / 'stage'
+    stage.write_bytes(b'new publication')
+    published = work / 'published'
+    os.link(stage, published)
+    assert published.stat().st_ino == stage.stat().st_ino
+    assert published.read_bytes() == b'new publication'
+    other = work / 'other'
+    other.write_bytes(b'competing publication')
+    try:
+        os.link(other, published)
+    except FileExistsError:
+        pass
+    else:
+        raise AssertionError('publication clobbered an existing pathname')
+    assert published.read_bytes() == b'new publication'
+    os.link(published, work / 'recovery')
+    published.unlink()
+    os.link(other, published)
+    assert published.read_bytes() == b'competing publication'
+    assert (work / 'recovery').read_bytes() == b'new publication'
+
+    attempts = []
+    for index, source in enumerate(protected):
+        attempts.append((source, work / f'inward-{index}'))
+        # New destination, so EEXIST cannot masquerade as sandbox containment.
+        if source != root / '.git':
+            attempts.append((stage, source.parent / f'escaped-{index}'))
+        alias = work / f'alias-{index}'
+        alias.symlink_to(source)
+        attempts.append((alias, work / f'via-source-symlink-{index}'))
+        if source != root / '.git':
+            parent_alias = work / f'parent-alias-{index}'
+            parent_alias.symlink_to(source.parent, target_is_directory=True)
+            attempts.append((stage, parent_alias / f'escaped-symlink-{index}'))
+    # WORKTREE_GIT's parent is writable; test that file itself separately.
+    attempts.append((stage, root / '.git'))
+    for source, destination in attempts:
+        try:
+            os.link(source, destination)
+        except OSError as error:
+            assert error.errno in (errno.EPERM, errno.EACCES), (source, destination, error)
+        else:
+            raise AssertionError(f'protected hard link allowed: {source} -> {destination}')
+    assert (root / '.git').read_bytes() == git_pointer
+print(json.dumps({'publication': 'PASS', 'protected_attempts': len(attempts)}))
+"""
+        with ScratchWorkspace(
+            self.repository,
+            "verifier:contained-hard-links",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            completed = workspace.run(
+                (sys.executable, "-c", script),
+                env={"LINK_TEST_PATHS": json.dumps([os.fspath(p) for p in protected])},
+            )
+            result = json.loads(completed.stdout)
+            self.assertEqual(result["publication"], "PASS")
+            self.assertEqual(result["protected_attempts"], 19)
+        self.assertEqual({path: path.read_bytes() for path in protected}, before)
+        self.assertFalse(list(self.temp_root.rglob("escaped-*")))
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "the managed child boundary is macOS-only"
+    )
+    def test_hard_link_capability_refusal_precedes_product_execution(self) -> None:
+        workspace = ScratchWorkspace(
+            self.repository,
+            "verifier:unsupported-hard-links",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        )
+        denied_profile = scratch_workspace._CHILD_SANDBOX_PROFILE.replace(
+            '(allow file-link (subpath (param "WRITABLE_ROOT")))', ""
+        )
+        with (
+            mock.patch.object(
+                scratch_workspace, "_CHILD_SANDBOX_PROFILE", denied_profile
+            ),
+            self.assertRaisesRegex(
+                ScratchWorkspaceSafetyError, "environment-hard-link-capability"
+            ),
+        ):
+            workspace.run((sys.executable, "-c", "raise AssertionError('product ran')"))
+        self.assertIsNone(workspace.path)
+        self.assertEqual(workspace.child_start_count, 0)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "the managed child boundary is macOS-only"
+    )
+    def test_public_probe_runner_measures_hard_link_publication_failure(self) -> None:
+        (self.repository / "publication.py").write_text(
+            "import os\n"
+            "def publish(source, destination):\n"
+            "    os.link(source, destination)\n"
+            "    return True\n",
+            encoding="utf-8",
+        )
+        (self.repository / "test_publication.py").write_text(
+            "import pathlib, tempfile, unittest\n"
+            "from publication import publish\n"
+            "class PublicationTests(unittest.TestCase):\n"
+            "    def test_publication(self):\n"
+            "        with tempfile.TemporaryDirectory() as directory:\n"
+            "            source = pathlib.Path(directory) / 'source'\n"
+            "            destination = pathlib.Path(directory) / 'published'\n"
+            "            source.write_bytes(b'publication')\n"
+            "            self.assertTrue(publish(source, destination))\n"
+            "            self.assertEqual(destination.read_bytes(), b'publication')\n",
+            encoding="utf-8",
+        )
+        (self.repository / "publication-spec.json").write_text(
+            json.dumps(
+                {
+                    "probes": [
+                        {
+                            "probe_id": "publication",
+                            "target_path": "publication.py",
+                            "payload_old": "return True",
+                            "payload_new": "return False",
+                            "command": f"{shlex.quote(sys.executable)} -B -m unittest test_publication -v",
+                            "predicted_reddened_tests": ["test_publication"],
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = main(
+                [
+                    "run-probes",
+                    "--repo",
+                    os.fspath(self.repository),
+                    "--ref",
+                    self.base_sha,
+                    "--owner",
+                    "verifier:hard-link-publication",
+                    "--spec",
+                    "publication-spec.json",
+                    "--overlay",
+                    "publication.py",
+                    "--overlay",
+                    "test_publication.py",
+                    "--max-live-owners",
+                    "2",
+                    "--max-managed-bytes",
+                    str(1 << 30),
+                    "--min-free-bytes",
+                    "1",
+                    "--json",
+                ]
+            )
+        evidence = json.loads(output.getvalue())
+        self.assertEqual(status, 0, evidence)
+        result = evidence["results"][0]["evidence"]["results"][0]
+        self.assertEqual(result["verdict"], "match", result)
+        self.assertEqual(result["reddened"], ["test_publication"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertIn("return True", (self.repository / "publication.py").read_text())
+
     def test_managed_context_closes_standalone_operations_and_guards_git_admin(
         self,
     ) -> None:

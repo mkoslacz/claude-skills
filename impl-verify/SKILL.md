@@ -249,6 +249,18 @@ For each point in the Definition of Done:
 #### 2c. Tests
 - Treat the implementation report as a claim set to re-measure, not current evidence. Run the
   readings yourself; where your current measurement disagrees, your measurement is the finding.
+- Derive expected behavior from the unchanged source requirement and inherited acceptance before
+  reading test assertions. A green test encoding a contrary result is a test defect, not proof of
+  completion. An older bug inside that obligation still prevents `verified`; record the uncovered
+  requirement and finding, including a downgrade when an earlier card was verified.
+- For a shared mechanism, trace its material real callers through the observable result. Check
+  failure propagation, persisted success flags, queued retry and eventual recovery at those callers;
+  a passing helper test does not establish caller correctness. Select paths by distinct contracts
+  and changed failure/identity behavior, without adding a full audit or another agent per card.
+- For identity or deduplication changes, measure both replay of the same operation and two distinct
+  operations of the same type, including two in one container and across containers when applicable.
+  Assert each request's visible item and evidence against acceptance; raw input retention alone
+  does not prove pending-item completeness. Include a control that would detect dropped evidence.
 - Do required scenario/edge unit/integration/e2e tests exist?
 - Do they PASS? Redirect; read **exit code** and **failure block**, never a live pipe; read runner
   files likewise.

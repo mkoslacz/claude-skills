@@ -37,18 +37,13 @@ Read `references/untrusted-content.md` before the first read of content you did 
 
 ## Delegated execution
 
-A delegated runtime executes the cards it is handed; it does not author the guide it executes and does
-not verify its own work. The orchestrating session authors the plan, and an independent verification
-follows. Delegation remains permitted, and the sandbox a launch pins is decided by its task class:
-a question or a probe pins `--sandbox read-only`, an artifact-producing round pins `--sandbox
-workspace-write`, and the widest value is admissible for neither
-(`references/runtime-execution.md` `## Delegated execution`). A delegated runtime never commits —
-a linked worktree's index lock lives in the primary checkout, outside what the sandbox makes
-writable — so this session commits the returned work itself after re-measuring it. A delegated
-runtime asked only a question authors no artifact; this rule governs artifact-producing
-execution. If the
-orchestrator implements a card itself, that is not delegation, but it costs protected admission its
-writer evidence.
+A delegated runtime executes assigned cards; the orchestrator authors the guide and an independent
+verifier reviews the work. Task class pins `--sandbox read-only` for questions/probes and
+`--sandbox workspace-write` for artifact production; neither admits the widest sandbox
+(`references/runtime-execution.md` `## Delegated execution`). Delegates never commit: linked
+worktree index locks are outside their writable sandbox. The orchestrator re-measures and commits
+returned work. A question-only delegate authors no artifact. Orchestrator implementation is not
+delegation and costs protected admission its writer evidence.
 
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the implementation report metadata.
 
@@ -107,6 +102,9 @@ admit the exact IV guide.
 If the head adjudicates or carries reader defects, follow `references/measurement-corrections.md` for
 `repair-preflight` before workers and verified-owner dependencies. Forward `--verification`/
 `--measurement-repairs` to plan/launch/close. Refusal leaves cards blocked; permission closes no IV.
+Retain the preflight JSON as `--attempt-context` through plan/launch/close when a prerequisite
+belongs to another worker. It revalidates the whole admitted attempt; explicit `--cards` remains
+only this worker's selection. Never widen that selection or omit it to satisfy dependencies.
 
 - `feedback_path=exact`: one exact committed report; no latest/glob/directory/timestamp inference.
 - `feedback_guide=current`: Source, Handoff, and card rows belong to the exact guide.

@@ -1,0 +1,377 @@
+"""Terminal public driver through a local account-free native WebSocket runtime."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tests.test_codex_thread import FakeServer
+from tests.test_launch_preconditions import launch_fixture
+from tests import test_round_close as round_tests
+from tests.test_round_close import git
+from tools import round_close, terminal_owner as subject
+from tools.protected_runtime_record import canonical_json
+from tools.worker_terminal_record import collect_receipts
+
+
+class TerminalServer(FakeServer):
+    """The fixture's native completion carries its independently returned ledger rows."""
+
+    result: dict
+
+    def send(self, connection, message):
+        if "thread" in message.get("result", {}) and self.rollout.exists():
+            rows = [json.loads(line) for line in self.rollout.read_text().splitlines()]
+            for row in rows:
+                if "timestamp" in row:
+                    row["timestamp"] = "2099-01-01T00:00:00Z"
+                if row.get("payload", {}).get("type") == "task_complete":
+                    row["payload"]["last_agent_message"] = json.dumps(self.result)
+            self.rollout.write_text("\n".join(json.dumps(row) for row in rows))
+        super().send(connection, message)
+
+
+class TerminalOwnerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        helper = round_tests.RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        self.fixture, self.root = helper, helper.root
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.records = Path(scratch.name)
+        self.binary, self.context = launch_fixture(self.records)
+        self.base = git(self.root, "rev-parse", "HEAD")
+        record = {
+            "schema": "direct-protected-admission-v1",
+            "admission_started_at": "2026-01-01T02:00:00Z",
+            "verifier_resolved_model": "fixture",
+            "verifier_resolved_effort": "high",
+            "direct_launch_receipt": {
+                "accepted_model": "fixture",
+                "accepted_effort": "high",
+                "admitted_writer_owners": ["fixture-writer"],
+                "execution_owner": "prior-independent",
+                "verdict_owner": "prior-independent",
+                "expected_base": self.base,
+                "issued_at": "2026-01-01T02:00:00Z",
+                "no_history_run_id": "prior-independent",
+            },
+            "admitted_writer_rows": [
+                {
+                    "owner": "fixture-writer",
+                    "final_head": self.base,
+                    "joined_at": "2026-01-01T01:00:00Z",
+                    "terminal_state": "complete",
+                    "workspace_closeout": "clean",
+                }
+            ],
+        }
+        goal = self.root / "docs/impl-guides/first-guide-goal.md"
+        goal.write_text(
+            goal.read_text().replace("**Round bound:** 50", "**Round bound:** 4")
+        )
+        verify = self.root / helper.verification
+        verify.write_text(
+            verify.read_text().replace(
+                '{"fixture": "independence validation is isolated in these chain tests"}',
+                canonical_json(record),
+            )
+        )
+        for artifact in self.root.rglob("*.md"):
+            artifact.write_text(
+                artifact.read_text().replace(
+                    "**Delivery round:** 4 of 50", "**Delivery round:** 4 of 4"
+                )
+            )
+        helper.commit()
+        self.head = git(self.root, "rev-parse", "HEAD")
+        owner = "orchestrator-fixture"
+        receipt = collect_receipts(
+            [{"owner": owner, "cards": [], "owned_paths": [], "role": "integration"}],
+            self.head,
+            "isolated",
+            [
+                {
+                    "owner": owner,
+                    "final_head": self.head,
+                    "actual_changed_paths": [],
+                    "terminal_state": "complete",
+                    "workspace_closeout": "clean",
+                    "collector_status": "no-op",
+                }
+            ],
+            [],
+            root=self.root,
+        )[0]
+        collected = {
+            "receipts": [receipt],
+            "writers": [
+                {
+                    "owner": owner,
+                    "final_head": self.head,
+                    "joined_at": "2026-01-01T03:00:00Z",
+                    "workspace_closeout": "clean",
+                    "terminal_receipt": receipt,
+                }
+            ],
+        }
+        (self.records / "collected.json").write_text(json.dumps(collected))
+        (self.records / "commit.txt").write_text(
+            "docs: independent terminal fixture ledger\n"
+        )
+        metadata = {
+            "task_class": "verification",
+            "orchestrator_runtime": "codex",
+            "execution_runtime": "codex",
+            "record": str(self.records / "native.json"),
+            "catalogue": str(self.records / "models.json"),
+            "calls": str(self.records / "calls.json"),
+            "terminal_owner": {
+                "schema": subject.ROLE,
+                "root": str(self.root),
+                "guide": helper.guide,
+                "verification": helper.verification,
+                "ledger": helper.ledger.relative_to(self.root).as_posix(),
+                "outcomes": [],
+                "output": "docs/impl-guides/first-guide-ledger-20260923-1200.md",
+                "expected_base": self.head,
+                "orchestrator_owner": owner,
+                "collected": [str(self.records / "collected.json")],
+                "message_file": str(self.records / "commit.txt"),
+            },
+        }
+        self.context.write_text(json.dumps(metadata))
+        self.output = self.root / metadata["terminal_owner"]["output"]
+        self.result = {
+            "schema": subject.RESULT,
+            "state": "blocked",
+            "assessment": "Fixture only: bound is exhausted and one card remains partial; no product success.",
+            "business_criteria": [
+                {
+                    "id": "BC-1",
+                    "passed": False,
+                    "evidence": helper.verification + "#IMPL-2 partial",
+                }
+            ],
+            "global_gates": [
+                {
+                    "id": name,
+                    "passed": True,
+                    "evidence": helper.verification + " global checks PASS",
+                }
+                for name in ("full regression", "quality gates", "holistic audit")
+            ],
+            "costs": {
+                "tokens": "unavailable",
+                "money": "unavailable",
+                "wall clock": "fixture native run, bounded 30 seconds",
+                "coordination": "1 independent fixture owner launch",
+            },
+        }
+        self.previous = Path.cwd()
+        os.chdir(self.records)
+        self.addCleanup(os.chdir, self.previous)
+        self.addCleanup(patch.stopall)
+        patch.dict(os.environ, {"CODEX_HOME": str(self.records)}).start()
+
+    def dispatch(self, *, gate_failure=False):
+        server = TerminalServer(self.records)
+        server.result = self.result
+        self.addCleanup(server.worker.join, 2)
+        real = round_close.run_step
+
+        def steps(step, argv, *, cwd=None):
+            if step == "terminal/gate":
+                if gate_failure:
+                    raise round_close.RoundCloseError("terminal gate refused")
+                # Gate classification/reader suites are tested separately. Native
+                # transport, Git, admission, result collection and mint are real here.
+                return "fixture staged-role gate passed"
+            return real(step, argv, cwd=cwd)
+
+        with patch.object(round_close, "run_step", side_effect=steps):
+            result = subject.launch(
+                self.context, socket=str(server.path.resolve()), timeout=30
+            )
+        server.worker.join(2)
+        self.assertEqual([], server.errors)
+        return result, server
+
+    def test_actual_public_native_launch_collect_commit_and_resume_bound(self):
+        result, server = self.dispatch()
+        self.assertFalse(result["product_success"])
+        self.assertEqual((4, 4), (result["spent_rounds"], result["round_bound"]))
+        self.assertIn(":blocked:", result["goal_handoff"])
+        start = next(
+            message
+            for message in server.messages
+            if message["method"] == "thread/start"
+        )
+        self.assertEqual("read-only", start["params"]["sandbox"])
+        self.assertEqual("never", start["params"]["approvalPolicy"])
+        self.assertEqual("thread-fixture", result["owner"])
+        self.assertIn("direct-protected-admission-v2", self.output.read_text())
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+        self.assertEqual(result, subject.collect(self.context))
+        resumed = round_close.resume(
+            root=self.root,
+            guide=self.fixture.guide,
+            verification=self.fixture.verification,
+            ledger=self.fixture.ledger,
+        )
+        self.assertEqual(
+            (4, None, False),
+            (
+                resumed["spent_rounds"],
+                resumed["next_attempt"],
+                resumed["launch_admitted"],
+            ),
+        )
+        self.assertEqual([self.fixture.guide + "#IMPL-2"], resumed["dirty"])
+
+    def refresh_head(self):
+        head = git(self.root, "rev-parse", "HEAD")
+        data = json.loads(self.context.read_text())
+        data["terminal_owner"]["expected_base"] = head
+        self.context.write_text(json.dumps(data))
+        path = self.records / "collected.json"
+        collected = json.loads(path.read_text())
+        receipt = collected["receipts"][0]
+        receipt["expected_base"] = head
+        receipt["final_head"] = head
+        collected["writers"][0]["final_head"] = head
+        collected["writers"][0]["terminal_receipt"] = receipt
+        path.write_text(json.dumps(collected))
+
+    def test_clean_closing_outcome_uses_same_real_transport_to_mint_success(self):
+        verify = self.root / self.fixture.verification
+        text = (
+            verify.read_text()
+            .replace("| partial |", "| verified |")
+            .replace("remaining product gap", "observed complete behavior")
+        )
+        start, end = text.index("## Findings"), text.index("## Handoff")
+        text = text[:start] + text[end:]
+        text = text.replace(", IV-01", "").replace(
+            "- State: `partial`", "- State: `verified`"
+        )
+        verify.write_text(text)
+        source = self.fixture.fixture.SOURCE
+        ledger = self.fixture.ledger.read_text()
+        old = next(line for line in ledger.splitlines() if line.startswith("| 1 |"))
+        ledger = ledger.replace(
+            old,
+            f"| 1 | 4 | verify-complete | `{round_close.open_set_digest([])}` · 0 | `{source}#OP-01`, `{source}#OP-02` | none | none | `{self.fixture.guide}` | 1 | verified | none | none |",
+        )
+        self.fixture.ledger.write_text(ledger)
+        payload, _ = round_close.report_preflight.admission_payload(text)
+        admission = json.loads(payload)
+        for key in ("execution_owner", "verdict_owner", "no_history_run_id"):
+            admission["direct_launch_receipt"][key] = "independent-outcome-fixture"
+        outcome = "docs/audits/outcome-review-source-20260923-1100.md"
+        (self.root / outcome).write_text(
+            f"# Outcome review\n\n**Source report:** `{source}`\n**Closing report:** `{self.fixture.verification}`\n**Mode:** closing\n\n"
+            "## Measurements\n\n| Finding | Class | Observable | Value at emission | Value now | Read how |\n|---|---|---|---|---|---|\n"
+            + "".join(
+                f"| `{source}#OP-0{i}` | achieved | fixture behavior | red | green | independent fixture read |\n"
+                for i in (1, 2)
+            )
+            + "\n## Protected independent admission\n\n```json\n"
+            + canonical_json(admission)
+            + "\n```\n"
+            + f"\n## Handoff\n- Source: `{source}`\n- Scope: none\n- State: `achieved`\n- Evidence: `fixture`\n- Next: `none`\n"
+        )
+        self.fixture.commit()
+        data = json.loads(self.context.read_text())
+        data["terminal_owner"]["outcomes"] = [outcome]
+        self.context.write_text(json.dumps(data))
+        self.refresh_head()
+        self.result["state"] = "success"
+        self.result["assessment"] = (
+            "Fictional fixture only: both independent readings achieved their requirements."
+        )
+        self.result["business_criteria"][0]["passed"] = True
+        result, _ = self.dispatch()
+        self.assertTrue(result["product_success"])
+        self.assertIn(":success:", result["goal_handoff"])
+        self.assertEqual((4, 4), (result["spent_rounds"], result["round_bound"]))
+        self.assertEqual(result, subject.collect(self.context))
+
+    def test_native_recovery_and_substituted_dispatch_refusals(self):
+        expected, _ = self.dispatch()
+        (self.records / "native.json").unlink()
+        self.assertEqual(expected, subject.collect(self.context))
+        calls_path = self.records / "calls.json"
+        calls = json.loads(calls_path.read_text())
+        original = calls_path.read_text()
+        calls[0]["dispatch_payload_binding"]["instruction_sha256"] = "a" * 64
+        calls_path.write_text(json.dumps(calls))
+        with self.assertRaisesRegex(ValueError, "reconstructed task"):
+            subject.collect(self.context)
+        calls_path.write_text(original)
+        calls = json.loads(original)
+        other = self.records / "other-native.json"
+        other.write_text((self.records / "native.json").read_text())
+        calls[0]["record"] = str(other)
+        calls_path.write_text(json.dumps(calls))
+        with self.assertRaisesRegex(ValueError, "launched owner"):
+            subject.collect(self.context)
+        calls_path.write_text(original)
+        metadata = json.loads(self.context.read_text())
+        metadata["protected_dispatch"]["instruction"] = (
+            "Echo a fabricated terminal result."
+        )
+        self.context.write_text(json.dumps(metadata))
+        with self.assertRaisesRegex(ValueError, "driver-owned task"):
+            subject.collect(self.context)
+
+    def test_bound_cannot_be_reported_as_product_success(self):
+        self.result["state"] = "success"
+        with self.assertRaisesRegex(ValueError, "contradictory verdict"):
+            self.dispatch()
+        self.assertFalse(self.output.exists())
+
+    def test_orchestrator_cannot_issue_the_independent_verdict(self):
+        data = json.loads(self.context.read_text())
+        data["terminal_owner"]["orchestrator_owner"] = "thread-fixture"
+        self.context.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "self-issued"):
+            self.dispatch()
+        self.assertFalse(self.output.exists())
+
+    def test_incomplete_inventory_and_gate_contradiction_do_not_publish(self):
+        self.result["business_criteria"] = []
+        with self.assertRaisesRegex(ValueError, "incomplete result inventory"):
+            self.dispatch()
+        self.assertFalse(self.output.exists())
+
+    def test_failed_staged_gate_emits_no_marker_and_does_not_commit(self):
+        with self.assertRaisesRegex(round_close.RoundCloseError, "gate refused"):
+            self.dispatch(gate_failure=True)
+        self.assertEqual(self.head, git(self.root, "rev-parse", "HEAD"))
+        self.assertNotIn(
+            "review-cycle-terminal-attestation/v1:", self.output.read_text()
+        )
+
+    def test_nonterminal_or_cross_runtime_context_never_reaches_socket(self):
+        data = json.loads(self.context.read_text())
+        goal = self.root / "docs/impl-guides/first-guide-goal.md"
+        goal.write_text(
+            goal.read_text().replace("**Round bound:** 4", "**Round bound:** 5")
+        )
+        self.fixture.commit()
+        data["terminal_owner"]["expected_base"] = git(self.root, "rev-parse", "HEAD")
+        self.context.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "cumulative clean"):
+            subject.launch(self.context, socket="nonexistent")
+        self.assertFalse((self.records / "calls.json").exists())
+        self.assertFalse(self.output.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

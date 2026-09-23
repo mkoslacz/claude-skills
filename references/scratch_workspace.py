@@ -154,6 +154,11 @@ _CHILD_SANDBOX_PROFILE = "\n".join(
         "(version 1)",
         "(allow default)",
         "(deny file-link)",
+        # file-link checks the source; file-write-create checks the destination.
+        # Both must belong to this checkout. In particular, linking shared Git's
+        # read-only config into the checkout would otherwise give it a writable alias.
+        '(allow file-link (subpath (param "WRITABLE_ROOT")))',
+        '(deny file-link (literal (param "WORKTREE_GIT")))',
         "(deny file-clone)",
         "(deny file-write*)",
         '(allow file-write* (literal "/dev/null"))',
@@ -2100,27 +2105,35 @@ def _child_sandbox_executable() -> str:
             "generic child probes require an executable native sandbox-exec write boundary"
         )
     try:
-        probe = subprocess.run(
-            [
-                os.fspath(_CHILD_SANDBOX_EXECUTABLE),
-                "-D",
-                "WRITABLE_ROOT=/tmp",
-                "-D",
-                "WORKTREE_GIT=/tmp/.git",
-                "-p",
-                _CHILD_SANDBOX_PROFILE,
-                "/usr/bin/true",
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            close_fds=True,
-            # This runs `/usr/bin/true` behind the boundary: it is a capability question, not
-            # work, so it gets the same plumbing bound as a local Git metadata query.
-            timeout=GIT_PLUMBING_TIMEOUT_SECONDS,
-        )
+        # Qualify the operation needed by no-clobber publication, not merely SBPL syntax.
+        # Failure here is an environment refusal before allocation or any product test.
+        # This temporary directory is not a checkout or another workspace backend.
+        with tempfile.TemporaryDirectory(prefix="scratch-link-capability-") as root:
+            probe = subprocess.run(
+                _sandboxed_child_command(
+                    os.fspath(_CHILD_SANDBOX_EXECUTABLE),
+                    Path(root),
+                    (
+                        sys.executable,
+                        "-I",
+                        "-B",
+                        "-c",
+                        "import os; from pathlib import Path; "
+                        "Path('source').write_bytes(b'publication'); "
+                        "os.link('source', 'published'); "
+                        "assert Path('published').read_bytes() == b'publication'",
+                    ),
+                ),
+                cwd=root,
+                check=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                close_fds=True,
+                # A capability question, not product work: use the plumbing bound.
+                timeout=GIT_PLUMBING_TIMEOUT_SECONDS,
+            )
     except subprocess.TimeoutExpired as error:
         raise ScratchWorkspaceSafetyError(
             "native sandbox-exec did not answer the managed child profile probe within "
@@ -2132,7 +2145,8 @@ def _child_sandbox_executable() -> str:
                 "generic child probes cannot nest the native filesystem-write boundary"
             )
         raise ScratchWorkspaceSafetyError(
-            "native sandbox-exec rejected the managed child profile: "
+            "environment-hard-link-capability: native sandbox-exec rejected the "
+            "managed child profile or contained publication: "
             f"{probe.stderr.strip()}"
         )
     return os.fspath(_CHILD_SANDBOX_EXECUTABLE)

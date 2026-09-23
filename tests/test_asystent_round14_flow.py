@@ -199,6 +199,50 @@ class AsystentRound14FlowTests(unittest.TestCase):
             )
             self.assertEqual(preflight["attempted_cards"], actual["dirty"])
 
+            # Whole-attempt prerequisites never become this wave's writer scope.
+            # This is synthetic admission inside this clone, not Asystent consent.
+            context_path = Path(temporary) / "attempt.json"
+            context_path.write_text(json.dumps(preflight))
+            with self.assertRaisesRegex(round_evidence.RoundEvidenceError, "IV-16"):
+                round_evidence.repair_feasibility(
+                    root, GUIDE, HEAD_REPORT, supplement, ["IMPL-108"]
+                )
+            declaration = round_evidence.declare(
+                root / GUIDE,
+                1,
+                [
+                    {
+                        "agent": "Agent 1",
+                        "runtime": "claude",
+                        "record": "synthetic.jsonl",
+                        "arguments": {"model": "claude-opus-5", "effort": "high"},
+                    }
+                ],
+                Path(temporary) / "declaration.json",
+                ["IMPL-108"],
+                verification=HEAD_REPORT,
+                measurement_repairs=supplement,
+                attempt_context=context_path,
+            )
+            self.assertEqual(
+                [row["agent"] for row in declaration["agents"]], ["Agent 1"]
+            )
+            for invalid in (None, [], ["IMPL-108", "IMPL-108"], ["IMPL-999"]):
+                with (
+                    self.subTest(cards=invalid),
+                    self.assertRaises(round_evidence.RoundEvidenceError),
+                ):
+                    round_evidence.repair_dispatch_context(
+                        root, GUIDE, HEAD_REPORT, supplement, invalid, context_path
+                    )
+            tampered = dict(preflight, attempted_cards=[f"{GUIDE}#IMPL-108"])
+            context_path.write_text(json.dumps(tampered))
+            with self.assertRaises(round_evidence.RoundEvidenceError):
+                round_evidence.repair_dispatch_context(
+                    root, GUIDE, HEAD_REPORT, supplement, ["IMPL-108"], context_path
+                )
+            context_path.write_text(json.dumps(preflight))
+
             machine, resumed = round_close.resume_machine(
                 root=root, guide=GUIDE, verification=HEAD_REPORT, ledger=root / LEDGER
             )
@@ -323,6 +367,12 @@ class AsystentRound14FlowTests(unittest.TestCase):
             (root / next_ledger).write_text(ledger_text)
             self.commit(root)
             final = self.public_resume(root, verify, next_ledger)
+            with self.assertRaisesRegex(
+                round_evidence.RoundEvidenceError, "attempt context"
+            ):
+                round_evidence.repair_dispatch_context(
+                    root, GUIDE, verify, supplement, ["IMPL-108"], context_path
+                )
             self.assertEqual(
                 (final["spent_rounds"], final["round_bound"], final["next_attempt"]),
                 (15, 15, None),

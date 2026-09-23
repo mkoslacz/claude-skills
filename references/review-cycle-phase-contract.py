@@ -1352,6 +1352,10 @@ class RepairMeasurementCorrection:
     dependency_evidence: str | None = None
     finding_identity: str | None = None
     verification_head: str | None = None
+    historical_closure: str | None = None
+    execution_owner: str | None = None
+    goal_doc: str | None = None
+    goal_sha256: str | None = None
 
     def __post_init__(self) -> None:
         _exact_markdown_path(self.supplement, kind="measurement repair supplement")
@@ -1372,6 +1376,28 @@ class RepairMeasurementCorrection:
                 raise EvidenceViolation(f"measurement repair requires exact {label}")
         if self.preserved_acceptance != REPAIR_MEASUREMENT_PRESERVATION:
             raise ScopeViolation("measurement repair cannot weaken product acceptance")
+        historical = (
+            self.historical_closure,
+            self.execution_owner,
+            self.goal_doc,
+            self.goal_sha256,
+        )
+        if any(value is not None for value in historical):
+            if not all(type(value) is str and value.strip() for value in historical):
+                raise EvidenceViolation(
+                    "historical reader needs closure, owner and unchanged Goal"
+                )
+            assert self.historical_closure is not None and self.goal_doc is not None
+            _exact_markdown_path(
+                self.historical_closure, kind="historical reader closure"
+            )
+            _exact_markdown_path(self.goal_doc, kind="historical reader Goal")
+            if not re.fullmatch(r"[0-9a-f]{64}", self.goal_sha256 or ""):
+                raise EvidenceViolation("historical reader needs exact Goal digest")
+            if self.dependency_card is not None:
+                raise ScopeViolation(
+                    "historical reader has an execution owner, not an invented dependency card"
+                )
         dependency = (
             self.dependency_card,
             self.dependency_source,
@@ -4449,6 +4475,21 @@ class DeliveryPhaseMachine:
                 raise EvidenceViolation(
                     "measurement correction requires the exact independent verification head"
                 )
+            if correction.historical_closure is not None:
+                context = self._terminal_context
+                if (
+                    context is None
+                    or (correction.goal_doc, correction.goal_sha256)
+                    != (context.goal_doc, context.goal_sha256)
+                    or correction.source.rpartition("#")[0]
+                    not in self.pointers.root_sources
+                    or correction.card in self.target_cards
+                    or correction.source in self.target_findings
+                ):
+                    raise ScopeViolation(
+                        "historical reader must preserve original Goal acceptance outside recovery cards"
+                    )
+                continue
             if correction.dependency_card is not None:
                 if (
                     correction.dependency_card not in exact_attempted_cards

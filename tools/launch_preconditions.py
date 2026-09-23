@@ -570,6 +570,11 @@ def assert_verifier_readiness(metadata: Mapping[str, Any]) -> None:
     existing route. This checks the original report mechanically, never runs a
     probe or substitutes a semantic verdict.
     """
+    if "terminal_owner" in metadata:
+        from tools.terminal_owner import validate_context
+
+        validate_context(dict(metadata))
+        return
     from tools import report_preflight
     from tools.round_evidence import git
 
@@ -747,6 +752,11 @@ def record_launch(
         metadata.get("cards"),
         verification=metadata.get("verification"),
         measurement_repairs=metadata.get("measurement_repairs"),
+        attempt_context=(
+            Path(metadata["attempt_context"])
+            if metadata.get("attempt_context") is not None
+            else None
+        ),
     )
 
 
