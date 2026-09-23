@@ -531,11 +531,11 @@ into a recipe: `resolve_codex_pair('probe', 'default', <catalogue>)` is that res
 A probe or a read-only listing launches with a probe context that names no guide wave: its
 `task_class` is that probe class, its pair is resolved through the resolver above, and its call
 is recorded with `provenance` naming the probe, no wave being declared because a probe has none.
-A protected verifier instead uses a guide-less `verification` context: argv and context name
-`orchestrator_runtime`, the context also names `execution_runtime`, and the registry admits the
-same-family pair before log or socket access. Its call has `provenance: verification`, no agent,
-wave or declaration. The terminal driver supports same-family Claude CLI and Codex owners;
-its phase-machine contract owns collection, timeout recovery and host-only gates.
+A protected verifier uses a guide-less `verification` context: argv and context name
+`orchestrator_runtime`; context also names `execution_runtime`. Before log/socket access, the
+registry admits only same-family pairs. Calls use `provenance: verification`, with no agent, wave
+or declaration. The terminal driver supports Claude CLI and Codex; its phase-machine contract
+owns collection, timeout recovery and host-only gates.
 
 **A delegated runtime never commits, and the orchestrating session commits on its behalf.** A
 linked worktree's `.git` is a pointer file whose index lock resolves to

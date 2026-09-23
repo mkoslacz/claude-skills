@@ -99,8 +99,8 @@ Record every open target `IV-nn` in `O(n)`. While measured dirty cards remain, r
 same-guide selection first; the IV stays open. Only after those cards are clean may the oracle
 admit the exact IV guide.
 
-If reader defects occur, follow `references/measurement-corrections.md`: fresh adjudication covers
-legacy closures. Run `repair-preflight` before workers and verified-owner dependencies; forward
+If reader defects occur, follow `references/measurement-corrections.md` for fresh legacy-closure
+adjudication. Run `repair-preflight` before workers and verified-owner dependencies. Forward
 `--verification`/`--measurement-repairs` to plan/launch/close. Refusal blocks; permission closes no IV.
 Retain the preflight JSON as `--attempt-context` through plan/launch/close when a prerequisite
 belongs to another worker. It revalidates the whole admitted attempt; explicit `--cards` remains

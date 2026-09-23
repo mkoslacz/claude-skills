@@ -107,7 +107,7 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
     ),
     "impl-verify/SKILL.md": (
         5,
-        "c0c72214553ce0675a54c239001ad8a074350c7949ba4b373a174caacbdd22f0",
+        "807f10a8639b1fa64fd7dac2f02d8ae99ca416c6c9a9588b61df4ec3dc58d999",
     ),
     "ingest-learnings/SKILL.md": (
         5,
