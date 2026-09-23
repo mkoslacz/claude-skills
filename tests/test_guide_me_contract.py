@@ -7,6 +7,8 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = (ROOT / "guide-me" / "SKILL.md").read_text(encoding="utf-8")
@@ -353,6 +355,9 @@ class GuideMeContractTests(unittest.TestCase):
             with self.subTest(conflict=conflict):
                 selected, _ = parse_answer_lines("D1-D\n" + conflict, decisions)
                 self.assertEqual(set(selected), {"D1"})
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_reply_instructions_answer_questions_and_bind_real_consent(self) -> None:
         normalized_skill = normalized(SKILL)
         for obligation in (
             "questions or explanations are retained and answered",

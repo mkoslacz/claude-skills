@@ -1566,11 +1566,14 @@ print(json.dumps({'publication': 'PASS', 'protected_attempts': len(attempts)}))
         sys.platform == "darwin", "the managed child boundary is macOS-only"
     )
     def test_public_probe_runner_measures_hard_link_publication_failure(self) -> None:
-        (self.repository / "publication.py").write_text(
+        source = (
             "import os\n"
             "def publish(source, destination):\n"
             "    os.link(source, destination)\n"
-            "    return True\n",
+            "    return True\n"
+        )
+        (self.repository / "publication.py").write_text(
+            source,
             encoding="utf-8",
         )
         (self.repository / "test_publication.py").write_text(
@@ -1635,7 +1638,7 @@ print(json.dumps({'publication': 'PASS', 'protected_attempts': len(attempts)}))
         self.assertEqual(result["verdict"], "match", result)
         self.assertEqual(result["reddened"], ["test_publication"])
         self.assertTrue(evidence["owner_closeout"]["clean"])
-        self.assertIn("return True", (self.repository / "publication.py").read_text())
+        self.assertEqual((self.repository / "publication.py").read_text(), source)
 
     def test_managed_context_closes_standalone_operations_and_guards_git_admin(
         self,

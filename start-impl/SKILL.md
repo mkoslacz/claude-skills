@@ -130,7 +130,7 @@ only a failed remainder against different evidence.
 
 ### Invocation-interface gate — open
 
-The three-argument form is **active** since 2026-08-08: both
+The three-argument form above is **active**. Its gate opened on 2026-08-08: both
 `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02` and
 `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-03` are independently
 `verified` in

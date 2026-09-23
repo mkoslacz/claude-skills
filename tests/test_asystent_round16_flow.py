@@ -102,3 +102,124 @@ class AsystentRound16FlowTests(unittest.TestCase):
             command("git", "-C", str(SOURCE_ROOT), "status", "--porcelain=v1").stdout,
             before,
         )
+
+    def test_report2234_supplement2255_dispatches_only108_from_full_attempt_context(
+        self,
+    ) -> None:
+        """All admission output is synthetic and remains in this disposable clone."""
+
+        def command(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(args, capture_output=True, text=True, check=False)
+
+        def git(root: Path, *args: str) -> str:
+            result = command(
+                "git", "-c", f"core.hooksPath={os.devnull}", "-C", str(root), *args
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.strip()
+
+        source_head = git(SOURCE_ROOT, "rev-parse", "HEAD")
+        source_status = git(
+            SOURCE_ROOT, "status", "--porcelain=v1", "--untracked-files=all"
+        )
+        historical_pin = git(SOURCE_ROOT, "rev-parse", "b6d69e1^{commit}")
+        self.assertEqual(historical_pin, "b6d69e1975dce183e8069c6bbd357d2c5bf409d0")
+        report = GUIDE.replace(".md", "-verify-report-20260922-2234.md")
+        supplement = PREFIX + "i1-alpha-recovery-measurement-repair-20260922-2255.md"
+        ledger = "docs/cycle-state/review-cycle-delivery-20260920-1531-ledger-20260920-1531.md"
+        with tempfile.TemporaryDirectory(
+            prefix="plumbrule-round16-split-fixture-"
+        ) as directory:
+            temporary = Path(directory).resolve()
+            root = temporary / "fixture"
+            cloned = command(
+                "git",
+                "-c",
+                f"core.hooksPath={os.devnull}",
+                "clone",
+                "--shared",
+                "--quiet",
+                str(SOURCE_ROOT),
+                str(root),
+            )
+            self.assertEqual(cloned.returncode, 0, cloned.stderr)
+            git(root, "checkout", "--quiet", "--detach", historical_pin)
+            evidence = (str(sys.executable), str(TOOLKIT / "tools/round_evidence.py"))
+            preflight = command(
+                *evidence,
+                "repair-preflight",
+                "--root",
+                str(root),
+                "--guide",
+                GUIDE,
+                "--verification",
+                report,
+                "--ledger",
+                str(root / ledger),
+                "--supplement",
+                supplement,
+                "--cards",
+                "IMPL-108,IMPL-110,IMPL-111",
+            )
+            self.assertEqual(preflight.returncode, 0, preflight.stderr)
+            admitted = json.loads(preflight.stdout)
+            self.assertTrue(admitted["launch_admitted"])
+            self.assertEqual(
+                admitted["attempted_cards"],
+                [f"{canonical_ref(GUIDE)}#IMPL-{number}" for number in (108, 110, 111)],
+            )
+            self.assertEqual(
+                (admitted["state"]["spent_rounds"], admitted["state"]["round_bound"]),
+                (15, 16),
+            )
+            context = temporary / "SYNTHETIC-attempt-context.json"
+            context.write_text(preflight.stdout)
+            calls = temporary / "SYNTHETIC-calls.json"
+            calls.write_text(
+                json.dumps(
+                    [
+                        {
+                            "agent": "Agent 1",
+                            "runtime": "claude",
+                            "record": "synthetic-only.jsonl",
+                            "arguments": {"model": "claude-opus-5", "effort": "high"},
+                        }
+                    ]
+                )
+            )
+            output = temporary / "SYNTHETIC-declaration.json"
+            arguments = (
+                *evidence,
+                "declare",
+                "--guide",
+                str(root / GUIDE),
+                "--wave",
+                "1",
+                "--calls",
+                str(calls),
+                "--output",
+                str(output),
+                "--verification",
+                report,
+                "--measurement-repairs",
+                supplement,
+                "--attempt-context",
+                str(context),
+            )
+            declared = command(*arguments, "--cards", "IMPL-108")
+            self.assertEqual(declared.returncode, 0, declared.stderr)
+            result = json.loads(output.read_text())
+            self.assertEqual([row["agent"] for row in result["agents"]], ["Agent 1"])
+            refused = command(*arguments)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertEqual(
+                refused.stderr.strip(),
+                "round evidence blocked: repair dispatch requires explicit nonempty --cards",
+            )
+            self.assertEqual(git(root, "rev-parse", "HEAD"), historical_pin)
+            self.assertEqual(git(root, "status", "--porcelain=v1"), "")
+        self.assertEqual(git(SOURCE_ROOT, "rev-parse", "HEAD"), source_head)
+        self.assertEqual(
+            git(SOURCE_ROOT, "status", "--porcelain=v1", "--untracked-files=all"),
+            source_status,
+        )

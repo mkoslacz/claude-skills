@@ -76,7 +76,11 @@ class HistoricalReaderCorrectionTests(unittest.TestCase):
         row = rows[0]
         self.assertEqual(row["card"], f"{self.ORIGINAL}#IMPL-78")
         self.assertEqual(row["historical_closure"], self.closure)
-        self.assertIn("recalc=same_source_id", row["adopted_reading"])
+        self.assertEqual(
+            row["adopted_reading"],
+            "Correct only the instruction-triggered work census. Keep at_target unchanged "
+            "and repair recalc=same_source_id as product work.",
+        )
         projected = evidence.effective_repair_guide(before, rows)
         self.assertEqual(
             evidence.plan_ownership(projected, 1)["Agent 1"],

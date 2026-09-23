@@ -10773,6 +10773,7 @@ class DecisionBlockHeadingTests(unittest.TestCase):
         )
 
 
+@assertion_subject(PROSE_CONTRACT_SUBJECT)
 class VerificationMechanismObligationsTests(unittest.TestCase):
     """Instruction regression only; real caller judgments are measured separately.
 

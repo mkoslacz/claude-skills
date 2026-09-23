@@ -445,6 +445,7 @@ without one is a defect its reader names.
 | integrate the round and render its implementation report | `<resolved-toolkit>/tools/round_close.py integrate` and `report` |
 | write the stage-table row and the `O(n)` observation | `<resolved-toolkit>/tools/round_close.py stage-row` and `observe` |
 | render the after-stage progress display from committed artifacts | `<resolved-toolkit>/tools/round_close.py progress` |
+| launch and receive the independent terminal owner | `<resolved-toolkit>/tools/round_close.py terminal`, backed by `<resolved-toolkit>/tools/terminal_owner.py` |
 | bind the round's four behavioural judgments and comment decisions to the reviewed diff | `<resolved-toolkit>/tools/review_evidence.py` |
 | commit a writer's, the integrator's or the final wave's verbatim bytes past the source hook | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py --commit-index` |
 | retain the round's records and replay them on resume | `<resolved-toolkit>/tools/round_close.py retain` and `replay` |
