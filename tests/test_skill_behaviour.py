@@ -3253,7 +3253,8 @@ class ContextCostTests(unittest.TestCase):
 
         The two files and their claimed figures are read from the entry the reader
         actually parses — `component_claims` over the NEWEST `current_remeasure`
-        entry — never from literals. Hard-coded literals made this test silently
+        entry; a one-file change adds a measured unchanged control. Hard-coded literals
+        made this test silently
         vacuous the first time a round re-recorded: the strings still existed
         further down the accumulated narrative, so `str.replace` succeeded, but the
         reader had moved on to a newer entry and the mutation reached nothing.
@@ -3267,14 +3268,29 @@ class ContextCostTests(unittest.TestCase):
             for path, (before, after) in claims.items()
             if after != before
         )
-        self.assertGreaterEqual(
-            len(movers), 2, f"the newest entry claims fewer than two movers: {claims}"
-        )
+        self.assertTrue(movers, f"the newest entry claims no moving input: {claims}")
+        control = copy.deepcopy(self.budget)
+        if len(movers) == 1:
+            # A one-file repair is valid. Supply a measured unchanged input as the
+            # second control claim, then misattribute the real delta to it below.
+            commit = PROVENANCE_COMMIT.findall(str(control[MEASURED_AT_COMMIT]))[0]
+            measured = context_budget_rerecord.measure_commit(ROOT, commit)
+            path, size = next(
+                (path, size)
+                for spec in control["families"].values()
+                for path, size in sorted(
+                    measured.paths[spec["measured_max_skill"]].items()
+                )
+                if path not in claims
+            )
+            control[CURRENT_REMEASURE] += f"; `{path}` +0 B ({size:,} -> {size:,})"
+            movers.append((path, size, size))
+        self.assertEqual(current_remeasure_component_defects(control), [])
         (first, first_before, first_after), (second, second_before, second_after) = (
             movers[0],
             movers[1],
         )
-        mutated = copy.deepcopy(self.budget)
+        mutated = copy.deepcopy(control)
         entry = str(mutated[CURRENT_REMEASURE])
         # Swap which file carries which delta, leaving both claims well-formed.
         # Round 29 re-record: the second mover shrank (references/review-areas.md
@@ -3290,7 +3306,7 @@ class ContextCostTests(unittest.TestCase):
             f"({second_before:,} -> {second_before + first_after - first_before:,})",
         )
         self.assertNotEqual(
-            entry, str(mutated[CURRENT_REMEASURE]), "the swap reached no claim"
+            entry, str(control[CURRENT_REMEASURE]), "the swap reached no claim"
         )
         mutated[CURRENT_REMEASURE] = entry
         defects = current_remeasure_component_defects(mutated)

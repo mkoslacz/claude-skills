@@ -203,6 +203,8 @@ scratch inventory and execution, and require complete TAP summaries with every u
 - A repeatable artifact carries a minute stamp, never a day stamp — a same-day rerun would otherwise
   rewrite a committed artifact and deadlock against the immutability guard.
 - Preserve user changes in a dirty worktree and avoid broad destructive Git commands.
+- Installed skills resolve through symlinks to this checkout. Edit the toolkit in an isolated
+  worktree and integrate after its required local gate passes; active runs retain their pinned version.
 - For large reviews or guide execution, follow the skill's explicit parallelization plan.
 - Keep generated caches outside the repository when practical.
 - `references/gate-depth.md` owns the `fast`, `wave` and `full` test-depth contract. The concurrent

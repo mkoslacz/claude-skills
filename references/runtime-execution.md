@@ -837,55 +837,56 @@ Capability requirements work the same way. `**Requires:** isolated workspace` me
 would otherwise be written by two agents at once; if the runtime cannot provide isolation, use the
 shared-directory path below or move the card into its own guide execution wave — do not ignore it.
 
-## Advisory calibration (measured 2026-08-03; Codex route amended 2026-08-15; model update 2026-09-22)
+## Advisory calibration (measured 2026-08-03; model update 2026-09-22; profile and family routing updated 2026-09-24)
 
 This advisory names models. Step 2's enumerated values always win: use the strongest match,
 record degradation in the implementation report; revisit on new families.
 
 Opus 5.5 needs client v2.1.280+. Use its ID below or pin
 `ANTHROPIC_DEFAULT_OPUS_MODEL`; check the `opus` alias and native record against it.
-Admission/mismatch rules apply. Efforts retained, not remeasured; API default is `medium`.
+Admission/mismatch rules apply. The API default is `medium`; the table pins explicit efforts for
+each tier and profile.
 
-| Tier | Claude family ($/MTok in/out) | GPT-5.6 family ($/MTok in/out) |
+| Tier | Claude family ($/MTok in/out) | GPT-6 family ($/MTok in/out) |
 |---|---|---|
-| `high` | Opus 5.5 at `xhigh` ($4/$20; `claude-opus-5-5`) or Fable 5 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (`default`; active 2026-08-15 Codex API: `ultra`; $5/$30) → Astra at its strongest accepted effort (`promoted`) |
-| `standard` | Sonnet 5 at `xhigh` (`default`; $3/$15) → Opus 5.5 at `medium` (`promoted`) | Luna at its strongest accepted effort (`default`) → Terra at its strongest accepted effort (`promoted`) |
-| `economy` | Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low` | Luna at its strongest accepted effort |
+| `high` | Opus 5.5 at `max` ($4/$20; `claude-opus-5-5`) or Fable 5 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (`default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
+| `standard` | Sonnet 5 at `xhigh` (`default`; $2/$10) → Opus 5.5 at `xhigh` (`promoted`) | Luna at its strongest accepted effort (`default`; $0.10/$0.50) → Sol at its strongest accepted effort (`promoted`; $2/$10) |
+| `economy` | Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low` | Luna at its strongest accepted effort ($0.10/$0.50) |
 
-### Delegated Codex CLI calibration (measured 2026-09-05)
+### Delegated Codex CLI calibration (historical catalogue measured 2026-09-05; GPT-6 routing updated 2026-09-24)
 
-The measured `model/list` catalogue contains seven models: `gpt-6-astra` (the catalogue default),
+The historical measured `model/list` catalogue contained seven models: `gpt-6-astra` (the catalogue
+default),
 `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4-mini`, and
-`gpt-5.3-codex-spark`. Astra, Sol, and Terra accept `low`, `medium`, `high`, `xhigh`, `max`, and
-`ultra`; Luna accepts through `max`; the final three accept through `xhigh`.
+`gpt-5.3-codex-spark`. That snapshot measured `gpt-6-astra`, but predates the GPT-6 Sol and Luna
+routes below; it does not establish their availability or accepted effort values in a later Codex
+CLI session. The current target identifiers are `gpt-6-astra`, `gpt-6-sol`, and `gpt-6-luna`.
+Resolve each selected model and effort against that dispatch's complete live `model/list`; an absent
+model or effort is a named refusal, not a fallback.
 
-Resolve this catalogue through the advisory table's GPT-5.6 column and Step 2's live enumeration:
-`high` routes Sol at its strongest accepted effort (currently `ultra`) → Astra at its strongest
-accepted effort, `standard` routes Luna →
-Terra, and `economy` routes to Luna. The catalogue-default label on Astra does not override that
-table. Preflight every resolved pair against the current complete catalogue; an absent model or
-effort is a named refusal, not an inherited fallback, and the round record carries the exact effort
-token accepted at launch. A Codex in-session multi-agent launch may expose child `model` and
+Resolve the GPT-6 targets through the advisory table's GPT-6 column and Step 2's live enumeration:
+`high` routes Sol → Astra, `standard` routes Luna → Sol, and `economy` routes to Luna. The
+catalogue-default label on Astra does not override that table. The round record carries the exact
+effort token accepted at launch. A Codex in-session multi-agent launch may expose child `model` and
 `reasoning` selectors per sub-task; use those coordinates only through Step 2's live capability and
 resolution rules, and the code-owned resolver, the grants and the evidence contract admit each
 child on the binding `## Delegated execution` states.
 
 - Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5 `xhigh` → sole
-  retry Opus 5.5 `medium`; promoted starts on Opus 5.5 `medium` → sole retry high/Opus 5.5 `xhigh`.
-  Codex: default Luna → sole retry Terra; promoted starts on Terra → sole retry high/Sol.
-- The active Codex collaboration API on 2026-08-15 exposed Luna through `max` and Terra/Sol through
-  `ultra`. Enumerate again before launch: operator shorthand such as “ultra” means the strongest
-  accepted profile, not permission to send a literal value the selected model rejects. Record the
-  effort token used.
+  retry Opus 5.5 `xhigh`; promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 `max`.
+  Codex: default Luna → sole retry Sol; promoted starts on Sol → sole retry high/Astra.
+- GPT-6 effort values are read from the active Codex call or `model/list`; do not carry the 2026-09-05
+  GPT-5.6 effort catalogue forward. Record the exact effort token used.
 - A runtime exposing neither family follows the generic rule: strongest available option,
   degradation recorded.
 - **Within a row, the first-listed combination is the default unless an ordered promoted rung is
   shown.** Pick another alternative only for a named reason and record it with the resolved
   combination. A prior `failed` attempt is evidence, not prediction: it selects the next calibrated
-  rung described above. At `high`, that buys `Fable 5 xhigh/high` over `Opus 5.5 xhigh`; for Sol it
+  rung described above. At `high`, that buys `Fable 5 xhigh/high` over `Opus 5.5 max`; for Sol it
   buys the strongest accepted effort only when the initial call was constrained below it. A Sol
   call already at the strongest accepted effort promotes to Astra at its strongest accepted
-  effort, the `high` row's own next calibrated rung. The only other
+  effort, the `high` row's own next calibrated rung. A failure at the top/Astra rung stays failed.
+  The only other
   route to either high-row alternative is a card genuinely architectural or structurally unusual,
   or carrying complexity a careful reading cannot dissolve — redesigning a guard or a lifecycle
   contract is the worked example; being important, depended on, or verifying someone else's work

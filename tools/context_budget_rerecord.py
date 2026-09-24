@@ -453,9 +453,8 @@ def _advanced_provenance_budget(
     """Advance the pair to a commit that already carries the recorded maxima.
 
     The window is Git-derived: the previous commit touching the fixture through the
-    committed ``head``. A minimum of two real moving components retains the existing
-    mutation-reader floor; this command cannot turn an empty or one-file observation
-    into new provenance.
+    committed ``head``. One changed mandatory input is a valid measurement window;
+    an empty window cannot establish new provenance.
     """
     previous = _fixture_commit_before(root, head)
     previous_budget = _budget_at_commit(root, previous)
@@ -475,10 +474,10 @@ def _advanced_provenance_budget(
     clause = component_clause(before, measured, maximum_skills)
     claims = component_claims(clause)
     movers = [path for path, (was, now) in claims.items() if was != now]
-    if len(movers) < 2:
+    if not movers:
         raise Refusal(
-            "--advance-provenance requires at least two measured mandatory-path "
-            f"movers in the actual {previous[:7]}..{head[:7]} Git window; found "
+            "--advance-provenance requires at least one measured mandatory-path "
+            f"mover in the actual {previous[:7]}..{head[:7]} Git window; found "
             f"{len(movers)}"
         )
 

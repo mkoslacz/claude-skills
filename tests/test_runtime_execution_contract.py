@@ -693,33 +693,32 @@ DELEGATED_LAUNCH_ROUTE_CLAUSES = (
 
 DELEGATED_CATALOGUE_CLAUSES = (
     (
-        "seven-model catalogue",
-        "The measured `model/list` catalogue contains seven models: `gpt-6-astra` "
-        "(the catalogue default), `gpt-5.6-sol`, `gpt-5.6-terra`, "
-        "`gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4-mini`, and "
-        "`gpt-5.3-codex-spark`. Astra, Sol, and Terra accept `low`, `medium`, "
-        "`high`, `xhigh`, `max`, and `ultra`; Luna accepts through `max`; the final "
-        "three accept through `xhigh`.",
+        "historical seven-model catalogue and current targets",
+        "The historical measured `model/list` catalogue contained seven models: "
+        "`gpt-6-astra` (the catalogue default), `gpt-5.6-sol`, `gpt-5.6-terra`, "
+        "`gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4-mini`, and `gpt-5.3-codex-spark`. "
+        "That snapshot measured `gpt-6-astra`, but predates the GPT-6 Sol and Luna "
+        "routes below; it does not establish their availability or accepted effort "
+        "values in a later Codex CLI session. The current target identifiers are "
+        "`gpt-6-astra`, `gpt-6-sol`, and `gpt-6-luna`. Resolve each selected model "
+        "and effort against that dispatch's complete live `model/list`; an absent "
+        "model or effort is a named refusal, not a fallback.",
     ),
     (
-        "GPT-5.6 advisory routing",
-        "Resolve this catalogue through the advisory table's GPT-5.6 column and "
-        "Step 2's live enumeration: `high` routes Sol at its strongest accepted "
-        "effort (currently `ultra`) → Astra at its strongest accepted effort, "
-        "`standard` routes Luna → Terra, and `economy` "
-        "routes to Luna. The catalogue-default label on Astra does not override that "
-        "table. Preflight every resolved pair against the current complete catalogue; "
-        "an absent model or effort is a named refusal, not an inherited fallback, and "
-        "the round record carries the exact effort token accepted at launch. A Codex "
-        "in-session multi-agent launch may expose child `model` and `reasoning` "
-        "selectors per sub-task; use those coordinates only through Step 2's live "
-        "capability and resolution rules, and the code-owned resolver, the grants and "
-        "the evidence contract admit each child on the binding "
-        "`## Delegated execution` states.",
+        "GPT-6 advisory routing",
+        "Resolve the GPT-6 targets through the advisory table's GPT-6 column and "
+        "Step 2's live enumeration: `high` routes Sol → Astra, `standard` routes Luna "
+        "→ Sol, and `economy` routes to Luna. The catalogue-default label on Astra "
+        "does not override that table. The round record carries the exact effort "
+        "token accepted at launch. A Codex in-session multi-agent launch may expose "
+        "child `model` and `reasoning` selectors per sub-task; use those coordinates "
+        "only through Step 2's live capability and resolution rules, and the "
+        "code-owned resolver, the grants and the evidence contract admit each child "
+        "on the binding `## Delegated execution` states.",
     ),
 )
 DELEGATED_SINGLE_MODEL_PREMISE = re.compile(
-    r"\b(?:one|single) model\b|`gpt-6-astra` alone", re.IGNORECASE
+    r"\b(?:one|single) model\b|`gpt-6-(?:astra|sol|luna)` alone", re.IGNORECASE
 )
 
 ROUND_DELIVERY_CONTRACT_CLAUSES = (
@@ -4998,7 +4997,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         self.assertEqual(top_level_runtime_pointer_defects(claude, agents), [])
         missing = claude.replace("references/runtime-execution.md", "runtime adapter")
         self.assertNotEqual(top_level_runtime_pointer_defects(missing, agents), [])
-        duplicated = agents + "\nstandard/default routes to Luna, then Terra.\n"
+        duplicated = agents + "\nstandard/default routes to Luna, then Sol.\n"
         self.assertNotEqual(top_level_runtime_pointer_defects(claude, duplicated), [])
 
 
@@ -7293,7 +7292,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         body = section_body(reference, str(heading))
         collapsed_body = " ".join(body.split())
         self.assertIn("Claude family", body)
-        self.assertIn("GPT-5.6 family", body)
+        self.assertIn("GPT-6 family", body)
         self.assertIn("no `effort` parameter; sending one errors", body)
         header, rows = markdown_table(body, "Tier")
         self.assertEqual(len(rows), 3, rows)
@@ -7301,11 +7300,11 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         expected_bindings = {
             "Claude family ($/MTok in/out)": (
                 ("default", "Sonnet 5 at `xhigh`"),
-                ("promoted", "Opus 5.5 at `medium`"),
+                ("promoted", "Opus 5.5 at `xhigh`"),
             ),
-            "GPT-5.6 family ($/MTok in/out)": (
+            "GPT-6 family ($/MTok in/out)": (
                 ("default", "Luna at its strongest accepted effort"),
-                ("promoted", "Terra at its strongest accepted effort"),
+                ("promoted", "Sol at its strongest accepted effort"),
             ),
         }
         for runtime_column, expected in expected_bindings.items():
@@ -7320,10 +7319,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                 for (_, rung), (_, combination) in zip(rungs, expected, strict=True):
                     self.assertIn(combination, rung)
         gpt_high = table_rows(body)["`high`"]
-        self.assertIn("Sol at its strongest accepted effort", gpt_high)
-        self.assertIn("`ultra`", gpt_high)
+        self.assertIn("Astra at its strongest accepted effort", gpt_high)
         self.assertIn(
-            "Luna through `max` and Terra/Sol through `ultra`", collapsed_body
+            "GPT-6 effort values are read from the active Codex call", collapsed_body
         )
         self.assertNotIn("deliberately skipped", body)
         self.assertIn("enumerated", body)
@@ -7341,12 +7339,12 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("`standard`", by_tier)
         economy = by_tier["`economy`"]
         claude = economy[header.index("Claude family ($/MTok in/out)")]
-        codex = economy[header.index("GPT-5.6 family ($/MTok in/out)")]
+        codex = economy[header.index("GPT-6 family ($/MTok in/out)")]
         self.assertEqual(
             claude,
             "Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low`",
         )
-        self.assertEqual(codex, "Luna at its strongest accepted effort")
+        self.assertEqual(codex, "Luna at its strongest accepted effort ($0.10/$0.50)")
         self.assertNotRegex(codex, r"`(?:low|medium|high|xhigh|max)`")
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -7471,24 +7469,24 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             ladders,
             {
                 "Claude": (
-                    "default Sonnet 5 `xhigh` → sole retry Opus 5.5 `medium`",
-                    "promoted starts on Opus 5.5 `medium` → sole retry high/Opus 5.5 "
-                    "`xhigh`",
+                    "default Sonnet 5 `xhigh` → sole retry Opus 5.5 `xhigh`",
+                    "promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 "
+                    "`max`",
                 ),
                 "Codex": (
-                    "default Luna → sole retry Terra",
-                    "promoted starts on Terra → sole retry high/Sol",
+                    "default Luna → sole retry Sol",
+                    "promoted starts on Sol → sole retry high/Astra",
                 ),
             },
         )
 
         contradictory = reference.replace(
-            "Codex: default Luna → sole retry Terra; promoted starts on Terra → sole "
-            "retry high/Sol.",
-            "Claude: default Sonnet 5 `xhigh` → sole retry high/Opus 5.5 `xhigh`; "
-            "promoted starts on Opus 5.5 `medium` → sole retry high/Opus 5.5 `xhigh`. "
-            "Codex: default Luna → sole retry Terra; promoted starts on Terra → sole "
-            "retry high/Sol.",
+            "Codex: default Luna → sole retry Sol; promoted starts on Sol → sole "
+            "retry high/Astra.",
+            "Claude: default Sonnet 5 `xhigh` → sole retry high/Opus 5.5 `max`; "
+            "promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 `max`. "
+            "Codex: default Luna → sole retry Sol; promoted starts on Sol → sole "
+            "retry high/Astra.",
         )
         _, contradictory_defects = standard_retry_ladders(contradictory)
         self.assertIn(
@@ -7497,10 +7495,10 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
 
         alternate_bullet = reference.replace(
-            "- The active Codex collaboration API",
+            "- A runtime exposing neither family",
             "- Contradictory override: a Claude `standard/default` card may instead "
             "be re-attempted with Sonnet 5 at `xhigh`.\n"
-            "- The active Codex collaboration API",
+            "- A runtime exposing neither family",
             1,
         )
         _, alternate_defects = standard_retry_ladders(alternate_bullet)
@@ -8716,12 +8714,15 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     ),
                     [f"the delegated Codex calibration omits the {label}"],
                 )
-        planted = reference.replace(
-            "### Delegated Codex CLI calibration (measured 2026-09-05)",
-            "### Delegated Codex CLI calibration (measured 2026-09-05)\n\n"
-            "This account offers one model.",
-            1,
+        heading = next(
+            line
+            for line in reference.splitlines()
+            if line.startswith("### Delegated Codex CLI calibration (")
         )
+        planted = reference.replace(
+            heading, heading + "\n\nThis account offers one model.", 1
+        )
+        self.assertNotEqual(planted, reference)
         self.assertIn(
             "the delegated Codex calibration restores a single-model premise",
             delegated_catalogue_defects(planted),

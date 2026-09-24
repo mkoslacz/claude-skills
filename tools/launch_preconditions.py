@@ -183,20 +183,19 @@ def _calibration_model_ids(contract: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(_CALIBRATION_MODEL_ID.findall(sections[0])))
 
 
-def _calibration_model_id(contract: str, display_name: str) -> str:
+def _calibration_model_id(contract: str, family_prefix: str, display_name: str) -> str:
     """Bind one advisory display name to its own catalogue identifier.
 
-    The advisory table names families (`Sol`, `Astra`); the catalogue names
-    identifiers (`gpt-5.6-sol`, `gpt-6-astra`). Deriving one from the other by a
-    fixed family prefix reads every row as `gpt-5.6-*`, which is wrong for any
-    model outside that family.
+    The table header names the model family (`GPT-6`) and its cells name variants
+    (`Sol`, `Astra`). Restrict the identifier lookup to that family so a retained
+    historical catalogue entry such as `gpt-5.6-sol` cannot shadow `gpt-6-sol`.
     """
 
     suffix = display_name.casefold()
     matches = [
         model
         for model in _calibration_model_ids(contract)
-        if model.rsplit("-", 1)[-1] == suffix
+        if model.startswith(f"{family_prefix}-") and model.rsplit("-", 1)[-1] == suffix
     ]
     if len(matches) != 1:
         raise _delegated_pair_unresolved(
@@ -206,7 +205,7 @@ def _calibration_model_id(contract: str, display_name: str) -> str:
 
 
 def _advisory_codex_routes(contract: str) -> dict[str, tuple[str, ...]]:
-    """Read tier/model arms from the advisory table's GPT-5.6 column."""
+    """Read tier/model arms from the advisory table's named GPT family column."""
 
     sections = _ADVISORY_SECTION.findall(contract)
     if len(sections) != 1:
@@ -225,15 +224,20 @@ def _advisory_codex_routes(contract: str) -> dict[str, tuple[str, ...]]:
         raise _delegated_pair_unresolved("advisory table has no unique Tier header")
     header_index, header = headers[0]
     columns = [
-        index
+        (index, match)
         for index, cell in enumerate(header)
-        if "gpt-5.6 family" in cell.casefold()
+        if (
+            match := re.search(
+                r"\b(gpt-[0-9]+(?:\.[0-9]+)?)\s+family\b", cell.casefold()
+            )
+        )
     ]
     if len(columns) != 1:
         raise _delegated_pair_unresolved(
-            "advisory table has no unique GPT-5.6 family column"
+            "advisory table has no unique GPT family column"
         )
-    column = columns[0]
+    column, family_match = columns[0]
+    family_prefix = family_match.group(1)
     routes: dict[str, tuple[str, ...]] = {}
     for cells in rows[header_index + 1 :]:
         if len(cells) <= column:
@@ -244,12 +248,14 @@ def _advisory_codex_routes(contract: str) -> dict[str, tuple[str, ...]]:
         arms = tuple(part.strip() for part in cells[column].split("→"))
         models = []
         for arm in arms:
-            match = _MODEL_AT_EFFORT.match(arm)
-            if match is None:
+            model_match = _MODEL_AT_EFFORT.match(arm)
+            if model_match is None:
                 raise _delegated_pair_unresolved(
-                    f"GPT-5.6 cell for tier {tier!r} has no model arm"
+                    f"{family_prefix.upper()} cell for tier {tier!r} has no model arm"
                 )
-            models.append(_calibration_model_id(contract, match.group(1)))
+            models.append(
+                _calibration_model_id(contract, family_prefix, model_match.group(1))
+            )
         if tier in routes:
             raise _delegated_pair_unresolved(
                 f"advisory table names tier {tier!r} more than once"

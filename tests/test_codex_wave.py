@@ -24,7 +24,7 @@ from unittest.mock import MagicMock, patch
 from tests.test_launch_preconditions import (
     FIXTURE_GUIDE as ADMISSION_GUIDE,
     launch_fixture,
-    seven_model_catalogue,
+    model_catalogue_fixture,
 )
 from tests.test_round_evidence import (
     CAPABILITY_FLOOR_CLAUSES,
@@ -107,7 +107,7 @@ class CatalogueClient:
 
     def request(self, method: str, params: Mapping[str, Any]) -> Mapping[str, Any]:
         self.requests.append((method, params))
-        rows = seven_model_catalogue()["data"]
+        rows = model_catalogue_fixture()["data"]
         assert isinstance(rows, list)
         if not params:
             return {"data": rows[:3], "nextCursor": "page-2"}
@@ -153,7 +153,7 @@ class WaveFixture:
         record = rollout(
             self.directory / "admission-agent.jsonl",
             "worker:admission",
-            "gpt-5.6-luna",
+            "gpt-6-luna",
             "max",
         )
         snapshot = round_evidence.capture(
@@ -321,7 +321,7 @@ class WaveServer:
                     if method == "initialize":
                         result: Mapping[str, Any] = {"userAgent": "fixture"}
                     elif method == "model/list":
-                        result = seven_model_catalogue()
+                        result = model_catalogue_fixture()
                     elif method == "thread/start":
                         thread_number, thread_id = self._thread_identity()
                         with self._lock:
@@ -443,7 +443,7 @@ class CodexWaveTests(unittest.TestCase):
                 guide=fixture.guide,
                 wave=1,
                 base=fixture.base,
-                catalogue=seven_model_catalogue(),
+                catalogue=model_catalogue_fixture(),
                 records=fixture.records,
                 worktrees=fixture.worktrees,
             )
@@ -513,7 +513,7 @@ class CodexWaveTests(unittest.TestCase):
                 guide=fixture.guide,
                 wave=1,
                 base=fixture.base,
-                catalogue=seven_model_catalogue(),
+                catalogue=model_catalogue_fixture(),
                 records=fixture.records,
                 worktrees=fixture.worktrees,
                 prompt_files=fixture.prompts[:1],
@@ -572,7 +572,7 @@ class CodexWaveTests(unittest.TestCase):
             client.requests,
             [("model/list", {}), ("model/list", {"cursor": "page-2"})],
         )
-        self.assertEqual(catalogue, seven_model_catalogue())
+        self.assertEqual(catalogue, model_catalogue_fixture())
 
     def test_a_stale_collection_refuses_before_catalogue_or_agent_launch(self) -> None:
         fixture = WaveFixture(self)
@@ -587,7 +587,7 @@ class CodexWaveTests(unittest.TestCase):
         error = io.StringIO()
         with (
             patch.object(
-                subject, "read_live_catalogue", return_value=seven_model_catalogue()
+                subject, "read_live_catalogue", return_value=model_catalogue_fixture()
             ) as catalogue,
             patch.object(subject, "launch_wave", side_effect=complete_wave) as launch,
             redirect_stderr(error),
@@ -632,7 +632,7 @@ class CodexWaveTests(unittest.TestCase):
 
         with (
             patch.object(
-                subject, "read_live_catalogue", return_value=seven_model_catalogue()
+                subject, "read_live_catalogue", return_value=model_catalogue_fixture()
             ),
             patch.object(subject, "launch_wave", side_effect=complete_wave) as launch,
         ):
@@ -662,7 +662,7 @@ class CodexWaveTests(unittest.TestCase):
 
         with (
             patch.object(
-                subject, "read_live_catalogue", return_value=seven_model_catalogue()
+                subject, "read_live_catalogue", return_value=model_catalogue_fixture()
             ) as catalogue,
             patch.object(subject, "launch_wave", side_effect=complete_wave) as launch,
             self.assertRaisesRegex(
@@ -693,7 +693,7 @@ class CodexWaveTests(unittest.TestCase):
         with (
             patch.object(subject, "admission_breaches") as admission,
             patch.object(
-                subject, "read_live_catalogue", return_value=seven_model_catalogue()
+                subject, "read_live_catalogue", return_value=model_catalogue_fixture()
             ),
             patch.object(subject, "launch_wave", side_effect=complete_wave) as launch,
         ):
@@ -729,7 +729,7 @@ class CodexWaveTests(unittest.TestCase):
 
         with (
             patch.object(
-                subject, "read_live_catalogue", return_value=seven_model_catalogue()
+                subject, "read_live_catalogue", return_value=model_catalogue_fixture()
             ) as catalogue,
             patch.object(subject, "launch_wave", side_effect=complete_wave) as launch,
             self.assertRaisesRegex(subject.CodexWaveError, "admission is stale"),
@@ -767,7 +767,7 @@ class CodexWaveTests(unittest.TestCase):
                     patch.object(
                         subject,
                         "read_live_catalogue",
-                        return_value=seven_model_catalogue(),
+                        return_value=model_catalogue_fixture(),
                     ) as catalogue,
                     patch.object(
                         subject, "launch_wave", side_effect=complete_wave
@@ -800,7 +800,7 @@ class CodexWaveTests(unittest.TestCase):
             guide=fixture.guide,
             wave=2,
             base=fixture.base,
-            catalogue=seven_model_catalogue(),
+            catalogue=model_catalogue_fixture(),
             records=fixture.records,
             worktrees=fixture.worktrees,
             sandbox="read-only",
@@ -865,7 +865,7 @@ class CodexWaveTests(unittest.TestCase):
             guide=fixture.guide,
             wave=1,
             base=fixture.base,
-            catalogue=seven_model_catalogue(),
+            catalogue=model_catalogue_fixture(),
             records=fixture.records,
             worktrees=fixture.worktrees,
             prompt_files=fixture.prompts[:2],
@@ -969,7 +969,7 @@ class CodexWaveTests(unittest.TestCase):
         self.assertEqual(len(agents), 2)
         self.assertEqual(
             {(row["model"], row["effort"]) for row in agents},
-            {("gpt-5.6-sol", "ultra"), ("gpt-5.6-luna", "max")},
+            {("gpt-6-sol", "ultra"), ("gpt-6-luna", "max")},
         )
         self.assertEqual(len({row["worktree"] for row in agents}), 2)
         self.assertEqual(len({row["context"] for row in agents}), 2)
@@ -1110,7 +1110,7 @@ class CloseFixture:
             guide=self.wave.guide,
             wave=1,
             base=self.wave.base,
-            catalogue=seven_model_catalogue(),
+            catalogue=model_catalogue_fixture(),
             records=self.wave.records,
             worktrees=self.wave.worktrees,
             prompt_files=[self.wave.prompts[agent.position - 1] for agent in agents],
@@ -1225,7 +1225,7 @@ class CodexWaveCloseTests(unittest.TestCase):
         with (
             redirect_stdout(io.StringIO()),
             patch.object(
-                subject, "read_live_catalogue", return_value=seven_model_catalogue()
+                subject, "read_live_catalogue", return_value=model_catalogue_fixture()
             ),
             patch.object(subject, "_WaveAppServer", Client),
             patch.object(subject, "run_thread", side_effect=run_fake),

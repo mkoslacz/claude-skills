@@ -27,7 +27,7 @@ from tools.worker_terminal_record import (
     collect_receipts,
     validate_writer_provenance,
 )
-from tests.test_launch_preconditions import seven_model_catalogue
+from tests.test_launch_preconditions import model_catalogue_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -473,7 +473,7 @@ class RoundEvidenceTests(unittest.TestCase):
                     "--cd",
                     ".",
                     "--model",
-                    "gpt-5.6-sol",
+                    "gpt-6-sol",
                     "-c",
                     "model_reasoning_effort=ultra",
                     "--sandbox",
@@ -482,7 +482,7 @@ class RoundEvidenceTests(unittest.TestCase):
             }
         ]
         catalogue = Path(self.directory.name) / "models.json"
-        catalogue.write_text(json.dumps(seven_model_catalogue()))
+        catalogue.write_text(json.dumps(model_catalogue_fixture()))
         calls[0]["catalogue"] = str(catalogue)
         before = datetime.now(UTC)
         with patch.object(
@@ -492,7 +492,7 @@ class RoundEvidenceTests(unittest.TestCase):
         after = datetime.now(UTC)
         self.assertEqual(
             json.loads(output.read_text())["agents"][0]["resolution_reason"],
-            "resolved: gpt-5.6-sol/ultra from high/default",
+            "resolved: gpt-6-sol/ultra from high/default",
         )
         declaration = tier.read_declaration(output)
         self.assertLessEqual(before, declaration.declared_at)
@@ -506,7 +506,7 @@ class RoundEvidenceTests(unittest.TestCase):
                 "codex",
                 ("IMPL-1",),
                 None,
-                "gpt-5.6-sol",
+                "gpt-6-sol",
                 "ultra",
                 (declaration.declared_at + timedelta(seconds=offset)).isoformat(),
             )
@@ -540,7 +540,7 @@ class RoundEvidenceTests(unittest.TestCase):
         path = directory / "guide.md"
         path.write_text(guide(("Agent 1", "IMPL-1", "a.py")))
         catalogue = directory / "models.json"
-        catalogue.write_text(json.dumps(seven_model_catalogue()))
+        catalogue.write_text(json.dumps(model_catalogue_fixture()))
         output = directory / "tier-resolution.json"
         calls = [
             {
@@ -567,7 +567,7 @@ class RoundEvidenceTests(unittest.TestCase):
         ):
             evidence.declare(path, 1, calls, output)
         preflight.assert_called_once_with(
-            "codex-cli 0.153.3", seven_model_catalogue(), "gpt-5.6-sol", "ultra"
+            "codex-cli 0.153.3", model_catalogue_fixture(), "gpt-6-sol", "ultra"
         )
         self.assertFalse(output.exists())
 
@@ -576,7 +576,7 @@ class RoundEvidenceTests(unittest.TestCase):
         path = directory / "guide.md"
         path.write_text(guide(("Agent 1", "IMPL-1", "a.py")))
         catalogue = directory / "models.json"
-        catalogue.write_text(json.dumps(seven_model_catalogue()))
+        catalogue.write_text(json.dumps(model_catalogue_fixture()))
         output = directory / "tier-resolution.json"
         reason = "grant absent for sol"
         calls = [
@@ -860,7 +860,7 @@ class RoundEvidenceTests(unittest.TestCase):
             "complexity: M — reasoning: high — starting profile: promoted\n"
         )
         catalogue = Path(self.directory.name) / "models.json"
-        catalogue.write_text(json.dumps(seven_model_catalogue()))
+        catalogue.write_text(json.dumps(model_catalogue_fixture()))
         output = Path(self.directory.name) / "tier-resolution.json"
         calls = [
             {
@@ -1495,7 +1495,7 @@ class RoundEvidenceTests(unittest.TestCase):
                     {
                         "type": "turn_context",
                         "timestamp": started,
-                        "payload": {"model": "gpt-5.6-sol", "effort": "ultra"},
+                        "payload": {"model": "gpt-6-sol", "effort": "ultra"},
                     },
                     {"type": "event_msg", "payload": {"type": "task_complete"}},
                 )
@@ -1537,7 +1537,7 @@ class RoundEvidenceTests(unittest.TestCase):
             json.loads(produce_record("codex", verifier, state))[
                 "verifier_resolved_model"
             ],
-            "gpt-5.6-sol",
+            "gpt-6-sol",
         )
 
     def test_admitted_state_refuses_a_changed_receipt_projection(self) -> None:
@@ -2245,7 +2245,7 @@ class RuntimeRegistryTests(unittest.TestCase):
                     self.assertIn(sandbox, ("read-only", "workspace-write"))
 
     def test_resolve_delegated_pair_refuses_an_unregistered_runtime(self) -> None:
-        catalogue = seven_model_catalogue()
+        catalogue = model_catalogue_fixture()
         with self.assertRaisesRegex(
             evidence.RoundEvidenceError, "UNREGISTERED_RUNTIME: 'gemini'"
         ):

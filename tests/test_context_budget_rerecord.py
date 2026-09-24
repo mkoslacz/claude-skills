@@ -461,6 +461,12 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         self.assert_refused(contains="does not name the current HEAD")
 
     def test_explicit_provenance_advance_uses_two_real_committed_git_passes(self):
+        self.assert_committed_provenance_advance(single_input=False)
+
+    def test_explicit_provenance_advance_accepts_one_changed_mandatory_input(self):
+        self.assert_committed_provenance_advance(single_input=True)
+
+    def assert_committed_provenance_advance(self, *, single_input):
         self.restore_measurement_inputs_from_recorded_provenance()
         baseline_budget = json.loads((self.root / writer.FIXTURE).read_bytes())
         baseline_current = baseline_budget[writer.CURRENT_REMEASURE]
@@ -471,9 +477,10 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         baseline = self.commit("aligned context baseline")
 
         self.grow("references/runtime-execution.md", count=19, align=False)
-        self.grow("redo-code-review/SKILL.md", count=17, align=False)
+        if not single_input:
+            self.grow("redo-code-review/SKILL.md", count=17, align=False)
         code_head = self.commit(
-            "two real mandatory-path movers",
+            "real mandatory-path change",
             "references/runtime-execution.md",
             "redo-code-review/SKILL.md",
         )
@@ -562,7 +569,7 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         self.assertIn(output_head, final_budget[writer.MEASURED_AT_COMMIT])
         self.assertIn(output_head, final_budget[writer.CURRENT_REMEASURE])
         self.assertIn(baseline, final_budget[writer.CURRENT_REMEASURE])
-        self.assertGreaterEqual(
+        self.assertEqual(
             len(
                 [
                     path
@@ -572,7 +579,7 @@ class ContextBudgetRerecordTests(unittest.TestCase):
                     if was != now
                 ]
             ),
-            2,
+            1 if single_input else 2,
         )
         self.assertEqual(writer.check(self.root), [])
         with writer.reader_at(self.root):
