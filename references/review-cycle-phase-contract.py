@@ -4757,6 +4757,11 @@ class DeliveryPhaseMachine:
             entering_ref_accounting=exact_entering_ref_accounting,
         )
         self._last_ledger_iteration = snapshot.iteration
+        # An observed historical adjudication IV is cycle target lineage from the
+        # moment it is target-open, so a stop before its replan still hands it over.
+        self._cycle_target_lineage = frozenset(
+            self._cycle_target_lineage | self._open_historical_ivs()
+        )
         # An open historical IV keeps a verified chain dirty until a replan
         # cards it; an operator decision that removes it restores the clean
         # chain the last accepted verification measured.
@@ -4996,13 +5001,17 @@ class DeliveryPhaseMachine:
         next_target_open_refs = self.pointers.target_open_refs
         historical_rows = evidence.historical_target_ivs
         historical_ivs = frozenset(row.adjudication_iv for row in historical_rows)
-        if (
+        typed = (
             direct_origin is not None or carried is not None or recarried is not None
-        ) and (historical_ivs or open_historical):
+        )
+        if typed and historical_ivs:
             raise ScopeViolation(
                 "an open historical adjudication IV is carded only by the "
                 "direct-only target-IV replan, never a typed provenance route"
             )
+        # A typed route reads its exact shape without an open historical IV and
+        # carries that IV forward uncarded; a later direct-only replan cards it.
+        typed_open_refs = self.pointers.target_open_refs - open_historical
         if direct_origin is None and carried is None and recarried is None:
             # Preserve the original direct-only route exactly.  A current dirty
             # head remains its sole guide source and its IVs remain the sole
@@ -5102,14 +5111,14 @@ class DeliveryPhaseMachine:
                 raise EvidenceViolation(
                     "direct-origin OP is not an active target finding"
                 )
-            if direct_origin.origin_op not in self.pointers.target_open_refs:
+            if direct_origin.origin_op not in typed_open_refs:
                 raise EvidenceViolation(
                     "direct-origin OP is not open in the current target subset"
                 )
             exact_direct_origin_refs = frozenset(
                 {direct_origin.direct_current_iv, direct_origin.origin_op}
             )
-            if self.pointers.target_open_refs != exact_direct_origin_refs:
+            if typed_open_refs != exact_direct_origin_refs:
                 raise ScopeViolation(
                     "a direct-origin target-IV replan requires its current IV and "
                     "origin OP to be the only remaining target-open refs; retain "
@@ -5132,7 +5141,7 @@ class DeliveryPhaseMachine:
                     "every direct-origin target-IV card must name exactly the current IV and origin OP"
                 )
             next_target_findings = exact_direct_origin_refs
-            next_target_open_refs = exact_direct_origin_refs
+            next_target_open_refs = exact_direct_origin_refs | open_historical
         elif carried is not None:
             # This is deliberately not a generic multi-source route.  The one
             # carried form has one current IV, one predecessor IV from the exact
@@ -5158,7 +5167,7 @@ class DeliveryPhaseMachine:
                 raise EvidenceViolation(
                     "carried target-IV predecessor is not an active target finding"
                 )
-            if carried.carried_predecessor_iv not in self.pointers.target_open_refs:
+            if carried.carried_predecessor_iv not in typed_open_refs:
                 raise EvidenceViolation(
                     "carried target-IV predecessor is not open in the current target subset"
                 )
@@ -5228,7 +5237,7 @@ class DeliveryPhaseMachine:
                 }
             )
             current_four_refs = exact_five_refs - frozenset({recarried.origin_op})
-            if self.pointers.target_open_refs not in {
+            if typed_open_refs not in {
                 current_four_refs,
                 exact_five_refs,
             }:
@@ -5253,7 +5262,7 @@ class DeliveryPhaseMachine:
                     "every re-carried target-IV target card must name the exact five-ref lineage"
                 )
             next_target_findings = exact_five_refs
-            next_target_open_refs = exact_five_refs
+            next_target_open_refs = exact_five_refs | open_historical
         if not target_ivs <= self.pointers.target_open_refs:
             raise EvidenceViolation(
                 "target IV guide requires the fresh ledger target subset to contain every IV"
@@ -6423,12 +6432,11 @@ class DeliveryPhaseMachine:
         if self.phase in {Phase.BLOCKED, Phase.SUCCESS}:
             raise TransitionViolation(f"delivery is already terminal: {self.phase}")
         self._replace_pointers()
-        phase_at_stop = self.phase
-        self.terminal_reason = reason
-        self.phase = Phase.BLOCKED
-        self.blocked_handover = BlockedHandover(
+        # Validate the handover before any terminal mutation, so a refused
+        # handover never leaves a half-terminal machine.
+        handover = BlockedHandover(
             stop_reason=reason,
-            phase_at_stop=phase_at_stop,
+            phase_at_stop=self.phase,
             snapshot=self.pointers,
             triggering_evidence=triggering_evidence,
             failed_global_checks=failed_global_checks,
@@ -6436,6 +6444,9 @@ class DeliveryPhaseMachine:
             unresolved_target_refs=self.pointers.target_open_refs,
             next_action=next_action,
         )
+        self.terminal_reason = reason
+        self.phase = Phase.BLOCKED
+        self.blocked_handover = handover
         return self.blocked_handover
 
     def declare_success(self) -> None:

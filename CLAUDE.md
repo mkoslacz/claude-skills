@@ -82,7 +82,8 @@ original guide card, and that card's sole OP source. The direct head remains the
 there is no generic ancestry list, artifact discovery, or second lifecycle state store. An open
 historical reader-adjudication IV (entered by observation, naming an earlier guide's card) keeps the
 chain dirty and is carded by that direct-only replan through `HistoricalTargetIVProvenance`, one
-card sourcing only it; the card's own verification closes it, with no operator row required.
+card sourcing only it (a typed replan carries it forward uncarded); the card's own verification
+closes it, with no operator row required.
 
 An independently adjudicated reader defect blocking a dirty card uses the same-guide committed
 supplement in `references/measurement-corrections.md`. Its full IV recommendation constrains the

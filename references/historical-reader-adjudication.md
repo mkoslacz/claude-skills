@@ -80,8 +80,9 @@ existing owner, an admitted ordinary attempt within the bound, and fresh correct
    and the reader bytes are unchanged; its verifier then needs a fresh positive reading at target
    plus a negative control off target. Otherwise it is executable, scoped to the IV Location, with
    the IV's whole Recommendation as its DoD. That replan's independent verification closes the IV.
-   No operator decision is required; a real `landed`/`rejected` observation that removes it remains
-   possible.
+   A typed direct-origin, carried or re-carried replan admitted meanwhile carries the IV forward
+   uncarded to the direct-only replan after it. No operator decision is required; a real
+   `landed`/`rejected` observation that removes it remains possible.
 
 For Asystent OP-16, use original `…-2326.md#IMPL-16` and `…-1338.md` as history. The latter's
 round-one waiver contains no protected receipt and must remain byte-identical. The independent

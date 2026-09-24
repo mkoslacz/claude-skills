@@ -5711,9 +5711,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
         # The inherited-subset guard co-guards every state that leaves a target
         # ref this route cannot retain, so a case whose own guard also protects
         # such a state disables both, exactly as the global-open case below does.
-        subset_guard = (
-            "            if self.pointers.target_open_refs != exact_direct_origin_refs:"
-        )
+        subset_guard = "            if typed_open_refs != exact_direct_origin_refs:"
         acceptance_mutations = (
             (
                 "current_head",
@@ -5853,7 +5851,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             (
                 "origin_target_open",
                 (
-                    "            if direct_origin.origin_op not in self.pointers.target_open_refs:",
+                    "            if direct_origin.origin_op not in typed_open_refs:",
                     subset_guard,
                 ),
                 lambda contract, subject: (
@@ -7014,7 +7012,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             ),
             (
                 "target_state",
-                "            if self.pointers.target_open_refs not in {\n"
+                "            if typed_open_refs not in {\n"
                 "                current_four_refs,\n"
                 "                exact_five_refs,\n"
                 "            }:",
@@ -13737,21 +13735,69 @@ class HistoricalTargetIVAndRemeasurementTests(unittest.TestCase):
             origin_op=SOURCE_OP_01,
             origin_card_sources=frozenset({SOURCE_OP_01}),
         )
-        for historical in ((self.provenance(),), ()):
-            subject = self.mixed_subject()
-            evidence = self.replan(
-                {IV_CARD_CURRENT: frozenset({CURRENT_IV, SOURCE_OP_01})},
-                historical,
-                carried_target_ivs=frozenset(),
-                direct_origin_provenance=direct_origin,
+        subject = self.mixed_subject()
+        evidence = self.replan(
+            {IV_CARD_CURRENT: frozenset({CURRENT_IV, SOURCE_OP_01})},
+            (self.provenance(),),
+            carried_target_ivs=frozenset(),
+            direct_origin_provenance=direct_origin,
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.ScopeViolation, "never a typed provenance route"
+        ):
+            self.admit(subject, evidence)
+
+    def test_typed_route_carries_an_uncarded_historical_iv_forward(self):
+        subject, chain_head, target_iv = direct_origin_target_iv_subject(CONTRACT)
+        # The synthetic shape has no leaving ref; the stall window is not under test.
+        subject._empty_left_streak = 0
+        self.assertIsNone(
+            self.observe(
+                subject, 2, frozenset({SOURCE_OP_01, target_iv, HISTORICAL_IV})
             )
-            with (
-                self.subTest(historical=bool(historical)),
-                self.assertRaisesRegex(
-                    CONTRACT.ScopeViolation, "never a typed provenance route"
+        )
+        self.assertEqual(frozenset({HISTORICAL_IV}), subject._open_historical_ivs())
+        guide = "docs/impl-guides/direct-origin-historical-guide.md"
+        card = f"{guide}#IMPL-01"
+        subject.accept_target_iv_guide(
+            evidence=target_iv_replan_evidence(
+                CONTRACT,
+                guide=guide,
+                source_reports=frozenset({chain_head}),
+                card_sources={card: frozenset({target_iv, SOURCE_OP_01})},
+                direct_origin_provenance=CONTRACT.DirectTargetIVOriginProvenance(
+                    current_head=chain_head,
+                    direct_current_iv=target_iv,
+                    origin_card=CARD_B,
+                    direct_current_iv_cards=frozenset({CARD_B}),
+                    origin_op=SOURCE_OP_01,
+                    origin_card_sources=frozenset({SOURCE_OP_01}),
                 ),
-            ):
-                self.admit(subject, evidence)
+            ),
+            target_cards=frozenset({card}),
+            invocation_interface_cards=frozenset(),
+        )
+        # The typed shape is admitted without the historical IV, which stays
+        # target-open and uncarded for the next direct-only replan.
+        self.assertEqual(frozenset({target_iv, SOURCE_OP_01}), subject.target_findings)
+        self.assertIn(HISTORICAL_IV, subject.pointers.target_open_refs)
+        self.assertEqual(frozenset({HISTORICAL_IV}), subject._open_historical_ivs())
+        self.assertIn(HISTORICAL_IV, subject.terminal_target_lineage)
+
+    def test_a_bound_stop_hands_over_an_uncarded_historical_iv(self):
+        subject = self.first_dirty(machine(round_bound=2))
+        self.observe(subject, 1, frozenset({SOURCE_OP_01, HISTORICAL_IV}))
+        self.repair_b(subject)
+        subject.accept_verification(
+            self.repair_verification({CARD_A: "not checked", CARD_B: "partial"})
+        )
+        handover = subject.begin_implementation_attempt(
+            guide=GUIDE, attempted_cards=frozenset({CARD_B})
+        )
+        self.assertIsNotNone(handover)
+        self.assertIs(CONTRACT.StopReason.BOUND, handover.stop_reason)
+        self.assertIs(handover, subject.blocked_handover)
+        self.assertIn(HISTORICAL_IV, handover.unresolved_target_refs)
 
     def test_operator_decision_removing_the_historical_iv_still_admits_plain_replan(
         self,
