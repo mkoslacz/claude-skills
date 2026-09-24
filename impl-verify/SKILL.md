@@ -189,7 +189,7 @@ abstains, and its row records `not checked` — the abstention a non-re-measured
 Under the gated two-argument contract, the selective per-card walk is the union of the newer
 implementation report's attempted-card set and a previously `verified` card only when at least one
 file in its declared scope actually changed; Every other guide card gets an explicit `not checked` row.
-List each by exact ref in `Re-measured set`; it keeps its measured outcome, a downgrade with its `IV-nn`.
+List each by exact ref in `Re-measured set`; it keeps its real outcome, a downgrade its `IV-nn`.
 The cumulative verified set is the union of earlier `verified` outcomes plus newly verified
 cards, so a later `not checked` abstention never erases an earlier closure.
 
@@ -199,7 +199,7 @@ downgrade rule needs that full look to catch a card an earlier committed report 
 being regressed by the very repair made for a `partial` one. Reuse the orchestrator's `Final tests:`
 run at `<R>` only when
 `python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R>`
-exits 0, else run both yourself at the verified commit; your own checks always run
+exits 0, else run both yourself at the verified commit
 (`references/protected-delivery-evidence.md` → `## Full-gate evidence`). If one half is missing,
 write neither. Depth: `full`.
 
@@ -279,7 +279,7 @@ For each point in the Definition of Done:
   Notes), prevents `verified` unless an operator decision narrowed it: record `partial`
   naming the uncovered case. Green suites, at-target probes and ticked DoD bullets never replace
   reading the expected effect yourself.
-- A record-only historical adjudication card needs a fresh at-target reading and an off-target control.
+- A record-only historical adjudication card needs fresh at-target and off-target readings.
 - Do required scenario/edge unit/integration/e2e tests exist?
 - Do they PASS? Redirect; read **exit code** and **failure block**, never a live pipe; read runner
   files likewise.
@@ -504,7 +504,7 @@ never replace or authorize omission of a compact row.
 - Previous verification-chain head: `{exact verification-report path | none}`
 - New head: `{this exact verification-report path}`
 - Attempted set: `{exact guide path#IMPL-ID refs}`
-- Re-measured set: `{exact refs: attempted set plus only previously verified cards whose declared scope changed}`
+- Re-measured set: `{attempted set plus only previously verified cards whose declared scope changed}`
 - Cumulative verified set: `{union through this new head; later not checked rows do not subtract}`
 
 ---
