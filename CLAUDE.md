@@ -461,6 +461,22 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 ## Current state
 
 - Version: `15.1.0`.
+- Full-gate reuse is a committed-tree comparison with a declared boundary.
+  `tools/round_evidence.py gate-reuse` (`full-gate-reuse-v2`) treats every changed tracked path as a
+  gate input. A lifecycle path leaves the inputs only under a prefix the target gate's owner
+  declares unread in a committed `.plumbrule/full-gate-boundary.json`
+  (`plumbrule-full-gate-boundary-v1`), read at the compared head and unchanged since the run. This
+  repository commits none, because its whole-tree gate reads its lifecycle corpus. The verifier
+  reruns both gates unless the implementation report records the same command, runtime, tool
+  versions and environment. No report field records the last three yet, so in practice it reruns.
+  See the [repair record](docs/diagnostics/20260925-0122-gate-reuse-and-committed-report-repair.md).
+- The `Attempted card subset` contract (field problems plus the three-way equality) binds only a
+  report not active at HEAD: untracked, staged-new, a draft, a committed Handoff-less stub, or any
+  report when no HEAD exists. A report active at HEAD is immutable history, and its attempted set
+  is its Card results (`finding_guard.effective_attempted_cards`, which `round_close.py` resume
+  uses). Base-free `open`, `cards` and `closed` stay lenient derivations. The helper's docstring
+  enumerates every reader, and `test_every_reader_of_the_attempted_contract_is_enumerated` fails on
+  an unlisted one.
 - The asystent-2 repair aligns dirty-card-first instructions with the unchanged oracle, checks
   package/ownership admission early, carries independent measurement adjudications, and admits
   attributed evidence-only repair. Metadata successors retain exact predecessors and spent attempts
@@ -679,3 +695,14 @@ provenance resolves.
   path exits 128 — the managed-probe LFS estimator test errors for a reason that reads like a
   toolkit regression. Prepend `/usr/local/bin` (git-lfs, shellcheck), `~/.local/bin` (codex) and
   `/usr/local/opt/node@22/bin` before measuring anything there.
+- **Two real-runtime tests time out under machine load.** `tests/test_terminal_bootstrap_sandbox.py`
+  starts the real `claude` CLI with a 10 s timeout, and `tests/test_asystent_round18_flow.py`'s
+  terminal test depends on a fake daemon socket. While other agents load the machine, the
+  whole-tree gate has seen each fail: a startup `TimeoutExpired`, or `CODEX_DAEMON_UNAVAILABLE ...
+  Connection refused`. Each passed alone and in a quiet rerun. Rerun on a quiet machine before
+  reading either as a regression, and keep agents idle while a gated commit runs.
+- **Under `--execute --then-commit`, keep each mandatory-path file byte-neutral.** Any
+  byte change there moves recorded context figures. `context_budget_rerecord.py apply
+  --advance-provenance` can only re-record them from inputs already committed, so a gated commit
+  that changes those bytes cannot also pass `tests.test_skill_behaviour`. Otherwise plan the
+  two-pass re-record as separate commits.
