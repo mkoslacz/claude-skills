@@ -277,7 +277,7 @@ def codex_grant_models() -> tuple[str, ...]:
         ) from error
     sections = _DELEGATED_CALIBRATION_SECTION.findall(contract)
     defaults = (
-        re.findall(r"`([^`]+)`\s*\(the catalogue default\)", sections[0])
+        re.findall(r"`([^`]+)`\s*\(the\s+catalogue\s+default\)", sections[0])
         if len(sections) == 1
         else []
     )

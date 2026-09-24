@@ -844,8 +844,7 @@ record degradation in the implementation report; revisit on new families.
 
 Opus 5.5 needs client v2.1.280+. Use its ID below or pin
 `ANTHROPIC_DEFAULT_OPUS_MODEL`; check the `opus` alias and native record against it.
-Admission/mismatch rules apply. The API default is `medium`; the table pins explicit efforts for
-each tier and profile.
+Admission/mismatch rules apply. Explicit table efforts override the API default, `medium`.
 
 | Tier | Claude family ($/MTok in/out) | GPT-6 family ($/MTok in/out) |
 |---|---|---|

@@ -7282,6 +7282,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("run time", reference)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject("prose-contract")
     def test_the_adapter_calibrates_three_tiers_with_a_dated_table(self) -> None:
         # OP-02: the vocabulary gains `economy`, and the calibration is dated
         # advisory that never overrides what the runtime enumerates.

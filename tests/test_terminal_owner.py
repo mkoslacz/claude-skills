@@ -519,10 +519,10 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             terminal_package_context=SimpleNamespace(start_profile="promoted")
         )
         self.assertEqual(
-            ("claude-opus-5-5", "xhigh"), subject._resolved_pair(metadata, machine)
+            ("claude-opus-5-5", "max"), subject._resolved_pair(metadata, machine)
         )
         self.assertEqual(
-            ("claude-opus-5-5", "medium"), subject._resolved_pair(metadata, promoted)
+            ("claude-opus-5-5", "xhigh"), subject._resolved_pair(metadata, promoted)
         )
         changed = self.records / "runtime.md"
         changed.write_text(
@@ -532,10 +532,10 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         )
         with patch.object(subject, "RUNTIME_EXECUTION_CONTRACT", changed):
             self.assertEqual(
-                ("claude-opus-5-6", "xhigh"), subject._resolved_pair(metadata, machine)
+                ("claude-opus-5-6", "max"), subject._resolved_pair(metadata, machine)
             )
             self.assertEqual(
-                ("claude-opus-5-6", "medium"),
+                ("claude-opus-5-6", "xhigh"),
                 subject._resolved_pair(metadata, promoted),
             )
 
