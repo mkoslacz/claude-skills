@@ -3070,10 +3070,12 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         errors = report_preflight.draft_errors(
             undeclared, artifact_path=paths["v5"], role="verification"
         )
-        self.assertIn(
-            "a card measured outside the attempted set must be listed by exact ref "
-            f"in `Re-measured set`: {paths['g0']}#IMPL-1",
-            errors,
+        self.assertEqual(
+            [
+                "a card measured outside the attempted set must be listed by exact "
+                f"ref in `Re-measured set`: {paths['g0']}#IMPL-1"
+            ],
+            [error for error in errors if "Re-measured set" in error],
         )
         declared = report_preflight.draft_errors(
             text, artifact_path=paths["v5"], role="verification"
