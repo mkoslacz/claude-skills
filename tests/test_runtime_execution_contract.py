@@ -10340,6 +10340,12 @@ class ExecutionPlanTierTests(unittest.TestCase):
         "a card whose final `#### Scope` names any file a declared `corpus-sweep` "
         "reads owes that sweep's module a named line in its `#### Definition of "
         "Done`",
+        # Round 18 (asystent-2 IMPL-114): a green suite and 78 of 78 stood in for the
+        # inherited one-per-request effect, and a DoD planned fewer cases than IMPL-42.
+        "A green suite or probe-count bullet never replaces the expected-effect bullet",
+        "Planning fewer cases than the source is a narrowing: it needs a `**Decision "
+        "needed:**` the operator answers, or leaves the uncovered cases open findings, "
+        "never a silently smaller DoD",
     )
 
     def card_format_span(self, planner: str) -> str:

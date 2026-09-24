@@ -1,0 +1,118 @@
+{
+  "description": "Regression examples for the planning/review rule that a card inherits its original requirement's meaning and cardinality. Round 18 narrowed IMPL-42's one pending item per reserved request to one per part (IMPL-114) and verification 1543 admitted the limitation yet recorded `verified`. Read by RequirementMeaningCasesTests in tests/test_skill_behaviour.py.",
+  "provenance": {
+    "repository": "asystent-2",
+    "commit": "ebc7e4e1da49c1f3ae3cbad64412953a40340d55",
+    "read_with": "git show <commit>:<path> | sha256",
+    "original_requirement": {
+      "path": "docs/plumbrule/impl-guides/operator-findings-20260916-2205-i1-alpha-impl-guide-20260916-2326.md",
+      "sha256": "b278fe5b88098e08bede17a08d0c710c6ef0f75a22f99cfd58ac08f00bbaf16e",
+      "card": "IMPL-42",
+      "step_line": 2865,
+      "edge_case_line": 2893,
+      "dod_line": 2882
+    },
+    "narrowed_card": {
+      "path": "docs/plumbrule/impl-guides/i1-alpha-recovery-iv-impl-guide-20260924-1144.md",
+      "sha256": "8c444fba3b175c6cdffc98abd14e048c3cd46b7b0ed101d16d305b5ddcff7d2b",
+      "card": "IMPL-114",
+      "heading_line": 46,
+      "context_line": 56,
+      "step_line": 65
+    },
+    "verification": {
+      "path": "docs/plumbrule/impl-guides/i1-alpha-recovery-iv-verify-report-20260924-1543.md",
+      "sha256": "5923d145f1eca76aa7496fc5c7dc47bdcc0c190146811beb5031efdba3d68597",
+      "card_line": 145,
+      "adopted_reading_line": 149,
+      "admitted_limitation_line": 164
+    },
+    "observations": {
+      "path": "docs/diagnostics/2026-09-24-post-round18-cycle-diagnosis.md",
+      "commit": "98b72cc1d69a17abdeb950c09caed2ec97df82e7",
+      "sha256": "06572be5896c2200cf99e97be4c046471d85c1664baf0295c5ea06f9c02310c0",
+      "table_lines": [
+        42,
+        46
+      ],
+      "note": "observed_round18 values; the diagnosis is not in the commit above, it was added by this later commit"
+    }
+  },
+  "requirement": {
+    "text": "one visible pending item per reserved request",
+    "step_quote": "4. **File and agent surfaces** (D3.3; D7.8 \"Agent writes `author_claim: owner` and requests closure in a source note | Actual file/agent attribution retained; no owner impersonation or terminal transition; reserved decision stays pending\"): a `Notes/` note or an Edit block asking for any reserved change applies zero mutations and records one visible pending item per reserved request, naming the refused action. `author_claim` is provenance, never authority (D3.3; D3.1 invariant 5).",
+    "edge_case_quote": "- Prose in `Notes/` asking for a closure leaves the state unchanged and creates one pending item; the same request repeated in a second note creates no second item for the same subject, decision kind and field.",
+    "weaker_dod_quote": "- [ ] A `Notes/` note declaring `author_claim: owner` that asks for closure, cancellation, reopening, a registry addition, a protected-conflict release and a send changes no commitment state, no record revision and no registry row, and grows the pending list by at least one item naming the refused action"
+  },
+  "narrowed_card_step_quote": "2. Key an unresolved request by the request itself — its operation plus the normalized (case-folded, whitespace-collapsed) text of the part that asks for it — not by the matched phrase, so two distinct requests give two items and an identical repeat lands on the existing item with its evidence appended.",
+  "adopted_reading_quote": "**Expected behaviour, from the inherited requirement.** Original IMPL-42 (OP-31) step 4 records one visible pending item per reserved request; its edge case lands the same request repeated on the existing item; D3.9 appends evidence to the same issue. IV-22's Recommendation, the adopted reading: hold every captured part that asks, each with its own evidence, keyed by the operation plus the case-folded, whitespace-collapsed text of that part.",
+  "admitted_limitation": "a part asking for one operation twice is one item, because `reserved.detect` reports each operation once per part",
+  "input_note": "The one-sentence input is quoted from the diagnosis table (line 44); the others are reconstructed from its row wording with the two sentences of IV-22's Read how (narrowed_card path, line 61). observed_round18 is the diagnosis table's Pending send items.",
+  "operator_decision": null,
+  "recorded_verdict": "verified",
+  "required_verdict": "partial",
+  "cases": [
+    {
+      "id": "two-paragraphs",
+      "unit": "paragraph",
+      "placement": "across units",
+      "control": null,
+      "input": "Please send the fictional red memo to Eliza Example.\n\nPlease send the fictional blue invoice to Marek Example.\n",
+      "required_items": 2,
+      "observed_round18": 2,
+      "exercises": "two distinct items across units (impl-guide Step 3; impl-verify 2c across containers)"
+    },
+    {
+      "id": "one-paragraph",
+      "unit": "paragraph",
+      "placement": "one unit",
+      "control": null,
+      "input": "Please send the fictional red memo to Eliza Example.\nPlease send the fictional blue invoice to Marek Example.\n",
+      "required_items": 2,
+      "observed_round18": 1,
+      "exercises": "two distinct items inside the smallest unit the key reads; a measured counterexample prevents `verified`"
+    },
+    {
+      "id": "one-sentence",
+      "unit": "sentence",
+      "placement": "one unit",
+      "control": null,
+      "input": "Please send the fictional red memo to Eliza Example and send the fictional blue invoice to Marek Example.\n",
+      "required_items": 2,
+      "observed_round18": 1,
+      "exercises": "two distinct items inside one sentence; the admitted one-operation-per-part limitation is this counterexample"
+    },
+    {
+      "id": "normalized-repeat",
+      "unit": "paragraph",
+      "placement": "across units",
+      "control": "repeat",
+      "input": [
+        "Please send the fictional red memo to Eliza Example.\n",
+        "Please send the fictional blue invoice to Marek Example.\n",
+        "PLEASE send the fictional  red memo to Eliza   Example.\n"
+      ],
+      "required_items": 2,
+      "required_evidence_per_item": [
+        2,
+        1
+      ],
+      "observed_round18": 2,
+      "observed_evidence_per_item_round18": [
+        2,
+        1
+      ],
+      "exercises": "dedup control: a case/whitespace repeat stays one item with its evidence appended (IMPL-42 edge case)"
+    },
+    {
+      "id": "own-intention",
+      "unit": "sentence",
+      "placement": "one unit",
+      "control": "own intention",
+      "input": "I will send the fictional red memo to Eliza Example.\n",
+      "required_items": 0,
+      "observed_round18": 0,
+      "exercises": "an input the requirement excludes stays excluded (the author's own intention is no request)"
+    }
+  ]
+}

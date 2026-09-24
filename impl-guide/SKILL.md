@@ -48,6 +48,8 @@ committed guide, but it does not author the guide or its verification; those res
 with the orchestrating session and the independent verification session.
 
 Inherit adjudicated readers under `references/review-lifecycle.md#inherited-measurement-corrections`; preserve source requirements.
+A card inherits its original requirement's meaning and cardinality — for an IV card, those of the
+card the IV downgrades. A Recommendation proposes a mechanism, never a narrower target.
 
 ## INPUT
 
@@ -237,6 +239,11 @@ write → read), explaining inapplicable legs. In `What to do` and integration t
 to this card or named dependencies, plus integration owner and acceptance reading. Reconcile
 Scope/Agents with that path. An unowned required leg blocks; a helper without a caller is incomplete.
 
+Where a source counts items (one per request), the DoD states the count for two distinct items
+inside the smallest unit the step's key reads (one sentence, one paragraph), across units, a repeat
+of one item (dedup control) and an input the requirement excludes (the author's own intention); a
+known counterexample is itself a DoD bullet.
+
 For a package-derived OP finding, use that emitted exact `OP-nn` as `**Source:**` and put every
 implemented package trace on its own `**Specification refs:**` line in the exact
 `package@commit::stable-ID` form. Never place a package ref in `Source:` or Handoff Scope. When a
@@ -413,18 +420,15 @@ adjudication IV is open, the target-IV replan cards it per `references/historica
 
 ### Step 7: Goal handoff package (only with `--goal`)
 
-Skip this step entirely unless `--goal` was passed. When it was, **follow `references/goal-loop.md` (relative to this skill)** — it is the single source of truth for the procedure, templates, and guardrail rationale. In short:
+Only with `--goal`, **follow `references/goal-loop.md` (relative to this skill)**, the single source of truth for the procedure, templates, and guardrails:
 
-1. **Confirm a verifiable end state.** Loose work descriptions are fine, but the success criterion must be concrete and checkable from a transcript. If it isn't derivable from the input, ask the user 1–2 questions to pin down acceptance criteria before generating anything.
-2. **Extract goal-level business acceptance criteria** (BC-1…) — the emergent outcome, NOT per-card DoD (impl-verify already covers per-card DoD).
-3. **Create or reuse the stable goal-doc** at the exact path resolved above (BC + loop playbook +
-   guardrails). Create it only when absent. Its First guide, Parent cycle, severity floor, and Start
-   profile must equal the first guide's package identity. On resume, validate and reuse the immutable
-   file and its matching embedded condition; never overwrite, duplicate, or silently fork it.
-4. **Emit the activation-ready `/goal` condition string** in a fenced block. Standalone mode leaves
-   it for the user to paste; a parent Review Cycle receives the exact guide, goal-doc, and condition
-   and activates it directly in `run`. It encodes the directive, transcript check, guardrails, and
-   bound, with success and every stop branch framed as “condition met”.
+1. **Confirm a transcript-checkable end state**; if the input gives none, ask 1–2 questions first.
+2. **Extract goal-level business acceptance criteria** (BC-1…), never per-card DoD.
+3. **Create or reuse the stable goal-doc** at the exact path resolved above. Create it only when
+   absent; its First guide, Parent cycle, severity floor, and Start profile equal the first guide's.
+   On resume, validate and reuse it and its embedded condition; never overwrite, duplicate, or silently fork it.
+4. **Emit the activation-ready `/goal` condition** in a fenced block: standalone, the user pastes it;
+   a parent Review Cycle activates it directly in `run`.
 
 Inside the loop, impl-guide runs without `--goal` on IV, EFF, and full re-plan reports — never
 re-extract BC; they live immutably in the goal-doc. Copy Goal doc, First guide, Parent cycle, severity
@@ -525,8 +529,10 @@ either when the tree, not the card's own work, makes it true: name the command t
 its value, so the end state is reachable. A bullet the card discharges itself (tests pass, new
 tests cover it, lint passes) is a standing obligation and owes no reading. A bullet compressing a
 finding's recommendation must keep the recommendation's qualifier; dropping one shipped a
-regression. A `Definition of Done` bullet may also not be a host-timing threshold — a whole-tree or
-per-module wall clock, elapsed seconds, or any comparison against a seconds figure recorded in
+regression. A green suite or probe-count bullet never replaces the expected-effect bullet. Planning
+fewer cases than the source is a narrowing: it needs a `**Decision needed:**` the operator answers,
+or leaves the uncovered cases open findings, never a silently smaller DoD.
+A `Definition of Done` bullet may also not be a host-timing threshold — a whole-tree or per-module wall clock, elapsed seconds, or any comparison against a seconds figure recorded in
 another session — because the same suite on the same host has measured 189.7 s, 307.2 s and 317.2 s
 at comparable work, so such a bullet passes or fails on host state rather than on the card's own
 work; the reproducible substitutes are the test **count**, the module set, the exit status, and the
@@ -674,7 +680,7 @@ another agent.
 
 ## NEXT STEP
 
-**Normal mode:** Suggest to the user: `/start-impl` in a **new session** to execute the guide. The user should review the guide and execution plan first — remove or reprioritize cards if needed.
+**Normal mode:** after the user reviews the guide and plan, suggest `/start-impl` in a **new session**.
 
 **Goal mode (`--goal`):** Standalone, tell the user to review the goal-doc and paste the emitted
 condition after `/goal`. When invoked by Review Cycle, return the exact package to the parent; its

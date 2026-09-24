@@ -107,7 +107,11 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, NotRequired, TypedDict
 
-from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
+from tests.gate_scope import (
+    BEHAVIOURAL_SUBJECT,
+    PROSE_CONTRACT_SUBJECT,
+    assertion_subject,
+)
 from tests.support import load_guard
 from tools import (
     context_budget_rerecord,
@@ -10836,10 +10840,233 @@ class VerificationMechanismObligationsTests(unittest.TestCase):
             "two in one container and across containers",
             "each request's visible item and evidence",
             "control that would detect dropped evidence",
+            # Round 18: IMPL-114 narrowed "one per request" to "one per part" and 1543
+            # verified it while admitting the limitation in its Notes.
+            "smallest container is the unit the new key reads",
+            "narrows nothing; only a `Probe defect` adjudication adopts a reading, and only a reader's",
+            "admitted as a limitation",
+            "prevents `verified` unless an operator decision narrowed it",
+            "record `partial` naming the uncovered case",
+            "never replace reading the expected effect yourself",
         )
         for obligation in obligations:
             with self.subTest(obligation=obligation):
                 self.assertIn(obligation, tests)
+
+
+# Round 18 (asystent-2): original IMPL-42 required one visible pending item per reserved
+# request; IMPL-114 keyed a request by its part, and verification 1543 admitted that "a
+# part asking for one operation twice is one item" yet recorded `verified`. The fixture
+# holds the measured cases; the rule below is the verdict the planner and verifier owe.
+REQUIREMENT_MEANING_FIXTURE = "requirement-meaning-cases.json"
+# A fixture without both controls cannot show that a narrower key was avoided without
+# over-counting: the repeat is the dedup control, the own intention the excluded input.
+REQUIREMENT_MEANING_CONTROLS = ("repeat", "own intention")
+
+
+def requirement_meaning_verdict(fixture: dict[str, Any]) -> tuple[str, tuple[str, ...]]:
+    """`(verdict, uncovered cases)` for one card measured against its inherited requirement.
+
+    Any case whose observation differs from its requirement, or a limitation admitted by
+    the card, report or Notes, reads `partial` naming what is uncovered — unless an
+    operator decision narrowed the requirement by naming those cases.
+    """
+
+    cases = fixture["cases"]
+    missing = [
+        control
+        for control in REQUIREMENT_MEANING_CONTROLS
+        if not any(case["control"] == control for case in cases)
+    ] + [
+        f"two distinct items {placement}"
+        for placement in ("one unit", "across units")
+        if not any(
+            case["placement"] == placement and case["required_items"] >= 2
+            for case in cases
+        )
+    ]
+    if missing:
+        raise ValueError(f"requirement-meaning fixture is incomplete: no {missing}")
+    narrowed = set((fixture.get("operator_decision") or {}).get("narrowed_cases", ()))
+    uncovered = [
+        case["id"]
+        for case in cases
+        if case["id"] not in narrowed
+        and (
+            case["observed_round18"] != case["required_items"]
+            or case.get("observed_evidence_per_item_round18")
+            != case.get("required_evidence_per_item")
+        )
+    ]
+    if fixture.get("admitted_limitation") and not narrowed:
+        uncovered.append("admitted limitation")
+    return ("partial" if uncovered else "verified"), tuple(uncovered)
+
+
+def requirement_meaning_prose_defects(
+    guide: str, verifier: str, fixture: dict[str, Any]
+) -> list[str]:
+    """What impl-guide and impl-verify fail to say about the fixture's units and rules.
+
+    Units and controls are read from the fixture, so a new unit or control fails here
+    until both the planning step and the verification step name it.
+    """
+
+    def flat(text: str, start: str, end: str) -> str:
+        if start not in text:
+            return ""
+        return " ".join(text.split(start, 1)[1].split(end, 1)[0].split())
+
+    step_three = card_step_body(guide, "### Step 3: Generate implementation cards")
+    tests = flat(verifier, "#### 2c. Tests", "#### 2d.")
+    terms = sorted(
+        {f"one {case['unit']}" for case in fixture["cases"]}
+        | {case["control"] for case in fixture["cases"] if case["control"]}
+    )
+    places = {
+        "impl-guide Step 3": (
+            step_three,
+            (
+                *terms,
+                "smallest unit the step's key reads",
+                "across units",
+                "a known counterexample is itself a DoD bullet",
+            ),
+        ),
+        "impl-verify 2c": (tests, tuple(terms)),
+        "impl-guide authorship": (
+            flat(guide, "## Authorship and execution roles", "## INPUT"),
+            (
+                "inherits its original requirement's meaning and cardinality",
+                "those of the card the IV downgrades",
+                "A Recommendation proposes a mechanism, never a narrower target",
+            ),
+        ),
+        "impl-verify 2a": (
+            flat(verifier, "#### 2a. Implementation status", "#### 2b."),
+            ("fewer inherited cases is ⚠️, never 🔀",),
+        ),
+        "impl-verify template Notes": (
+            flat(verifier, "**Notes:**", "\n"),
+            ("an inherited-requirement limitation is `partial`, not a note",),
+        ),
+        "impl-verify Findings": (
+            flat(verifier, "| ID | Type | Severity |", "## Expected effects"),
+            ("names the inherited requirement it must meet, cardinality included",),
+        ),
+    }
+    return [
+        f"{place} does not state {phrase!r}"
+        for place, (body, phrases) in places.items()
+        for phrase in phrases
+        if phrase not in body
+    ]
+
+
+class RequirementMeaningCasesTests(unittest.TestCase):
+    """A card inherits its requirement's meaning and cardinality; round 18 is the case."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.fixture = load_fixture(REQUIREMENT_MEANING_FIXTURE)
+
+    def met(self) -> dict[str, Any]:
+        fixture = copy.deepcopy(self.fixture)
+        for case in fixture["cases"]:
+            case["observed_round18"] = case["required_items"]
+            if "required_evidence_per_item" in case:
+                case["observed_evidence_per_item_round18"] = case[
+                    "required_evidence_per_item"
+                ]
+        fixture["admitted_limitation"] = None
+        return fixture
+
+    @assertion_subject(BEHAVIOURAL_SUBJECT)
+    def test_round_18_observations_read_partial_against_the_recorded_verified(
+        self,
+    ) -> None:
+        verdict, uncovered = requirement_meaning_verdict(self.fixture)
+        self.assertEqual(verdict, self.fixture["required_verdict"])
+        self.assertEqual(verdict, "partial")
+        self.assertNotEqual(verdict, self.fixture["recorded_verdict"])
+        self.assertEqual(
+            uncovered, ("one-paragraph", "one-sentence", "admitted limitation")
+        )
+
+    @assertion_subject(BEHAVIOURAL_SUBJECT)
+    def test_only_every_case_met_without_an_admitted_limitation_reads_verified(
+        self,
+    ) -> None:
+        self.assertEqual(requirement_meaning_verdict(self.met()), ("verified", ()))
+        limited = self.met()
+        limited["admitted_limitation"] = self.fixture["admitted_limitation"]
+        self.assertEqual(
+            requirement_meaning_verdict(limited), ("partial", ("admitted limitation",))
+        )
+        repeat = self.met()
+        for case in repeat["cases"]:
+            if case["control"] == "repeat":
+                case["observed_evidence_per_item_round18"] = [1, 1]
+        self.assertEqual(
+            requirement_meaning_verdict(repeat), ("partial", ("normalized-repeat",))
+        )
+
+    @assertion_subject(BEHAVIOURAL_SUBJECT)
+    def test_only_an_operator_decision_naming_the_cases_narrows_the_requirement(
+        self,
+    ) -> None:
+        narrowed = copy.deepcopy(self.fixture)
+        narrowed["operator_decision"] = {
+            "narrowed_cases": ["one-paragraph", "one-sentence"]
+        }
+        self.assertEqual(requirement_meaning_verdict(narrowed), ("verified", ()))
+        narrowed["operator_decision"] = {"narrowed_cases": ["one-paragraph"]}
+        self.assertEqual(
+            requirement_meaning_verdict(narrowed), ("partial", ("one-sentence",))
+        )
+
+    @assertion_subject(BEHAVIOURAL_SUBJECT)
+    def test_dropping_a_control_or_the_one_unit_cases_refuses_the_fixture(
+        self,
+    ) -> None:
+        for control in REQUIREMENT_MEANING_CONTROLS:
+            with self.subTest(control=control):
+                dropped = self.met()
+                dropped["cases"] = [
+                    case for case in dropped["cases"] if case["control"] != control
+                ]
+                with self.assertRaisesRegex(ValueError, "incomplete.*" + control):
+                    requirement_meaning_verdict(dropped)
+        one_unit = self.met()
+        one_unit["cases"] = [
+            case
+            for case in one_unit["cases"]
+            if case["placement"] != "one unit" or case["control"]
+        ]
+        with self.assertRaisesRegex(ValueError, "two distinct items one unit"):
+            requirement_meaning_verdict(one_unit)
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_both_steps_name_every_fixture_unit_control_and_rule(self) -> None:
+        guide = read(skill_files()["impl-guide"])
+        verifier = read(skill_files()["impl-verify"])
+        self.assertEqual(
+            requirement_meaning_prose_defects(guide, verifier, self.fixture), []
+        )
+        unit = copy.deepcopy(self.fixture)
+        unit["cases"][0]["unit"] = "note"
+        self.assertEqual(
+            requirement_meaning_prose_defects(guide, verifier, unit),
+            [
+                "impl-guide Step 3 does not state 'one note'",
+                "impl-verify 2c does not state 'one note'",
+            ],
+        )
+        hollow = verifier.replace("fewer inherited cases is ⚠️, never 🔀", "")
+        self.assertEqual(
+            requirement_meaning_prose_defects(guide, hollow, self.fixture),
+            ["impl-verify 2a does not state 'fewer inherited cases is ⚠️, never 🔀'"],
+        )
 
 
 if __name__ == "__main__":

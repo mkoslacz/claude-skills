@@ -37,8 +37,6 @@ Read `references/untrusted-content.md` before the first read of content you did 
 
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the report metadata.
 
-Check every guide card and the holistic audit after admission.
-
 ## FRESH SESSION REQUIREMENT
 
 **Run this skill through a freshly launched sub-agent**, never the implementation session. Its launch
@@ -247,8 +245,8 @@ pass (Step 1), where that pass's own scope decides which cards are walked and wh
 - ✅ **Implemented** — code exists, satisfies DoD
 - ⚠️ **Partially** — code exists, but doesn't meet all DoD criteria
 - ❌ **Not implemented** — no code or implementation doesn't match the card
-- 🔀 **Implemented differently** — solution differs from the card, but the goal is achieved (evaluate whether this is acceptable)
-- 🗑️ **No longer needed** — the finding from the source report is no longer relevant (e.g. code was removed)
+- 🔀 **Implemented differently** — solution differs from the card, but the goal is achieved; fewer inherited cases is ⚠️, never 🔀
+- 🗑️ **No longer needed** — the finding from the source report is no longer relevant
 
 In the compact table, map `No longer needed` to `verified` only when independent evidence proves
 the relevant code/path is gone; otherwise use `partial` or `not checked`. Silence never closes it.
@@ -264,7 +262,9 @@ For each point in the Definition of Done:
 - Derive expected behavior from the unchanged source requirement and inherited acceptance before
   reading test assertions. A green test encoding a contrary result is a test defect, not proof of
   completion. An older bug inside that obligation still prevents `verified`; record the uncovered
-  requirement and finding, including a downgrade when an earlier card was verified.
+  requirement and finding, including a downgrade when an earlier card was verified. A step or IV
+  Recommendation narrower than it narrows nothing; only a `Probe defect` adjudication adopts a
+  reading, and only a reader's.
 - For a shared mechanism, trace its material real callers through the observable result. Check
   failure propagation, persisted success flags, queued retry and eventual recovery at those callers;
   a passing helper test does not establish caller correctness. Select paths by distinct contracts
@@ -273,6 +273,12 @@ For each point in the Definition of Done:
   operations of the same type, including two in one container and across containers when applicable.
   Assert each request's visible item and evidence against acceptance; raw input retention alone
   does not prove pending-item completeness. Include a control that would detect dropped evidence.
+  The smallest container is the unit the new key reads (one sentence, one paragraph); a repeat
+  stays one item and an excluded input (own intention) stays excluded.
+- A counterexample to the inherited requirement, measured or admitted as a limitation (even in your
+  Notes), prevents `verified` unless an operator decision narrowed it: record `partial`
+  naming the uncovered case. Green suites, at-target probes and ticked DoD bullets never replace
+  reading the expected effect yourself.
 - A record-only historical adjudication card needs a fresh at-target reading and an off-target control.
 - Do required scenario/edge unit/integration/e2e tests exist?
 - Do they PASS? Redirect; read **exit code** and **failure block**, never a live pipe; read runner
@@ -557,7 +563,7 @@ cells. `Reddened` is measured, never predicted; partial discrimination invalidat
 
 **Architecture:** ✅ Changes in the correct layer
 
-**Notes:** [optional — anything worth knowing]
+**Notes:** [optional; an inherited-requirement limitation is `partial`, not a note]
 
 ---
 
@@ -606,6 +612,9 @@ guard's canonical identities for historical explicit copies; preserve their occu
 | IV-01 | DoD gap | ❌ crit. | IMPL-3 | src/api/users.ts | Missing input validation | Add schema validation |
 | IV-02 | Missing test | ⚠️ med. | IMPL-1 | tests/ | Missing error path test | Add test for 4xx |
 | IV-03 | Regression | ❌ crit. | holistic | src/auth.ts | Existing test fails | Fix auth middleware |
+
+A Recommendation proposing a mechanism names the inherited requirement it must meet, cardinality
+included.
 
 For each new `Probe defect`, emit `## Reader adjudications` as specified in
 `references/measurement-corrections.md`: exact finding → unchanged source → guide card → reader
