@@ -77,13 +77,13 @@ even when the deterministic block is admitted.
 ## Full-gate evidence
 
 Full regression and quality gates cover the whole tree. Producer: the orchestrator's integrated
-run at the implementation report's result commit (`Final tests:` command, totals, exit 0, commit);
+run at the implementation's result commit (`Final tests:` command, totals, exit 0, commit);
 a writer's worktree run never is. Input: every tracked path except lifecycle artifacts under
-`docs/audits/`, `docs/impl-guides/`, `docs/plumbrule/` and `docs/cycle-state/`, which their staged
-role gate checks at publication.
+`docs/audits/`, `docs/impl-guides/`, `docs/plumbrule/`, `docs/cycle-state/`, checked by their staged
+role gate, unless the full gate reads them (the toolkit's own repository).
 
-The verifier reuses that run only when
+The verifier reuses it only when
 `python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R>` exits 0;
-otherwise it runs both at the verified commit. A stale PASS is never evidence; its own targeted
+otherwise it runs both at the verified commit. A stale PASS is never evidence; its targeted
 tests, behaviour checks, negative controls, readings, audit and staged gate always run. A PASS
-names the verified commit or `reused from <R>`; draft preflight refuses any other.
+names only the verified commit, or ``reused from `<R>` `` per gate-reuse.

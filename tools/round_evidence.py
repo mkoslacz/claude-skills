@@ -96,6 +96,12 @@ def tree(root: Path, ref: str) -> dict[str, str]:
 
 # A lifecycle artifact is published through its own staged role gate, so
 # publishing one moves no whole-tree gate input; every other tracked path does.
+# The toolkit's own repository is the exception: its whole-tree gate reads its
+# lifecycle corpus, identified by the two files that own that reading.
+TOOLKIT_SELF_MARKERS = (
+    "references/finding_guard.py",
+    "tools/lifecycle_gate_dispatch.py",
+)
 LIFECYCLE_ROOTS = (
     "docs/audits/",
     "docs/impl-guides/",
@@ -144,9 +150,11 @@ def full_gate_reuse(root: Path, measured: str, head: str = "HEAD") -> dict[str, 
         )
         return result
     before, after = tree(root, result["measured"]), tree(root, result["head"])
+    exempt = not all(marker in after for marker in TOOLKIT_SELF_MARKERS)
+    result["lifecycle_exempt"] = exempt
     for path in sorted(before.keys() | after.keys()):
         if before.get(path) != after.get(path):
-            lifecycle = path.startswith(LIFECYCLE_ROOTS)
+            lifecycle = exempt and path.startswith(LIFECYCLE_ROOTS)
             result["changed_lifecycle" if lifecycle else "changed_gate_inputs"].append(
                 path
             )

@@ -333,7 +333,7 @@ class FullGateCurrencyTests(unittest.TestCase):
         with self.assertRaisesRegex(
             report_preflight.DraftError,
             f"full regression: full-gate PASS at {self.measured} is not current "
-            f"for {head}: an older run needs `reused`",
+            f"for {head}: an older run needs `reused from <R>`",
         ):
             self.read(f"`{self.measured}`", head)
         self.assertEqual(
@@ -346,6 +346,32 @@ class FullGateCurrencyTests(unittest.TestCase):
             f"is not current for {changed}: gate input changed: src/app.py",
         ):
             self.read(f"reused from `{self.measured}`", changed)
+
+    def test_only_the_strict_reuse_claim_reuses_and_every_named_commit_counts(self):
+        head = self.commit("docs/impl-guides/x-impl-report-20260924-1200.md", "r\n")
+        short = head[:7]
+        # A stale run named beside the verified commit is still a stale run.
+        for evidence in (
+            f"`{self.measured}`; verified `{short}`",
+            f"reusing the run at `{self.measured}` for `{short}`",
+            f"run at `{short}`; the run at `{self.measured}` was not reused",
+        ):
+            with (
+                self.subTest(evidence=evidence),
+                self.assertRaisesRegex(
+                    report_preflight.DraftError, "an older run needs `reused from <R>`"
+                ),
+            ):
+                self.read(evidence, head)
+        with self.assertRaisesRegex(
+            report_preflight.DraftError, "resolves to no commit"
+        ):
+            self.read(f"reused from `{'1' * 40}`; verified `{short}`", head)
+        # Recording the reuse check's own exit is not a second gate exit.
+        self.assertEqual(
+            (True, True, True),
+            self.read(f"reused from `{self.measured}` (gate-reuse exit 0)", head),
+        )
 
     def test_a_pass_naming_no_commit_is_refused_with_a_root(self):
         with self.assertRaisesRegex(

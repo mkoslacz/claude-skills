@@ -256,6 +256,9 @@ def source_errors(
 GLOBAL_CHECK_NAMES = ("full regression", "quality gates", "holistic audit")
 
 
+REUSED_FROM = re.compile(r"\breused from `?([0-9a-f]{7,40})`?")
+
+
 def full_gate_currency_error(
     root: Path, commit: str | None, evidence: str
 ) -> str | None:
@@ -276,25 +279,34 @@ def full_gate_currency_error(
     verified = resolve(commit) if commit else None
     if verified is None:
         return "full-gate PASS needs the report's own Verification moment Commit"
-    tokens = re.findall(r"\b[0-9a-f]{7,40}\b", evidence)
-    named = list(dict.fromkeys(sha for sha in map(resolve, tokens) if sha))
-    if not named:
+    tokens = list(dict.fromkeys(re.findall(r"\b[0-9a-f]{7,40}\b", evidence)))
+    if not tokens:
         return "full-gate PASS names no measured commit"
-    if not re.search(r"\breused\b", evidence, re.IGNORECASE):
-        if verified in named:
+    resolved: dict[str, str] = {}
+    for token in tokens:
+        sha = resolve(token)
+        if sha is None:
+            return f"full-gate PASS names {token}, which resolves to no commit"
+        resolved[token] = sha
+    others = set(resolved.values()) - {verified}
+    claim = REUSED_FROM.search(evidence)
+    if claim is None:
+        if not others:
             return None
-        reasons = ["an older run needs `reused` and gate-reuse"]
+        reasons = ["an older run needs `reused from <R>` and gate-reuse"]
     else:
-        measured = [sha for sha in named if sha != verified] or named
-        if len(measured) != 1:
+        measured = resolved[claim[1]]
+        if others - {measured}:
             return "reused full-gate PASS must name exactly one measured commit"
-        reuse = full_gate_reuse(root, measured[0], verified)
+        if measured == verified:
+            return None
+        reuse = full_gate_reuse(root, measured, verified)
         if reuse["reusable"]:
             return None
         reasons = reuse["reasons"]
     return (
-        f"full-gate PASS at {', '.join(named)} is not current for {verified}: "
-        + "; ".join(reasons)
+        f"full-gate PASS at {', '.join(sorted(others))} is not current for "
+        f"{verified}: " + "; ".join(reasons)
     )
 
 
@@ -414,7 +426,11 @@ def verification_global_checks(
             if name in {"full regression", "quality gates"}:
                 label = "tests" if name == "full regression" else "stages"
                 counts = re.findall(rf"{label}\s+(\d+)\s*/\s*(\d+)", clean)
-                exits = re.findall(r"exit(?: status)?\s+(-?\d+)\b", clean)
+                # `gate-reuse exit 0` reports the reuse check, not the gate's run.
+                exits = re.findall(
+                    r"exit(?: status)?\s+(-?\d+)\b",
+                    re.sub(r"gate-reuse\S*\s+exits?\s+0\b", "gate-reuse", clean),
+                )
                 if counts or exits:
                     valid = (
                         exits == ["0"]

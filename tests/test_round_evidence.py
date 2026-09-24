@@ -2221,6 +2221,25 @@ class FullGateReuseTests(unittest.TestCase):
             status = evidence.main(["gate-reuse", "--root", str(self.root), *args])
         return status, json.loads(output.getvalue())
 
+    def test_the_toolkit_s_own_repository_reruns_after_lifecycle_publication(
+        self,
+    ) -> None:
+        # Its whole-tree gate reads its lifecycle corpus, so no path is exempt.
+        measured = self.commit(
+            {
+                "references/finding_guard.py": "# reader\n",
+                "tools/lifecycle_gate_dispatch.py": "# dispatcher\n",
+            }
+        )
+        self.commit({"docs/impl-guides/x-impl-report-20260924-1200.md": "report\n"})
+        status, result = self.run_cli("--measured", measured)
+        self.assertEqual(1, status)
+        self.assertFalse(result["lifecycle_exempt"])
+        self.assertEqual(
+            ["docs/impl-guides/x-impl-report-20260924-1200.md"],
+            result["changed_gate_inputs"],
+        )
+
     def test_the_measured_commit_itself_is_reusable(self) -> None:
         status, result = self.run_cli("--measured", self.measured[:7])
         self.assertEqual(0, status)
