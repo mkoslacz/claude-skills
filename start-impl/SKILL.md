@@ -531,9 +531,9 @@ For a repair, `Verification feedback` must equal the admitted verification-chain
 `none`,
 and `Newest prior implementation evidence` must equal the implementation report that feedback names.
 Reports not active at HEAD keep `Attempted card subset`, Card results and Handoff Scope
-the same exact admitted set, repair or not; history: Card results.
-The implementation report must also carry the canonical worker terminal receipts and
-ownership result; a prose-only worker completion or path list is not evidence.
+the same exact admitted set, repair or not; all others use Card results.
+The implementation report must carry the canonical worker terminal receipts and
+ownership result; a prose-only worker completion or path list is no evidence.
 Before verifier launch, complete `references/runtime-execution.md` → Draft report preflight:
 required readings and final writer union, including evidence-only repair.
 In-loop, Goal doc, First guide, Parent cycle, floor, and profile copy the package byte-for-byte; a

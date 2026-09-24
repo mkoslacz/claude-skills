@@ -577,14 +577,14 @@ def draft_errors(
     # `_validate_scope` carry neither. These bytes are not always a draft:
     # `round_close.py preflight --before-verifier` runs before every verifier
     # launch, and a re-measurement pass reuses the committed implementation
-    # report. A root that places `artifact_path` active at HEAD with these exact
-    # bytes therefore reads it as history — immutable, so refusing it would leave
-    # no legal edit — while other bytes at that path or no root stay strict, and a
-    # git that never answered is an error, never history.
+    # report. A root that places `artifact_path` active at HEAD therefore reads it
+    # as history — immutable, so refusing it would leave no legal edit; an edit at
+    # that path is refused by `check`'s immutability guard — while no root is
+    # strict, and a git that never answered is an error, never history.
     # HEAD is asked only when the validator refuses.
     attempted = _guard()._attempted_card_set_errors(artifact)
     if attempted and root is not None:
-        history = _guard()._committed_history(root, artifact_path, text)
+        history = _guard()._committed_history(root, artifact_path)
         if isinstance(history, str):
             attempted = [f"{artifact_path}: {history}"]
         elif history:

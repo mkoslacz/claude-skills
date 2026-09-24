@@ -5100,7 +5100,7 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
             "and Handoff Scope the same exact admitted set, repair or not;",
             skill,
         )
-        self.assertIn("history: Card results.", skill)
+        self.assertIn("all others use Card results.", skill)
         lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
             encoding="utf-8"
         )
@@ -5113,8 +5113,8 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
         self.assertEqual(1, len(stated), "the new-report scope is stated once")
         paragraph = paragraphs[stated[0]]
         self.assertIn("its exact `Attempted card subset` refs", paragraph)
-        self.assertIn("(a draft, staged, Handoff-less stub)", paragraph)
-        self.assertIn("later these rows are its attempted set", paragraph)
+        self.assertIn("even as a committed Handoff-less stub", paragraph)
+        self.assertIn("then they are its attempted set", paragraph)
         # Beside Card results: the paragraph follows that section's own example.
         self.assertIn("## Card results", paragraphs[stated[0] - 1])
 

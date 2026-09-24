@@ -139,8 +139,8 @@ An implementation report contains one compact row per attempted card:
 ```
 
 Allowed implementation outcomes: `implemented`, `failed`, `skipped`, `blocked`.
-Until active at HEAD (a draft, staged, Handoff-less stub), its exact `Attempted card subset` refs
-and Handoff Scope equal these rows; later these rows are its attempted set.
+Until active at HEAD, even as a committed Handoff-less stub, its exact `Attempted card subset`
+refs and Handoff Scope must equal these rows; then they are its attempted set.
 
 An Evidence cell that quotes a mapping literal (a pasted reading, `{...}`) must name, in a backtick
 span beside it, the same commit as the report's own `Result commit` label — `render_report` refuses

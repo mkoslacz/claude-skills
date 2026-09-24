@@ -2478,11 +2478,11 @@ def effective_attempted_cards(artifact: Artifact, *, committed: bool) -> frozens
       HEAD, which `check`'s immutability guard refuses instead.
     - `references/finding_guard.py::effective_attempted_cards` — this helper.
     - `tools/report_preflight.py::draft_errors` — strict new unless its `root`
-      places `artifact_path` active at HEAD with exactly the checked bytes:
-      `round_close.py preflight --before-verifier` also meets the committed
-      report a re-measurement pass reuses, and that one is history. Without a
-      root it is strict, other bytes at that path stay strict, and a git that
-      never answered is an error, never an answer.
+      places `artifact_path` active at HEAD: `round_close.py preflight
+      --before-verifier` also meets the committed report a re-measurement pass
+      reuses, and that one is history; an edit at that path is refused by
+      `check`'s immutability guard instead. Without a root it is strict, and a
+      git that never answered is an error, never an answer.
     - `tools/round_close.py::resume_machine` — committed history: resume reads
       committed blobs only, and re-measured cards are derived against this set.
     """
@@ -3135,9 +3135,6 @@ def _git(
       given a root (`_committed_history`, for
       `tools/report_preflight.py::draft_errors`, after its own `_default_base`
       and `_worktree_prefix` calls).
-    - `_committed_history`: `show --end-of-options HEAD:<path>`, once per
-      refused draft that is active at HEAD, comparing its checked bytes with
-      the committed blob.
     - `analyze`: `rev-parse --verify --quiet --end-of-options <commit>^{commit}`,
       once per `landed` decision row, resolving the argument coordinate only.
     - `_nested_repositories`: `ls-files -z --stage -- docs/audits docs/impl-guides`.
@@ -4027,7 +4024,7 @@ def _active_at_head(root: Path, prefix: str, path: str) -> bool | str:
     return "; ".join(errors) if errors else active
 
 
-def _committed_history(root: Path, path: str, content: str | None = None) -> bool | str:
+def _committed_history(root: Path, path: str) -> bool | str:
     """`_active_at_head` for a caller holding only `--root` and a root-relative path.
 
     Draft preflight is that caller. The prefix is resolved the way
@@ -4036,10 +4033,11 @@ def _committed_history(root: Path, path: str, content: str | None = None) -> boo
     "not history", the line `_default_base` draws. A git that never answered is
     its error string, never an answer.
 
-    With `content`, only those exact bytes are history: a path active at HEAD
-    whose checked text differs from its committed blob — a same-minute basename
-    collision, or an in-place edit — is still its author's to fix, so it stays
-    strict here while `check`'s immutability guard refuses the path anyway.
+    The path decides, not a comparison of the checked text with the committed
+    blob: checkout conversions (`eol`, `ident`) and a locale-decoded Git read
+    would make clean committed bytes compare unequal. Other bytes at a committed
+    path are an edit of an immutable report, which `check`'s immutability guard
+    refuses at commit, and `--before-verifier` binds the bytes to HEAD itself.
     """
 
     head, errors = _default_base(root)
@@ -4048,13 +4046,7 @@ def _committed_history(root: Path, path: str, content: str | None = None) -> boo
     prefix, errors = _worktree_prefix(root)
     if errors:
         return "; ".join(errors)
-    active = _active_at_head(root, prefix, path)
-    if active is not True or content is None:
-        return active
-    committed = _git(root, "show", "--end-of-options", f"HEAD:{prefix}{path}")
-    if isinstance(committed, str):
-        return committed
-    return committed.returncode == 0 and committed.stdout == content
+    return _active_at_head(root, prefix, path)
 
 
 def _attempted_subset_errors(
@@ -4071,9 +4063,10 @@ def _attempted_subset_errors(
 
     `prefix` is `None` when there is no HEAD at all — an unborn repository or a
     root outside Git, where bare `check` skips the base comparison. Nothing is
-    committed there, so every report is new and every refusal stands. Only
-    `check` enforces this; `open`, `cards` and `closed` stay lenient derivations
-    of whatever the artifacts say.
+    committed there, so every report is new and every refusal stands. `check`
+    enforces this, and so do `open`, `cards` and `closed` when given `--base`,
+    through `guard_changes`; base-free they stay lenient derivations of whatever
+    the artifacts say.
     """
 
     errors: list[str] = []

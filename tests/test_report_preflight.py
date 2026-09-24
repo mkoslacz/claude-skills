@@ -534,26 +534,6 @@ class AttemptedCardSubsetDraftTests(unittest.TestCase):
                     any(self.EQUALITY in error for error in refused), refused
                 )
 
-    def test_other_bytes_at_a_committed_path_are_still_a_draft(self) -> None:
-        """Only the committed blob is history; different bytes there are editable.
-
-        A same-minute basename collision or an in-place edit reuses a committed
-        report's path with other text. That text is still its author's to fix,
-        so the path alone never exempts it from the attempted-card contract.
-        """
-        committed = self.draft("initial/full", self.BARE)
-        root = self.repository({self.PATH: committed})
-        edited = committed.replace(
-            "\n## Card results", "\nAn edit.\n\n## Card results", 1
-        )
-        self.assertNotEqual(committed, edited)
-
-        errors = subject.draft_errors(
-            edited, artifact_path=self.PATH, role="implementation", root=root
-        )
-
-        self.assertTrue(any(self.EQUALITY in error for error in errors), errors)
-
     def test_a_committed_handoff_less_stub_is_not_history(self) -> None:
         """Only an active report is immutable, so only an active one is history."""
         text = self.draft("initial/full", self.BARE)
