@@ -400,7 +400,8 @@ Summarize these in the output (format below) so implementing agents know what ar
 
 Start profile is mandatory, even with no standard card. Emit all three in-loop identity fields or
 none. Goal mode resolves roots before save; Review Cycle supplies Parent cycle, standalone `none`.
-IV/EFF/full re-plans copy all five values without `--goal` or a new goal-doc.
+IV/EFF/full re-plans copy all five values without `--goal` or a new goal-doc. When a historical
+adjudication IV is open, the target-IV replan cards it per `references/historical-reader-adjudication.md` step 6.
 5. After the last card review or correction, repeat Step 4 from the final scopes: rebuild ownership,
    dependencies, agent lines, and the execution table. Never combine revised cards with an older plan.
    Before committing, run `python3 <resolved-toolkit>/tools/round_evidence.py plan-admission --guide

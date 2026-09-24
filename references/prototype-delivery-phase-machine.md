@@ -282,10 +282,13 @@ After a dirty pass, select exactly:
 1. target cards whose latest non-abstaining measurement is `partial`, `failed`, or `blocked`; plus
 2. previously measured target cards whose declared file scope actually changed.
 
-Nothing else may enter the implementation attempt. The following verification measures exactly that
-attempted set and writes `not checked` for every other card. The full regression suite, complete
-quality-gate block, and holistic consistency audit remain global; none may be scoped to the selected
-cards.
+Nothing else may enter the implementation attempt. The following verification measures that
+attempted set plus its declared re-measured set (`VerificationEvidence.remeasured_cards`: previously
+verified target cards whose declared file scope changed since their verified measurement), records
+each measured outcome truthfully, and writes `not checked` for every other card. A measured downgrade
+of a verified card keeps its cumulative `verified` and carries its target `IV-nn`. The full
+regression suite, complete quality-gate block, and holistic consistency audit remain global; none
+may be scoped to the selected cards.
 
 Canonical closure example:
 

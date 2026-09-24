@@ -234,8 +234,9 @@ protected verifier records the adjudication in `Repair measurement verification`
 reader-only diff and unchanged predicate, and measures positive/negative controls against the
 original requirement. Resume requires that fresh check. The historical closure remains history,
 current card outcomes remain governed by their own acceptance, and no IV closes from permission
-or this measurement row. OP-16's timing correction can use this route after exact independent
-adjudication; existing diagnostic prose alone does not authorize changing its reader.
+or this measurement row; its own card in the next target-IV replan closes the IV
+(`references/historical-reader-adjudication.md` step 6). Diagnostic prose alone never authorizes
+changing a reader.
 
 
 ### A legacy closure without protected admission
@@ -251,4 +252,4 @@ A malformed present receipt cannot use this compatibility route. The old closure
 The fresh standalone IV enters the ordinary open set; use existing `round_close.py observe` on a new
 ledger copy to retain that entry at the same delivery-round cost before resume. Then the ordinary
 supplement, `measurement-repair`, budget preflight, bounded owner dispatch and fresh correction
-verification apply. Preparation and evidence admission cannot bypass Asystent's unchanged 16/16.
+verification apply.

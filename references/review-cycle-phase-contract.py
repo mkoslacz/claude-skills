@@ -2403,8 +2403,19 @@ class VerificationEvidence:
     global_checks: GlobalChecks
     measurement_corrections_checked: frozenset[str] = frozenset()
     measurement_dependencies_checked: frozenset[str] = frozenset()
+    remeasured_cards: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "remeasured_cards",
+            _normalise_ref_set(
+                self.remeasured_cards,
+                boundary="verification",
+                label="re-measured cards",
+                prefix="IMPL-",
+            ),
+        )
         object.__setattr__(
             self,
             "measurement_dependencies_checked",
@@ -2474,6 +2485,7 @@ def _normalise_verification_evidence(
         global_checks=value.global_checks,
         measurement_corrections_checked=value.measurement_corrections_checked,
         measurement_dependencies_checked=value.measurement_dependencies_checked,
+        remeasured_cards=value.remeasured_cards,
     )
 
 
@@ -2813,6 +2825,68 @@ def _normalise_recarried_target_iv_provenance(
 
 
 @dataclass(frozen=True)
+class HistoricalTargetIVProvenance:
+    """One open historical reader-adjudication IV carded by a direct-only replan.
+
+    The IV belongs to an adjudication report, not a verification report, and
+    binds an original Goal source and card of an earlier guide whose recorded
+    closure stays untouched.  The replan cards the IV itself, so its own
+    independent verification closes it the ordinary way.
+    """
+
+    adjudication_iv: str
+    source: str
+    original_card: str
+    historical_closure: str
+
+    def __post_init__(self) -> None:
+        _exact_ref(self.adjudication_iv, prefix="IV-")
+        if (
+            "-verify-report-"
+            in PurePosixPath(self.adjudication_iv.rpartition("#")[0]).name
+        ):
+            raise EvidenceViolation(
+                "historical target IV must belong to an adjudication report, "
+                "not a verification report"
+            )
+        _exact_ref(self.source)
+        _exact_ref(self.original_card, prefix="IMPL-")
+        _exact_markdown_path(
+            self.historical_closure,
+            kind="historical target IV closure",
+            marker="-verify-report-",
+        )
+
+
+def _normalise_historical_target_ivs(
+    values: object, *, boundary: str
+) -> tuple[HistoricalTargetIVProvenance, ...]:
+    if type(values) is not tuple:
+        raise EvidenceViolation(
+            f"{boundary} historical target IVs must be an exact tuple"
+        )
+    rows: list[HistoricalTargetIVProvenance] = []
+    for value in cast(tuple[object, ...], values):
+        if type(value) is not HistoricalTargetIVProvenance:
+            raise EvidenceViolation(
+                f"{boundary} requires exact HistoricalTargetIVProvenance rows"
+            )
+        rows.append(
+            HistoricalTargetIVProvenance(
+                adjudication_iv=value.adjudication_iv,
+                source=value.source,
+                original_card=value.original_card,
+                historical_closure=value.historical_closure,
+            )
+        )
+    if len({row.adjudication_iv for row in rows}) != len(rows):
+        raise EvidenceViolation(
+            f"{boundary} historical target IVs must name each adjudication IV once"
+        )
+    return tuple(rows)
+
+
+@dataclass(frozen=True)
 class TargetIVReplanEvidence:
     """Immutable Markdown-derived lineage for one target-IV replan guide.
 
@@ -2831,6 +2905,7 @@ class TargetIVReplanEvidence:
     carried_provenance: CarriedTargetIVProvenance | None = None
     recarried_provenance: RecarriedTargetIVProvenance | None = None
     carried_target_ivs: frozenset[str] = frozenset()
+    historical_target_ivs: tuple[HistoricalTargetIVProvenance, ...] = ()
 
     def __post_init__(self) -> None:
         _exact_markdown_path(self.guide, kind="target IV replan guide")
@@ -2917,11 +2992,15 @@ class TargetIVReplanEvidence:
             if recarried is not None
             else frozenset()
         )
+        historical = _normalise_historical_target_ivs(
+            self.historical_target_ivs, boundary="target IV replan evidence"
+        )
         permitted_reports = (
             exact_source_reports
             | direct_origin_reports
             | carried_reports
             | recarried_reports
+            | {row.adjudication_iv.rpartition("#")[0] for row in historical}
         )
         exact_card_sources = _normalise_card_source_mapping(
             self.card_sources,
@@ -2944,6 +3023,7 @@ class TargetIVReplanEvidence:
         object.__setattr__(self, "carried_provenance", carried)
         object.__setattr__(self, "recarried_provenance", recarried)
         object.__setattr__(self, "carried_target_ivs", carried_targets)
+        object.__setattr__(self, "historical_target_ivs", historical)
 
 
 def _normalise_target_iv_replan_evidence(
@@ -2961,6 +3041,7 @@ def _normalise_target_iv_replan_evidence(
         carried_provenance=value.carried_provenance,
         recarried_provenance=value.recarried_provenance,
         carried_target_ivs=value.carried_target_ivs,
+        historical_target_ivs=value.historical_target_ivs,
     )
 
 
@@ -4431,9 +4512,7 @@ class DeliveryPhaseMachine:
                     "implementation attempt"
                 ),
             )
-        if self.phase is Phase.VERIFY_DIRTY and (
-            self.open_target_ivs and not self._dirty_target_cards()
-        ):
+        if self.phase is Phase.VERIFY_DIRTY and self._target_iv_replan_due():
             raise TransitionViolation(
                 "an open target IV requires its replanned guide before another "
                 "implementation attempt, once no target card is dirty"
@@ -4678,6 +4757,23 @@ class DeliveryPhaseMachine:
             entering_ref_accounting=exact_entering_ref_accounting,
         )
         self._last_ledger_iteration = snapshot.iteration
+        # An open historical IV keeps a verified chain dirty until a replan
+        # cards it; an operator decision that removes it restores the clean
+        # chain the last accepted verification measured.
+        if self.phase is Phase.VERIFY_CLEAN and self._open_historical_ivs():
+            self.phase = Phase.VERIFY_DIRTY
+        elif (
+            self.phase is Phase.VERIFY_DIRTY
+            and self.pointers.verification_chain_head
+            == self._accepted_verification_report
+            and not self.open_target_ivs
+            and not self._open_historical_ivs()
+            and all(
+                self.cumulative_outcomes.get(card) is CardOutcome.VERIFIED
+                for card in self.target_cards
+            )
+        ):
+            self.phase = Phase.VERIFY_CLEAN
         entered_legacy = snapshot.entered - snapshot.target_subset
         if entered_legacy:
             return self.stop(
@@ -4730,7 +4826,7 @@ class DeliveryPhaseMachine:
             label="changed declared scope",
             prefix="IMPL-",
         )
-        if self.open_target_ivs and not self._dirty_target_cards():
+        if self._target_iv_replan_due():
             raise TransitionViolation(
                 "an open target IV requires its replanned guide before repair "
                 "selection, once no target card is dirty"
@@ -4846,7 +4942,10 @@ class DeliveryPhaseMachine:
             evidence,
             boundary="accept_target_iv_guide",
         )
-        if self.phase is not Phase.VERIFY_DIRTY or not self.open_target_ivs:
+        open_historical = self._open_historical_ivs()
+        if self.phase is not Phase.VERIFY_DIRTY or not (
+            self.open_target_ivs or open_historical
+        ):
             raise TransitionViolation(
                 "target IV guide requires a dirty verification with emitted target IVs"
             )
@@ -4895,10 +4994,45 @@ class DeliveryPhaseMachine:
         carried = getattr(evidence, "carried_provenance", None)
         recarried = getattr(evidence, "recarried_provenance", None)
         next_target_open_refs = self.pointers.target_open_refs
+        historical_rows = evidence.historical_target_ivs
+        historical_ivs = frozenset(row.adjudication_iv for row in historical_rows)
+        if (
+            direct_origin is not None or carried is not None or recarried is not None
+        ) and (historical_ivs or open_historical):
+            raise ScopeViolation(
+                "an open historical adjudication IV is carded only by the "
+                "direct-only target-IV replan, never a typed provenance route"
+            )
         if direct_origin is None and carried is None and recarried is None:
             # Preserve the original direct-only route exactly.  A current dirty
             # head remains its sole guide source and its IVs remain the sole
-            # card sources and next target findings.
+            # card sources and next target findings.  An open historical
+            # adjudication IV joins them only through its typed provenance,
+            # in its own card, and then closes like any other target finding.
+            if historical_ivs != open_historical:
+                raise ScopeViolation(
+                    "a target-IV replan must card exactly the open historical "
+                    "adjudication IVs through typed historical provenance; "
+                    f"expected {sorted(open_historical)}, got {sorted(historical_ivs)}"
+                )
+            for row in historical_rows:
+                if (
+                    row.source.rpartition("#")[0] not in self.pointers.root_sources
+                    or row.source in self.target_findings
+                    or row.original_card in self.target_cards
+                ):
+                    raise ScopeViolation(
+                        "historical target IV must preserve original Goal acceptance "
+                        "outside the current cards and sources"
+                    )
+            if any(
+                sources & historical_ivs and len(sources) != 1
+                for sources in card_sources.values()
+            ):
+                raise EvidenceViolation(
+                    "a card sourcing a historical adjudication IV must name only that IV"
+                )
+            retained = target_ivs | historical_ivs
             if evidence.source_reports != frozenset({chain_head}):
                 raise EvidenceViolation(
                     "target IV guide sources must equal the exact dirty verification report"
@@ -4910,26 +5044,26 @@ class DeliveryPhaseMachine:
                 raise EvidenceViolation(
                     "target IV carry projection must equal the accepted original open IV refs"
                 )
-            if self.pointers.target_open_refs != target_ivs:
+            if self.pointers.target_open_refs != retained:
                 raise ScopeViolation(
                     "a direct-only target-IV replan requires its IVs to be the "
                     "only remaining target-open refs; retain prior refs through "
                     "typed direct-origin or carried provenance"
                 )
-            if any(sources - target_ivs for sources in card_sources.values()):
+            if any(sources - retained for sources in card_sources.values()):
                 raise EvidenceViolation(
                     "target IV replan card sources may name only current emitted target IV refs"
                 )
             target_iv_sources = frozenset().union(
                 *(card_sources[card] for card in target_cards)
             )
-            if target_iv_sources != target_ivs:
+            if target_iv_sources != retained:
                 raise EvidenceViolation(
                     "target IV replan target-card sources must cover every emitted target IV"
                 )
             # The head's validated carry table projects the still-open original
             # identities. A repair round does not mint replacement IV sources.
-            next_target_findings = target_ivs
+            next_target_findings = retained
         elif direct_origin is not None:
             # The finite direct-origin route binds one current IV to the exact
             # original target card it names and that card's sole originating
@@ -5152,6 +5286,38 @@ class DeliveryPhaseMachine:
             if self.cumulative_outcomes.get(card) in REPAIRABLE_OUTCOMES
         )
 
+    def _open_historical_ivs(self) -> frozenset[str]:
+        """Target-open IVs no verification emitted and no current card plans.
+
+        An independently adjudicated historical reader IV enters the target
+        subset through a ledger observation.  It names a card of an earlier
+        guide, so it is carded by the next direct-only target-IV replan.  An IV
+        of a verification report stays on its emitted and carried routes.
+        """
+
+        return frozenset(
+            ref
+            for ref in self.pointers.target_open_refs
+            if ref.rpartition("#")[2].startswith("IV-")
+            and "-verify-report-" not in PurePosixPath(ref.rpartition("#")[0]).name
+            and ref not in self.open_target_ivs
+            and ref not in self.target_findings
+        )
+
+    def _target_iv_replan_due(self) -> bool:
+        """Whether only a target-IV replan may follow on the current guide.
+
+        Dirty cards come first.  An emitted target IV requires its replan once
+        no card is dirty; an open historical IV once every card is verified.
+        """
+
+        if self.open_target_ivs and not self._dirty_target_cards():
+            return True
+        return bool(self._open_historical_ivs()) and all(
+            self.cumulative_outcomes.get(card) is CardOutcome.VERIFIED
+            for card in self.target_cards
+        )
+
     def accept_implementation(
         self,
         evidence: ImplementationEvidence,
@@ -5164,7 +5330,7 @@ class DeliveryPhaseMachine:
         )
         if self.phase not in {Phase.IMPLEMENT, Phase.VERIFY_DIRTY}:
             raise TransitionViolation(f"cannot implement from {self.phase}")
-        if self.open_target_ivs and not self._dirty_target_cards():
+        if self._target_iv_replan_due():
             raise TransitionViolation(
                 "an open target IV requires its replanned guide before implementation "
                 "evidence, once no target card is dirty"
@@ -5285,7 +5451,7 @@ class DeliveryPhaseMachine:
             raise TransitionViolation(
                 "verification requires a new accepted implementation report"
             )
-        if self.open_target_ivs and not self._dirty_target_cards():
+        if self._target_iv_replan_due():
             raise TransitionViolation(
                 "an open target IV requires its replanned guide before another "
                 "verification, once no target card is dirty"
@@ -5351,17 +5517,36 @@ class DeliveryPhaseMachine:
                 "verification rows must cover every target card, using not checked to abstain"
             )
         selected = implementation.attempted_cards
+        # A previously verified card whose declared scope this attempt changed
+        # is re-measured beside the attempted set and keeps its real outcome;
+        # dirty cards reach measurement only through the repair selection.
+        remeasured = evidence.remeasured_cards
+        invalid_remeasured = {
+            card
+            for card in remeasured
+            if card in selected
+            or card not in self.target_cards
+            or self.cumulative_outcomes.get(card) is not CardOutcome.VERIFIED
+        }
+        if invalid_remeasured:
+            raise ScopeViolation(
+                "re-measured cards must be cumulatively verified target cards "
+                f"outside the attempted selection; got {sorted(invalid_remeasured)}"
+            )
+        measured_scope = selected | remeasured
         selected_abstentions = {
-            card for card in selected if outcomes[card] is CardOutcome.NOT_CHECKED
+            card for card in measured_scope if outcomes[card] is CardOutcome.NOT_CHECKED
         }
         measured_outside_selection = {
             card
-            for card in self.target_cards - selected
+            for card in self.target_cards - measured_scope
             if outcomes[card] is not CardOutcome.NOT_CHECKED
         }
         if selected_abstentions or measured_outside_selection:
             raise ScopeViolation(
-                "selective verification must measure exactly the latest attempted cards; "
+                "selective verification must measure exactly the latest attempted "
+                "cards plus the declared re-measured cards; "
+                f"attempted={sorted(selected)}, re-measured={sorted(remeasured)}, "
                 f"abstained selected={sorted(selected_abstentions)}, "
                 f"measured unselected={sorted(measured_outside_selection)}"
             )
@@ -5431,7 +5616,9 @@ class DeliveryPhaseMachine:
         )
         self.phase = (
             Phase.VERIFY_CLEAN
-            if clean_cards and not self.open_target_ivs
+            if clean_cards
+            and not self.open_target_ivs
+            and not self._open_historical_ivs()
             else Phase.VERIFY_DIRTY
         )
         self._remember_report_path(evidence.report)

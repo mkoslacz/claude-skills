@@ -72,7 +72,16 @@ existing owner, an admitted ordinary attempt within the bound, and fresh correct
    the former to recognize the legacy closure, without pretending it gained independence. The
    latter still refuses a spent round bound. After an actually authorized correction, the next
    protected verifier must measure this IV under `Repair measurement verification` with unchanged
-   requirement and `at_target`; no historical outcome is rewritten or newly closed.
+   requirement and `at_target`; no historical outcome is rewritten, and this check closes nothing.
+6. The checked IV stays a target IV. Once no card is dirty, the next direct-only target-IV replan
+   cards it in its own card whose Source is only that IV, with
+   `TargetIVReplanEvidence.historical_target_ivs` binding IV, original source, original card and
+   closure. The card is record-only when an independent verification already checked the correction
+   and the reader bytes are unchanged; its verifier then needs a fresh positive reading at target
+   plus a negative control off target. Otherwise it is executable, scoped to the IV Location, with
+   the IV's whole Recommendation as its DoD. That replan's independent verification closes the IV.
+   No operator decision is required; a real `landed`/`rejected` observation that removes it remains
+   possible.
 
 For Asystent OP-16, use original `…-2326.md#IMPL-16` and `…-1338.md` as history. The latter's
 round-one waiver contains no protected receipt and must remain byte-identical. The independent

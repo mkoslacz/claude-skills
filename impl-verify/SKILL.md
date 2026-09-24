@@ -132,7 +132,7 @@ and `#IMPL-03` are `verified` in
 
 One separate read-only mode is `/impl-verify --reader-adjudication {recovery-guide} {source#ID}
 {original-guide#IMPL-N} {historical-closure} {reader-scope}`. When invoked with this mode, follow
-`references/measurement-corrections.md`'s acquisition procedure: public subject preflight, fresh
+`references/historical-reader-adjudication.md`'s acquisition procedure: public subject preflight, fresh
 protected owner, current evidence and closure attestation, draft check and ordinary publication
 gate. It needs no implementation report, emits no card verdict and spends no attempt. An old
 closure remains historical evidence; never fabricate its admission or an implementation. This
@@ -191,6 +191,7 @@ abstains, and its row records `not checked` — the abstention a non-re-measured
 Under the gated two-argument contract, the selective per-card walk is the union of the newer
 implementation report's attempted-card set and a previously `verified` card only when at least one
 file in its declared scope actually changed; Every other guide card gets an explicit `not checked` row.
+List each by exact ref in `Re-measured set`; it keeps its measured outcome, a downgrade with its `IV-nn`.
 The cumulative verified set is the union of earlier `verified` outcomes plus newly verified
 cards, so a later `not checked` abstention never erases an earlier closure.
 
@@ -271,6 +272,7 @@ For each point in the Definition of Done:
   operations of the same type, including two in one container and across containers when applicable.
   Assert each request's visible item and evidence against acceptance; raw input retention alone
   does not prove pending-item completeness. Include a control that would detect dropped evidence.
+- A record-only historical adjudication card needs a fresh at-target reading and an off-target control.
 - Do required scenario/edge unit/integration/e2e tests exist?
 - Do they PASS? Redirect; read **exit code** and **failure block**, never a live pipe; read runner
   files likewise.
@@ -495,7 +497,7 @@ never replace or authorize omission of a compact row.
 - Previous verification-chain head: `{exact verification-report path | none}`
 - New head: `{this exact verification-report path}`
 - Attempted set: `{exact guide path#IMPL-ID refs}`
-- Re-measured set: `{attempted set plus only previously verified cards whose declared scope changed}`
+- Re-measured set: `{exact refs: attempted set plus only previously verified cards whose declared scope changed}`
 - Cumulative verified set: `{union through this new head; later not checked rows do not subtract}`
 
 ---

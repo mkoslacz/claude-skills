@@ -79,7 +79,10 @@ implementation report … is an operator gate" clause does not bite here; both t
 A direct target-IV replan may retain its originating OP only through the finite typed provenance
 form in `references/review-cycle-phase-contract.py`: one dirty verification head, one IV, one active
 original guide card, and that card's sole OP source. The direct head remains the only guide root;
-there is no generic ancestry list, artifact discovery, or second lifecycle state store.
+there is no generic ancestry list, artifact discovery, or second lifecycle state store. An open
+historical reader-adjudication IV (entered by observation, naming an earlier guide's card) keeps the
+chain dirty and is carded by that direct-only replan through `HistoricalTargetIVProvenance`, one
+card sourcing only it; the card's own verification closes it, with no operator row required.
 
 An independently adjudicated reader defect blocking a dirty card uses the same-guide committed
 supplement in `references/measurement-corrections.md`. Its full IV recommendation constrains the

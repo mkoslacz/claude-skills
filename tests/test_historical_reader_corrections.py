@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
 
 from tests import test_measurement_corrections as fixtures
 from tests import test_review_cycle_phase_contract as phase
+from tests.test_finding_guard import (
+    GUARD,
+    GUIDE,
+    IMPLEMENTATION,
+    SOURCE,
+    VERIFIED,
+    _FindingGuardSupport,
+)
 from tests.test_round_evidence import guide as execution_guide
 from tools import round_evidence as evidence
 
@@ -269,6 +279,81 @@ class HistoricalReaderTransitionTests(unittest.TestCase):
                     measurement_corrections=(self.correction(state, **change),),
                 )
             self.assertEqual(state.pointers.delivery_round, 1)
+
+
+class HistoricalAdjudicationClosureTests(_FindingGuardSupport, unittest.TestCase):
+    """A replan card sourcing only the historical IV closes it with no decision row."""
+
+    ADJUDICATION = "docs/audits/historical-reader-adjudication-op16-20260923.md"
+    REPLAN = "docs/impl-guides/replan.md"
+    CHECK = "docs/impl-guides/replan-verify-report-20260924-1543.md"
+
+    def verification(self, outcome: str) -> str:
+        return (
+            "# Verification\n\n## Card verification\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{self.REPLAN}#IMPL-01` | {outcome} | fresh positive at target, "
+            "negative control off target |\n\n## Handoff\n"
+            f"- Source: `{self.REPLAN}`, `docs/impl-guides/replan-impl.md`\n"
+            f"- Scope: `{self.REPLAN}#IMPL-01`\n- State: `{outcome}`\n"
+            "- Evidence: `test:suite`\n- Next: `none`\n"
+        )
+
+    def test_verified_historical_card_closes_the_iv_and_partial_keeps_it_open(self):
+        historical = f"{self.ADJUDICATION}#IV-01"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(root, "docs/impl-guides/impl.md", IMPLEMENTATION)
+            original_closure = "docs/impl-guides/verify-report-20260917-1338.md"
+            self.write(root, original_closure, VERIFIED)
+            self.write(
+                root,
+                self.ADJUDICATION,
+                "# Historical reader adjudication\n\n## Findings\n"
+                "| ID | Type | Severity | Card | Problem |\n|---|---|---|---|---|\n"
+                "| IV-01 | Probe defect | medium | `docs/impl-guides/guide.md#IMPL-01` "
+                "| the reader misreads the original acceptance |\n\n## Handoff\n"
+                "- Source: `docs/impl-guides/guide.md`\n- Scope: `IV-01`\n"
+                "- State: `reviewed`\n- Evidence: `committed`\n- Next: `/impl-guide`\n",
+            )
+            self.assertIn(
+                ("unplanned", historical, "no guide"),
+                GUARD.open_findings(GUARD.analyze(root)),
+            )
+            self.write(
+                root,
+                self.REPLAN,
+                f"# Replan\n\n### IMPL-01: Close the historical reader IV\n"
+                f"**Source:** `{historical}`\n\n## Handoff\n"
+                f"- Source: `{self.ADJUDICATION}`\n- Scope: `{historical}`\n"
+                "- State: `planned`\n- Evidence: `uncommitted`\n"
+                f"- Next: `/start-impl {self.REPLAN}`\n",
+            )
+            self.write(
+                root,
+                "docs/impl-guides/replan-impl.md",
+                IMPLEMENTATION.replace("docs/impl-guides/guide.md", self.REPLAN)
+                .replace(f"| `{self.REPLAN}#IMPL-02` | implemented | abc123 |\n", "")
+                .replace("#{IMPL-01,IMPL-02}", "#IMPL-01"),
+            )
+            self.write(root, self.CHECK, self.verification("partial"))
+            partial = GUARD.analyze(root)
+            self.assertEqual(partial.errors, [])
+            self.assertEqual(
+                [(state, ref) for state, ref, _ in GUARD.open_findings(partial)],
+                [("verification open", historical)],
+            )
+            self.write(root, self.CHECK, self.verification("verified"))
+            verified = GUARD.analyze(root)
+            self.assertEqual(verified.errors, [])
+            self.assertEqual(GUARD.open_findings(verified), [])
+            closed = {ref: closer for _, ref, closer in GUARD.closed_findings(verified)}
+            self.assertEqual(closed[historical], self.CHECK)
+            # The original requirement keeps its own untouched historical closure.
+            self.assertEqual(closed["docs/audits/review.md#CR-01"], original_closure)
 
 
 if __name__ == "__main__":

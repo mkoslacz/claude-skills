@@ -4949,6 +4949,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                     carried_provenance=None,
                     recarried_provenance=None,
                     carried_target_ivs=frozenset(),
+                    historical_target_ivs=(),
                 ),
             ),
             (
@@ -4995,7 +4996,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             ),
             (
                 "target-source-restriction",
-                "        if any(sources - target_ivs for sources in card_sources.values()):",
+                "            if any(sources - retained for sources in card_sources.values()):",
                 {target_iv: frozenset({CARD_A})},
                 frozenset({iv_card}),
                 frozenset({f"{iv_guide}#IMPL-02"}),
@@ -5011,7 +5012,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             ),
             (
                 "all-target-iv-coverage",
-                "        if target_iv_sources != target_ivs:",
+                "            if target_iv_sources != retained:",
                 {
                     target_iv: frozenset({CARD_A}),
                     second_iv: frozenset({CARD_B}),
@@ -13285,6 +13286,502 @@ class PlanDryRunTests(unittest.TestCase):
         self.assertNotIn(
             "prototype-delivery-phase-machine.md", mandatory_references(planner)
         )
+
+
+HISTORICAL_IV = "docs/audits/historical-reader-adjudication-op16-20260923.md#IV-01"
+HISTORICAL_SOURCE = f"{SOURCE}#OP-16"
+HISTORICAL_CARD = "docs/impl-guides/original-impl-guide-20260916-2326.md#IMPL-16"
+HISTORICAL_CLOSURE = (
+    "docs/impl-guides/original-impl-guide-20260916-2326-verify-report-20260917-1338.md"
+)
+HISTORICAL_GUIDE = "docs/impl-guides/historical-iv-guide.md"
+HISTORICAL_IMPL = "docs/impl-guides/historical-iv-guide-impl-report-20260924-1500.md"
+HISTORICAL_VERIFY = (
+    "docs/impl-guides/historical-iv-guide-verify-report-20260924-1501.md"
+)
+CARRIED_IV = f"{VERIFY_1}#IV-01"
+CURRENT_IV = f"{VERIFY_2}#IV-02"
+IV_CARD_CARRIED = f"{HISTORICAL_GUIDE}#IMPL-01"
+IV_CARD_CURRENT = f"{HISTORICAL_GUIDE}#IMPL-02"
+IV_CARD_HISTORICAL = f"{HISTORICAL_GUIDE}#IMPL-03"
+
+
+class HistoricalTargetIVAndRemeasurementTests(unittest.TestCase):
+    """T3A re-measurement scope and T2 ordinary historical-IV closure."""
+
+    def observe(self, subject: object, iteration: int, current_open: frozenset[str]):
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=iteration,
+            previous_open=subject.pointers.global_open_set,
+            current_open=current_open,
+            target_subset=current_open,
+        )
+        return subject.record_iteration(
+            snapshot, entering_ref_accounting=entering_accounting(*snapshot.entered)
+        )
+
+    def provenance(self, **changes: str) -> object:
+        return CONTRACT.HistoricalTargetIVProvenance(
+            **(
+                {
+                    "adjudication_iv": HISTORICAL_IV,
+                    "source": HISTORICAL_SOURCE,
+                    "original_card": HISTORICAL_CARD,
+                    "historical_closure": HISTORICAL_CLOSURE,
+                }
+                | changes
+            )
+        )
+
+    def first_dirty(self, subject: object, ivs: dict | None = None) -> object:
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "partial"},
+                target_ivs=ivs,
+            )
+        )
+        return subject
+
+    def repair_b(self, subject: object) -> None:
+        admit_and_accept_implementation(
+            subject, implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
+        )
+
+    def repair_verification(self, outcomes: dict, **changes: object) -> object:
+        return replace(
+            verification(
+                report=VERIFY_2,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                previous=VERIFY_1,
+                outcomes=outcomes,
+            ),
+            **changes,
+        )
+
+    # T3A -------------------------------------------------------------
+
+    def test_remeasured_verified_card_keeps_its_real_downgrade_with_an_iv(self):
+        subject = self.first_dirty(machine())
+        self.repair_b(subject)
+        regression = f"{VERIFY_2}#IV-01"
+        subject.accept_verification(
+            self.repair_verification(
+                {CARD_A: "partial", CARD_B: "verified"},
+                remeasured_cards=frozenset({CARD_A}),
+                target_open_ivs={regression: frozenset({CARD_A})},
+            )
+        )
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertIs(
+            subject.cumulative_outcomes[CARD_A], CONTRACT.CardOutcome.VERIFIED
+        )
+        self.assertIs(
+            subject.latest_measured_outcomes[CARD_A], CONTRACT.CardOutcome.PARTIAL
+        )
+        self.assertEqual(set(subject.open_target_ivs), {regression})
+
+    def test_remeasured_downgrade_without_an_iv_is_refused(self):
+        subject = self.first_dirty(machine())
+        self.repair_b(subject)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "downgrade"):
+            subject.accept_verification(
+                self.repair_verification(
+                    {CARD_A: "partial", CARD_B: "verified"},
+                    remeasured_cards=frozenset({CARD_A}),
+                )
+            )
+
+    def test_remeasured_cards_must_be_verified_targets_outside_the_attempt(self):
+        foreign = "docs/impl-guides/other.md#IMPL-09"
+        for remeasured in (frozenset({CARD_B}), frozenset({CARD_A, foreign})):
+            subject = self.first_dirty(machine())
+            self.repair_b(subject)
+            with (
+                self.subTest(remeasured=sorted(remeasured)),
+                self.assertRaisesRegex(
+                    CONTRACT.ScopeViolation, "re-measured cards must be cumulatively"
+                ),
+            ):
+                subject.accept_verification(
+                    self.repair_verification(
+                        {CARD_A: "verified", CARD_B: "verified"},
+                        remeasured_cards=remeasured,
+                    )
+                )
+        # A card never verified reaches measurement only through the selection.
+        subject = machine()
+        admit_and_accept_implementation(
+            subject,
+            implementation(IMPL_1, 1, frozenset({CARD_B})),
+            changed_declared_scope=frozenset({CARD_B}),
+        )
+        subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "not checked", CARD_B: "partial"},
+            )
+        )
+        self.repair_b(subject)
+        with self.assertRaisesRegex(
+            CONTRACT.ScopeViolation, "re-measured cards must be cumulatively"
+        ):
+            subject.accept_verification(
+                self.repair_verification(
+                    {CARD_A: "verified", CARD_B: "verified"},
+                    remeasured_cards=frozenset({CARD_A}),
+                )
+            )
+
+    def test_declared_remeasured_row_must_carry_a_measured_outcome(self):
+        subject = self.first_dirty(machine())
+        self.repair_b(subject)
+        with self.assertRaisesRegex(
+            CONTRACT.ScopeViolation, r"re-measured=\[.*abstained selected=\['docs"
+        ):
+            subject.accept_verification(
+                self.repair_verification(
+                    {CARD_A: "not checked", CARD_B: "verified"},
+                    remeasured_cards=frozenset({CARD_A}),
+                )
+            )
+
+    def test_undeclared_measured_card_is_still_refused_and_empty_keeps_old_rule(self):
+        subject = self.first_dirty(machine())
+        self.repair_b(subject)
+        with self.assertRaisesRegex(
+            CONTRACT.ScopeViolation, r"re-measured=\[\].*measured unselected=\['docs"
+        ):
+            subject.accept_verification(
+                self.repair_verification({CARD_A: "verified", CARD_B: "verified"})
+            )
+        subject.accept_verification(
+            self.repair_verification({CARD_A: "not checked", CARD_B: "verified"})
+        )
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_CLEAN)
+        self.assertIs(
+            subject.latest_measured_outcomes[CARD_A], CONTRACT.CardOutcome.VERIFIED
+        )
+
+    # T2 --------------------------------------------------------------
+
+    def mixed_subject(self) -> object:
+        """H enters beside a carried and a fresh current target IV."""
+
+        subject = self.first_dirty(machine(), {CARRIED_IV: frozenset({CARD_A})})
+        self.observe(subject, 1, frozenset({SOURCE_OP_01, CARRIED_IV, HISTORICAL_IV}))
+        self.repair_b(subject)
+        subject.accept_verification(
+            self.repair_verification(
+                {CARD_A: "not checked", CARD_B: "verified"},
+                target_open_ivs={
+                    CARRIED_IV: frozenset({CARD_A}),
+                    CURRENT_IV: frozenset({CARD_B}),
+                },
+            )
+        )
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.observe(subject, 2, frozenset({CARRIED_IV, CURRENT_IV, HISTORICAL_IV}))
+        return subject
+
+    def replan(
+        self,
+        card_sources: dict,
+        historical: tuple = (),
+        **changes: object,
+    ) -> object:
+        return CONTRACT.TargetIVReplanEvidence(
+            **(
+                {
+                    "guide": HISTORICAL_GUIDE,
+                    "source_reports": frozenset({VERIFY_2}),
+                    "card_sources": card_sources,
+                    "carried_target_ivs": frozenset({CARRIED_IV}),
+                    "historical_target_ivs": historical,
+                }
+                | changes
+            )
+        )
+
+    MIXED_CARDS = {
+        IV_CARD_CARRIED: frozenset({CARRIED_IV}),
+        IV_CARD_CURRENT: frozenset({CURRENT_IV}),
+        IV_CARD_HISTORICAL: frozenset({HISTORICAL_IV}),
+    }
+
+    def admit(self, subject: object, evidence: object) -> None:
+        subject.accept_target_iv_guide(
+            evidence=evidence,
+            target_cards=frozenset(evidence.card_sources),
+            invocation_interface_cards=frozenset(),
+        )
+
+    def run_replanned(self, subject: object, outcomes: dict) -> None:
+        cards = frozenset(outcomes)
+        admit_and_accept_implementation(
+            subject, implementation(HISTORICAL_IMPL, 3, cards, guide=HISTORICAL_GUIDE)
+        )
+        subject.accept_verification(
+            verification(
+                report=HISTORICAL_VERIFY,
+                implementation_report=HISTORICAL_IMPL,
+                implementation_order=3,
+                previous=None,
+                outcomes=outcomes,
+                guide=HISTORICAL_GUIDE,
+            )
+        )
+
+    def test_historical_iv_is_carded_beside_current_ivs_and_closes_ordinarily(self):
+        subject = self.mixed_subject()
+        self.assertEqual(subject._open_historical_ivs(), frozenset({HISTORICAL_IV}))
+        with self.assertRaisesRegex(
+            CONTRACT.ScopeViolation, "exactly the open historical adjudication IVs"
+        ):
+            self.admit(
+                subject,
+                self.replan(
+                    {
+                        IV_CARD_CARRIED: frozenset({CARRIED_IV}),
+                        IV_CARD_CURRENT: frozenset({CURRENT_IV}),
+                    }
+                ),
+            )
+        self.admit(subject, self.replan(self.MIXED_CARDS, (self.provenance(),)))
+        retained = frozenset({CARRIED_IV, CURRENT_IV, HISTORICAL_IV})
+        self.assertEqual(subject.target_findings, retained)
+        self.assertEqual(subject.pointers.target_open_refs, retained)
+        self.assertEqual(subject._open_historical_ivs(), frozenset())
+        self.assertIs(subject.phase, CONTRACT.Phase.IMPLEMENT)
+        self.run_replanned(subject, dict.fromkeys(self.MIXED_CARDS, "verified"))
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_CLEAN)
+        self.observe(subject, 3, frozenset())
+        subject.enter_outcome()
+        self.assertIs(subject.phase, CONTRACT.Phase.OUTCOME)
+
+    def test_partial_historical_card_keeps_the_new_guide_dirty(self):
+        subject = self.mixed_subject()
+        self.admit(subject, self.replan(self.MIXED_CARDS, (self.provenance(),)))
+        self.run_replanned(
+            subject,
+            {
+                IV_CARD_CARRIED: "verified",
+                IV_CARD_CURRENT: "verified",
+                IV_CARD_HISTORICAL: "partial",
+            },
+        )
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(subject._dirty_target_cards(), frozenset({IV_CARD_HISTORICAL}))
+        self.assertIn(HISTORICAL_IV, subject.target_findings)
+
+    def test_clean_chain_with_only_a_historical_iv_open_requires_its_replan(self):
+        subject = self.first_dirty(machine())
+        self.observe(subject, 1, frozenset({SOURCE_OP_01, HISTORICAL_IV}))
+        self.repair_b(subject)
+        subject.accept_verification(
+            self.repair_verification({CARD_A: "not checked", CARD_B: "verified"})
+        )
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(subject._dirty_target_cards(), frozenset())
+        with self.assertRaisesRegex(
+            CONTRACT.TransitionViolation, "requires its replanned guide"
+        ):
+            subject.begin_implementation_attempt(
+                guide=GUIDE, attempted_cards=frozenset({CARD_B})
+            )
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            subject.enter_outcome()
+        self.observe(subject, 2, frozenset({HISTORICAL_IV}))
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            subject.enter_outcome()
+        self.admit(
+            subject,
+            self.replan(
+                {IV_CARD_HISTORICAL: frozenset({HISTORICAL_IV})},
+                (self.provenance(),),
+                carried_target_ivs=frozenset(),
+            ),
+        )
+        self.assertEqual(subject.target_findings, frozenset({HISTORICAL_IV}))
+        self.run_replanned(subject, {IV_CARD_HISTORICAL: "verified"})
+        self.observe(subject, 3, frozenset())
+        subject.enter_outcome()
+        self.assertIs(subject.phase, CONTRACT.Phase.OUTCOME)
+
+    def test_historical_iv_entering_a_clean_chain_blocks_outcome(self):
+        subject = self.first_dirty(machine())
+        self.repair_b(subject)
+        subject.accept_verification(
+            self.repair_verification({CARD_A: "not checked", CARD_B: "verified"})
+        )
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_CLEAN)
+        self.observe(subject, 1, frozenset({HISTORICAL_IV}))
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            subject.enter_outcome()
+
+    def test_historical_replan_negatives_refuse(self):
+        cases = (
+            (
+                "no card",
+                lambda: self.replan(
+                    {
+                        IV_CARD_CARRIED: frozenset({CARRIED_IV}),
+                        IV_CARD_CURRENT: frozenset({CURRENT_IV}),
+                    },
+                    (self.provenance(),),
+                ),
+                CONTRACT.EvidenceViolation,
+                "must cover every emitted target IV",
+            ),
+            (
+                "card sources H plus another ref",
+                lambda: self.replan(
+                    {
+                        IV_CARD_CARRIED: frozenset({CARRIED_IV}),
+                        IV_CARD_CURRENT: frozenset({CURRENT_IV, HISTORICAL_IV}),
+                    },
+                    (self.provenance(),),
+                ),
+                CONTRACT.EvidenceViolation,
+                "must name only that IV",
+            ),
+            (
+                "extra provenance",
+                lambda: self.replan(
+                    self.MIXED_CARDS,
+                    (
+                        self.provenance(),
+                        self.provenance(
+                            adjudication_iv=HISTORICAL_IV.replace("IV-01", "IV-02")
+                        ),
+                    ),
+                ),
+                CONTRACT.ScopeViolation,
+                "exactly the open historical adjudication IVs",
+            ),
+            (
+                "source outside roots",
+                lambda: self.replan(
+                    self.MIXED_CARDS,
+                    (self.provenance(source="docs/audits/foreign.md#OP-16"),),
+                ),
+                CONTRACT.ScopeViolation,
+                "preserve original Goal acceptance",
+            ),
+            (
+                "source already a current target finding",
+                lambda: self.replan(
+                    self.MIXED_CARDS, (self.provenance(source=SOURCE_OP_01),)
+                ),
+                CONTRACT.ScopeViolation,
+                "preserve original Goal acceptance",
+            ),
+            (
+                "original card inside current target cards",
+                lambda: self.replan(
+                    self.MIXED_CARDS, (self.provenance(original_card=CARD_A),)
+                ),
+                CONTRACT.ScopeViolation,
+                "preserve original Goal acceptance",
+            ),
+        )
+        for label, build, error, message in cases:
+            subject = self.mixed_subject()
+            with self.subTest(case=label), self.assertRaisesRegex(error, message):
+                self.admit(subject, build())
+            self.assertEqual(subject.pointers.current_guide, GUIDE)
+        # Without provenance the H card has no permitted source report.
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "typed transitive provenance reports"
+        ):
+            self.replan(self.MIXED_CARDS)
+
+    def test_historical_provenance_rows_are_exact(self):
+        for changes, message in (
+            (
+                {"adjudication_iv": f"{VERIFY_1}#IV-01"},
+                "not a verification report",
+            ),
+            ({"historical_closure": "docs/audits/closure.md"}, "-verify-report-"),
+            ({"original_card": f"{SOURCE}#OP-16"}, "IMPL-"),
+            ({"source": "docs/audits/source.md"}, "exact Markdown identity"),
+        ):
+            with (
+                self.subTest(changes=changes),
+                self.assertRaisesRegex(CONTRACT.EvidenceViolation, message),
+            ):
+                self.provenance(**changes)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "each adjudication IV once"
+        ):
+            self.replan(self.MIXED_CARDS, (self.provenance(), self.provenance()))
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact tuple"):
+            self.replan(self.MIXED_CARDS, [self.provenance()])
+
+    def test_historical_iv_is_refused_on_typed_routes(self):
+        direct_origin = CONTRACT.DirectTargetIVOriginProvenance(
+            current_head=VERIFY_2,
+            direct_current_iv=CURRENT_IV,
+            origin_card=CARD_B,
+            direct_current_iv_cards=frozenset({CARD_B}),
+            origin_op=SOURCE_OP_01,
+            origin_card_sources=frozenset({SOURCE_OP_01}),
+        )
+        for historical in ((self.provenance(),), ()):
+            subject = self.mixed_subject()
+            evidence = self.replan(
+                {IV_CARD_CURRENT: frozenset({CURRENT_IV, SOURCE_OP_01})},
+                historical,
+                carried_target_ivs=frozenset(),
+                direct_origin_provenance=direct_origin,
+            )
+            with (
+                self.subTest(historical=bool(historical)),
+                self.assertRaisesRegex(
+                    CONTRACT.ScopeViolation, "never a typed provenance route"
+                ),
+            ):
+                self.admit(subject, evidence)
+
+    def test_operator_decision_removing_the_historical_iv_still_admits_plain_replan(
+        self,
+    ):
+        subject = self.mixed_subject()
+        self.observe(subject, 3, frozenset({CARRIED_IV, CURRENT_IV}))
+        self.assertEqual(subject._open_historical_ivs(), frozenset())
+        self.admit(
+            subject,
+            self.replan(
+                {
+                    IV_CARD_CARRIED: frozenset({CARRIED_IV}),
+                    IV_CARD_CURRENT: frozenset({CURRENT_IV}),
+                }
+            ),
+        )
+        self.assertEqual(subject.target_findings, frozenset({CARRIED_IV, CURRENT_IV}))
+
+    def test_operator_decision_on_a_clean_chain_restores_outcome(self):
+        subject = self.first_dirty(machine())
+        self.observe(subject, 1, frozenset({SOURCE_OP_01, HISTORICAL_IV}))
+        self.repair_b(subject)
+        subject.accept_verification(
+            self.repair_verification({CARD_A: "not checked", CARD_B: "verified"})
+        )
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.observe(subject, 2, frozenset())
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_CLEAN)
+        subject.enter_outcome()
+        self.assertIs(subject.phase, CONTRACT.Phase.OUTCOME)
 
 
 if __name__ == "__main__":
