@@ -6345,8 +6345,16 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
 
 
 @test_level(E2E_LEVEL)
-class AttemptedCardSubsetContractTests(unittest.TestCase):
-    """The implementation producer, Card results, and Handoff share one set."""
+class AttemptedCardSubsetContractTests(_FindingGuardSupport, unittest.TestCase):
+    """The implementation producer, Card results, and Handoff share one set.
+
+    The equality is prospective: it binds a report that is not active at HEAD,
+    so each case runs the public `check` over an untracked report in a real
+    repository — the path a new report actually meets. `analyze` alone no
+    longer carries it;
+    committed history is read by its Card results instead
+    (`AttemptedCardSubsetHistoryTests`).
+    """
 
     @staticmethod
     def implementation(
@@ -6379,26 +6387,27 @@ class AttemptedCardSubsetContractTests(unittest.TestCase):
 - Next: `/impl-verify docs/impl-guides/guide.md`
 """
 
-    @staticmethod
-    def write(root: Path, path: str, text: str) -> None:
-        target = root / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
+    def check_untracked(self, implementation: str) -> subprocess.CompletedProcess[str]:
+        """`check --base HEAD` with the source and guide committed, the report new."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.init_git(root)
+        self.write(root, "docs/audits/review.md", SOURCE)
+        self.write(root, "docs/impl-guides/guide.md", GUIDE)
+        self.git(root, "add", "--", "docs")
+        self.git(root, "commit", "-qm", "source and guide")
+        self.write(root, "docs/impl-guides/impl.md", implementation)
+        return self.run_guard(root, "check", "--base", "HEAD")
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_equal_attempted_results_and_scope_sets_pass(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.write(root, "docs/audits/review.md", SOURCE)
-            self.write(root, "docs/impl-guides/guide.md", GUIDE)
-            self.write(
-                root,
-                "docs/impl-guides/impl.md",
-                self.implementation(
-                    attempted="`docs/impl-guides/guide.md#IMPL-01`, `docs/impl-guides/guide.md#IMPL-02`"
-                ),
+        result = self.check_untracked(
+            self.implementation(
+                attempted="`docs/impl-guides/guide.md#IMPL-01`, `docs/impl-guides/guide.md#IMPL-02`"
             )
-            self.assertEqual(GUARD.analyze(root).errors, [])
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_set_mismatch_is_named_without_silently_repairing_the_others(
@@ -6418,45 +6427,26 @@ class AttemptedCardSubsetContractTests(unittest.TestCase):
             ),
         }
         for name, implementation in cases.items():
-            with (
-                self.subTest(mismatch=name),
-                tempfile.TemporaryDirectory() as directory,
-            ):
-                root = Path(directory)
-                self.write(root, "docs/audits/review.md", SOURCE)
-                self.write(root, "docs/impl-guides/guide.md", GUIDE)
-                self.write(root, "docs/impl-guides/impl.md", implementation)
-                errors = GUARD.analyze(root).errors
-                joined = " ".join(errors)
-                self.assertIn("implementation card-set equality failed", joined)
-                self.assertIn("Attempted card subset", joined)
-                self.assertIn("Card results", joined)
-                self.assertIn("Handoff Scope", joined)
+            with self.subTest(mismatch=name):
+                result = self.check_untracked(implementation)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("implementation card-set equality failed", result.stderr)
+                self.assertIn("Attempted card subset", result.stderr)
+                self.assertIn("Card results", result.stderr)
+                self.assertIn("Handoff Scope", result.stderr)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_empty_card_results_set_is_still_checked(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.write(root, "docs/audits/review.md", SOURCE)
-            self.write(root, "docs/impl-guides/guide.md", GUIDE)
-            self.write(
-                root,
-                "docs/impl-guides/impl.md",
-                self.implementation(
-                    attempted="`docs/impl-guides/guide.md#IMPL-01`",
-                    results="",
-                    scope="IMPL-01",
-                ),
+        result = self.check_untracked(
+            self.implementation(
+                attempted="`docs/impl-guides/guide.md#IMPL-01`",
+                results="",
+                scope="IMPL-01",
             )
+        )
 
-            errors = GUARD.analyze(root).errors
-
-            self.assertTrue(
-                any(
-                    "implementation card-set equality failed" in error
-                    for error in errors
-                )
-            )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("implementation card-set equality failed", result.stderr)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_review_summary_without_card_results_is_not_an_implementation_report(
@@ -6473,9 +6463,716 @@ class AttemptedCardSubsetContractTests(unittest.TestCase):
             artifact = GUARD.parse_artifact(root, root / "docs/audits/review.md")
 
             self.assertIsNone(artifact.attempted_card_subset)
+            self.assertEqual(artifact.attempted_card_subset_errors, [])
             self.assertFalse(
                 any("Attempted card subset" in error for error in artifact.errors)
             )
+
+
+HISTORY_GUIDE_PATH = "docs/impl-guides/guide.md"
+HISTORY_GUIDE = GUIDE.replace(
+    "\n## Handoff",
+    "\n### IMPL-03: Third\n**Source:** `docs/audits/review.md#CR-02`\n\n## Handoff",
+)
+ALL_HISTORY_CARDS = ("IMPL-01", "IMPL-02", "IMPL-03")
+INITIAL_MODE = "- **Invocation mode:** initial"
+
+
+def history_report(summary: str, cards: tuple[str, ...] = ALL_HISTORY_CARDS) -> str:
+    """An implementation report whose Card results and Handoff Scope agree."""
+    rows = "\n".join(
+        f"| `{HISTORY_GUIDE_PATH}#{card}` | implemented | abc123 |" for card in cards
+    )
+    return f"""# Implementation
+
+## Summary
+{summary}
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+{rows}
+
+## Handoff
+- Source: `{HISTORY_GUIDE_PATH}`
+- Scope: `{HISTORY_GUIDE_PATH}#{{{",".join(cards)}}}`
+- State: `implemented`
+- Evidence: `abc123`
+- Next: `/impl-verify {HISTORY_GUIDE_PATH}`
+"""
+
+
+# Each historical field shape an implementation report was committed with, as
+# (Summary, Card results cards, what a *new* report of that shape is refused for,
+# whether that refusal is a field problem rather than the set equality). Card
+# results equals Handoff Scope in every one — that is the set history is read by.
+# A card ID the ref grammar does not resolve is prose, never a ref, so every
+# pathless shape parses to an incomplete set and the equality is what refuses it.
+ATTEMPTED_SUBSET_SHAPES: dict[str, tuple[str, tuple[str, ...], str, bool]] = {
+    "bare-ids": (
+        f"{INITIAL_MODE}\n- **Attempted card subset:** `IMPL-01`, `IMPL-02`, `IMPL-03`",
+        ALL_HISTORY_CARDS,
+        "implementation card-set equality failed",
+        False,
+    ),
+    # A naive IMPL-n scrape reads three cards here; the report attempted one.
+    "bare-id-plus-prose": (
+        "- **Invocation mode:** repair\n"
+        "- **Attempted card subset:** `IMPL-03` only. `IMPL-01` and `IMPL-02` are unchanged since\n"
+        "  the earlier round and were not re-run.",
+        ("IMPL-03",),
+        "implementation card-set equality failed",
+        False,
+    ),
+    "prose": (
+        f"{INITIAL_MODE}\n- **Attempted card subset:** all three",
+        ALL_HISTORY_CARDS,
+        "implementation card-set equality failed",
+        False,
+    ),
+    "pathless-range": (
+        f"{INITIAL_MODE}\n"
+        "- **Attempted card subset:** the complete guide, `#IMPL-01` through `#IMPL-03`",
+        ALL_HISTORY_CARDS,
+        "implementation card-set equality failed",
+        False,
+    ),
+    "finding-ref": (
+        f"{INITIAL_MODE}\n- **Attempted card subset:** `docs/audits/review.md#CR-01`, "
+        + ", ".join(f"`{HISTORY_GUIDE_PATH}#{card}`" for card in ALL_HISTORY_CARDS),
+        ALL_HISTORY_CARDS,
+        "exact implementation card refs only",
+        True,
+    ),
+    "elided-path": (
+        f"{INITIAL_MODE}\n- **Attempted card subset:** `…/guide.md#IMPL-01`, "
+        f"`{HISTORY_GUIDE_PATH}#IMPL-02`, `{HISTORY_GUIDE_PATH}#IMPL-03`",
+        ALL_HISTORY_CARDS,
+        "names a path finding_guard cannot resolve",
+        True,
+    ),
+    "full-ref-ellipsis": (
+        f"{INITIAL_MODE}\n- **Attempted card subset:** "
+        f"`{HISTORY_GUIDE_PATH}#IMPL-01` … `{HISTORY_GUIDE_PATH}#IMPL-03`",
+        ALL_HISTORY_CARDS,
+        "implementation card-set equality failed",
+        False,
+    ),
+    "absent-field": (
+        INITIAL_MODE,
+        ALL_HISTORY_CARDS,
+        "exactly one Attempted card subset field",
+        True,
+    ),
+    "empty-value": (
+        f"{INITIAL_MODE}\n- **Attempted card subset:**",
+        ALL_HISTORY_CARDS,
+        "implementation card-set equality failed",
+        False,
+    ),
+    "incomplete-subset": (
+        f"{INITIAL_MODE}\n- **Attempted card subset:** "
+        f"`{HISTORY_GUIDE_PATH}#IMPL-01`, `{HISTORY_GUIDE_PATH}#IMPL-02`",
+        ALL_HISTORY_CARDS,
+        "implementation card-set equality failed",
+        False,
+    ),
+    "duplicate-field-lines": (
+        f"{INITIAL_MODE}\n"
+        f"- **Attempted card subset:** `{HISTORY_GUIDE_PATH}#{{IMPL-01,IMPL-02,IMPL-03}}`\n"
+        f"- **Attempted card subset:** `{HISTORY_GUIDE_PATH}#{{IMPL-01,IMPL-02,IMPL-03}}`",
+        ALL_HISTORY_CARDS,
+        "exactly one Attempted card subset field",
+        True,
+    ),
+    "duplicate-refs": (
+        f"{INITIAL_MODE}\n- **Attempted card subset:** "
+        f"`{HISTORY_GUIDE_PATH}#IMPL-01`, `{HISTORY_GUIDE_PATH}#IMPL-01`, "
+        f"`{HISTORY_GUIDE_PATH}#IMPL-02`, `{HISTORY_GUIDE_PATH}#IMPL-03`",
+        ALL_HISTORY_CARDS,
+        "duplicate refs",
+        True,
+    ),
+}
+WELL_FORMED_SUBSET = f"{INITIAL_MODE}\n- **Attempted card subset:** " + ", ".join(
+    f"`{HISTORY_GUIDE_PATH}#{card}`" for card in ALL_HISTORY_CARDS
+)
+# The toolkit's own valid form: exact refs, then prose that names card IDs —
+# the same ones again, or a card the round did not attempt. An ID in prose is
+# not a ref, so neither is read as one and a *new* report of either shape passes.
+ACCEPTED_ATTEMPTED_SUBSETS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "well-formed": (WELL_FORMED_SUBSET, ALL_HISTORY_CARDS),
+    "exact-refs-plus-prose-repeating-them": (
+        f"{WELL_FORMED_SUBSET} — IMPL-01, IMPL-02 and IMPL-03, every card the guide plans",
+        ALL_HISTORY_CARDS,
+    ),
+    "exact-refs-plus-a-deferred-card": (
+        "- **Invocation mode:** repair\n- **Attempted card subset:** "
+        f"`{HISTORY_GUIDE_PATH}#IMPL-01`, `{HISTORY_GUIDE_PATH}#IMPL-02` (IMPL-03 deferred)",
+        ("IMPL-01", "IMPL-02"),
+    ),
+}
+
+
+def history_report_path(shape: str) -> str:
+    return f"docs/impl-guides/guide-impl-report-{shape}.md"
+
+
+# The attempted-card contract's names: the declared set, its field problems, the
+# effective-set helper and the prospective validator. A reader of any of them is
+# a decision about new versus committed reports, so each must be enumerated.
+ATTEMPTED_CONTRACT_ATTRIBUTES = frozenset(
+    {"attempted_card_subset", "attempted_card_subset_errors"}
+)
+ATTEMPTED_CONTRACT_FUNCTIONS = frozenset(
+    {"effective_attempted_cards", "_attempted_card_set_errors"}
+)
+
+
+def _reads_attempted_contract(node: ast.AST) -> bool:
+    names = ATTEMPTED_CONTRACT_ATTRIBUTES | ATTEMPTED_CONTRACT_FUNCTIONS
+    if isinstance(node, ast.Attribute):
+        if node.attr in ATTEMPTED_CONTRACT_FUNCTIONS:
+            return True
+        return node.attr in ATTEMPTED_CONTRACT_ATTRIBUTES and isinstance(
+            node.ctx, ast.Load
+        )
+    if isinstance(node, ast.Name):
+        return node.id in ATTEMPTED_CONTRACT_FUNCTIONS and isinstance(
+            node.ctx, ast.Load
+        )
+    # `getattr(artifact, "attempted_card_subset")` reads the field too.
+    return isinstance(node, ast.Constant) and node.value in names
+
+
+def attempted_contract_readers() -> set[str]:
+    """Every `path::function` in `references/*.py` and `tools/*.py` reading the contract.
+
+    Derived from the AST, as `git_call_sites` is, so a reader added later is swept
+    in the moment it exists. The enclosing scope is the innermost function; a read
+    at module level is `<module>`. A plain assignment to the field is a write and
+    reads nothing.
+    """
+    readers: set[str] = set()
+    for path in sorted([*ROOT.glob("references/*.py"), *ROOT.glob("tools/*.py")]):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        readers.update(
+            f"{path.relative_to(ROOT).as_posix()}::{scope}"
+            for scope in _attempted_contract_scopes(tree, "<module>")
+        )
+    return readers
+
+
+def _attempted_contract_scopes(node: ast.AST, scope: str) -> set[str]:
+    """The innermost enclosing function of every contract read below `node`."""
+    scopes: set[str] = set()
+    for child in ast.iter_child_nodes(node):
+        if _reads_attempted_contract(child):
+            scopes.add(scope)
+        inner = (
+            child.name
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+            else scope
+        )
+        scopes |= _attempted_contract_scopes(child, inner)
+    return scopes
+
+
+@test_level(E2E_LEVEL)
+class AttemptedCardSubsetHistoryTests(_FindingGuardSupport, unittest.TestCase):
+    """Committed implementation reports are history read by their Card results.
+
+    The attempted-card field became a contract after reports had already been
+    committed with other shapes of it, and a report active at HEAD is immutable.
+    So the field and the three-way equality bind only a report that is not —
+    untracked, staged-new, a draft or a committed inactive stub completed later —
+    while `open`, `cards`, `closed` and a `check` against any base read an active
+    committed one by its Card results.
+    """
+
+    def corpus(self, state: str) -> tuple[Path, str]:
+        """Every shape plus each accepted one, `committed`, `staged` or `untracked`.
+
+        Returns the root and the commit before any report existed.
+        """
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.init_git(root)
+        self.write(root, "docs/audits/review.md", SOURCE)
+        self.write(root, HISTORY_GUIDE_PATH, HISTORY_GUIDE)
+        self.git(root, "add", "--", "docs")
+        self.git(root, "commit", "-qm", "source and guide")
+        base = self.git(root, "rev-parse", "HEAD").stdout.strip()
+        for shape, (
+            summary,
+            cards,
+            _problem,
+            _field,
+        ) in ATTEMPTED_SUBSET_SHAPES.items():
+            self.write(root, history_report_path(shape), history_report(summary, cards))
+        for shape, (summary, cards) in ACCEPTED_ATTEMPTED_SUBSETS.items():
+            self.write(root, history_report_path(shape), history_report(summary, cards))
+        if state in ("committed", "staged"):
+            self.git(root, "add", "--", "docs")
+        if state == "committed":
+            self.git(root, "commit", "-qm", "reports")
+        return root, base
+
+    @staticmethod
+    def error_lines(stderr: str, path: str) -> list[str]:
+        return [
+            line for line in stderr.splitlines() if line.startswith(f"ERROR: {path}:")
+        ]
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_committed_legacy_shapes_are_read_by_card_results(self) -> None:
+        root, base = self.corpus("committed")
+        runs = {
+            "open": self.run_guard(root, "open"),
+            "check --base HEAD": self.run_guard(root, "check", "--base", "HEAD"),
+            "cards": self.run_guard(root, "cards"),
+            "closed": self.run_guard(root, "closed"),
+            # A base older than every report puts each of them in `changed`; the
+            # rule's scope is "not active at HEAD", so none comes back into it.
+            "check --base <before the reports>": self.run_guard(
+                root, "check", "--base", base
+            ),
+        }
+        for command, result in runs.items():
+            with self.subTest(command=command):
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("Attempted card subset", result.stderr)
+        self.assertEqual(runs["open"].stdout.splitlines()[0], "open findings: 2 / 2")
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_both_parse_paths_agree_and_history_is_the_card_results_set(
+        self,
+    ) -> None:
+        root, _base = self.corpus("untracked")
+        shapes = {
+            **{
+                shape: (cards, field)
+                for shape, (_summary, cards, _problem, field) in (
+                    ATTEMPTED_SUBSET_SHAPES.items()
+                )
+            },
+            **{
+                shape: (cards, False)
+                for shape, (_summary, cards) in ACCEPTED_ATTEMPTED_SUBSETS.items()
+            },
+        }
+        for shape, (cards, field_problem) in shapes.items():
+            with self.subTest(shape=shape):
+                path = history_report_path(shape)
+                text = (root / path).read_text(encoding="utf-8")
+                parsed = GUARD.parse_artifact(root, root / path)
+                derived, _shape = GUARD._artifact_from_text(path, text)
+                self.assertEqual(
+                    parsed.attempted_card_subset, derived.attempted_card_subset
+                )
+                self.assertEqual(
+                    parsed.attempted_card_subset_errors,
+                    derived.attempted_card_subset_errors,
+                )
+                self.assertEqual(
+                    bool(parsed.attempted_card_subset_errors), field_problem
+                )
+                # Field problems never reach the channel `analyze` reports.
+                self.assertEqual(parsed.errors, [])
+                self.assertEqual(derived.errors, [])
+                results = frozenset(f"{HISTORY_GUIDE_PATH}#{card}" for card in cards)
+                self.assertEqual(
+                    GUARD.effective_attempted_cards(parsed, committed=True), results
+                )
+                self.assertEqual(
+                    GUARD.effective_attempted_cards(parsed, committed=False),
+                    frozenset(parsed.attempted_card_subset or ()),
+                )
+        # The one naive reading this contract refuses to take: three IDs are named
+        # in the prose, one card was attempted.
+        parsed = GUARD.parse_artifact(
+            root, root / history_report_path("bare-id-plus-prose")
+        )
+        self.assertEqual(
+            GUARD.effective_attempted_cards(parsed, committed=True),
+            frozenset({f"{HISTORY_GUIDE_PATH}#IMPL-03"}),
+        )
+        # An accepted shape's declared set is its exact refs alone: prose naming
+        # the same IDs again, or a card the round deferred, adds nothing to it.
+        for shape, (_summary, cards) in ACCEPTED_ATTEMPTED_SUBSETS.items():
+            with self.subTest(accepted=shape):
+                parsed = GUARD.parse_artifact(root, root / history_report_path(shape))
+                self.assertEqual(
+                    parsed.attempted_card_subset,
+                    {f"{HISTORY_GUIDE_PATH}#{card}" for card in cards},
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_new_legacy_shapes_are_refused_untracked_and_staged(self) -> None:
+        for state in ("untracked", "staged"):
+            root, _base = self.corpus(state)
+            result = self.run_guard(root, "check", "--base", "HEAD")
+            with self.subTest(state=state):
+                self.assertEqual(result.returncode, 1, result.stderr)
+            for shape in ACCEPTED_ATTEMPTED_SUBSETS:
+                with self.subTest(state=state, accepted=shape):
+                    self.assertEqual(
+                        self.error_lines(result.stderr, history_report_path(shape)), []
+                    )
+            for shape, (_s, _c, problem, _f) in ATTEMPTED_SUBSET_SHAPES.items():
+                with self.subTest(state=state, shape=shape):
+                    lines = self.error_lines(result.stderr, history_report_path(shape))
+                    self.assertTrue(
+                        any(problem in line for line in lines),
+                        f"{shape}: {problem!r} not in {lines}",
+                    )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_gate_plan_refuses_a_staged_new_malformed_field(self) -> None:
+        """The plan refuses field problems only; `check`, which every plan runs, the rest.
+
+        Duplicate field lines, a repeated ref, a non-card ref and a path the
+        reader cannot resolve are problems of the field itself. A pathless or
+        prose declaration is not: it parses to an incomplete set, and the
+        three-way equality `check` applies is what refuses it.
+        """
+        root, _base = self.corpus("staged")
+        plan = GUARD.derive_staged_gate_plan(root)
+        self.assertFalse(plan.executable)
+        field_shapes = {
+            shape
+            for shape, (_s, _c, _p, field_problem) in ATTEMPTED_SUBSET_SHAPES.items()
+            if field_problem
+        }
+        self.assertEqual(
+            field_shapes,
+            {"absent-field", "duplicate-field-lines", "duplicate-refs"}
+            | {"finding-ref", "elided-path"},
+        )
+        for shape, (_s, _c, problem, field_problem) in ATTEMPTED_SUBSET_SHAPES.items():
+            with self.subTest(shape=shape):
+                named = [
+                    reason
+                    for reason in plan.reasons
+                    if reason.startswith(f"parser-failed {history_report_path(shape)}:")
+                ]
+                if field_problem:
+                    self.assertTrue(any(problem in reason for reason in named), named)
+                else:
+                    self.assertEqual(named, [])
+        for shape in ACCEPTED_ATTEMPTED_SUBSETS:
+            with self.subTest(accepted=shape):
+                self.assertFalse(
+                    any(
+                        history_report_path(shape) in reason for reason in plan.reasons
+                    ),
+                    plan.reasons,
+                )
+        cli = self.run_guard(root, "gate-plan")
+        self.assertEqual(cli.returncode, 1, cli.stdout + cli.stderr)
+        self.assertIn(history_report_path("duplicate-refs"), cli.stdout + cli.stderr)
+        # End to end: the staged-new bare-ID report the plan admits as a parse is
+        # refused by the `check --base HEAD` every plan runs.
+        check = self.run_guard(root, "check", "--base", "HEAD")
+        self.assertEqual(check.returncode, 1, check.stderr)
+        self.assertTrue(
+            any(
+                "implementation card-set equality failed" in line
+                for line in self.error_lines(
+                    check.stderr, history_report_path("bare-ids")
+                )
+            ),
+            check.stderr,
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_committed_stub_completed_later_is_held_to_the_new_contract(
+        self,
+    ) -> None:
+        """Committed history is a report *active* at HEAD, not merely present there.
+
+        A Handoff-less stub is committed but inactive, so the immutability guard
+        lets its author complete it — and a report still editable is a new one.
+        Reading presence instead let the completed report carry any malformed
+        field past `check` and the staged plan alike.
+        """
+        stub = (
+            "# Implementation\n\nIn progress; the Handoff is written at round close.\n"
+        )
+        for shape in ("duplicate-refs", "bare-ids"):
+            summary, cards, problem, field_problem = ATTEMPTED_SUBSET_SHAPES[shape]
+            with self.subTest(shape=shape):
+                directory = tempfile.TemporaryDirectory()
+                self.addCleanup(directory.cleanup)
+                root = Path(directory.name)
+                path = history_report_path(shape)
+                self.init_git(root)
+                self.write(root, "docs/audits/review.md", SOURCE)
+                self.write(root, HISTORY_GUIDE_PATH, HISTORY_GUIDE)
+                self.write(root, path, stub)
+                self.git(root, "add", "--", "docs")
+                self.git(root, "commit", "-qm", "source, guide and a report stub")
+                self.write(root, path, history_report(summary, cards))
+
+                unstaged = self.run_guard(root, "check", "--base", "HEAD")
+                self.git(root, "add", "--", path)
+                # The index column says HEAD already carries the path.
+                self.assertEqual(
+                    self.git(root, "status", "--porcelain", "--", path).stdout,
+                    f"M  {path}\n",
+                )
+                plan = GUARD.derive_staged_gate_plan(root)
+                staged = self.run_guard(root, "check", "--base", "HEAD")
+
+                for result in (unstaged, staged):
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertTrue(
+                        any(
+                            problem in line
+                            for line in self.error_lines(result.stderr, path)
+                        ),
+                        result.stderr,
+                    )
+                    self.assertNotIn(
+                        "committed lifecycle artifact is immutable", result.stderr
+                    )
+                named = [
+                    reason
+                    for reason in plan.reasons
+                    if reason.startswith(f"parser-failed {path}:")
+                ]
+                if field_problem:
+                    self.assertFalse(plan.executable)
+                    self.assertTrue(any(problem in reason for reason in named), named)
+                else:
+                    self.assertEqual(named, [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_committed_stub_completed_with_a_split_effect_row_is_refused(
+        self,
+    ) -> None:
+        """The expected-effects rule shares the scope: an inactive stub is not history."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.init_git(root)
+        self.write(root, "docs/audits/review.md", "# Review\n\nDraft in progress.\n")
+        self.git(root, "add", "--", "docs")
+        self.git(root, "commit", "-qm", "a review stub")
+        self.write(
+            root,
+            "docs/audits/review.md",
+            EFFECT_SOURCE.format(
+                rows=f"{EFFECT_ROW_WITH_LITERAL_BARS}\n{EFFECT_ROW_TWO}"
+            ),
+        )
+        analysis = GUARD.analyze(root)
+        self.assertEqual(analysis.errors, [])
+
+        errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+        self.assertIn(
+            "docs/audits/review.md: ## Expected effects: "
+            "docs/audits/review.md#CR-01 row splits into 8 cells, not four; "
+            "a literal bar inside a cell separates columns, so the published "
+            "value at emission is a fragment nobody can re-read — write the "
+            "alternation without a bar",
+            errors,
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_staged_edit_of_a_committed_report_is_refused_as_immutable(
+        self,
+    ) -> None:
+        root, _base = self.corpus("committed")
+        path = history_report_path("absent-field")
+        with (root / path).open("a", encoding="utf-8") as report:
+            report.write("\nedited\n")
+        self.git(root, "add", "--", path)
+
+        plan = GUARD.derive_staged_gate_plan(root)
+        check = self.run_guard(root, "check", "--base", "HEAD")
+
+        # Its field is history at HEAD, so the plan reads it as a parse; the edit
+        # itself is what `check` refuses.
+        self.assertTrue(plan.executable, plan.reasons)
+        self.assertEqual(check.returncode, 1, check.stderr)
+        self.assertIn(
+            f"{path}: committed lifecycle artifact is immutable", check.stderr
+        )
+        self.assertNotIn("exactly one Attempted card subset field", check.stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_unrelated_errors_on_a_committed_report_still_fail(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.init_git(root)
+        self.write(root, "docs/audits/review.md", SOURCE)
+        self.write(root, HISTORY_GUIDE_PATH, HISTORY_GUIDE)
+        summary = ATTEMPTED_SUBSET_SHAPES["bare-ids"][0]
+        duplicate_row = history_report(summary).replace(
+            f"| `{HISTORY_GUIDE_PATH}#IMPL-01` | implemented | abc123 |",
+            f"| `{HISTORY_GUIDE_PATH}#IMPL-01` | implemented | abc123 |\n"
+            f"| `{HISTORY_GUIDE_PATH}#IMPL-01` | implemented | abc123 |",
+        )
+        missing_next = history_report(summary).replace(
+            f"- Next: `/impl-verify {HISTORY_GUIDE_PATH}`\n", ""
+        )
+        self.write(root, history_report_path("duplicate-row"), duplicate_row)
+        self.write(root, history_report_path("missing-next"), missing_next)
+        self.git(root, "add", "--", "docs")
+        self.git(root, "commit", "-qm", "reports")
+
+        for command in (("open",), ("check", "--base", "HEAD")):
+            with self.subTest(command=command):
+                result = self.run_guard(root, *command)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(
+                    f"{history_report_path('duplicate-row')}: ## Card results: "
+                    "duplicate row for",
+                    result.stderr,
+                )
+                self.assertIn(
+                    f"{history_report_path('missing-next')}: incomplete Handoff; "
+                    "missing: Next",
+                    result.stderr,
+                )
+                self.assertNotIn("Attempted card subset", result.stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_wedged_head_lookup_is_an_error_never_absence(self) -> None:
+        for state in ("committed", "untracked"):
+            with self.subTest(state=state):
+                root, _base = self.corpus(state)
+                code, stderr = self.run_guard_in_process(
+                    root,
+                    "check",
+                    "--base",
+                    "HEAD",
+                    wedge=self.wedged_git("show"),
+                )
+                self.assertEqual(code, 1, stderr)
+                self.assertIn(
+                    f"{history_report_path('bare-ids')}: git show timed out (60s)",
+                    stderr,
+                )
+                # Silence read as absence would have produced the refusal itself.
+                self.assertNotIn("implementation card-set equality failed", stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_wedged_head_lookup_refuses_the_gate_plan(self) -> None:
+        """A staged edit asks HEAD whether it is history; a silent git is no answer."""
+        root, _base = self.corpus("committed")
+        path = history_report_path("absent-field")
+        with (root / path).open("a", encoding="utf-8") as report:
+            report.write("\nedited\n")
+        self.git(root, "add", "--", path)
+
+        with patch.object(
+            GUARD.subprocess,
+            "run",
+            side_effect=self.wedged_git("HEAD:" + path),
+        ):
+            plan = GUARD.derive_staged_gate_plan(root)
+
+        self.assertFalse(plan.executable)
+        self.assertIn(f"{path}: git show timed out (60s)", plan.reasons)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_every_reader_of_the_attempted_contract_is_enumerated(self) -> None:
+        """A new reader must say whether it binds new reports or reads history.
+
+        The enumeration lives in `effective_attempted_cards`'s docstring; this
+        walks `references/*.py` and `tools/*.py` for every read of the declared
+        set, its field problems, the effective-set helper and the prospective
+        validator, and fails on a reader the list does not name — or a name the
+        list keeps after its reader is gone. The floor guards the vacuous sweep:
+        the validator, the helper, `check`, the staged plan, draft preflight and
+        resume can never legitimately stop reading it.
+        """
+        documented = {
+            "::".join(match)
+            for match in re.findall(
+                r"^\s*- `([\w./-]+\.py)::([\w<>]+)`",
+                GUARD.effective_attempted_cards.__doc__ or "",
+                re.MULTILINE,
+            )
+        }
+        readers = attempted_contract_readers()
+
+        self.assertGreaterEqual(len(readers), 6, readers)
+        self.assertEqual(
+            sorted(readers - documented), [], "readers the enumeration does not name"
+        )
+        self.assertEqual(
+            sorted(documented - readers), [], "enumerated names that read nothing"
+        )
+
+
+@test_level(E2E_LEVEL)
+class HeadlessAttemptedCardSubsetTests(_FindingGuardSupport, unittest.TestCase):
+    """With no HEAD at all every report is new, so bare `check` still binds it.
+
+    An unborn repository and a root outside Git both leave `check` with nothing
+    to compare against, so the base comparison is skipped and says so. The
+    attempted-card contract is not a comparison: it binds whatever is absent
+    from HEAD, which is every report here. `open` stays a lenient derivation.
+    """
+
+    MISMATCHED = AttemptedCardSubsetContractTests.implementation(
+        attempted="`IMPL-01`, `IMPL-02`"
+    )
+    WELL_FORMED = AttemptedCardSubsetContractTests.implementation(
+        attempted="`docs/impl-guides/guide.md#IMPL-01`, "
+        "`docs/impl-guides/guide.md#IMPL-02`"
+    )
+
+    def headless_root(self, where: str, report: str) -> Path:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        if where == "unborn repository":
+            self.init_git(root)
+        self.write(root, "docs/audits/review.md", SOURCE)
+        self.write(root, "docs/impl-guides/guide.md", GUIDE)
+        self.write(root, "docs/impl-guides/impl.md", report)
+        return root
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_bare_check_without_head_refuses_a_mismatched_new_report(self) -> None:
+        for where in ("unborn repository", "outside Git"):
+            with self.subTest(where=where):
+                root = self.headless_root(where, self.MISMATCHED)
+
+                check = self.run_guard(root, "check")
+                opened = self.run_guard(root, "open")
+
+                self.assertEqual(check.returncode, 1, check.stderr)
+                self.assertIn(
+                    "ERROR: docs/impl-guides/impl.md: implementation card-set "
+                    "equality failed",
+                    check.stderr,
+                )
+                self.assertIn("no Git HEAD to compare with", check.stderr)
+                self.assertIn(
+                    "the attempted-card contract was applied to every report",
+                    check.stderr,
+                )
+                self.assertEqual(opened.returncode, 0, opened.stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_bare_check_without_head_accepts_a_well_formed_new_report(self) -> None:
+        for where in ("unborn repository", "outside Git"):
+            with self.subTest(where=where):
+                root = self.headless_root(where, self.WELL_FORMED)
+
+                check = self.run_guard(root, "check")
+
+                self.assertEqual(check.returncode, 0, check.stderr)
+                self.assertIn("no Git HEAD to compare with", check.stderr)
+                self.assertTrue(check.stdout.startswith("finding guard: ok"))
 
 
 STAMPED_SOURCE = "docs/audits/review-20260731-0800.md"

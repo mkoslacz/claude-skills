@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -3137,6 +3138,308 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         self.assertEqual((4, 5), (result["spent_rounds"], result["next_attempt"]))
 
 
+class LegacyAttemptedSubsetResumeTests(unittest.TestCase):
+    """Committed implementation reports are history: resume selects their Card results.
+
+    The attempted-card field became a contract after reports had been committed
+    with other shapes of it. Resume reads committed blobs only, so each round's
+    attempted selection is that report's Card results — never a malformed
+    declaration turned into an empty or partial selection, and never a scrape of
+    IDs out of prose — and a verification's re-measured cards stay apart from it.
+    """
+
+    def helper(self) -> RoundCloseResumeTests:
+        helper = RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        return helper
+
+    @staticmethod
+    def with_summary(helper: RoundCloseResumeTests, path: str, summary: str) -> None:
+        report = helper.root / path
+        report.write_text(
+            report.read_text().replace(
+                "\n## Card results", f"\n## Summary\n{summary}\n\n## Card results", 1
+            )
+        )
+        helper.commit()
+
+    @staticmethod
+    def selections(
+        run: Callable[[], tuple[Any, dict[str, Any]]],
+    ) -> tuple[Any, dict[str, Any], list[tuple[frozenset[str], frozenset[str]]]]:
+        """Run a resume, recording each round's (attempted, re-measured) pair."""
+        calls: list[tuple[frozenset[str], frozenset[str]]] = []
+        original = subject._remeasured_cards
+
+        def spy(check: Any, attempted: frozenset[str]) -> frozenset[str]:
+            remeasured = original(check, attempted)
+            calls.append((attempted, remeasured))
+            return remeasured
+
+        with (
+            patch.object(subject, "_remeasured_cards", side_effect=spy),
+            patch.object(subject, "validate_record_bytes", return_value=[]),
+        ):
+            machine, result = run()
+        return machine, result, calls
+
+    def test_committed_bare_ids_resume_with_the_card_results_selection(self) -> None:
+        helper = self.helper()
+        self.with_summary(
+            helper,
+            helper.impl,
+            "- **Invocation mode:** initial/full\n"
+            "- **Attempted card subset:** `IMPL-1`, `IMPL-2`",
+        )
+        guide = helper.guide
+        _machine, result, calls = self.selections(
+            lambda: subject.resume_machine(
+                root=helper.root,
+                guide=guide,
+                verification=helper.verification,
+                ledger=helper.ledger,
+            )
+        )
+        self.assertEqual(
+            [(frozenset({f"{guide}#IMPL-1", f"{guide}#IMPL-2"}), frozenset())], calls
+        )
+        self.assertEqual([f"{guide}#IMPL-1"], result["verified"])
+        self.assertEqual([f"{guide}#IMPL-2"], result["dirty"])
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            code, out, err = drive(
+                "resume",
+                "--root",
+                str(helper.root),
+                "--guide",
+                guide,
+                "--verification",
+                helper.verification,
+                "--ledger",
+                str(helper.ledger),
+            )
+        self.assertEqual(0, code, err)
+        self.assertEqual(result["verified"], json.loads(out)["verified"])
+
+    def three_card_helper(self) -> RoundCloseResumeTests:
+        """The setUp history with IMPL-3 beside IMPL-1 on OP-01, attempted and verified.
+
+        A second card on an already-planned finding leaves every ledger open set
+        as it was, so only the card inventory grows — which an ellipsis between
+        two full refs needs to leave a card out.
+        """
+        helper = self.helper()
+        guide, source = helper.guide, helper.fixture.SOURCE
+        old = helper.impl.replace("1000", "0950")
+        second = f"| `{guide}#IMPL-2` | implemented | remaining product gap |"
+        implementation_edits = (
+            (second, f"{second}\n| `{guide}#IMPL-3` | implemented | second card |"),
+            (
+                f"`{guide}#IMPL-2`\n- State",
+                f"`{guide}#IMPL-2`, `{guide}#IMPL-3`\n- State",
+            ),
+        )
+        edits: dict[str, tuple[tuple[str, str], ...]] = {
+            guide: (
+                (
+                    "\n## Handoff",
+                    f"\n### IMPL-3: Also preserved\n\n**Source:** `{source}#OP-01`\n"
+                    "\n## Handoff",
+                ),
+            ),
+            helper.impl: implementation_edits,
+            old: implementation_edits,
+            helper.verification: (
+                (
+                    f"| `{guide}#IMPL-2` | partial | independent remaining product gap |",
+                    f"| `{guide}#IMPL-2` | partial | independent remaining product gap |\n"
+                    f"| `{guide}#IMPL-3` | verified | independent second reading |",
+                ),
+                (
+                    f"`{guide}#IMPL-2`, IV-01",
+                    f"`{guide}#IMPL-2`, `{guide}#IMPL-3`, IV-01",
+                ),
+            ),
+        }
+        for path, replacements in edits.items():
+            artifact = helper.root / path
+            text = artifact.read_text()
+            for before, after in replacements:
+                self.assertEqual(1, text.count(before), (path, before))
+                text = text.replace(before, after)
+            artifact.write_text(text)
+        helper.commit()
+        return helper
+
+    def resume_selection(
+        self, helper: RoundCloseResumeTests, summary: str
+    ) -> tuple[dict[str, Any], list[tuple[frozenset[str], frozenset[str]]]]:
+        self.with_summary(helper, helper.impl, summary)
+        _machine, result, calls = self.selections(
+            lambda: subject.resume_machine(
+                root=helper.root,
+                guide=helper.guide,
+                verification=helper.verification,
+                ledger=helper.ledger,
+            )
+        )
+        return result, calls
+
+    def test_a_committed_incomplete_exact_subset_resumes_with_card_results(
+        self,
+    ) -> None:
+        """A non-empty declared set that omits a Card results row selects nothing less.
+
+        `attempted_card_subset or results` survives every empty parse and fails
+        here: the field names IMPL-1 of the two cards the report ran.
+        """
+        helper = self.helper()
+        guide = helper.guide
+        result, calls = self.resume_selection(
+            helper,
+            "- **Invocation mode:** initial/full\n"
+            f"- **Attempted card subset:** `{guide}#IMPL-1`",
+        )
+        self.assertEqual(
+            [(frozenset({f"{guide}#IMPL-1", f"{guide}#IMPL-2"}), frozenset())], calls
+        )
+        self.assertEqual([f"{guide}#IMPL-1"], result["verified"])
+        self.assertEqual([f"{guide}#IMPL-2"], result["dirty"])
+
+    def test_a_committed_full_ref_ellipsis_resumes_with_card_results(self) -> None:
+        """Two full refs around U+2026 declare their endpoints, never the range."""
+        helper = self.three_card_helper()
+        guide = helper.guide
+        result, calls = self.resume_selection(
+            helper,
+            "- **Invocation mode:** initial/full\n"
+            f"- **Attempted card subset:** `{guide}#IMPL-1` … `{guide}#IMPL-3`",
+        )
+        self.assertEqual(
+            [
+                (
+                    frozenset(f"{guide}#IMPL-{n}" for n in (1, 2, 3)),
+                    frozenset(),
+                )
+            ],
+            calls,
+        )
+        self.assertEqual([f"{guide}#IMPL-1", f"{guide}#IMPL-3"], result["verified"])
+        self.assertEqual([f"{guide}#IMPL-2"], result["dirty"])
+
+    def test_a_committed_repair_keeps_re_measured_cards_apart_from_attempted(
+        self,
+    ) -> None:
+        summaries = {
+            "absent field": "- **Invocation mode:** repair",
+            # A scrape of this prose would select IMPL-1 too and lose it as a
+            # re-measurement; the report attempted exactly its one Card results row.
+            "bare id plus prose": "- **Invocation mode:** repair\n"
+            "- **Attempted card subset:** `IMPL-2` only. `IMPL-1` is unchanged since\n"
+            "  round 4 and was re-measured, not re-run.",
+        }
+        contract = subject._phase_contract()
+        for name, summary in summaries.items():
+            with self.subTest(shape=name):
+                helper = self.helper()
+                paths = build_replan_history(
+                    helper, remeasured=True, with_replan_guide=False
+                )
+                self.with_summary(helper, paths["i5"], summary)
+                g0 = paths["g0"]
+                machine, result, calls = self.selections(
+                    lambda h=helper, p=paths: subject.resume_machine(
+                        root=h.root,
+                        guide=p["g0"],
+                        verification=p["v5"],
+                        ledger=h.ledger,
+                    )
+                )
+                self.assertEqual(
+                    (frozenset({f"{g0}#IMPL-2"}), frozenset({f"{g0}#IMPL-1"})),
+                    calls[-1],
+                )
+                self.assertIs(
+                    contract.CardOutcome.PARTIAL,
+                    machine.latest_measured_outcomes[f"{g0}#IMPL-1"],
+                )
+                self.assertEqual(
+                    [f"{paths['v4']}#IV-01", f"{paths['v5']}#IV-02"],
+                    result["open_target_ivs"],
+                )
+
+
+class PreflightCommittedAttemptedHistoryTests(GitFixture):
+    """`preflight` runs before every verifier launch, re-measurement passes included.
+
+    A re-measurement reuses the committed implementation report, so the command
+    meets committed bytes: a report active at HEAD is history read by its Card
+    results, while the same bytes as a draft are held to the attempted contract.
+    """
+
+    GUIDE = "docs/impl-guides/guide.md"
+    PATH = "docs/impl-guides/guide-impl-report-20260101-1200.md"
+
+    def report(self) -> str:
+        rows = "\n".join(
+            f"| `{self.GUIDE}#IMPL-{n}` | implemented | abc123 |" for n in (1, 2)
+        )
+        return (
+            f"# Implementation Report\n\n**Source:** `{self.GUIDE}`, `none`\n\n"
+            "## Summary\n"
+            f"- **Source guide:** `{self.GUIDE}`\n"
+            "- **Previous verification-chain head:** `none`\n"
+            "- **Invocation mode:** initial/full\n"
+            "- **Attempted card subset:** `IMPL-1`, `IMPL-2`\n\n"
+            "## Card results\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"{rows}\n\n"
+            "## Handoff\n"
+            f"- Source: `{self.GUIDE}`\n"
+            f"- Scope: `{self.GUIDE}#IMPL-1`, `{self.GUIDE}#IMPL-2`\n"
+            "- State: implemented\n- Evidence: abc123\n"
+            f"- Next: `/impl-verify {self.GUIDE} {self.PATH}`\n"
+        )
+
+    def preflight(self, draft: Path, artifact_path: str) -> tuple[int, dict[str, Any]]:
+        code, out, err = drive(
+            "preflight",
+            "--root",
+            str(self.root),
+            "--draft",
+            str(draft),
+            "--artifact-path",
+            artifact_path,
+            "--role",
+            "implementation",
+        )
+        self.assertEqual("", err)
+        return code, json.loads(out)
+
+    def test_a_committed_legacy_report_passes_and_the_same_draft_is_refused(
+        self,
+    ) -> None:
+        committed = self.root / self.PATH
+        committed.parent.mkdir(parents=True)
+        committed.write_text(self.report(), encoding="utf-8")
+        self.commit("a committed legacy-shaped implementation report")
+        draft = self.directory / "draft.md"
+        draft.write_text(self.report(), encoding="utf-8")
+        uncommitted = self.PATH.replace("1200", "1300")
+
+        history = self.preflight(committed, self.PATH)
+        new = self.preflight(draft, uncommitted)
+
+        self.assertEqual((0, []), (history[0], history[1]["errors"]))
+        self.assertEqual(1, new[0])
+        self.assertTrue(
+            any(
+                "implementation card-set equality failed" in error
+                for error in new[1]["errors"]
+            ),
+            new[1]["errors"],
+        )
+
+
 class RoundCloseContractTests(unittest.TestCase):
     """IMPL-1 and IMPL-7: the runtime contract names the tool and the retention."""
 
@@ -3410,6 +3713,40 @@ class RoundCloseProgressTests(GitFixture):
         self.assertEqual(
             rendered["rows"], subject.render_progress(self.root, self.GUIDE)["rows"]
         )
+
+    def test_a_committed_legacy_attempted_field_leaves_progress_derivable(
+        self,
+    ) -> None:
+        """`progress` reads committed reports through `open`/`cards`, as history.
+
+        A committed report's attempted-card field in a shape written before the
+        contract existed is read by its Card results, so the display stays
+        derivable instead of failing through the guard's error channel.
+        """
+        stem = self.GUIDE.removesuffix(".md")
+        report = self.root / f"{stem}-impl-report-20260101-1000.md"
+        (self.root / f"{stem}-verify-report-20260101-1100.md").write_text(
+            PROGRESS_VERIFICATION, encoding="utf-8"
+        )
+        shapes = {
+            "absent field": "- **Invocation mode:** initial/full\n",
+            "bare ids": "- **Invocation mode:** initial/full\n"
+            "- **Attempted card subset:** `IMPL-01`\n",
+        }
+        for name, fields in shapes.items():
+            with self.subTest(shape=name):
+                report.write_text(
+                    PROGRESS_IMPLEMENTATION.replace(
+                        "## Summary\n", f"## Summary\n{fields}", 1
+                    ),
+                    encoding="utf-8",
+                )
+                self.commit(f"legacy report: {name}")
+                code, out, err = drive(
+                    "progress", "--root", str(self.root), "--guide", self.GUIDE
+                )
+                self.assertEqual(0, code, err)
+                self.assertIn("1 of 2 cards independently verified; 1 attempted", out)
 
     def test_progress_reads_partial_and_failed_outcomes_not_guard_aggregate(
         self,

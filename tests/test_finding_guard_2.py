@@ -4224,8 +4224,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         `…-0418-boundary-package.md#OP-07` — committed, immutable, six cells —
         while `--base HEAD` passed the same tree. `changed` answers "does this
         differ from the caller's coordinate?", which is not the question; the
-        question is whether the author can still fix the row, and only presence
-        at HEAD answers that for every base.
+        question is whether the author can still fix the row, and only being
+        active at HEAD — committed with a complete Handoff, which the immutability
+        guard protects — answers that for every base.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -5081,6 +5081,43 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
     def test_shipped_repair_contract_is_complete_and_bootstrapped(self) -> None:
         self.assertEqual(self.contract_errors(self.skill_text()), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_attempted_set_binds_a_new_report_and_history_reads_card_results(
+        self,
+    ) -> None:
+        """The written scope of the three-way equality is the one the guard enforces.
+
+        `finding_guard` holds a report that is not active at HEAD — untracked,
+        staged, a draft, or a committed Handoff-less stub — to its declared set,
+        and reads one active at HEAD by its Card results, in every invocation
+        mode. The skill and the lifecycle contract must each say so, or the
+        written rule drifts back to the repair-scoped sentence OP-05 measured.
+        """
+        skill = " ".join(self.skill_text().split())
+        self.assertIn(
+            "Reports not active at HEAD keep `Attempted card subset`, Card results "
+            "and Handoff Scope the same exact admitted set, repair or not;",
+            skill,
+        )
+        self.assertIn("history: Card results.", skill)
+        lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
+            encoding="utf-8"
+        )
+        paragraphs = [" ".join(block.split()) for block in lifecycle.split("\n\n")]
+        stated = [
+            index
+            for index, paragraph in enumerate(paragraphs)
+            if "Until active at HEAD" in paragraph
+        ]
+        self.assertEqual(1, len(stated), "the new-report scope is stated once")
+        paragraph = paragraphs[stated[0]]
+        self.assertIn("its exact `Attempted card subset` refs", paragraph)
+        self.assertIn("(a draft, staged, Handoff-less stub)", paragraph)
+        self.assertIn("later these rows are its attempted set", paragraph)
+        # Beside Card results: the paragraph follows that section's own example.
+        self.assertIn("## Card results", paragraphs[stated[0] - 1])
+
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_summary_invocation_must_live_inside_the_summary_block(self) -> None:
         """Moving the line to NEXT STEP satisfies the old rules and fails the new one."""

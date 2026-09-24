@@ -2,9 +2,12 @@
 
 import copy
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
 from tools import report_preflight as subject
 from tools import round_evidence as evidence
@@ -336,3 +339,246 @@ class VerifierReadinessTests(unittest.TestCase):
                         readiness=ready,
                     )
                 )
+
+
+class AttemptedCardSubsetDraftTests(unittest.TestCase):
+    """A draft is new by definition, so the attempted-card contract binds it whole.
+
+    Committed reports are read by their Card results, but a draft has no history
+    to protect: every field problem and the three-way equality refuse it, in the
+    initial/full and the repair invocation alike.
+    """
+
+    GUIDE = "docs/impl-guides/guide.md"
+    FEEDBACK = "docs/impl-guides/guide-verify-report-20260101-1100.md"
+    PATH = "docs/impl-guides/guide-impl-report-20260101-1200.md"
+    MODES = ("initial/full", "repair")
+
+    def draft(
+        self,
+        mode: str,
+        subset: str | None,
+        cards: tuple[str, ...] = ("IMPL-1", "IMPL-2"),
+    ) -> str:
+        head = "none" if mode == "initial/full" else self.FEEDBACK
+        field = "" if subset is None else f"- **Attempted card subset:** {subset}\n"
+        rows = "\n".join(
+            f"| `{self.GUIDE}#{card}` | implemented | abc123 |" for card in cards
+        )
+        scope = ", ".join(f"`{self.GUIDE}#{card}`" for card in cards)
+        return (
+            f"# Implementation Report\n\n**Source:** `{self.GUIDE}`, `{head}`\n\n"
+            "## Summary\n"
+            f"- **Source guide:** `{self.GUIDE}`\n"
+            f"- **Previous verification-chain head:** `{head}`\n"
+            f"- **Invocation mode:** {mode}\n"
+            f"{field}\n"
+            "## Card results\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"{rows}\n\n"
+            "## Handoff\n"
+            f"- Source: `{self.GUIDE}`\n- Scope: {scope}\n"
+            "- State: implemented\n- Evidence: abc123\n"
+            f"- Next: `/impl-verify {self.GUIDE} {self.PATH}`\n"
+        )
+
+    def errors(self, text: str) -> list[str]:
+        return subject.draft_errors(
+            text, artifact_path=self.PATH, role="implementation"
+        )
+
+    def ref(self, card: str) -> str:
+        return f"`{self.GUIDE}#{card}`"
+
+    def test_the_exact_form_is_accepted_in_both_invocation_modes(self) -> None:
+        exact = f"{self.ref('IMPL-1')}, {self.ref('IMPL-2')}"
+        # Prose beside the exact refs is prose: naming the same IDs again, or a
+        # card the round did not attempt, adds nothing to the declared set.
+        cases: dict[str, tuple[str, tuple[str, ...]]] = {
+            "exact refs": (exact, ("IMPL-1", "IMPL-2")),
+            "exact refs plus prose repeating them": (
+                f"{exact} — IMPL-1 and IMPL-2, both cards of the guide",
+                ("IMPL-1", "IMPL-2"),
+            ),
+            "exact refs plus a deferred card": (
+                f"{exact} (IMPL-3 deferred)",
+                ("IMPL-1", "IMPL-2"),
+            ),
+        }
+        for mode in self.MODES:
+            for name, (subset, cards) in cases.items():
+                with self.subTest(mode=mode, shape=name):
+                    self.assertEqual([], self.errors(self.draft(mode, subset, cards)))
+
+    def test_every_malformed_shape_and_set_mismatch_is_refused(self) -> None:
+        equality = "implementation card-set equality failed"
+        both = f"{self.ref('IMPL-1')}, {self.ref('IMPL-2')}"
+        three = ("IMPL-1", "IMPL-2", "IMPL-3")
+        # A card ID the ref grammar does not resolve is prose, so every pathless
+        # shape parses to an incomplete set and the equality refuses it.
+        cases: dict[str, tuple[str | None, tuple[str, ...], str]] = {
+            "bare-ids": ("`IMPL-1`, `IMPL-2`", ("IMPL-1", "IMPL-2"), equality),
+            "bare-id-plus-prose": (
+                "`IMPL-2` only. `IMPL-1` is unchanged since\n  the earlier round.",
+                ("IMPL-2",),
+                equality,
+            ),
+            "prose": ("both cards", ("IMPL-1", "IMPL-2"), equality),
+            "pathless-range": (
+                "the guide, `#IMPL-1` through `#IMPL-2`",
+                ("IMPL-1", "IMPL-2"),
+                equality,
+            ),
+            "finding-ref": (
+                f"`docs/audits/review.md#CR-01`, {both}",
+                ("IMPL-1", "IMPL-2"),
+                "exact implementation card refs only",
+            ),
+            "elided-path": (
+                f"`…/guide.md#IMPL-1`, {self.ref('IMPL-2')}",
+                ("IMPL-1", "IMPL-2"),
+                "names a path finding_guard cannot resolve",
+            ),
+            "full-ref-ellipsis": (
+                f"{self.ref('IMPL-1')} … {self.ref('IMPL-3')}",
+                three,
+                equality,
+            ),
+            "absent-field": (None, ("IMPL-1", "IMPL-2"), "exactly one"),
+            "empty-value": ("", ("IMPL-1", "IMPL-2"), equality),
+            "incomplete-subset": (self.ref("IMPL-1"), ("IMPL-1", "IMPL-2"), equality),
+            "duplicate-field-lines": (
+                f"{both}\n- **Attempted card subset:** {both}",
+                ("IMPL-1", "IMPL-2"),
+                "exactly one",
+            ),
+            "duplicate-refs": (
+                f"{self.ref('IMPL-1')}, {both}",
+                ("IMPL-1", "IMPL-2"),
+                "duplicate refs",
+            ),
+            "set-mismatch": (
+                f"{both}, {self.ref('IMPL-3')}",
+                ("IMPL-1", "IMPL-2"),
+                equality,
+            ),
+        }
+        for mode in self.MODES:
+            for name, (subset, cards, expected) in cases.items():
+                with self.subTest(mode=mode, shape=name):
+                    errors = self.errors(self.draft(mode, subset, cards))
+                    self.assertTrue(
+                        any(expected in error for error in errors),
+                        f"{expected!r} not in {errors}",
+                    )
+
+    # Committed history: `round_close.py preflight --before-verifier` runs before
+    # every verifier launch, including a re-measurement that reuses a committed
+    # implementation report, so the same function also reads committed bytes.
+
+    BARE = "`IMPL-1`, `IMPL-2`"
+    EQUALITY = "implementation card-set equality failed"
+
+    def repository(self, files: dict[str, str]) -> Path:
+        """A work tree whose one commit carries `files`, repository-relative."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        evidence.git(root, "init", "-q")
+        evidence.git(root, "config", "user.email", "test@example.invalid")
+        evidence.git(root, "config", "user.name", "fixture")
+        for relative, text in files.items():
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_text(text, encoding="utf-8")
+        evidence.git(root, "add", "-A")
+        evidence.git(root, "commit", "-qm", "fixture")
+        return root
+
+    @staticmethod
+    def attempted(errors: list[str]) -> list[str]:
+        return [
+            error
+            for error in errors
+            if "Attempted card subset" in error or "card-set equality" in error
+        ]
+
+    def test_a_report_active_at_head_is_history_and_everything_else_is_strict(
+        self,
+    ) -> None:
+        """A committed report is immutable, so its attempted-card field is history.
+
+        Refusing it would block the verifier with no legal edit. A root that
+        places the path in HEAD, active, therefore reads it by its Card results;
+        the same bytes at any other path, or with no root to ask, are a draft
+        and bound whole.
+        """
+        text = self.draft("initial/full", self.BARE)
+        other = self.PATH.replace("1200", "1300")
+        root = self.repository({self.PATH: text})
+        nested = self.repository({f"toolkit/{self.PATH}": text})
+
+        def errors(path: str, where: Path | None) -> list[str]:
+            return subject.draft_errors(
+                text, artifact_path=path, role="implementation", root=where
+            )
+
+        self.assertEqual([], self.attempted(errors(self.PATH, root)))
+        # A root below the work-tree root resolves its prefix, as `check` does.
+        self.assertEqual([], self.attempted(errors(self.PATH, nested / "toolkit")))
+        for name, path, where in (
+            ("uncommitted path", other, root),
+            ("no root", self.PATH, None),
+        ):
+            with self.subTest(name=name):
+                refused = errors(path, where)
+                self.assertTrue(
+                    any(self.EQUALITY in error for error in refused), refused
+                )
+
+    def test_other_bytes_at_a_committed_path_are_still_a_draft(self) -> None:
+        """Only the committed blob is history; different bytes there are editable.
+
+        A same-minute basename collision or an in-place edit reuses a committed
+        report's path with other text. That text is still its author's to fix,
+        so the path alone never exempts it from the attempted-card contract.
+        """
+        committed = self.draft("initial/full", self.BARE)
+        root = self.repository({self.PATH: committed})
+        edited = committed.replace(
+            "\n## Card results", "\nAn edit.\n\n## Card results", 1
+        )
+        self.assertNotEqual(committed, edited)
+
+        errors = subject.draft_errors(
+            edited, artifact_path=self.PATH, role="implementation", root=root
+        )
+
+        self.assertTrue(any(self.EQUALITY in error for error in errors), errors)
+
+    def test_a_committed_handoff_less_stub_is_not_history(self) -> None:
+        """Only an active report is immutable, so only an active one is history."""
+        text = self.draft("initial/full", self.BARE)
+        root = self.repository({self.PATH: "# Implementation Report\n\nDraft.\n"})
+
+        errors = subject.draft_errors(
+            text, artifact_path=self.PATH, role="implementation", root=root
+        )
+
+        self.assertTrue(any(self.EQUALITY in error for error in errors), errors)
+
+    def test_a_wedged_head_lookup_is_an_error_never_an_answer(self) -> None:
+        text = self.draft("initial/full", self.BARE)
+        root = self.repository({self.PATH: text})
+        original = subprocess.run
+
+        def wedged(*args: Any, **kwargs: Any) -> Any:
+            if f"HEAD:{self.PATH}" in args[0]:
+                raise subprocess.TimeoutExpired(args[0], timeout=60)
+            return original(*args, **kwargs)
+
+        with patch.object(subject._guard().subprocess, "run", side_effect=wedged):
+            errors = subject.draft_errors(
+                text, artifact_path=self.PATH, role="implementation", root=root
+            )
+
+        self.assertIn(f"{self.PATH}: git show timed out (60s)", errors)
+        self.assertFalse(any(self.EQUALITY in error for error in errors), errors)

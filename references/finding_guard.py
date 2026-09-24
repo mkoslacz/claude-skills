@@ -259,9 +259,15 @@ class Artifact:
     results: dict[str, str] = field(default_factory=dict)
     verifications: dict[str, str] = field(default_factory=dict)
     # ``None`` means this is a legacy/minimal artifact without the full
-    # implementation Summary contract.  A present Summary is prospective and
-    # must carry the exact attempted-card set, including an explicit empty set.
+    # implementation Summary contract.  A present Summary declares the exact
+    # attempted-card set, including an explicit empty set.
     attempted_card_subset: set[str] | None = None
+    # The declaration's own field problems, carried rather than raised for the
+    # reason `effect_row_cells` is: the contract binds only a report that is not
+    # committed history (active at HEAD), and only a caller that knows which —
+    # `_attempted_card_set_errors`'s readers, enumerated on
+    # `effective_attempted_cards` — may refuse on them.
+    attempted_card_subset_errors: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
     @property
@@ -1050,6 +1056,10 @@ class _RefScan:
     refs: tuple[str, ...]
     masked: str
     problems: tuple[str, ...]
+    # Every resolved ref in reading order with repeats kept. `refs` is
+    # deduplicated, so a rule about repetition — the attempted-card field's —
+    # reads this instead of a count `refs` can never show.
+    occurrences: tuple[str, ...] = ()
 
 
 def _logical_lines(text: str) -> tuple[list[int], list[int]]:
@@ -1183,7 +1193,10 @@ def _scan_refs(text: str, *, continuations: bool = True) -> _RefScan:
             "the exact `path#ID` ref"
         )
     return _RefScan(
-        tuple(dict.fromkeys(refs)), _blank_spans(text, spans), tuple(problems)
+        tuple(dict.fromkeys(refs)),
+        _blank_spans(text, spans),
+        tuple(problems),
+        tuple(refs),
     )
 
 
@@ -1683,28 +1696,40 @@ def _parse_outcomes(
 
 
 def _parse_attempted_card_subset(
-    lines: list[str], artifact: Artifact
-) -> set[str] | None:
-    """Read the implementation report's exact attempted-card declaration.
+    lines: list[str],
+) -> tuple[set[str] | None, list[str]]:
+    """Read the implementation report's attempted-card declaration and its problems.
 
     A small legacy fixture often contains only ``## Card results`` and is still
-    useful to parser tests, so the new contract is activated by a real Summary
-    section.  Once that section exists, omission, duplication, malformed refs,
-    and finding refs are all failures rather than an inferred subset.
+    useful to parser tests, so the contract is activated by a real Summary
+    section.  Once that section exists, omission, duplication, a repeated ref,
+    a finding ref and a path the ref grammar cannot resolve are each a field
+    problem rather than an inferred subset.
+
+    The declared set is the resolved card refs and nothing else. A card ID the
+    grammar does not resolve — bare, or a `#IMPL-n` with no full ref before it —
+    is prose: the toolkit's own reports follow their exact refs with prose that
+    repeats those IDs or names a card the round deferred, so it is neither read
+    as a card nor refused. A declaration written *only* that way parses to an
+    incomplete set, which the three-way equality already refuses.
+
+    The problems are returned, never appended to `Artifact.errors`: the field
+    became a contract after reports had been committed with other shapes of it,
+    so they bind only a report that is not committed history, and `analyze` —
+    which reads every committed report — must stay able to derive the graph from
+    them. `_attempted_card_set_errors` is the one place that turns them into a
+    refusal.
     """
 
     # Review/source reports also use ``## Summary``. The attempted-card
     # contract belongs only to an implementation artifact, identified by its
     # live Card results section; otherwise every ordinary review summary would
-    # be misclassified. Reports written before this field was introduced are
-    # immutable history: their older Summary shape has no implementation
-    # contract marker, so it remains readable while current reports fail closed
-    # on omission.
+    # be misclassified.
     if not any(line == "## Card results" for line in lines):
-        return None
+        return None, []
     summary = _section(lines, "## Summary")
     if not summary:
-        return None
+        return None, []
     match_indices = [
         index for index, line in enumerate(summary) if ATTEMPTED_CARD_SUBSET.match(line)
     ]
@@ -1712,13 +1737,12 @@ def _parse_attempted_card_subset(
         not any(line.startswith("- **Invocation mode:**") for line in summary)
         and not match_indices
     ):
-        return None
+        return None, []
     if len(match_indices) != 1:
-        artifact.errors.append(
+        return set(), [
             "## Summary: implementation report must contain exactly one "
             "Attempted card subset field"
-        )
-        return set()
+        ]
     # A field value that soft-wraps onto the next physical line is still one
     # logical line to a reader — `references/version-display.md`'s
     # display-target rule says so explicitly elsewhere in this toolkit — so
@@ -1734,20 +1758,21 @@ def _parse_attempted_card_subset(
     match = ATTEMPTED_CARD_SUBSET.match("\n".join(block_lines))
     assert match is not None
     value = re.sub(r"\s+", " ", match.group("value")).strip()
-    problems: list[str] = []
-    refs = _extract_refs(value, problems)
-    for problem in problems:
-        artifact.errors.append(f"Attempted card subset: {problem}")
-    card_refs = {ref for ref in refs if CARD_ID.fullmatch(ref.rsplit("#", 1)[1])}
-    if len(card_refs) != len(refs):
-        artifact.errors.append(
+    scan = _scan_refs(value)
+    problems = [f"Attempted card subset: {problem}" for problem in scan.problems]
+    card_refs = {ref for ref in scan.refs if CARD_ID.fullmatch(ref.rsplit("#", 1)[1])}
+    if len(card_refs) != len(scan.refs):
+        problems.append(
             "Attempted card subset must contain exact implementation card refs only"
         )
-    if len(card_refs) != len(refs):
-        return card_refs
-    if len(card_refs) != len(set(refs)):
-        artifact.errors.append("Attempted card subset contains duplicate refs")
-    return card_refs
+    repeated = sorted(
+        {ref for ref in scan.occurrences if scan.occurrences.count(ref) > 1}
+    )
+    if repeated:
+        problems.append(
+            f"Attempted card subset contains duplicate refs: {', '.join(repeated)}"
+        )
+    return card_refs, problems
 
 
 def _parse_projection(lines: list[str], artifact: Artifact) -> None:
@@ -2081,7 +2106,9 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
         "## Card results",
         {"implemented", "failed", "skipped", "blocked"},
     )
-    artifact.attempted_card_subset = _parse_attempted_card_subset(lines, artifact)
+    artifact.attempted_card_subset, artifact.attempted_card_subset_errors = (
+        _parse_attempted_card_subset(lines)
+    )
     artifact.verifications = _parse_outcomes(
         lines,
         artifact,
@@ -2365,26 +2392,38 @@ def _is_zero_card_cycle_plan(artifact: Artifact) -> bool:
     )
 
 
-def _attempted_card_set_errors(artifact: Artifact, scope_refs: set[str]) -> list[str]:
-    """Require the three implementation-report card sets to be identical."""
+def _attempted_card_set_errors(artifact: Artifact) -> list[str]:
+    """Refuse a new implementation report whose attempted-card set is not exact.
+
+    The prospective validator: the declaration's own field problems, then the
+    three sets — `Attempted card subset`, Card results and Handoff Scope — which
+    must be identical whatever the report's invocation. It binds a report that
+    is **not committed history** — untracked, staged-new, a draft, or a
+    Handoff-less stub committed inactive and completed later — and nothing
+    else, because the field became a contract after implementation reports had
+    been committed with other shapes of it, and a report active at HEAD is
+    immutable: refusing one would leave `check` red with no legal edit, the
+    deadlock `_effect_cell_count_errors` names. So `analyze` never calls this;
+    `effective_attempted_cards` enumerates every caller and what each one
+    decides with it.
+
+    The Card results/Handoff Scope pair is not only checked here: that half is
+    `_validate_scope`'s own role check and still binds every report, committed
+    or not.
+    """
 
     attempted = artifact.attempted_card_subset
     if attempted is None:
         return []
+    errors = list(artifact.attempted_card_subset_errors)
     results = set(artifact.results)
-    scope_cards = {
-        ref for ref in scope_refs if CARD_ID.fullmatch(ref.rsplit("#", 1)[1])
+    scope = {
+        ref
+        for ref in _extract_refs(artifact.handoff.get("Scope", ""))
+        if CARD_ID.fullmatch(ref.rsplit("#", 1)[1])
     }
-    sets = {
-        "Attempted card subset": attempted,
-        "Card results": results,
-        "Handoff Scope": scope_cards,
-    }
-    if sets["Attempted card subset"] == sets["Card results"] == sets["Handoff Scope"]:
-        return []
-    attempted = sets["Attempted card subset"]
-    results = sets["Card results"]
-    scope = sets["Handoff Scope"]
+    if attempted == results == scope:
+        return errors
     parts = [
         "Attempted card subset vs Card results: "
         f"attempted-only={sorted(attempted - results)!r}, "
@@ -2397,9 +2436,60 @@ def _attempted_card_set_errors(artifact: Artifact, scope_refs: set[str]) -> list
         f"scope-only={sorted(scope - results)!r}",
     ]
     return [
+        *errors,
         f"implementation card-set equality failed: {'; '.join(parts)}; "
-        "Attempted card subset, Card results, and Handoff Scope must be the same exact set"
+        "Attempted card subset, Card results, and Handoff Scope must be the same exact set",
     ]
+
+
+def effective_attempted_cards(artifact: Artifact, *, committed: bool) -> frozenset[str]:
+    """The cards an implementation report attempted, read as its caller must.
+
+    A committed report is history: its attempted set is its Card results, the
+    one table every shape of it carries — whatever its `Attempted card subset`
+    says, in whichever shape it was written (bare IDs, prose, a pathless or an
+    elided range, no field at all), and never a scrape of the IDs its prose
+    names, which over-selects whenever that prose lists cards it did not run.
+    Committed history means active at HEAD (`_active_at_head`), the same
+    reading the immutability guard takes; a report that is not — absent from
+    HEAD, or there only as an inactive stub — is held to its declared set,
+    which `_attempted_card_set_errors` already requires to equal Card results.
+
+    `_artifact_from_text` cannot know which one it parsed, so `committed` is
+    trusted context from the caller: a reader of committed blobs is committed by
+    construction. Every reader of the contract across `references/*.py` and
+    `tools/*.py` — the declared set, its field problems, this helper and the
+    prospective validator — is listed here with its behaviour, and
+    `test_every_reader_of_the_attempted_contract_is_enumerated` walks both trees'
+    AST and fails on a reader this list does not name:
+
+    - `references/finding_guard.py::_attempted_card_set_errors` — strict new:
+      the prospective validator itself.
+    - `references/finding_guard.py::_attempted_subset_errors` — strict new:
+      `check` refuses an active artifact the validator refuses unless it is
+      active at HEAD, which is history at any `--base`; with no HEAD at all
+      (an unborn repository, a root outside Git) every report is new and none
+      is looked up. `open`, `cards` and `closed` reach it only with `--base`,
+      through `guard_changes`; base-free they stay lenient derivations.
+    - `references/finding_guard.py::_classify_lifecycle` — strict new for a
+      staged blob whose path is not active at HEAD (staged-new, or an `M` edit
+      of an inactive stub), whose field problems refuse the gate plan like any
+      parse failure; committed history for a staged edit of a path active at
+      HEAD, which `check`'s immutability guard refuses instead.
+    - `references/finding_guard.py::effective_attempted_cards` — this helper.
+    - `tools/report_preflight.py::draft_errors` — strict new unless its `root`
+      places `artifact_path` active at HEAD with exactly the checked bytes:
+      `round_close.py preflight --before-verifier` also meets the committed
+      report a re-measurement pass reuses, and that one is history. Without a
+      root it is strict, other bytes at that path stay strict, and a git that
+      never answered is an error, never an answer.
+    - `tools/round_close.py::resume_machine` — committed history: resume reads
+      committed blobs only, and re-measured cards are derived against this set.
+    """
+
+    if committed or artifact.attempted_card_subset is None:
+        return frozenset(artifact.results)
+    return frozenset(artifact.attempted_card_subset)
 
 
 def _validate_scope(artifact: Artifact) -> list[str]:
@@ -2481,7 +2571,6 @@ def _validate_scope(artifact: Artifact) -> list[str]:
                 allowed_extra_refs,
             )
         )
-    errors.extend(_attempted_card_set_errors(artifact, exact_refs))
     return errors
 
 
@@ -3036,9 +3125,19 @@ def _git(
     - `_tracked_artifacts`: `ls-files -z -- docs/audits docs/impl-guides`.
     - `_changed_paths`: `diff --name-only … --end-of-options <base> …`, then
       `status --porcelain=v1 …`.
-    - `_active_at_ref`: `show --end-of-options <base>:<path>`.
-    - `_effect_cell_count_errors`: `cat-file -e --end-of-options HEAD:<path>`,
-      once per changed artifact that recorded a malformed expected-effects row.
+    - `_active_at_ref`: `show --end-of-options <base>:<path>`, once per
+      changed artifact at the caller's base (`guard_changes`), and at `HEAD`
+      through `_active_at_head`: once per changed artifact that recorded a
+      malformed expected-effects row (`_effect_cell_count_errors`), once per
+      active artifact whose attempted-card declaration the prospective
+      validator refuses (`_attempted_subset_errors`), once per staged `M`
+      lifecycle entry (`derive_staged_gate_plan`), and once per refused draft
+      given a root (`_committed_history`, for
+      `tools/report_preflight.py::draft_errors`, after its own `_default_base`
+      and `_worktree_prefix` calls).
+    - `_committed_history`: `show --end-of-options HEAD:<path>`, once per
+      refused draft that is active at HEAD, comparing its checked bytes with
+      the committed blob.
     - `analyze`: `rev-parse --verify --quiet --end-of-options <commit>^{commit}`,
       once per `landed` decision row, resolving the argument coordinate only.
     - `_nested_repositories`: `ls-files -z --stage -- docs/audits docs/impl-guides`.
@@ -3104,7 +3203,8 @@ def _default_base(root: Path) -> tuple[str | None, list[str]]:
 
     Returns the base plus any error that must fail the run, the shape
     `_changed_paths` already uses. Every documented flow passes `--base`
-    explicitly, so this only decides what a bare invocation does. Without a
+    explicitly, so this only decides what a bare invocation does — and, for
+    `_committed_history`, whether any HEAD exists to hold history. Without a
     resolvable `HEAD` there is nothing to compare against and the caller warns
     instead of failing — but a *timed-out* git is not "no HEAD", it is a wedged
     gate. Collapsing the two made a bare `check` print the benign skip warning
@@ -3313,7 +3413,9 @@ def _artifact_from_text(path: str, content: str) -> tuple[Artifact, str]:
     _parse_findings(lines, artifact)
     _parse_iv_carry(lines, artifact)
     _parse_cards(lines, artifact)
-    artifact.attempted_card_subset = _parse_attempted_card_subset(lines, artifact)
+    artifact.attempted_card_subset, artifact.attempted_card_subset_errors = (
+        _parse_attempted_card_subset(lines)
+    )
     _parse_projection(lines, artifact)
     _parse_decisions(lines, artifact)
     _parse_effects(lines, artifact)
@@ -3366,10 +3468,24 @@ def _named_lifecycle_role(path: str) -> StagedRole | None:
     return None
 
 
-def _classify_lifecycle(path: str, content: str) -> tuple[StagedRole, str, str]:
+def _classify_lifecycle(
+    path: str, content: str, *, committed: bool = False
+) -> tuple[StagedRole, str, str]:
+    """Derive a staged blob's role, refusing a blob the reader cannot parse.
+
+    `committed` says the path is committed history: active at HEAD. Its
+    attempted-card field is then history and no parse failure — `check`'s
+    immutability guard is what refuses the edit — while the field problems of a
+    staged-new blob, or of an inactive stub being completed, refuse like any
+    other. The default is the strict reading.
+    """
     artifact, shape = _artifact_from_text(path, content)
-    if artifact.errors:
-        raise ValueError("; ".join(artifact.errors))
+    refusals = [
+        *artifact.errors,
+        *([] if committed else artifact.attempted_card_subset_errors),
+    ]
+    if refusals:
+        raise ValueError("; ".join(refusals))
     has_cards = bool(artifact.cards)
     has_results = bool(artifact.results)
     has_verifications = bool(artifact.verifications)
@@ -3512,6 +3628,14 @@ def derive_staged_gate_plan(
         )
     if refusals:
         return StagedGatePlan("refused", (), (), tuple(sorted(set(refusals))))
+    # Only a staged `M` lifecycle entry asks HEAD whether it is history, and
+    # `HEAD:<path>` resolves from the work-tree root, so the prefix is read once
+    # and only when one exists.
+    head_prefix = ""
+    if any(entry.index == "M" and _lifecycle_path(entry.path) for entry in staged):
+        head_prefix, prefix_errors = _worktree_prefix(root)
+        if prefix_errors:
+            return StagedGatePlan("refused", (), (), tuple(sorted(set(prefix_errors))))
 
     evidence: list[StagedPathEvidence] = []
     selected_gates: list[GateId] = []
@@ -3558,8 +3682,22 @@ def derive_staged_gate_plan(
                     f"parser-failed {entry.path}: {content_error or 'staged blob unreadable'}"
                 )
                 continue
+            # The index column is the index-against-HEAD comparison, so `M` is
+            # the one status whose path HEAD already carries; `A`, `R` and `C`
+            # stage a path HEAD lacks, and those are held to the new contract.
+            # HEAD carrying the path is not yet history: only a path active
+            # there is, exactly as `check` reads it, so an `M` is asked.
+            committed = False
+            if entry.index == "M":
+                history = _active_at_head(root, head_prefix, entry.path)
+                if isinstance(history, str):
+                    refusals.append(f"{entry.path}: {history}")
+                    continue
+                committed = history
             try:
-                role, shape, reason = _classify_lifecycle(entry.path, content)
+                role, shape, reason = _classify_lifecycle(
+                    entry.path, content, committed=committed
+                )
             except (
                 Exception
             ) as error:  # parser failures are a refusal, never a fallback
@@ -3865,6 +4003,97 @@ def _silent_downgrades(
     return errors
 
 
+def _active_at_head(root: Path, prefix: str, path: str) -> bool | str:
+    """Whether `path` is committed history — the prospective rules' one scope.
+
+    "Can the author still fix it?" has one answer for every `--base`, and it is
+    the immutability guard's own: a path *active* at HEAD is immutable history,
+    and anything else is still editable — absent from HEAD, or committed only as
+    a Handoff-less stub, which `_active_at_ref` reads as inactive and the guard
+    therefore lets its author complete. Mere presence at HEAD was wider than
+    that rationale: a stub committed first and completed later carried any
+    malformed field past both rules. `_effect_cell_count_errors`,
+    `_attempted_subset_errors`, `derive_staged_gate_plan` and draft preflight
+    all ask it here, so no two of them can drift apart on what "new" means.
+
+    `prefix` is `--root`'s place in the work tree (`_worktree_prefix`), because
+    `HEAD:<path>` resolves from the work-tree root. A git that never answered
+    returns its error string, never a "not committed": reading silence as absence
+    would refuse an immutable artifact, and reading it as presence would wave a
+    new one through.
+    """
+
+    active, errors = _active_at_ref(root, "HEAD", f"{prefix}{path}")
+    return "; ".join(errors) if errors else active
+
+
+def _committed_history(root: Path, path: str, content: str | None = None) -> bool | str:
+    """`_active_at_head` for a caller holding only `--root` and a root-relative path.
+
+    Draft preflight is that caller. The prefix is resolved the way
+    `guard_changes` resolves it, and without a resolvable HEAD — an unborn
+    repository or a root outside Git — nothing is committed, so the answer is
+    "not history", the line `_default_base` draws. A git that never answered is
+    its error string, never an answer.
+
+    With `content`, only those exact bytes are history: a path active at HEAD
+    whose checked text differs from its committed blob — a same-minute basename
+    collision, or an in-place edit — is still its author's to fix, so it stays
+    strict here while `check`'s immutability guard refuses the path anyway.
+    """
+
+    head, errors = _default_base(root)
+    if errors or head is None:
+        return "; ".join(errors) if errors else False
+    prefix, errors = _worktree_prefix(root)
+    if errors:
+        return "; ".join(errors)
+    active = _active_at_head(root, prefix, path)
+    if active is not True or content is None:
+        return active
+    committed = _git(root, "show", "--end-of-options", f"HEAD:{prefix}{path}")
+    if isinstance(committed, str):
+        return committed
+    return committed.returncode == 0 and committed.stdout == content
+
+
+def _attempted_subset_errors(
+    root: Path, current: dict[str, Artifact], prefix: str | None
+) -> list[str]:
+    """Refuse a new implementation report whose attempted-card set is not exact.
+
+    The scope is "not committed history" — not active at HEAD — exactly as
+    `_effect_cell_count_errors`'s is and for the same measured reason: `changed`
+    is relative to the caller's `--base`, so a base older than a committed report
+    would put an immutable file back in scope. HEAD is looked up only for an
+    artifact the pure validator already refuses, so a clean corpus costs no Git
+    call at all.
+
+    `prefix` is `None` when there is no HEAD at all — an unborn repository or a
+    root outside Git, where bare `check` skips the base comparison. Nothing is
+    committed there, so every report is new and every refusal stands. Only
+    `check` enforces this; `open`, `cards` and `closed` stay lenient derivations
+    of whatever the artifacts say.
+    """
+
+    errors: list[str] = []
+    for path, artifact in sorted(current.items()):
+        if not artifact.active:
+            continue
+        refusals = _attempted_card_set_errors(artifact)
+        if not refusals:
+            continue
+        if prefix is not None:
+            history = _active_at_head(root, prefix, path)
+            if isinstance(history, str):
+                errors.append(f"{path}: {history}")
+                continue
+            if history:
+                continue
+        errors.extend(f"{path}: {refusal}" for refusal in refusals)
+    return errors
+
+
 def _effect_cell_count_errors(
     root: Path, changed: set[str], current: dict[str, Artifact], prefix: str
 ) -> list[str]:
@@ -3875,15 +4104,16 @@ def _effect_cell_count_errors(
     such a row, every one of them immutable, so an unconditional refusal would
     deadlock `check` with no legal repair.
 
-    The scope is therefore **absence from the HEAD commit**, not membership of
-    `changed`, and the difference is not cosmetic: `changed` is relative to the
-    caller's `--base`, so a base older than a committed report puts that report
-    back in scope and the guard refuses an artifact nobody may legally edit.
-    Measured on this repository — `check --base 1f99533^` refused
+    The scope is therefore **not being active at HEAD** (`_active_at_head`), not
+    membership of `changed`, and the difference is not cosmetic: `changed` is
+    relative to the caller's `--base`, so a base older than a committed report
+    puts that report back in scope and the guard refuses an artifact nobody may
+    legally edit. Measured on this repository — `check --base 1f99533^` refused
     `…-0418-boundary-package.md#OP-07`, committed and immutable, over a six-cell
-    row, while `--base HEAD` passed. Presence at HEAD answers the only question
-    this rule has, "can the author still fix it?", and answers it the same way
-    for every base.
+    row, while `--base HEAD` passed. Being active at HEAD answers the only
+    question this rule has, "can the author still fix it?", the way the
+    immutability guard does and the same way for every base; an inactive stub
+    committed first is still being written.
 
     A bar inside a code span is still a column separator to CommonMark, so the
     subject is the rendered cell count and never a character search: the
@@ -3896,15 +4126,11 @@ def _effect_cell_count_errors(
         artifact = current.get(path)
         if artifact is None or not artifact.active or not artifact.effect_row_cells:
             continue
-        committed = _git(
-            root, "cat-file", "-e", "--end-of-options", f"HEAD:{prefix}{path}"
-        )
-        if isinstance(committed, str):
-            # A git that never answered is an error, never a "not committed":
-            # reading silence as absence would refuse an immutable artifact.
-            errors.append(f"{path}: {committed}")
+        history = _active_at_head(root, prefix, path)
+        if isinstance(history, str):
+            errors.append(f"{path}: {history}")
             continue
-        if committed.returncode == 0:
+        if history:
             continue
         errors.extend(
             f"{path}: ## Expected effects: {ref} row splits into {count} cells, "
@@ -4252,6 +4478,7 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     errors.extend(_reach_error(reachable, set(current)))
     errors.extend(_silent_downgrades(changed, current, analysis))
     errors.extend(_effect_cell_count_errors(root, changed, current, prefix))
+    errors.extend(_attempted_subset_errors(root, current, prefix))
     for path in sorted(changed):
         active, show_errors = _active_at_ref(root, base, f"{prefix}{path}")
         errors.extend(show_errors)
@@ -4859,9 +5086,24 @@ def main() -> int:
             base, base_errors = _default_base(root)
             errors.extend(base_errors)
             if base is None and not base_errors:
+                # No HEAD — an unborn repository or a root outside Git — means
+                # nothing is committed, so every report is new. The base
+                # comparison has nothing to compare with, but the attempted-card
+                # contract is not a comparison and still binds every report here.
+                # `open`, `cards` and `closed` never reach this branch: they stay
+                # lenient derivations of whatever the artifacts say.
+                errors.extend(
+                    _attempted_subset_errors(
+                        root,
+                        {artifact.path: artifact for artifact in analysis.artifacts},
+                        None,
+                    )
+                )
                 print(
-                    "warning: no Git HEAD to compare with; the immutability and "
-                    "Handoff guards were skipped",
+                    "warning: no Git HEAD to compare with; the base comparison's "
+                    "immutability, silent-downgrade, Handoff, carried-IV and "
+                    "expected-effects cell guards were skipped; the attempted-card "
+                    "contract was applied to every report",
                     file=sys.stderr,
                 )
         if base:

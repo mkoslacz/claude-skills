@@ -18,8 +18,8 @@ disappear silently:
   When it is itself the defect, see `references/committed-artifact-repair.md`.
 
 This guarantees retention and routing of emitted findings. It cannot guarantee a reviewer detects
-every defect first. It also excludes `HAND-nn` conversion-review handoff-gap identities — an
-exclusion: carry-forward is reviewer procedure until a dropped row triggers guard-vocabulary work
+every defect first. It also excludes `HAND-nn` conversion-review handoff-gap identities:
+carry-forward is reviewer procedure until a dropped row triggers guard-vocabulary work
 (see `references/conversion-review-modes.md`).
 
 `## Expected effects` adds no closure: `verified` and a confirmed decision row remain the only two,
@@ -62,8 +62,7 @@ files.
 
 Migration is opt-in and belongs to no skill: `python3 <resolved-toolkit>/references/finding_guard.py
 migrate --root {target-repository}` is the only thing that moves a file, and it refuses the instant
-a committed citation would be rewritten, naming the first one. An ordinary run of any skill moves
-nothing.
+a committed citation would be rewritten, naming the first one.
 
 ## Artifact names
 
@@ -88,7 +87,7 @@ the room is already gone, and the stem rule above is what recovers it. The two o
 Nothing reads ancestry out of a name: a path yields a role marker and a minute stamp, never a
 lineage. Lineage is carried by `**Source:**` and `## Handoff` `Source:`, which is what the checker
 parses, and those fields have no length limit. Committed names are never renamed; this rule is
-forward-only and leaves every already-committed name exactly as it is.
+forward-only.
 
 Two artifacts of the same role and the same stem written in the same minute therefore produce the
 same basename, where a chained stem sometimes differentiated them. The immutability guard refuses
@@ -140,6 +139,8 @@ An implementation report contains one compact row per attempted card:
 ```
 
 Allowed implementation outcomes: `implemented`, `failed`, `skipped`, `blocked`.
+Until active at HEAD (a draft, staged, Handoff-less stub), its exact `Attempted card subset` refs
+and Handoff Scope equal these rows; later these rows are its attempted set.
 
 An Evidence cell that quotes a mapping literal (a pasted reading, `{...}`) must name, in a backtick
 span beside it, the same commit as the report's own `Result commit` label — `render_report` refuses
@@ -232,8 +233,8 @@ the durable artifact, or change phase. Missing path/commit/digest or pre-save em
 the full output. Terminal output additionally requires the frozen v1 attestation from the phase
 oracle and `references/prototype-delivery-phase-machine.md`.
 
-The `cost_vector` is code-owned: after the artifact is saved, staged-role checked, committed, and
-its digest is read, invoke `python3 <resolved-toolkit>/tools/durable_projection.py --root . --artifact
+The `cost_vector` is code-owned: after those same four steps, invoke
+`python3 <resolved-toolkit>/tools/durable_projection.py --root . --artifact
 <artifact-path> --commit <artifact-commit>`. The renderer validates the embedded
 `runtime-cost-receipt-v1`, derives every cost value from its native fields and unique event
 identities, and emits the eight fields above. A manual, stale, invented, or unreconciled vector is

@@ -2347,6 +2347,9 @@ def _remeasured_cards(check: Any, attempted: frozenset[str]) -> frozenset[str]:
     Its own outcome rows are the measurement; draft preflight requires each to be
     declared in `Re-measured set`, and the contract admits only previously verified
     target cards. Legacy rows that abstained stay `not checked` and declare none.
+    `attempted` is the implementation report's effective set
+    (`finding_guard.effective_attempted_cards`), so a card the report's prose
+    merely names stays a re-measurement and never becomes an attempt.
     """
     return (
         frozenset(
@@ -2587,11 +2590,10 @@ def resume_machine(
                 raise RoundCloseError(
                     "resume: " + "; ".join(impl.errors + check.errors)
                 )
-            selection = frozenset(
-                impl.attempted_card_subset
-                if impl.attempted_card_subset is not None
-                else impl.results
-            )
+            # Every link was read by `_committed_text`, so the report is history
+            # and its attempted set is its Card results, whatever shape its
+            # attempted-card field was committed in.
+            selection = guard.effective_attempted_cards(impl, committed=True)
             supplement = _unquoted(_field(impl_text, "Measurement repair supplement"))
             corrections: tuple[Any, ...] = ()
             if supplement is not None:
