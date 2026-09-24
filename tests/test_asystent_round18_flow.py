@@ -20,6 +20,7 @@ from unittest.mock import patch
 from tests.test_asystent_round14_flow import PREFIX, SOURCE_ROOT, TOOLKIT
 from tests.test_launch_preconditions import launch_fixture
 from tests import test_terminal_owner as terminal_tests
+from tests.test_codex_thread import SOCKET_NAME
 from tools import round_close, terminal_owner
 from tools.round_close import canonical_ref
 from tools.worker_terminal_record import collect_receipts
@@ -171,26 +172,31 @@ class AsystentRound18TerminalTests(unittest.TestCase):
     """The public terminal owner over the exact bytes; the owner transport is a fake."""
 
     def dispatch(self) -> tuple[dict, object]:
-        # Each public step replays the exact 18-round history before the socket,
-        # so the fake native daemon listens longer than the synthetic tests need.
-        server = terminal_tests.TerminalServer(self.records)
-        server.listener.settimeout(1800)
-        server.result = self.result
-        self.addCleanup(server.worker.join, 2)
+        # Each public step replays the exact 18-round history before its socket
+        # call, longer than the fake daemon's accept bound, so the fake native
+        # daemon starts only when the transport step itself begins.
+        servers: list[terminal_tests.TerminalServer] = []
         real = round_close.run_step
 
         def steps(step, argv, *, cwd=None):
             if step == "terminal/gate":
                 return "fixture staged-role gate passed"
+            if step == "terminal/launch":
+                server = terminal_tests.TerminalServer(self.records)
+                server.result = self.result
+                servers.append(server)
             return real(step, argv, cwd=cwd)
 
         with patch.object(round_close, "run_step", side_effect=steps):
             result = terminal_owner.launch(
-                self.context, socket=str(server.path.resolve()), timeout=1800
+                self.context,
+                socket=str((self.records / SOCKET_NAME).resolve()),
+                timeout=1800,
             )
-        server.worker.join(2)
-        self.assertEqual([], server.errors)
-        return result, server
+        self.assertEqual(1, len(servers))
+        servers[0].worker.join(2)
+        self.assertEqual([], servers[0].errors)
+        return result, servers[0]
 
     def test_public_terminal_attests_bound_eighteen_over_the_real_replan(self):
         case = AsystentRound18ReplanTests()
