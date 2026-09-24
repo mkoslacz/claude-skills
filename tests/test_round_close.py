@@ -3496,6 +3496,20 @@ class MechanicalReportDraftTests(GitFixture):
             },
         }
 
+    def current_facts(self) -> dict[str, Any]:
+        """Facts whose full-gate PASS rows name a run at the report's own commit.
+
+        Draft preflight with a root refuses a PASS no current run backs, so a
+        publishing fixture needs a real verified commit rather than a placeholder.
+        """
+        (self.root / "src" / "module.py").write_text("VALUE = 1\n", encoding="utf-8")
+        head = self.commit("fixture base")
+        facts = self.facts()
+        facts["sections"]["Verification moment"]["fields"]["Commit"] = f"`{head}`"
+        for row in facts["sections"]["Global checks"]["rows"][:2]:
+            row[2] += f"; `{head}`"
+        return facts
+
     def render(self, facts: dict[str, Any] | None = None) -> str:
         return report_preflight.render_draft(
             facts or self.facts(), artifact_path=self.REPORT_PATH
@@ -3691,7 +3705,7 @@ class MechanicalReportDraftTests(GitFixture):
 
     def test_dry_correction_runs_zero_publish_or_semantic_launch_steps(self) -> None:
         facts_file = self.directory / "facts.json"
-        facts = self.facts()
+        facts = self.current_facts()
         facts["sections"]["Verification moment"]["fields"]["Impl guide"] = "wrong"
         facts_file.write_text(json.dumps(facts), encoding="utf-8")
         arguments = [
@@ -3716,7 +3730,7 @@ class MechanicalReportDraftTests(GitFixture):
 
     def test_new_facts_publish_through_the_existing_report_dispatcher(self) -> None:
         facts_file = self.directory / "facts.json"
-        facts_file.write_text(json.dumps(self.facts()), encoding="utf-8")
+        facts_file.write_text(json.dumps(self.current_facts()), encoding="utf-8")
         message = self.directory / "message.txt"
         message.write_text("report\n", encoding="utf-8")
         output = self.root / self.REPORT_PATH

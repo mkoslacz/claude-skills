@@ -8167,10 +8167,10 @@ class ReMeasurementScopeGuardTests(unittest.TestCase):
 
     REGRESSION_EXEMPTION_SENTENCE = (
         "The regression sweep is never scoped by this mode: the full test suite, the "
-        "full quality-gate block, and the holistic regression audit run whole, every "
-        "time, because the `IV-nn` downgrade rule needs that full look to catch a card "
-        "an earlier committed report marked `verified` being regressed by the very "
-        "repair made for a `partial` one."
+        "full quality-gate block, and the holistic regression audit cover the whole "
+        "tree, every time, because the `IV-nn` downgrade rule needs that full look to "
+        "catch a card an earlier committed report marked `verified` being regressed "
+        "by the very repair made for a `partial` one."
     )
 
     def test_each_file_states_the_scope_half(self) -> None:
@@ -8199,6 +8199,24 @@ class ReMeasurementScopeGuardTests(unittest.TestCase):
                     "re-measurement pass's scope — the scoping half without this half "
                     "is worse than shipping neither",
                 )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_verifier_is_never_told_both_to_skip_and_to_run_the_whole_suite(
+        self,
+    ) -> None:
+        # T3B (post-round-18 diagnosis): impl-verify said both "run whole, every
+        # time" and "never the whole suite"; one full-gate contract replaces them.
+        verifier = " ".join(read(skill_files()["impl-verify"]).split())
+        owner = " ".join(read(REFERENCES / "protected-delivery-evidence.md").split())
+        told = [
+            phrase
+            for phrase in ("never the whole suite", "run whole, every time")
+            if phrase in verifier or phrase in owner
+        ]
+        self.assertLess(len(told), 2, f"contradictory full-gate instructions: {told}")
+        self.assertEqual(1, owner.count("## Full-gate evidence"))
+        self.assertIn("gate-reuse --root <repo> --measured <R>` exits 0", owner)
+        self.assertIn("a writer's worktree run never is", owner)
 
 
 WHOLE_REUSE_HEADING = "## Whole-block evidence reuse"
@@ -9250,7 +9268,10 @@ class ImplVerifyInvocationContractTests(unittest.TestCase):
             "The regression sweep is never scoped by this mode",
             "the full test suite",
             "the full quality-gate block",
-            "the holistic regression audit run whole, every time",
+            "the holistic regression audit cover the whole tree, every time",
+            "tools/round_evidence.py gate-reuse --root <repo> --measured <R>` exits 0",
+            "else run both yourself at the verified commit",
+            "`references/protected-delivery-evidence.md` → `## Full-gate evidence`",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, global_sweep)

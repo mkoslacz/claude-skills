@@ -250,8 +250,8 @@ If the pattern is absent, create it — that is the fix.
 6. **Run tests scoped to your role.** A wave agent runs only what its own modules and declared file
    scope reach, never the whole suite — the integrator runs that once (`AFTER ALL CARDS`). Solo, you
    are that integrator and still owe it. Neither scopes a fresh `/impl-verify`, where the full test
-   suite, the full quality-gate block, and the holistic regression audit run whole, every time.
-   Claiming a gate that was not run is a reporting defect.
+   suite, the full quality-gate block, and the holistic regression audit cover the whole tree, every
+   time. Claiming a gate that was not run is a reporting defect.
 
 Background a command that would exceed your foreground bound as a child of your own session — a
 plain `&` job or a marker-file `until` wait — and block on it exactly once. Never detach it: a
@@ -277,8 +277,7 @@ anything about the gate — so re-run the gate alone at the same tree state.
 Baseline citation for item 6: the integrator reads the recorded baseline of each selected card as
 that one run's before-side, admitted under the rule in `start-impl/SKILL.md` `## BEFORE YOU START`
 step 4. A fresh `/impl-verify` instead reads the recorded baseline only as a declared value to check
-its own result against: its own run stays unconditional, every time, and an admitted baseline never
-shortens it.
+its own result against; an admitted baseline never shortens its whole-tree gate.
 
 Reproducibility citation for item 6: the run must be reproducible on another machine. Use the
 toolchain versions the repository pins exactly rather than any version that satisfies a floor,

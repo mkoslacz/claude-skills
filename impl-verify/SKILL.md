@@ -196,15 +196,16 @@ The cumulative verified set is the union of earlier `verified` outcomes plus new
 cards, so a later `not checked` abstention never erases an earlier closure.
 
 The regression sweep is never scoped by this mode: the full test suite, the full quality-gate
-block, and the holistic regression audit run whole, every time, because the `IV-nn` downgrade rule
-needs that full look to catch a card an earlier committed report marked `verified` being regressed
-by the very repair made for a `partial` one. If one half is missing, write neither. Depth: `full`.
+block, and the holistic regression audit cover the whole tree, every time, because the `IV-nn`
+downgrade rule needs that full look to catch a card an earlier committed report marked `verified`
+being regressed by the very repair made for a `partial` one. Reuse the orchestrator's `Final tests:`
+run at `<R>` only when
+`python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R>`
+exits 0, else run both yourself at the verified commit; your own checks always run
+(`references/protected-delivery-evidence.md` → `## Full-gate evidence`). If one half is missing,
+write neither. Depth: `full`.
 
 ### Verification cost and fan-out
-
-A verifier re-measures only what its cards touch — never the whole suite. The orchestrator's
-whole-tree reading at a named commit is the suite evidence and is admitted the way a guide's baseline
-is.
 
 When checking an artifact, use `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py` to narrow the check to that artifact;
 this is distinct from the report-staging step below and avoids paying for unrelated artifact checks.
@@ -442,8 +443,8 @@ Run that check through `python3 <resolved-toolkit>/tools/launch_preconditions.py
 
 | Check | Outcome | Evidence |
 |---|---|---|
-| full regression | PASS | `{exact suite command}` exit 0; tests N/N; `{measured commit}` |
-| quality gates | PASS | `{complete gate command}` exit 0; stages N/N; `{measured commit}` |
+| full regression | PASS | `{exact suite command}` exit 0; tests N/N; `{verified commit}` or reused from `{R}` per gate-reuse |
+| quality gates | PASS | `{complete gate command}` exit 0; stages N/N; `{verified commit}` or reused from `{R}` per gate-reuse |
 | holistic audit | PASS | `## Holistic audit`; completed independent walk at `{measured commit}` |
 
 Use all three exact check names and `PASS`, `FAIL`, or `NOT RUN`; record the measured result or

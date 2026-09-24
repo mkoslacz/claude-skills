@@ -2192,6 +2192,91 @@ class RoundEvidenceTests(unittest.TestCase):
         )
 
 
+class FullGateReuseTests(unittest.TestCase):
+    """T3B: the orchestrator's whole-tree run is reused only across lifecycle-only
+    publication; any other changed tracked path is a gate input and reruns."""
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.git("init", "-q")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "user.name", "fixture")
+        self.measured = self.commit({"src/app.py": "x = 1\n", "check.sh": "true\n"})
+
+    def git(self, *args: str) -> str:
+        return evidence.git(self.root, *args).decode().strip()
+
+    def commit(self, files: dict[str, str]) -> str:
+        for path, text in files.items():
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "step")
+        return self.git("rev-parse", "HEAD")
+
+    def run_cli(self, *args: str) -> tuple[int, dict]:
+        with redirect_stdout(io.StringIO()) as output:
+            status = evidence.main(["gate-reuse", "--root", str(self.root), *args])
+        return status, json.loads(output.getvalue())
+
+    def test_the_measured_commit_itself_is_reusable(self) -> None:
+        status, result = self.run_cli("--measured", self.measured[:7])
+        self.assertEqual(0, status)
+        self.assertEqual("full-gate-reuse-v1", result["schema"])
+        self.assertTrue(result["reusable"])
+        self.assertEqual(
+            (self.measured, self.measured), (result["measured"], result["head"])
+        )
+
+    def test_lifecycle_only_publication_keeps_the_run_current(self) -> None:
+        report = "docs/impl-guides/x-impl-report-20260924-1200.md"
+        log = "docs/cycle-state/evidence/round-1/log.txt"
+        head = self.commit({report: "# report\n", log: "ok\n"})
+        status, result = self.run_cli("--measured", self.measured, "--head", head)
+        self.assertEqual(0, status)
+        self.assertEqual([], result["changed_gate_inputs"])
+        self.assertEqual(sorted([log, report]), result["changed_lifecycle"])
+
+    def test_every_other_tracked_path_is_a_gate_input(self) -> None:
+        for path in (
+            "src/app.py",
+            "tests/test_app.py",
+            "check.sh",
+            "requirements-dev.lock",
+            "acceptance/probe.py",
+            "docs/reference/design/spec.md",
+            "README.md",
+            "docs/diagnostics/x.md",
+        ):
+            with self.subTest(path=path):
+                self.commit({path: f"changed {path}\n"})
+                status, result = self.run_cli("--measured", self.measured)
+                self.assertEqual(1, status)
+                self.assertFalse(result["reusable"])
+                self.assertEqual([path], result["changed_gate_inputs"])
+                self.assertEqual([f"gate input changed: {path}"], result["reasons"])
+                self.git("reset", "-q", "--hard", self.measured)
+
+    def test_a_measured_commit_off_the_head_line_is_never_reusable(self) -> None:
+        self.git("checkout", "-q", "-b", "side")
+        side = self.commit({"docs/impl-guides/r.md": "side\n"})
+        self.git("checkout", "-q", "-")
+        self.commit({"docs/audits/a.md": "main\n"})
+        status, result = self.run_cli("--measured", side)
+        self.assertEqual(1, status)
+        self.assertIn("is not an ancestor of head", result["reasons"][0])
+
+    def test_an_unknown_commit_is_never_reusable(self) -> None:
+        status, result = self.run_cli("--measured", "0" * 40)
+        self.assertEqual(1, status)
+        self.assertFalse(result["reusable"])
+        self.assertEqual(
+            [f"measured {'0' * 40!r} does not resolve to a commit"], result["reasons"]
+        )
+
+
 class RuntimeRegistryTests(unittest.TestCase):
     """IMPL-3: the delegation route reads a registry, not a two-valued literal."""
 

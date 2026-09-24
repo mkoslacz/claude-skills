@@ -82,7 +82,8 @@ evidence. Start-impl and impl-verify use this one ladder:
 Coverage replaces an otherwise identical normal test command; do not run both
 just to report two green lines. A workstream must not copy a global suite into
 every card prompt. Record the exact command and result once in the implementation
-report; reuse it only when code, dependencies, configuration, and environment are unchanged.
+report; reuse it only when code, dependencies, configuration, and environment are unchanged
+(`references/protected-delivery-evidence.md` → `## Full-gate evidence`).
 
 ---
 

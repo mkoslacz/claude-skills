@@ -94,6 +94,69 @@ def tree(root: Path, ref: str) -> dict[str, str]:
     }
 
 
+# A lifecycle artifact is published through its own staged role gate, so
+# publishing one moves no whole-tree gate input; every other tracked path does.
+LIFECYCLE_ROOTS = (
+    "docs/audits/",
+    "docs/impl-guides/",
+    "docs/plumbrule/",
+    "docs/cycle-state/",
+)
+
+
+def full_gate_reuse(root: Path, measured: str, head: str = "HEAD") -> dict[str, Any]:
+    """Whether a whole-tree gate run at ``measured`` is still current at ``head``.
+
+    Reusable only when both resolve to commits, ``measured`` is ``head`` or its
+    ancestor, and every path differing between their trees is a lifecycle artifact.
+    """
+    result: dict[str, Any] = {
+        "schema": "full-gate-reuse-v1",
+        "reusable": False,
+        "measured": measured,
+        "head": head,
+        "changed_gate_inputs": [],
+        "changed_lifecycle": [],
+        "reasons": [],
+    }
+    for label, ref in (("measured", measured), ("head", head)):
+        try:
+            result[label] = (
+                git(
+                    root,
+                    "rev-parse",
+                    "--verify",
+                    "--end-of-options",
+                    f"{ref}^{{commit}}",
+                )
+                .decode()
+                .strip()
+            )
+        except RoundEvidenceError:
+            result["reasons"].append(f"{label} {ref!r} does not resolve to a commit")
+    if result["reasons"]:
+        return result
+    try:
+        git(root, "merge-base", "--is-ancestor", result["measured"], result["head"])
+    except RoundEvidenceError:
+        result["reasons"].append(
+            f"measured {result['measured']} is not an ancestor of head {result['head']}"
+        )
+        return result
+    before, after = tree(root, result["measured"]), tree(root, result["head"])
+    for path in sorted(before.keys() | after.keys()):
+        if before.get(path) != after.get(path):
+            lifecycle = path.startswith(LIFECYCLE_ROOTS)
+            result["changed_lifecycle" if lifecycle else "changed_gate_inputs"].append(
+                path
+            )
+    result["reasons"] = [
+        f"gate input changed: {path}" for path in result["changed_gate_inputs"]
+    ]
+    result["reusable"] = not result["reasons"]
+    return result
+
+
 def plan_ownership(guide: str, wave: int) -> dict[str, list[str]]:
     """Read the files cell in the same original agent bullets the tier reader uses.
 
@@ -2414,6 +2477,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     admission.add_argument("--execution-owner")
     admission.add_argument("--verdict-owner")
     admission.add_argument("--output", type=Path)
+    reuse = commands.add_parser(
+        "gate-reuse", help="exit 0 only when a full-gate run at --measured is current"
+    )
+    reuse.add_argument("--root", type=Path, required=True)
+    reuse.add_argument("--measured", required=True)
+    reuse.add_argument("--head", default="HEAD")
     args = parser.parse_args(argv)
     cards = (
         [card.strip() for card in args.cards.split(",") if card.strip()]
@@ -2538,6 +2607,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "every path its cards require",
                     file=sys.stderr,
                 )
+                return 1
+        elif args.command == "gate-reuse":
+            result = full_gate_reuse(args.root, args.measured, args.head)
+            if not result["reusable"]:
+                print(canonical_json(result), end="")
                 return 1
         elif args.command == "historical-adjudication":
             from tools.reader_adjudications import historical_adjudication_subject

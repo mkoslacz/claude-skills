@@ -256,15 +256,63 @@ def source_errors(
 GLOBAL_CHECK_NAMES = ("full regression", "quality gates", "holistic audit")
 
 
+def full_gate_currency_error(
+    root: Path, commit: str | None, evidence: str
+) -> str | None:
+    """A full-gate PASS names its own run at ``commit`` or a checked reusable one."""
+    from tools.round_evidence import RoundEvidenceError, full_gate_reuse, git
+
+    def resolve(ref: str) -> str | None:
+        try:
+            spec = f"{ref}^{{commit}}"
+            return (
+                git(root, "rev-parse", "--verify", "--end-of-options", spec)
+                .decode()
+                .strip()
+            )
+        except RoundEvidenceError:
+            return None
+
+    verified = resolve(commit) if commit else None
+    if verified is None:
+        return "full-gate PASS needs the report's own Verification moment Commit"
+    tokens = re.findall(r"\b[0-9a-f]{7,40}\b", evidence)
+    named = list(dict.fromkeys(sha for sha in map(resolve, tokens) if sha))
+    if not named:
+        return "full-gate PASS names no measured commit"
+    if not re.search(r"\breused\b", evidence, re.IGNORECASE):
+        if verified in named:
+            return None
+        reasons = ["an older run needs `reused` and gate-reuse"]
+    else:
+        measured = [sha for sha in named if sha != verified] or named
+        if len(measured) != 1:
+            return "reused full-gate PASS must name exactly one measured commit"
+        reuse = full_gate_reuse(root, measured[0], verified)
+        if reuse["reusable"]:
+            return None
+        reasons = reuse["reasons"]
+    return (
+        f"full-gate PASS at {', '.join(named)} is not current for {verified}: "
+        + "; ".join(reasons)
+    )
+
+
 def verification_global_checks(
-    text: str, *, require_table: bool = False
+    text: str,
+    *,
+    require_table: bool = False,
+    root: Path | None = None,
+    commit: str | None = None,
 ) -> tuple[bool, bool, bool]:
     """Read recorded checks, separating bad evidence from a measured failed gate.
 
     New reports own an explicit outcome/evidence table. Historical summaries are
     only claims: the Dashboard, Handoff and audit must substantiate them. Neither
     path runs commands, treats acceptance at-target totals as test-suite totals,
-    nor treats an audit's product findings as an incomplete audit.
+    nor treats an audit's product findings as an incomplete audit. With a
+    ``root`` (draft preflight), a full-gate PASS must also be current for the
+    report's own ``commit``; replay of committed reports passes no root.
     """
     lines = _visible(text)
 
@@ -378,6 +426,10 @@ def verification_global_checks(
                 valid = "## Holistic audit" in evidence and audit_status is True
             if passed and valid is not True:
                 refuse(f"missing or non-passing result evidence for {name}")
+            if passed and root is not None and name != "holistic audit":
+                stale = full_gate_currency_error(root, commit, evidence)
+                if stale is not None:
+                    refuse(f"{name}: {stale}")
             if not passed and valid is True:
                 refuse(f"contradictory result evidence for {name}")
             outcomes[name] = passed
@@ -478,8 +530,15 @@ def draft_errors(
                     [*reports, artifact]
                 )
                 errors.extend(carry_errors)
+        moment = _field(_section(lines, "## Verification moment"), "Commit") or ""
+        measured = re.search(r"\b[0-9a-f]{7,40}\b", moment)
         try:
-            verification_global_checks(text, require_table=True)
+            verification_global_checks(
+                text,
+                require_table=True,
+                root=root,
+                commit=measured[0] if measured else None,
+            )
         except DraftError as error:
             errors.append(str(error))
         from tools.reader_adjudications import reader_adjudication_errors

@@ -1146,8 +1146,8 @@ AGENT_TEST_SCOPE_INSTRUCTION = (
     "modules and declared file scope reach, never the whole suite — the integrator "
     "runs that once (`AFTER ALL CARDS`). Solo, you are that integrator and still "
     "owe it. Neither scopes a fresh `/impl-verify`, where the full test suite, the "
-    "full quality-gate block, and the holistic regression audit run whole, every "
-    "time. Claiming a gate that was not run is a reporting defect."
+    "full quality-gate block, and the holistic regression audit cover the whole "
+    "tree, every time. Claiming a gate that was not run is a reporting defect."
 )
 INTEGRATOR_SWEEP_SECTION = "## AFTER ALL CARDS"
 WAVE_ACTOR = "wave agent"
@@ -1178,7 +1178,7 @@ APPROVED_AGENT_TESTING_INSTRUCTIONS = frozenset(
 # scoping rule removes. `impl-verify/SKILL.md` is deliberately left unedited by the
 # card that added this guard, which is what makes the agreement a check on two
 # independently authored files rather than on one round's phrasing.
-WHOLE_TREE_MARKER = "run whole, every time"
+WHOLE_TREE_MARKER = "cover the whole tree, every time"
 VERIFIER_CLAIMS_EVIDENCE_SENTENCE = (
     "Treat the implementation report as a claim set to re-measure, not current "
     "evidence. Run the readings yourself; where your current measurement disagrees, "
@@ -9775,6 +9775,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         self.assertEqual(write_cells, ["- **Baseline tests:**"], write_cells)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject("prose-contract")
     def test_worker_protocol_separates_integrator_reuse_from_fresh_verification(
         self,
     ) -> None:
@@ -9790,13 +9791,12 @@ class ExecutionPlanTierTests(unittest.TestCase):
         )
         self.assertIn(
             "reads the recorded baseline only as a declared value to check its own "
-            "result against: its own run stays unconditional, every time, and an "
-            "admitted baseline never shortens it",
+            "result against; an admitted baseline never shortens its whole-tree gate",
             collapsed,
         )
         self.assertIn(
             "the full test suite, the full quality-gate block, and the holistic "
-            "regression audit run whole, every time",
+            "regression audit cover the whole tree, every time",
             collapsed,
         )
 

@@ -278,3 +278,103 @@ Completed the independent walk; failures recorded.
                 report_preflight.DraftError, "missing recorded result"
             ):
                 report_preflight.verification_global_checks(hidden)
+
+
+class FullGateCurrencyTests(unittest.TestCase):
+    """T3B: with a root, a full-gate PASS names its own run at the verified commit
+    or `reused` from an older one that gate-reuse still admits."""
+
+    def setUp(self):
+        import subprocess
+        import tempfile
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+        def git(*args):
+            return subprocess.run(
+                ["git", "-C", str(self.root), *args],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+
+        def commit(path, text):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text)
+            git("add", "-A")
+            git("commit", "-qm", path)
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q")
+        git("config", "user.email", "test@example.invalid")
+        git("config", "user.name", "fixture")
+        self.commit = commit
+        self.measured = commit("src/app.py", "x = 1\n")
+
+    def table(self, evidence):
+        return TABLE.replace(
+            "exit 0; tests 4/4", f"exit 0; tests 4/4; {evidence}"
+        ).replace("exit 0; stages 3/3", f"exit 0; stages 3/3; {evidence}")
+
+    def read(self, evidence, commit):
+        return report_preflight.verification_global_checks(
+            self.table(evidence), require_table=True, root=self.root, commit=commit
+        )
+
+    def test_a_run_at_the_verified_commit_is_accepted(self):
+        self.assertEqual(
+            (True, True, True), self.read(f"`{self.measured[:7]}`", self.measured)
+        )
+
+    def test_an_older_run_needs_reused_and_a_current_gate_reuse(self):
+        head = self.commit("docs/impl-guides/x-impl-report-20260924-1200.md", "r\n")
+        with self.assertRaisesRegex(
+            report_preflight.DraftError,
+            f"full regression: full-gate PASS at {self.measured} is not current "
+            f"for {head}: an older run needs `reused`",
+        ):
+            self.read(f"`{self.measured}`", head)
+        self.assertEqual(
+            (True, True, True),
+            self.read(f"reused from `{self.measured}`; gate-reuse reusable", head),
+        )
+        changed = self.commit("src/app.py", "x = 2\n")
+        with self.assertRaisesRegex(
+            report_preflight.DraftError,
+            f"is not current for {changed}: gate input changed: src/app.py",
+        ):
+            self.read(f"reused from `{self.measured}`", changed)
+
+    def test_a_pass_naming_no_commit_is_refused_with_a_root(self):
+        with self.assertRaisesRegex(
+            report_preflight.DraftError, "names no measured commit"
+        ):
+            self.read("no commit named", self.measured)
+
+    def test_draft_preflight_binds_the_verification_moment_commit(self):
+        head = self.commit("src/app.py", "x = 3\n")
+        text = f"## Verification moment\n- **Commit:** `{head}`\n\n" + self.table(
+            f"reused from `{self.measured}`"
+        )
+        errors = report_preflight.draft_errors(
+            text,
+            artifact_path="docs/impl-guides/x-verify-report-20260924-1300.md",
+            role="verification",
+            root=self.root,
+        )
+        self.assertIn(
+            f"global-check evidence: full regression: full-gate PASS at "
+            f"{self.measured} is not current for {head}: gate input changed: "
+            "src/app.py",
+            errors,
+        )
+
+    def test_without_a_root_legacy_parsing_is_unchanged(self):
+        self.assertEqual(
+            (True, True, True),
+            report_preflight.verification_global_checks(
+                self.table("no commit named"), require_table=True
+            ),
+        )

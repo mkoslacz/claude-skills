@@ -148,9 +148,9 @@ in the most recently committed verification report, or when any file in its decl
 since the commit that report names; every other card abstains, and its row records `not checked` —
 the abstention a non-re-measured card records, never a `partial`, and outside the downgrade rule.
 The regression sweep is never scoped by this mode: the full test suite, the full quality-gate block,
-and the holistic regression audit run whole, every time, because the `IV-nn` downgrade rule needs
-that full look to catch a card an earlier committed report marked `verified` being regressed by the
-very repair made for a `partial` one.
+and the holistic regression audit cover the whole tree, every time, because the `IV-nn` downgrade
+rule needs that full look to catch a card an earlier committed report marked `verified` being
+regressed by the very repair made for a `partial` one.
 
 ### Scoped outcome beside repair
 
@@ -184,8 +184,8 @@ cumulative clean, all global gates, every root, and a drained ordinary effect qu
 
 If a verifier is offered whole-block evidence for reuse, apply
 `references/protected-delivery-evidence.md` → `## Whole-block evidence reuse`, the sole detailed
-contract. A protected verifier admits only a current-batch complete pre-report log after recomputing every binding fact. Every verifier still
-stages only its own report and independently runs its report-staged Markdown-reader gate.
+contract; its `## Full-gate evidence` alone admits reusing the whole-tree suite run. Every verifier
+still stages only its own report and independently runs its report-staged Markdown-reader gate.
 
 ### `capability` — reference-backed change to a standard delivery entry
 

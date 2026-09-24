@@ -971,7 +971,7 @@ a hash `git cat-file -t <hash>`, branch `git log <branch> --oneline`, then direc
 declare loss/reimplement.
 
 Merge with `git cherry-pick impl-save/A` (or hash); resolve conflicts in card scope before the next
-merge. After the wave run the full suite, commit `chore: merge guide-execution-wave {N} [{card IDs}]`,
+merge. After the wave, run its wave gate, commit `chore: merge guide-execution-wave {N} [{card IDs}]`,
 then delete tags. Before the next wave sweep leftover tags: confirm each is merged or superseded,
 then delete. Report loss with agent, workstream, cards, recovery, and wasted duration.
 
