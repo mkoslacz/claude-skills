@@ -103,7 +103,7 @@ guard, and raw ledger digests are validated before the canonical identity projec
 
 `round_close.py replay` is cost-only bootstrap. Once current-guide reports exist, use `resume`
 with the exact verification head and ledger; it replays their normal phase transitions and retains
-verified/dirty cards, open IVs and spent rounds. A committed target-IV replan (guide Source = one
+verified/dirty cards, open IVs and spent rounds. A committed direct-only target-IV replan (guide Source = one
 verification report of the earlier guide) is followed back through its predecessor chain and
 re-admitted from Markdown, so public resume, repair-preflight and the terminal owner need no direct
 driver and the cost never restarts. Alias folding belongs to identity comparisons and

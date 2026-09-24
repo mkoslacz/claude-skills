@@ -55,7 +55,7 @@ metadata successor: it imports the committed ledger's historical count and no ve
 once current delivery reports exist. Repeating bootstrap after verification would erase verified
 cards and restart work; it is not resume.
 
-For a completed current chain — one guide, or a target-IV replan whose guide Source is exactly one
+For a completed current chain — one guide, or a direct-only target-IV replan whose guide Source is exactly one
 verification report of the earlier guide — use the read-only command:
 
 ```bash

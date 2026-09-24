@@ -2305,6 +2305,7 @@ def build_replan_history(
     decision: bool = True,
     historical_card: bool = False,
     remeasured: bool = False,
+    with_replan_guide: bool = True,
     through_round_six: bool = True,
 ) -> dict[str, str]:
     """The round 17 → 18 shape, reduced to the fewest artifacts that keep it.
@@ -2579,6 +2580,8 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
             )
         )
         helper.commit()
+    if not with_replan_guide:
+        return {"g0": g0, "v4": v4, "i5": i5, "v5": v5, "adjudication": adjudication}
     g1 = "docs/impl-guides/replan-impl-guide-20260101-1400.md"
     historical_section = (
         f"\n### IMPL-5: Record the checked historical reader correction\n\n"
@@ -2856,12 +2859,16 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
 
     def test_admission_only_resume_refuses_once_the_replan_has_an_attempt(self) -> None:
         paths = build_replan_history(self.helper)
-        with self.assertRaisesRegex(subject.RoundCloseError, "already has an attempt"):
+        with self.assertRaisesRegex(
+            subject.RoundCloseError, "first attempt .* is committed"
+        ):
             self.resume(paths["g1"], paths["v5"])
 
     def test_the_predecessor_head_alone_is_stale_once_the_ledger_moved_on(self) -> None:
         paths = build_replan_history(self.helper)
-        with self.assertRaisesRegex(subject.RoundCloseError, "Current guide differs"):
+        with self.assertRaisesRegex(
+            subject.RoundCloseError, "already starts the replan guide"
+        ):
             self.resume(paths["g0"], paths["v5"])
 
     def test_without_the_operator_decision_the_mixed_replan_is_refused(self) -> None:
@@ -3030,7 +3037,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
 
     def test_a_measured_regression_keeps_its_real_outcome_and_its_iv(self) -> None:
         paths = build_replan_history(
-            self.helper, remeasured=True, through_round_six=False
+            self.helper, remeasured=True, with_replan_guide=False
         )
         machine, result = self.resume(paths["g0"], paths["v5"])
         contract = subject._phase_contract()
@@ -3048,23 +3055,69 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             "target-IV replan required: admit a new guide sourcing this verification head",
             result["next_action"],
         )
-        _, replanned = self.resume(paths["g1"], paths["v5"])
-        self.assertEqual("implement", replanned["phase"])
 
-    def test_an_undeclared_re_measurement_is_still_refused(self) -> None:
+    def test_an_undeclared_re_measurement_is_refused_before_publication(
+        self,
+    ) -> None:
         paths = build_replan_history(
-            self.helper, remeasured=True, through_round_six=False
+            self.helper, remeasured=True, with_replan_guide=False
         )
+        text = (self.root / paths["v5"]).read_text()
+        undeclared = text.replace(
+            f"- Re-measured set: `{paths['g0']}#IMPL-2`, `{paths['g0']}#IMPL-1`",
+            f"- Re-measured set: `{paths['g0']}#IMPL-2`",
+        )
+        errors = report_preflight.draft_errors(
+            undeclared, artifact_path=paths["v5"], role="verification"
+        )
+        self.assertIn(
+            "a card measured outside the attempted set must be listed by exact ref "
+            f"in `Re-measured set`: {paths['g0']}#IMPL-1",
+            errors,
+        )
+        declared = report_preflight.draft_errors(
+            text, artifact_path=paths["v5"], role="verification"
+        )
+        self.assertEqual(
+            [],
+            [error for error in declared if "Re-measured set" in error],
+        )
+
+    def test_a_legacy_declared_but_abstained_card_still_resumes(self) -> None:
+        # The old template listed scope-changed cards whose rows stayed
+        # `not checked`; declaration without a measured row re-measures nothing.
+        paths = build_replan_history(self.helper, with_replan_guide=False)
         v5 = self.root / paths["v5"]
         v5.write_text(
             v5.read_text().replace(
-                f"- Re-measured set: `{paths['g0']}#IMPL-2`, `{paths['g0']}#IMPL-1`",
                 f"- Re-measured set: `{paths['g0']}#IMPL-2`",
+                f"- Re-measured set: `{paths['g0']}#IMPL-2`, `{paths['g0']}#IMPL-1`",
             )
         )
         self.helper.commit()
-        with self.assertRaisesRegex(ValueError, "measured unselected"):
+        _, result = self.resume(paths["g0"], paths["v5"])
+        self.assertEqual((5, 6), (result["spent_rounds"], result["next_attempt"]))
+
+    def test_the_replaced_head_is_refused_and_names_its_replan_guide(self) -> None:
+        paths = build_replan_history(self.helper, through_round_six=False)
+        with self.assertRaisesRegex(
+            subject.RoundCloseError,
+            f"already starts the replan guide {paths['g1']}; resume from that guide",
+        ):
             self.resume(paths["g0"], paths["v5"])
+
+    def test_an_open_historical_iv_is_shown_and_routes_to_a_replan(self) -> None:
+        paths = build_replan_history(
+            self.helper, decision=False, with_replan_guide=False
+        )
+        _, result = self.resume(paths["g0"], paths["v5"])
+        self.assertEqual(
+            [f"{paths['adjudication']}#IV-01"], result["open_historical_ivs"]
+        )
+        self.assertEqual(
+            "target-IV replan required: admit a new guide sourcing this verification head",
+            result["next_action"],
+        )
 
     def test_the_same_guide_history_still_resumes_unchanged(self) -> None:
         machine, result = self.resume(self.helper.guide, self.helper.verification)

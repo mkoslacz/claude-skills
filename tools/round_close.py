@@ -2167,6 +2167,28 @@ def _refuse_replan_forks(
             )
 
 
+def _refuse_successor_guide(root: Path, head: str) -> None:
+    """A head that already starts a committed replan guide is resumed from that guide."""
+    head_id = canonical_ref(head)
+    for candidate in _tracked(
+        root, "docs/impl-guides/*.md", "docs/plumbrule/impl-guides/*.md"
+    ):
+        if not IMPL_GUIDE_NAME.search(candidate):
+            continue
+        text = (root / candidate).read_text()
+        if head_id.rpartition("/")[2] not in text:
+            continue
+        sources = [
+            canonical_ref(ref)
+            for ref in BACKTICKED.findall(_field(text, "Source") or "")
+        ]
+        if sources == [head_id]:
+            raise RoundCloseError(
+                f"resume: {head} already starts the replan guide {candidate}; "
+                "resume from that guide"
+            )
+
+
 def _guide_segments(
     root: Path,
     *,
@@ -2211,7 +2233,8 @@ def _guide_segments(
                     )
                     if sources and canonical_ref(sources[0]) == guide_id:
                         raise RoundCloseError(
-                            f"resume: replanned guide already has an attempt; resume from its verification: {candidate}"
+                            f"resume: the replanned guide's first attempt {candidate} is "
+                            "committed; resume from its verification once that is committed"
                         )
             elif head_source and canonical_ref(head_source[0]) == guide_id:
                 links = _guide_links(
@@ -2318,22 +2341,21 @@ def _historical_target_iv(contract: Any, guard: Any, root: Path, ref: str) -> An
     )
 
 
-def _remeasured_cards(text: str, attempted: frozenset[str]) -> frozenset[str]:
-    """Previously verified cards the verifier declares it re-measured, by exact ref.
+def _remeasured_cards(check: Any, attempted: frozenset[str]) -> frozenset[str]:
+    """Cards the verification measured outside the attempted set.
 
-    Legacy prose naming cards without exact refs declares none, so committed
-    reports whose re-read cards stayed ``not checked`` replay unchanged.
+    Its own outcome rows are the measurement; draft preflight requires each to be
+    declared in `Re-measured set`, and the contract admits only previously verified
+    target cards. Legacy rows that abstained stay `not checked` and declare none.
     """
-    lines = report_preflight._section(
-        report_preflight._visible(text), "## Verification chain"
+    return (
+        frozenset(
+            card
+            for card, outcome in check.verifications.items()
+            if outcome != "not checked"
+        )
+        - attempted
     )
-    declared = [line for line in lines if line.startswith("- Re-measured set:")]
-    refs = {
-        canonical_ref(ref)
-        for line in declared
-        for ref in re.findall(r"docs/[^\s`,;()]+\.md#IMPL-\d+", line)
-    }
-    return frozenset(refs - attempted)
 
 
 def resume_machine(
@@ -2383,6 +2405,8 @@ def resume_machine(
         bound=bound,
     )
     _refuse_verification_successor(root, verification)
+    if segments[-1].links:
+        _refuse_successor_guide(root, segments[-1].links[-1][0])
     first = segments[0]
     artifact, _ = guard._artifact_from_text(first.physical, first.text)
     if artifact.errors:
@@ -2618,7 +2642,7 @@ def resume_machine(
                     measurement_dependencies_checked=checked_dependencies(
                         verify_text, corrections
                     ),
-                    remeasured_cards=_remeasured_cards(verify_text, selection),
+                    remeasured_cards=_remeasured_cards(check, selection),
                 )
             )
             if blocked is not None:
@@ -2639,8 +2663,7 @@ def resume_machine(
     replan_due = (
         spent < bound
         and str(machine.phase) == str(contract.Phase.VERIFY_DIRTY)
-        and not dirty
-        and bool(machine.open_target_ivs)
+        and machine._target_iv_replan_due()
     )
     return machine, {
         "schema": "round-close-resume-v1",
@@ -2661,6 +2684,7 @@ def resume_machine(
         "verified": verified,
         "dirty": dirty,
         "open_target_ivs": sorted(machine.open_target_ivs),
+        "open_historical_ivs": sorted(machine._open_historical_ivs()),
         "historical_iv_copies": dict(sorted(aliases.items())),
         "ledger_iteration": machine._last_ledger_iteration,
         "open_set_digest": open_set_digest(machine.pointers.global_open_set),

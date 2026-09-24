@@ -486,6 +486,51 @@ def verification_global_checks(
     return (recorded[0] is True, recorded[1] is True, recorded[2] is True)
 
 
+CARD_REF = re.compile(r"(docs/[^\s`,;()]+\.md)#(?:(IMPL-\d+)|\{([^}]*)\})")
+
+
+def _card_refs(value: str) -> set[str]:
+    """Exact card refs, including the `path#{IMPL-1,IMPL-2}` shorthand."""
+    canonical = _guard()._canonical_artifact_path
+    refs: set[str] = set()
+    for path, single, group in CARD_REF.findall(value):
+        for card in [single] if single else re.findall(r"IMPL-\d+", group):
+            refs.add(f"{canonical(path)}#{card}")
+    return refs
+
+
+def remeasurement_declaration_errors(lines: list[str], artifact: Any) -> list[str]:
+    """A card measured outside the attempted set is a declared re-measurement.
+
+    Resume derives re-measured cards from the measured rows, so the report must
+    name each of them by exact ref in `Re-measured set` before it is committed.
+    """
+    chain = _section(lines, "## Verification chain")
+    attempted = _card_refs(
+        _field(_section(lines, "## Verification moment"), "Attempted cards")
+        or " ".join(line for line in chain if line.startswith("- Attempted set:"))
+    )
+    if not attempted:
+        return []
+    declared = _card_refs(
+        " ".join(line for line in chain if line.startswith("- Re-measured set:"))
+    )
+    measured = {
+        card
+        for card, outcome in artifact.verifications.items()
+        if outcome != "not checked"
+    }
+    missing = sorted(measured - attempted - declared)
+    return (
+        [
+            "a card measured outside the attempted set must be listed by exact ref "
+            "in `Re-measured set`: " + ", ".join(missing)
+        ]
+        if missing
+        else []
+    )
+
+
 def draft_errors(
     text: str,
     *,
@@ -546,6 +591,7 @@ def draft_errors(
         errors.extend(
             reader_adjudication_errors(text, artifact_path=artifact_path, root=root)
         )
+        errors.extend(remeasurement_declaration_errors(lines, artifact))
     # Source/decision templates permit descriptive provenance. Only delivery
     # reports define the repeated exact-path tuple checked here.
     if role in {"implementation", "verification", "outcome"}:
