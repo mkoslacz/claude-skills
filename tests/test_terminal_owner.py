@@ -50,7 +50,29 @@ class TerminalOwnerTests(unittest.TestCase):
         self.records = Path(scratch.name)
         self.binary, self.context = launch_fixture(self.records)
         self.base = git(self.root, "rev-parse", "HEAD")
-        record = {
+        record = self.admission_record()
+        goal = self.root / "docs/impl-guides/first-guide-goal.md"
+        goal.write_text(
+            goal.read_text().replace("**Round bound:** 50", "**Round bound:** 4")
+        )
+        for artifact in self.root.rglob("*.md"):
+            artifact.write_text(
+                artifact.read_text().replace(
+                    "**Delivery round:** 4 of 50", "**Delivery round:** 4 of 4"
+                )
+            )
+        self.bind_context(
+            helper,
+            record,
+            guide=helper.guide,
+            verification=helper.verification,
+            reports=(helper.verification,),
+            output="docs/impl-guides/first-guide-ledger-20260923-1200.md",
+            evidence=helper.verification + "#IMPL-2 partial",
+        )
+
+    def admission_record(self) -> dict:
+        return {
             "schema": "direct-protected-admission-v1",
             "admission_started_at": "2026-01-01T02:00:00Z",
             "verifier_resolved_model": "fixture",
@@ -75,21 +97,17 @@ class TerminalOwnerTests(unittest.TestCase):
                 }
             ],
         }
-        goal = self.root / "docs/impl-guides/first-guide-goal.md"
-        goal.write_text(
-            goal.read_text().replace("**Round bound:** 50", "**Round bound:** 4")
-        )
-        verify = self.root / helper.verification
-        verify.write_text(
-            verify.read_text().replace(
-                '{"fixture": "independence validation is isolated in these chain tests"}',
-                canonical_json(record),
-            )
-        )
-        for artifact in self.root.rglob("*.md"):
-            artifact.write_text(
-                artifact.read_text().replace(
-                    "**Delivery round:** 4 of 50", "**Delivery round:** 4 of 4"
+
+    def bind_context(
+        self, helper, record, *, guide, verification, reports, output, evidence
+    ) -> None:
+        """Inject the admission into every chain report, commit and bind one context."""
+        for report in reports:
+            verify = self.root / report
+            verify.write_text(
+                verify.read_text().replace(
+                    '{"fixture": "independence validation is isolated in these chain tests"}',
+                    canonical_json(record),
                 )
             )
         helper.commit()
@@ -138,11 +156,11 @@ class TerminalOwnerTests(unittest.TestCase):
             "terminal_owner": {
                 "schema": subject.ROLE,
                 "root": str(self.root),
-                "guide": helper.guide,
-                "verification": helper.verification,
+                "guide": guide,
+                "verification": verification,
                 "ledger": helper.ledger.relative_to(self.root).as_posix(),
                 "outcomes": [],
-                "output": "docs/impl-guides/first-guide-ledger-20260923-1200.md",
+                "output": output,
                 "expected_base": self.head,
                 "orchestrator_owner": owner,
                 "collected": [str(self.records / "collected.json")],
@@ -159,14 +177,14 @@ class TerminalOwnerTests(unittest.TestCase):
                 {
                     "id": "BC-1",
                     "passed": False,
-                    "evidence": helper.verification + "#IMPL-2 partial",
+                    "evidence": evidence,
                 }
             ],
             "global_gates": [
                 {
                     "id": name,
                     "passed": True,
-                    "evidence": helper.verification + " global checks PASS",
+                    "evidence": verification + " global checks PASS",
                 }
                 for name in ("full regression", "quality gates", "holistic audit")
             ],
@@ -781,6 +799,120 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             subject.launch(self.context, socket="nonexistent")
         self.assertFalse((self.records / "calls.json").exists())
         self.assertFalse(self.output.exists())
+
+
+class TerminalOwnerReplanTests(unittest.TestCase):
+    """The public terminal over the Asystent 17 → 18 shape: a target-IV replan history."""
+
+    admission_record = TerminalOwnerTests.admission_record
+    bind_context = TerminalOwnerTests.bind_context
+    dispatch = TerminalOwnerTests.dispatch
+    claude_fixture = TerminalOwnerTests.claude_fixture
+    fixture_gate = TerminalOwnerTests.fixture_gate
+
+    def setUp(self) -> None:
+        helper = round_tests.RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        self.fixture, self.root = helper, helper.root
+        self.paths = round_tests.build_replan_history(helper)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.records = Path(scratch.name)
+        self.binary, self.context = launch_fixture(self.records)
+        self.base = git(self.root, "rev-parse", "HEAD")
+        self.bind_context(
+            helper,
+            self.admission_record(),
+            guide=self.paths["g1"],
+            verification=self.paths["v6"],
+            reports=(self.paths["v4"], self.paths["v5"], self.paths["v6"]),
+            output="docs/impl-guides/first-guide-ledger-20260101-1700.md",
+            evidence=self.paths["v6"] + "#IMPL-4 partial",
+        )
+
+    def resumed(self) -> dict:
+        return round_close.resume(
+            root=self.root,
+            guide=self.paths["g1"],
+            verification=self.paths["v6"],
+            ledger=self.fixture.ledger,
+        )
+
+    def assert_bound_terminal(self, result: dict) -> None:
+        self.assertFalse(result["product_success"])
+        self.assertEqual((6, 6), (result["spent_rounds"], result["round_bound"]))
+        self.assertEqual(
+            ["review-cycle-terminal-goal-handoff/v1", "blocked"],
+            result["goal_handoff"].split(":")[:2],
+        )
+        self.assertTrue(self.output.exists())
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+        calls = json.loads((self.records / "calls.json").read_text())
+        self.assertEqual(1, len(calls), "one independent owner launch, never two")
+        sources = json.loads(self.context.read_text())["protected_dispatch"][
+            "source_paths"
+        ]
+        for path in (self.paths["g0"], self.paths["g1"], self.paths["v5"]):
+            self.assertIn(path, sources)
+        after = self.resumed()
+        self.assertEqual(
+            (6, 6, None, False, [self.paths["g1"] + "#IMPL-4"]),
+            (
+                after["spent_rounds"],
+                after["round_bound"],
+                after["next_attempt"],
+                after["launch_admitted"],
+                after["dirty"],
+            ),
+        )
+
+    def test_public_codex_terminal_attests_bound_and_hands_off_after_a_replan(self):
+        head = git(self.root, "rev-parse", "HEAD")
+        result, _ = self.dispatch()
+        self.assert_bound_terminal(result)
+        committed = git(self.root, "rev-parse", "HEAD")
+        self.assertNotEqual(head, committed)
+        # A repeated collect re-derives the same verdict: no second commit, launch or cost.
+        self.assertEqual(result, subject.collect(self.context))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            status = round_close.main(
+                ["terminal", "--collect", "--context", str(self.context)]
+            )
+        lines = output.getvalue().splitlines()
+        self.assertEqual(0, status)
+        self.assertEqual(result, json.loads(lines[0]))
+        self.assertEqual([result["goal_handoff"]], lines[1:])
+        self.assertEqual(committed, git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(1, len(json.loads((self.records / "calls.json").read_text())))
+
+    def test_real_staged_role_gate_accepts_the_replan_terminal_ledger(self):
+        server = TerminalServer(self.records)
+        server.result = self.result
+        self.addCleanup(server.worker.join, 2)
+        result = subject.launch(
+            self.context, socket=str(server.path.resolve()), timeout=30
+        )
+        server.worker.join(2)
+        self.assert_bound_terminal(result)
+        self.assertEqual(result, subject.collect(self.context))
+
+    def test_public_claude_cli_terminal_attests_bound_after_a_replan(self):
+        self.claude_fixture()
+        self.real_step = round_close.run_step
+        output = io.StringIO()
+        with (
+            patch.object(round_close, "run_step", side_effect=self.fixture_gate),
+            redirect_stdout(output),
+        ):
+            status = round_close.main(["terminal", "--context", str(self.context)])
+        self.assertEqual(0, status)
+        lines = output.getvalue().splitlines()
+        result = json.loads(lines[0])
+        self.assertEqual(result["goal_handoff"], lines[1])
+        self.assert_bound_terminal(result)
+        self.assertEqual(result, subject.collect(self.context))
 
 
 if __name__ == "__main__":

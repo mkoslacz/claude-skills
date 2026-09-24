@@ -55,7 +55,8 @@ metadata successor: it imports the committed ledger's historical count and no ve
 once current delivery reports exist. Repeating bootstrap after verification would erase verified
 cards and restart work; it is not resume.
 
-For a completed current same-guide chain use the read-only command:
+For a completed current chain — one guide, or a target-IV replan whose guide Source is exactly one
+verification report of the earlier guide — use the read-only command:
 
 ```bash
 python3 <resolved-toolkit>/tools/round_close.py resume --root <repo> --guide <guide> \
@@ -74,9 +75,14 @@ physical spelling for historical digest checks), and replays each observation th
 attempted set and result commit is one attempt. Physical `docs/plumbrule/{audits,impl-guides}`
 paths and bare aliases share the guard's identity for comparisons, sets and digests; filesystem
 and Git reads still use the unique physical path. Uncommitted evidence, ambiguous roots, missing
-independent admission, changed package identity or a cost gap refuses. Other guide transitions and
-interrupted verification use their existing typed oracle transitions; never replace them with a
-cost-only bootstrap. New independent verification records the `## Global checks` table from
+independent admission, changed package identity or a cost gap refuses. Across a replan the
+predecessor head must end its guide (no later attempt or verification there, no second guide
+from it) and the ledger's Current guide runs must follow the chain; the replan is admitted from the
+committed guide and its source head, never from caller facts. Naming the replan guide with its
+source head before its first attempt reconstructs that admission; `round_evidence.py
+repair-preflight` with the same inputs and all its cards then admits the attempt. Other guide
+transitions and interrupted verification use their existing typed oracle transitions; never
+replace them with a cost-only bootstrap. New independent verification records the `## Global checks` table from
 `impl-verify`: exact check, `PASS`/`FAIL`/`NOT RUN`, and result evidence. Draft preflight validates
 it before publication using the same reader as resume. Historical summaries permit descriptive
 parenthesized annotations; Dashboard test totals, Handoff gate exit/stage count and the substantive

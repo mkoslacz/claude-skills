@@ -551,8 +551,11 @@ verification chain, derives an exhausted dirty/open-target stop as BOUND, and ne
 attempt. For a cumulative clean chain, `outcomes` must give the exact committed closing outcome
 reports in root order; their protected admissions and complete `achieved` measurements are checked
 before ordinary outcome transitions and `declare_success`. Missing or unsupported closing evidence
-refuses; it cannot be replaced by an asserted SUCCESS. The current public reconstruction supports
-same-guide histories; other phase/replan histories still need their existing phase driver.
+refuses; it cannot be replaced by an asserted SUCCESS. The public reconstruction follows same-guide
+chains and committed target-IV replans (a guide whose Source is exactly one verification report of an
+earlier guide in the same package): it replays the predecessor chain, admits the replan through
+`accept_target_iv_guide` from the committed guide, keeps spent rounds, and binds every guide of the
+chain in the owner's source inventory. EFF and full-audit replans are not reconstructed and refuse.
 
 The driver creates the protected prompt/binding in the launch-input directory, resolves the protected
 pair from its runtime's advisory resolution and frozen profile, with read-only tools and approvals disabled. The owner

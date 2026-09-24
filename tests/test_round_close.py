@@ -2271,6 +2271,817 @@ Independent walk found the remaining product gap recorded below.
                 subject._measurement_corrections_checked(text)
 
 
+ADMISSION_BLOCK = """## Protected independent admission
+
+```json
+{"fixture": "independence validation is isolated in these chain tests"}
+```
+"""
+
+
+def _ledger_row(
+    number: int,
+    delivery: int,
+    phase: str,
+    open_set: set[str],
+    left: set[str],
+    entered: set[str],
+    guide: str,
+) -> str:
+    def refs(values: set[str]) -> str:
+        return ", ".join(f"`{ref}`" for ref in sorted(values)) or "none"
+
+    return (
+        f"| {number} | {delivery} | {phase} | `{subject.open_set_digest(open_set)}` · "
+        f"{len(open_set)} | {refs(left)} | {refs(entered)} | {refs(open_set)} | "
+        f"`{guide}` | 1 | fixture | none | none |"
+    )
+
+
+def build_replan_history(
+    helper: RoundCloseResumeTests,
+    *,
+    bound: int = 6,
+    decision: bool = True,
+    historical_card: bool = False,
+    remeasured: bool = False,
+    through_round_six: bool = True,
+) -> dict[str, str]:
+    """The round 17 → 18 shape, reduced to the fewest artifacts that keep it.
+
+    Round 4 (verify V4: IMPL-1 verified, IMPL-2 partial, IV-01) is the setUp's.
+    A historical reader adjudication IV then enters the target subset in the same
+    round (the real O(6)); round 5 repairs IMPL-2 on the same guide, carries
+    V4#IV-01 and emits V5#IV-02 (the real round 17); an operator decision removes
+    the adjudication IV (the real O(8)); a target-IV replan guide sources V5 and
+    round 6 runs on it with one card still partial (the real round 18, IMPL-116).
+    The adjudication binds a root finding (OP-03) that an earlier guide outside
+    this package closed, as OP-16 was. With ``historical_card`` the operator
+    decision is absent and the replan cards the adjudication IV instead, so its
+    own verification closes it.
+    """
+    decision = decision and not historical_card
+    root, g0, source = helper.root, helper.guide, helper.fixture.SOURCE
+    v4 = helper.verification
+    package = "\n".join(
+        line
+        for line in (root / g0).read_text().splitlines()
+        if line.startswith("**") and not line.startswith("**Source:")
+    )
+    goal = root / "docs/impl-guides/first-guide-goal.md"
+    goal.write_text(
+        goal.read_text().replace("**Round bound:** 50", f"**Round bound:** {bound}")
+    )
+    for artifact in root.rglob("*.md"):
+        artifact.write_text(
+            artifact.read_text().replace(
+                "**Delivery round:** 4 of 50", f"**Delivery round:** 4 of {bound}"
+            )
+        )
+    typed = "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n|---|---|---|---|---|---|---|\n"
+    (root / v4).write_text(
+        (root / v4)
+        .read_text()
+        .replace(
+            "| ID | Card | Severity | Problem |\n|---|---|---|---|\n| IV-01 | IMPL-2 | medium | rejected measurement |",
+            typed
+            + "| IV-01 | DoD gap | medium | IMPL-2 | `src/path.py` | rejected measurement | repair it |",
+        )
+    )
+    original = "docs/impl-guides/source-impl-guide-20251201-1000.md"
+    closure = "docs/impl-guides/source-impl-guide-20251201-1000-verify-report-20251201-1100.md"
+    source_file = root / source
+    source_file.write_text(
+        source_file.read_text()
+        .replace(
+            "| OP-02 | medium | remaining requirement |",
+            "| OP-02 | medium | remaining requirement |\n| OP-03 | medium | earlier closed requirement |",
+        )
+        .replace("- Scope: OP-01, OP-02", "- Scope: OP-01, OP-02, OP-03")
+    )
+    (root / original).write_text(
+        f"""# Implementation guide — earlier delivery
+
+## Cards
+
+### IMPL-0: Earlier requirement
+
+**Source:** `{source}#OP-03`
+
+#### Scope
+- Files: `src/earlier.py`
+
+## Handoff
+- Source: `{source}`
+- Scope: `{source}#OP-03`
+- State: `planned`
+- Evidence: `fixture`
+- Next: `none`
+"""
+    )
+    (root / closure).write_text(
+        f"""# Verification
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{original}#IMPL-0` | verified | earlier independent reading |
+
+## Handoff
+- Source: `{original}`
+- Scope: `{original}#IMPL-0`
+- State: `verified`
+- Evidence: `fixture`
+- Next: `none`
+"""
+    )
+    helper.commit()
+    closure_sha = hashlib.sha256((root / closure).read_bytes()).hexdigest()
+    adjudication = "docs/audits/historical-reader-adjudication-fixture-20260101-1130.md"
+    (root / adjudication).write_text(
+        f"""# Historical Reader Adjudication — fixture
+
+**Source:** `{g0}`, `{source}#OP-03`, `{original}#IMPL-0`, `{closure}`
+
+## Verification moment
+- **Impl guide:** `{original}`
+- **Original card:** `{original}#IMPL-0`
+- **Historical closure:** `{closure}`
+- **Goal doc:** `docs/impl-guides/first-guide-goal.md`
+- **Source reports:** `{source}`
+
+## Findings (sorted by severity)
+
+| ID | Type | Severity | Card | Location | Problem | Recommendation |
+|----|------|----------|------|----------|---------|----------------|
+| IV-01 | Probe defect | medium | IMPL-0 | `acceptance/probe.py::read` | reader polls too briefly | poll the whole window |
+
+## Reader adjudications
+
+| Finding | Source | Card | Reader scope | Preserved acceptance |
+|---|---|---|---|---|
+| `{adjudication}#IV-01` | `{source}#OP-03` | `{original}#IMPL-0` | `acceptance/probe.py::read` | source requirement; at_target; all other acceptance conjuncts |
+
+## Historical closure attestation
+
+| Source | Original card | Closure | Closure SHA256 | Reader scope | Preserved acceptance | Evidence |
+|---|---|---|---|---|---|---|
+| `{source}#OP-03` | `{original}#IMPL-0` | `{closure}` | `{closure_sha}` | `acceptance/probe.py::read` | source requirement; at_target; all other acceptance conjuncts | fixture readings |
+
+## Expected effects
+
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `{adjudication}#IV-01` | probe verdict | `python3 -c "print(1)"` | off target |
+
+## Handoff
+- Source: `{g0}`, `{source}`, `{original}`, `{closure}`
+- Scope: IV-01
+- State: `reviewed`
+- Evidence: `fixture`
+- Next: `none`
+"""
+    )
+    op2, iv1 = f"{source}#OP-02", f"{v4}#IV-01"
+    adj = f"{adjudication}#IV-01"
+    ledger_text = helper.ledger.read_text()
+    rows = [
+        _ledger_row(
+            2, 4, "historical-reader-adjudication", {op2, iv1, adj}, set(), {adj}, g0
+        )
+    ]
+    helper.ledger.write_text(
+        ledger_text.replace(
+            "\n\n## A prose section", "\n" + rows[0] + "\n\n## A prose section"
+        )
+    )
+    helper.commit()
+    i5 = "docs/impl-guides/first-guide-impl-report-20260101-1200.md"
+    # The legacy shape abstains on a regressed card and carries it by an IV only;
+    # the re-measured shape records the regression's real outcome beside its IV.
+    impl_one_row = (
+        f"| `{g0}#IMPL-1` | partial | re-measured: its declared scope changed and the observable regressed |"
+        if remeasured
+        else f"| `{g0}#IMPL-1` | not checked | outside the repair attempt |"
+    )
+    remeasured_set = f"`{g0}#IMPL-2`, `{g0}#IMPL-1`" if remeasured else f"`{g0}#IMPL-2`"
+    v5 = "docs/impl-guides/first-guide-verify-report-20260101-1300.md"
+    (root / i5).write_text(
+        f"""# Implementation report
+**Delivery round:** 5 of {bound}
+**Source:** `{g0}`, `{v4}`
+{package}
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{g0}#IMPL-2` | implemented | remaining gap repaired |
+
+## Handoff
+- Source: `{g0}`
+- Scope: `{g0}#IMPL-2`
+- State: `implemented`
+- Evidence: `fixture`
+- Next: `none`
+"""
+    )
+    (root / v5).write_text(
+        f"""# Verification
+**Delivery round:** 5 of {bound}
+**Source:** `{g0}`, `{i5}`, `{v4}`
+{package}
+- **Previous verification-chain head:** `{v4}`
+
+## Global checks
+| Check | Outcome | Evidence |
+|---|---|---|
+| full regression | PASS | `python3 -m unittest` exit 0; tests 5/5 |
+| quality gates | PASS | `./check.sh` exit 0; stages 3/3 |
+| holistic audit | PASS | See `## Holistic audit`; completed independent walk |
+
+## Holistic audit
+Independent walk found a regression of IMPL-1's observable, recorded below.
+
+{ADMISSION_BLOCK}
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+{impl_one_row}
+| `{g0}#IMPL-2` | verified | independent observed repair |
+
+## Verification chain
+
+- Attempted set: `{g0}#IMPL-2`
+- Re-measured set: {remeasured_set}
+
+## Carried target IVs
+
+| Finding | Card |
+|---|---|
+| `{iv1}` | `{g0}#IMPL-2` |
+
+## Findings
+{typed}| IV-02 | Regression | medium | IMPL-1 | `src/path.py` | regressed observable | restore it |
+
+## Handoff
+- Source: `{g0}`
+- Scope: `{g0}#IMPL-1`, `{g0}#IMPL-2`, IV-02, `{iv1}`
+- State: `partial`
+- Evidence: `fixture`
+- Next: `none`
+"""
+    )
+    iv2 = f"{v5}#IV-02"
+    rows.append(
+        _ledger_row(
+            3,
+            5,
+            "verify-complete — IV replan required",
+            {iv1, adj, iv2},
+            {op2},
+            {iv2},
+            g0,
+        )
+    )
+    helper.ledger.write_text(
+        helper.ledger.read_text().replace(
+            "\n\n## A prose section", "\n" + rows[-1] + "\n\n## A prose section"
+        )
+    )
+    helper.commit()
+    if decision:
+        commit = git(root, "rev-parse", "HEAD")
+        (root / "docs/audits/operator-decisions-20260101-1330.md").write_text(
+            f"""# Operator decision — landed
+
+## Finding decisions
+
+| Finding | Decision | Confirmed by | Reason | Revisit when | Delivery commit | Read how | Value at decision |
+|---|---|---|---|---|---|---|---|
+| `{adj}` | landed | operator, fixture session | the reader correction landed as a direct commit | the reader reads off target | `{commit}` | `python3 -c "print(1)"` | at target |
+
+## Handoff
+- Source: `{adjudication}`
+- Scope: `{adj}`
+- State: `decided`
+- Evidence: `{commit}`
+- Next: `none`
+"""
+        )
+        rows.append(
+            _ledger_row(
+                4, 5, "operator decision — landed", {iv1, iv2}, {adj}, set(), g0
+            )
+        )
+        helper.ledger.write_text(
+            helper.ledger.read_text().replace(
+                "\n\n## A prose section", "\n" + rows[-1] + "\n\n## A prose section"
+            )
+        )
+        helper.commit()
+    g1 = "docs/impl-guides/replan-impl-guide-20260101-1400.md"
+    historical_section = (
+        f"\n### IMPL-5: Record the checked historical reader correction\n\n"
+        f"**Source:** `{adj}`\n\n#### Scope\n- Files: `acceptance/probe.py`\n"
+        if historical_card
+        else ""
+    )
+    historical_agent = ", IMPL-5" if historical_card else ""
+    historical_scope = f", `{adj}`" if historical_card else ""
+    (root / g1).write_text(
+        f"""# Implementation guide — target-IV replan
+
+**Source:** `{v5}`
+{package}
+
+## Cards
+
+### IMPL-3: Restore the regressed observable
+
+**Source:** `{iv2}`
+
+#### Scope
+- Files: `src/path.py`
+
+### IMPL-4: Close the carried gap
+
+**Source:** `{iv1}`
+
+#### Scope
+- Files: `src/other.py`
+{historical_section}
+## Execution plan
+
+### Guide execution wave 1
+
+- **Agent 1 — Workstream A: Product** — IMPL-3, IMPL-4{historical_agent} — files: `src/path.py`, `src/other.py` — complexity: M — reasoning: high
+
+## Handoff
+- Source: `{v5}`
+- Scope: `{iv2}`, `{iv1}`{historical_scope}
+- State: `planned`
+- Evidence: `fixture`
+- Next: `none`
+"""
+    )
+    helper.commit()
+    paths = {
+        "g0": g0,
+        "v4": v4,
+        "i5": i5,
+        "v5": v5,
+        "g1": g1,
+        "adjudication": adjudication,
+        "original": original,
+        "closure": closure,
+    }
+    if not through_round_six:
+        return paths
+    i6 = "docs/impl-guides/replan-impl-guide-20260101-1400-impl-report-20260101-1500.md"
+    historical_result = (
+        f"\n| `{g1}#IMPL-5` | implemented | record-only: correction already checked |"
+        if historical_card
+        else ""
+    )
+    historical_verified = (
+        f"\n| `{g1}#IMPL-5` | verified | fresh positive reading at target; negative control off target |"
+        if historical_card
+        else ""
+    )
+    historical_card_scope = f", `{g1}#IMPL-5`" if historical_card else ""
+    v6 = "docs/impl-guides/replan-impl-guide-20260101-1400-verify-report-20260101-1600.md"
+    (root / i6).write_text(
+        f"""# Implementation report
+**Delivery round:** 6 of {bound}
+**Source:** `{g1}`, `none`
+{package}
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{g1}#IMPL-3` | implemented | observable restored |
+| `{g1}#IMPL-4` | implemented | gap narrowed |{historical_result}
+
+## Handoff
+- Source: `{g1}`
+- Scope: `{g1}#IMPL-3`, `{g1}#IMPL-4`{historical_card_scope}
+- State: `implemented`
+- Evidence: `fixture`
+- Next: `none`
+"""
+    )
+    (root / v6).write_text(
+        f"""# Verification
+**Delivery round:** 6 of {bound}
+**Source:** `{g1}`, `{i6}`, `none`
+{package}
+**Previous verification-chain head:** none
+## Global checks
+| Check | Outcome | Evidence |
+|---|---|---|
+| full regression | PASS | `python3 -m unittest` exit 0; tests 6/6 |
+| quality gates | PASS | `./check.sh` exit 0; stages 3/3 |
+| holistic audit | PASS | See `## Holistic audit`; completed independent walk |
+
+## Holistic audit
+Independent walk: IMPL-4's gap remains.
+
+{ADMISSION_BLOCK}
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{g1}#IMPL-3` | verified | independent restored observable |
+| `{g1}#IMPL-4` | partial | gap remains |{historical_verified}
+
+## Handoff
+- Source: `{g1}`
+- Scope: `{g1}#IMPL-3`, `{g1}#IMPL-4`{historical_card_scope}
+- State: `partial`
+- Evidence: `fixture`
+- Next: `none`
+"""
+    )
+    rows.append(
+        _ledger_row(
+            5 if decision else 4,
+            6,
+            "verify-complete — BOUND",
+            {iv1} if decision or historical_card else {iv1, adj},
+            {iv2, adj} if historical_card else {iv2},
+            set(),
+            g1,
+        )
+    )
+    helper.ledger.write_text(
+        helper.ledger.read_text().replace(
+            "\n\n## A prose section", "\n" + rows[-1] + "\n\n## A prose section"
+        )
+    )
+    helper.commit()
+    paths.update(i6=i6, v6=v6)
+    return paths
+
+
+class RoundCloseReplanResumeTests(unittest.TestCase):
+    """Public resume across an authorized target-IV replan (Asystent rounds 17 → 18)."""
+
+    def setUp(self) -> None:
+        helper = RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        self.helper, self.root = helper, helper.root
+
+    def resume(self, guide: str, verification: str) -> tuple[Any, dict[str, Any]]:
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            return subject.resume_machine(
+                root=self.root,
+                guide=guide,
+                verification=verification,
+                ledger=self.helper.ledger,
+            )
+
+    def public(self, guide: str, verification: str) -> tuple[int, str, str]:
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            return drive(
+                "resume",
+                "--root",
+                str(self.root),
+                "--guide",
+                guide,
+                "--verification",
+                verification,
+                "--ledger",
+                str(self.helper.ledger),
+            )
+
+    def test_public_resume_follows_the_replan_and_keeps_cost_and_bound(self) -> None:
+        paths = build_replan_history(self.helper)
+        code, out, err = self.public(paths["g1"], paths["v6"])
+        self.assertEqual(0, code, err)
+        result = json.loads(out)
+        self.assertEqual(
+            (3, 3, 6, 6, None, "exhausted"),
+            tuple(
+                result[key]
+                for key in (
+                    "historical_rounds",
+                    "completed_current_rounds",
+                    "spent_rounds",
+                    "round_bound",
+                    "next_attempt",
+                    "budget_state",
+                )
+            ),
+        )
+        self.assertEqual(
+            "BOUND: no further attempt without an operator-approved budget",
+            result["next_action"],
+        )
+        self.assertEqual([f"{paths['g1']}#IMPL-4"], result["dirty"])
+        self.assertEqual([f"{paths['g1']}#IMPL-3"], result["verified"])
+        self.assertEqual(paths["v6"], result["verification_head"])
+        self.assertEqual(
+            [
+                {
+                    "guide": paths["g0"],
+                    "source_verification": None,
+                    "head": paths["v5"],
+                    "rounds": [4, 5],
+                },
+                {
+                    "guide": paths["g1"],
+                    "source_verification": paths["v5"],
+                    "head": paths["v6"],
+                    "rounds": [6],
+                },
+            ],
+            result["guide_chain"],
+        )
+        self.assertEqual(5, result["ledger_iteration"])
+        self.assertEqual({"OP": 0, "IV": 1, "EFF": 0}, result["open_counts"])
+        self.assertEqual(
+            subject.open_set_digest([f"{paths['v4']}#IV-01"]), result["open_set_digest"]
+        )
+        self.assertFalse(result["launch_admitted"])
+        # Replaying the same committed bytes changes nothing: no cost or effect twice.
+        self.assertEqual((0, out, err), self.public(paths["g1"], paths["v6"]))
+
+    def test_the_bound_stop_is_reachable_and_admits_no_further_attempt(self) -> None:
+        paths = build_replan_history(self.helper)
+        machine, result = self.resume(paths["g1"], paths["v6"])
+        contract = subject._phase_contract()
+        self.assertEqual(paths["g1"], machine.pointers.current_guide)
+        self.assertEqual(paths["g0"], machine.terminal_package_context.entry_guide)
+        blocked = machine.begin_implementation_attempt(
+            guide=paths["g1"], attempted_cards=frozenset(result["dirty"])
+        )
+        self.assertIsNotNone(blocked)
+        self.assertIs(contract.Phase.BLOCKED, machine.phase)
+        self.assertIs(contract.StopReason.BOUND, blocked.stop_reason)
+        self.assertEqual(
+            frozenset({f"{paths['v4']}#IV-01"}), blocked.unresolved_target_refs
+        )
+
+    def test_admission_only_resume_publicly_admits_the_replan_s_first_attempt(
+        self,
+    ) -> None:
+        paths = build_replan_history(self.helper, through_round_six=False)
+        machine, result = self.resume(paths["g1"], paths["v5"])
+        self.assertEqual(
+            ("implement", 5, 6, 6),
+            (
+                result["phase"],
+                result["spent_rounds"],
+                result["round_bound"],
+                result["next_attempt"],
+            ),
+        )
+        self.assertEqual([], result["guide_chain"][-1]["rounds"])
+        self.assertIsNone(result["verification_head"])
+        with self.assertRaisesRegex(Exception, "repair selection"):
+            machine.begin_implementation_attempt(
+                guide=paths["g1"], attempted_cards=frozenset({f"{paths['g1']}#IMPL-3"})
+            )
+        self.assertIsNone(
+            machine.begin_implementation_attempt(
+                guide=paths["g1"],
+                attempted_cards=frozenset(
+                    {f"{paths['g1']}#IMPL-3", f"{paths['g1']}#IMPL-4"}
+                ),
+            )
+        )
+        self.assertEqual(
+            6, machine.pointers.pending_implementation_attempt.delivery_round
+        )
+
+    def test_admission_only_resume_refuses_once_the_replan_has_an_attempt(self) -> None:
+        paths = build_replan_history(self.helper)
+        with self.assertRaisesRegex(subject.RoundCloseError, "already has an attempt"):
+            self.resume(paths["g1"], paths["v5"])
+
+    def test_the_predecessor_head_alone_is_stale_once_the_ledger_moved_on(self) -> None:
+        paths = build_replan_history(self.helper)
+        with self.assertRaisesRegex(subject.RoundCloseError, "Current guide differs"):
+            self.resume(paths["g0"], paths["v5"])
+
+    def test_without_the_operator_decision_the_mixed_replan_is_refused(self) -> None:
+        paths = build_replan_history(self.helper, decision=False)
+        with self.assertRaisesRegex(
+            subject.RoundCloseError,
+            "target-IV replan .*card exactly the open historical adjudication IVs",
+        ):
+            self.resume(paths["g1"], paths["v6"])
+
+    def test_a_replan_guide_that_drops_a_carried_iv_is_refused(self) -> None:
+        paths = build_replan_history(self.helper, through_round_six=False)
+        guide = self.root / paths["g1"]
+        text = guide.read_text()
+        dropped = (
+            text[: text.index("### IMPL-4")] + text[text.index("## Execution plan") :]
+        )
+        guide.write_text(
+            dropped.replace(
+                f"- Scope: `{paths['v5']}#IV-02`, `{paths['v4']}#IV-01`",
+                f"- Scope: `{paths['v5']}#IV-02`",
+            ).replace("IMPL-3, IMPL-4", "IMPL-3")
+        )
+        self.helper.commit()
+        with self.assertRaisesRegex(
+            subject.RoundCloseError, "resume: target-IV replan .*cover every"
+        ):
+            self.resume(paths["g1"], paths["v5"])
+
+    def test_contradictory_ledger_guide_runs_are_refused(self) -> None:
+        paths = build_replan_history(self.helper)
+        text = self.helper.ledger.read_text()
+        lines = [
+            line.replace(f"`{paths['g0']}`", "`docs/impl-guides/elsewhere.md`")
+            if line.startswith("| 3 |")
+            else line
+            for line in text.splitlines()
+        ]
+        self.helper.ledger.write_text("\n".join(lines) + "\n")
+        self.helper.commit()
+        with self.assertRaisesRegex(
+            subject.RoundCloseError, r"O\(3\) Current guide contradicts"
+        ):
+            self.resume(paths["g1"], paths["v6"])
+
+    def test_a_second_guide_from_the_same_head_is_refused(self) -> None:
+        paths = build_replan_history(self.helper)
+        rival = "docs/impl-guides/rival-impl-guide-20260101-1401.md"
+        (self.root / rival).write_text((self.root / paths["g1"]).read_text())
+        self.helper.commit()
+        with self.assertRaisesRegex(
+            subject.RoundCloseError, "starts more than one guide"
+        ):
+            self.resume(paths["g1"], paths["v6"])
+
+    def test_a_later_attempt_on_the_replaced_guide_is_refused(self) -> None:
+        paths = build_replan_history(self.helper)
+        later = "docs/impl-guides/first-guide-impl-report-20260101-1700.md"
+        (self.root / later).write_text(
+            (self.root / paths["i5"])
+            .read_text()
+            .replace(
+                f"**Source:** `{paths['g0']}`, `{paths['v4']}`",
+                f"**Source:** `{paths['g0']}`, `{paths['v5']}`",
+            )
+        )
+        self.helper.commit()
+        with self.assertRaisesRegex(
+            subject.RoundCloseError, "later attempt on its own guide"
+        ):
+            self.resume(paths["g1"], paths["v6"])
+
+    def test_history_from_another_cycle_is_refused(self) -> None:
+        paths = build_replan_history(self.helper)
+        v5 = self.root / paths["v5"]
+        v5.write_text(
+            v5.read_text().replace(
+                "**Start profile:** default", "**Start profile:** promoted"
+            )
+        )
+        self.helper.commit()
+        with self.assertRaisesRegex(subject.RoundCloseError, "another Goal package"):
+            self.resume(paths["g1"], paths["v6"])
+
+    def test_an_incomplete_round_sequence_is_refused(self) -> None:
+        paths = build_replan_history(self.helper)
+        text = self.helper.ledger.read_text()
+        self.helper.ledger.write_text(text.replace("| 5 | 6 |", "| 5 | 7 |"))
+        goal = self.root / "docs/impl-guides/first-guide-goal.md"
+        goal.write_text(
+            goal.read_text().replace("**Round bound:** 6", "**Round bound:** 7")
+        )
+        self.helper.commit()
+        with self.assertRaisesRegex(subject.RoundCloseError, "do not cover ledger"):
+            self.resume(paths["g1"], paths["v6"])
+
+    def test_a_historical_iv_is_carded_by_the_replan_and_closed_without_a_decision(
+        self,
+    ) -> None:
+        paths = build_replan_history(self.helper, historical_card=True)
+        historical = (
+            paths["adjudication"],
+            paths["original"],
+            paths["closure"],
+            self.helper.fixture.SOURCE,
+        )
+        committed = {
+            path: git(self.root, "log", "--format=%H", "--", path).splitlines()
+            for path in historical
+        }
+        code, out, err = self.public(paths["g1"], paths["v6"])
+        self.assertEqual(0, code, err)
+        result = json.loads(out)
+        self.assertEqual(
+            (6, 6, None),
+            (result["spent_rounds"], result["round_bound"], result["next_attempt"]),
+        )
+        self.assertEqual(
+            [f"{paths['g1']}#IMPL-3", f"{paths['g1']}#IMPL-5"], result["verified"]
+        )
+        self.assertEqual([f"{paths['g1']}#IMPL-4"], result["dirty"])
+        # The adjudication IV closed through its own card's verification, beside the
+        # other current IVs, and every other obligation is still open.
+        self.assertEqual(
+            subject.open_set_digest([f"{paths['v4']}#IV-01"]), result["open_set_digest"]
+        )
+        closing = {
+            cells[3].strip("`"): cells[4]
+            for line in subject._guard_output(self.root, "closed").splitlines()
+            if line.startswith("| ")
+            and len(cells := [cell.strip() for cell in line.strip("|").split("|")]) == 5
+        }
+        self.assertEqual(paths["v6"], closing[f"{paths['adjudication']}#IV-01"])
+        # The original requirement keeps its own earlier closure.
+        self.assertEqual(
+            paths["closure"], closing[f"{self.helper.fixture.SOURCE}#OP-03"]
+        )
+        self.assertEqual(
+            [], list((self.root / "docs/audits").glob("operator-decisions-*.md"))
+        )
+        for path in historical:
+            # Original requirement, earlier closure and adjudication are never rewritten.
+            self.assertEqual(
+                committed[path],
+                git(self.root, "log", "--format=%H", "--", path).splitlines(),
+            )
+            self.assertEqual(
+                1 if path != self.helper.fixture.SOURCE else len(committed[path]),
+                len(committed[path]),
+            )
+
+    def test_a_historical_card_that_also_sources_another_iv_is_refused(self) -> None:
+        paths = build_replan_history(
+            self.helper, historical_card=True, through_round_six=False
+        )
+        guide = self.root / paths["g1"]
+        guide.write_text(
+            guide.read_text().replace(
+                f"**Source:** `{paths['adjudication']}#IV-01`",
+                f"**Source:** `{paths['adjudication']}#IV-01`, `{paths['v4']}#IV-01`",
+            )
+        )
+        self.helper.commit()
+        with self.assertRaisesRegex(subject.RoundCloseError, "must name only that IV"):
+            self.resume(paths["g1"], paths["v5"])
+
+    def test_a_measured_regression_keeps_its_real_outcome_and_its_iv(self) -> None:
+        paths = build_replan_history(
+            self.helper, remeasured=True, through_round_six=False
+        )
+        machine, result = self.resume(paths["g0"], paths["v5"])
+        contract = subject._phase_contract()
+        self.assertIs(
+            contract.CardOutcome.PARTIAL,
+            machine.latest_measured_outcomes[f"{paths['g0']}#IMPL-1"],
+        )
+        self.assertEqual(
+            [f"{paths['g0']}#IMPL-1", f"{paths['g0']}#IMPL-2"], result["verified"]
+        )
+        self.assertEqual(
+            [f"{paths['v4']}#IV-01", f"{paths['v5']}#IV-02"], result["open_target_ivs"]
+        )
+        self.assertEqual(
+            "target-IV replan required: admit a new guide sourcing this verification head",
+            result["next_action"],
+        )
+        _, replanned = self.resume(paths["g1"], paths["v5"])
+        self.assertEqual("implement", replanned["phase"])
+
+    def test_an_undeclared_re_measurement_is_still_refused(self) -> None:
+        paths = build_replan_history(
+            self.helper, remeasured=True, through_round_six=False
+        )
+        v5 = self.root / paths["v5"]
+        v5.write_text(
+            v5.read_text().replace(
+                f"- Re-measured set: `{paths['g0']}#IMPL-2`, `{paths['g0']}#IMPL-1`",
+                f"- Re-measured set: `{paths['g0']}#IMPL-2`",
+            )
+        )
+        self.helper.commit()
+        with self.assertRaisesRegex(ValueError, "measured unselected"):
+            self.resume(paths["g0"], paths["v5"])
+
+    def test_the_same_guide_history_still_resumes_unchanged(self) -> None:
+        machine, result = self.resume(self.helper.guide, self.helper.verification)
+        self.assertEqual(
+            [
+                {
+                    "guide": self.helper.guide,
+                    "source_verification": None,
+                    "head": self.helper.verification,
+                    "rounds": [4],
+                }
+            ],
+            result["guide_chain"],
+        )
+        self.assertEqual((4, 5), (result["spent_rounds"], result["next_attempt"]))
+
+
 class RoundCloseContractTests(unittest.TestCase):
     """IMPL-1 and IMPL-7: the runtime contract names the tool and the retention."""
 

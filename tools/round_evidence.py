@@ -926,6 +926,18 @@ def repair_feasibility(
     )
     guide = guard.parse_artifact(root, root / guide_path)
     _, report_text = _committed_text(root, verification)
+    # A target-IV replan's first attempt is fed by its predecessor guide's head;
+    # that head's reader-dependency rows bind the predecessor's cards, never the
+    # replanned guide's, so they are resolved against the guide that owns them.
+    from tools.round_close import BACKTICKED, _field, artifact_file, canonical_ref
+
+    feedback_source = BACKTICKED.findall(_field(report_text, "Source") or "")[:1]
+    dependency_guide = (
+        guard.parse_artifact(root, artifact_file(root, feedback_source[0]))
+        if feedback_source
+        and canonical_ref(feedback_source[0]) != canonical_ref(guide_path)
+        else guide
+    )
 
     def load_origin(path: str) -> tuple[Any, str]:
         physical, text = _committed_text(root, path)
@@ -980,7 +992,7 @@ def repair_feasibility(
         feasibility_errors(
             report_text,
             verification,
-            guide,
+            dependency_guide,
             corrections,
             selected,
             loader=load_origin,

@@ -148,22 +148,32 @@ def _subject(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     return machine, summary
 
 
+def _source_paths(
+    root: Path, machine: Any, summary: dict[str, Any], spec: dict[str, Any]
+) -> list[str]:
+    """Every bound original: reports, Goal, ledger and each guide of a replan chain."""
+    guides = {segment["guide"] for segment in summary["guide_chain"]}
+    return sorted(
+        {
+            round_close.artifact_file(root, path).relative_to(root).as_posix()
+            for path in machine.terminal_report_inventory
+            | guides
+            | {
+                machine.terminal_package_context.goal_doc,
+                machine.pointers.current_guide,
+                spec["ledger"],
+            }
+        }
+    )
+
+
 def validate_context(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     """Called at the protected transport boundary before log or socket access."""
     machine, summary = _subject(metadata)
     spec, request = metadata["terminal_owner"], metadata["protected_dispatch"]
     root = Path(spec["root"]).resolve()
-    expected = {
-        round_close.artifact_file(root, path).relative_to(root).as_posix()
-        for path in machine.terminal_report_inventory
-        | {
-            machine.terminal_package_context.goal_doc,
-            machine.pointers.current_guide,
-            spec["ledger"],
-        }
-    }
     if (
-        set(request["source_paths"]) != expected
+        request["source_paths"] != _source_paths(root, machine, summary, spec)
         or Path(request["root"]).resolve() != root
     ):
         raise ValueError(
@@ -909,7 +919,7 @@ def launch(
         )
     if round_close.git(root, "terminal/clean", "status", "--porcelain"):
         raise ValueError("terminal owner: source tree must be clean before launch")
-    machine, _ = _subject(metadata)
+    machine, summary = _subject(metadata)
     head = round_close.git(root, "terminal/head", "rev-parse", "HEAD")
     if spec["expected_base"] != head:
         raise ValueError("terminal owner: expected base is stale")
@@ -921,17 +931,7 @@ def launch(
         else "high"
     )
     model, effort = _resolved_pair(metadata, machine)
-    source_paths = sorted(
-        {
-            round_close.artifact_file(root, path).relative_to(root).as_posix()
-            for path in machine.terminal_report_inventory
-            | {
-                machine.terminal_package_context.goal_doc,
-                machine.pointers.current_guide,
-                spec["ledger"],
-            }
-        }
-    )
+    source_paths = _source_paths(root, machine, summary, spec)
     metadata["protected_dispatch"] = {
         "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
         "root": str(root),
