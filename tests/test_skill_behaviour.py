@@ -10888,6 +10888,11 @@ def requirement_meaning_verdict(fixture: dict[str, Any]) -> tuple[str, tuple[str
     if missing:
         raise ValueError(f"requirement-meaning fixture is incomplete: no {missing}")
     narrowed = set((fixture.get("operator_decision") or {}).get("narrowed_cases", ()))
+    limitation = fixture.get("admitted_limitation")
+    named = narrowed | set(limitation["cases"] if limitation else ())
+    unknown = sorted(named - {case["id"] for case in cases})
+    if unknown:
+        raise ValueError(f"requirement-meaning fixture names unknown cases: {unknown}")
     uncovered = [
         case["id"]
         for case in cases
@@ -10898,7 +10903,8 @@ def requirement_meaning_verdict(fixture: dict[str, Any]) -> tuple[str, tuple[str
             != case.get("required_evidence_per_item")
         )
     ]
-    if fixture.get("admitted_limitation") and not narrowed:
+    # An admitted limitation clears only when the decision narrows every case it covers.
+    if limitation and not set(limitation["cases"]) <= narrowed:
         uncovered.append("admitted limitation")
     return ("partial" if uncovered else "verified"), tuple(uncovered)
 
@@ -11022,8 +11028,18 @@ class RequirementMeaningCasesTests(unittest.TestCase):
         self.assertEqual(requirement_meaning_verdict(narrowed), ("verified", ()))
         narrowed["operator_decision"] = {"narrowed_cases": ["one-paragraph"]}
         self.assertEqual(
-            requirement_meaning_verdict(narrowed), ("partial", ("one-sentence",))
+            requirement_meaning_verdict(narrowed),
+            ("partial", ("one-sentence", "admitted limitation")),
         )
+        limited = self.met()
+        limited["admitted_limitation"] = self.fixture["admitted_limitation"]
+        limited["operator_decision"] = {"narrowed_cases": ["own-intention"]}
+        self.assertEqual(
+            requirement_meaning_verdict(limited), ("partial", ("admitted limitation",))
+        )
+        limited["operator_decision"] = {"narrowed_cases": ["no-such-case"]}
+        with self.assertRaisesRegex(ValueError, "unknown cases"):
+            requirement_meaning_verdict(limited)
 
     @assertion_subject(BEHAVIOURAL_SUBJECT)
     def test_dropping_a_control_or_the_one_unit_cases_refuses_the_fixture(

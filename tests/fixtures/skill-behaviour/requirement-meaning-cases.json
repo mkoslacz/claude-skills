@@ -46,7 +46,13 @@
   },
   "narrowed_card_step_quote": "2. Key an unresolved request by the request itself — its operation plus the normalized (case-folded, whitespace-collapsed) text of the part that asks for it — not by the matched phrase, so two distinct requests give two items and an identical repeat lands on the existing item with its evidence appended.",
   "adopted_reading_quote": "**Expected behaviour, from the inherited requirement.** Original IMPL-42 (OP-31) step 4 records one visible pending item per reserved request; its edge case lands the same request repeated on the existing item; D3.9 appends evidence to the same issue. IV-22's Recommendation, the adopted reading: hold every captured part that asks, each with its own evidence, keyed by the operation plus the case-folded, whitespace-collapsed text of that part.",
-  "admitted_limitation": "a part asking for one operation twice is one item, because `reserved.detect` reports each operation once per part",
+  "admitted_limitation": {
+    "text": "a part asking for one operation twice is one item, because `reserved.detect` reports each operation once per part",
+    "cases": [
+      "one-paragraph",
+      "one-sentence"
+    ]
+  },
   "input_note": "The one-sentence input is quoted from the diagnosis table (line 44); the others are reconstructed from its row wording with the two sentences of IV-22's Read how (narrowed_card path, line 61). observed_round18 is the diagnosis table's Pending send items.",
   "operator_decision": null,
   "recorded_verdict": "verified",
