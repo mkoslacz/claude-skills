@@ -1,6 +1,7 @@
 """Replay preserved verifier bytes, not an idealized rewrite of their summaries."""
 
 import hashlib
+import json
 import re
 import unittest
 from pathlib import Path
@@ -280,9 +281,15 @@ Completed the independent walk; failures recorded.
                 report_preflight.verification_global_checks(hidden)
 
 
+BOUNDARY = ".plumbrule/full-gate-boundary.json"
+REPORT = "docs/impl-guides/x-impl-report-20260924-1200.md"
+
+
 class FullGateCurrencyTests(unittest.TestCase):
     """T3B: with a root, a full-gate PASS names its own run at the verified commit
-    or `reused` from an older one that gate-reuse still admits."""
+    or `reused` from an older one that gate-reuse still admits: no gate input may
+    differ between the two committed trees, and a lifecycle document is outside
+    the inputs only under the target gate's committed boundary."""
 
     def setUp(self):
         import subprocess
@@ -323,13 +330,27 @@ class FullGateCurrencyTests(unittest.TestCase):
             self.table(evidence), require_table=True, root=self.root, commit=commit
         )
 
+    def declare_reports_unread(self):
+        """The target gate's owner commits that its full gate reads no guide."""
+        self.measured = self.commit(
+            BOUNDARY,
+            json.dumps(
+                {
+                    "schema": "plumbrule-full-gate-boundary-v1",
+                    "unread": ["docs/impl-guides/"],
+                    "reason": "the fixture's gate reads only src/",
+                }
+            ),
+        )
+
     def test_a_run_at_the_verified_commit_is_accepted(self):
         self.assertEqual(
             (True, True, True), self.read(f"`{self.measured[:7]}`", self.measured)
         )
 
     def test_an_older_run_needs_reused_and_a_current_gate_reuse(self):
-        head = self.commit("docs/impl-guides/x-impl-report-20260924-1200.md", "r\n")
+        self.declare_reports_unread()
+        head = self.commit(REPORT, "r\n")
         with self.assertRaisesRegex(
             report_preflight.DraftError,
             f"full regression: full-gate PASS at {self.measured} is not current "
@@ -348,7 +369,8 @@ class FullGateCurrencyTests(unittest.TestCase):
             self.read(f"reused from `{self.measured}`", changed)
 
     def test_only_the_strict_reuse_claim_reuses_and_every_named_commit_counts(self):
-        head = self.commit("docs/impl-guides/x-impl-report-20260924-1200.md", "r\n")
+        self.declare_reports_unread()
+        head = self.commit(REPORT, "r\n")
         short = head[:7]
         # A stale run named beside the verified commit is still a stale run.
         for evidence in (
@@ -372,6 +394,76 @@ class FullGateCurrencyTests(unittest.TestCase):
             (True, True, True),
             self.read(f"reused from `{self.measured}` (gate-reuse exit 0)", head),
         )
+
+    def test_a_stale_pass_over_a_read_lifecycle_document_is_refused(self):
+        # The gate reads a lifecycle document; only that document changed, and
+        # the gate's own verdict with it. The reused PASS is stale.
+        self.commit("check.sh", "grep -qx bound=18 docs/cycle-state/budget.md\n")
+        measured = self.commit("docs/cycle-state/budget.md", "bound=18\n")
+        head = self.commit("docs/cycle-state/budget.md", "bound=19\n")
+        with self.assertRaisesRegex(
+            report_preflight.DraftError,
+            f"full regression: full-gate PASS at {measured} is not current for "
+            f"{head}: gate input changed: docs/cycle-state/budget.md",
+        ):
+            self.read(f"reused from `{measured}`", head)
+
+    def test_an_untracked_boundary_never_admits_a_stale_pass(self):
+        # A well-formed declaration present only on disk is not the committed
+        # boundary; the reused PASS stays stale and is refused.
+        self.commit("check.sh", "grep -qx bound=18 docs/cycle-state/budget.md\n")
+        measured = self.commit("docs/cycle-state/budget.md", "bound=18\n")
+        head = self.commit("docs/cycle-state/budget.md", "bound=19\n")
+        (self.root / BOUNDARY).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / BOUNDARY).write_text(
+            json.dumps(
+                {
+                    "schema": "plumbrule-full-gate-boundary-v1",
+                    "unread": ["docs/cycle-state/"],
+                    "reason": "untracked, so never the owner's committed claim",
+                }
+            )
+        )
+        with self.assertRaisesRegex(
+            report_preflight.DraftError,
+            f"full-gate PASS at {measured} is not current for {head}: gate input "
+            "changed: docs/cycle-state/budget.md \\(no committed boundary "
+            f"{BOUNDARY} declares it unread\\)",
+        ):
+            self.read(f"reused from `{measured}`", head)
+
+    def test_a_boundary_committed_after_the_verified_commit_admits_nothing(self):
+        # The verified commit is an ancestor of HEAD; a declaration committed
+        # later is not part of the tree being compared, so the PASS stays stale.
+        self.commit("check.sh", "grep -qx bound=18 docs/cycle-state/budget.md\n")
+        measured = self.commit("docs/cycle-state/budget.md", "bound=18\n")
+        verified = self.commit("docs/cycle-state/budget.md", "bound=19\n")
+        self.commit(
+            BOUNDARY,
+            json.dumps(
+                {
+                    "schema": "plumbrule-full-gate-boundary-v1",
+                    "unread": ["docs/cycle-state/"],
+                    "reason": "committed after the verified commit",
+                }
+            ),
+        )
+        with self.assertRaisesRegex(
+            report_preflight.DraftError,
+            f"full-gate PASS at {measured} is not current for {verified}: gate "
+            "input changed: docs/cycle-state/budget.md \\(no committed boundary "
+            f"{BOUNDARY} declares it unread\\)",
+        ):
+            self.read(f"reused from `{measured}`", verified)
+
+    def test_a_lifecycle_document_without_a_committed_boundary_is_refused(self):
+        head = self.commit(REPORT, "r\n")
+        with self.assertRaisesRegex(
+            report_preflight.DraftError,
+            f"is not current for {head}: gate input changed: {REPORT} "
+            f"\\(no committed boundary {BOUNDARY} declares it unread\\)",
+        ):
+            self.read(f"reused from `{self.measured}`", head)
 
     def test_a_pass_naming_no_commit_is_refused_with_a_root(self):
         with self.assertRaisesRegex(

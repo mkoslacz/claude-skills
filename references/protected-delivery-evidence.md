@@ -77,13 +77,17 @@ even when the deterministic block is admitted.
 ## Full-gate evidence
 
 Full regression and quality gates cover the whole tree. Producer: the orchestrator's integrated
-run at the implementation's result commit (`Final tests:` command, totals, exit 0, commit);
-a writer's worktree run never is. Input: every tracked path except lifecycle artifacts under
-`docs/audits/`, `docs/impl-guides/`, `docs/plumbrule/`, `docs/cycle-state/`, checked by their staged
-role gate, unless the full gate reads them (the toolkit's own repository).
+run at the implementation's result commit (`Final tests:` count and commit); a writer's worktree
+run never is. Input: every tracked path. One under `docs/audits/`, `docs/impl-guides/`,
+`docs/plumbrule/` or `docs/cycle-state/` is outside it only under a prefix the gate's owner declares
+unread in `.plumbrule/full-gate-boundary.json`, a committed regular file unchanged since the run.
+v1 has exactly `schema` `plumbrule-full-gate-boundary-v1`, `unread` (a non-empty list of unique
+canonical directories ending `/` at or below one of those roots) and a non-empty `reason`.
 
-The verifier reuses it only when
-`python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R>` exits 0;
-otherwise it runs both at the verified commit. A stale PASS is never evidence; its targeted
-tests, behaviour checks, negative controls, readings, audit and staged gate always run. A PASS
-names only the verified commit, or ``reused from `<R>` `` per gate-reuse.
+`gate-reuse` compares committed trees only. The verifier reuses the run only when
+`python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R>` exits 0
+and the implementation report records the same command, runtime, tool versions and environment the
+verifier would run; if any is unrecorded or differs, the verifier runs both gates at the verified
+commit. A stale PASS is never evidence; its targeted tests, behaviour checks, negative controls,
+readings, audit and staged gate always run. A PASS names only the verified commit, or
+``reused from `<R>` `` per gate-reuse.

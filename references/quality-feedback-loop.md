@@ -1,7 +1,7 @@
 # Quality Feedback Loop — Objective Tooling for LLM-Assisted Development
 
 Shared reference for kickstart, learn-project, extended-code-review, redo-code-review, latest-changes-review, impl-verify, and start-impl.
-Describes how to set up **objective, tool-based quality feedback** in a project — signals that come from real tools, not LLM opinions.
+Describes how to set up **objective, tool-based quality feedback** in a project.
 
 > **TL;DR:** Tier 1 (tests, lint, build) — always. Tier 2 (branch coverage) — if meaningful business logic. Tier 3 (mutation, security, bundle size, a11y gate on UI projects) — mature projects only. Fast tier (<30s) runs per change, full tier (<10 min) runs pre-merge. Coverage is a soft gate — mutation score is the real quality signal. Fallback: mutation+coverage → coverage only → CI-only disclosure → skip.
 
@@ -9,11 +9,11 @@ Describes how to set up **objective, tool-based quality feedback** in a project 
 
 ## Tiered Tooling — Proportional to Project Size
 
-Apply proportionally. A 200-line CLI doesn't need mutation testing. A 50-module production system does.
+A 200-line CLI doesn't need mutation testing. A 50-module production system does.
 
 ### Tier 1 — Fundamentals (always set up)
 
-Every project, regardless of size. Brak = critical/high finding in review.
+Brak = critical/high finding in review.
 
 | Tool | What it gives you |
 |------|-------------------|
@@ -48,7 +48,7 @@ Mutation testing is the strongest signal but expensive to run. Security and size
 
 ## Fallback Hierarchy
 
-Before running the feedback loop, determine what's available and act accordingly:
+Determine what's available first:
 
 1. **Mutation + coverage exist** → run both (tier 3 project)
 2. **Only coverage exists** → run coverage, skip mutation, note "mutation not configured" in report
@@ -107,7 +107,7 @@ pre-merge / final check (full tier — target <10 min):
 
 **"Not raw logs" is about what reaches the model, not about what is kept.** The run's full output is still captured to a file outside the audited tree; the synthesis is what gets pasted into a prompt. Discarding the output rather than summarising it is what makes a one-in-seven failure unidentifiable.
 
-**Mutation testing belongs in the full tier only** — even scoped to a few files, it typically takes 30-90 seconds minimum, which blows the fast tier budget. Run it once in the final check, not per-change.
+**Mutation testing belongs in the full tier only** — even scoped to a few files, it typically takes 30-90 seconds minimum, which blows the fast tier budget.
 
 **Always scope coverage and mutation to changed/touched files only** — running on the full repo is too slow for the feedback loop. Use file-scoping flags appropriate for the project's test runner.
 
@@ -153,7 +153,7 @@ Lint/type errors:
 - (list if any)
 ```
 
-This gives the LLM: **where** the gap is, **what type** of gap, and enough context to fix it without guessing.
+It names **where** each gap is and **what type** it is.
 
 ### Signal Priority (highest ROI first)
 
@@ -182,7 +182,7 @@ Redirect lint, type-checker, coverage, and profiler caches outside the repositor
 
 ## Policy Guidance
 
-Adapt thresholds to project context. These are starting points — set targets based on your project's baseline and aim for incremental improvement, not arbitrary numbers.
+These are starting points: set targets from the project's baseline and improve incrementally.
 
 **Hard gates (always enforce):**
 
@@ -201,14 +201,13 @@ Adapt thresholds to project context. These are starting points — set targets b
 | Branch coverage (changed files) | ≥ 70-80% | Lower than diff because existing code may have untested paths |
 | Mutation score (full tier, touched files) | ≥ 60% | Mutation is harsh — 60% is a strong starting point |
 
-**Why coverage is a soft gate, not hard:** Hard-gating coverage incentivizes writing tests that execute lines without meaningful assertions. Mutation score is the real quality signal — it tells you whether tests catch semantic changes, not just whether they run the code.
+**Why coverage is a soft gate, not hard:** Hard-gating coverage incentivizes writing tests that execute lines without meaningful assertions.
 
 ---
 
 ## Anti-Patterns
 
 - **"Raise coverage to 90%"** as prompt → produces garbage tests that execute lines without asserting behavior
-- **Feeding raw tool output** → eats context, worsens results. Always synthesize
 - **No mutation testing in mature projects with existing coverage** → can't distinguish real tests from decorative ones
 - **Letting LLM modify production code** during "improve tests" task → invalidates the measurement
 - **One threshold for entire repo** → different modules have different risk profiles

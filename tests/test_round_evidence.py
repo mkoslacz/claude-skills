@@ -7,6 +7,10 @@ import copy
 import inspect
 import io
 import json
+import os
+import subprocess
+import sys
+import tarfile
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -2192,9 +2196,35 @@ class RoundEvidenceTests(unittest.TestCase):
         )
 
 
+BOUNDARY = ".plumbrule/full-gate-boundary.json"
+STALE_GATE = "grep -qx bound=18 docs/cycle-state/budget.md\n"
+
+
+def boundary(*unread: str, reason: str = "check.sh never reads them") -> str:
+    """A well-formed committed full-gate boundary naming ``unread``."""
+    return json.dumps(
+        {
+            "schema": "plumbrule-full-gate-boundary-v1",
+            "unread": list(unread),
+            "reason": reason,
+        }
+    )
+
+
+def raw(declaration: object) -> bytes:
+    """A declaration's committed bytes: JSON for a mapping, as given otherwise."""
+    if isinstance(declaration, bytes):
+        return declaration
+    if isinstance(declaration, str):
+        return declaration.encode()
+    return json.dumps(declaration).encode()
+
+
 class FullGateReuseTests(unittest.TestCase):
-    """T3B: the orchestrator's whole-tree run is reused only across lifecycle-only
-    publication; any other changed tracked path is a gate input and reruns."""
+    """T3B: the orchestrator's whole-tree run is reused only when no gate input
+    differs between the two committed trees. Every changed tracked path is a gate
+    input; a lifecycle document is exempt only under a declaration the target
+    gate's owner committed, unchanged since the run."""
 
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
@@ -2216,25 +2246,341 @@ class FullGateReuseTests(unittest.TestCase):
         self.git("commit", "-qm", "step")
         return self.git("rev-parse", "HEAD")
 
+    def restart(self) -> None:
+        """Return to the first commit, so one failed case never feeds the next."""
+        self.git("reset", "-q", "--hard", self.measured)
+        self.git("clean", "-qfdx")
+
     def run_cli(self, *args: str) -> tuple[int, dict]:
         with redirect_stdout(io.StringIO()) as output:
             status = evidence.main(["gate-reuse", "--root", str(self.root), *args])
         return status, json.loads(output.getvalue())
 
+    def gate_exit(self, commit: str) -> int:
+        """The target gate's own exit status, run over ``commit``'s committed tree.
+
+        Independent of the reuse reader: the tree is archived from Git, extracted
+        into a fresh directory and `sh check.sh` runs there.
+        """
+        archive = subprocess.run(
+            ["git", "-C", str(self.root), "archive", "--format=tar", commit],
+            capture_output=True,
+            check=True,
+        ).stdout
+        with tempfile.TemporaryDirectory() as checkout:
+            with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
+                bundle.extractall(checkout, filter="data")
+            return subprocess.run(
+                ["sh", "check.sh"], cwd=checkout, capture_output=True, check=False
+            ).returncode
+
+    def stale_pass(self) -> tuple[str, str]:
+        """R passes a gate reading a lifecycle document; head changes only it."""
+        measured = self.commit(
+            {"check.sh": STALE_GATE, "docs/cycle-state/budget.md": "bound=18\n"}
+        )
+        head = self.commit({"docs/cycle-state/budget.md": "bound=19\n"})
+        return measured, head
+
+    def assert_refused_for(self, result: dict, path: str) -> None:
+        self.assertFalse(result["reusable"])
+        self.assertIn(path, result["changed_gate_inputs"])
+        self.assertTrue(
+            any(path in reason for reason in result["reasons"]), result["reasons"]
+        )
+
+    def test_a_stale_pass_over_a_read_lifecycle_document_is_never_reused(
+        self,
+    ) -> None:
+        measured, head = self.stale_pass()
+        # The actual gate, read apart from the reader under test, changed verdict.
+        self.assertEqual((0, 1), (self.gate_exit(measured), self.gate_exit(head)))
+        status, result = self.run_cli("--measured", measured)
+        self.assertEqual(1, status)
+        self.assertEqual("full-gate-reuse-v2", result["schema"])
+        self.assert_refused_for(result, "docs/cycle-state/budget.md")
+        self.assertEqual(
+            [
+                "gate input changed: docs/cycle-state/budget.md (no committed "
+                f"boundary {BOUNDARY} declares it unread)"
+            ],
+            result["reasons"],
+        )
+        self.assertEqual([], result["changed_declared_unread"])
+        self.assertEqual(
+            {"path": BOUNDARY, "declared": False, "unread": [], "error": None},
+            result["boundary"],
+        )
+        self.assertEqual("committed trees", result["compares"])
+        self.assertEqual(
+            ["command", "runtime", "tool versions", "environment"],
+            result["not_checked"],
+        )
+        # The public script, as a real subprocess, reaches the same refusal.
+        process = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools" / "round_evidence.py"),
+                "gate-reuse",
+                "--root",
+                str(self.root),
+                "--measured",
+                measured,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(1, process.returncode, process.stderr)
+        self.assertEqual(result, json.loads(process.stdout))
+
+    def test_a_justified_harmless_document_keeps_the_run_current(self) -> None:
+        measured = self.commit({BOUNDARY: boundary("docs/impl-guides/")})
+        report = "docs/impl-guides/report.md"
+        head = self.commit({report: "# report\n"})
+        self.assertEqual((0, 0), (self.gate_exit(measured), self.gate_exit(head)))
+        status, result = self.run_cli("--measured", measured)
+        self.assertEqual(0, status)
+        self.assertTrue(result["reusable"])
+        self.assertEqual([], result["changed_gate_inputs"])
+        self.assertEqual([report], result["changed_declared_unread"])
+        self.assertEqual(
+            {
+                "path": BOUNDARY,
+                "declared": True,
+                "unread": ["docs/impl-guides/"],
+                "error": None,
+            },
+            result["boundary"],
+        )
+        self.assertEqual([], result["reasons"])
+
+    def test_an_undeclared_lifecycle_document_is_an_unknown_dependency(
+        self,
+    ) -> None:
+        for path in (
+            "docs/audits/a.md",
+            "docs/impl-guides/report.md",
+            "docs/plumbrule/x.md",
+            "docs/cycle-state/budget.md",
+        ):
+            with self.subTest(path=path):
+                self.restart()
+                self.commit({path: f"changed {path}\n"})
+                status, result = self.run_cli("--measured", self.measured)
+                self.assertEqual(1, status)
+                self.assertEqual([path], result["changed_gate_inputs"])
+                self.assertEqual([], result["changed_declared_unread"])
+                self.assertEqual(
+                    [
+                        f"gate input changed: {path} (no committed boundary "
+                        f"{BOUNDARY} declares it unread)"
+                    ],
+                    result["reasons"],
+                )
+
+    def test_a_declared_prefix_the_gate_does_read_is_the_owner_s_defect(
+        self,
+    ) -> None:
+        # The committed declaration is the owner's claim about their own gate and
+        # the only justification read; no content scanner second-guesses it. A
+        # false one reuses a stale PASS, which is why it is committed, reviewable,
+        # and itself a gate input whose every change reruns.
+        measured = self.commit(
+            {
+                "check.sh": STALE_GATE,
+                "docs/cycle-state/budget.md": "bound=18\n",
+                BOUNDARY: boundary("docs/cycle-state/"),
+            }
+        )
+        head = self.commit({"docs/cycle-state/budget.md": "bound=19\n"})
+        self.assertEqual((0, 1), (self.gate_exit(measured), self.gate_exit(head)))
+        status, result = self.run_cli("--measured", measured)
+        self.assertEqual(0, status)
+        self.assertEqual(
+            ["docs/cycle-state/budget.md"], result["changed_declared_unread"]
+        )
+
+    def test_an_untracked_declaration_is_never_read(self) -> None:
+        # The boundary is the committed blob at head; a well-formed file that
+        # exists only on disk would otherwise admit the stale PASS it names.
+        measured, head = self.stale_pass()
+        (self.root / BOUNDARY).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / BOUNDARY).write_text(boundary("docs/cycle-state/"))
+        self.assertEqual(
+            f"?? {BOUNDARY.split('/')[0]}/", self.git("status", "--porcelain")
+        )
+        status, result = self.run_cli("--measured", measured, "--head", head)
+        self.assertEqual(1, status)
+        self.assertFalse(result["reusable"])
+        self.assertEqual(
+            {"path": BOUNDARY, "declared": False, "unread": [], "error": None},
+            result["boundary"],
+        )
+        self.assert_refused_for(result, "docs/cycle-state/budget.md")
+        self.assertEqual([], result["changed_declared_unread"])
+
+    def test_the_boundary_is_read_at_the_compared_head_not_at_checkout_head(
+        self,
+    ) -> None:
+        # Preflight compares against the report's verified commit, often an
+        # ancestor of HEAD. A declaration committed only after that commit is not
+        # the boundary the compared tree carried, so it exempts nothing there.
+        measured, head = self.stale_pass()
+        later = self.commit({BOUNDARY: boundary("docs/cycle-state/")})
+        self.assertNotEqual(head, later)
+        self.assertEqual((0, 1), (self.gate_exit(measured), self.gate_exit(head)))
+        status, result = self.run_cli("--measured", measured, "--head", head)
+        self.assertEqual(1, status)
+        self.assertFalse(result["reusable"])
+        self.assertFalse(result["boundary"]["declared"])
+        self.assert_refused_for(result, "docs/cycle-state/budget.md")
+
+    def test_only_the_committed_declaration_is_read(self) -> None:
+        # A harmless committed boundary, widened on disk (and in the index) but
+        # never committed: only the committed content exempts anything.
+        measured = self.commit(
+            {
+                "check.sh": STALE_GATE,
+                "docs/cycle-state/budget.md": "bound=18\n",
+                BOUNDARY: boundary("docs/impl-guides/"),
+            }
+        )
+        head = self.commit({"docs/cycle-state/budget.md": "bound=19\n"})
+        widened = boundary("docs/impl-guides/", "docs/cycle-state/")
+        for stage in (False, True):
+            with self.subTest(staged=stage):
+                (self.root / BOUNDARY).write_text(widened)
+                if stage:
+                    self.git("add", BOUNDARY)
+                self.assertIn(BOUNDARY, self.git("status", "--porcelain"))
+                status, result = self.run_cli("--measured", measured, "--head", head)
+                self.assertEqual(1, status)
+                self.assertEqual(
+                    {
+                        "path": BOUNDARY,
+                        "declared": True,
+                        "unread": ["docs/impl-guides/"],
+                        "error": None,
+                    },
+                    result["boundary"],
+                )
+                self.assertEqual(
+                    ["docs/cycle-state/budget.md"], result["changed_gate_inputs"]
+                )
+                self.assertEqual([], result["changed_declared_unread"])
+                self.git("reset", "-q", "--hard", head)
+
+    def test_a_changed_declaration_is_itself_a_gate_input(self) -> None:
+        report = "docs/impl-guides/report.md"
+        declared = boundary("docs/impl-guides/")
+        cases = {
+            "added": ({}, {BOUNDARY: declared, report: "r\n"}),
+            "changed": (
+                {BOUNDARY: declared},
+                {BOUNDARY: boundary("docs/impl-guides/", reason="reworded")},
+            ),
+            "removed": ({BOUNDARY: declared}, {report: "r\n"}),
+        }
+        for case, (before, after) in cases.items():
+            with self.subTest(case=case):
+                self.restart()
+                measured = self.commit(before) if before else self.measured
+                if case == "removed":
+                    (self.root / BOUNDARY).unlink()
+                head = self.commit(after)
+                status, result = self.run_cli("--measured", measured, "--head", head)
+                self.assertEqual(1, status)
+                self.assert_refused_for(result, BOUNDARY)
+                self.assertIn(
+                    f"gate input changed: {BOUNDARY} (the committed full-gate "
+                    "boundary is always a gate input)",
+                    result["reasons"],
+                )
+
+    def test_a_malformed_declaration_exempts_nothing_and_is_named(self) -> None:
+        valid = json.loads(boundary("docs/impl-guides/"))
+        malformed = {
+            "bad JSON": "{not json",
+            "not an object": "[]",
+            "wrong schema": {**valid, "schema": "plumbrule-full-gate-boundary-v2"},
+            "extra key": {**valid, "paths": []},
+            "missing key": {"schema": valid["schema"], "unread": valid["unread"]},
+            "empty unread": {**valid, "unread": []},
+            "unread not a list": {**valid, "unread": "docs/impl-guides/"},
+            "outside the lifecycle roots": {**valid, "unread": ["docs/reference/"]},
+            "its own directory": {**valid, "unread": [".plumbrule/"]},
+            "dot-dot": {**valid, "unread": ["docs/impl-guides/../../src/"]},
+            "absolute": {**valid, "unread": ["/docs/impl-guides/"]},
+            # In-root, so only the guard each case names can reject it. A
+            # one-character last component would also fail the empty-component
+            # check once the trailing "/" is dropped, so this one has several.
+            "backslash": {**valid, "unread": ["docs/impl-guides/a\\b/"]},
+            "no trailing slash": {**valid, "unread": ["docs/impl-guides/report"]},
+            "empty component": {**valid, "unread": ["docs/impl-guides//x/"]},
+            "empty reason": {**valid, "reason": " "},
+            "reason not a string": {**valid, "reason": ["x"]},
+            "duplicate prefix": {**valid, "unread": ["docs/impl-guides/"] * 2},
+            "duplicate key": boundary("docs/impl-guides/")[:-1]
+            + ', "reason": "again"}',
+            "not UTF-8": b"\xff",
+        }
+        report = "docs/impl-guides/report.md"
+        for case, declaration in malformed.items():
+            with self.subTest(case=case):
+                self.restart()
+                path = self.root / BOUNDARY
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(raw(declaration))
+                measured = self.commit({})
+                self.commit({report: "r\n"})
+                status, result = self.run_cli("--measured", measured)
+                self.assertEqual(1, status)
+                self.assertEqual([report], result["changed_gate_inputs"])
+                self.assertEqual([], result["changed_declared_unread"])
+                self.assertFalse(result["boundary"]["declared"])
+                self.assertEqual([], result["boundary"]["unread"])
+                self.assertIsInstance(result["boundary"]["error"], str)
+                self.assertIn(
+                    f"boundary {BOUNDARY} is malformed and exempts nothing: "
+                    f"{result['boundary']['error']}",
+                    result["reasons"],
+                )
+
+    def test_a_declaration_not_committed_as_a_regular_file_exempts_nothing(
+        self,
+    ) -> None:
+        # A symbolic link's blob is its target text; read as the declaration it
+        # would admit a boundary no regular file in the tree ever stated.
+        (self.root / BOUNDARY).parent.mkdir(parents=True)
+        os.symlink(boundary("docs/impl-guides/"), self.root / BOUNDARY)
+        measured = self.commit({})
+        self.commit({"docs/impl-guides/report.md": "r\n"})
+        status, result = self.run_cli("--measured", measured)
+        self.assertEqual(1, status)
+        self.assertIn("regular file", result["boundary"]["error"])
+
+    def test_a_malformed_declaration_is_silent_when_no_lifecycle_path_changed(
+        self,
+    ) -> None:
+        measured = self.commit({BOUNDARY: "{not json"})
+        self.commit({"src/app.py": "x = 2\n"})
+        status, result = self.run_cli("--measured", measured)
+        self.assertEqual(1, status)
+        self.assertEqual(["gate input changed: src/app.py"], result["reasons"])
+        self.assertIsInstance(result["boundary"]["error"], str)
+
     def test_the_toolkit_s_own_repository_reruns_after_lifecycle_publication(
         self,
     ) -> None:
-        # Its whole-tree gate reads its lifecycle corpus, so no path is exempt.
-        measured = self.commit(
-            {
-                "references/finding_guard.py": "# reader\n",
-                "tools/lifecycle_gate_dispatch.py": "# dispatcher\n",
-            }
-        )
+        # Its whole-tree gate reads its lifecycle corpus, so it commits no
+        # boundary and reruns like every undeclared repository — no marker file
+        # names it an exception.
+        self.assertFalse((ROOT / BOUNDARY).exists())
         self.commit({"docs/impl-guides/x-impl-report-20260924-1200.md": "report\n"})
-        status, result = self.run_cli("--measured", measured)
+        status, result = self.run_cli("--measured", self.measured)
         self.assertEqual(1, status)
-        self.assertFalse(result["lifecycle_exempt"])
+        self.assertNotIn("lifecycle_exempt", result)
         self.assertEqual(
             ["docs/impl-guides/x-impl-report-20260924-1200.md"],
             result["changed_gate_inputs"],
@@ -2243,20 +2589,46 @@ class FullGateReuseTests(unittest.TestCase):
     def test_the_measured_commit_itself_is_reusable(self) -> None:
         status, result = self.run_cli("--measured", self.measured[:7])
         self.assertEqual(0, status)
-        self.assertEqual("full-gate-reuse-v1", result["schema"])
+        self.assertEqual("full-gate-reuse-v2", result["schema"])
         self.assertTrue(result["reusable"])
         self.assertEqual(
             (self.measured, self.measured), (result["measured"], result["head"])
         )
 
     def test_lifecycle_only_publication_keeps_the_run_current(self) -> None:
+        measured = self.commit(
+            {BOUNDARY: boundary("docs/impl-guides/", "docs/cycle-state/evidence/")}
+        )
         report = "docs/impl-guides/x-impl-report-20260924-1200.md"
         log = "docs/cycle-state/evidence/round-1/log.txt"
         head = self.commit({report: "# report\n", log: "ok\n"})
-        status, result = self.run_cli("--measured", self.measured, "--head", head)
+        status, result = self.run_cli("--measured", measured, "--head", head)
         self.assertEqual(0, status)
         self.assertEqual([], result["changed_gate_inputs"])
-        self.assertEqual(sorted([log, report]), result["changed_lifecycle"])
+        self.assertEqual(sorted([log, report]), result["changed_declared_unread"])
+        # A lifecycle path outside every declared prefix is still a gate input.
+        ledger = "docs/cycle-state/ledger.md"
+        self.commit({ledger: "iter 1\n"})
+        status, result = self.run_cli("--measured", measured)
+        self.assertEqual(1, status)
+        self.assertEqual([ledger], result["changed_gate_inputs"])
+
+    def test_a_declared_directory_never_exempts_its_sibling_prefix(self) -> None:
+        measured = self.commit({BOUNDARY: boundary("docs/cycle-state/evidence/")})
+        sibling = "docs/cycle-state/evidence-budget.md"
+        head = self.commit({sibling: "bound=19\n"})
+        status, result = self.run_cli("--measured", measured, "--head", head)
+        self.assertEqual(1, status)
+        self.assertTrue(result["boundary"]["declared"])
+        self.assertEqual([sibling], result["changed_gate_inputs"])
+        self.assertEqual([], result["changed_declared_unread"])
+        self.assertEqual(
+            [
+                f"gate input changed: {sibling} (no committed boundary "
+                f"{BOUNDARY} declares it unread)"
+            ],
+            result["reasons"],
+        )
 
     def test_every_other_tracked_path_is_a_gate_input(self) -> None:
         for path in (

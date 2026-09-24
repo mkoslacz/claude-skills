@@ -120,6 +120,12 @@ from tools import (
     tier_honouring,
     wave_driver,
 )
+from tools.round_evidence import (
+    FULL_GATE_BOUNDARY,
+    FULL_GATE_BOUNDARY_KEYS,
+    FULL_GATE_BOUNDARY_SCHEMA,
+    LIFECYCLE_ROOTS,
+)
 from tools.skill_payload_budget import TARGET_BYTES
 
 
@@ -8221,6 +8227,40 @@ class ReMeasurementScopeGuardTests(unittest.TestCase):
         self.assertEqual(1, owner.count("## Full-gate evidence"))
         self.assertIn("gate-reuse --root <repo> --measured <R>` exits 0", owner)
         self.assertIn("a writer's worktree run never is", owner)
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_full_gate_reuse_names_what_it_compares_and_fails_closed(
+        self,
+    ) -> None:
+        # A-2/DOC-1: gate-reuse compares committed trees and nothing else, and no
+        # report field records the gate's runtime, tool versions or environment,
+        # so the verifier reruns whenever one is unrecorded or differs. The
+        # declaration the owner describes is the one round_evidence.py reads.
+        owner = read(REFERENCES / "protected-delivery-evidence.md")
+        section = " ".join(markdown_subsection(owner, "## Full-gate evidence").split())
+        for required in (
+            f"`{FULL_GATE_BOUNDARY}`",
+            f"`{FULL_GATE_BOUNDARY_SCHEMA}`",
+            *(f"`{root}`" for root in LIFECYCLE_ROOTS),
+            *(f"`{key}`" for key in FULL_GATE_BOUNDARY_KEYS),
+            "`gate-reuse` compares committed trees only",
+            "the implementation report records the same command, runtime, tool "
+            "versions and environment the verifier would run",
+            "if any is unrecorded or differs, the verifier runs both",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, section)
+        self.assertNotIn("unless the full gate reads them", " ".join(owner.split()))
+        verifier = " ".join(read(skill_files()["impl-verify"]).split())
+        sweep = verifier.split("Under the gated two-argument contract", 1)[1]
+        sweep = sweep.split("## REPORT FORMAT", 1)[0]
+        for required in (
+            "the implementation report records the same command, runtime, tool "
+            "versions and environment you would run",
+            "unrecorded counts as different",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, sweep)
 
 
 WHOLE_REUSE_HEADING = "## Whole-block evidence reuse"

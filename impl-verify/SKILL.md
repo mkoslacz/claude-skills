@@ -199,9 +199,10 @@ downgrade rule needs that full look to catch a card an earlier committed report 
 being regressed by the very repair made for a `partial` one. Reuse the orchestrator's `Final tests:`
 run at `<R>` only when
 `python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R>`
-exits 0, else run both yourself at the verified commit
-(`references/protected-delivery-evidence.md` → `## Full-gate evidence`). If one half is missing,
-write neither. Depth: `full`.
+exits 0 and the implementation report records the same command, runtime, tool versions and
+environment you would run (unrecorded counts as different), else run both yourself at the verified
+commit (`references/protected-delivery-evidence.md` → `## Full-gate evidence`). If one half is
+missing, write neither. Depth: `full`.
 
 ### Verification cost and fan-out
 

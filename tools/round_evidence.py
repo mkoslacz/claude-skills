@@ -94,35 +94,115 @@ def tree(root: Path, ref: str) -> dict[str, str]:
     }
 
 
-# A lifecycle artifact is published through its own staged role gate, so
-# publishing one moves no whole-tree gate input; every other tracked path does.
-# The toolkit's own repository is the exception: its whole-tree gate reads its
-# lifecycle corpus, identified by the two files that own that reading.
-TOOLKIT_SELF_MARKERS = (
-    "references/finding_guard.py",
-    "tools/lifecycle_gate_dispatch.py",
-)
+# Every tracked path is a whole-tree gate input, lifecycle documents included:
+# a target gate may read them (a guide-identity script globbing guides does).
+# Only the gate's owner knows it does not, so a lifecycle path leaves the inputs
+# solely under that owner's committed boundary, which is itself always an input.
 LIFECYCLE_ROOTS = (
     "docs/audits/",
     "docs/impl-guides/",
     "docs/plumbrule/",
     "docs/cycle-state/",
 )
+FULL_GATE_BOUNDARY = ".plumbrule/full-gate-boundary.json"
+FULL_GATE_BOUNDARY_SCHEMA = "plumbrule-full-gate-boundary-v1"
+FULL_GATE_BOUNDARY_KEYS = ("schema", "unread", "reason")
+FULL_GATE_NOT_CHECKED = ("command", "runtime", "tool versions", "environment")
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    keys = [key for key, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("repeats a key")
+    return dict(pairs)
+
+
+def _refuse_constant(name: str) -> Any:
+    raise ValueError(f"uses the non-JSON constant {name}")
+
+
+def _undeclared_boundary() -> dict[str, Any]:
+    return {"path": FULL_GATE_BOUNDARY, "declared": False, "unread": [], "error": None}
+
+
+def full_gate_boundary(root: Path, head_tree: Mapping[str, str]) -> dict[str, Any]:
+    """Lifecycle prefixes the target gate's owner commits as never read by it.
+
+    Read from the blob ``head_tree`` records, never the worktree; ``declared`` is
+    true only for a well-formed declaration. Missing, it declares nothing;
+    malformed, it declares nothing and says why in ``error``. Each prefix must be
+    a canonical directory at or below a lifecycle root, so the declaration,
+    outside them all, can never declare itself unread.
+    """
+    found = _undeclared_boundary()
+    entry = head_tree.get(FULL_GATE_BOUNDARY)
+    if entry is None:
+        return found
+    try:
+        mode, kind, blob = entry.split()
+        if kind != "blob" or mode not in {"100644", "100755"}:
+            raise ValueError("is not committed as a regular file")
+        data = json.loads(
+            git(root, "cat-file", "blob", blob).decode("utf-8"),
+            object_pairs_hook=_unique_json_object,
+            parse_constant=_refuse_constant,
+        )
+        if not isinstance(data, dict) or set(data) != set(FULL_GATE_BOUNDARY_KEYS):
+            raise ValueError("must be an object of exactly schema, unread and reason")
+        if data["schema"] != FULL_GATE_BOUNDARY_SCHEMA:
+            raise ValueError(f"schema must be {FULL_GATE_BOUNDARY_SCHEMA}")
+        unread = data["unread"]
+        if not isinstance(unread, list) or not unread:
+            raise ValueError("unread must be a non-empty list")
+        for prefix in unread:
+            if not (
+                isinstance(prefix, str)
+                and prefix.endswith("/")
+                and "\\" not in prefix
+                and prefix.startswith(LIFECYCLE_ROOTS)
+                and all(part not in {"", ".", ".."} for part in prefix[:-1].split("/"))
+            ):
+                raise ValueError(
+                    f"unread prefix {prefix!r} is not a canonical directory "
+                    f"ending in '/' at or below one of {', '.join(LIFECYCLE_ROOTS)}"
+                )
+        if len(unread) != len(set(unread)):
+            raise ValueError("unread repeats a prefix")
+        if not isinstance(data["reason"], str) or not data["reason"].strip():
+            raise ValueError("reason must say why the full gate does not read them")
+    except (
+        RoundEvidenceError,
+        UnicodeDecodeError,
+        ValueError,
+        RecursionError,
+    ) as error:
+        found["error"] = str(error)
+        return found
+    found.update(declared=True, unread=unread)
+    return found
 
 
 def full_gate_reuse(root: Path, measured: str, head: str = "HEAD") -> dict[str, Any]:
-    """Whether a whole-tree gate run at ``measured`` is still current at ``head``.
+    """Whether any gate input differs between the committed trees of ``measured``
+    and ``head``.
 
     Reusable only when both resolve to commits, ``measured`` is ``head`` or its
-    ancestor, and every path differing between their trees is a lifecycle artifact.
+    ancestor, and every path differing between the two trees lies under a prefix
+    the committed full-gate boundary at ``head`` declares unread. The boundary is
+    itself a gate input, so reuse admits only a declaration unchanged since the
+    run. This compares committed trees and nothing else: the command, runtime,
+    tool versions and environment the recorded run used are ``not_checked`` here.
     """
     result: dict[str, Any] = {
-        "schema": "full-gate-reuse-v1",
+        "schema": "full-gate-reuse-v2",
         "reusable": False,
         "measured": measured,
         "head": head,
+        "compares": "committed trees",
+        "not_checked": list(FULL_GATE_NOT_CHECKED),
         "changed_gate_inputs": [],
-        "changed_lifecycle": [],
+        "changed_declared_unread": [],
+        "boundary": _undeclared_boundary(),
         "reasons": [],
     }
     for label, ref in (("measured", measured), ("head", head)):
@@ -150,18 +230,37 @@ def full_gate_reuse(root: Path, measured: str, head: str = "HEAD") -> dict[str, 
         )
         return result
     before, after = tree(root, result["measured"]), tree(root, result["head"])
-    exempt = not all(marker in after for marker in TOOLKIT_SELF_MARKERS)
-    result["lifecycle_exempt"] = exempt
+    boundary = result["boundary"] = full_gate_boundary(root, after)
+    unread = tuple(boundary["unread"])
+    reasons: list[str] = []
+    undeclared_lifecycle = False
     for path in sorted(before.keys() | after.keys()):
-        if before.get(path) != after.get(path):
-            lifecycle = exempt and path.startswith(LIFECYCLE_ROOTS)
-            result["changed_lifecycle" if lifecycle else "changed_gate_inputs"].append(
-                path
+        if before.get(path) == after.get(path):
+            continue
+        if path != FULL_GATE_BOUNDARY and unread and path.startswith(unread):
+            result["changed_declared_unread"].append(path)
+            continue
+        result["changed_gate_inputs"].append(path)
+        if path == FULL_GATE_BOUNDARY:
+            reasons.append(
+                f"gate input changed: {path} (the committed full-gate boundary "
+                "is always a gate input)"
             )
-    result["reasons"] = [
-        f"gate input changed: {path}" for path in result["changed_gate_inputs"]
-    ]
-    result["reusable"] = not result["reasons"]
+        elif path.startswith(LIFECYCLE_ROOTS):
+            undeclared_lifecycle = True
+            reasons.append(
+                f"gate input changed: {path} (no committed boundary "
+                f"{FULL_GATE_BOUNDARY} declares it unread)"
+            )
+        else:
+            reasons.append(f"gate input changed: {path}")
+    if undeclared_lifecycle and boundary["error"] is not None:
+        reasons.append(
+            f"boundary {FULL_GATE_BOUNDARY} is malformed and exempts nothing: "
+            f"{boundary['error']}"
+        )
+    result["reasons"] = reasons
+    result["reusable"] = not reasons
     return result
 
 
@@ -2486,7 +2585,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     admission.add_argument("--verdict-owner")
     admission.add_argument("--output", type=Path)
     reuse = commands.add_parser(
-        "gate-reuse", help="exit 0 only when a full-gate run at --measured is current"
+        "gate-reuse",
+        help=(
+            "exit 0 only when no gate input differs between the committed trees "
+            "of --measured and --head; command, runtime, tool versions and "
+            "environment are not checked"
+        ),
     )
     reuse.add_argument("--root", type=Path, required=True)
     reuse.add_argument("--measured", required=True)
