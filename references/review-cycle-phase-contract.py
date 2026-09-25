@@ -4508,8 +4508,9 @@ class DeliveryPhaseMachine:
                     "implementation report are created"
                 ),
                 next_action=(
-                    "operator must open a new bounded run before the next "
-                    "implementation attempt"
+                    "operator must approve a budget amendment "
+                    "(references/package-intake.md) or open a new bounded run "
+                    "before the next implementation attempt"
                 ),
             )
         if self.phase is Phase.VERIFY_DIRTY and self._target_iv_replan_due():

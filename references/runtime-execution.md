@@ -278,6 +278,14 @@ check once and invokes the launch only for a `ready` route; a missing coordinate
 `pre-admission-blocked-v1` handoff with the exact `Receipt-producing launch call` and leaves the
 launch uncalled. Native Claude and Codex records are read by the module's adapters and are the
 only producer input for the canonical receipt; a caller-supplied receipt object is rejected.
+Its CLI, `python3 <resolved-toolkit>/tools/protected_runtime_record.py --preflight <inventory.json>
+[--selected-call <id>]`, prints that result and exits 0 for `ready` and `blocked` alike: read `status`;
+a malformed inventory exits 1. Write the inventory outside the checkout, one entry per callable launch:
+`{"launch_calls": [{"id": "workflow-agent", "selected": true,
+"command": "agent(prompt, {label, phase, model, effort})",
+"parameters": {"model": "<resolved model>", "effort": "<resolved effort>"},
+"proves": ["accepted_model", "accepted_effort", "no_history_run_id", "admitted_writer_owners",
+"writer_terminal_evidence"]}]}`; a call without both parameters is `blocked`.
 
 ### Protected dispatch payload
 
@@ -390,7 +398,8 @@ session, or in the other runtime, reads each side with that runtime's own adapte
 | Codex | `$CODEX_HOME/sessions/<YYYY>/<MM>/<DD>/rollout-*-<threadId>.jsonl`: every coordinate sits under `payload`, never at the top level — the `session_meta` record's `payload.session_id` is the run id, and a `turn_context` record's `payload.collaboration_mode.settings.model` (also mirrored at `payload.model`) and `payload.effort` are the accepted pair, with that record's `timestamp` the issue instant. | The same rollout JSONL's last `event_msg` whose `payload.type` is `task_complete` or `turn_aborted`; `turn_aborted` marks a writer that did not complete. A rollout is one session, so its `payload.session_id` is also the writer identity and the `session_meta` record's `timestamp` carries join time. |
 
 Launch the fresh verifier with explicit model and effort selectors accepted by that launch call, and
-retain its launch receipt. A configuration default, inherited session setting, implementation rung,
+retain its launch receipt. Pass both even where the call makes them optional. A configuration
+default, inherited session setting, implementation rung,
 or prose assertion never proves either verifier coordinate. If the runtime cannot expose the accepted
 model, effort, receipt, writer set, or any equality/timing/HEAD fact, the report is `BLOCKED` before
 semantic verification; it does not infer or degrade the missing value.
@@ -661,7 +670,8 @@ Inspect what this session actually exposes, in this order:
 
    - Claude Code today exposes two: `Agent` — per-agent `model` and workspace isolation, **no**
      `effort` — and `Workflow` — per-agent `model` **and** `effort`, plus deterministic
-     orchestration, gated on an explicit user opt-in to multi-agent orchestration.
+     orchestration, gated on an explicit user opt-in to multi-agent orchestration. Both `agent()`
+     options are optional there and inherit the session when omitted; a protected launch passes both.
    - Codex today exposes `multi_agent_v1__spawn_agent` — per-agent model and effort selectors, and
      no workspace-isolation parameter — whose terminations `multi_agent_v1__wait_agent` collects.
      Both names are measured in this repository rather than invented: they appear in the
@@ -801,7 +811,7 @@ Rules:
   to `economy` because it happens to be read-only. Where the chosen launch call cannot carry a
   per-agent rung, the rung every such agent inherits is **recorded as a resolution** in the
   implementation report, exactly as the inherited effort one coordinate over already is; a
-  silence there is the same defect.
+  silence there is the same defect. A protected verdict owner inherits neither coordinate.
 - **One session-wide effort is a constraint to check, not a default to accept.** Before launching,
   confirm its single value can express every tier in the guide execution wave; a single-tier guide
   execution wave needs no check.

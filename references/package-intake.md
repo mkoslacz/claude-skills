@@ -7,6 +7,19 @@ replay's typed contract. Goal and parent record the selected positive `**Round b
 explicit unlimited request is unsupported and must be resolved before authoring, never replaced
 by 5 or a huge number. A refusal leaves a draft, not permission to bypass replay.
 
+**Budget amendment.** The bound `N` is fixed for a run, and only the operator's explicit approval
+changes it; no driver, agent, stall or default raises it. One committed change replaces the positive
+integer of the whole `**Round bound:** N` line in the Goal and in its parent plan with the same new
+value and changes no other Goal byte (`references/historical-reader-adjudication.md` step 4). It
+keeps any `**Budget state:**` at `approved` and records the provenance in the parent plan's
+`**Budget decision:**` and the decision register. `round_close.py resume` then reads the committed
+bound. The package identity, spent rounds, verified and dirty cards, open IVs and earlier decisions
+carry over unchanged. A bound below the `n` any verification recorded in `Delivery round: i of n`
+refuses, so an amendment never lowers the bound below an earlier recorded one. A Goal or plan that
+carries a complete `## Handoff` is immutable to `finding_guard.py check` and cannot be amended in
+place. A submitted Goal condition fixes the numeric `N` and `N + 1` as text, so emit it again from
+the amended Goal before the next attempt.
+
 For an attempted package's metadata correction, preserve history, source bytes, BCs, floor and
 profile. The successor Goal's `**Migration predecessor:**` names the exact old Goal, first guide
 and parent paths. Its ledger's `**Cost predecessor:**` names the exact old ledger at its full

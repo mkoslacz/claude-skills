@@ -466,15 +466,38 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   or bound-source byte still refuses; put the amendment's provenance in the parent plan's
   `**Budget decision:**` and the decision register. See the
   [repair record](docs/diagnostics/20260925-0817-legacy-attestation-budget-amendment.md).
-- Full-gate reuse is a committed-tree comparison with a declared boundary.
-  `tools/round_evidence.py gate-reuse` (`full-gate-reuse-v2`) treats every changed tracked path as a
-  gate input. A lifecycle path leaves the inputs only under a prefix the target gate's owner
+- Full-gate reuse is a committed-tree comparison with a declared boundary plus a recorded run
+  identity. `tools/round_evidence.py gate-run` runs a whole-tree gate on a clean checkout and prints
+  one `full-gate-run-v1` record (argv, measured commit, exit status, log digest, resolved
+  executables, declared Python interpreters with a digest of their installed distributions, and a
+  fixed environment-selector set stored as SHA-256 digests); the implementation report carries it
+  under `## Full-gate runs`. `gate-reuse` (`full-gate-reuse-v2`) treats every changed tracked path
+  as a gate input; a lifecycle path leaves the inputs only under a prefix the target gate's owner
   declares unread in a committed `.plumbrule/full-gate-boundary.json`
-  (`plumbrule-full-gate-boundary-v1`), read at the compared head and unchanged since the run. This
-  repository commits none, because its whole-tree gate reads its lifecycle corpus. The verifier
-  reruns both gates unless the implementation report records the same command, runtime, tool
-  versions and environment. No report field records the last three yet, so in practice it reruns.
-  See the [repair record](docs/diagnostics/20260925-0122-gate-reuse-and-committed-report-repair.md).
+  (`plumbrule-full-gate-boundary-v1`), read at the compared head and unchanged since the run. With
+  `--implementation-report --gate --command` it is `full-gate-reuse-v3`: the committed report must
+  hold exactly one exit-0 record at `<R>` with the same argv, and re-probing its executables,
+  interpreters and selectors must return identical values. Nothing runs a recorded argv: only a
+  recorded interpreter named like `python*` starts the toolkit's identity snippet, through its own
+  path and from an empty directory. Draft preflight repeats that comparison for every Global checks
+  `reused from` claim from the Verification moment's `Implementation report`; resume of
+  committed history passes no root and is unchanged. This repository commits no boundary, because
+  its whole-tree gate reads its lifecycle corpus, so its verifier still reruns. See the
+  [first repair](docs/diagnostics/20260925-0122-gate-reuse-and-committed-report-repair.md) and the
+  [identity repair](docs/diagnostics/20260925-1315-full-measurement-ownership-and-gate-identity.md).
+- A target's whole-set acceptance sweep has one owner per round, the verifier by default:
+  `references/full-measurements.md` owns the rule and is cited only conditionally. `start-impl` and
+  its workers run targeted reproductions, the tests their change reaches and the `Final tests:` run
+  and quality gates; a new guide records `**Acceptance sweep:**` with its owner, and cards never
+  repeat the sweep's total. A project requirement moves the sweep to the implementer, and the
+  verifier then reruns it only when reuse is inadmissible; its readings, negative controls,
+  falsifiability samples, audit and verdicts never move. Measured: a consumer round ran the same
+  78-probe sweep twice, 2,032 s and 2,014 s, over byte-identical code, tests and probes.
+- The round bound is fixed for a run and changes only by an explicit operator budget amendment
+  (`references/package-intake.md`), which keeps the package identity, spent rounds and decisions.
+  An orchestrator-facing protected launch passes explicit model and effort after
+  `protected_runtime_record.py --preflight` reads `ready`: the Workflow tool's `agent()` inherits
+  the session when they are omitted, and admission then refuses `accepted_model`.
 - The `Attempted card subset` contract (field problems plus the three-way equality) binds only a
   report not active at HEAD: untracked, staged-new, a draft, a committed Handoff-less stub, or any
   report when no HEAD exists. A report active at HEAD is immutable history, and its attempted set

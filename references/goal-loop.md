@@ -73,6 +73,9 @@ before phase mutation. So does an ambiguous package or occupied unlinked goal pa
 overwriting or forking immutable acceptance criteria.
 
 - For `impl-verify`, each outcome root/effect, and re-audit, launch a separate no-history agent.
+  Its launch call passes explicit model and effort, never omitted to inherit the session, and a
+  protected verifier launches only after `protected_runtime_record.py --preflight` reads `ready`
+  (`references/runtime-execution.md` → `### Code-owned capability preflight`).
   Each launched agent receives, in order:
   - first, the validated exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py
     full-prefix --toolkit-root <resolved-toolkit>`, which carries verbatim `When HEAD is the expected
@@ -299,7 +302,7 @@ Każdy original root/effect source rozlicz w świeżej sesji:
 opróżniaj effect_queue kolejno: EFF zastępuje tylko własny branch head, achieved nic nie emituje.
 Dołącz scoped runs; achieved mierz ponownie iff scope kart zmienił się od commita scoped reportu,
 zwykłą regułą kart; resztę przenieś z dowodem. Zapisz pass/fail {BC-1..BC-n}; nie osłabiaj testów.
-Fresh /impl-verify, każdy /outcome-review i /redo-code-review: osobny no-history agent z validated
+Fresh /impl-verify, każdy /outcome-review i /redo-code-review: osobny no-history agent z jawnym model+effort i validated
 exact stdout `python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root
 <resolved-toolkit>`, verbatim: When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise STOP and report
 blocked. Never run Git recovery or discard work.
@@ -330,7 +333,8 @@ The success branch and every stop branch are all "condition met" — that is wha
 
 - **Max delivery rounds = the plan-selected `N` (default 5):** each is one implementation →
   fresh-verification attempt; repair attempts count separately, while a clean outcome does not. Only
-  `/start-impl` attempt `N + 1` needs a new operator-bounded run.
+  `/start-impl` attempt `N + 1` needs an explicit operator budget amendment
+  (`references/package-intake.md`) or a new operator-bounded run; nothing raises `N` automatically.
 - **Global-empty-left stall = 2 observations:** the executable phase contract measures identity
   movement, not a derived count.
 - **Success is the phase machine's success state:** global legacy remains reported but does not block;
