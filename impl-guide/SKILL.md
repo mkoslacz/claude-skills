@@ -256,8 +256,9 @@ path from a `chdir`-ed temporary directory is the shape that fits everywhere, an
 temporary directory nor the operator's home is a root a fixture may fall back to.
 
 A DoD bullet measures the card's own files or states a rule; it never pins a repository-global count
-no card can hold still — a guard `open` count, a glob over every report, a grant total — because a
-later round legitimately moves that population and the card can then never converge.
+no card can hold still — a guard `open` count, a glob over every report, a grant total, a whole
+acceptance-sweep total — because a later round legitimately moves that population and the card can
+then never converge.
 
 A card that creates a minute-stamped artifact declares its Scope Files entry as a directory boundary
 with a trailing slash (`docs/audits/`), never a `YYYYMMDD-HHMM` or `NN-NN` placeholder run no writer
@@ -404,10 +405,11 @@ Summarize these in the output (format below) so implementing agents know what ar
    - `**Goal doc:** {exact stable goal-doc path; in-loop guides only}`
    - `**First guide:** {exact iteration-0 guide path; in-loop guides only}`
    - `**Parent cycle:** {exact Review Cycle plan path | none — standalone goal; in-loop guides only}`
+   - `**Acceptance sweep:** {exact whole-set command} — owner {verifier | implementer — the target rule requiring it}`, or `none`; owner rules in `references/full-measurements.md` when the target has one
 
 Start profile is mandatory, even with no standard card. Emit all three in-loop identity fields or
 none. Goal mode resolves roots before save; Review Cycle supplies Parent cycle, standalone `none`.
-IV/EFF/full re-plans copy all five values without `--goal` or a new goal-doc. When a historical
+IV/EFF/full re-plans copy all five values and the Acceptance sweep row without `--goal` or a new goal-doc. When a historical
 adjudication IV is open, the target-IV replan cards it per `references/historical-reader-adjudication.md` step 6.
 5. After the last card review or correction, repeat Step 4 from the final scopes: rebuild ownership,
    dependencies, agent lines, and the execution table. Never combine revised cards with an older plan.

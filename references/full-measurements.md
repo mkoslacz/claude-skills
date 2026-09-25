@@ -1,0 +1,114 @@
+# Full measurements: one owner, one run per round
+
+Read on demand when a round records, reuses or owns a whole-tree gate run or a whole-set acceptance
+sweep. `references/protected-delivery-evidence.md` → `## Full-gate evidence` stays the owner of
+full-gate reuse; this file carries the producer and consumer mechanics it points to.
+
+Measured in a consumer's round 18: the implementer ran the target's 78-probe acceptance sweep at
+integration (2,032 s) and the verifier ran the identical sweep again (2,014 s), while between the two
+commits only the implementation report changed. Every card's Definition of Done said "stays 78 of
+78" and no text named who runs it. The same round's ten-minute whole-tree gate was rerun too, because
+no report field recorded the run's command, runtime, tool versions or environment.
+
+## Acceptance sweep
+
+A **whole-set acceptance sweep** is one target command that measures the entire product acceptance
+set at once, such as `python3 acceptance/run.py --strict`. It is not a card's own `Read how` or a
+per-probe selector such as `--op OP-27`, not the `Final tests:` whole-tree command, and not the
+quality-gate block; those keep their owners.
+
+- **The verifier owns it by default.** `/impl-verify` runs the sweep once per round, at the verified
+  commit after integration, and records its command, exit status and at-target count under
+  `## Holistic audit` → `### Regressions`, apart from test totals and never as a `## Global checks`
+  row. Every card bullet naming the sweep is read from that one run, never run per card.
+- **The implementer never runs a verifier-owned sweep.** `/start-impl` and its workers run each
+  card's targeted reproduction (its own `Read how`, or the sweep's per-probe selector), the tests
+  their change reaches, and the round's `Final tests:` run and quality gates once at final
+  integration. A Definition of Done bullet naming the whole sweep is recorded as verifier-owned: the
+  card's figure is `DoD k/M` with that bullet counted in `M` and never in `k`, the card can still be
+  `implemented`, and when the bullet names a probe the report adds `{card} — no probe owed, DoD
+  {that bullet's ordinal}: verifier-owned acceptance sweep`.
+- **A project requirement moves the sweep; it never adds a run by itself.** Only when the guide's
+  `**Acceptance sweep:**` row names `implementer`, the target's own gate runs the sweep before an
+  implementation report or commit, or a Definition of Done bullet explicitly requires its run before
+  the report does the orchestrator run it. A total such as "stays 78 of 78" is not such a
+  requirement; it is verifier-owned. The orchestrator runs it once, at the result commit, never per
+  wave or per card and never in a worker, through `gate-run` below with `--gate "acceptance sweep"`
+  (or with the gate names of the block that contains it).
+- **The verifier reuses that run only when the evidence is admissible.** Reuse needs
+  `gate-reuse --gate "acceptance sweep"` to exit 0, which requires the target's committed boundary,
+  an exit-0 record and a matching identity, and it needs a sweep whose probes read no live, time- or
+  load-sensitive input. A red `--strict` run is never reused, and neither is a probe the target
+  itself marks load-sensitive. Otherwise the verifier's own single run is the round's measurement,
+  and the report says which condition failed. A reuse is written under `### Regressions` with the
+  command, ``reused from `<R>` `` and the gate-reuse exit status; draft preflight checks such claims
+  only in `## Global checks`, so this one is the verifier's attested reading.
+- **The verifier's independent checks never move.** Its own readings, negative controls,
+  falsifiability samples, holistic audit, at-target verdicts and semantic verdict run whoever owns the
+  sweep. An author's `PASS` replaces none of them.
+
+A new guide records `**Acceptance sweep:** {exact command} — owner {verifier | implementer — the
+target rule requiring it}`, or `none` when the target declares no whole-set command, and its cards
+do not repeat the sweep's total. A guide without that row is never edited: the implementation report
+states the resolution once in `## Full-gate runs`, as `Acceptance sweep: verifier (guide names no
+owner)` or `Acceptance sweep: implementer — {exact target gate or explicit DoD requirement}`, and the
+verifier reads it there.
+
+## Full-gate runs
+
+**Producer.** At the final integration commit, on a clean checkout, the orchestrator runs each
+whole-tree gate through the producer instead of calling it directly:
+
+```text
+python3 <resolved-toolkit>/tools/round_evidence.py gate-run --root <repo> --gate "full regression" [--gate "quality gates"] [--python <interpreter>] [--executable <tool>] [--env <NAME>] --log <log path outside the repository> -- <exact gate argv>
+```
+
+The argv is the guide's recorded whole-tree command (its cards' `Test baseline`) byte for byte, or
+the target's documented quality command; the verifier later copies the same command from the guide,
+never from the record. A block of several commands is recorded once as `sh -c '<commands joined with
+&&>'` on one line. A command containing `|` cannot be cited in a Global checks cell, so its verifier
+reruns it.
+
+The producer runs the argv itself, refuses a dirty checkout and a gate that changes the checkout, and
+prints one canonical `full-gate-run-v1` record: `gates`, `argv`, `measured`, `exit`, start and end
+times, the log's SHA-256, byte count and last line, and the identity a verifier compares. That
+identity is `executables` (argv[0] and every `--executable`: its real path, repository-relative
+inside the repository, and file SHA-256), `pythons` (every `--python`, and argv[0] itself when it is
+an interpreter: `sys.version` plus a digest of its installed distributions) and `environment` (a
+fixed set of selectors, `PATH` included, plus every `--env`, stored as SHA-256 digests, never as
+values). Declare the interpreter and every tool the gate invokes; a lockfile names a version and never
+proves the one that ran. An interpreter is named like `python`, `python3` or `python3.12`, bare,
+repository-relative (a virtual environment's `.venv/bin/python`) or absolute. It exits 0 only when
+the gate exited 0. A printed record with exit 1 is a red run to record as well; exit 1 with no
+record is a refusal, named on stderr. Paste each record verbatim as one `json` fence under the
+implementation report's `## Full-gate runs`. A round without a record writes `none — {reason}`
+there, and its verifier reruns both gates.
+
+**Consumer.** The verifier reuses a record only when
+
+```text
+python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R> --implementation-report <I> --gate <check> --command '<exact command it would run>'
+```
+
+exits 0. That requires three things. No gate input changed between the committed trees (see
+**Boundary**). `<I>` is committed and holds exactly one exit-0 `<check>` record at `<R>` with the same
+argv. Re-probing the recorded executables, interpreters and environment selectors returns identical
+values, so the verifier runs it from a checkout of the same commit, in a shell exporting the
+producer's selectors; a session with another `PATH`, such as a runtime that prepends its own
+directory, reruns instead. The consumer never runs the recorded argv. It starts only a recorded
+interpreter named like `python*`, through its own path, from an empty directory, with the toolkit's
+identity snippet; draft preflight does the same. The Global checks cell then names that command, the
+`tests N/N` of the report's `Final tests:` (or the `stages N/N` the gate's own summary printed) and
+``reused from `<R>` `` per gate-reuse. Draft preflight repeats the comparison from the Verification
+moment's `Implementation report` and refuses the claim when anything is missing or differs.
+
+**Boundary.** A report commit after `<R>` changes a gate input until the gate's owner commits
+`.plumbrule/full-gate-boundary.json`, which is done only after checking what the gate actually reads.
+It is never a blanket `docs/` exemption. Without it no run can be reused: record `none — no committed
+boundary` and name the one-time declaration as operator-side work instead of expecting reuse. This
+toolkit's own gate reads its corpus and commits no boundary, so here the verifier reruns.
+
+**What it does not prove.** The record is the producer's claim that a completed run produced it: the
+consumer re-checks the tree and the identity, not the log, and a hand-edited record is a reporting
+defect. A report without `## Full-gate runs` stays valid history. Missing data blocks reuse; it never
+blocks reading or replaying the report.

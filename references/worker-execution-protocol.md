@@ -196,9 +196,8 @@ it absent rather than estimating one from a module total.
 belongs to a tree state, so re-running it over an unchanged tree buys nothing: **do not re-run** a
 gate whose inputs have not moved since it last ran. A re-run is admissible only after a change that
 could alter the result — an edit to a file that gate reads, a path entering its staged scope, a
-dependency change. Measured: one round's report agent ran the repository's slowest module 24 times
-and the staged-role dispatcher 12 times, at 864 s to 1,711 s per run, and every sampled result was
-`OK` — a re-verification loop, not a repair loop. The orchestrator's run on the integrated tree is
+dependency change. Measured: 24 unchanged reruns of the slowest module and 12 of the staged-role
+dispatcher, 864 s to 1,711 s each, all `OK` — a re-verification loop, not a repair loop. The orchestrator's run on the integrated tree is
 the **verdict of record**; an agent's green run on its own worktree never is. The bound is on
 repeating an unchanged verdict and on nothing else: the breadth of a single pass stays unbounded,
 and a worker may run a module outside its named file set in that one pass whenever its own change
@@ -290,7 +289,10 @@ whole-repository selection — the wave boundary, final integration and independ
 run `python3 tools/concurrent_test_run.py --depth full`. Item 6's own file scope stays what it is, a
 scoping rule for one worker's own modules, never a declared depth. Cost admits nothing on its own.
 7. **Run linter** if the project has one.
-8. **Verify DoD** — check every criterion from the card. If you can't satisfy one, note why.
+8. **Verify DoD** — check every criterion from the card. A bullet naming the whole-set acceptance
+   sweep is never run by a worker: record it for the verifier's run, or the orchestrator's single
+   run when the guide names the implementer. If you can't
+   satisfy one, note why.
 9. **Walk every point of both card lists, and measure the walk.** For each edge/scenario bullet,
    record its assertion, exact change, and **what applying that change actually did**—apply, run,
    restore. A predicted redden is not a measured one. Each bullet gets exactly one `## Card walk`

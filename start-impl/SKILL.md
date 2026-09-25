@@ -416,8 +416,10 @@ split is explicit rather than inferred.
 ### Final check
 
 Run the **full tier**: unit/integration/e2e, lint, and configured coverage/mutation on changed files.
-Compare counts, fix regressions, and record branch coverage and mutation score. Python remains a
-current whole-tree measurement, and report-staged readers remain per report.
+Compare counts, fix regressions, and record branch coverage and mutation score. Take the whole-tree
+run and quality gates through `round_evidence.py gate-run` into `## Full-gate runs`; a whole-set
+acceptance sweep runs here only when `references/full-measurements.md` names you. Report-staged
+readers remain per report.
 When the `*/SKILL.md` set changed, run `./install.sh` and record tracked versus each
 agent's installed count in `Installation`.
 
@@ -581,6 +583,10 @@ Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not
 ## Diff review evidence
 
 {one canonical `review-evidence-v1` JSON fence: `python3 <resolved-toolkit>/tools/review_evidence.py build --root . --base <round base> --head <result commit> --decisions <judgments.json>`; the report gate recomputes it against Git}
+
+## Full-gate runs
+
+{one canonical `full-gate-run-v1` JSON fence per gate run at `Final tests:`'s commit, printed by `round_evidence.py gate-run`, and the acceptance-sweep owner when the guide names none; else `none — {reason}`, and the verifier reruns}
 
 ## Architectural changes
 [shared mechanisms and rationale]

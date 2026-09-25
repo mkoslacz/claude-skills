@@ -199,15 +199,16 @@ downgrade rule needs that full look to catch a card an earlier committed report 
 being regressed by the very repair made for a `partial` one. Reuse the orchestrator's `Final tests:`
 run at `<R>` only when
 `python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R>`
-exits 0 and the implementation report records the same command, runtime, tool versions and
-environment you would run (unrecorded counts as different), else run both yourself at the verified
+exits 0 given `--implementation-report <I> --gate <check> --command <cmd>`: the implementation report
+records the same command, runtime, tool versions and environment you would run (unrecorded counts
+as different), else run both yourself at the verified
 commit (`references/protected-delivery-evidence.md` → `## Full-gate evidence`). If one half is
 missing, write neither. Depth: `full`.
 
 ### Verification cost and fan-out
 
-When checking an artifact, use `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py` to narrow the check to that artifact;
-this is distinct from the report-staging step below and avoids paying for unrelated artifact checks.
+Narrow an artifact check to that artifact with `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py`,
+apart from the report-staging step below.
 
 A verification fan-out has a width derived from the target repository's own slowest declared gate, not
 from the harness concurrency cap. Verifiers beyond that width run in a later group at the same pinned
@@ -220,7 +221,7 @@ before semantic verification. An externally invoked verifier still reports a rea
 ### Whole-block evidence reuse
 
 Use `references/protected-delivery-evidence.md` → `## Whole-block evidence reuse`; recompute fields;
-defects rerun. Economy owns no verdict; checks rerun.
+defects rerun.
 
 **Dirty-route boundary.** A current-guide card measured `partial`, `failed`, or `blocked` remains on
 that guide. Compute the exact repair set from the phase contract and repair only that set; do not
@@ -256,6 +257,8 @@ the relevant code/path is gone; otherwise use `partial` or `not checked`. Silenc
 For each point in the Definition of Done:
 - [x] met — point to where in the code
 - [ ] not met — describe what's missing
+
+A bullet naming the whole-set acceptance sweep is read from the 3b run.
 
 #### 2c. Tests
 - Treat the implementation report as a claim set to re-measure, not current evidence. Run the
@@ -327,7 +330,8 @@ After individual cards, evaluate the WHOLE; a remeasurement never narrows any su
 - Check cross-workstream conflicts, shared code, and duplication.
 
 #### 3b. Regressions
-- Check tests, features, and warning-free build.
+- Check tests, features, and warning-free build. When the target declares a whole-set acceptance
+  sweep, it runs here once unless `references/full-measurements.md` admits the implementer's record.
 - Downgrading a card an earlier committed report marked `verified` to `failed`/`partial`/`blocked`
   requires a new `IV-nn` row carrying the regression — closure is optimistic and the lossless check
   enforces it
