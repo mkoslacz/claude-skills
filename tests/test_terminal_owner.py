@@ -1138,10 +1138,10 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertFalse((self.records / "calls.json").exists())
         self.assertFalse(self.output.exists())
 
-    def test_an_attempt_committed_after_the_stall_refuses(self) -> None:
+    def commit_later_attempt(self, example: str = "", wrap: str = "{}") -> str:
+        """Commit round 5 fed by the stopped head, `example` above its `wrap`ped Source."""
         # Asystent's layout: the attempt under docs/plumbrule, naming its guide
         # and feedback head by their alias paths.
-        self.observe(2, 3, bound=5)
         alias = lambda path: path.replace("docs/", "docs/plumbrule/", 1)  # noqa: E731
         later = "docs/plumbrule/impl-guides/first-guide-impl-report-20260101-1200.md"
         (self.root / later).parent.mkdir(parents=True, exist_ok=True)
@@ -1151,12 +1151,18 @@ class TerminalOwnerStallTests(unittest.TestCase):
             .replace("**Delivery round:** 4 of 4", "**Delivery round:** 5 of 5")
             .replace(
                 f"**Source:** `{self.fixture.guide}`, `none`",
-                f"**Source:** `{alias(self.fixture.guide)}`, "
-                f"`{alias(self.fixture.verification)}`",
+                example
+                + wrap.format(
+                    f"**Source:** `{alias(self.fixture.guide)}`, "
+                    f"`{alias(self.fixture.verification)}`"
+                ),
             )
         )
         self.fixture.commit()
         self.refresh_head()
+        return later
+
+    def assert_refused_before_the_owner(self, later: str) -> None:
         status, lines, errors = self.public_claude_terminal()
         self.assertEqual((1, []), (status, lines))
         self.assertEqual(
@@ -1166,6 +1172,62 @@ class TerminalOwnerStallTests(unittest.TestCase):
         )
         self.assertFalse((self.records / "calls.json").exists())
         self.assertFalse(self.output.exists())
+
+    def test_an_attempt_committed_after_the_stall_refuses(self) -> None:
+        self.observe(2, 3, bound=5)
+        self.assert_refused_before_the_owner(self.commit_later_attempt())
+
+    def assert_an_example_cannot_hide_the_attempt(self, wrap: str) -> None:
+        # LCR-01: the scan read the first raw Source, so an archived example of the
+        # round-4 tuple above the visible one skipped the attempt and the stall
+        # was attested with the attempt missing from the protected sources.
+        self.observe(2, 3, bound=5)
+        example = wrap.format(f"**Source:** `{self.fixture.guide}`, `none`\n")
+        self.assert_refused_before_the_owner(self.commit_later_attempt(example))
+
+    def test_a_commented_source_above_the_attempt_cannot_hide_it(self) -> None:
+        self.assert_an_example_cannot_hide_the_attempt("<!-- archived example\n{}-->\n")
+
+    def test_a_quoted_source_above_the_attempt_cannot_hide_it(self) -> None:
+        self.assert_an_example_cannot_hide_the_attempt("```markdown\n{}```\n\n")
+
+    def test_an_attempt_whose_only_source_is_not_visible_refuses(self) -> None:
+        # Hiding the attempt's own Source in an HTML block leaves no Source to
+        # read, never a report that is no attempt: it still names the stopped
+        # guide's cards, so the terminal refuses before the owner is called.
+        self.observe(2, 3, bound=5)
+        later = self.commit_later_attempt(wrap="<details>\n{}\n</details>\n")
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual((1, []), (status, lines))
+        self.assertEqual(
+            f"round close blocked: resume: implementation report {later} records "
+            "cards of the stopped guide under no reader-visible Source; after the "
+            "terminal stall stop its place in the history cannot be read\n",
+            errors,
+        )
+        self.assertFalse((self.records / "calls.json").exists())
+        self.assertFalse(self.output.exists())
+
+    def test_an_example_of_the_stopped_feedback_is_no_attempt(self) -> None:
+        # The converse: a commented, quoted, struck or listed tuple is not the
+        # Source the report contract binds, so an unrelated report that only
+        # cites the stopped feedback leaves the legal stall to the terminal.
+        self.observe(2, 3, bound=5)
+        feedback = (
+            f"**Source:** `{self.fixture.guide}`, `{self.fixture.verification}`\n"
+        )
+        other = "docs/impl-guides/other-guide-impl-report-20260101-1200.md"
+        (self.root / other).write_text(
+            "# Implementation Report — another guide\n\n"
+            f"<!-- {feedback}-->\n```markdown\n{feedback}```\n\n"
+            "**Source:** `docs/impl-guides/other-guide.md`, `none`\n\n"
+            f"~~{feedback.rstrip()}~~\n\n## Inputs read\n- {feedback}"
+        )
+        self.fixture.commit()
+        self.refresh_head()
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual(0, status, errors)
+        self.assert_stall_terminal(json.loads(lines[0]), bound=5, budget="available")
 
     def test_a_corrupted_stall_observation_still_refuses(self) -> None:
         self.observe(2, 3, bound=5)

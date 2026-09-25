@@ -3837,6 +3837,7 @@ class RoundCloseProgressTests(GitFixture):
 
     REPLAN = "docs/impl-guides/fixture-iv-impl-guide-20260101-1200.md"
     OWN_HEAD = "docs/impl-guides/fixture-impl-guide-20260101-0900-verify-report-20260101-1100.md"
+    ROUND_KEYS = ("spent_rounds", "round_bound", "next_attempt")
 
     def replan_chain(self, *, goal: str | None = None) -> dict[str, str]:
         """The Asystent round 18-20 shape: a target-IV replan whose verification
@@ -4421,6 +4422,199 @@ class RoundCloseProgressTests(GitFixture):
         self.assertEqual(
             "3 done / 0 running / unavailable planned",
             self.rows(rendered)["rounds"]["position"],
+        )
+
+    def rename(self, old: str, new: str) -> None:
+        """Give a report a name with no role or stamp, keeping every link to it."""
+        (self.root / old).rename(self.root / new)
+        for path in (self.root / "docs").rglob("*.md"):
+            text = path.read_text()
+            if old in text:
+                path.write_text(text.replace(old, new))
+
+    def pending(self, path: str, source: str, round_number: int) -> None:
+        (self.root / path).write_text(
+            f"""# Implementation Report — pending round {round_number}
+
+**Delivery round:** {round_number} of 5
+**Source:** {source}
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{self.REPLAN}#IMPL-03` | implemented | round {round_number} |
+""",
+            encoding="utf-8",
+        )
+
+    def test_links_not_names_order_the_summary_of_undated_reports(self) -> None:
+        # LCR-02: content-role reports joined the chain by their links but were
+        # still sorted by the stamp in their names, so the linked newest
+        # verification headed the chain while the summary read an older one.
+        paths = self.replan_chain()
+        implementation = "docs/impl-guides/latest-implementation.md"
+        verification = "docs/impl-guides/latest-verification.md"
+        self.rename(paths["impl3"], implementation)
+        self.rename(paths["verify3"], verification)
+        self.commit("the last round under historical names, its links intact")
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        rows = self.rows(rendered)
+        self.assertEqual(
+            f"**Chain head:** `{verification}`", self.line(rendered, "**Chain head:**")
+        )
+        self.assertEqual(
+            ("3 of 5", "3", "3", "3 done / 0 running / unavailable planned"),
+            (
+                rows["repair round"]["position"],
+                rows["repair round"]["done"],
+                rows["repair round"]["of"],
+                rows["rounds"]["position"],
+            ),
+        )
+        self.assertEqual({"verified": 1}, rendered["outcomes"])
+        self.assertEqual(
+            ("latest-verification", "latest-implementation"),
+            (rows["cards"]["position"], rows["taken this round"]["position"]),
+        )
+        self.assertEqual(
+            "Rounds detail: round 1: done — fixture-impl-guide-20260101-0900-impl-"
+            f"report-20260101-1000; round 2: done — {Path(paths['impl2']).stem}; "
+            "round 3: done — latest-implementation",
+            self.line(rendered, "Rounds detail:"),
+        )
+        self.assertEqual((3, 5, 4), tuple(rendered[key] for key in self.ROUND_KEYS))
+
+    def test_an_undated_pending_attempt_follows_the_head_that_fed_it(self) -> None:
+        paths = self.replan_chain()
+        pending = "docs/impl-guides/next-implementation.md"
+        self.pending(pending, f"`{self.REPLAN}`, `{paths['verify3']}`", 4)
+        self.commit("a running attempt under a historical name")
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        rows = self.rows(rendered)
+        self.assertEqual(
+            ("4 of 5", "3", "4", "3 done / 1 running / unavailable planned"),
+            (
+                rows["repair round"]["position"],
+                rows["repair round"]["done"],
+                rows["repair round"]["of"],
+                rows["rounds"]["position"],
+            ),
+        )
+        self.assertEqual(
+            ("next-implementation", "next-implementation"),
+            (rows["cards"]["position"], rows["taken this round"]["position"]),
+        )
+        self.assertTrue(rendered["eli5"].endswith("a verification is owed"))
+        self.assertEqual((4, 5, 5), tuple(rendered[key] for key in self.ROUND_KEYS))
+
+    def test_an_undated_replan_source_keeps_its_guides_attempts(self) -> None:
+        # The replan source ends the earlier guide's reports; its missing stamp
+        # dropped every dated attempt of that guide from the rounds.
+        paths = self.replan_chain()
+        self.rename(self.OWN_HEAD, "docs/impl-guides/original-verification.md")
+        self.commit("the replan source under a historical name")
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        self.assertEqual(
+            f"**Chain head:** `{paths['verify3']}`",
+            self.line(rendered, "**Chain head:**"),
+        )
+        self.assertEqual(
+            "3 done / 0 running / unavailable planned",
+            self.rows(rendered)["rounds"]["position"],
+        )
+        self.assertTrue(
+            self.line(rendered, "Rounds detail:").startswith(
+                "Rounds detail: round 1: done — fixture-impl-guide-20260101-0900-impl-"
+                "report-20260101-1000; "
+            )
+        )
+
+    def test_an_example_above_a_pending_feed_is_no_feed(self) -> None:
+        # The feed is read as the post-stop scan reads a Source: an example in an
+        # HTML block above it neither hides nor replaces the visible one.
+        paths = self.replan_chain()
+        pending = "docs/impl-guides/next-implementation.md"
+        self.pending(pending, f"`{self.REPLAN}`, `{paths['verify3']}`", 4)
+        report = self.root / pending
+        report.write_text(
+            report.read_text().replace(
+                "**Source:**",
+                f"\n<details>\n**Source:** `{self.REPLAN}`, `none`\n</details>\n\n"
+                "**Source:**",
+                1,
+            )
+        )
+        self.commit("a running attempt with an archived example above its Source")
+        rows = self.rows(subject.render_progress(self.root, self.REPLAN))
+        self.assertEqual(
+            ("4 of 5", "next-implementation"),
+            (rows["repair round"]["position"], rows["taken this round"]["position"]),
+        )
+
+    def test_verifications_follow_their_walk_when_an_attempt_has_no_feed(
+        self,
+    ) -> None:
+        # One legacy attempt no link places keeps the stamp order for the
+        # attempts, but the verifications still follow their previous-head walk:
+        # the undated head's outcome is the newest, not the stamped one before it.
+        paths = self.replan_chain()
+        self.rename(paths["impl3"], "docs/impl-guides/latest-implementation.md")
+        self.rename(paths["verify3"], "docs/impl-guides/latest-verification.md")
+        stamped = f"{self.REPLAN.removesuffix('.md')}-impl-report-20260101-1700.md"
+        self.pending(stamped, f"`{self.REPLAN}`", 4)
+        self.commit("historical names beside a legacy running attempt")
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        rows = self.rows(rendered)
+        self.assertEqual({"verified": 1}, rendered["outcomes"])
+        self.assertEqual(
+            ("4 of 5", Path(stamped).stem),
+            (rows["repair round"]["position"], rows["taken this round"]["position"]),
+        )
+
+    def test_links_that_contradict_two_stamps_keep_the_stamp_order(self) -> None:
+        # A running attempt that says it was fed by nothing after three verified
+        # rounds: its link would place it first, its stamp places it last, and
+        # the order is left to the stamps as before those links were read.
+        self.replan_chain()
+        stamped = f"{self.REPLAN.removesuffix('.md')}-impl-report-20260101-1700.md"
+        self.pending(stamped, f"`{self.REPLAN}`, `none`", 4)
+        self.commit("a running attempt whose feed contradicts its stamp")
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        rows = self.rows(rendered)
+        self.assertEqual(
+            ("4 of 5", Path(stamped).stem, "3 done / 1 running / unavailable planned"),
+            (
+                rows["repair round"]["position"],
+                rows["taken this round"]["position"],
+                rows["rounds"]["position"],
+            ),
+        )
+        self.assertTrue(
+            self.line(rendered, "Rounds detail:").endswith(
+                f"round 4: running — {Path(stamped).stem}"
+            )
+        )
+
+    def test_a_report_no_link_places_keeps_the_stamp_order(self) -> None:
+        # A legacy attempt names no feedback head and no verification names it:
+        # links cannot place it, so the chain keeps its names' stamp order.
+        paths = self.replan_chain()
+        stamped = f"{self.REPLAN.removesuffix('.md')}-impl-report-20260101-1700.md"
+        self.pending(stamped, f"`{self.REPLAN}`", 4)
+        self.commit("a legacy running attempt with a stamped name")
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        rows = self.rows(rendered)
+        self.assertEqual(
+            f"**Chain head:** `{paths['verify3']}`",
+            self.line(rendered, "**Chain head:**"),
+        )
+        self.assertEqual(
+            ("4 of 5", Path(stamped).stem, "3 done / 1 running / unavailable planned"),
+            (
+                rows["repair round"]["position"],
+                rows["taken this round"]["position"],
+                rows["rounds"]["position"],
+            ),
         )
 
     def test_aliases_and_duplicates_do_not_change_open_set_digest(self) -> None:

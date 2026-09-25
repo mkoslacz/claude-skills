@@ -185,16 +185,25 @@ def _bindings(role: str) -> tuple[str, tuple[str, ...]]:
     }.get(role, ("", ()))
 
 
+def standalone_sources(text: str) -> list[str]:
+    """Every reader-visible standalone `**Source:**` value, in order.
+
+    The Source tuple the report contract binds: a comment, a fence, a quoted or
+    struck example and a `- **Source:**` list item are none of them.
+    """
+    return [
+        line.removeprefix("**Source:** ")
+        for line in _visible(text)
+        if line.startswith("**Source:** ")
+    ]
+
+
 def source_errors(
     text: str, role: str, source_reports: Sequence[str] | None = None
 ) -> list[str]:
     """Bind repeated report fields to one exact tuple, without reading ancestry."""
     lines = _visible(text)
-    standalone = [
-        line.removeprefix("**Source:** ")
-        for line in lines
-        if line.startswith("**Source:** ")
-    ]
+    standalone = standalone_sources(text)
     heading, labels = _bindings(role)
     moment = _section(lines, f"## {heading}")
     # The native outcome template has no standalone Source line.

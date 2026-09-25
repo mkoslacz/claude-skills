@@ -1347,14 +1347,24 @@ def committed_ledger_cost(
     }
 
 
-def _package_field(text: str, label: str) -> str | None:
-    """One reader-visible metadata field; examples cannot approve a package."""
+def _visible_fields(text: str, label: str) -> list[str]:
+    """Every reader-visible value of one bold field, in order.
+
+    `report_preflight._visible` is the lifecycle's one reader-visible line model
+    (`finding_guard._reader_visible`): an HTML comment, a fence or a quoted
+    example is not a field, so it can neither stand in for nor hide a real one.
+    """
     visible = "\n".join(report_preflight._visible(text))
-    values = [
+    return [
         match.group("value").strip()
         for match in FIELD_VALUE.finditer(visible)
         if match.group("label").strip() == label
     ]
+
+
+def _package_field(text: str, label: str) -> str | None:
+    """One reader-visible metadata field; examples cannot approve a package."""
+    values = _visible_fields(text, label)
     if len(values) > 1:
         raise RoundCloseError(f"package: duplicate {label} metadata")
     return values[0] if values else None
@@ -2674,7 +2684,10 @@ def resume_machine(
         )
     if stopped:
         # An attempt fed by the stopped head is one more round after the stop,
-        # verified or not.
+        # verified or not. Its Source is read as the report contract binds it,
+        # reader-visible and standalone, so a commented, quoted or struck example
+        # can neither hide the attempt nor stand in for its Source; an attempt on
+        # the stopped guide with no such Source cannot be placed, and refuses too.
         feedback = [
             machine.pointers.current_guide,
             canonical_ref(machine.pointers.verification_chain_head or "none"),
@@ -2684,11 +2697,26 @@ def resume_machine(
             "docs/impl-guides/*-impl-report-*.md",
             "docs/plumbrule/impl-guides/*-impl-report-*.md",
         ):
-            named = BACKTICKED.findall(
-                _field((root / candidate).read_text(encoding="utf-8"), "Source") or ""
-            )
-            if [canonical_ref(ref) for ref in named] == feedback:
+            text = (root / candidate).read_text(encoding="utf-8")
+            named = [
+                [canonical_ref(ref) for ref in BACKTICKED.findall(value)]
+                for value in report_preflight.standalone_sources(text)
+            ]
+            if feedback in named:
                 refuse_after_stop(f"implementation report {candidate}")
+            if named:
+                continue
+            attempt, _ = guard._artifact_from_text(candidate, text)
+            if any(
+                canonical_ref(card.rpartition("#")[0]) == feedback[0]
+                for card in attempt.results
+            ):
+                raise RoundCloseError(
+                    f"resume: implementation report {candidate} records cards of the "
+                    "stopped guide under no reader-visible Source; after the terminal "
+                    f"{stopped[0].stop_reason} stop its place in the history cannot "
+                    "be read"
+                )
     verified = sorted(
         card
         for card, outcome in machine.cumulative_outcomes.items()
@@ -2955,13 +2983,19 @@ def _implementation_attempt_reports(
 
 @dataclass(frozen=True)
 class _ProgressChain:
-    """The replan chain a guide belongs to: its reports and its head."""
+    """The replan chain a guide belongs to: its reports, their order, its head.
+
+    `rank` orders the reports, newest greatest: their place in the chain's links
+    when those place every report in an order no two stamps contradict, else the
+    file-name stamp they carry.
+    """
 
     impl_reports: list[str]
     verify_reports: list[str]
     texts: dict[str, str]
     head: str | None
     head_unavailable: str | None
+    rank: Mapping[str, tuple[int, str]]
 
 
 PACKAGE_IDENTITY = ("Goal doc", "First guide", "Parent cycle")
@@ -3062,6 +3096,32 @@ def _named_attempts(text: str) -> set[str]:
     return {canonical_ref(value) for value in values}
 
 
+def _attempt_feed(text: str) -> str | None:
+    """The head an implementation report was fed by: a path, `none`, or None if unsaid.
+
+    Read like the post-stop scan reads it, with the reader-visible model: the
+    standalone Source 2-tuple, else the Summary's previous-head field.
+    """
+    value = next(
+        (
+            named[1]
+            for source in report_preflight.standalone_sources(text)
+            if len(named := _entries(source)) == 2
+        ),
+        None,
+    )
+    if value is None:
+        value = next(
+            iter(_visible_fields(text, "Previous verification-chain head")), None
+        )
+    if value is None:
+        return None
+    if NONE_VALUE.match(value.strip()):
+        return "none"
+    match = MARKDOWN_PATH.search(value)
+    return canonical_ref(match[0]) if match else None
+
+
 def _package_identity(text: str) -> dict[str, str]:
     fields = _first_fields(text)
     values = {label: _unquoted(fields.get(label)) for label in PACKAGE_IDENTITY}
@@ -3153,19 +3213,81 @@ def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
             else texts[guides[identity_ref]]
         )
 
-    def up_to(segment: str, source: str | None) -> list[str]:
-        """An earlier guide's reports up to the replan source, as resume walks it."""
+    def walk(segment: str, tip: str | None) -> list[str]:
+        """A guide's verification chain walked back from `tip`, newest first."""
         own = {canonical_ref(path): path for path in verifications(segment)}
         kept: list[str] = []
-        current = canonical_ref(source) if source else None
+        current = canonical_ref(tip) if tip else None
         while current in own and own[current] not in kept:
             kept.append(own[current])
             current = _previous_head(texts[own[current]])
+        return kept
+
+    def placed(
+        index: int, tip: str | None, source: str | None
+    ) -> dict[str, tuple[int, int, int] | None]:
+        """Each of one guide's reports placed by its own links, None where they cannot.
+
+        Its verification chain walked back from `tip` orders the verifications;
+        each places the attempt it names just before itself, and an attempt none
+        names follows the head that fed it (`none`, or the replan `source`, first).
+        One fed by a verification off the walk is placed after all of it.
+        """
+        segment = segments[index]
+        chain = walk(segment, tip)[::-1]
+        step = {canonical_ref(check): number for number, check in enumerate(chain)}
+        own = {canonical_ref(path) for path in verifications(segment)}
+        first = {"none", canonical_ref(source or "none")}
+        keys: dict[str, tuple[int, int, int] | None] = {
+            check: (index, number, 1) for number, check in enumerate(chain)
+        }
+        for path in by_guide.get(segment, []):
+            if kinds[canonical_ref(path)] != "impl-report":
+                continue
+            named = [
+                number
+                for number, check in enumerate(chain)
+                if canonical_ref(path) in _named_attempts(texts[check])
+            ]
+            feed = _attempt_feed(texts[path])
+            if named:
+                number = named[0]
+            elif feed in first:
+                number = 0
+            elif feed in step:
+                number = step[feed] + 1
+            elif feed in own:
+                number = len(chain)
+            else:
+                keys[path] = None
+                continue
+            keys[path] = (index, number, 0)
+        return keys
+
+    def up_to(
+        segment: str,
+        source: str | None,
+        keys: Mapping[str, tuple[int, int, int] | None],
+    ) -> list[str]:
+        """An earlier guide's reports up to the replan source, as resume walks it.
+
+        Two stamped names compare by their stamps; a name without one is kept
+        when its links place it before the source. A report no link places keeps
+        the stamp comparison, which keeps every name without a stamp.
+        """
+        kept = walk(segment, source)
         end = _stamp(source) if kept and source else ""
+
+        def precedes(path: str) -> bool:
+            key = keys.get(path)
+            if key is None or (end and _stamp(path)):
+                return _stamp(path) <= end
+            return key[1] < len(kept)
+
         return kept + [
             path
             for path in by_guide.get(segment, [])
-            if kinds[canonical_ref(path)] == "impl-report" and _stamp(path) <= end
+            if kinds[canonical_ref(path)] == "impl-report" and precedes(path)
         ]
 
     def dangling_source(guide_text: str) -> str | None:
@@ -3253,15 +3375,41 @@ def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
         )
     elif own and not tips:
         unavailable.append("no verification report of this guide ends its chain")
+    # The summary reads the newest report, so the order comes from the links the
+    # reports carry, never their names: an admitted report need not carry a
+    # stamp. A chain whose links do not place every report, or place two stamped
+    # names against their stamps, keeps its names' stamp order as it had before
+    # those links were read; its verifications still follow their own walk.
+    sources = [None, *(replan_source(guide_text(later)) for later in segments[1:])]
+    ends = [*sources[1:], tips[0] if len(tips) == 1 else None]
+    keys = {
+        path: key
+        for index, (end, source) in enumerate(zip(ends, sources, strict=True))
+        for path, key in placed(index, end, source).items()
+    }
     members = [
         path
         for index, segment in enumerate(segments)
         for path in (
-            up_to(segment, replan_source(guide_text(segments[index + 1])))
+            up_to(segment, ends[index], keys)
             if index + 1 < len(segments)
             else by_guide.get(segment, [])
         )
     ]
+    places = {path: key for path in members if (key := keys.get(path)) is not None}
+    ordered = sorted(places, key=lambda path: (*places[path], _stamp(path)))
+
+    def agrees(order: list[str]) -> bool:
+        stamps = [_stamp(path) for path in order if _stamp(path)]
+        return stamps == sorted(stamps)
+
+    rank: dict[str, tuple[int, str]] = (
+        {path: (number, "") for number, path in enumerate(ordered)}
+        if len(ordered) == len(members) and agrees(ordered)
+        else {path: (0, _stamp(path)) for path in members}
+    )
+    checks = [path for path in members if kinds[canonical_ref(path)] == "verify-report"]
+    walked = [path for path in ordered if kinds[canonical_ref(path)] == "verify-report"]
     # A name is never a link, but a report named after a chain guide that links
     # nowhere is data missing from the chain, not a report to leave out quietly.
     stems = tuple(
@@ -3286,17 +3434,17 @@ def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
     return _ProgressChain(
         impl_reports=sorted(
             (path for path in members if kinds[canonical_ref(path)] == "impl-report"),
-            key=_stamp,
+            key=rank.__getitem__,
         ),
-        verify_reports=sorted(
-            (path for path in members if kinds[canonical_ref(path)] == "verify-report"),
-            key=_stamp,
-        ),
+        verify_reports=walked
+        if len(walked) == len(checks) and agrees(walked)
+        else sorted(checks, key=rank.__getitem__),
         texts={path: texts[path] for path in members},
         head=None if unavailable else head,
         head_unavailable="unavailable — " + "; ".join(unavailable)
         if unavailable
         else None,
+        rank=MappingProxyType(rank),
     )
 
 
@@ -3344,7 +3492,9 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         if states.get(card, ("", "", ""))[1] not in {"", "—", "none", "not attempted"}
     }
     newest_impl = impl_reports[-1] if impl_reports else None
-    newest_report = max([*impl_reports, *verify_reports], key=_stamp, default=None)
+    newest_report = max(
+        [*impl_reports, *verify_reports], key=chain.rank.__getitem__, default=None
+    )
 
     rows: list[ProgressRow] = []
     rows.append(
