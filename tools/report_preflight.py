@@ -259,10 +259,30 @@ GLOBAL_CHECK_NAMES = ("full regression", "quality gates", "holistic audit")
 REUSED_FROM = re.compile(r"\breused from `?([0-9a-f]{7,40})`?")
 
 
+def _reused_command(evidence: str) -> str | None:
+    """The evidence cell's first backticked span that is not a commit token."""
+    spans: list[str] = re.findall(r"`([^`\r\n]+)`", evidence)
+    return next(
+        (span for span in spans if not re.fullmatch(r"[0-9a-f]{7,40}", span.strip())),
+        None,
+    )
+
+
 def full_gate_currency_error(
-    root: Path, commit: str | None, evidence: str
+    root: Path,
+    commit: str | None,
+    evidence: str,
+    *,
+    name: str | None = None,
+    implementation_report: str | None = None,
 ) -> str | None:
-    """A full-gate PASS names its own run at ``commit`` or a checked reusable one."""
+    """A full-gate PASS names its own run at ``commit`` or a checked reusable one.
+
+    With ``implementation_report`` (draft preflight of a new verification), a
+    `reused from` claim must also name the report whose committed full-gate-run-v1
+    record gate-reuse admits for the backticked command, even at ``commit``
+    itself; ``None`` keeps the committed-tree comparison alone.
+    """
     from tools.round_evidence import RoundEvidenceError, full_gate_reuse, git
 
     def resolve(ref: str) -> str | None:
@@ -298,6 +318,10 @@ def full_gate_currency_error(
         measured = resolved[claim[1]]
         if others - {measured}:
             return "reused full-gate PASS must name exactly one measured commit"
+        if implementation_report is not None:
+            return _reused_identity_error(
+                root, measured, verified, evidence, name, implementation_report
+            )
         if measured == verified:
             return None
         reuse = full_gate_reuse(root, measured, verified)
@@ -310,12 +334,60 @@ def full_gate_currency_error(
     )
 
 
+def _reused_identity_error(
+    root: Path,
+    measured: str,
+    verified: str,
+    evidence: str,
+    name: str | None,
+    implementation_report: str,
+) -> str | None:
+    """The identity half of a reuse claim, after the unchanged tree half."""
+    from tools.round_evidence import RoundEvidenceError, full_gate_reuse
+
+    if measured != verified:
+        tree = full_gate_reuse(root, measured, verified)
+        if not tree["reusable"]:
+            return (
+                f"full-gate PASS at {measured} is not current for {verified}: "
+                + "; ".join(tree["reasons"])
+            )
+    if not implementation_report:
+        return (
+            "reused full-gate PASS names no Implementation report whose recorded "
+            "run it reuses"
+        )
+    command = _reused_command(evidence)
+    if command is None:
+        return "reused full-gate PASS names no backticked command"
+    if name is None:
+        return "reused full-gate PASS names no gate"
+    try:
+        reuse = full_gate_reuse(
+            root,
+            measured,
+            verified,
+            implementation_report=implementation_report,
+            gate=name,
+            command=command,
+        )
+    except RoundEvidenceError as error:
+        return f"reused full-gate PASS from {measured} is not admitted: {error}"
+    if reuse["reusable"]:
+        return None
+    return (
+        f"reused full-gate PASS from {measured} is not admitted for {verified}: "
+        + "; ".join(reuse["reasons"])
+    )
+
+
 def verification_global_checks(
     text: str,
     *,
     require_table: bool = False,
     root: Path | None = None,
     commit: str | None = None,
+    implementation_report: str | None = None,
 ) -> tuple[bool, bool, bool]:
     """Read recorded checks, separating bad evidence from a measured failed gate.
 
@@ -324,7 +396,9 @@ def verification_global_checks(
     path runs commands, treats acceptance at-target totals as test-suite totals,
     nor treats an audit's product findings as an incomplete audit. With a
     ``root`` (draft preflight), a full-gate PASS must also be current for the
-    report's own ``commit``; replay of committed reports passes no root.
+    report's own ``commit``; replay of committed reports passes no root. With
+    an ``implementation_report`` too, a reused PASS must match that report's
+    recorded run identity (``""`` names none and refuses a reuse claim).
     """
     lines = _visible(text)
 
@@ -443,7 +517,13 @@ def verification_global_checks(
             if passed and valid is not True:
                 refuse(f"missing or non-passing result evidence for {name}")
             if passed and root is not None and name != "holistic audit":
-                stale = full_gate_currency_error(root, commit, evidence)
+                stale = full_gate_currency_error(
+                    root,
+                    commit,
+                    evidence,
+                    name=name,
+                    implementation_report=implementation_report,
+                )
                 if stale is not None:
                     refuse(f"{name}: {stale}")
             if not passed and valid is True:
@@ -609,14 +689,23 @@ def draft_errors(
                     [*reports, artifact]
                 )
                 errors.extend(carry_errors)
-        moment = _field(_section(lines, "## Verification moment"), "Commit") or ""
+        moment_lines = _section(lines, "## Verification moment")
+        moment = _field(moment_lines, "Commit") or ""
         measured = re.search(r"\b[0-9a-f]{7,40}\b", moment)
+        implementation_report = None
+        if root is not None:
+            named = re.search(
+                r"[^\s`,;()]+\.md",
+                _field(moment_lines, "Implementation report") or "",
+            )
+            implementation_report = named[0] if named else ""
         try:
             verification_global_checks(
                 text,
                 require_table=True,
                 root=root,
                 commit=measured[0] if measured else None,
+                implementation_report=implementation_report,
             )
         except DraftError as error:
             errors.append(str(error))
@@ -626,6 +715,8 @@ def draft_errors(
             reader_adjudication_errors(text, artifact_path=artifact_path, root=root)
         )
         errors.extend(remeasurement_declaration_errors(lines, artifact))
+    if role == "implementation":
+        errors.extend(full_gate_run_errors(text, root))
     # Source/decision templates permit descriptive provenance. Only delivery
     # reports define the repeated exact-path tuple checked here.
     if role in {"implementation", "verification", "outcome"}:
@@ -667,6 +758,42 @@ def draft_errors(
         except (ProjectionRefused, ProtectedAdmissionError) as error:
             errors.append(str(error))
     return list(dict.fromkeys(errors))
+
+
+def full_gate_run_errors(text: str, root: Path | None) -> list[str]:
+    """Named defects of an implementation report's recorded full-gate runs.
+
+    A report that never mentions the section or schema adds nothing; historical
+    reports and a section saying why no run was recorded stay valid. With a
+    root, each record's measured commit must resolve.
+    """
+    from tools.round_evidence import (
+        FULL_GATE_RUN_SCHEMA,
+        FULL_GATE_RUNS_HEADING,
+        RoundEvidenceError,
+        full_gate_records,
+        git,
+    )
+
+    if FULL_GATE_RUN_SCHEMA not in text and FULL_GATE_RUNS_HEADING not in text:
+        return []
+    records, errors = full_gate_records(text)
+    if root is not None:
+        for record in records:
+            try:
+                git(
+                    root,
+                    "rev-parse",
+                    "--verify",
+                    "--end-of-options",
+                    f"{record['measured']}^{{commit}}",
+                )
+            except RoundEvidenceError:
+                errors.append(
+                    f"{FULL_GATE_RUNS_HEADING} record measured {record['measured']} "
+                    "does not resolve to a commit"
+                )
+    return errors
 
 
 def _line(value: object) -> str:

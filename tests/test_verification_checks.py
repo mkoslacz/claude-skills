@@ -3,10 +3,18 @@
 import hashlib
 import json
 import re
+import subprocess
+import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from tools import report_preflight, round_close
+from tests.test_round_evidence import (
+    FULL_GATE_REPORT,
+    GateRunFixture,
+    full_gate_section,
+)
+from tools import report_preflight, round_close, round_evidence
 
 FIXTURES = Path(__file__).parent / "fixtures" / "asystent-round14"
 PREFIX = "i1-alpha-recovery-impl-guide-20260920-1531-verify-report-20260921-"
@@ -495,4 +503,259 @@ class FullGateCurrencyTests(unittest.TestCase):
             report_preflight.verification_global_checks(
                 self.table("no commit named"), require_table=True
             ),
+        )
+
+
+VERIFY_REPORT = "docs/impl-guides/x-verify-report-20260925-1300.md"
+
+
+class FullGateIdentityPreflightTests(GateRunFixture, unittest.TestCase):
+    """Producer -> implementation report -> verifier decision -> draft preflight.
+
+    A reused full-gate PASS is admitted only when the named implementation
+    report, committed at the verified commit, records the same run identity.
+    Nothing on the consumer side reruns the gate or runs the recorded argv:
+    the fixture gate's own counter proves it."""
+
+    def setUp(self):
+        self.build_gate_fixture()
+
+    def produce_and_publish(self, text=None):
+        status, output, error = self.run_gate()
+        self.assertEqual((0, ""), (status, error))
+        self.record = json.loads(output)
+        self.head = self.publish(
+            full_gate_section(self.record) if text is None else text
+        )
+        self.assertEqual(1, self.gate_runs())
+
+    def draft(self, *, report=FULL_GATE_REPORT, command="sh check.sh", reused=None):
+        reused = reused or self.measured[:7]
+        moment = f"## Verification moment\n- **Commit:** `{self.head}`\n"
+        if report is not None:
+            moment += f"- **Implementation report:** `{report}`\n"
+        table = TABLE.replace(
+            "`python3 -m unittest` exit 0; tests 4/4",
+            f"`{command}` exit 0; tests 3/3; reused from `{reused}` per gate-reuse",
+        ).replace(
+            "`./check.sh` exit 0; stages 3/3",
+            f"`./check.sh` exit 0; stages 3/3; run at `{self.head[:7]}`",
+        )
+        return moment + "\n" + table
+
+    def global_errors(self, text):
+        return [
+            error
+            for error in report_preflight.draft_errors(
+                text, artifact_path=VERIFY_REPORT, role="verification", root=self.root
+            )
+            if error.startswith("global-check evidence")
+        ]
+
+    def test_a_recorded_run_travels_from_producer_to_the_verifier_decision(self):
+        self.produce_and_publish()
+        # The verifier's decision: gate-reuse in identity mode, as a real process.
+        process = subprocess.run(
+            [
+                sys.executable,
+                str(
+                    Path(__file__).resolve().parents[1] / "tools" / "round_evidence.py"
+                ),
+                "gate-reuse",
+                "--root",
+                str(self.root),
+                "--measured",
+                self.measured,
+                "--head",
+                self.head,
+                "--implementation-report",
+                FULL_GATE_REPORT,
+                "--gate",
+                "full regression",
+                "--command",
+                "sh check.sh",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(0, process.returncode, process.stderr)
+        decision = json.loads(process.stdout)
+        self.assertEqual("full-gate-reuse-v3", decision["schema"])
+        self.assertEqual([], decision["not_checked"])
+        self.assertEqual(self.record, decision["identity"]["record"])
+        self.assertEqual(1, self.gate_runs())
+        # The verification draft that records that decision passes preflight.
+        self.assertEqual([], self.global_errors(self.draft()))
+        self.assertEqual(
+            (True, True, True),
+            report_preflight.verification_global_checks(
+                self.draft(),
+                require_table=True,
+                root=self.root,
+                commit=self.head,
+                implementation_report=FULL_GATE_REPORT,
+            ),
+        )
+        self.assertEqual(1, self.gate_runs())
+
+    def test_a_reuse_claim_without_the_implementation_report_is_refused(self):
+        self.produce_and_publish()
+        self.assertEqual(
+            [
+                "global-check evidence: full regression: reused full-gate PASS names "
+                "no Implementation report whose recorded run it reuses"
+            ],
+            self.global_errors(self.draft(report=None)),
+        )
+        self.assertEqual(1, self.gate_runs())
+
+    def test_a_reuse_claim_naming_a_different_command_is_refused(self):
+        self.produce_and_publish()
+        self.assertEqual(
+            [
+                "global-check evidence: full regression: reused full-gate PASS from "
+                f"{self.measured} is not admitted for {self.head}: command "
+                "`python3 -m unittest` differs from the recorded argv `sh check.sh`"
+            ],
+            self.global_errors(self.draft(command="python3 -m unittest")),
+        )
+        text = self.draft().replace("`sh check.sh` exit 0", "sh check.sh exit 0")
+        self.assertEqual(
+            [
+                "global-check evidence: full regression: reused full-gate PASS names "
+                "no backticked command"
+            ],
+            self.global_errors(text),
+        )
+        self.assertEqual(1, self.gate_runs())
+
+    def test_a_reuse_claim_at_the_verified_commit_still_needs_its_record(self):
+        self.produce_and_publish()
+        self.assertEqual(
+            [
+                "global-check evidence: full regression: reused full-gate PASS from "
+                f"{self.head} is not admitted for {self.head}: implementation report "
+                f"{FULL_GATE_REPORT} records no `full regression` run at {self.head}"
+            ],
+            self.global_errors(self.draft(reused=self.head[:7])),
+        )
+
+    def test_the_tree_half_refuses_first_with_its_unchanged_message(self):
+        self.produce_and_publish()
+        self.head = self.fixture_commit({"src/app.py": "x = 2\n"})
+        self.assertEqual(
+            [
+                "global-check evidence: full regression: full-gate PASS at "
+                f"{self.measured} is not current for {self.head}: gate input "
+                "changed: src/app.py"
+            ],
+            self.global_errors(self.draft()),
+        )
+        self.assertEqual(1, self.gate_runs())
+
+    def test_a_gateless_or_unreadable_request_is_named(self):
+        self.produce_and_publish()
+        evidence_cell = f"`sh check.sh` exit 0; reused from `{self.measured}`"
+        self.assertEqual(
+            "reused full-gate PASS names no gate",
+            report_preflight.full_gate_currency_error(
+                self.root,
+                self.head,
+                evidence_cell,
+                implementation_report=FULL_GATE_REPORT,
+            ),
+        )
+        self.assertEqual(
+            f"reused full-gate PASS from {self.measured} is not admitted for "
+            f"{self.head}: gate 'holistic audit' is not one of full regression, "
+            "quality gates, acceptance sweep; implementation report "
+            f"{FULL_GATE_REPORT} records no `holistic audit` run at {self.measured}",
+            report_preflight.full_gate_currency_error(
+                self.root,
+                self.head,
+                evidence_cell,
+                name="holistic audit",
+                implementation_report=FULL_GATE_REPORT,
+            ),
+        )
+        # A consumer error raised inside the reuse check is returned by name.
+        with patch.object(
+            round_evidence,
+            "full_gate_reuse",
+            side_effect=round_evidence.RoundEvidenceError("probe refused"),
+        ):
+            self.assertEqual(
+                f"reused full-gate PASS from {self.measured} is not admitted: "
+                "probe refused",
+                report_preflight.full_gate_currency_error(
+                    self.root,
+                    self.measured,
+                    f"`sh check.sh` exit 0; reused from `{self.measured}`",
+                    name="full regression",
+                    implementation_report=FULL_GATE_REPORT,
+                ),
+            )
+
+    def test_history_stays_readable_while_a_new_draft_is_refused(self):
+        self.produce_and_publish("# Implementation report\n\nFinal tests: 3.\n")
+        committed = self.draft()
+        # The resume reader of committed history passes no root: unchanged.
+        self.assertEqual(
+            (True, True, True),
+            report_preflight.verification_global_checks(committed),
+        )
+        # So does draft preflight without a root: no Implementation report is read.
+        self.assertEqual(
+            [],
+            [
+                error
+                for error in report_preflight.draft_errors(
+                    committed, artifact_path=VERIFY_REPORT, role="verification"
+                )
+                if error.startswith("global-check evidence")
+            ],
+        )
+        self.assertEqual(
+            [
+                "global-check evidence: full regression: reused full-gate PASS from "
+                f"{self.measured} is not admitted for {self.head}: implementation "
+                f"report {FULL_GATE_REPORT} records no `full regression` run at "
+                f"{self.measured}"
+            ],
+            self.global_errors(committed),
+        )
+
+    def implementation_errors(self, text, root=None):
+        return [
+            error
+            for error in report_preflight.draft_errors(
+                text, artifact_path=FULL_GATE_REPORT, role="implementation", root=root
+            )
+            if "Full-gate runs" in error
+        ]
+
+    def test_an_implementation_report_s_recorded_runs_are_checked_only_when_present(
+        self,
+    ):
+        record = self.recorded_run()
+        for text in (
+            "# Implementation report\n\nFinal tests: 3.\n",
+            "# Implementation report\n\n## Full-gate runs\n\nnone — not run here\n",
+            full_gate_section(record),
+        ):
+            with self.subTest(text=text[:60]):
+                self.assertEqual([], self.implementation_errors(text, self.root))
+        malformed = full_gate_section({**record, "log_bytes": -1})
+        self.assertEqual(
+            ["## Full-gate runs record 1: log_bytes must be a non-negative integer"],
+            self.implementation_errors(malformed),
+        )
+        unknown = full_gate_section({**record, "measured": "1" * 40})
+        self.assertEqual([], self.implementation_errors(unknown))
+        self.assertEqual(
+            [
+                f"## Full-gate runs record measured {'1' * 40} does not resolve to a commit"
+            ],
+            self.implementation_errors(unknown, self.root),
         )

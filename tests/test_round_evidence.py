@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import ast
 import copy
+import hashlib
 import inspect
+import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -2666,6 +2669,973 @@ class FullGateReuseTests(unittest.TestCase):
         self.assertEqual(
             [f"measured {'0' * 40!r} does not resolve to a commit"], result["reasons"]
         )
+
+
+FULL_GATE_REPORT = "docs/impl-guides/x-impl-report-20260925-1200.md"
+FIXTURE_PYTHON_ANSWER = {
+    "version": "3.99.0 (fixture interpreter)",
+    "distributions": ["alpha==1.0", "beta==2.0"],
+}
+
+
+def full_gate_section(*records: object, prose: str = "The integrated run.") -> str:
+    """An implementation report whose ``## Full-gate runs`` holds ``records``."""
+    fences = "".join(
+        "```json\n"
+        + (item if isinstance(item, str) else evidence.canonical_json(item)).rstrip(
+            "\n"
+        )
+        + "\n```\n\n"
+        for item in records
+    )
+    return f"# Implementation report\n\n{evidence.FULL_GATE_RUNS_HEADING}\n\n{prose}\n\n{fences}"
+
+
+class GateRunFixture:
+    """A small repository whose gate and fake Python count their own runs.
+
+    Both counters live outside the repository, so an invocation is a real
+    reading and never dirties the measured tree. The fake Python answers the
+    identity snippet from a JSON file a test rewrites to simulate drift; the
+    fixture tool is an executable outside the tree whose bytes a test rewrites.
+    Not a TestCase, so importing it never re-runs these tests elsewhere.
+    """
+
+    root: Path
+    measured: str
+
+    def build_gate_fixture(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        base = Path(os.path.realpath(directory.name))
+        self.root = base / "repo"
+        self.outside = base / "outside"
+        self.bin = base / "bin"
+        for path in (self.root, self.outside, self.bin):
+            path.mkdir()
+        self.counter = self.outside / "gate-runs"
+        self.python_counter = self.outside / "python-runs"
+        self.answer = self.outside / "python-answer.json"
+        self.answer.write_text(json.dumps(FIXTURE_PYTHON_ANSWER))
+        self.python = self.bin / "python3.99"
+        self.python.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"$0\" >> '{self.python_counter}'\n"
+            f"cat '{self.answer}'\n"
+        )
+        self.tool = self.bin / "fixture-tool"
+        self.tool.write_text("#!/bin/sh\nexit 0\n")
+        for script in (self.python, self.tool):
+            script.chmod(0o755)
+        environment = patch.dict(
+            os.environ,
+            {"PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}"},
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        # The drift tests set selectors themselves; the host's are never read.
+        os.environ.pop("TZ", None)
+        self.logs = 0
+        self.fixture_git("init", "-q")
+        self.fixture_git("config", "user.email", "test@example.invalid")
+        self.fixture_git("config", "user.name", "fixture")
+        count = f"printf 'run\\n' >> '{self.counter}'\n"
+        self.measured = self.fixture_commit(
+            {
+                "check.sh": count + "echo 'Ran 3 tests'\necho OK\n",
+                "fail.sh": count + "echo FAILED\nexit 1\n",
+                "dirty.sh": count + "touch left-behind.txt\n",
+                "src/app.py": "x = 1\n",
+                BOUNDARY: boundary("docs/impl-guides/"),
+            }
+        )
+
+    def fixture_git(self, *args: str) -> str:
+        return evidence.git(self.root, *args).decode().strip()
+
+    def fixture_commit(self, files: dict[str, str]) -> str:
+        for path, text in files.items():
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text)
+        self.fixture_git("add", "-A")
+        self.fixture_git("commit", "-qm", "step")
+        return self.fixture_git("rev-parse", "HEAD")
+
+    @staticmethod
+    def runs(counter: Path) -> int:
+        return len(counter.read_text().splitlines()) if counter.exists() else 0
+
+    def gate_runs(self) -> int:
+        return self.runs(self.counter)
+
+    def next_log(self) -> Path:
+        self.logs += 1
+        return self.outside / f"gate-{self.logs}.log"
+
+    def run_gate(
+        self,
+        *extra: str,
+        argv: tuple[str, ...] = ("sh", "check.sh"),
+        log: Path | None = None,
+    ) -> tuple[int, str, str]:
+        arguments = [
+            "gate-run",
+            "--root",
+            str(self.root),
+            "--gate",
+            "full regression",
+            "--executable",
+            "fixture-tool",
+            "--python",
+            "python3.99",
+            *extra,
+            "--log",
+            str(log if log is not None else self.next_log()),
+            "--",
+            *argv,
+        ]
+        with (
+            redirect_stdout(io.StringIO()) as output,
+            redirect_stderr(io.StringIO()) as error,
+        ):
+            status = evidence.main(arguments)
+        return status, output.getvalue(), error.getvalue()
+
+    def recorded_run(self) -> dict:
+        status, output, error = self.run_gate()
+        assert status == 0, error
+        return json.loads(output)
+
+    def publish(self, text: str, path: str = FULL_GATE_REPORT) -> str:
+        return self.fixture_commit({path: text})
+
+    def reuse_cli(self, *args: str) -> tuple[int, str, str]:
+        with (
+            redirect_stdout(io.StringIO()) as output,
+            redirect_stderr(io.StringIO()) as error,
+        ):
+            status = evidence.main(["gate-reuse", "--root", str(self.root), *args])
+        return status, output.getvalue(), error.getvalue()
+
+
+class FullGateRunTests(GateRunFixture, unittest.TestCase):
+    """The producer records the identity of the real completed run."""
+
+    def setUp(self) -> None:
+        self.build_gate_fixture()
+
+    def test_a_clean_run_records_its_real_identity(self) -> None:
+        log = self.next_log()
+        with patch.dict(
+            os.environ, {"TZ": "Mars/Olympus-clear", "FIXTURE_SELECTOR": "clear-xyz"}
+        ):
+            status, output, error = self.run_gate("--env", "FIXTURE_SELECTOR", log=log)
+        self.assertEqual((0, ""), (status, error))
+        record = json.loads(output)
+        self.assertEqual(evidence.canonical_json(record), output)
+        self.assertEqual(set(evidence.FULL_GATE_RUN_KEYS), set(record))
+        self.assertEqual(1, self.gate_runs())
+        self.assertEqual(self.fixture_git("rev-parse", "HEAD"), record["measured"])
+        self.assertEqual(self.measured, record["measured"])
+        self.assertEqual(["full regression"], record["gates"])
+        self.assertEqual(["sh", "check.sh"], record["argv"])
+        self.assertEqual(0, record["exit"])
+        data = log.read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(), record["log_sha256"])
+        self.assertEqual(len(data), record["log_bytes"])
+        self.assertEqual("OK", record["last_line"])
+        self.assertLessEqual(record["started_at"], record["ended_at"])
+        self.assertEqual({"sh", "fixture-tool"}, set(record["executables"]))
+        self.assertEqual(
+            {
+                "path": str(self.tool),
+                "sha256": hashlib.sha256(self.tool.read_bytes()).hexdigest(),
+            },
+            record["executables"]["fixture-tool"],
+        )
+        rows = "\n".join(FIXTURE_PYTHON_ANSWER["distributions"])
+        self.assertEqual(
+            {
+                "python3.99": {
+                    "path": str(self.python),
+                    "version": FIXTURE_PYTHON_ANSWER["version"],
+                    "distributions": 2,
+                    "distributions_sha256": hashlib.sha256(rows.encode()).hexdigest(),
+                }
+            },
+            record["pythons"],
+        )
+        self.assertEqual(1, self.runs(self.python_counter))
+        self.assertEqual(
+            sorted({*evidence.FULL_GATE_ENVIRONMENT, "FIXTURE_SELECTOR"}),
+            sorted(record["environment"]),
+        )
+        self.assertEqual(
+            "sha256:" + hashlib.sha256(b"clear-xyz").hexdigest(),
+            record["environment"]["FIXTURE_SELECTOR"],
+        )
+        for value in ("Mars/Olympus-clear", "clear-xyz"):
+            self.assertNotIn(value, output)
+        # The record is exactly what the parser admits back.
+        self.assertEqual(
+            ([record], []), evidence.full_gate_records(full_gate_section(record))
+        )
+        # The public script, as a real subprocess, produces the same shape.
+        process = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools" / "round_evidence.py"),
+                "gate-run",
+                "--root",
+                str(self.root),
+                "--gate",
+                "quality gates",
+                "--gate",
+                "full regression",
+                "--log",
+                str(self.next_log()),
+                "--",
+                "sh",
+                "check.sh",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(0, process.returncode, process.stderr)
+        self.assertEqual(
+            ["full regression", "quality gates"], json.loads(process.stdout)["gates"]
+        )
+        self.assertEqual(2, self.gate_runs())
+
+    def test_a_failing_gate_is_recorded_and_exits_1(self) -> None:
+        status, output, error = self.run_gate(argv=("sh", "fail.sh"))
+        self.assertEqual((1, ""), (status, error))
+        record = json.loads(output)
+        self.assertEqual(1, record["exit"])
+        self.assertEqual("FAILED", record["last_line"])
+        self.assertEqual(1, self.gate_runs())
+
+    def test_an_unclean_checkout_never_runs_the_gate(self) -> None:
+        (self.root / "stray.txt").write_text("untracked\n")
+        status, output, error = self.run_gate()
+        self.assertEqual((1, ""), (status, output))
+        self.assertIn(
+            "round evidence blocked: the checkout is not clean, so a gate run would "
+            "not measure a commit: stray.txt",
+            error,
+        )
+        self.assertEqual(0, self.gate_runs())
+
+    def test_a_gate_that_dirties_the_checkout_is_refused_after_the_run(self) -> None:
+        status, output, error = self.run_gate(argv=("sh", "dirty.sh"))
+        self.assertEqual((1, ""), (status, output))
+        self.assertIn(
+            "the gate (exit 0) changed the checkout; its run does not measure "
+            f"{self.measured}",
+            error,
+        )
+        self.assertIn("left-behind.txt", error)
+        self.assertEqual(1, self.gate_runs())
+
+    def test_a_gate_that_moves_head_is_refused_after_the_run(self) -> None:
+        self.fixture_commit(
+            {
+                "move.sh": f"printf 'run\\n' >> '{self.counter}'\ngit commit -q --allow-empty -m moved\n"
+            }
+        )
+        status, output, error = self.run_gate(argv=("sh", "move.sh"))
+        self.assertEqual((1, ""), (status, output))
+        self.assertIn("HEAD is now", error)
+        self.assertEqual(1, self.gate_runs())
+
+    def test_every_argument_refusal_runs_nothing(self) -> None:
+        inside = self.root / "gate.log"
+        existing = self.outside / "existing.log"
+        existing.write_text("old\n")
+        cases = {
+            "secret-looking env": (("--env", "GITHUB_TOKEN"), {}, "looks secret"),
+            "session env": (("--env", "MY_SESSION_ID"), {}, "looks secret"),
+            "not a variable": (("--env", "1BAD"), {}, "is not a variable name"),
+            "log inside root": ((), {"log": inside}, "lies inside the repository"),
+            "log exists": ((), {"log": existing}, "already exists"),
+            "log directory missing": (
+                (),
+                {"log": self.outside / "missing" / "x.log"},
+                "does not exist",
+            ),
+            "python not named like an interpreter": (
+                ("--python", str(self.tool)),
+                {},
+                "is not named like a Python interpreter",
+            ),
+            "unknown gate": (("--gate", "smoke"), {}, "is not one of"),
+            "repeated gate": (("--gate", "full regression"), {}, "repeats a --gate"),
+            "no argv": ((), {"argv": ()}, "needs the gate argv after --"),
+            "missing executable": (
+                ("--executable", "no-such-tool-anywhere"),
+                {},
+                "does not resolve on PATH",
+            ),
+            "escaping executable": (
+                ("--executable", "src/../../bin/fixture-tool"),
+                {},
+                "is not a bare name, an absolute path or a contained "
+                "repository-relative path",
+            ),
+            "directory executable": (
+                ("--executable", "src/"),
+                {},
+                "does not resolve to an existing regular file",
+            ),
+            "absolute executable missing": (
+                ("--executable", "/no/such/file"),
+                {},
+                "does not resolve to an existing regular file",
+            ),
+            "python traversal": (
+                ("--python", "../bin/python3.99"),
+                {},
+                "is not a bare name, an absolute path or a contained "
+                "repository-relative path",
+            ),
+        }
+        for case, (extra, options, message) in cases.items():
+            with self.subTest(case=case):
+                status, output, error = self.run_gate(*extra, **options)
+                self.assertEqual((1, ""), (status, output))
+                self.assertIn(message, error)
+                self.assertEqual(0, self.gate_runs())
+        self.assertFalse(inside.exists())
+
+    def test_a_virtual_environment_interpreter_is_probed_through_its_own_path(
+        self,
+    ) -> None:
+        # A repository-relative venv interpreter is a symlink whose real path
+        # leaves the repository. It is admitted, started through the symlink (the
+        # path that selects the environment, as the gate starts it) and recorded
+        # by its real path; `..` in the name stays refused above.
+        venv = self.root / ".venv" / "bin"
+        venv.mkdir(parents=True)
+        os.symlink(self.python, venv / "python")
+        self.fixture_commit({".gitignore": ".venv/\n"})
+        status, output, error = self.run_gate("--python", ".venv/bin/python")
+        self.assertEqual(0, status, error)
+        record = json.loads(output)
+        self.assertEqual(
+            str(self.python), record["pythons"][".venv/bin/python"]["path"]
+        )
+        self.assertEqual(
+            str(venv / "python"), self.python_counter.read_text().splitlines()[-1]
+        )
+
+    def test_a_python_that_does_not_answer_the_probe_is_refused(self) -> None:
+        answers = {
+            "not JSON": ("#!/bin/sh\necho nope\n", "Expecting value"),
+            "wrong shape": ("#!/bin/sh\necho '{\"version\": 3}'\n", "answered no"),
+            "non-zero exit": ("#!/bin/sh\nexit 3\n", "exited 3"),
+        }
+        for case, (script, message) in answers.items():
+            with self.subTest(case=case):
+                self.python.write_text(script)
+                status, output, error = self.run_gate()
+                self.assertEqual((1, ""), (status, output))
+                self.assertIn("python 'python3.99' did not answer", error)
+                self.assertIn(message, error)
+                self.assertEqual(0, self.gate_runs())
+        self.python.write_text("#!/bin/sh\nexec sleep 5\n")
+        with patch.object(evidence, "FULL_GATE_PYTHON_TIMEOUT", 0.2):
+            status, _output, error = self.run_gate()
+        self.assertEqual(1, status)
+        self.assertIn("timed out", error)
+
+    def test_the_real_identity_snippet_answers_for_a_real_interpreter(self) -> None:
+        name = Path(sys.executable).name
+        with patch.dict(
+            os.environ,
+            {"PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"},
+        ):
+            identity = evidence.full_gate_identity(self.root, [], [name], [])
+        entry = identity["pythons"][name]
+        self.assertEqual(sys.version, entry["version"])
+        self.assertGreater(entry["distributions"], 0)
+        self.assertEqual(os.path.realpath(sys.executable), entry["path"])
+
+    def test_a_relative_path_entry_resolves_as_the_gate_s_child_does(self) -> None:
+        # A relative PATH entry is relative to the gate's cwd, the root, never to
+        # the producer's own cwd; the recorded tool is the one that actually ran.
+        tool = self.root / "tbin" / "tool"
+        tool.parent.mkdir()
+        tool.write_text(
+            f"#!/bin/sh\nprintf 'run\\n' >> '{self.counter}'\necho REPO-TOOL\n"
+        )
+        tool.chmod(0o755)
+        self.fixture_commit({})
+        with patch.dict(os.environ, {"PATH": f"tbin{os.pathsep}{os.environ['PATH']}"}):
+            status, output, error = self.run_gate(argv=("tool",))
+        self.assertEqual(0, status, error)
+        record = json.loads(output)
+        self.assertEqual("REPO-TOOL", record["last_line"])
+        self.assertEqual(
+            {
+                "path": "tbin/tool",
+                "sha256": hashlib.sha256(tool.read_bytes()).hexdigest(),
+            },
+            record["executables"]["tool"],
+        )
+
+    def test_an_interpreter_that_starts_the_gate_is_recorded_as_a_python(
+        self,
+    ) -> None:
+        # Its base binary's hash alone would admit a changed virtual environment.
+        record = evidence.full_gate_run(
+            self.root,
+            ["full regression"],
+            ["python3.99", "-c", "pass"],
+            log=self.next_log(),
+        )
+        self.assertEqual(0, record["exit"])
+        self.assertIn("python3.99", record["pythons"])
+        self.assertIn("python3.99", record["executables"])
+        self.assertEqual(
+            ([record], []), evidence.full_gate_records(full_gate_section(record))
+        )
+
+    def test_the_identity_probe_never_imports_from_the_repository(self) -> None:
+        # A repository module named like the snippet's imports never runs, and
+        # never breaks the probe, because the probe starts from an empty directory.
+        marker = self.outside / "shadow-ran"
+        self.fixture_commit({"json.py": f"open({str(marker)!r}, 'w').write('ran')\n"})
+        name = Path(sys.executable).name
+        with patch.dict(
+            os.environ,
+            {"PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"},
+        ):
+            identity = evidence.full_gate_identity(self.root, [], [name], [])
+        self.assertEqual(sys.version, identity["pythons"][name]["version"])
+        self.assertFalse(marker.exists())
+
+    def test_a_long_last_line_is_truncated_to_a_record_its_reader_accepts(
+        self,
+    ) -> None:
+        line = "a" * (evidence.FULL_GATE_LAST_LINE - 1) + " tail"
+        self.fixture_commit({"long.sh": f"echo '{line}'\n"})
+        status, output, error = self.run_gate(argv=("sh", "long.sh"))
+        self.assertEqual(0, status, error)
+        record = json.loads(output)
+        self.assertEqual("a" * (evidence.FULL_GATE_LAST_LINE - 1), record["last_line"])
+        self.assertEqual(
+            ([record], []), evidence.full_gate_records(full_gate_section(record))
+        )
+
+    def test_a_relative_root_locates_the_same_repository_files(self) -> None:
+        venv = self.root / ".venv" / "bin"
+        venv.mkdir(parents=True)
+        os.symlink(self.python, venv / "python")
+        self.fixture_commit({".gitignore": ".venv/\n"})
+        with contextlib.chdir(self.root.parent):
+            identity = evidence.full_gate_identity(
+                Path(self.root.name), ["./check.sh"], [".venv/bin/python"], []
+            )
+        self.assertEqual("check.sh", identity["executables"]["./check.sh"]["path"])
+        self.assertEqual(
+            str(self.python), identity["pythons"][".venv/bin/python"]["path"]
+        )
+
+    def test_a_log_inside_the_repository_is_refused_whatever_its_spelling(
+        self,
+    ) -> None:
+        # By file identity: on a case-insensitive volume the re-cased directory
+        # is the repository itself; elsewhere it does not exist. Either refuses.
+        recased = self.root.parent / self.root.name.upper() / "gate.log"
+        status, output, error = self.run_gate(log=recased)
+        self.assertEqual((1, ""), (status, output))
+        self.assertRegex(error, "lies inside the repository|does not exist")
+        self.assertEqual(0, self.gate_runs())
+
+    def test_a_gate_that_cannot_start_is_refused_and_leaves_no_log(self) -> None:
+        log = self.next_log()
+        status, output, error = self.run_gate(argv=("src/app.py",), log=log)
+        self.assertEqual((1, ""), (status, output))
+        self.assertIn("gate 'src/app.py' did not start", error)
+        self.assertFalse(log.exists())
+        self.assertEqual(0, self.gate_runs())
+
+    def test_the_public_functions_refuse_by_name_without_the_cli(self) -> None:
+        cases = {
+            "empty executable name": (
+                lambda: evidence.full_gate_identity(self.root, [""], [], []),
+                "executable name must be a non-empty string",
+            ),
+            "python not named like an interpreter": (
+                lambda: evidence.full_gate_identity(
+                    self.root, [], [str(self.tool)], []
+                ),
+                "is not named like a Python interpreter",
+            ),
+            "secret selector": (
+                lambda: evidence.full_gate_identity(
+                    self.root, [], [], ["DEPLOY_PASSWORD"]
+                ),
+                "environment selector DEPLOY_PASSWORD looks secret",
+            ),
+            "no gate": (
+                lambda: evidence.full_gate_run(
+                    self.root, (), ["sh", "check.sh"], log=self.next_log()
+                ),
+                "gate-run needs at least one --gate",
+            ),
+        }
+        for case, (call, message) in cases.items():
+            with (
+                self.subTest(case=case),
+                self.assertRaisesRegex(evidence.RoundEvidenceError, message),
+            ):
+                call()
+        self.assertEqual(0, self.gate_runs())
+        self.assertEqual(0, self.runs(self.python_counter))
+
+
+def full_gate_record(**changes: object) -> dict:
+    """A well-formed synthetic record, for the parser alone."""
+    record = {
+        "schema": "full-gate-run-v1",
+        "gates": ["full regression"],
+        "argv": ["sh", "check.sh"],
+        "measured": "a" * 40,
+        "exit": 0,
+        "started_at": "2026-09-25T10:00:00Z",
+        "ended_at": "2026-09-25T10:05:00Z",
+        "log_sha256": "b" * 64,
+        "log_bytes": 10,
+        "last_line": "OK",
+        "executables": {"sh": {"path": "/bin/sh", "sha256": "c" * 64}},
+        "pythons": {
+            "python3": {
+                "path": "/usr/bin/python3",
+                "version": "3.14.0",
+                "distributions": 2,
+                "distributions_sha256": "d" * 64,
+            }
+        },
+        "environment": dict.fromkeys(evidence.FULL_GATE_ENVIRONMENT),
+    }
+    record.update(changes)
+    return record
+
+
+class FullGateRecordTests(unittest.TestCase):
+    """The parser admits only exact full-gate-run-v1 records, each by name."""
+
+    def test_a_valid_record_among_prose_is_admitted(self) -> None:
+        record = full_gate_record()
+        text = (
+            full_gate_section(record, prose="Recorded by gate-run.")
+            + "```text\n## not a heading\n```\n\n## Next section\n\n"
+            + "```json\n{}\n```\n"
+        )
+        self.assertEqual(([record], []), evidence.full_gate_records(text))
+
+    def test_an_absent_section_or_a_reasoned_none_adds_nothing(self) -> None:
+        self.assertEqual(([], []), evidence.full_gate_records("# report\n"))
+        self.assertEqual(
+            ([], []),
+            evidence.full_gate_records(
+                f"{evidence.FULL_GATE_RUNS_HEADING}\n\nnone — the gate was not run\n"
+            ),
+        )
+
+    def test_each_malformed_record_is_one_named_error(self) -> None:
+        valid = evidence.canonical_json(full_gate_record()).strip()
+        environment = dict.fromkeys(evidence.FULL_GATE_ENVIRONMENT)
+        cases = {
+            "extra key": (full_gate_record(extra=1), "unexpected extra"),
+            "missing key": (
+                {k: v for k, v in full_gate_record().items() if k != "exit"},
+                "missing exit",
+            ),
+            "duplicate key": (valid[:-1] + ',"exit":1}', "repeats a key"),
+            "NaN": (valid.replace('"exit":0', '"exit":NaN'), "non-JSON constant NaN"),
+            "not JSON": ("{", "Expecting property name"),
+            "not an object": ("[]", "is not a JSON object"),
+            "wrong schema": (full_gate_record(schema="full-gate-run-v2"), "schema"),
+            "short measured": (full_gate_record(measured="a" * 39), "measured"),
+            "unsorted gates": (
+                full_gate_record(gates=["quality gates", "full regression"]),
+                "gates",
+            ),
+            "unknown gate": (full_gate_record(gates=["smoke"]), "gates"),
+            "empty argv": (full_gate_record(argv=[]), "argv"),
+            "empty argv member": (full_gate_record(argv=["sh", ""]), "argv"),
+            "boolean exit": (full_gate_record(exit=True), "exit"),
+            "local instant": (
+                full_gate_record(started_at="2026-09-25 10:00:00"),
+                "started_at",
+            ),
+            "impossible instant": (
+                full_gate_record(ended_at="2026-02-30T10:00:00Z"),
+                "ended_at",
+            ),
+            "ended first": (
+                full_gate_record(ended_at="2026-09-25T09:00:00Z"),
+                "precedes",
+            ),
+            "short log digest": (full_gate_record(log_sha256="b" * 63), "log_sha256"),
+            "negative log bytes": (full_gate_record(log_bytes=-1), "log_bytes"),
+            "long last line": (full_gate_record(last_line="x" * 241), "last_line"),
+            "unstripped last line": (full_gate_record(last_line=" x"), "last_line"),
+            "argv[0] unrecorded": (full_gate_record(executables={}), "argv[0]"),
+            "escaping executable path": (
+                full_gate_record(
+                    executables={"sh": {"path": "../bin/sh", "sha256": "c" * 64}}
+                ),
+                "recorded path",
+            ),
+            "python not named like an interpreter": (
+                full_gate_record(
+                    pythons={"/usr/bin/sh": full_gate_record()["pythons"]["python3"]}
+                ),
+                "interpreter's bare, absolute or repository-relative name",
+            ),
+            "interpreter gate without its python": (
+                full_gate_record(
+                    argv=["python3", "-m", "pytest"],
+                    executables={"python3": {"path": "/x", "sha256": "c" * 64}},
+                    pythons={},
+                ),
+                "an interpreter that starts the gate must be one of pythons",
+            ),
+            "python missing distributions": (
+                full_gate_record(pythons={"python3": {"path": "/x", "version": "3"}}),
+                "distributions_sha256",
+            ),
+            "pythons not an object": (full_gate_record(pythons=[]), "pythons"),
+            "environment not an object": (
+                full_gate_record(environment=[]),
+                "environment must be an object",
+            ),
+            "missing selector": (
+                full_gate_record(
+                    environment={k: v for k, v in environment.items() if k != "PATH"}
+                ),
+                "omits the code-owned selectors PATH",
+            ),
+            "value in clear": (
+                full_gate_record(environment={**environment, "TZ": "UTC"}),
+                "never a value",
+            ),
+            "secret selector": (
+                full_gate_record(environment={**environment, "API_KEY": None}),
+                "looks secret",
+            ),
+        }
+        for case, (record, message) in cases.items():
+            with self.subTest(case=case):
+                records, errors = evidence.full_gate_records(full_gate_section(record))
+                self.assertEqual([], records)
+                self.assertEqual(1, len(errors), errors)
+                self.assertTrue(
+                    errors[0].startswith(
+                        f"{evidence.FULL_GATE_RUNS_HEADING} record 1: "
+                    ),
+                    errors,
+                )
+                self.assertIn(message, errors[0])
+
+    def test_structural_defects_are_named(self) -> None:
+        valid = full_gate_record()
+        records, errors = evidence.full_gate_records(
+            full_gate_section(valid, full_gate_record(exit="0"))
+        )
+        self.assertEqual([valid], records)
+        self.assertEqual(
+            [f"{evidence.FULL_GATE_RUNS_HEADING} record 2: exit must be an integer"],
+            errors,
+        )
+        # CommonMark runs an unclosed fence to the end of the document, so its
+        # body is read as the record a reader sees, and refused by name.
+        unclosed = f"{evidence.FULL_GATE_RUNS_HEADING}\n\n```json\n{{}}\n"
+        records, errors = evidence.full_gate_records(unclosed)
+        self.assertEqual([], records)
+        self.assertEqual(1, len(errors), errors)
+        self.assertIn(
+            "record 1: must hold exactly the full-gate-run-v1 keys", errors[0]
+        )
+        twice = full_gate_section(valid) + full_gate_section(valid)
+        self.assertEqual(
+            ([], [f"{evidence.FULL_GATE_RUNS_HEADING} appears 2 times"]),
+            evidence.full_gate_records(twice),
+        )
+
+    def test_only_what_a_reader_sees_is_a_record(self) -> None:
+        fence = "```json\n" + json.dumps(full_gate_record()) + "\n```"
+        heading = evidence.FULL_GATE_RUNS_HEADING
+        hidden = {
+            "inside an HTML comment": f"{heading}\n\n<!--\n{fence}\n-->\n",
+            "quoted in a longer fence": f"{heading}\n\n````text\n{fence}\n````\n",
+            "indented code block": f"{heading}\n\n"
+            + "\n".join("    " + line for line in fence.splitlines())
+            + "\n",
+            "inside a quote": f"{heading}\n\n"
+            + "\n".join("> " + line for line in fence.splitlines())
+            + "\n",
+            "under a later section": f"{heading}\n\nnone\n\n## Next\n\n{fence}\n",
+        }
+        for case, text in hidden.items():
+            with self.subTest(case=case):
+                self.assertEqual(([], []), evidence.full_gate_records(text))
+        tilde = fence.replace("```json", "~~~json").replace("\n```", "\n~~~")
+        visible = {
+            "closing hashes on the heading": f"{heading} ##\n\n{fence}\n",
+            "tilde fence": f"{heading}\n\n{tilde}\n",
+            "a heading line inside another fence": (
+                f"{heading}\n\n```text\n## not a section\n```\n\n{fence}\n"
+            ),
+        }
+        for case, text in visible.items():
+            with self.subTest(case=case):
+                self.assertEqual(
+                    ([full_gate_record()], []), evidence.full_gate_records(text)
+                )
+
+
+class FullGateIdentityReuseTests(GateRunFixture, unittest.TestCase):
+    """The consumer compares the recorded identity; it never reruns the gate
+    and never runs the recorded argv."""
+
+    def setUp(self) -> None:
+        self.build_gate_fixture()
+        self.record = self.recorded_run()
+        self.head = self.publish(full_gate_section(self.record))
+        self.assertEqual(1, self.gate_runs())
+
+    def reuse(self, **changes: str) -> dict:
+        options = {
+            "implementation_report": FULL_GATE_REPORT,
+            "gate": "full regression",
+            "command": "sh check.sh",
+        }
+        options.update(changes)
+        head = options.pop("head", self.head)
+        return evidence.full_gate_reuse(self.root, self.measured, head, **options)
+
+    def assert_refused(self, result: dict, message: str) -> None:
+        self.assertFalse(result["reusable"])
+        self.assertTrue(
+            any(message in reason for reason in result["reasons"]), result["reasons"]
+        )
+        self.assertEqual(1, self.gate_runs())
+
+    def test_the_recorded_run_is_reused_without_running_anything(self) -> None:
+        status, output, error = self.reuse_cli(
+            "--measured",
+            self.measured[:7],
+            "--head",
+            self.head,
+            "--implementation-report",
+            FULL_GATE_REPORT,
+            "--gate",
+            "full regression",
+            "--command",
+            "sh check.sh",
+        )
+        self.assertEqual((0, ""), (status, error))
+        result = json.loads(output)
+        self.assertEqual("full-gate-reuse-v3", result["schema"])
+        self.assertTrue(result["reusable"])
+        self.assertEqual([], result["not_checked"])
+        self.assertEqual(
+            "committed trees and the recorded run identity", result["compares"]
+        )
+        self.assertEqual([FULL_GATE_REPORT], result["changed_declared_unread"])
+        self.assertEqual(
+            {
+                "report": FULL_GATE_REPORT,
+                "gate": "full regression",
+                "argv": ["sh", "check.sh"],
+                "record": self.record,
+                "mismatches": [],
+            },
+            result["identity"],
+        )
+        self.assertEqual(1, self.gate_runs())
+        # Without the identity flags the v2 output is unchanged.
+        status, output, _ = self.reuse_cli("--measured", self.measured)
+        self.assertEqual(0, status)
+        self.assertEqual("full-gate-reuse-v2", json.loads(output)["schema"])
+        self.assertEqual(1, self.gate_runs())
+
+    def test_a_changed_gate_input_refuses_before_identity_is_read(self) -> None:
+        changed = self.fixture_commit({"src/app.py": "x = 2\n"})
+        tree = evidence.full_gate_reuse(self.root, self.measured, changed)
+        result = self.reuse(head=changed)
+        self.assertEqual(tree, result)
+        self.assertEqual(["gate input changed: src/app.py"], result["reasons"])
+        self.assertNotIn("identity", result)
+        self.assert_refused(result, "src/app.py")
+
+    def test_a_different_command_is_refused(self) -> None:
+        self.assert_refused(
+            self.reuse(command="sh check.sh --fast"),
+            "command `sh check.sh --fast` differs from the recorded argv `sh check.sh`",
+        )
+        self.assert_refused(
+            self.reuse(command="sh 'unterminated"), "does not split into an argv"
+        )
+        self.assert_refused(self.reuse(command="  "), "does not split into an argv")
+
+    def test_environment_selector_drift_is_named_without_its_value(self) -> None:
+        with patch.dict(os.environ, {"TZ": "Pacific/Drift-value"}):
+            result = self.reuse()
+        self.assert_refused(
+            result,
+            "environment selector TZ differs from the recorded run "
+            "(recorded unset, now set)",
+        )
+        self.assertNotIn("Pacific/Drift-value", json.dumps(result))
+
+    def test_executable_byte_drift_is_refused(self) -> None:
+        # The same bytes resolved from another directory are another executable.
+        elsewhere = self.outside / "other-bin"
+        elsewhere.mkdir()
+        shutil.copy2(self.tool, elsewhere / "fixture-tool")
+        with patch.dict(
+            os.environ, {"PATH": f"{elsewhere}{os.pathsep}{os.environ['PATH']}"}
+        ):
+            result = self.reuse()
+        self.assert_refused(
+            result,
+            f"executable fixture-tool: path {self.tool} recorded, "
+            f"{elsewhere / 'fixture-tool'} now",
+        )
+        self.assertFalse(
+            any("fixture-tool: sha256" in reason for reason in result["reasons"])
+        )
+        self.tool.write_text("#!/bin/sh\nexit 1\n")
+        self.assert_refused(self.reuse(), "executable fixture-tool: sha256")
+        self.tool.unlink()
+        self.assert_refused(
+            self.reuse(), "executable fixture-tool: executable 'fixture-tool'"
+        )
+
+    def test_python_distribution_drift_is_refused(self) -> None:
+        self.answer.write_text(
+            json.dumps({**FIXTURE_PYTHON_ANSWER, "distributions": ["alpha==1.1"]})
+        )
+        result = self.reuse()
+        self.assert_refused(result, "python python3.99: distributions 2 recorded")
+        self.assert_refused(result, "python python3.99: distributions_sha256")
+        self.python.write_text("#!/bin/sh\nexit 9\n")
+        self.assert_refused(self.reuse(), "python python3.99: python")
+
+    def test_python_version_and_path_drift_are_refused(self) -> None:
+        with self.subTest(drift="version"):
+            self.answer.write_text(
+                json.dumps({**FIXTURE_PYTHON_ANSWER, "version": "3.99.1 (drift)"})
+            )
+            self.assert_refused(self.reuse(), "python python3.99: version")
+            self.answer.write_text(json.dumps(FIXTURE_PYTHON_ANSWER))
+        with self.subTest(drift="path"):
+            # Identical bytes and answers, started from another directory.
+            elsewhere = self.outside / "other-python"
+            elsewhere.mkdir()
+            shutil.copy2(self.python, elsewhere / "python3.99")
+            with patch.dict(
+                os.environ, {"PATH": f"{elsewhere}{os.pathsep}{os.environ['PATH']}"}
+            ):
+                self.assert_refused(self.reuse(), "python python3.99: path")
+
+    def test_an_unreadable_executable_is_a_named_mismatch(self) -> None:
+        unreadable = self.outside / "locked-tool"
+        unreadable.write_text("#!/bin/sh\n")
+        record = {
+            **self.record,
+            "executables": {
+                **self.record["executables"],
+                str(unreadable): {"path": str(unreadable), "sha256": "d" * 64},
+            },
+        }
+        head = self.publish(full_gate_section(record))
+        unreadable.chmod(0)
+        self.addCleanup(unreadable.chmod, 0o644)
+        self.assert_refused(self.reuse(head=head), "cannot be read")
+
+    def test_a_verifier_on_another_path_reruns_by_design(self) -> None:
+        # PATH is a recorded selector: an equivalent but different PATH refuses,
+        # so reuse needs the producer's shell environment, never a guess.
+        with patch.dict(
+            os.environ, {"PATH": f"{os.environ['PATH']}{os.pathsep}/no-such-dir"}
+        ):
+            self.assert_refused(self.reuse(), "environment selector PATH differs")
+
+    def test_a_recorded_failure_is_never_reused(self) -> None:
+        head = self.publish(full_gate_section({**self.record, "exit": 1}))
+        self.assert_refused(
+            self.reuse(head=head),
+            f"the recorded `full regression` run at {self.measured} exited 1",
+        )
+
+    def test_a_report_without_the_record_is_refused(self) -> None:
+        head = self.publish("# Implementation report\n\nNo run recorded.\n")
+        self.assert_refused(
+            self.reuse(head=head),
+            f"implementation report {FULL_GATE_REPORT} records no `full regression` "
+            f"run at {self.measured}",
+        )
+        self.assert_refused(
+            self.reuse(gate="quality gates"),
+            "records no `quality gates` run",
+        )
+        self.assert_refused(self.reuse(gate="smoke"), "gate 'smoke' is not one of")
+
+    def test_two_matching_records_are_ambiguous(self) -> None:
+        head = self.publish(full_gate_section(self.record, self.record))
+        self.assert_refused(self.reuse(head=head), "the reused run is ambiguous")
+
+    def test_a_report_not_committed_at_head_is_refused(self) -> None:
+        other = "docs/impl-guides/y-impl-report-20260925-1300.md"
+        (self.root / other).write_text(full_gate_section(self.record))
+        self.assert_refused(
+            self.reuse(implementation_report=other),
+            f"implementation report {other} is not committed at {self.head}",
+        )
+        for path in ("/abs/report.md", "../report.md", "docs\\r.md", "report.txt"):
+            with self.subTest(path=path):
+                self.assert_refused(
+                    self.reuse(implementation_report=path),
+                    "is not a repository-relative Markdown path",
+                )
+
+    def test_a_malformed_record_is_refused_by_name(self) -> None:
+        head = self.publish(full_gate_section({**self.record, "extra": True}))
+        result = self.reuse(head=head)
+        self.assert_refused(
+            result,
+            f"implementation report {FULL_GATE_REPORT}: "
+            f"{evidence.FULL_GATE_RUNS_HEADING} record 1: must hold exactly",
+        )
+        self.assert_refused(result, "records no `full regression` run")
+
+    def test_partial_identity_flags_are_refused(self) -> None:
+        status, output, error = self.reuse_cli(
+            "--measured",
+            self.measured,
+            "--implementation-report",
+            FULL_GATE_REPORT,
+            "--gate",
+            "full regression",
+        )
+        self.assertEqual((1, ""), (status, output))
+        self.assertIn(
+            "round evidence blocked: gate-reuse identity mode needs "
+            "--implementation-report, --gate and --command; missing --command",
+            error,
+        )
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "missing implementation_report, command"
+        ):
+            evidence.full_gate_reuse(self.root, self.measured, gate="full regression")
+        self.assertEqual(1, self.gate_runs())
 
 
 class RuntimeRegistryTests(unittest.TestCase):

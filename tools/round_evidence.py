@@ -13,17 +13,23 @@ commits, launches an agent, changes a gate verdict or maintains lifecycle state.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import shlex
+import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
+
+from markdown_it import MarkdownIt
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -182,17 +188,8 @@ def full_gate_boundary(root: Path, head_tree: Mapping[str, str]) -> dict[str, An
     return found
 
 
-def full_gate_reuse(root: Path, measured: str, head: str = "HEAD") -> dict[str, Any]:
-    """Whether any gate input differs between the committed trees of ``measured``
-    and ``head``.
-
-    Reusable only when both resolve to commits, ``measured`` is ``head`` or its
-    ancestor, and every path differing between the two trees lies under a prefix
-    the committed full-gate boundary at ``head`` declares unread. The boundary is
-    itself a gate input, so reuse admits only a declaration unchanged since the
-    run. This compares committed trees and nothing else: the command, runtime,
-    tool versions and environment the recorded run used are ``not_checked`` here.
-    """
+def _full_gate_tree_reuse(root: Path, measured: str, head: str) -> dict[str, Any]:
+    """The committed-tree half of ``full_gate_reuse``, unchanged since v2."""
     result: dict[str, Any] = {
         "schema": "full-gate-reuse-v2",
         "reusable": False,
@@ -260,6 +257,795 @@ def full_gate_reuse(root: Path, measured: str, head: str = "HEAD") -> dict[str, 
             f"{boundary['error']}"
         )
     result["reasons"] = reasons
+    result["reusable"] = not reasons
+    return result
+
+
+# The recorded identity of one completed whole-tree gate run. The producer
+# records it from the real process; the consumer re-probes the same names in its
+# own environment and compares. Nothing here ever executes a command read from a
+# report: a recorded argv is compared, never run, and a recorded path is compared,
+# never executed. Only a declared Python interpreter, resolved by name, runs the
+# code-owned identity snippet below.
+FULL_GATE_RUN_SCHEMA = "full-gate-run-v1"
+# The implementation-report section. Deliberately not "## Full-gate evidence",
+# which names the owner section of references/protected-delivery-evidence.md.
+FULL_GATE_RUNS_HEADING = "## Full-gate runs"
+# The verification report's two Global checks gate names, plus a project's
+# whole-set acceptance command.
+FULL_GATE_NAMES = ("full regression", "quality gates", "acceptance sweep")
+# Non-secret selectors that change gate results. Recorded only as digests.
+FULL_GATE_ENVIRONMENT = (
+    "CI",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LIFECYCLE_GATE_SCOPE",
+    "LIFECYCLE_GATE_STAGED_PATHS",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "PATH",
+    "PLUMBRULE_PYTHON",
+    "PYTHONHASHSEED",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "TZ",
+    "VIRTUAL_ENV",
+)
+FULL_GATE_RUN_KEYS = frozenset(
+    {
+        "schema",
+        "gates",
+        "argv",
+        "measured",
+        "exit",
+        "started_at",
+        "ended_at",
+        "log_sha256",
+        "log_bytes",
+        "last_line",
+        "executables",
+        "pythons",
+        "environment",
+    }
+)
+FULL_GATE_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# A guard, not a guarantee: a declared selector is digested into a committed
+# report, so a name that usually holds a credential is refused outright.
+FULL_GATE_SECRET_NAME = re.compile(
+    r"(?i)(secret|token|pass|pwd|credential|api[_-]?key|(?:^|_)key(?:$|_)|private"
+    r"|cookie|session|auth|(?:^|_)pat(?:$|_)|dsn|(?:^|_)url(?:$|_)|signing)"
+)
+# Only a file named like a Python interpreter is ever started by the identity
+# probe, so a name read back from a report can start nothing else.
+FULL_GATE_PYTHON_NAME = re.compile(r"^python[0-9.]*$")
+FULL_GATE_INSTANT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+FULL_GATE_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+FULL_GATE_ENV_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+FULL_GATE_LAST_LINE = 240
+FULL_GATE_PYTHON_TIMEOUT = 60
+FULL_GATE_PYTHON_SNIPPET = """\
+import importlib.metadata
+import json
+import sys
+
+rows = set()
+for distribution in importlib.metadata.distributions():
+    metadata = distribution.metadata
+    name = (metadata.get("Name") if metadata is not None else None) or ""
+    version = (metadata.get("Version") if metadata is not None else None) or ""
+    rows.add(f"{name}=={version}".lower())
+print(json.dumps({"version": sys.version, "distributions": sorted(rows)}))
+"""
+
+
+def _utc_instant() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _repository_relative(name: str) -> bool:
+    return (
+        "/" in name
+        and not name.startswith("/")
+        and "\\" not in name
+        and ".." not in name.split("/")
+    )
+
+
+def _child_path(root: Path) -> str:
+    """PATH as the gate's own child resolves it: relative entries against ``root``."""
+    return os.pathsep.join(
+        entry if os.path.isabs(entry) else os.path.join(root, entry)
+        for entry in os.environ.get("PATH", os.defpath).split(os.pathsep)
+    )
+
+
+def _recorded_path(root: Path, located: Path) -> str:
+    """A located file's real path, repository-relative when it lies in ``root``.
+
+    Relative inside the repository, so another checkout of the same commit
+    compares equal; absolute outside it, as a base interpreter is.
+    """
+    real = Path(os.path.realpath(located))
+    base = Path(os.path.realpath(root))
+    return real.relative_to(base).as_posix() if real.is_relative_to(base) else str(real)
+
+
+def _resolve_gate_name(root: Path, name: object, kind: str) -> Path:
+    """Locate a NAME without running it: the absolute path the gate would start.
+
+    A bare name resolves on PATH the way the gate's child resolves it, relative
+    entries against ``root``; a name holding ``/`` is absolute or lexically
+    repository-relative (no ``..``). Its real path may leave the repository, as
+    a virtual environment's ``bin/python`` symlink does, and must be an existing
+    regular file. A python must be named like an interpreter. The located path
+    is returned unresolved, because a virtual environment is chosen by the path
+    an interpreter is started through, never by its real path.
+    """
+    if not isinstance(name, str) or not name or "\0" in name:
+        raise RoundEvidenceError(f"{kind} name must be a non-empty string")
+    if "/" not in name:
+        found = shutil.which(name, path=_child_path(root))
+        if found is None:
+            raise RoundEvidenceError(f"{kind} {name!r} does not resolve on PATH")
+        candidate = Path(os.path.abspath(found))
+    elif name.startswith("/"):
+        candidate = Path(name)
+    elif _repository_relative(name):
+        candidate = root / name
+    else:
+        raise RoundEvidenceError(
+            f"{kind} {name!r} is not a bare name, an absolute path or a contained "
+            "repository-relative path"
+        )
+    if kind == "python" and not FULL_GATE_PYTHON_NAME.fullmatch(candidate.name):
+        raise RoundEvidenceError(
+            f"python {name!r} is not named like a Python interpreter "
+            "(python, python3, python3.12)"
+        )
+    try:
+        mode = Path(os.path.realpath(candidate)).stat().st_mode
+    except OSError:
+        mode = 0
+    if not stat.S_ISREG(mode):
+        raise RoundEvidenceError(
+            f"{kind} {name!r} does not resolve to an existing regular file"
+        )
+    return candidate
+
+
+def _python_identity(root: Path, name: str) -> dict[str, Any]:
+    interpreter = _resolve_gate_name(root, name, "python")
+    try:
+        # Started through the located path, so a virtual environment it belongs
+        # to answers with its own distributions, as the gate's would; and from an
+        # empty directory, so no module in the repository can shadow the
+        # snippet's imports or run during the probe.
+        with tempfile.TemporaryDirectory(prefix="plumbrule-python-identity-") as empty:
+            answer = subprocess.run(
+                [str(interpreter), "-c", FULL_GATE_PYTHON_SNIPPET],
+                cwd=empty,
+                env=os.environ,
+                timeout=FULL_GATE_PYTHON_TIMEOUT,
+                capture_output=True,
+                check=False,
+            )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RoundEvidenceError(
+            f"python {name!r} did not answer the identity probe: {error}"
+        ) from error
+    try:
+        if answer.returncode:
+            raise ValueError(f"exited {answer.returncode}")
+        data = json.loads(
+            answer.stdout.decode("utf-8"),
+            object_pairs_hook=_unique_json_object,
+            parse_constant=_refuse_constant,
+        )
+        if (
+            not isinstance(data, dict)
+            or set(data) != {"version", "distributions"}
+            or not isinstance(data["version"], str)
+            or not isinstance(data["distributions"], list)
+            or not all(isinstance(row, str) for row in data["distributions"])
+        ):
+            raise ValueError("answered no version and distributions")
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
+        raise RoundEvidenceError(
+            f"python {name!r} did not answer the identity probe: {error}"
+        ) from error
+    rows = sorted({row.lower() for row in data["distributions"]})
+    return {
+        "path": _recorded_path(root, interpreter),
+        "version": data["version"],
+        "distributions": len(rows),
+        "distributions_sha256": hashlib.sha256(
+            "\n".join(rows).encode("utf-8")
+        ).hexdigest(),
+    }
+
+
+def _environment_name_error(name: object) -> str | None:
+    if not isinstance(name, str) or not FULL_GATE_ENV_NAME.fullmatch(name):
+        return f"environment selector {name!r} is not a variable name"
+    if FULL_GATE_SECRET_NAME.search(name):
+        return f"environment selector {name} looks secret and is never recorded"
+    return None
+
+
+def _environment_digest(name: str) -> str | None:
+    value = os.environ.get(name)
+    if value is None:
+        return None
+    encoded = value.encode("utf-8", "surrogateescape")
+    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
+def full_gate_identity(
+    root: Path,
+    executables: Sequence[str],
+    pythons: Sequence[str],
+    environment_names: Sequence[str],
+) -> dict[str, Any]:
+    """The executables, pythons and environment sub-objects of a run record.
+
+    Probed in the current process environment: executables are resolved and
+    hashed, never run; each Python interpreter runs only the code-owned identity
+    snippet; environment values are recorded as digests, never in clear. The
+    consumer calls this same function to re-probe what a record names.
+    """
+    root = Path(os.path.realpath(root))
+    found: dict[str, Any] = {"executables": {}, "pythons": {}, "environment": {}}
+    for name in executables:
+        located = _resolve_gate_name(root, name, "executable")
+        try:
+            digest = _file_sha256(Path(os.path.realpath(located)))
+        except OSError as unreadable:
+            raise RoundEvidenceError(
+                f"executable {name!r} cannot be read: {unreadable}"
+            ) from unreadable
+        found["executables"][name] = {
+            "path": _recorded_path(root, located),
+            "sha256": digest,
+        }
+    for name in pythons:
+        found["pythons"][name] = _python_identity(root, name)
+    for name in sorted({*FULL_GATE_ENVIRONMENT, *environment_names}):
+        error = _environment_name_error(name)
+        if error is not None:
+            raise RoundEvidenceError(error)
+        found["environment"][name] = _environment_digest(name)
+    return found
+
+
+def _clean_head(root: Path) -> str:
+    dirty = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    if dirty:
+        paths = sorted(
+            token[3:].decode("utf-8", "replace")
+            for token in dirty.split(b"\0")
+            if len(token) > 3
+        )
+        raise RoundEvidenceError(
+            "the checkout is not clean, so a gate run would not measure a commit: "
+            + ", ".join(paths)
+        )
+    return (
+        git(root, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
+        .decode()
+        .strip()
+    )
+
+
+def _inside(root: Path, directory: Path) -> bool:
+    """Whether ``directory`` lies in ``root``, by file identity rather than spelling."""
+    target = os.stat(root)
+    for ancestor in (directory, *directory.parents):
+        try:
+            if os.path.samestat(os.stat(ancestor), target):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def full_gate_run(
+    root: Path,
+    gates: Sequence[str],
+    argv: Sequence[str],
+    *,
+    executables: Sequence[str] = (),
+    pythons: Sequence[str] = (),
+    environment: Sequence[str] = (),
+    log: Path,
+) -> dict[str, Any]:
+    """Run one whole-tree gate over a clean checkout and record its identity.
+
+    The identity is captured before the run from the real environment the gate
+    inherits, the checkout must be clean before and after, and the combined
+    output lands in ``log`` outside the repository. The record's ``exit`` is the
+    gate process's own return code; a non-zero exit is still recorded.
+    """
+    root = Path(os.path.realpath(root))
+    gate_names = list(gates)
+    if not gate_names:
+        raise RoundEvidenceError("gate-run needs at least one --gate")
+    for gate in gate_names:
+        if gate not in FULL_GATE_NAMES:
+            raise RoundEvidenceError(
+                f"gate {gate!r} is not one of {', '.join(FULL_GATE_NAMES)}"
+            )
+    if len(set(gate_names)) != len(gate_names):
+        raise RoundEvidenceError("gate-run repeats a --gate")
+    command = list(argv)
+    if not command or not all(isinstance(part, str) and part for part in command):
+        raise RoundEvidenceError("gate-run needs the gate argv after --")
+    for name in environment:
+        error = _environment_name_error(name)
+        if error is not None:
+            raise RoundEvidenceError(error)
+    interpreters = list(dict.fromkeys(pythons))
+    if (
+        FULL_GATE_PYTHON_NAME.fullmatch(PurePosixPath(command[0]).name)
+        and command[0] not in interpreters
+    ):
+        # A gate started by an interpreter records that interpreter's
+        # distributions too, or a changed virtual environment would pass.
+        interpreters.append(command[0])
+    measured = _clean_head(root)
+    log = Path(log)
+    real_root = Path(os.path.realpath(root))
+    if log.exists() or log.is_symlink():
+        raise RoundEvidenceError(f"log {log} already exists")
+    if not log.parent.is_dir():
+        raise RoundEvidenceError(f"log directory {log.parent} does not exist")
+    log = Path(os.path.realpath(log.parent)) / log.name
+    if _inside(real_root, log.parent):
+        raise RoundEvidenceError(
+            f"log {log} lies inside the repository and would dirty the measured tree"
+        )
+    identity = full_gate_identity(
+        root,
+        list(dict.fromkeys([command[0], *executables])),
+        interpreters,
+        environment,
+    )
+    started_at = _utc_instant()
+    try:
+        with log.open("xb") as stream:
+            process = subprocess.run(
+                command,
+                cwd=root,
+                stdout=stream,
+                stderr=subprocess.STDOUT,
+                env=os.environ.copy(),
+                check=False,
+            )
+    except (FileNotFoundError, PermissionError) as error:
+        log.unlink(missing_ok=True)
+        raise RoundEvidenceError(
+            f"gate {command[0]!r} did not start: {error}"
+        ) from error
+    ended_at = _utc_instant()
+    changed = f"the gate (exit {process.returncode}) changed the checkout; its run does not measure {measured}"
+    try:
+        after = _clean_head(root)
+    except RoundEvidenceError as error:
+        raise RoundEvidenceError(f"{changed}: {error}") from error
+    if after != measured:
+        raise RoundEvidenceError(f"{changed}: HEAD is now {after}")
+    output = log.read_bytes()
+    lines = [
+        line.strip()
+        for line in output.decode("utf-8", "replace").splitlines()
+        if line.strip()
+    ]
+    return {
+        "schema": FULL_GATE_RUN_SCHEMA,
+        "gates": sorted(gate_names),
+        "argv": command,
+        "measured": measured,
+        "exit": process.returncode,
+        "started_at": started_at,
+        "ended_at": ended_at,
+        "log_sha256": hashlib.sha256(output).hexdigest(),
+        "log_bytes": len(output),
+        "last_line": lines[-1][:FULL_GATE_LAST_LINE].rstrip() if lines else "",
+        **identity,
+    }
+
+
+def _nonnegative_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _hex64(value: object) -> bool:
+    return isinstance(value, str) and bool(FULL_GATE_HEX64.fullmatch(value))
+
+
+def _recorded_path_shape(value: object) -> bool:
+    """An absolute path, or a repository-relative one without ``..``."""
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and "\\" not in value
+        and "\0" not in value
+        and (value.startswith("/") or ".." not in value.split("/"))
+    )
+
+
+def _full_gate_record(data: object) -> dict[str, Any]:
+    """Validate one parsed record's exact keys and value shapes."""
+    if not isinstance(data, dict):
+        raise ValueError("is not a JSON object")
+    if set(data) != FULL_GATE_RUN_KEYS:
+        missing = sorted(FULL_GATE_RUN_KEYS - set(data))
+        extra = sorted(set(data) - FULL_GATE_RUN_KEYS)
+        raise ValueError(
+            "must hold exactly the full-gate-run-v1 keys"
+            + (f"; missing {', '.join(missing)}" if missing else "")
+            + (f"; unexpected {', '.join(extra)}" if extra else "")
+        )
+    if data["schema"] != FULL_GATE_RUN_SCHEMA:
+        raise ValueError(f"schema must be {FULL_GATE_RUN_SCHEMA}")
+    gates = data["gates"]
+    if (
+        not isinstance(gates, list)
+        or not gates
+        or not all(gate in FULL_GATE_NAMES for gate in gates)
+        or gates != sorted(set(gates))
+    ):
+        raise ValueError(
+            "gates must be a non-empty sorted unique list of "
+            + ", ".join(FULL_GATE_NAMES)
+        )
+    argv = data["argv"]
+    if (
+        not isinstance(argv, list)
+        or not argv
+        or not all(isinstance(part, str) and part for part in argv)
+    ):
+        raise ValueError("argv must be a non-empty list of non-empty strings")
+    if not isinstance(data["measured"], str) or not FULL_SHA.fullmatch(
+        data["measured"]
+    ):
+        raise ValueError("measured must be a full lowercase commit SHA")
+    if not isinstance(data["exit"], int) or isinstance(data["exit"], bool):
+        raise ValueError("exit must be an integer")
+    for key in ("started_at", "ended_at"):
+        value = data[key]
+        try:
+            if not isinstance(value, str) or not FULL_GATE_INSTANT.fullmatch(value):
+                raise ValueError
+            datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            raise ValueError(
+                f"{key} must be a UTC YYYY-MM-DDTHH:MM:SSZ instant"
+            ) from None
+    if data["ended_at"] < data["started_at"]:
+        raise ValueError("ended_at precedes started_at")
+    if not _hex64(data["log_sha256"]):
+        raise ValueError("log_sha256 must be 64 lowercase hex")
+    if not _nonnegative_int(data["log_bytes"]):
+        raise ValueError("log_bytes must be a non-negative integer")
+    last = data["last_line"]
+    if (
+        not isinstance(last, str)
+        or len(last) > FULL_GATE_LAST_LINE
+        or last != last.strip()
+        or "\n" in last
+        or "\r" in last
+    ):
+        raise ValueError(
+            f"last_line must be one stripped line of at most {FULL_GATE_LAST_LINE} characters"
+        )
+    executables = data["executables"]
+    if not isinstance(executables, dict) or argv[0] not in executables:
+        raise ValueError("executables must be an object naming argv[0] as written")
+    for name, entry in executables.items():
+        if (
+            not name
+            or not isinstance(entry, dict)
+            or set(entry) != {"path", "sha256"}
+            or not _recorded_path_shape(entry["path"])
+            or not _hex64(entry["sha256"])
+        ):
+            raise ValueError(f"executable {name!r} needs a recorded path and a sha256")
+    pythons = data["pythons"]
+    if not isinstance(pythons, dict):
+        raise ValueError("pythons must be an object")
+    if FULL_GATE_PYTHON_NAME.fullmatch(PurePosixPath(argv[0]).name) and (
+        argv[0] not in pythons
+    ):
+        raise ValueError("an interpreter that starts the gate must be one of pythons")
+    for name, entry in pythons.items():
+        if (
+            not name
+            or not FULL_GATE_PYTHON_NAME.fullmatch(PurePosixPath(name).name)
+            or (
+                "/" in name
+                and not name.startswith("/")
+                and not _repository_relative(name)
+            )
+        ):
+            raise ValueError(
+                f"python {name!r} must be an interpreter's bare, absolute or "
+                "repository-relative name"
+            )
+        if (
+            not isinstance(entry, dict)
+            or set(entry)
+            != {"path", "version", "distributions", "distributions_sha256"}
+            or not _recorded_path_shape(entry["path"])
+            or not isinstance(entry["version"], str)
+            or not _nonnegative_int(entry["distributions"])
+            or not _hex64(entry["distributions_sha256"])
+        ):
+            raise ValueError(
+                f"python {name!r} needs path, version, distributions and "
+                "distributions_sha256"
+            )
+    environment = data["environment"]
+    if not isinstance(environment, dict):
+        raise ValueError("environment must be an object")
+    missing_selectors = sorted(set(FULL_GATE_ENVIRONMENT) - set(environment))
+    if missing_selectors:
+        raise ValueError(
+            "environment omits the code-owned selectors " + ", ".join(missing_selectors)
+        )
+    for name, value in environment.items():
+        error = _environment_name_error(name)
+        if error is not None:
+            raise ValueError(error)
+        if value is not None and not (
+            isinstance(value, str) and FULL_GATE_ENV_DIGEST.fullmatch(value)
+        ):
+            raise ValueError(
+                f"environment {name} must be null or sha256:<64 hex>, never a value"
+            )
+    return data
+
+
+def full_gate_records(text: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """Every well-formed full-gate-run-v1 record in the ``## Full-gate runs`` section.
+
+    Read as CommonMark, so only what a reader sees counts: the section runs from
+    its level-2 heading to the next level-1 or level-2 heading, and each
+    top-level fenced block whose info string is ``json`` is one record. A fence
+    inside an HTML comment, a quote, a list, a longer fence or an indented code
+    block is not a record; other content is prose. An absent section yields
+    nothing, a repeated one refuses, and each malformed record yields one named
+    error and no record.
+    """
+    tokens = MarkdownIt("commonmark").parse(text)
+    title = FULL_GATE_RUNS_HEADING.removeprefix("## ")
+    starts = [
+        index
+        for index, token in enumerate(tokens)
+        if token.type == "heading_open"
+        and token.tag == "h2"
+        and tokens[index + 1].content.strip() == title
+    ]
+    if not starts:
+        return [], []
+    if len(starts) > 1:
+        return [], [f"{FULL_GATE_RUNS_HEADING} appears {len(starts)} times"]
+    records: list[dict[str, Any]] = []
+    errors: list[str] = []
+    number = 0
+    for token in tokens[starts[0] + 3 :]:
+        if token.type == "heading_open" and token.tag in {"h1", "h2"}:
+            break
+        if (
+            token.type != "fence"
+            or token.level != 0
+            or token.info.strip().split(" ", 1)[0] != "json"
+        ):
+            continue
+        number += 1
+        try:
+            records.append(
+                _full_gate_record(
+                    json.loads(
+                        token.content,
+                        object_pairs_hook=_unique_json_object,
+                        parse_constant=_refuse_constant,
+                    )
+                )
+            )
+        except (ValueError, RecursionError) as error:
+            errors.append(f"{FULL_GATE_RUNS_HEADING} record {number}: {error}")
+    return records, errors
+
+
+def _report_path_error(path: str) -> str | None:
+    pure = PurePosixPath(path)
+    if (
+        not path
+        or pure.is_absolute()
+        or ".." in pure.parts
+        or "\\" in path
+        or not path.endswith(".md")
+    ):
+        return (
+            f"implementation report {path!r} is not a repository-relative Markdown path"
+        )
+    return None
+
+
+def _identity_mismatches(root: Path, record: Mapping[str, Any]) -> list[str]:
+    """Re-probe what ``record`` names in the current environment and compare."""
+    mismatches: list[str] = []
+    for name, recorded in record["executables"].items():
+        try:
+            now = full_gate_identity(root, [name], [], [])["executables"][name]
+        except RoundEvidenceError as error:
+            mismatches.append(f"executable {name}: {error}")
+            continue
+        if now["path"] != recorded["path"]:
+            mismatches.append(
+                f"executable {name}: path {recorded['path']} recorded, "
+                f"{now['path']} now"
+            )
+        if now["sha256"] != recorded["sha256"]:
+            mismatches.append(
+                f"executable {name}: sha256 {recorded['sha256']} recorded, "
+                f"{now['sha256']} now"
+            )
+    for name, recorded in record["pythons"].items():
+        try:
+            now = full_gate_identity(root, [], [name], [])["pythons"][name]
+        except RoundEvidenceError as error:
+            mismatches.append(f"python {name}: {error}")
+            continue
+        mismatches.extend(
+            f"python {name}: {key} {recorded[key]!r} recorded, {now[key]!r} now"
+            for key in ("path", "version", "distributions", "distributions_sha256")
+            if now[key] != recorded[key]
+        )
+    environment = full_gate_identity(root, [], [], list(record["environment"]))[
+        "environment"
+    ]
+    for name, recorded in sorted(record["environment"].items()):
+        now = environment[name]
+        if now != recorded:
+            before = "unset" if recorded is None else "set"
+            after = "unset" if now is None else "set"
+            mismatches.append(
+                f"environment selector {name} differs from the recorded run "
+                f"(recorded {before}, now {after})"
+            )
+    return mismatches
+
+
+def full_gate_reuse(
+    root: Path,
+    measured: str,
+    head: str = "HEAD",
+    *,
+    implementation_report: str | None = None,
+    gate: str | None = None,
+    command: str | None = None,
+) -> dict[str, Any]:
+    """Whether any gate input differs between the committed trees of ``measured``
+    and ``head``, and, in identity mode, whether the recorded run is the one the
+    verifier would run.
+
+    Reusable only when both resolve to commits, ``measured`` is ``head`` or its
+    ancestor, and every path differing between the two trees lies under a prefix
+    the committed full-gate boundary at ``head`` declares unread. The boundary is
+    itself a gate input, so reuse admits only a declaration unchanged since the
+    run. Without ``implementation_report``, ``gate`` and ``command`` this
+    compares committed trees and nothing else: the command, runtime, tool
+    versions and environment the recorded run used are ``not_checked`` here.
+
+    With all three, the ``implementation_report`` committed at ``head`` must hold
+    exactly one full-gate-run-v1 record of ``gate`` at ``measured`` that exited 0,
+    whose argv equals ``command`` and whose executables, pythons and environment
+    selectors re-probe identically now. The recorded argv is never executed.
+    """
+    identity_mode = (implementation_report, gate, command)
+    if any(value is not None for value in identity_mode):
+        missing = [
+            label
+            for label, value in zip(
+                ("implementation_report", "gate", "command"), identity_mode, strict=True
+            )
+            if value is None
+        ]
+        if missing:
+            raise RoundEvidenceError(
+                "gate-reuse identity mode needs implementation_report, gate and "
+                f"command; missing {', '.join(missing)}"
+            )
+    result = _full_gate_tree_reuse(root, measured, head)
+    if implementation_report is None or result["reasons"]:
+        return result
+    assert gate is not None and command is not None
+    # Not reusable until every identity check below has run and passed.
+    result.update(
+        schema="full-gate-reuse-v3",
+        reusable=False,
+        compares="committed trees and the recorded run identity",
+        not_checked=[],
+    )
+    identity: dict[str, Any] = {
+        "report": implementation_report,
+        "gate": gate,
+        "argv": None,
+        "record": None,
+        "mismatches": [],
+    }
+    result["identity"] = identity
+    reasons: list[str] = []
+    result["reasons"] = reasons
+    if gate not in FULL_GATE_NAMES:
+        reasons.append(f"gate {gate!r} is not one of {', '.join(FULL_GATE_NAMES)}")
+    try:
+        argv = shlex.split(command)
+        if not argv:
+            raise ValueError("it is empty")
+        identity["argv"] = argv
+    except ValueError as error:
+        reasons.append(f"command {command!r} does not split into an argv: {error}")
+    path_error = _report_path_error(implementation_report)
+    if path_error is not None:
+        reasons.append(path_error)
+        return result
+    try:
+        text = git(
+            root,
+            "show",
+            "--end-of-options",
+            f"{result['head']}:{implementation_report}",
+        ).decode("utf-8")
+    except (RoundEvidenceError, UnicodeDecodeError):
+        reasons.append(
+            f"implementation report {implementation_report} is not committed at "
+            f"{result['head']}"
+        )
+        return result
+    records, errors = full_gate_records(text)
+    reasons.extend(
+        f"implementation report {implementation_report}: {e}" for e in errors
+    )
+    matching = [
+        record
+        for record in records
+        if gate in record["gates"] and record["measured"] == result["measured"]
+    ]
+    if not matching:
+        reasons.append(
+            f"implementation report {implementation_report} records no `{gate}` run "
+            f"at {result['measured']}"
+        )
+        return result
+    if len(matching) > 1:
+        reasons.append(
+            f"implementation report {implementation_report} records {len(matching)} "
+            f"`{gate}` runs at {result['measured']}; the reused run is ambiguous"
+        )
+        return result
+    record = identity["record"] = matching[0]
+    if record["exit"] != 0:
+        reasons.append(
+            f"the recorded `{gate}` run at {result['measured']} exited {record['exit']}"
+        )
+    if identity["argv"] is not None and identity["argv"] != record["argv"]:
+        reasons.append(
+            f"command `{shlex.join(identity['argv'])}` differs from the recorded "
+            f"argv `{shlex.join(record['argv'])}`"
+        )
+    identity["mismatches"] = _identity_mismatches(root, record)
+    reasons.extend(identity["mismatches"])
     result["reusable"] = not reasons
     return result
 
@@ -2588,13 +3374,43 @@ def main(argv: Sequence[str] | None = None) -> int:
         "gate-reuse",
         help=(
             "exit 0 only when no gate input differs between the committed trees "
-            "of --measured and --head; command, runtime, tool versions and "
-            "environment are not checked"
+            "of --measured and --head; without --implementation-report, --gate "
+            "and --command, command, runtime, tool versions and environment are "
+            "not checked"
         ),
     )
     reuse.add_argument("--root", type=Path, required=True)
     reuse.add_argument("--measured", required=True)
     reuse.add_argument("--head", default="HEAD")
+    reuse.add_argument(
+        "--implementation-report",
+        help="committed report whose `## Full-gate runs` record is the reused run",
+    )
+    reuse.add_argument("--gate", help=f"one of {', '.join(FULL_GATE_NAMES)}")
+    reuse.add_argument(
+        "--command",
+        dest="gate_command",
+        help="the gate command the verifier would run; compared, never executed",
+    )
+    run = commands.add_parser(
+        "gate-run",
+        help=(
+            "run one whole-tree gate over a clean checkout and print its "
+            f"{FULL_GATE_RUN_SCHEMA} record; exit 0 only when the gate exited 0"
+        ),
+    )
+    run.add_argument("--root", type=Path, required=True)
+    run.add_argument(
+        "--gate",
+        action="append",
+        required=True,
+        help=f"repeatable; one of {', '.join(FULL_GATE_NAMES)}",
+    )
+    run.add_argument("--executable", action="append", default=[])
+    run.add_argument("--python", action="append", default=[])
+    run.add_argument("--env", action="append", default=[])
+    run.add_argument("--log", type=Path, required=True)
+    run.add_argument("gate_argv", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     cards = (
         [card.strip() for card in args.cards.split(",") if card.strip()]
@@ -2721,8 +3537,42 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 return 1
         elif args.command == "gate-reuse":
-            result = full_gate_reuse(args.root, args.measured, args.head)
+            flags = (
+                ("--implementation-report", args.implementation_report),
+                ("--gate", args.gate),
+                ("--command", args.gate_command),
+            )
+            missing = [flag for flag, value in flags if value is None]
+            if len(missing) not in {0, len(flags)}:
+                raise RoundEvidenceError(
+                    "gate-reuse identity mode needs --implementation-report, "
+                    f"--gate and --command; missing {', '.join(missing)}"
+                )
+            result = full_gate_reuse(
+                args.root,
+                args.measured,
+                args.head,
+                implementation_report=args.implementation_report,
+                gate=args.gate,
+                command=args.gate_command,
+            )
             if not result["reusable"]:
+                print(canonical_json(result), end="")
+                return 1
+        elif args.command == "gate-run":
+            gate_argv = list(args.gate_argv)
+            if gate_argv[:1] == ["--"]:
+                gate_argv = gate_argv[1:]
+            result = full_gate_run(
+                args.root,
+                args.gate,
+                gate_argv,
+                executables=args.executable,
+                pythons=args.python,
+                environment=args.env,
+                log=args.log,
+            )
+            if result["exit"] != 0:
                 print(canonical_json(result), end="")
                 return 1
         elif args.command == "historical-adjudication":
