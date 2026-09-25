@@ -5,6 +5,52 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [15.3.0] - 2026-09-25
+
+Evidence for every item: the
+[repair record](docs/diagnostics/20260925-1920-stall-terminal-progress-links-cost-receipt.md).
+
+### Added
+
+- `tools/round_close.py cost-receipt --draft <draft> --artifact-path <path> --cost <cost.json>`
+  embeds the code-owned `runtime-cost-receipt-v1` into an authored draft before its one
+  `## Handoff`, through the existing producer and digest binding. It refuses a second raw Handoff
+  (the projection reads the first) and CR line endings (its fence reader is LF-only).
+- `tools/round_close.py preflight --require-cost-receipt` refuses a draft that carries no receipt,
+  checks the receipt's commit is HEAD or an ancestor, and validates the bytes that will be committed.
+- `extended-code-review` embeds and validates that receipt before saving whenever its reply is the
+  eight-field compact projection, and its template gains a `**Cost vector:**` naming every attempt.
+  An unmeasured attempt or local value means no receipt, the gap named, and the full report.
+
+### Changed
+
+- `round_close.py resume` reports `stop_reason`; a stop the replay returns sets `next_attempt: null`
+  and the handover's own `next_action`. `round_evidence.py repair-preflight` names that stop
+  (`STALL`) instead of `BOUND` or a raw transition error.
+- `round_close.py progress` joins reports by their explicit link (`**Source:**`, Handoff `- Source:`,
+  `**Source guide:**`, `**Impl guide:**`), knows a guide by its `### IMPL-nn:` card heading and a
+  report by its card table, follows exact target-IV replans both ways, and counts an earlier guide
+  only up to its replan source. A fork, cycle, unresolved replan source, foreign Goal package or
+  unlinked namesake makes the chain head, the round rows and the budget fields
+  `unavailable — {reason}` instead of the newest file.
+- One Claude CLI start bound, `terminal_owner.CLAUDE_START_BOUND_SECONDS` (60 s), serves the native
+  smoke and the production `--version` check.
+
+### Fixed
+
+- A cycle that stopped on a replayed STALL can reach the protected terminal attestation: `resume`
+  no longer raises `resume: state: BLOCKED / stop_reason: stall`, and `terminal_owner` attests the
+  stop under its real reason even with the budget spent, refusing closing outcomes and any history
+  after the stop.
+- `progress` on a target-IV replan no longer shows the previous guide's head and its own rounds as
+  `running` when its verification reports are named `…-iv-verify-report-…`.
+- The compact projection names a malformed receipt fence instead of calling it missing, resolves
+  bare and grouped (`path#{A,B}`) Handoff Scope IDs, and reads severity from a severity cell
+  (`❌ crit.`, `⚠️ med.`) before prose — an extended-code-review report projected 0 targets and
+  `low` for its criticals.
+- The native CLI smoke no longer times out on macOS's first-launch scan of a freshly written
+  `claude` binary (measured up to 11.92 s against the former 10 s bound).
+
 ## [15.2.0] - 2026-09-25
 
 ### Added

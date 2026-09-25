@@ -460,7 +460,17 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `15.2.0`.
+- Version: `15.3.0`.
+- A stop the ledger replay itself returns (a stall) is terminal truth: `resume` keeps the machine
+  BLOCKED with that reason (`stop_reason`, `next_attempt: null`), refuses any observation, round,
+  replan or implementation report after it, and `round_close.py terminal` attests it as that stop —
+  never BOUND or SUCCESS, also with the budget spent. `progress` joins reports by their explicit
+  Source/`Source guide`/`Impl guide` link, knows a guide by its `### IMPL-nn:` card heading, follows
+  exact target-IV replans both ways, and prints `unavailable — {reason}` (rounds and budget too) for a
+  fork, cycle, foreign Goal package or unlinked namesake — never the newest file. A review report
+  answered by the compact projection embeds its receipt with `round_close.py cost-receipt` and checks
+  it with `preflight --require-cost-receipt` before publication. See the
+  [repair record](docs/diagnostics/20260925-1920-stall-terminal-progress-links-cost-receipt.md).
 - A legacy historical attestation admits one Goal change: a committed diff that only replaces the
   integer of the whole `**Round bound:** N` line (an operator budget amendment). Every other Goal
   or bound-source byte still refuses; put the amendment's provenance in the parent plan's
@@ -732,6 +742,12 @@ provenance resolves.
   terminal test still depends on a fake daemon socket and has seen `CODEX_DAEMON_UNAVAILABLE ...
   Connection refused` under load; rerun it on a quiet machine before reading it as a regression,
   and keep agents idle while a gated commit runs.
+- **A behavioural test that reads fixture text is still checked as prose.** A test method that calls
+  `read_text` (directly or through a class/module helper) and then `assertIn`/`assertRegex` with a
+  literal needle counts as a new prose-presence assertion, and the whole-tree gate fails it
+  (`ProseAssertionSubjectTests`). Compare exact values with `assertEqual` (a whole stderr line, the
+  one display line), or declare `@assertion_subject(PROSE_CONTRACT_SUBJECT)` when the text itself is
+  the subject.
 - **Under `--execute --then-commit`, keep each mandatory-path file byte-neutral.** Any
   byte change there moves recorded context figures. `context_budget_rerecord.py apply
   --advance-provenance` can only re-record them from inputs already committed, so a gated commit

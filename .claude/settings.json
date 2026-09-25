@@ -82,7 +82,11 @@
       "Bash(python3 tools/codex_thread.py --cd . --model gpt-6-sol --sandbox read-only*)",
       "Bash(python3 tools/codex_thread.py --cd . --model gpt-6-sol --sandbox workspace-write*)",
       "Bash(python3 tools/codex_thread.py --cd . --model gpt-6-luna --sandbox read-only*)",
-      "Bash(python3 tools/codex_thread.py --cd . --model gpt-6-luna --sandbox workspace-write*)"
+      "Bash(python3 tools/codex_thread.py --cd . --model gpt-6-luna --sandbox workspace-write*)",
+      "Bash(python3 tools/round_close.py progress*)",
+      "Bash(python3 tools/round_close.py resume*)",
+      "Bash(python3 tools/durable_projection.py*)",
+      "Bash(rg *)"
     ]
   }
 }
