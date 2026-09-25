@@ -548,7 +548,8 @@ verdict; account-free protocol tests do not establish a successful live Claude e
 The input ledger and new output ledger are different exact paths; output uses the existing parent
 cycle (or standalone First guide) stem and a fresh minute stamp. The driver reconstructs the current
 verification chain, derives an exhausted dirty/open-target stop as BOUND, and never admits another
-attempt. For a cumulative clean chain, `outcomes` must give the exact committed closing outcome
+attempt. A stop the replay itself returns (a stall) stays BLOCKED under its own reason, even with the
+budget spent; it consumes no closing outcome, and an observation, round or replan after it refuses. For a cumulative clean chain, `outcomes` must give the exact committed closing outcome
 reports in root order; their protected admissions and complete `achieved` measurements are checked
 before ordinary outcome transitions and `declare_success`. Missing or unsupported closing evidence
 refuses; it cannot be replaced by an asserted SUCCESS. The public reconstruction follows same-guide

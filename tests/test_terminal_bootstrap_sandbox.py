@@ -243,6 +243,8 @@ class TerminalBootstrapSandboxTests(unittest.TestCase):
                 tempfile.TemporaryFile() as output,
                 tempfile.TemporaryFile() as errors,
             ):
+                # The production start bound: a first exec after a reinstall
+                # waits for the OS scan (measured past the former 10 s).
                 result = subprocess.run(
                     argv,
                     cwd=root,
@@ -250,7 +252,7 @@ class TerminalBootstrapSandboxTests(unittest.TestCase):
                     stdin=empty,
                     stdout=output,
                     stderr=errors,
-                    timeout=10,
+                    timeout=terminal_owner.CLAUDE_START_BOUND_SECONDS,
                 )
                 output.seek(0)
                 errors.seek(0)

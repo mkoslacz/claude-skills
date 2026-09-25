@@ -18,12 +18,15 @@ from typing import Any, NoReturn
 from markdown_it import MarkdownIt
 
 from tools.durable_projection import (
+    JSON_FENCE_RE,
     ProjectionRefused,
+    _commit_is_ancestor,
     artifact_content_digest,
     extract_runtime_cost_receipt,
 )
 from tools.protected_runtime_record import (
     ProtectedAdmissionError,
+    RuntimeCostReceiptError,
     canonical_json,
     produce_runtime_cost_receipt,
     validate_record_bytes,
@@ -634,8 +637,14 @@ def draft_errors(
     role: str,
     root: Path | None = None,
     source_reports: Sequence[str] | None = None,
+    require_cost_receipt: bool = False,
 ) -> list[str]:
-    """Check editable bytes; this is never an admission or semantic verdict."""
+    """Check editable bytes; this is never an admission or semantic verdict.
+
+    ``require_cost_receipt`` is the compact-projection intent: a draft that will
+    be answered by the projection must carry its receipt, so absence is refused
+    by name instead of passing as a report that simply has no cost section.
+    """
     if role not in ROLES:
         return [f"unknown report role: {role}"]
     lines = _visible(text)
@@ -745,7 +754,13 @@ def draft_errors(
                     payload, admitted_head=match[1] if match else None, root=root
                 )
             )
-    if "runtime-cost-receipt-v1" in text or f"## {COST_HEADING}" in headings:
+    carries_receipt = _receipt_fenced(text) or f"## {COST_HEADING}" in headings
+    if require_cost_receipt and not carries_receipt:
+        errors.append(
+            "compact projection needs exactly one embedded runtime-cost-receipt-v1; "
+            "this draft has none"
+        )
+    elif carries_receipt:
         try:
             receipt = extract_runtime_cost_receipt(text)
             errors.extend(
@@ -755,6 +770,15 @@ def draft_errors(
             )
             if receipt.get("artifact_path") != artifact_path:
                 errors.append("runtime cost receipt artifact path differs from draft")
+            commit = receipt.get("artifact_commit")
+            if (
+                root is not None
+                and isinstance(commit, str)
+                and not _commit_is_ancestor(root, commit, "HEAD")
+            ):
+                errors.append(
+                    "runtime cost receipt artifact commit is not HEAD or an ancestor of it"
+                )
         except (ProjectionRefused, ProtectedAdmissionError) as error:
             errors.append(str(error))
     return list(dict.fromkeys(errors))
@@ -1010,6 +1034,61 @@ def _body(value: object) -> str:
     )
 
 
+def _receipt_fenced(text: str) -> bool:
+    """A JSON fence naming the receipt schema, as the projection reads one."""
+    return any(
+        "runtime-cost-receipt-v1" in fence.group("body")
+        for fence in JSON_FENCE_RE.finditer(text)
+    )
+
+
+def _bind_cost_digest(rendered: str, cost_payload: str) -> str:
+    """Bind the receipt to the final text, its own digest value zeroed."""
+    bound_payload = cost_payload.replace(
+        '"artifact_sha256":"' + "0" * 64 + '"',
+        '"artifact_sha256":"' + artifact_content_digest(rendered) + '"',
+    )
+    return rendered.replace(cost_payload, bound_payload, 1)
+
+
+def bind_cost_receipt(text: str, *, artifact_path: str, cost: Mapping[str, Any]) -> str:
+    """Embed the code-owned receipt in an authored draft, before its Handoff.
+
+    ``cost`` carries the same runtime inputs as a facts draft's ``cost``; the
+    producer derives coordination from event identities and refuses anything
+    else, and the digest is bound only after the final text is assembled.
+    """
+    if (
+        not isinstance(cost, Mapping)
+        or set(cost) - {"artifact_commit", "events", "local", "native"}
+        or not {"artifact_commit", "events", "local"} <= set(cost)
+    ):
+        raise DraftError(
+            "cost requires runtime artifact_commit, events, local and optional native"
+        )
+    if _receipt_fenced(text) or f"## {COST_HEADING}" in _visible(text):
+        raise DraftError("draft already carries a runtime cost receipt")
+    if "\r" in text:
+        raise DraftError(
+            "draft has CR line endings; the projection reads only an LF receipt fence"
+        )
+    # Counted on raw lines, as the projection reads its Handoff: a quoted
+    # `## Handoff` would be the one it projects, so such a draft gets no receipt.
+    lines = text.split("\n")
+    handoffs = [index for index, line in enumerate(lines) if line == "## Handoff"]
+    if len(handoffs) != 1:
+        raise DraftError("expected exactly one Handoff section")
+    try:
+        cost_payload = produce_runtime_cost_receipt(
+            artifact_path=artifact_path, artifact_sha256="0" * 64, **cost
+        ).rstrip("\n")
+    except RuntimeCostReceiptError as error:
+        raise DraftError(str(error)) from error
+    section = [f"## {COST_HEADING}", "", "```json", cost_payload, "```", ""]
+    rendered = "\n".join([*lines[: handoffs[0]], *section, *lines[handoffs[0] :]])
+    return _bind_cost_digest(rendered, cost_payload)
+
+
 def render_draft(
     facts: Mapping[str, Any], *, artifact_path: str, root: Path | None = None
 ) -> str:
@@ -1137,11 +1216,7 @@ def render_draft(
     )
     rendered = "\n".join(lines) + "\n"
     if cost_payload is not None:
-        bound_payload = cost_payload.replace(
-            '"artifact_sha256":"' + "0" * 64 + '"',
-            '"artifact_sha256":"' + artifact_content_digest(rendered) + '"',
-        )
-        rendered = rendered.replace(cost_payload, bound_payload, 1)
+        rendered = _bind_cost_digest(rendered, cost_payload)
     errors = draft_errors(
         rendered,
         artifact_path=artifact_path,

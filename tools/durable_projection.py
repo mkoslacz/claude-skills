@@ -52,6 +52,16 @@ SEVERITY_RE = re.compile(
     re.MULTILINE,
 )
 SEVERITIES = ("critical", "high", "medium", "low")
+BARE_ID_RE = re.compile(r"[A-Z]+-\d+")
+# The lifecycle's grouped form, `path.md#{A-01,B-02}`, names each ID in path.
+GROUPED_REF_RE = re.compile(
+    r"(?P<path>[^`\s|,{]+\.md)#\{(?P<ids>[A-Z]+-\d+(?:\s*,\s*[A-Z]+-\d+)*)\}"
+)
+# A review report's own severity cell, e.g. `❌ crit.`, `⚠️ med.` or `💡 low`.
+SEVERITY_CELL_RE = re.compile(
+    r"[^A-Za-z]*(?P<word>critical|crit\.|high|medium|med\.|low)", re.IGNORECASE
+)
+SEVERITY_ABBREVIATIONS = {"crit.": "critical", "med.": "medium"}
 
 
 class ProjectionRefused(ValueError):
@@ -145,6 +155,11 @@ def extract_runtime_cost_receipt(text: str) -> Mapping[str, Any]:
         try:
             candidate = _strict_json(match.group("body"))
         except ProjectionRefused:
+            # Another fence may hold any JSON; one naming the receipt schema
+            # that does not parse canonically is a malformed receipt, never
+            # an absent one.
+            if RUNTIME_COST_RECEIPT_SCHEMA in match.group("body"):
+                raise
             continue
         if candidate.get("schema") == RUNTIME_COST_RECEIPT_SCHEMA:
             matches.append(candidate)
@@ -219,11 +234,25 @@ def _handoff(text: str) -> str:
     raise ProjectionRefused("authoritative artifact has no Handoff")
 
 
-def _target_refs(handoff: str) -> dict[str, Any]:
-    scope = _field(handoff, "Scope")
-    refs = [
-        f"{match.group('path')}#{match.group('id')}" for match in REF_RE.finditer(scope)
-    ]
+def _target_refs(handoff: str, artifact_path: str) -> dict[str, Any]:
+    scope = GROUPED_REF_RE.sub(
+        lambda group: ", ".join(
+            f"{group['path']}#{identity.strip()}"
+            for identity in group["ids"].split(",")
+        ),
+        _field(handoff, "Scope"),
+    )
+    refs: list[str] = []
+    for item in scope.split(","):
+        # A bare ID names the artifact's own finding, as the lifecycle reader has it.
+        bare = item.strip().strip("`").strip()
+        if BARE_ID_RE.fullmatch(bare):
+            refs.append(f"{artifact_path}#{bare}")
+            continue
+        refs.extend(
+            f"{match.group('path')}#{match.group('id')}"
+            for match in REF_RE.finditer(item)
+        )
     if len(refs) != len(set(refs)):
         raise ProjectionRefused(
             "authoritative Handoff Scope repeats a target reference"
@@ -235,9 +264,22 @@ def _severity_rows(text: str) -> list[dict[str, str]]:
     found: list[dict[str, str]] = []
     for match in SEVERITY_RE.finditer(text):
         row = match.group("row")
-        severity = next(
-            (level for level in SEVERITIES if re.search(rf"\b{level}\b", row, re.I)),
-            None,
+        cells = [
+            cell.group("word").lower()
+            for cell in map(SEVERITY_CELL_RE.fullmatch, map(str.strip, row.split("|")))
+            if cell is not None
+        ]
+        severity = (
+            SEVERITY_ABBREVIATIONS.get(cells[0], cells[0])
+            if cells
+            else next(
+                (
+                    level
+                    for level in SEVERITIES
+                    if re.search(rf"\b{level}\b", row, re.I)
+                ),
+                None,
+            )
         )
         if severity:
             found.append({"id": match.group("id"), "severity": severity})
@@ -326,7 +368,7 @@ def project_artifact(root: Path, artifact_path: str, commit: str) -> dict[str, A
         "artifact_path": path,
         "artifact_commit": commit,
         "artifact_sha256": f"sha256:{digest}",
-        "target_refs_and_counts": _target_refs(handoff),
+        "target_refs_and_counts": _target_refs(handoff, path),
         "highest_severity_rows": _severity_rows(text),
         "gate_state": state,
         "cost_vector": _cost_vector(receipt),

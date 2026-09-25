@@ -44,13 +44,21 @@ BOOTSTRAP_GUIDANCE = (
     "a runtime bookkeeping failure is an environment refusal, not a product verdict."
 )
 
+# The first exec of a newly written `claude` binary waits for macOS's first-launch
+# security scan before the CLI starts; a same-version npm reinstall rewrites it.
+# Measured 2026-09-25: 29 scans, median 3.05 s, max 11.92 s (the two gate failures
+# were scans of 10.45 s and 11.92 s); at load ~320 the empty-input refusal took
+# 31.9 s on a fresh binary and 10.7 s on a scanned one. A start that must return
+# is bounded above that, never retried; a hang still fails.
+CLAUDE_START_BOUND_SECONDS = 60
+
 
 def _digest(data: str) -> str:
     return hashlib.sha256(data.encode()).hexdigest()
 
 
 def _subject(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
-    """Reconstruct only a proven bound stop or fully measured closing outcome."""
+    """Reconstruct only a replayed or proven bound stop, or a fully measured closing outcome."""
     spec = metadata["terminal_owner"]
     if spec.get("schema") != ROLE:
         raise ValueError("terminal owner: unsupported role")
@@ -62,7 +70,14 @@ def _subject(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         ledger=root / spec["ledger"],
     )
     contract = round_close._phase_contract()
-    if summary["spent_rounds"] >= summary["round_bound"] and (
+    if machine.phase is contract.Phase.BLOCKED:
+        # The replay's own terminator (a stall) is the terminal truth: attested
+        # with its real reason, never re-derived as BOUND or SUCCESS.
+        if spec.get("outcomes"):
+            raise ValueError(
+                f"terminal owner: a {machine.terminal_reason} stop cannot consume closing outcomes"
+            )
+    elif summary["spent_rounds"] >= summary["round_bound"] and (
         summary["dirty"] or machine.pointers.target_open_refs
     ):
         if spec.get("outcomes"):
@@ -698,7 +713,11 @@ def _launch_claude(
     if binary is None:
         raise ValueError("terminal owner: Claude Code runtime is unavailable")
     version = subprocess.run(
-        [binary, "--version"], capture_output=True, text=True, check=True, timeout=10
+        [binary, "--version"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=CLAUDE_START_BOUND_SECONDS,
     ).stdout.strip()
     root = Path(metadata["terminal_owner"]["root"]).resolve()
     session = str(uuid.uuid4())
@@ -1283,6 +1302,9 @@ def collect(context: Path) -> dict[str, Any]:
         "marker": attestation.render(),
         "goal_handoff": handoff,
         "product_success": machine.phase is contract.Phase.SUCCESS,
+        "stop_reason": None
+        if machine.terminal_reason is None
+        else str(machine.terminal_reason),
         "spent_rounds": summary["spent_rounds"],
         "round_bound": summary["round_bound"],
         "launch_admitted": False,

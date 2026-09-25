@@ -3086,6 +3086,64 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             [error for error in declared if "Re-measured set" in error],
         )
 
+    def test_a_replan_after_a_replayed_stall_is_refused(self) -> None:
+        # Round 5 ends with two observations that leave nothing: the stall ends
+        # the cycle before the target-IV replan that follows it in the history.
+        paths = build_replan_history(self.helper)
+        v4, v5 = paths["v4"], paths["v5"]
+        still_open = {f"{v4}#IV-01", f"{v5}#IV-02"}
+        ledger = self.helper.ledger
+        text = ledger.read_text().replace(
+            "| 5 | 6 | verify-complete — BOUND", "| 7 | 6 | verify-complete — BOUND"
+        )
+        head, marker, rest = text.partition("\n| 4 | 5 | operator decision")
+        row, newline, tail = rest.partition("\n")
+        quiet = "\n".join(
+            _ledger_row(number, 5, "quiet", still_open, set(), set(), paths["g0"])
+            for number in (5, 6)
+        )
+        ledger.write_text(head + marker + row + "\n" + quiet + newline + tail)
+        self.helper.commit()
+        code, out, err = self.public(paths["g1"], paths["v6"])
+        self.assertEqual((1, ""), (code, out))
+        self.assertEqual(
+            f"round close blocked: resume: target-IV replan {paths['g1']} follows the "
+            "terminal stall stop; history after a stop is contradictory\n",
+            err,
+        )
+
+    def test_a_delivery_round_after_a_replayed_stall_is_refused(self) -> None:
+        # O(2) and a new O(3) of round 4 leave nothing: the stall ends the cycle
+        # there, so the committed round 5 is contradictory history, not a repair.
+        paths = build_replan_history(self.helper, with_replan_guide=False)
+        g0, v4 = paths["g0"], paths["v4"]
+        source = self.helper.fixture.SOURCE
+        still_open = {
+            f"{source}#OP-02",
+            f"{v4}#IV-01",
+            f"{paths['adjudication']}#IV-01",
+        }
+        ledger = self.helper.ledger
+        text = (
+            ledger.read_text()
+            .replace("| 4 | 5 | operator decision", "| 5 | 5 | operator decision")
+            .replace("| 3 | 5 | verify-complete", "| 4 | 5 | verify-complete")
+        )
+        head, marker, rest = text.partition(
+            "\n| 2 | 4 | historical-reader-adjudication"
+        )
+        row, newline, tail = rest.partition("\n")
+        stall = _ledger_row(3, 4, "verify-complete", still_open, set(), set(), g0)
+        ledger.write_text(head + marker + row + "\n" + stall + newline + tail)
+        self.helper.commit()
+        code, out, err = self.public(g0, paths["v5"])
+        self.assertEqual((1, ""), (code, out))
+        self.assertEqual(
+            "round close blocked: resume: delivery round 5 follows the terminal stall "
+            "stop; history after a stop is contradictory\n",
+            err,
+        )
+
     def test_a_legacy_declared_but_abstained_card_still_resumes(self) -> None:
         # The old template listed scope-changed cards whose rows stayed
         # `not checked`; declaration without a measured row re-measures nothing.
@@ -3600,6 +3658,14 @@ class RoundCloseProgressTests(GitFixture):
     def rows(self, rendered: dict[str, Any]) -> dict[str, dict[str, Any]]:
         return {row["level"]: row for row in rendered["rows"]}
 
+    @staticmethod
+    def line(rendered: dict[str, Any], label: str) -> str:
+        """The display's one line that starts with `label`."""
+        (found,) = [
+            line for line in rendered["display"].splitlines() if line.startswith(label)
+        ]
+        return found
+
     def test_a_guide_with_no_report_renders_derived_zeros_and_named_unavailables(
         self,
     ) -> None:
@@ -3767,6 +3833,594 @@ class RoundCloseProgressTests(GitFixture):
         self.assertEqual(
             "Card outcomes: failed 1, partial 1",
             rendered["display"].splitlines()[-1].partition(". Open IV:")[0],
+        )
+
+    REPLAN = "docs/impl-guides/fixture-iv-impl-guide-20260101-1200.md"
+    OWN_HEAD = "docs/impl-guides/fixture-impl-guide-20260101-0900-verify-report-20260101-1100.md"
+
+    def replan_chain(self, *, goal: str | None = None) -> dict[str, str]:
+        """The Asystent round 18-20 shape: a target-IV replan whose verification
+        reports are named `…-iv-verify-report-…`, not after the replan guide."""
+        self.with_reports()
+        package = f"**Goal doc:** `{goal}`\n" if goal else "**Goal doc:** none\n"
+        (self.root / self.REPLAN).write_text(
+            f"""# Replan guide
+
+**Source:** `{self.OWN_HEAD}`
+{package}**First guide:** `{self.GUIDE}`
+**Parent cycle:** none
+
+### IMPL-03: Replanned
+
+**Wave:** 1
+
+**Source:** `docs/audits/review.md#OP-01`
+
+## Handoff
+- Source: `{self.OWN_HEAD}`
+- Scope: `docs/audits/review.md#OP-01`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl {self.REPLAN}`
+""",
+            encoding="utf-8",
+        )
+        paths: dict[str, str] = {}
+        previous = "none"
+        declared = (
+            f"- **First guide:** `{self.GUIDE.replace('docs/', 'docs/plumbrule/', 1)}`\n"
+            + (f"- **Goal doc:** `{goal}`\n" if goal else "")
+        )
+        for number, (impl_stamp, verify_stamp) in enumerate(
+            (("20260101-1300", "20260101-1400"), ("20260101-1500", "20260101-1600")),
+            2,
+        ):
+            impl = f"{self.REPLAN.removesuffix('.md')}-impl-report-{impl_stamp}.md"
+            verify = f"docs/impl-guides/fixture-iv-verify-report-{verify_stamp}.md"
+            (self.root / impl).write_text(
+                f"""# Implementation Report — replan round {number}
+
+**Delivery round:** {number} of 5
+**Source:** `{self.REPLAN}`, `{previous}`
+{declared}
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{self.REPLAN}#IMPL-03` | implemented | round {number} |
+
+## Handoff
+- Source: `{self.REPLAN}`
+- Scope: `{self.REPLAN}#IMPL-03`
+- State: `implemented`
+- Evidence: `round {number}`
+- Next: `/impl-verify {self.REPLAN} {impl}`
+""",
+                encoding="utf-8",
+            )
+            outcome = "partial" if number == 2 else "verified"
+            links = f"`{self.REPLAN}`, `{impl}`, `{previous}`"
+            # Round 2's verification links only through its Handoff 3-tuple.
+            bold = "" if number == 2 else f"**Source:** {links}\n"
+            (self.root / verify).write_text(
+                f"""# Verification — replan round {number}
+
+**Delivery round:** {number} of 5
+{bold}**Previous verification-chain head:** `{previous}`
+{declared}
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{self.REPLAN}#IMPL-03` | {outcome} | independent round {number} |
+
+## Handoff
+- Source: {links if number == 2 else f"`{self.REPLAN}`"}
+- Scope: `{self.REPLAN}#IMPL-03`
+- State: `{outcome}`
+- Evidence: `independent round {number}`
+- Next: `none`
+""",
+                encoding="utf-8",
+            )
+            paths[f"impl{number}"], paths[f"verify{number}"] = impl, verify
+            previous = verify
+        self.commit("replan chain with mixed report names")
+        return paths
+
+    def foreign_verification(self, path: str, *, guide: str, extra: str = "") -> None:
+        (self.root / path).write_text(
+            f"""# Verification — another chain
+
+**Delivery round:** 4 of 5
+**Source:** `{guide}`, `docs/impl-guides/other-impl-guide-20260101-0800-impl-report-20260102-0800.md`, `none`
+**Previous verification-chain head:** `none`
+{extra}
+## Handoff
+- Source: `{guide}`
+- Scope: none
+- State: `verified`
+- Evidence: `another chain`
+- Next: `none`
+""",
+            encoding="utf-8",
+        )
+
+    def test_a_replan_reads_its_linked_reports_whatever_their_names(self) -> None:
+        paths = self.replan_chain()
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        rows = self.rows(rendered)
+        self.assertEqual(
+            f"**Chain head:** `{paths['verify3']}`",
+            self.line(rendered, "**Chain head:**"),
+        )
+        self.assertEqual("3 of 5", rows["repair round"]["position"])
+        self.assertEqual(
+            ("3", "3"), (rows["repair round"]["done"], rows["repair round"]["of"])
+        )
+        self.assertEqual(
+            "3 done / 0 running / unavailable planned", rows["rounds"]["position"]
+        )
+        self.assertEqual(
+            Path(paths["verify3"]).stem, rows["closed this cycle"]["position"]
+        )
+        self.assertEqual(
+            Path(paths["impl3"]).stem, rows["taken this round"]["position"]
+        )
+        detail = rendered["display"].split("Rounds detail: ", 1)[1].splitlines()[0]
+        self.assertEqual(
+            [
+                "round 1: done — fixture-impl-guide-20260101-0900-impl-report-20260101-1000",
+                f"round 2: done — {Path(paths['impl2']).stem}",
+                f"round 3: done — {Path(paths['impl3']).stem}",
+            ],
+            detail.split("; "),
+        )
+        self.assertEqual({"verified": 1}, rendered["outcomes"])
+        self.assertIn("no round is running", rendered["eli5"])
+
+    def test_a_newer_foreign_report_is_never_the_chain_head(self) -> None:
+        paths = self.replan_chain()
+        # Newer than every chain report; one even carries the replan's own stem.
+        self.foreign_verification(
+            f"{self.REPLAN.removesuffix('.md')}-verify-report-20260102-0900.md",
+            guide="docs/impl-guides/other-impl-guide-20260101-0800.md",
+        )
+        self.foreign_verification(
+            "docs/impl-guides/fixture-iv-verify-report-20260102-1000.md",
+            guide="docs/impl-guides/other-impl-guide-20260101-0800.md",
+        )
+        self.commit("foreign newer verification reports")
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        rows = self.rows(rendered)
+        self.assertEqual(
+            f"**Chain head:** `{paths['verify3']}`",
+            self.line(rendered, "**Chain head:**"),
+        )
+        self.assertEqual(
+            ("3 of 5", "3", "3"),
+            (
+                rows["repair round"]["position"],
+                rows["repair round"]["done"],
+                rows["repair round"]["of"],
+            ),
+        )
+        self.assertNotIn("2026-01-02", rendered["display"])
+        self.assertNotIn("20260102", rendered["display"])
+
+    def test_a_report_of_another_goal_package_makes_the_head_unavailable(self) -> None:
+        goal = "docs/impl-guides/fixture-impl-guide-20260101-0900-goal.md"
+        (self.root / goal).write_text(
+            "# Goal\n\n**Source reports:** `docs/audits/review.md`\n",
+            encoding="utf-8",
+        )
+        self.replan_chain(goal=goal)
+        claimed = "docs/impl-guides/fixture-iv-verify-report-20260102-1000.md"
+        self.foreign_verification(
+            claimed,
+            guide=self.REPLAN,
+            extra="**Goal doc:** `docs/impl-guides/another-goal.md`\n",
+        )
+        self.commit("a report claiming the replan under another Goal package")
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        rows = self.rows(rendered)
+        self.assertEqual(
+            f"**Chain head:** unavailable — `{claimed}` names a guide of this chain "
+            "under another Goal package",
+            self.line(rendered, "**Chain head:**"),
+        )
+        self.assertEqual(
+            ("—", "—", "—"),
+            tuple(rows["outcome round"][k] for k in ("done", "of", "%")),
+        )
+        self.assertIn("another Goal package", rows["outcome round"]["reason"])
+        self.assertEqual("—", rows["closed this cycle"]["position"])
+
+    def test_every_guide_of_a_replan_chain_reads_the_same_head_and_rounds(
+        self,
+    ) -> None:
+        paths = self.replan_chain()
+        root_guide = subject.render_progress(self.root, self.GUIDE)
+        replan = subject.render_progress(self.root, self.REPLAN)
+        self.assertEqual(
+            f"**Chain head:** `{paths['verify3']}`",
+            self.line(root_guide, "**Chain head:**"),
+        )
+        for key in ("completed_current_rounds", "spent_rounds", "next_attempt"):
+            self.assertEqual(replan[key], root_guide[key], key)
+        self.assertEqual(
+            "3 done / 0 running / unavailable planned",
+            self.rows(root_guide)["rounds"]["position"],
+        )
+        # Card rows stay the subject guide's own.
+        self.assertEqual(
+            ("1", "2"),
+            (
+                self.rows(root_guide)["plan"]["done"],
+                self.rows(root_guide)["plan"]["of"],
+            ),
+        )
+
+    def test_a_previous_head_written_in_prose_still_links_the_chain(self) -> None:
+        paths = self.replan_chain()
+        verify = self.root / paths["verify3"]
+        verify.write_text(
+            verify.read_text().replace(
+                f"**Previous verification-chain head:** `{paths['verify2']}`",
+                f"**Previous verification-chain head:** {paths['verify2']} — the report "
+                "whose `IMPL-03` stayed partial",
+            )
+        )
+        self.commit("legacy prose around the previous head")
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        self.assertEqual(
+            f"**Chain head:** `{paths['verify3']}`",
+            self.line(rendered, "**Chain head:**"),
+        )
+
+    def test_an_unresolvable_replan_source_is_unavailable_not_none(self) -> None:
+        self.replan_chain()
+        missing = "docs/impl-guides/fixture-impl-guide-20260101-0900-verify-report-20251231-2300.md"
+        replan = self.root / self.REPLAN
+        replan.write_text(
+            replan.read_text().replace(
+                f"**Source:** `{self.OWN_HEAD}`", f"**Source:** `{missing}`"
+            )
+        )
+        for report in (self.root / "docs/impl-guides").glob("fixture-iv-*report-*.md"):
+            report.unlink()
+        self.commit("a replan whose source verification is not tracked")
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        self.assertEqual(
+            f"**Chain head:** unavailable — replan source `{missing}` of "
+            f"`{self.REPLAN}` is not a tracked verification report",
+            self.line(rendered, "**Chain head:**"),
+        )
+        self.assertEqual(
+            ("—", "—"),
+            (
+                self.rows(rendered)["rounds"]["position"],
+                self.rows(rendered)["rounds"]["done"],
+            ),
+        )
+        self.assertIsNone(rendered["next_attempt"])
+
+    def replan_guide(self, path: str, source: str) -> None:
+        (self.root / path).write_text(
+            f"""# Replan guide
+
+**Source:** {source}
+**Goal doc:** none
+**First guide:** `{self.GUIDE}`
+**Parent cycle:** none
+
+### IMPL-04: Later
+
+**Wave:** 1
+
+**Source:** `docs/audits/review.md#OP-01`
+
+## Handoff
+- Source: {source}
+- Scope: `docs/audits/review.md#OP-01`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl {path}`
+""",
+            encoding="utf-8",
+        )
+
+    def test_a_fresh_replan_heads_at_its_source_from_every_guide(self) -> None:
+        paths = self.replan_chain()
+        fresh = "docs/impl-guides/fixture-iv2-impl-guide-20260101-1700.md"
+        alias = paths["verify3"].replace("docs/", "docs/plumbrule/", 1)
+        self.replan_guide(fresh, f"`{alias}#IV-01`")
+        self.commit("a replan of the replan, admitted with no attempt yet")
+        for guide in (self.GUIDE, self.REPLAN, fresh):
+            with self.subTest(guide=guide):
+                rendered = subject.render_progress(self.root, guide)
+                self.assertEqual(
+                    f"**Chain head:** `{paths['verify3']}`",
+                    self.line(rendered, "**Chain head:**"),
+                )
+                self.assertEqual(
+                    "3 done / 0 running / unavailable planned",
+                    self.rows(rendered)["rounds"]["position"],
+                )
+
+    def test_only_an_exact_verification_source_continues_a_chain(self) -> None:
+        paths = self.replan_chain()
+        mixed = "docs/impl-guides/fixture-mixed-impl-guide-20260101-1700.md"
+        self.replan_guide(mixed, f"`{paths['verify3']}`, `docs/audits/review.md`")
+        effect = "docs/impl-guides/fixture-eff-impl-guide-20260101-1800.md"
+        self.replan_guide(
+            effect,
+            "`docs/audits/outcome-review-fixture-iv-verify-report-20260101-1600-20260101-1750.md`",
+        )
+        self.commit("guides whose Source is not one verification report")
+        for guide in (mixed, effect):
+            with self.subTest(guide=guide):
+                rendered = subject.render_progress(self.root, guide)
+                self.assertEqual(
+                    "**Chain head:** none", self.line(rendered, "**Chain head:**")
+                )
+                self.assertEqual(
+                    "0 done / 0 running / unavailable planned",
+                    self.rows(rendered)["rounds"]["position"],
+                )
+        self.assertEqual(
+            f"**Chain head:** `{paths['verify3']}`",
+            self.line(
+                subject.render_progress(self.root, self.REPLAN), "**Chain head:**"
+            ),
+        )
+
+    def test_a_verification_linked_only_by_its_handoff_is_no_fork(self) -> None:
+        # impl-verify's pre-admission-blocked form: no bold Source or Previous
+        # field, the link only as the Handoff's Source 3-tuple.
+        paths = self.replan_chain()
+        verify = self.root / paths["verify3"]
+        links = f"`{self.REPLAN}`, `{paths['impl3']}`, `{paths['verify2']}`"
+        verify.write_text(
+            "\n".join(
+                line
+                for line in verify.read_text().splitlines()
+                if not line.startswith(
+                    ("**Source:**", "**Previous verification-chain head:**")
+                )
+            ).replace(f"- Source: `{self.REPLAN}`", f"- Source: {links}")
+            + "\n"
+        )
+        self.commit("the head's links only in its Handoff")
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        self.assertEqual(
+            f"**Chain head:** `{paths['verify3']}`",
+            self.line(rendered, "**Chain head:**"),
+        )
+        self.assertEqual(
+            "3 done / 0 running / unavailable planned",
+            self.rows(rendered)["rounds"]["position"],
+        )
+
+    def test_a_role_is_the_last_role_in_a_name(self) -> None:
+        # A replan named from its source before the stem rule, and its report:
+        # the report's name contains `-verify-report-` and is still a report of
+        # the implementation role, never a second head.
+        paths = self.replan_chain()
+        nested = paths["verify3"].replace(".md", "-impl-guide-20260101-1700.md")
+        self.replan_guide(nested, f"`{paths['verify3']}`")
+        report = nested.replace(".md", "-impl-report-20260101-1800.md")
+        (self.root / report).write_text(
+            f"""# Implementation Report — nested name
+
+**Delivery round:** 4 of 5
+**Source:** `{nested}`, `none`
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{nested}#IMPL-04` | implemented | round 4 |
+
+## Handoff
+- Source: `{nested}`
+- Scope: `{nested}#IMPL-04`
+- State: `implemented`
+- Evidence: `round 4`
+- Next: `/impl-verify {nested} {report}`
+""",
+            encoding="utf-8",
+        )
+        self.commit("a nested-role replan and its running attempt")
+        rendered = subject.render_progress(self.root, nested)
+        self.assertEqual(
+            f"**Chain head:** `{paths['verify3']}`",
+            self.line(rendered, "**Chain head:**"),
+        )
+        self.assertEqual(
+            "3 done / 1 running / unavailable planned",
+            self.rows(rendered)["rounds"]["position"],
+        )
+
+    def test_a_cyclic_verification_chain_is_unavailable(self) -> None:
+        paths = self.replan_chain()
+        verify = self.root / paths["verify2"]
+        verify.write_text(
+            verify.read_text().replace(
+                "**Previous verification-chain head:** `none`",
+                f"**Previous verification-chain head:** `{paths['verify3']}`",
+            )
+        )
+        self.commit("a corrupted chain whose reports name each other")
+        self.assertEqual(
+            "**Chain head:** unavailable — no verification report of this guide ends "
+            "its chain",
+            self.line(
+                subject.render_progress(self.root, self.REPLAN), "**Chain head:**"
+            ),
+        )
+
+    def test_a_report_after_the_replan_source_is_not_the_replans(self) -> None:
+        paths = self.replan_chain()
+        later = "docs/impl-guides/fixture-impl-guide-20260101-0900-verify-report-20260101-1650.md"
+        (self.root / later).write_text(
+            PROGRESS_VERIFICATION.replace(
+                "`none`\n**Previous", f"`{self.OWN_HEAD}`\n**Previous"
+            ).replace(
+                "**Previous verification-chain head:** `none`",
+                f"**Previous verification-chain head:** `{self.OWN_HEAD}`",
+            ),
+            encoding="utf-8",
+        )
+        self.commit("a re-measurement of the original guide after its replan")
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        self.assertIn(
+            f"does not end at the replan source `{self.OWN_HEAD}`", rendered["display"]
+        )
+        rows = self.rows(rendered)
+        self.assertEqual(
+            Path(paths["impl3"]).stem, rows["taken this round"]["position"]
+        )
+        self.assertEqual(Path(paths["verify3"]).stem, rows["cards"]["position"])
+        self.assertNotIn(Path(later).stem, rendered["display"])
+
+    def test_a_report_named_after_the_chain_but_unlinked_is_unavailable(self) -> None:
+        self.replan_chain()
+        orphan = f"{self.REPLAN.removesuffix('.md')}-impl-report-20260101-1700.md"
+        (self.root / orphan).write_text(
+            "# Implementation Report — correction\n\nNo Source line.\n",
+            encoding="utf-8",
+        )
+        self.commit("an unlinked report named after the replan")
+        self.assertIn(
+            f"`{orphan}` is named after a guide of this chain but links to no guide",
+            subject.render_progress(self.root, self.REPLAN)["display"],
+        )
+
+    def test_a_forked_verification_chain_is_unavailable_not_the_newest(self) -> None:
+        paths = self.replan_chain()
+        fork = "docs/impl-guides/fixture-iv-verify-report-20260101-1700.md"
+        (self.root / fork).write_text(
+            (self.root / paths["verify3"]).read_text(), encoding="utf-8"
+        )
+        self.commit("a second verification succeeding the same head")
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        self.assertEqual(
+            f"**Chain head:** unavailable — the verification chain forks: "
+            f"`{paths['verify3']}`, `{fork}`",
+            self.line(rendered, "**Chain head:**"),
+        )
+        # No round figure is derived from the survivors of an unresolved chain.
+        rows = self.rows(rendered)
+        for level in ("repair round", "rounds"):
+            self.assertEqual(
+                ("—", "—", "—"), tuple(rows[level][k] for k in ("done", "of", "%"))
+            )
+            self.assertEqual(
+                self.line(rendered, "**Chain head:**").removeprefix("**Chain head:** "),
+                rows[level]["reason"],
+            )
+        self.assertEqual(
+            self.line(rendered, "**Chain head:**").replace(
+                "**Chain head:**", "Rounds detail:"
+            ),
+            self.line(rendered, "Rounds detail:"),
+        )
+        self.assertEqual(
+            "**ELI5:** wave 1 of 1, 1 of 1 cards independently verified; 1 attempted; "
+            "round state unavailable",
+            rendered["eli5"],
+        )
+        self.assertEqual(
+            (None, None, None, None),
+            tuple(
+                rendered[key]
+                for key in (
+                    "completed_current_rounds",
+                    "spent_rounds",
+                    "round_bound",
+                    "next_attempt",
+                )
+            ),
+        )
+
+    def test_two_replans_of_one_head_fork_the_chain(self) -> None:
+        paths = self.replan_chain()
+        for stamp in ("1700", "1710"):
+            self.replan_guide(
+                f"docs/impl-guides/fixture-iv{stamp}-impl-guide-20260101-{stamp}.md",
+                f"`{paths['verify3']}`",
+            )
+        self.commit("two guides replanning one head")
+        self.assertIn(
+            "unavailable — the chain forks into replan guides outside it",
+            subject.render_progress(self.root, self.REPLAN)["display"],
+        )
+
+    def test_a_guide_is_known_by_its_cards_not_its_name(self) -> None:
+        # Names from before the stem rule: the replan's last role token reads
+        # `verify-report`, its report has none. Their links and cards decide.
+        paths = self.replan_chain()
+        legacy = paths["verify3"].replace(".md", "-iv-guide-20260101-1700.md")
+        self.replan_guide(legacy, f"`{paths['verify3']}`")
+        report = legacy.replace(".md", "-report-20260101-1900.md")
+        (self.root / report).write_text(
+            f"""# Verification — legacy name
+
+**Delivery round:** 4 of 5
+**Source:** `{legacy}`, `none`, `none`
+**Previous verification-chain head:** `none`
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{legacy}#IMPL-04` | verified | independent |
+
+## Handoff
+- Source: `{legacy}`
+- Scope: `{legacy}#IMPL-04`
+- State: `verified`
+- Evidence: `independent`
+- Next: `none`
+""",
+            encoding="utf-8",
+        )
+        self.commit("a legacy-named replan and its verification")
+        self.assertEqual("verify-report", subject._role(legacy))
+        for guide in (legacy, self.REPLAN):
+            with self.subTest(guide=guide):
+                self.assertEqual(
+                    f"**Chain head:** `{report}`",
+                    self.line(
+                        subject.render_progress(self.root, guide), "**Chain head:**"
+                    ),
+                )
+
+    def test_a_quoted_sample_and_an_unbackticked_handoff_keep_the_links(self) -> None:
+        paths = self.replan_chain()
+        verify = self.root / paths["verify3"]
+        verify.write_text(
+            verify.read_text().replace(
+                "**Delivery round:** 3 of 5\n",
+                "```markdown\n**Source:** `docs/impl-guides/other-impl-guide-20260101-0800.md`\n"
+                "## Handoff\n- Source: `docs/impl-guides/other-impl-guide-20260101-0800.md`\n```\n\n"
+                "**Delivery round:** 3 of 5\n",
+                1,
+            )
+        )
+        second = self.root / paths["verify2"]
+        second.write_text(
+            second.read_text().replace(
+                f"- Source: `{self.REPLAN}`, `{paths['impl2']}`, `none`",
+                f"- Source: {self.REPLAN}, {paths['impl2']}, none",
+            )
+        )
+        self.commit("a quoted sample header and an unbackticked Handoff Source")
+        rendered = subject.render_progress(self.root, self.REPLAN)
+        self.assertEqual(
+            f"**Chain head:** `{paths['verify3']}`",
+            self.line(rendered, "**Chain head:**"),
+        )
+        self.assertEqual(
+            "3 done / 0 running / unavailable planned",
+            self.rows(rendered)["rounds"]["position"],
         )
 
     def test_aliases_and_duplicates_do_not_change_open_set_digest(self) -> None:

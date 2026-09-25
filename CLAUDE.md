@@ -723,12 +723,15 @@ provenance resolves.
   path exits 128 — the managed-probe LFS estimator test errors for a reason that reads like a
   toolkit regression. Prepend `/usr/local/bin` (git-lfs, shellcheck), `~/.local/bin` (codex) and
   `/usr/local/opt/node@22/bin` before measuring anything there.
-- **Two real-runtime tests time out under machine load.** `tests/test_terminal_bootstrap_sandbox.py`
-  starts the real `claude` CLI with a 10 s timeout, and `tests/test_asystent_round18_flow.py`'s
-  terminal test depends on a fake daemon socket. While other agents load the machine, the
-  whole-tree gate has seen each fail: a startup `TimeoutExpired`, or `CODEX_DAEMON_UNAVAILABLE ...
-  Connection refused`. Each passed alone and in a quiet rerun. Rerun on a quiet machine before
-  reading either as a regression, and keep agents idle while a gated commit runs.
+- **The native CLI smoke's 10 s timeout was a macOS first-launch scan, not a hang.**
+  `tests/test_terminal_bootstrap_sandbox.py` starts the real `claude` CLI. The first exec of a
+  newly written binary waits for the OS security scan, and npm reinstalled the same version every
+  30 minutes: 29 scans measured up to 11.92 s, and both retained gate failures coincided with
+  10.45 s and 11.92 s scans. Its start bound, shared with the production `--version` check, is
+  `terminal_owner.CLAUDE_START_BOUND_SECONDS`; a hang still fails. `tests/test_asystent_round18_flow.py`'s
+  terminal test still depends on a fake daemon socket and has seen `CODEX_DAEMON_UNAVAILABLE ...
+  Connection refused` under load; rerun it on a quiet machine before reading it as a regression,
+  and keep agents idle while a gated commit runs.
 - **Under `--execute --then-commit`, keep each mandatory-path file byte-neutral.** Any
   byte change there moves recorded context figures. `context_budget_rerecord.py apply
   --advance-provenance` can only re-record them from inputs already committed, so a gated commit

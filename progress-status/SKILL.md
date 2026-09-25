@@ -50,12 +50,17 @@ writes `### IMPL-nn — …`), print the candidates, and ask. Similar wording is
    report table yourself. With none exposed, read the two tables in step 4 directly. Record which
    route ran in the header — never both, and never a second parser for what the guard derives.
 3. **Resolve the chain.** The chain root is the guide's `**First guide:**` field, or the guide
-   itself where that field is absent (say which). Chain members are
-   listed with `git ls-files docs/{,plumbrule/}impl-guides/{chain root stem}\*`:
-   `-impl-report-*` implementation reports,
-   `-verify-report-*` verification reports, `-goal` the goal doc, `-ledger-*` the review-cycle
-   ledger. Order the verification reports by their `**Previous verification-chain head:**` field —
-   `none` is the first pass, and the chain head is the one no other report names as its previous.
+   itself where that field is absent (say which). A guide is a tracked file with a `### IMPL-nn:`
+   heading; a report joins by its own link, never its file name: a tracked report (a `## Card
+   results` or `## Card verification` section) whose Source names the guide first and declares no
+   other Goal package. A guide whose `**Source:**` is one verification report continues that
+   report's guide (a target-IV replan); follow such links both ways, so every guide of the chain
+   reads one head and one set of rounds. The goal doc is the `**Goal doc:**` field. Order the
+   verification reports by `**Previous verification-chain head:**` — `none` is the first pass, and
+   the chain head is the one no other report names as its previous; a replan with none yet heads at
+   its source report. Two heads, a verification starting a guide outside the chain, or a report
+   naming the guide under another Goal package make the head `unavailable` — never the newest file
+   — and the rounds with it.
 4. **Count the cards.** The total is the guide's own `### IMPL-nn:` headings. Per card, union every
    `## Card results` row across the chain's implementation reports with every `## Card verification`
    row across its verification reports. The union is optimistic and unordered: one `verified` closes
@@ -115,7 +120,7 @@ restatement, not a replacement.
 |---|---|---:|---:|---:|---|---|
 | plan | `{chain root stem}` | {cards verified} | {cards in guide} | {p}% | guide headings ∪ verification rows | — |
 | wave / stage | {n} of {m} | {closed in wave n} | {cards in wave n} | {p}% | card `**Wave:**` field | — |
-| repair round | {n} of 5 | {rounds verified} | {rounds started} | {p}% | filename chain ∪ `**Previous verification-chain head:**` | — |
+| repair round | {n} of 5 | {rounds verified} | {rounds started} | {p}% | Source links ∪ `**Previous verification-chain head:**` | — |
 | outcome round | `{chain head stem}` | {roots measured} | {roots in the goal doc} | {p}% | goal doc `**Source reports:**` ∪ outcome `**Closing report:**` | — |
 | cards | `{newest report naming a card}` | {cards attempted} | {cards in guide} | {p}% | `## Card results` ∪ `## Card verification` | — |
 | open — repository | `{repository root}` | {open refs, whole repository} | — | — | `finding_guard.py open --root {root}` | — |
@@ -188,9 +193,9 @@ Rules the table keeps in every run, so two runs are comparable:
   as authoritative and never average them.
 - **A card the guide added after a report was written.** It is `not attempted`, which is correct —
   an older report cannot have covered it, and a committed report is never rewritten to say it did.
-- **A chain that forks into a repair guide.** The chain-root glob catches the repair guide and its
-  reports, because their stems extend it. Count them, and name the subject guide in the header so
-  the operator sees which of the forked guides the card rows came from.
+- **A chain continued by a replan guide.** Its reports carry whatever names their writers chose
+  (`…-iv-verify-report-…`); their Source links find them, from any guide of the chain. Name the
+  subject guide in the header so the operator sees which guide the card rows came from.
 - **An uncommitted artifact.** `git ls-files` does not list it. Say so in the header rather than
   reading the working tree into a number the next reader cannot reproduce.
 - **A dirty worktree.** Report it in the header and change nothing. This skill never stages,

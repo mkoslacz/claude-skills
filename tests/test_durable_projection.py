@@ -10,12 +10,16 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools.durable_projection import (
     PROJECTION_FIELDS,
     ProjectionRefused,
+    _severity_rows,
+    _target_refs,
     artifact_content_digest,
     project_artifact,
 )
+from tools.report_preflight import DraftError, bind_cost_receipt, draft_errors
 from tools.protected_runtime_record import (
     RuntimeCostReceiptError,
     produce_runtime_cost_receipt,
@@ -276,6 +280,389 @@ class DurableProjectionTests(unittest.TestCase):
             project_artifact(
                 root, "docs/report.md", self._git(root, "rev-parse", "HEAD")
             )
+
+
+REVIEW_PATH = "docs/audits/code-review-report-v7.md"
+REVIEW_DRAFT = """# Code Review — Full Audit v7
+
+## Audit Metadata
+- **Date:** 2026-09-25 11:18:56
+- **Commit:** `{commit}` — seed
+- **Cost vector:** fixture: two reviewer launches and one relaunch retry, all measured; tokens and spend `unavailable`
+
+## Findings (sorted by severity)
+
+| ID | Area | Severity | Location | Problem | Recommendation |
+|----|------|----------|----------|---------|----------------|
+| CR-01 | 5 | ❌ crit. | `a.py:1` | a defect | fix it |
+| CR-02 | 1 | 💡 low | `b.py:2` | a critical-path wording nit | rename it |
+| CR-03 | 2 | ⚠️ med. | `c.py:3` | a high-level naming slip | rename it |
+
+## Expected effects
+
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/code-review-report-v7.md#CR-01` | count of `x` in `a.py` | `grep -c x a.py` | 1 |
+| `docs/audits/code-review-report-v7.md#CR-02` | count of `y` in `b.py` | `grep -c y b.py` | 1 |
+| `docs/audits/code-review-report-v7.md#CR-03` | count of `z` in `c.py` | `grep -c z c.py` | 1 |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-01`, `CR-02`, `CR-03`
+- State: `reviewed`
+- Evidence: `{commit}`
+- Next: `/impl-guide docs/audits/code-review-report-v7.md`
+"""
+MISSING = (
+    "compact projection needs exactly one embedded runtime-cost-receipt-v1; "
+    "this draft has none"
+)
+
+
+class AuthoredReviewReceiptTests(unittest.TestCase):
+    """An authored review report (the DIX v7 shape) and its receipt: valid,
+    missing and malformed, through the producer, the preflight and the projection."""
+
+    _git = DurableProjectionTests._git
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self._git(self.root, "init", "-q")
+        self._git(self.root, "config", "user.email", "tests@example.invalid")
+        self._git(self.root, "config", "user.name", "Projection tests")
+        (self.root / "seed.txt").write_text("seed\n", encoding="utf-8")
+        self._git(self.root, "add", "seed.txt")
+        self._git(self.root, "commit", "-q", "-m", "seed")
+        self.seed = self._git(self.root, "rev-parse", "HEAD")
+        self.draft = REVIEW_DRAFT.format(commit=self.seed)
+        value = DurableProjectionTests.value
+        self.cost: dict[str, Any] = {
+            "artifact_commit": self.seed,
+            "events": [
+                {"id": "reviewer-launch-1", "kind": "launch"},
+                {"id": "reviewer-relaunch", "kind": "retry"},
+                {"id": "reviewer-launch-2", "kind": "launch"},
+            ],
+            "local": {
+                "context_bytes": value(240, "local context bytes, both attempts"),
+                "prompt_bytes": value(120, "local prompt bytes, both attempts"),
+                "wall_clock_seconds": value(61.5, "local clock, both attempts"),
+            },
+        }
+
+    def errors(self, text: str, *, require: bool = True) -> list[str]:
+        return draft_errors(
+            text,
+            artifact_path=REVIEW_PATH,
+            role="source",
+            require_cost_receipt=require,
+        )
+
+    def commit(self, text: str) -> str:
+        report = self.root / REVIEW_PATH
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(text, encoding="utf-8")
+        self._git(self.root, "add", REVIEW_PATH)
+        self._git(self.root, "commit", "-q", "-m", "review report")
+        return self._git(self.root, "rev-parse", "HEAD")
+
+    def rebind(self, text: str, old: str, new: str) -> str:
+        """Hand-edit the receipt and bind its digest again, as a careful forger would."""
+        edited = text.replace(old, new, 1)
+        self.assertNotEqual(text, edited)
+        start = edited.index('"artifact_sha256":"') + len('"artifact_sha256":"')
+        zeroed = edited[:start] + "0" * 64 + edited[start + 64 :]
+        return zeroed.replace("0" * 64, artifact_content_digest(zeroed), 1)
+
+    def test_a_valid_receipt_binds_passes_preflight_and_projects_the_review(
+        self,
+    ) -> None:
+        bound = bind_cost_receipt(self.draft, artifact_path=REVIEW_PATH, cost=self.cost)
+        self.assertEqual([], self.errors(bound))
+        self.assertLess(
+            bound.index("## Runtime cost receipt"), bound.index("## Handoff")
+        )
+        projection = project_artifact(self.root, REVIEW_PATH, self.commit(bound))
+        self.assertEqual(
+            {
+                "count": 3,
+                "refs": [f"{REVIEW_PATH}#CR-0{number}" for number in (1, 2, 3)],
+            },
+            projection["target_refs_and_counts"],
+        )
+        # The severity cell decides; the word in CR-02's Problem cell does not.
+        self.assertEqual(
+            [{"id": "CR-01", "severity": "critical"}],
+            projection["highest_severity_rows"],
+        )
+        coordination = projection["cost_vector"]["coordination"]
+        self.assertEqual((2, 1), (coordination["launches"], coordination["retries"]))
+        self.assertNotIn("tokens", projection["cost_vector"])
+        self.assertEqual(
+            "local clock, both attempts",
+            projection["cost_vector"]["wall_clock"]["provenance"],
+        )
+
+    def test_a_missing_receipt_is_refused_by_name_when_projection_is_intended(
+        self,
+    ) -> None:
+        self.assertEqual([MISSING], self.errors(self.draft))
+        self.assertEqual([], self.errors(self.draft, require=False))
+        with self.assertRaisesRegex(
+            ProjectionRefused, "exactly one embedded runtime-cost-receipt-v1"
+        ):
+            project_artifact(self.root, REVIEW_PATH, self.commit(self.draft))
+
+    def test_a_malformed_receipt_is_named_and_never_passes_as_unavailable(
+        self,
+    ) -> None:
+        bound = bind_cost_receipt(self.draft, artifact_path=REVIEW_PATH, cost=self.cost)
+        payload = bound.split("```json\n", 1)[1].split("\n```", 1)[0]
+        pretty = bound.replace(payload, json.dumps(json.loads(payload), indent=2), 1)
+        malformed = self.errors(pretty)
+        self.assertIn("embedded runtime cost receipt is malformed JSON", malformed)
+        self.assertNotIn(MISSING, malformed)
+        with self.assertRaisesRegex(ProjectionRefused, "malformed JSON"):
+            project_artifact(self.root, REVIEW_PATH, self.commit(pretty))
+        unmeasured = self.rebind(
+            bound,
+            '"wall_clock_seconds":{"provenance":"local clock, both attempts","value":61.5}',
+            '"wall_clock_seconds":{"provenance":"local clock, both attempts","value":"unavailable"}',
+        )
+        self.assertIn(
+            "runtime cost wall_clock_seconds value is not a non-negative number",
+            self.errors(unmeasured),
+        )
+        undercounted = self.rebind(bound, '"retries":1', '"retries":0')
+        self.assertIn(
+            "runtime cost receipt coordination retries disagrees with event identities",
+            self.errors(undercounted),
+        )
+        for local in ("unavailable", {"provenance": "none", "value": "unavailable"}):
+            with self.subTest(local=local), self.assertRaises(DraftError):
+                bind_cost_receipt(
+                    self.draft,
+                    artifact_path=REVIEW_PATH,
+                    cost={
+                        **self.cost,
+                        "local": {**self.cost["local"], "wall_clock_seconds": local},
+                    },
+                )
+        with self.assertRaisesRegex(DraftError, "already carries"):
+            bind_cost_receipt(bound, artifact_path=REVIEW_PATH, cost=self.cost)
+
+    def test_scope_refs_keep_other_artifacts_and_expand_groups(self) -> None:
+        handoff = (
+            "Handoff\n- Scope: `CR-01`, `docs/audits/other.md#OP-03`, "
+            "`docs/plumbrule/impl-guides/g.md#{IMPL-1,IMPL-2}`, IV-04\n"
+        )
+        self.assertEqual(
+            {
+                "count": 5,
+                "refs": [
+                    f"{REVIEW_PATH}#CR-01",
+                    "docs/audits/other.md#OP-03",
+                    "docs/plumbrule/impl-guides/g.md#IMPL-1",
+                    "docs/plumbrule/impl-guides/g.md#IMPL-2",
+                    f"{REVIEW_PATH}#IV-04",
+                ],
+            },
+            _target_refs(handoff, REVIEW_PATH),
+        )
+
+    def test_a_severity_cell_decides_and_prose_is_only_a_fallback(self) -> None:
+        medium = "| CR-03 | 2 | ⚠️ med. | `c.py:3` | x | y |\n| CR-04 | 1 | 💡 low | `d.py:4` | x | y |\n"
+        self.assertEqual(
+            [{"id": "CR-03", "severity": "medium"}], _severity_rows(medium)
+        )
+        ungraded = "| OP-01 | Investigation completeness | high / P0 | read it |\n"
+        self.assertEqual(
+            [{"id": "OP-01", "severity": "high"}], _severity_rows(ungraded)
+        )
+
+    def test_binding_refuses_what_it_cannot_bind_or_the_projection_would_misread(
+        self,
+    ) -> None:
+        for name, draft, cost in (
+            ("extra key", self.draft, {**self.cost, "notes": "free text"}),
+            (
+                "missing local",
+                self.draft,
+                {k: v for k, v in self.cost.items() if k != "local"},
+            ),
+            ("no Handoff", self.draft.split("## Handoff")[0], self.cost),
+            (
+                "two Handoffs",
+                self.draft + "\n## Handoff\n- Source: `x`\n",
+                self.cost,
+            ),
+            (
+                "heading present",
+                self.draft.replace(
+                    "## Handoff", "## Runtime cost receipt\n\nnone\n\n## Handoff"
+                ),
+                self.cost,
+            ),
+        ):
+            with self.subTest(name), self.assertRaises(DraftError):
+                bind_cost_receipt(draft, artifact_path=REVIEW_PATH, cost=cost)
+        # The projection reads the first raw `## Handoff`, so a quoted template
+        # before the real one would be projected: no receipt, the full report.
+        quoted = self.draft.replace(
+            "## Expected effects",
+            "```markdown\n## Handoff\n- Source: `template`\n```\n\n## Expected effects",
+        )
+        with self.assertRaisesRegex(DraftError, "exactly one Handoff"):
+            bind_cost_receipt(quoted, artifact_path=REVIEW_PATH, cost=self.cost)
+
+    def test_naming_the_schema_in_prose_is_neither_a_receipt_nor_a_block(
+        self,
+    ) -> None:
+        prose = self.draft.replace(
+            "| a defect |", "| the `runtime-cost-receipt-v1` fence is read LF-only |"
+        )
+        self.assertEqual([MISSING], self.errors(prose))
+        bound = bind_cost_receipt(prose, artifact_path=REVIEW_PATH, cost=self.cost)
+        self.assertEqual([], self.errors(bound))
+
+    def test_the_receipt_commit_must_be_head_or_its_ancestor(self) -> None:
+        stray = bind_cost_receipt(
+            self.draft,
+            artifact_path=REVIEW_PATH,
+            cost={**self.cost, "artifact_commit": "b" * 40},
+        )
+        self.assertEqual([], self.errors(stray))
+        self.assertIn(
+            "runtime cost receipt artifact commit is not HEAD or an ancestor of it",
+            draft_errors(
+                stray,
+                artifact_path=REVIEW_PATH,
+                role="source",
+                root=self.root,
+                require_cost_receipt=True,
+            ),
+        )
+        bound = bind_cost_receipt(self.draft, artifact_path=REVIEW_PATH, cost=self.cost)
+        self.assertEqual(
+            [],
+            draft_errors(
+                bound,
+                artifact_path=REVIEW_PATH,
+                role="source",
+                root=self.root,
+                require_cost_receipt=True,
+            ),
+        )
+
+    def test_crlf_bytes_are_refused_before_publication_as_the_projection_would(
+        self,
+    ) -> None:
+        from tests.test_round_close import drive
+
+        draft, cost = self.root / "crlf.md", self.root / "cost.json"
+        draft.write_bytes(self.draft.replace("\n", "\r\n").encode())
+        cost.write_text(json.dumps(self.cost), encoding="utf-8")
+        code, _, err = drive(
+            "cost-receipt",
+            "--draft",
+            str(draft),
+            "--artifact-path",
+            REVIEW_PATH,
+            "--cost",
+            str(cost),
+        )
+        self.assertEqual(1, code)
+        self.assertIn("CR line endings", err)
+        # A bound LF draft rewritten with CRLF: the preflight reads the bytes
+        # that would be committed, so it refuses where the projection would.
+        bound = bind_cost_receipt(self.draft, artifact_path=REVIEW_PATH, cost=self.cost)
+        draft.write_bytes(bound.replace("\n", "\r\n").encode())
+        code, out, _ = drive(
+            "preflight",
+            "--root",
+            str(self.root),
+            "--draft",
+            str(draft),
+            "--artifact-path",
+            REVIEW_PATH,
+            "--role",
+            "source",
+            "--require-cost-receipt",
+        )
+        self.assertEqual(1, code)
+        self.assertTrue(json.loads(out)["errors"])
+        with self.assertRaises(ProjectionRefused):
+            project_artifact(
+                self.root, REVIEW_PATH, self.commit(draft.read_bytes().decode())
+            )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_review_skill_routes_its_projection_through_those_commands(
+        self,
+    ) -> None:
+        from tools import round_close
+
+        toolkit = Path(__file__).resolve().parents[1]
+        skill = " ".join(
+            (toolkit / "extended-code-review/SKILL.md").read_text().split()
+        )
+        reference = (toolkit / "references/report-draft-preflight.md").read_text()
+        heading = "## Runtime cost receipt for an authored report"
+        self.assertIn(
+            "`references/report-draft-preflight.md` → "
+            + heading.removeprefix("## ").capitalize(),
+            skill,
+        )
+        self.assertIn(
+            "- **Cost vector:** {every attempt, a restarted or aborted", skill
+        )
+        self.assertIn("never recorded as `unavailable`", skill)
+        section = reference.split(heading, 1)[1].split("\n## ", 1)[0]
+        commands = round_close._parser()._subparsers._group_actions[0].choices
+        for command, flag in (
+            ("cost-receipt", "--cost"),
+            ("preflight", "--require-cost-receipt"),
+        ):
+            with self.subTest(command=command):
+                self.assertIn(f"round_close.py {command} ", section)
+                self.assertIn(flag, section)
+                self.assertIn(flag, commands[command].format_usage())
+
+    def test_the_published_commands_bind_and_require_the_receipt(self) -> None:
+        from tests.test_round_close import drive
+
+        draft, cost = self.root / "draft.md", self.root / "cost.json"
+        draft.write_text(self.draft, encoding="utf-8")
+        cost.write_text(json.dumps(self.cost), encoding="utf-8")
+        preflight = [
+            "preflight",
+            "--root",
+            str(self.root),
+            "--artifact-path",
+            REVIEW_PATH,
+            "--role",
+            "source",
+            "--require-cost-receipt",
+            "--draft",
+        ]
+        code, out, _ = drive(*preflight, str(draft))
+        self.assertEqual((1, [MISSING]), (code, json.loads(out)["errors"]))
+        code, out, err = drive(
+            "cost-receipt",
+            "--draft",
+            str(draft),
+            "--artifact-path",
+            REVIEW_PATH,
+            "--cost",
+            str(cost),
+        )
+        self.assertEqual(0, code, err)
+        bound = self.root / "bound.md"
+        bound.write_text(out, encoding="utf-8")
+        code, out, _ = drive(*preflight, str(bound))
+        self.assertEqual((0, True), (code, json.loads(out)["mechanically_valid"]))
 
 
 if __name__ == "__main__":

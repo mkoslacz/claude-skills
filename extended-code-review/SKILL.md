@@ -120,6 +120,14 @@ hotspots and owns deduplication, semantic findings, clean/security meaning, and 
 3. Display the full report to the user in chat.
 4. Provide the path to the saved file.
 
+**Compact projection.** When this report will be answered with the eight-field compact projection
+(a Review Cycle or Goal turn, `references/review-lifecycle.md`), embed and validate its runtime cost
+receipt before step 2, per `references/report-draft-preflight.md` → Runtime cost receipt for an
+authored report. It covers every attempt of this run, a restarted or aborted one included. When any
+attempt's events or local values were not measured, embed none, name that attempt in **Cost
+vector**, and answer with the full report. A refused or malformed receipt is fixed or omitted, never
+recorded as `unavailable`.
+
 ---
 
 ## RESPONSE FORMAT
@@ -133,6 +141,9 @@ hotspots and owns deduplication, semantic findings, clean/security meaning, and 
 - **Commit:** {SHA} — {message}
 - **Reviewer:** Claude (extended-code-review skill)
 - **Toolkit version:** {version from version.txt}
+- **Cost vector:** {every attempt, a restarted or aborted one included, and whether it was measured;
+  tokens/spend as the runtime reported them for all attempts, else literal `unavailable`; wall clock,
+  launches/handoffs/waits/retries and prompt/context bytes as measured local numbers}
 
 ## Summary
 

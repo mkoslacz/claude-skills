@@ -1980,6 +1980,11 @@ def repair_preflight(
     machine, state = round_close.resume_machine(
         root=root, guide=guide, verification=verification, ledger=ledger
     )
+    if state["stop_reason"] is not None:
+        # The replay's own stop ends the cycle under its real reason, even
+        # where the budget is also spent; no attempt is priced after it.
+        reason = str(state["stop_reason"]).upper()
+        return {"launch_admitted": False, "reason": reason, "state": state}
     if state["spent_rounds"] >= state["round_bound"]:
         return {"launch_admitted": False, "reason": "BOUND", "state": state}
     corrections = repair_feasibility(

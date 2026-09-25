@@ -17,7 +17,7 @@ from tests.test_codex_thread import FakeServer
 from tests.test_launch_preconditions import launch_fixture
 from tests import test_round_close as round_tests
 from tests.test_round_close import git
-from tools import round_close, terminal_owner as subject
+from tools import round_close, round_evidence, terminal_owner as subject
 from tools.protected_runtime_record import canonical_json
 from tools.worker_terminal_record import collect_receipts
 
@@ -913,6 +913,278 @@ class TerminalOwnerReplanTests(unittest.TestCase):
         self.assertEqual(result["goal_handoff"], lines[1])
         self.assert_bound_terminal(result)
         self.assertEqual(result, subject.collect(self.context))
+
+
+class TerminalOwnerStallTests(unittest.TestCase):
+    """The public terminal over the Asystent round-20 shape: a stall the replay returns.
+
+    The owner transport is the account-free fixture of ``TerminalOwnerTests``; these
+    tests prove the driver's reconstruction and publication, never a live owner.
+    """
+
+    admission_record = TerminalOwnerTests.admission_record
+    bind_context = TerminalOwnerTests.bind_context
+    dispatch = TerminalOwnerTests.dispatch
+    claude_fixture = TerminalOwnerTests.claude_fixture
+    fixture_gate = TerminalOwnerTests.fixture_gate
+    refresh_head = TerminalOwnerTests.refresh_head
+
+    def setUp(self) -> None:
+        # Round 4 of bound 4, verified with IMPL-2 partial; O(1) left OP-01.
+        TerminalOwnerTests.setUp(self)
+        self.result["assessment"] = (
+            "Fixture only: global left(n) stayed empty, the stall ended the cycle "
+            "with IMPL-2 partial; no product success."
+        )
+
+    def observe(self, *numbers: int, bound: int | None = None) -> None:
+        """Append observations of round 4 whose global left(n) is empty."""
+        still_open = {
+            f"{self.fixture.fixture.SOURCE}#OP-02",
+            f"{self.fixture.verification}#IV-01",
+        }
+        rows = "".join(
+            "\n"
+            + round_tests._ledger_row(
+                number,
+                4,
+                "verify-complete",
+                still_open,
+                set(),
+                set(),
+                self.fixture.guide,
+            )
+            for number in numbers
+        )
+        ledger = self.fixture.ledger
+        ledger.write_text(
+            ledger.read_text().replace(
+                "\n\n## A prose section", rows + "\n\n## A prose section"
+            )
+        )
+        if bound is not None:
+            goal = self.root / "docs/impl-guides/first-guide-goal.md"
+            goal.write_text(
+                goal.read_text().replace(
+                    "**Round bound:** 4", f"**Round bound:** {bound}"
+                )
+            )
+        self.fixture.commit()
+        self.refresh_head()
+
+    def public_claude_terminal(self) -> tuple[int, list[str], str]:
+        self.claude_fixture()
+        self.real_step = round_close.run_step
+        output, errors = io.StringIO(), io.StringIO()
+        with (
+            patch.object(round_close, "run_step", side_effect=self.fixture_gate),
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            status = round_close.main(["terminal", "--context", str(self.context)])
+        return status, output.getvalue().splitlines(), errors.getvalue()
+
+    def assert_stall_terminal(self, result: dict, *, bound: int, budget: str) -> None:
+        self.assertEqual(
+            ("blocked", "stall", False, 4, bound),
+            (
+                result["state"],
+                result["stop_reason"],
+                result["product_success"],
+                result["spent_rounds"],
+                result["round_bound"],
+            ),
+        )
+        self.assertEqual(
+            ["review-cycle-terminal-goal-handoff/v1", "blocked"],
+            result["goal_handoff"].split(":")[:2],
+        )
+        ledger = self.output.read_text()
+        self.assertIn("state: BLOCKED\nstop_reason: stall\n", ledger)
+        self.assertIn("next_action: operator must re-scope or end the work", ledger)
+        self.assertEqual(
+            ledger,
+            round_close._committed_text(self.root.resolve(), result["ledger"])[1],
+        )
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+        self.assertEqual(1, len(json.loads((self.records / "calls.json").read_text())))
+        machine, after = round_close.resume_machine(
+            root=self.root,
+            guide=self.fixture.guide,
+            verification=self.fixture.verification,
+            ledger=self.fixture.ledger,
+        )
+        self.assertEqual(
+            ("blocked", "stall", 4, bound, budget, None, False),
+            (
+                after["phase"],
+                after["stop_reason"],
+                after["spent_rounds"],
+                after["round_bound"],
+                after["budget_state"],
+                after["next_attempt"],
+                after["launch_admitted"],
+            ),
+        )
+        self.assertEqual([self.fixture.guide + "#IMPL-2"], after["dirty"])
+        self.assertEqual(
+            "STALL: operator must re-scope or end the work; no further attempt is admitted",
+            after["next_action"],
+        )
+        contract = round_close._phase_contract()
+        with self.assertRaises(contract.TransitionViolation):
+            machine.begin_implementation_attempt(
+                guide=self.fixture.guide, attempted_cards=frozenset(after["dirty"])
+            )
+
+    def test_public_claude_terminal_attests_a_stall_with_budget_left(self) -> None:
+        self.observe(2, 3, bound=5)
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual(0, status, errors)
+        result = json.loads(lines[0])
+        self.assertEqual([result["goal_handoff"]], lines[1:])
+        self.assert_stall_terminal(result, bound=5, budget="available")
+        self.assertEqual(result, subject.collect(self.context))
+
+    def test_public_codex_terminal_keeps_stall_when_the_budget_is_also_spent(
+        self,
+    ) -> None:
+        # The Asystent case: the stall fires at the observation of the last round.
+        self.observe(2, 3)
+        result, _ = self.dispatch()
+        self.assert_stall_terminal(result, bound=4, budget="exhausted")
+
+    def test_plain_bound_is_still_derived_when_the_replay_does_not_stop(self) -> None:
+        self.observe(2)
+        result, _ = self.dispatch()
+        self.assertEqual(
+            ("blocked", "round bound", False, 4, 4),
+            (
+                result["state"],
+                result["stop_reason"],
+                result["product_success"],
+                result["spent_rounds"],
+                result["round_bound"],
+            ),
+        )
+        (reason,) = [
+            line
+            for line in self.output.read_text().splitlines()
+            if line.startswith("stop_reason:")
+        ]
+        self.assertEqual("stop_reason: round bound", reason)
+
+    def test_repair_preflight_names_the_stall_and_admits_no_attempt(self) -> None:
+        for bound, budget in ((5, "available"), (None, "exhausted")):
+            with self.subTest(budget=budget):
+                if bound is None:
+                    goal = self.root / "docs/impl-guides/first-guide-goal.md"
+                    goal.write_text(
+                        goal.read_text().replace(
+                            "**Round bound:** 5", "**Round bound:** 4"
+                        )
+                    )
+                    self.fixture.commit()
+                else:
+                    self.observe(2, 3, bound=bound)
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    status = round_evidence.main(
+                        [
+                            "repair-preflight",
+                            "--root",
+                            str(self.root),
+                            "--guide",
+                            self.fixture.guide,
+                            "--verification",
+                            self.fixture.verification,
+                            "--ledger",
+                            str(self.fixture.ledger),
+                            "--cards",
+                            "IMPL-2",
+                        ]
+                    )
+                refused = json.loads(output.getvalue())
+                self.assertEqual(
+                    (1, False, "STALL", budget, None),
+                    (
+                        status,
+                        refused["launch_admitted"],
+                        refused["reason"],
+                        refused["state"]["budget_state"],
+                        refused["state"]["next_attempt"],
+                    ),
+                )
+
+    def test_a_stall_cannot_consume_closing_outcomes(self) -> None:
+        self.observe(2, 3, bound=5)
+        data = json.loads(self.context.read_text())
+        data["terminal_owner"]["outcomes"] = [self.fixture.fixture.SOURCE]
+        self.context.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "stall stop cannot consume closing"):
+            subject.launch(self.context, socket="nonexistent")
+        self.assertFalse((self.records / "calls.json").exists())
+        self.assertFalse(self.output.exists())
+
+    def test_history_after_the_stall_refuses_before_any_owner_launch(self) -> None:
+        self.observe(2, 3, 4, bound=5)
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual((1, []), (status, lines))
+        self.assertEqual(
+            "round close blocked: resume: O(4) follows the terminal stall stop; "
+            "history after a stop is contradictory\n",
+            errors,
+        )
+        self.assertFalse((self.records / "calls.json").exists())
+        self.assertFalse(self.output.exists())
+
+    def test_an_attempt_committed_after_the_stall_refuses(self) -> None:
+        # Asystent's layout: the attempt under docs/plumbrule, naming its guide
+        # and feedback head by their alias paths.
+        self.observe(2, 3, bound=5)
+        alias = lambda path: path.replace("docs/", "docs/plumbrule/", 1)  # noqa: E731
+        later = "docs/plumbrule/impl-guides/first-guide-impl-report-20260101-1200.md"
+        (self.root / later).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / later).write_text(
+            (self.root / self.fixture.impl)
+            .read_text()
+            .replace("**Delivery round:** 4 of 4", "**Delivery round:** 5 of 5")
+            .replace(
+                f"**Source:** `{self.fixture.guide}`, `none`",
+                f"**Source:** `{alias(self.fixture.guide)}`, "
+                f"`{alias(self.fixture.verification)}`",
+            )
+        )
+        self.fixture.commit()
+        self.refresh_head()
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual((1, []), (status, lines))
+        self.assertEqual(
+            f"round close blocked: resume: implementation report {later} follows the "
+            "terminal stall stop; history after a stop is contradictory\n",
+            errors,
+        )
+        self.assertFalse((self.records / "calls.json").exists())
+        self.assertFalse(self.output.exists())
+
+    def test_a_corrupted_stall_observation_still_refuses(self) -> None:
+        self.observe(2, 3, bound=5)
+        ledger = self.fixture.ledger
+        rows = ledger.read_text().split("\n| 3 | 4 | verify-complete | `", 1)
+        ledger.write_text(
+            rows[0] + "\n| 3 | 4 | verify-complete | `" + "0" * 64 + rows[1][64:]
+        )
+        self.fixture.commit()
+        self.refresh_head()
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual((1, []), (status, lines))
+        self.assertEqual(
+            "round close blocked: resume: O(3) cardinality/digest does not bind the "
+            "reconstructed canonical set\n",
+            errors,
+        )
+        self.assertFalse((self.records / "calls.json").exists())
+        self.assertFalse(self.output.exists())
 
 
 if __name__ == "__main__":

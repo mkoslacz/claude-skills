@@ -49,6 +49,27 @@ native receipts and gate logs once; pass their paths and compact diagnostics thr
 instead of printing entire reports or canonical JSON repeatedly. Use `durable_projection.py` for
 the existing compact presentation. Neither compact output nor a clean preflight closes work.
 
+## Runtime cost receipt for an authored report
+
+A report written from its skill's own template embeds the code-owned receipt while it is editable:
+
+```text
+python3 <resolved-toolkit>/tools/round_close.py cost-receipt --draft <draft.md> --artifact-path <intended-report-path> --cost <cost.json>
+python3 <resolved-toolkit>/tools/round_close.py preflight --root <target> --draft <bound.md> --artifact-path <intended-report-path> --role <role> --require-cost-receipt
+```
+
+`cost.json` holds a facts draft's `cost` inputs: `artifact_commit` (the full HEAD the report
+measures), `events` (a unique ID per launch, handoff, wait, retry and close of every attempt; a
+relaunch or resume is a `retry`), `local` (`wall_clock_seconds`, `prompt_bytes`, `context_bytes`,
+each `{value, provenance}` over all attempts) and optional `native` `tokens`/`money` only where the
+runtime reported them for every attempt. `cost-receipt` prints the draft with one `## Runtime cost
+receipt` section before `## Handoff`, coordination derived from event identities and the digest bound
+after assembly; it writes nothing. Any later byte change must bind again. `--require-cost-receipt`
+refuses a draft without a receipt by name; a malformed receipt is refused with its own defect.
+Unmeasured local values or attempt events have no receipt form and no `unavailable` form: embed no
+receipt, name the gap in the report's cost prose, and answer with the full report, the projection's
+own fallback. A measured part of a run is never presented as the whole run's cost.
+
 ## Before launching an independent verifier
 
 Use the same preflight again after committing/capturing all report writers:
