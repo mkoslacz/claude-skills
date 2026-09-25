@@ -55,7 +55,11 @@ existing owner, an admitted ordinary attempt within the bound, and fresh correct
    run the ordinary lossless/staged-role publication gate and commit it. Validation checks today's
    bound task, sources and native admission; it does not infer the semantic verdict. No report
    identity, reader bytes, source/Goal change or executable dependency change may occur between
-   protected measurement and use. Lifecycle-only publication is allowed. Changed inputs require a
+   protected measurement and use. An operator budget amendment is not a Goal change: a committed
+   Goal diff that only replaces the positive integer of its `**Round bound:** N` line. Record the
+   amendment's provenance in the parent plan's `**Budget decision:**` and the decision register;
+   any other Goal byte, a prose note included, still needs a fresh owner. Lifecycle-only
+   publication is allowed. Changed inputs require a
    fresh owner for a new dispatch. Existing post-execution `collect`/`close` and historical resume
    re-read the bound permission without demanding that the writer's own admitted reader edits
    leave the pre-write proof current. They still validate original sources, Goal, task and native

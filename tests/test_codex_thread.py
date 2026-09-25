@@ -45,6 +45,7 @@ class FakeServer:
         status="completed",
         fragmented=False,
         pages=None,
+        accept_timeout=30,
     ):
         self.path = Path(SOCKET_NAME)
         self.rollout = directory / "rollout.jsonl"
@@ -63,7 +64,7 @@ class FakeServer:
             raise
         # Bounds sized for the concurrent runner, where 56 sibling modules share
         # the host: each is still a bound, none a sleep.
-        self.listener.settimeout(30)
+        self.listener.settimeout(accept_timeout)
         self.worker = threading.Thread(target=self.serve)
         self.worker.start()
 

@@ -461,6 +461,11 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 ## Current state
 
 - Version: `15.2.0`.
+- A legacy historical attestation admits one Goal change: a committed diff that only replaces the
+  integer of the whole `**Round bound:** N` line (an operator budget amendment). Every other Goal
+  or bound-source byte still refuses; put the amendment's provenance in the parent plan's
+  `**Budget decision:**` and the decision register. See the
+  [repair record](docs/diagnostics/20260925-0817-legacy-attestation-budget-amendment.md).
 - Full-gate reuse is a committed-tree comparison with a declared boundary.
   `tools/round_evidence.py gate-reuse` (`full-gate-reuse-v2`) treats every changed tracked path as a
   gate input. A lifecycle path leaves the inputs only under a prefix the target gate's owner

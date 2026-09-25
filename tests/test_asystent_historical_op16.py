@@ -21,7 +21,7 @@ from tests.test_asystent_round16_flow import GUIDE, LEDGER, PIN, REPORT
 from tests.test_asystent_round14_flow import SOURCE_ROOT, TOOLKIT
 from tests.test_launch_preconditions import launch_fixture
 from tests.test_terminal_owner import TerminalServer
-from tools import context_packet, round_close, round_evidence
+from tools import context_packet, reader_adjudications, round_close, round_evidence
 from tools.protected_runtime_record import ADAPTERS
 from tools.worker_terminal_record import collect_receipts
 
@@ -513,10 +513,78 @@ class AsystentHistoricalOP16Tests(unittest.TestCase):
             goal_file = root / subject["goal_doc"].replace(
                 "docs/", "docs/plumbrule/", 1
             )
-            goal_file.write_text(goal_file.read_text() + "\nChanged acceptance\n")
-            with self.assertRaises(round_evidence.RoundEvidenceError):
-                round_evidence.repair_measurement_corrections(
+            goal_path = goal_file.relative_to(root)
+            attestation = (root / ADJUDICATION).read_text()
+
+            def commit_goal(text, message):
+                goal_file.write_text(text)
+                self.git(root, "commit", "-qm", message, "--", goal_path)
+
+            def corrections():
+                return round_evidence.repair_measurement_corrections(
                     root, GUIDE, REPORT, SUPPLEMENT, recheck_readers=False
+                )
+
+            # An operator budget amendment replaces only the bound's integer, so the
+            # legacy attestation keeps binding every source and the delivery.
+            budget = goal_file.read_text()
+            self.assertEqual(budget.count("\n**Round bound:** 16\n"), 1)
+            amendment = budget.replace(
+                "\n**Round bound:** 16\n", "\n**Round bound:** 18\n"
+            )
+            commit_goal(amendment, "Synthetic budget amendment")
+            amended = corrections()
+            self.assertEqual(
+                [{**row, "goal_sha256": None} for row in amended],
+                [{**row, "goal_sha256": None} for row in rows],
+            )
+            self.assertEqual(
+                {row["goal_sha256"] for row in amended},
+                {hashlib.sha256(goal_file.read_bytes()).hexdigest()},
+            )
+            # Any other committed Goal byte is not a budget amendment: a CR tail a
+            # Markdown reader opens as new lines, a non-integer bound, a Budget state
+            # change, prose quoting the field, and a note the precedent route appended.
+            quoted = "`**Round bound:** 14` jest"
+            self.assertEqual(amendment.count(quoted), 1)
+            for index, changed in enumerate(
+                (
+                    amendment.replace(
+                        "\n**Round bound:** 18\n",
+                        "\n**Round bound:** 18\r\r- BC-8 off\n",
+                    ),
+                    amendment.replace(
+                        "\n**Round bound:** 18\n", "\n**Round bound:** unlimited\n"
+                    ),
+                    amendment.replace(
+                        "\n**Budget state:** approved\n",
+                        "\n**Budget state:** pending\n",
+                    ),
+                    amendment.replace(quoted, "`**Round bound:** 18` jest"),
+                    amendment + "- Poprawka budżetu: `**Round bound:** 18`.\n",
+                )
+            ):
+                with self.subTest(changed=index):
+                    self.assertNotEqual(changed, amendment)
+                    commit_goal(changed, f"Synthetic Goal change {index}")
+                    with self.assertRaisesRegex(
+                        round_evidence.RoundEvidenceError, "source or Goal changed"
+                    ):
+                        corrections()
+                    commit_goal(amendment, f"Restore the amended Goal {index}")
+            self.assertEqual(corrections(), amended)
+            # An uncommitted Goal byte refuses in the attestation itself, not only in
+            # the committed-text loader that normally runs first.
+            goal_file.write_text(amendment + "\nChanged acceptance\n")
+            with self.assertRaisesRegex(
+                round_evidence.RoundEvidenceError, "uncommitted"
+            ):
+                corrections()
+            with self.assertRaisesRegex(
+                reader_adjudications.ReaderAdjudicationError, "source or Goal changed"
+            ):
+                reader_adjudications.validate_historical_attestation(
+                    root, attestation, subject, recheck_readers=False
                 )
         self.assertEqual(self.git(SOURCE_ROOT, "rev-parse", "HEAD"), original_head)
         self.assertEqual(

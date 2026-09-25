@@ -182,7 +182,9 @@ class AsystentRound18TerminalTests(unittest.TestCase):
             if step == "terminal/gate":
                 return "fixture staged-role gate passed"
             if step == "terminal/launch":
-                server = terminal_tests.TerminalServer(self.records)
+                # The launch step replays the whole history before it connects,
+                # which alone outlasts the default 30 s accept bound on this host.
+                server = terminal_tests.TerminalServer(self.records, accept_timeout=600)
                 server.result = self.result
                 servers.append(server)
             return real(step, argv, cwd=cwd)

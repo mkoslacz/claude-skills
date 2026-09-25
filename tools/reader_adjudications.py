@@ -422,6 +422,10 @@ def historical_measurement_corrections(
     return tuple(result)
 
 
+# An operator budget amendment rewrites only the Goal's bound: one whole line holding a
+# positive integer, so no byte of source, acceptance or delivery identity can ride on it.
+_BUDGET_FIELD = re.compile(rb"(?m)^(\*\*Round bound:\*\* )[1-9][0-9]*$")
+
 HISTORICAL_ATTESTATION = "## Historical closure attestation"
 HISTORICAL_HEADER = [
     "Source",
@@ -524,12 +528,18 @@ def validate_historical_attestation(
             "fresh historical attestation needs bound original sources and current delivery"
         )
     for row in binding["source_tuple"]:
-        if guard._canonical_artifact_path(row["path"]) not in required:
+        path = guard._canonical_artifact_path(row["path"])
+        if path not in required:
             continue
         committed = git(root, "show", f"HEAD:{row['path']}")
-        if (
-            git(root, "show", f"{head}:{row['path']}") != committed
-            or (root / row["path"]).read_bytes() != committed
+        measured = git(root, "show", f"{head}:{row['path']}")
+        if (root / row["path"]).read_bytes() != committed or (
+            measured != committed
+            and not (
+                path == subject["goal_doc"]
+                and _BUDGET_FIELD.sub(rb"\1", measured)
+                == _BUDGET_FIELD.sub(rb"\1", committed)
+            )
         ):
             raise ReaderAdjudicationError(
                 "fresh historical attestation source or Goal changed"
