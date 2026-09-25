@@ -321,6 +321,40 @@ class FullGateRecordContractTests(unittest.TestCase):
                 self.assertIn(flag, consumer[1])
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_a_block_that_runs_the_sweep_is_recorded_and_reused_as_one_command(
+        self,
+    ) -> None:
+        # The block's one record names every label the code knows, and the
+        # sweep's reuse names the block's own argv, never a sweep-only command.
+        reference = REFERENCE.read_text(encoding="utf-8")
+        block = reference.split("**A block that runs the sweep.**", 1)[1]
+        block = block.split("**Boundary.**", 1)[0]
+        produced = re.search(r"round_evidence\.py gate-run (.+?) -- (.+)", block)
+        consumed = re.search(r"round_evidence\.py gate-reuse (.+)", block)
+        assert produced is not None and consumed is not None
+        self.assertEqual(
+            sorted(round_evidence.FULL_GATE_NAMES),
+            sorted(re.findall(r'--gate "([^"]+)"', produced[1])),
+        )
+        self.assertIn('--gate "acceptance sweep"', consumed[1])
+        command = re.search(r"--command '([^']+)'", consumed[1])
+        assert command is not None
+        self.assertEqual(produced[2].strip(), command[1])
+        sweep = collapsed(markdown_subsection(reference, "## Acceptance sweep"))
+        self.assertNotIn("gate names of the block that contains it", sweep)
+        self.assertIn(
+            '`gate-reuse --gate "acceptance sweep"` to exit 0 with `--command` naming, '
+            "as the guide or target documents it and never copied from the record, the "
+            "same argv the record ran.",
+            sweep,
+        )
+        self.assertIn(
+            "the target gate the owner rule names, never the command in the guide's "
+            "`**Acceptance sweep:**` row, which runs the sweep alone.",
+            " ".join(block.split()),
+        )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_owner_and_verifier_cite_the_identity_checked_reuse(self) -> None:
         owner = collapsed(
             markdown_subsection(

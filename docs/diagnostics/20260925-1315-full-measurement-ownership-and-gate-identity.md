@@ -121,6 +121,33 @@ Focused runs before integration, all green:
 The branch's last commit is made by `tools/lifecycle_gate_dispatch.py --execute --then-commit`, which
 commits only after the whole published block passes on the final tree.
 
+## Follow-up: a block that runs the sweep
+
+Found after `3474581`. `references/full-measurements.md` let a sweep contained in a larger block be
+recorded under the block's gate names only, then asked the verifier for
+`gate-reuse --gate "acceptance sweep"`. The consumer looks the label up in the record's `gates`, so a
+correct run was reused for the gates and refused for the sweep, and the verifier reran the sweep.
+Reproduced with a real `gate-run` of a small block on a scratch repository with a committed boundary:
+`full regression` true, `quality gates` true, `acceptance sweep` false (the report "records no
+acceptance sweep run"), and the block ran once.
+
+The record format already carries the case, because `gates` is a list and `gate-run` takes a repeated
+`--gate`, so only the instruction and the tests change. The block's one record names
+`--gate "acceptance sweep"` beside its own gate names. Every reuse of any of them passes the block's
+own command as `--command`, compared byte for byte with the recorded argv. The verifier takes that
+command from the guide or the target's gate as documented, never from the record and never from the
+guide's `**Acceptance sweep:**` row, which runs the sweep alone. A sweep-only command is
+refused for every label. A record without the sweep label is still refused for the sweep: the label is
+never inferred. The reference now shows one matching `gate-run` and `gate-reuse` pair.
+`FullGateBlockSweepTests` runs the block in one process and commits its report. It proves that all
+three labels reuse through the function and the public CLI, that draft preflight admits both Global
+checks rows, and that the block counter stays at 1. It also proves the missing-label and sweep-only
+refusals, with the sweep-only script never run.
+`test_a_block_that_runs_the_sweep_is_recorded_and_reused_as_one_command` binds the reference's
+example to `FULL_GATE_NAMES` and to its own argv. Code, record schema, independent verification rules
+and the live, time- and load-sensitive limits are unchanged. This commit, too, is made by
+`lifecycle_gate_dispatch.py --execute --then-commit`.
+
 ## Asystent handover
 
 - **Phase ownership.** From the first round started after this fix is integrated, `acceptance/run.py
@@ -140,6 +167,10 @@ commits only after the whole published block passes on the final tree.
   control and the seeded negative keep their own runs in the copy, because they are what shows the
   gate catches a defect. The `acceptance/run.py:79` comment says OP-01 runs the command twice; it runs
   three times.
+- **A block that runs the sweep.** At `bc4171c`, `check.sh` does not run `acceptance/run.py`, so this
+  does not apply today. If a gate block ever runs the sweep, record its one run with
+  `--gate "full regression" --gate "quality gates" --gate "acceptance sweep"` and reuse each label
+  with that block's own `--command`, never a command that runs the sweep alone.
 - **Not a fix by itself.** `--reuse` alone does not remove the cost: `--no-cache` writes no cache, and
   `--reuse --sample 6` over 78 cached readings always re-measures OP-01 (sorted index 0) with its three
   `check.sh` runs. That is the runner's own cache policy, separate from toolkit gate reuse.

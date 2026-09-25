@@ -33,16 +33,19 @@ quality-gate block; those keep their owners.
   implementation report or commit, or a Definition of Done bullet explicitly requires its run before
   the report does the orchestrator run it. A total such as "stays 78 of 78" is not such a
   requirement; it is verifier-owned. The orchestrator runs it once, at the result commit, never per
-  wave or per card and never in a worker, through `gate-run` below with `--gate "acceptance sweep"`
-  (or with the gate names of the block that contains it).
+  wave or per card and never in a worker, through `gate-run` below with `--gate "acceptance sweep"`.
+  A larger block that runs the sweep is recorded once, with `--gate "acceptance sweep"` beside the
+  block's own gate names (see **A block that runs the sweep**).
 - **The verifier reuses that run only when the evidence is admissible.** Reuse needs
-  `gate-reuse --gate "acceptance sweep"` to exit 0, which requires the target's committed boundary,
-  an exit-0 record and a matching identity, and it needs a sweep whose probes read no live, time- or
-  load-sensitive input. A red `--strict` run is never reused, and neither is a probe the target
-  itself marks load-sensitive. Otherwise the verifier's own single run is the round's measurement,
-  and the report says which condition failed. A reuse is written under `### Regressions` with the
-  command, ``reused from `<R>` `` and the gate-reuse exit status; draft preflight checks such claims
-  only in `## Global checks`, so this one is the verifier's attested reading.
+  `gate-reuse --gate "acceptance sweep"` to exit 0 with `--command` naming, as the guide or target
+  documents it and never copied from the record, the same argv the record ran. That requires the
+  target's committed boundary, an exit-0 record and a matching identity, and it needs a sweep whose
+  probes read no live, time- or load-sensitive input. A red `--strict` run is never reused, and
+  neither is a probe the target itself marks load-sensitive. Otherwise the verifier's own single run
+  is the round's measurement, and the report says which condition failed. A reuse is written under
+  `### Regressions` with the command, ``reused from `<R>` `` and the gate-reuse exit status; draft
+  preflight checks such claims only in `## Global checks`, so this one is the verifier's attested
+  reading.
 - **The verifier's independent checks never move.** Its own readings, negative controls,
   falsifiability samples, holistic audit, at-target verdicts and semantic verdict run whoever owns the
   sweep. An author's `PASS` replaces none of them.
@@ -101,6 +104,22 @@ identity snippet; draft preflight does the same. The Global checks cell then nam
 `tests N/N` of the report's `Final tests:` (or the `stages N/N` the gate's own summary printed) and
 ``reused from `<R>` `` per gate-reuse. Draft preflight repeats the comparison from the Verification
 moment's `Implementation report` and refuses the claim when anything is missing or differs.
+
+**A block that runs the sweep.** When one command runs the whole-tree tests, the quality stages and
+the sweep, such as a `./check.sh` that ends with `python3 acceptance/run.py --strict`, the
+orchestrator runs that block once, and its one record names every gate the block measured. Reuse of
+any of them names the block's own command: the target gate the owner rule names, never the command in
+the guide's `**Acceptance sweep:**` row, which runs the sweep alone.
+
+```text
+python3 <resolved-toolkit>/tools/round_evidence.py gate-run --root <repo> --gate "full regression" --gate "quality gates" --gate "acceptance sweep" --python .venv/bin/python --log <log path outside the repository> -- ./check.sh
+python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R> --implementation-report <I> --gate "acceptance sweep" --command './check.sh'
+```
+
+The same record answers `--gate "full regression"` and `--gate "quality gates"` with the same
+`--command './check.sh'`. A command that runs the sweep alone never ran under that record and is
+refused, and so is the sweep's reuse from a block record that lacks the `acceptance sweep` label. A
+red block is reused for none of its gates.
 
 **Boundary.** A report commit after `<R>` changes a gate input until the gate's owner commits
 `.plumbrule/full-gate-boundary.json`, which is done only after checking what the gate actually reads.

@@ -3638,6 +3638,133 @@ class FullGateIdentityReuseTests(GateRunFixture, unittest.TestCase):
         self.assertEqual(1, self.gate_runs())
 
 
+class FullGateBlockSweepTests(GateRunFixture, unittest.TestCase):
+    """One block that runs the tests, the quality stages and the acceptance sweep.
+
+    `references/full-measurements.md` had the block recorded under its own gate
+    names only, then asked for `gate-reuse --gate "acceptance sweep"`, which
+    looks the label up in the record's `gates`: a correct run was reused for the
+    two gates and refused for the sweep it contained, so the verifier reran the
+    sweep. The block's one record now names all three labels, and every reuse
+    of them names the block's own command.
+    """
+
+    BLOCK = ("sh", "block.sh")
+    LABELS = ("--gate", "quality gates", "--gate", "acceptance sweep")
+
+    def setUp(self) -> None:
+        self.build_gate_fixture()
+        self.sweep_counter = self.outside / "sweep-alone-runs"
+        count = f"printf 'run\\n' >> '{self.counter}'\n"
+        self.measured = self.fixture_commit(
+            {
+                "block.sh": count
+                + "echo 'Ran 3 tests'\necho 'stages 4/4'\n"
+                + "echo 'acceptance 2 of 2 at target'\n",
+                "sweep.sh": f"printf 'run\\n' >> '{self.sweep_counter}'\n"
+                + "echo 'acceptance 2 of 2 at target'\n",
+            }
+        )
+
+    def block_record(self, *labels: str) -> dict:
+        status, output, error = self.run_gate(*labels, argv=self.BLOCK)
+        self.assertEqual((0, ""), (status, error))
+        return json.loads(output)
+
+    def reuse_block(self, head: str, gate: str, command: str = "sh block.sh") -> dict:
+        return evidence.full_gate_reuse(
+            self.root,
+            self.measured,
+            head,
+            implementation_report=FULL_GATE_REPORT,
+            gate=gate,
+            command=command,
+        )
+
+    def test_every_gate_the_block_measured_is_reused_from_its_one_run(self) -> None:
+        from tools import report_preflight
+
+        record = self.block_record(*self.LABELS)
+        self.assertEqual(
+            ["acceptance sweep", "full regression", "quality gates"], record["gates"]
+        )
+        self.assertEqual(["sh", "block.sh"], record["argv"])
+        head = self.publish(full_gate_section(record))
+        for gate in evidence.FULL_GATE_NAMES:
+            with self.subTest(gate=gate):
+                result = self.reuse_block(head, gate)
+                self.assertTrue(result["reusable"], result["reasons"])
+                self.assertEqual(record, result["identity"]["record"])
+        # The public CLI reads every label the same way.
+        for gate in evidence.FULL_GATE_NAMES:
+            with self.subTest(cli=gate):
+                status, output, error = self.reuse_cli(
+                    "--measured",
+                    self.measured,
+                    "--head",
+                    head,
+                    "--implementation-report",
+                    FULL_GATE_REPORT,
+                    "--gate",
+                    gate,
+                    "--command",
+                    "sh block.sh",
+                )
+                self.assertEqual((0, ""), (status, error))
+                self.assertTrue(json.loads(output)["reusable"])
+        # Draft preflight admits both Global checks rows from the same record.
+        for name, count in (
+            ("full regression", "tests 3/3"),
+            ("quality gates", "stages 4/4"),
+        ):
+            with self.subTest(preflight=name):
+                self.assertIsNone(
+                    report_preflight.full_gate_currency_error(
+                        self.root,
+                        head,
+                        f"`sh block.sh` exit 0; {count}; reused from "
+                        f"`{self.measured[:7]}` per gate-reuse",
+                        name=name,
+                        implementation_report=FULL_GATE_REPORT,
+                    )
+                )
+        self.assertEqual(1, self.gate_runs())
+        self.assertEqual(0, self.runs(self.sweep_counter))
+
+    def test_a_block_record_without_the_sweep_label_is_refused_for_the_sweep(
+        self,
+    ) -> None:
+        # The label is never inferred from the block's command or its output.
+        record = self.block_record("--gate", "quality gates")
+        head = self.publish(full_gate_section(record))
+        for gate in ("full regression", "quality gates"):
+            with self.subTest(gate=gate):
+                self.assertTrue(self.reuse_block(head, gate)["reusable"])
+        refused = self.reuse_block(head, "acceptance sweep")
+        self.assertFalse(refused["reusable"])
+        self.assertIn(
+            f"implementation report {FULL_GATE_REPORT} records no `acceptance sweep` "
+            f"run at {self.measured}",
+            refused["reasons"],
+        )
+        self.assertEqual(1, self.gate_runs())
+
+    def test_a_command_that_runs_the_sweep_alone_is_refused(self) -> None:
+        # The reused command is the block that ran, never a narrower one.
+        head = self.publish(full_gate_section(self.block_record(*self.LABELS)))
+        for gate in evidence.FULL_GATE_NAMES:
+            with self.subTest(gate=gate):
+                refused = self.reuse_block(head, gate, command="sh sweep.sh")
+                self.assertFalse(refused["reusable"])
+                self.assertIn(
+                    "command `sh sweep.sh` differs from the recorded argv "
+                    "`sh block.sh`",
+                    refused["reasons"],
+                )
+        self.assertEqual(1, self.gate_runs())
+        self.assertEqual(0, self.runs(self.sweep_counter))
+
+
 class RuntimeRegistryTests(unittest.TestCase):
     """IMPL-3: the delegation route reads a registry, not a two-valued literal."""
 
