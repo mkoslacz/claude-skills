@@ -460,7 +460,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `15.1.0`.
+- Version: `15.2.0`.
 - Full-gate reuse is a committed-tree comparison with a declared boundary.
   `tools/round_evidence.py gate-reuse` (`full-gate-reuse-v2`) treats every changed tracked path as a
   gate input. A lifecycle path leaves the inputs only under a prefix the target gate's owner

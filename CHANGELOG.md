@@ -5,6 +5,74 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [15.2.0] - 2026-09-25
+
+### Added
+
+- `tools/round_close.py resume` rebuilds an active cycle from its committed package, reports and
+  ledger — verified and dirty cards, open IVs, spent rounds — and follows direct-only target-IV
+  replans back to their chain root so cost continues; other replan shapes refuse.
+- `tools/round_close.py terminal --context <context.json>` runs the independent terminal owner on
+  Codex or sandboxed native Claude Code, commits one ledger through the staged role gate, mints the
+  frozen v1 attestation and emits the Goal handoff. `--collect` resumes without relaunching;
+  self-issued or substituted results refuse, and BOUND stays blocked with `product_success: false`.
+- `tools/round_evidence.py measurement-repair` admits a same-guide supplement for an independently
+  adjudicated reader correction, including a reader a verified card owns, and `repair-preflight`
+  refuses a missing reader prerequisite before workers launch while worker `--cards` stay narrow.
+- `impl-verify --reader-adjudication` with `tools/round_evidence.py historical-adjudication`
+  adjudicates a legacy closure lacking a protected receipt; the IV it yields is closed by the next
+  direct-only replan's card (`HistoricalTargetIVProvenance`), with no operator decision row.
+- Verification reports gain prospective `## Reader adjudications`, `## Global checks` and
+  `## Carried target IVs` sections; re-emitting a carried IV is refused before publication.
+- `references/protected-delivery-evidence.md` `## Full-gate evidence` owns the full-gate rule.
+  `tools/round_evidence.py gate-reuse` (`full-gate-reuse-v2`) compares committed trees only: every
+  changed tracked path is a gate input unless the target gate's owner commits
+  `.plumbrule/full-gate-boundary.json` (`plumbrule-full-gate-boundary-v1`) declaring lifecycle
+  prefixes the full gate never reads, unchanged since the run. The verifier reuses the
+  orchestrator's `Final tests:` run only when it exits 0 and the report records the same command,
+  runtime, tool versions and environment; otherwise it runs both gates. Draft preflight refuses a
+  stale ``reused from `<R>` `` PASS through the same check.
+
+### Changed
+
+- Claude routing moves to Opus 5.5 (`claude-opus-5-5`): `high` runs at `max`, promoted `standard`
+  at `xhigh`. The Codex column is GPT-6 (`high` Sol → Astra, `standard` Luna → Sol, `economy`
+  Luna), and the `.claude/settings.json` launch grants name `gpt-6-*` models.
+- `impl-guide` traces each requirement to its production caller and keeps its meaning and
+  cardinality in a counting DoD; `impl-verify` follows material callers through failure and
+  recovery, and a contrary green test, counterexample or admitted limitation prevents `verified`
+  unless an operator decision narrowed the requirement.
+- `guide-me` accepts several decisions per reply and answers the questions beside them; a chosen
+  approach never approves content the operator has not seen.
+- Managed probes admit contained hard links inside the managed checkout.
+- `tools/context_budget_rerecord.py --advance-provenance` accepts one measured mandatory-path mover;
+  context, skill-size and coverage ceilings are unchanged.
+
+### Fixed
+
+- Writer receipts are checked against every attempted card, `docs/plumbrule/` alias paths compare
+  by canonical identity, and a replaced implementation report no longer consumes a delivery round.
+- Carried historical IV copies reconcile to one identity instead of inflating the open set, and
+  descriptive Global checks annotations no longer stop a cycle at `GLOBAL_GATE`.
+- A verification records a measured outcome for a previously verified card whose declared scope
+  changed, instead of forcing `not checked`; a downgrade still needs its IV.
+- `references/finding_guard.py` no longer rejects immutable committed implementation reports over
+  their historical `Attempted card subset`: the field and its three-way equality bind only a report
+  not active at HEAD (untracked, staged-new, a draft, a committed Handoff-less stub, or any report
+  without a HEAD).
+  Committed history's attempted set is its Card results in every consumer, `round_close.py resume`
+  included, so `open`, `check`, `cards`, `closed` and `progress` work on older report shapes.
+
+Validation, real-runtime evidence and the unchanged read-only Asystent boundary are recorded for
+[round 12](docs/diagnostics/20260921-round12-toolkit-repair.md),
+[round 14](docs/diagnostics/20260922-round14-toolkit-repair.md),
+[round 16](docs/diagnostics/20260923-round16-toolkit-repair.md) with its
+[verifier cases](docs/diagnostics/20260923-verifier-behaviour-cases.md), the Claude terminal
+[owner](docs/diagnostics/20260923-claude-terminal-op16-repair.md) and
+[bootstrap](docs/diagnostics/20260923-claude-terminal-bootstrap-repair.md),
+[post-round 18](docs/diagnostics/20260924-post-round18-toolkit-repair.md), and the
+[gate-reuse and committed-report repair](docs/diagnostics/20260925-0122-gate-reuse-and-committed-report-repair.md).
+
 ## [15.1.0] - 2026-09-20
 
 ### Added
