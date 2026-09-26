@@ -814,7 +814,7 @@ def _explicit_selector(call: Mapping[str, Any], coordinate: str) -> bool:
 
 
 def preflight_launch(
-    inventory: object, *, selected_call: str | None = None
+    inventory: object, *, selected_call: str | None = None, reserve_hunt: bool = False
 ) -> dict[str, Any]:
     """Select one capable call or return one canonical blocked handoff.
 
@@ -862,9 +862,11 @@ def preflight_launch(
     if isinstance(inventory, Mapping) and isinstance(
         inventory.get("execution_context"), Mapping
     ):
-        from tools.inner_redispatch import protected_hunt
+        from tools.launch_preconditions import assert_verifier_readiness
 
-        protected_hunt(inventory["execution_context"], reserve=False)
+        assert_verifier_readiness(
+            inventory["execution_context"], reserve_hunt=reserve_hunt
+        )
     route = PreflightRoute(str(call_id), call_text)
     return {
         "status": "ready",
@@ -884,15 +886,9 @@ def preflight_and_launch(
 ) -> dict[str, Any]:
     """Run preflight exactly once and invoke ``launch`` only after admission."""
 
-    result = preflight_launch(inventory, selected_call=selected_call)
+    result = preflight_launch(inventory, selected_call=selected_call, reserve_hunt=True)
     if result["status"] != "ready":
         return result
-    if isinstance(inventory, Mapping) and isinstance(
-        inventory.get("execution_context"), Mapping
-    ):
-        from tools.inner_redispatch import protected_hunt
-
-        protected_hunt(inventory["execution_context"], reserve=True)
     result["launch_result"] = launch(result["route"])
     return result
 

@@ -412,7 +412,7 @@ class CodexThreadTests(unittest.TestCase):
             "--effort",
             "ultra",
             "--prompt",
-            "fixture",
+            (self.directory / "writer-brief.txt").read_text(),
             "--log",
             str(self.directory / "events.jsonl"),
             "--launch-context",
@@ -758,7 +758,7 @@ class CodexThreadTests(unittest.TestCase):
             "--task-class",
             "probe",
             "--prompt",
-            "fixture",
+            (self.directory / "writer-brief.txt").read_text(),
             "--log",
             str(self.directory / "events.jsonl"),
             "--launch-context",
@@ -804,7 +804,7 @@ class CodexThreadTests(unittest.TestCase):
                 "--model",
                 "gpt-5.4-mini",
                 "--prompt",
-                "fixture",
+                (self.directory / "writer-brief.txt").read_text(),
                 "--log",
                 str(self.directory / "events.jsonl"),
                 "--launch-context",
@@ -817,7 +817,11 @@ class CodexThreadTests(unittest.TestCase):
             timeout=60,
         )
         self.assertEqual(result.returncode, 1)
-        self.assertIn("DELEGATED_PAIR_DISAGREES", result.stderr)
+        self.assertEqual(
+            result.stderr.strip(),
+            "delegated thread blocked: DELEGATED_PAIR_DISAGREES: probe pins "
+            "gpt-5.4-mini/max against resolved gpt-6-luna/max",
+        )
         self.assertFalse((self.directory / "tier-resolution.json").exists())
 
     # IMPL-12 (…-0421) / OP-12. Round 4's `IMPL-4` owed one live read-only check
@@ -860,7 +864,7 @@ class CodexThreadTests(unittest.TestCase):
         server = self.server(
             pages=[{"data": self.rows(3), "nextCursor": None}],
         )
-        _, context = launch_fixture(self.directory, reasoning="economy")
+        _, context = probe_launch_fixture(self.directory)
         result = self.list_threads_cli(context)
         self.assertEqual(result.returncode, 0, result.stderr)
         printed = [json.loads(line) for line in result.stdout.splitlines()]
@@ -884,12 +888,14 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(server.messages[2]["params"]["sourceKinds"], ["exec"])
         # The recorded launch pins the probe pair and `read-only`, exactly as a
         # turn-taking probe does — a read that reaches the daemon is a dispatch.
-        agent = json.loads((self.directory / "tier-resolution.json").read_text())[
-            "agents"
-        ][0]
-        self.assertEqual(agent["declared_model"], "gpt-6-luna")
+        inventories = list(self.directory.glob("launch-calls-*.json"))
+        self.assertEqual(len(inventories), 1)
+        probe = json.loads(inventories[0].read_text())[0]
+        self.assertEqual(probe["model"], "gpt-6-luna")
+        self.assertEqual(probe["provenance"], "probe")
+        self.assertEqual(set(probe) & {"agent"}, set())
         self.assertEqual(
-            agent["launcher"]["argv"][-6:],
+            probe["launcher"]["argv"][-6:],
             ["--model", "gpt-6-luna", "--effort", "max", "--sandbox", "read-only"],
         )
 
@@ -900,7 +906,7 @@ class CodexThreadTests(unittest.TestCase):
                 {"data": [], "nextCursor": None},
             ],
         )
-        _, context = launch_fixture(self.directory, reasoning="economy")
+        _, context = probe_launch_fixture(self.directory)
         result = self.list_threads_cli(context, kinds="exec,subAgent")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(result.stdout.splitlines()), 2)
@@ -917,7 +923,7 @@ class CodexThreadTests(unittest.TestCase):
 
     def test_list_threads_refuses_a_daemon_that_will_not_initialize(self):
         server = self.server(failure="initialize")
-        _, context = launch_fixture(self.directory, reasoning="economy")
+        _, context = probe_launch_fixture(self.directory)
         result = self.list_threads_cli(context)
         self.assertEqual(result.returncode, 1)
         self.assertIn("CODEX_DAEMON_RPC: initialize", result.stderr)
@@ -926,7 +932,7 @@ class CodexThreadTests(unittest.TestCase):
         self.assertNotIn("thread/list", [m["method"] for m in server.messages])
 
     def test_list_threads_takes_no_prompt_and_refuses_a_second_sandbox(self):
-        _, context = launch_fixture(self.directory, reasoning="economy")
+        _, context = probe_launch_fixture(self.directory)
         refused = self.list_threads_cli(context, extra=("--prompt", "anything"))
         self.assertEqual(refused.returncode, 2)
         self.assertIn("starts no turn", refused.stderr)
@@ -939,12 +945,13 @@ class CodexThreadTests(unittest.TestCase):
         # No `self.server(...)`: nothing is listening on the control socket. The
         # dispatch is still recorded — an attempt that reached for the daemon is
         # a dispatch — and then the client refuses under the name it already uses.
-        _, context = launch_fixture(self.directory, reasoning="economy")
+        _, context = probe_launch_fixture(self.directory)
         result = self.list_threads_cli(context)
         self.assertEqual(result.returncode, 1)
         self.assertIn("CODEX_DAEMON_UNAVAILABLE", result.stderr)
         self.assertEqual(result.stdout, "")
-        self.assertTrue((self.directory / "tier-resolution.json").exists())
+        self.assertEqual(len(list(self.directory.glob("launch-calls-*.json"))), 1)
+        self.assertFalse((self.directory / "tier-resolution.json").exists())
 
     def test_list_threads_runs_with_a_guide_less_probe_context(self):
         # IMPL-3 (…-0836) / OP-03. Round 7's live listing could only be taken
@@ -1048,7 +1055,7 @@ class CodexThreadTests(unittest.TestCase):
                 "--effort",
                 "ultra",
                 "--prompt",
-                "fixture",
+                (self.directory / "writer-brief.txt").read_text(),
                 "--log",
                 str(self.directory / "events.jsonl"),
                 "--launch-context",
@@ -1061,7 +1068,14 @@ class CodexThreadTests(unittest.TestCase):
             timeout=60,
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("turn/completed absent", result.stderr)
+        self.assertEqual(
+            result.stderr.strip().split(": ", 3)[:3],
+            [
+                "delegated thread blocked",
+                "CODEX_DAEMON_INCOMPLETE",
+                "turn/completed absent",
+            ],
+        )
 
     def test_nonfinite_or_nonpositive_bounds_are_refused(self):
         for value in (0, -1, float("inf"), float("nan")):

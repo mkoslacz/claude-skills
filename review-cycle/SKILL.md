@@ -432,7 +432,7 @@ without one is a defect its reader names.
 | resolve the two launch preconditions before a wave | `<resolved-toolkit>/tools/launch_preconditions.py` |
 | declare the round's writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare` |
 | build and revalidate a worker brief's committed-bytes packet | `<resolved-toolkit>/tools/context_packet.py` |
-| render one brief per plan agent and open the wave | `<resolved-toolkit>/tools/wave_driver.py prepare` |
+| render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare` and `tools/inner_redispatch.py` |
 | launch one wave's delegated agents, or one pinned turn | `<resolved-toolkit>/tools/codex_wave.py` and `<resolved-toolkit>/tools/codex_thread.py` |
 | check the tier launched against the tier the plan assigned | `<resolved-toolkit>/tools/tier_honouring.py` |
 | normalize one terminal receipt per worker | `<resolved-toolkit>/tools/worker_terminal_record.py` |

@@ -10,7 +10,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.test_asystent_round14_flow import GUIDE, PREFIX, SOURCE_ROOT, TOOLKIT
+from tests.test_asystent_round14_flow import (
+    GUIDE,
+    PREFIX,
+    SOURCE_ROOT,
+    TOOLKIT,
+    LIVE_LEDGER,
+    synthetic_writer_call,
+)
+from tools import round_evidence
 from tools.round_close import canonical_ref
 
 PIN = "6f943be94df6711b6bba8b84fe51457916c790e7"
@@ -178,12 +186,14 @@ class AsystentRound16FlowTests(unittest.TestCase):
             calls.write_text(
                 json.dumps(
                     [
-                        {
-                            "agent": "Agent 1",
-                            "runtime": "claude",
-                            "record": "synthetic-only.jsonl",
-                            "arguments": {"model": "claude-opus-5", "effort": "high"},
-                        }
+                        synthetic_writer_call(
+                            root,
+                            round_evidence.repair_guide_text(
+                                root, root / GUIDE, supplement, report
+                            ),
+                            report,
+                            temporary,
+                        )
                     ]
                 )
             )
@@ -217,7 +227,7 @@ class AsystentRound16FlowTests(unittest.TestCase):
                 "round evidence blocked: repair dispatch requires explicit nonempty --cards",
             )
             self.assertEqual(git(root, "rev-parse", "HEAD"), historical_pin)
-            self.assertEqual(git(root, "status", "--porcelain=v1"), "")
+            self.assertEqual(git(root, "status", "--porcelain=v1"), f"M  {LIVE_LEDGER}")
         self.assertEqual(git(SOURCE_ROOT, "rev-parse", "HEAD"), source_head)
         self.assertEqual(
             git(SOURCE_ROOT, "status", "--porcelain=v1", "--untracked-files=all"),

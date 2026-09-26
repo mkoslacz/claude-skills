@@ -1,16 +1,16 @@
 # Runtime execution adapter
 
-Read before any multi-agent launch or when a card declares a capability requirement. Cards state
-what work needs; this adapter decides how the active runtime provides it. Vendor model names appear
-only in the dated advisory calibration below, never overriding the runtime's enumeration.
+Read before multi-agent launches or capability resolution. Cards state needs; this adapter supplies
+runtime routes. Dated model calibration below is advisory; runtime enumeration governs.
 
-**Delivery-round boundary.** Waves schedule one `/start-impl` attempt, never a Review Cycle
-`delivery_round`. The whole attempt plus fresh independent verification consumes a round:
-initial implementation and each dirty repair count separately; a clean outcome does not.
+**Delivery-round boundary.** Runtime guide execution waves schedule one `/start-impl` attempt; they
+never define or consume a Review Cycle `delivery_round` by themselves. That round is the whole
+implementation attempt plus its fresh independent verify: the first attempt after a guide and each
+dirty repair attempt count separately, while a clean outcome does not.
 
 ### Internal redispatch bound
 
-For writer/hunt launches, follow `execution-cost-controls.md` → `Internal redispatch bound`:
+For writer/hunt launches, follow `references/execution-cost-controls.md` → `Internal redispatch bound`:
 default one extra hunt→repair per attempt; exhaustion leads to formal verification if ready, else BLOCKED.
 
 ## Task-class routing policy
@@ -237,10 +237,10 @@ already in the tree is reported done rather than repeated.
 
 `retain --round N --from <records dir>` copies small generated JSON/text captures, collections,
 declarations, receipts and gate lines to `docs/cycle-state/evidence/round-N/`. It refuses files above
-256 KiB or names escaping the records directory. Copies serve cross-host verification, never lifecycle
-state: no ref resolves through them. A missing records directory retains an empty round with that reason.
+256 KiB or names resolving outside the records directory. Copies serve cross-host verification,
+never a state store the guard derives from: no ref resolves through them. A missing records directory retains an empty round with that reason.
 
-For evidence publication, validate per `execution-cost-controls.md` → `Retained-evidence publication`.
+For evidence publication, validate per `references/execution-cost-controls.md` → `Retained-evidence publication`.
 
 Here `re-measured output` means the returned byte set after its claims were checked, not a
 repaired set: commit delegated bytes verbatim first as the writer's own commit. A defect found by

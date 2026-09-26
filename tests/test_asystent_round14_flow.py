@@ -18,7 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from tests import test_protected_runtime_record as protected_fixtures
-from tools import round_close, round_evidence
+from tools import context_packet, round_close, round_evidence, wave_driver
 from tools.protected_runtime_record import produce_record
 from tools.reader_adjudications import PRESERVED, read_reader_adjudications
 from tools.reader_dependencies import report_dependencies
@@ -33,6 +33,52 @@ GUIDE = PREFIX + "i1-alpha-recovery-impl-guide-20260920-1531.md"
 HEAD_REPORT = GUIDE.replace(".md", "-verify-report-20260921-2258.md")
 LEDGER = PREFIX + "review-cycle-delivery-20260920-1531-ledger-20260921-2307.md"
 REPRO_HEAD = "94f2f57c4672c1bac116b455716d5395ccd449af"
+LIVE_LEDGER = (
+    "docs/cycle-state/review-cycle-delivery-20260920-1531-ledger-20260920-1531.md"
+)
+
+
+def synthetic_writer_call(
+    root: Path, guide_text: str, feedback: str, records: Path
+) -> dict:
+    """Generate real admission inputs without launching a product worker."""
+
+    agent = wave_driver.read_wave_agents(guide_text, 1)[0]
+    base = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+    ).strip()
+    brief = records / "SYNTHETIC-writer-brief.txt"
+    brief.write_text(
+        wave_driver.render_brief(
+            guide_path=(root / GUIDE).resolve(),
+            guide=guide_text,
+            wave=1,
+            base=base,
+            agent=agent,
+            prefix=context_packet.full_worker_prefix(TOOLKIT).decode(),
+        )
+    )
+    return {
+        "agent": "Agent 1",
+        "runtime": "claude",
+        "record": "synthetic-only.jsonl",
+        "arguments": {
+            "model": "claude-opus-5",
+            "effort": "high",
+            "isolation": "worktree",
+            "prompt": wave_driver.brief_instruction(
+                str(brief.resolve()), hashlib.sha256(brief.read_bytes()).hexdigest()
+            ),
+        },
+        "writer_dispatch": wave_driver.writer_dispatch(agent, brief, base),
+        "execution_budget": {
+            "record": LIVE_LEDGER,
+            "feedback": feedback,
+            "kind": "planned",
+            "cycle": 0,
+            "dispatch": "synthetic-split-writer",
+        },
+    }
 
 
 @unittest.skipUnless(
@@ -210,14 +256,7 @@ class AsystentRound14FlowTests(unittest.TestCase):
             declaration = round_evidence.declare(
                 root / GUIDE,
                 1,
-                [
-                    {
-                        "agent": "Agent 1",
-                        "runtime": "claude",
-                        "record": "synthetic.jsonl",
-                        "arguments": {"model": "claude-opus-5", "effort": "high"},
-                    }
-                ],
+                [synthetic_writer_call(root, projected, HEAD_REPORT, Path(temporary))],
                 Path(temporary) / "declaration.json",
                 ["IMPL-108"],
                 verification=HEAD_REPORT,

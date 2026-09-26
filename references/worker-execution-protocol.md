@@ -104,7 +104,7 @@ gate bounds, overlays, workspace/commit rule, and requested return format. The t
 this protocol path and digest; it never maintains another procedure. Sequential fallback consumes the
 same protocol and packet admission rather than maintaining another worker procedure.
 
-For writer generation/admission, apply `execution-cost-controls.md` → `Writer test scope`.
+For writer generation/admission, apply `references/execution-cost-controls.md` → `Writer test scope`.
 
 ## Read-only agent class
 

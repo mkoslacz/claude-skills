@@ -682,7 +682,11 @@ class ManagedCodexLauncherTests(unittest.TestCase):
                 timeout=15,
             )
         self.assertEqual(result.returncode, 1)
-        self.assertIn("DELEGATED_PAIR_DISAGREES", result.stderr)
+        self.assertEqual(
+            result.stderr.strip(),
+            "delegated launch blocked: DELEGATED_PAIR_DISAGREES: probe pins "
+            "gpt-5.4-mini/max against resolved gpt-6-luna/max",
+        )
         self.assertFalse((directory / "calls.json").exists())
 
     def probe_exec(

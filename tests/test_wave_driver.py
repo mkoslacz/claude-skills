@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import round_close, tier_honouring
 from tools import wave_driver as subject
 
@@ -1117,6 +1118,7 @@ if __name__ == "__main__":  # pragma: no cover - direct invocation
 
 
 class WriterTestScopeAdmissionTests(GitFixture):
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_generated_call_has_one_role_scope_and_no_full_lane_fallback(self) -> None:
         record = self.prepare()
         calls = json.loads(Path(record["calls"]).read_text())
@@ -1165,8 +1167,10 @@ class WriterTestScopeAdmissionTests(GitFixture):
         self.assertEqual([row["name"] for row in record["agents"]], ["Agent 2"])
         calls = json.loads(Path(record["calls"]).read_text())
         self.assertEqual(calls[0]["writer_dispatch"]["test_scope"]["cards"], ["IMPL-2"])
-        self.assertIn("--verification", declaration.call_args.args[0])
-        self.assertIn("--cards", declaration.call_args.args[0])
+        self.assertEqual(
+            declaration.call_args.args[0][-4:],
+            ["--cards", "IMPL-2", "--verification", "docs/impl-guides/verification.md"],
+        )
 
     def test_conflicting_suffix_scope_or_native_template_is_refused(self) -> None:
         record = self.prepare()

@@ -568,7 +568,9 @@ def require_protected_launch_context(
     return metadata
 
 
-def assert_verifier_readiness(metadata: Mapping[str, Any]) -> None:
+def assert_verifier_readiness(
+    metadata: Mapping[str, Any], *, reserve_hunt: bool = False
+) -> None:
     """Require existing report readiness before an implementation verdict dispatch.
 
     The protected source tuple identifies the implementation report. Other
@@ -606,7 +608,7 @@ def assert_verifier_readiness(metadata: Mapping[str, Any]) -> None:
     if not reports:
         from tools.inner_redispatch import protected_hunt
 
-        protected_hunt(metadata, reserve=False)
+        protected_hunt(metadata, reserve=reserve_hunt)
         return
     if len(reports) != 1:
         raise ValueError(
@@ -651,6 +653,9 @@ def assert_verifier_readiness(metadata: Mapping[str, Any]) -> None:
     )
     if errors:
         raise ValueError("BEFORE_VERIFIER: " + "; ".join(errors))
+    from tools.inner_redispatch import protected_hunt
+
+    protected_hunt(metadata, reserve=reserve_hunt)
 
 
 def record_launch(
@@ -758,10 +763,6 @@ def record_launch(
         stream.write("\n")
     if guideless:
         read_calls(calls_path)
-        if declared_class == VERIFICATION_TASK_CLASS:
-            from tools.inner_redispatch import protected_hunt
-
-            protected_hunt(metadata, reserve=True)
         return
     assert isinstance(guide, str)
     declare(

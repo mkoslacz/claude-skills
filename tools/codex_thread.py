@@ -633,7 +633,7 @@ def protected_dispatch_prompt(
         )
     except context_packet.PacketRefused as error:
         raise ValueError(str(error)) from error
-    assert_verifier_readiness(metadata)
+    assert_verifier_readiness(metadata, reserve_hunt=True)
     try:
         return payload.decode("utf-8"), verified
     except UnicodeDecodeError as error:

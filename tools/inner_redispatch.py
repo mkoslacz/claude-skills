@@ -154,6 +154,7 @@ def _is_ledger(text: str) -> bool:
     return (
         re.search(r"^# [^\n]*\bledger\b", text, re.MULTILINE | re.IGNORECASE)
         is not None
+        and re.search(r"^\*\*Live register:\*\*\s*`[^`]+`", text, re.MULTILINE) is None
     )
 
 

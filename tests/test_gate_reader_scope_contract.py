@@ -464,7 +464,18 @@ class ScopeReconciliationTests(unittest.TestCase):
         self.assertIn(self.finding, defects[0])
         for role in self.readers[self.finding]:
             self.assertIn(role, defects[0])
-        self.assertEqual(len(self.readers[self.finding]), 6)
+        self.assertEqual(
+            set(self.readers[self.finding]),
+            {
+                "documentation",
+                "guide-goal-plan",
+                "implementation",
+                "outcome-decision-merge",
+                "retained-evidence",
+                "source",
+                "verification",
+            },
+        )
 
     def test_a_declared_reader_yields_no_defect_with_or_without_backticks(self) -> None:
         for field in (

@@ -119,8 +119,13 @@ class InnerRedispatchTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(result.returncode, 2)
-        self.assertIn("extra cycle 2 exceeds 1/1 spent", result.stderr)
-        self.assertIn("formal impl-verify", result.stderr)
+        self.assertEqual(
+            result.stderr.strip(),
+            "INNER_REDISPATCH BLOCKED: extra cycle 2 exceeds 1/1 spent; "
+            "extra launch denied. Formal-verifier readiness is not established by "
+            "this launch input. Next: existing draft report preflight and "
+            "before-verifier readiness; only a passing result admits formal impl-verify",
+        )
         self.assertEqual(len(budget._rows(self.ledger.read_text())), 3)
 
     def test_repair_without_hunt_still_consumes_cycle_and_second_batch_refuses(
@@ -447,6 +452,22 @@ class InnerRedispatchTests(unittest.TestCase):
                 request=self.request(),
             )
 
+    def test_terminal_snapshot_points_to_live_ledger_without_duplicating_budget(
+        self,
+    ) -> None:
+        snapshot = self.root / "terminal-ledger.md"
+        snapshot.write_text(
+            "# Terminal ledger\n\n**Cycle plan:** `cycle.md`\n**Live register:** `ledger.md`. This artifact copies rows once.\n"
+        )
+        self.commit()
+        self.admit(self.request("repair", 1))
+        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "another cycle"):
+            self.admit(self.request("repair", 1, record="terminal-ledger.md"))
+        self.commit()
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1"):
+            self.admit(self.request("repair", 2))
+
     def test_valid_exact_feedback_enters_a_new_attempt(self) -> None:
         folder = self.root / "docs" / "impl-guides"
         folder.mkdir(parents=True)
@@ -538,6 +559,7 @@ class InnerRedispatchTests(unittest.TestCase):
             "execution_context": {
                 "protected_dispatch": {
                     "root": str(self.root),
+                    "expected_base": self.git("rev-parse", "HEAD"),
                     "source_paths": ["guide.md"],
                     "instruction": "/redo-code-review guide.md",
                 },
@@ -566,6 +588,45 @@ class InnerRedispatchTests(unittest.TestCase):
             self.assertEqual(_cli(["--preflight", str(path)]), 1)
         self.assertTrue(error.getvalue().startswith("BLOCKED: INNER_REDISPATCH"))
         self.assertNotIn("Traceback", error.getvalue())
+
+    def test_forged_specialized_roles_cannot_skip_native_hunt_admission(self) -> None:
+        from tools.protected_runtime_record import (
+            preflight_and_launch,
+            REQUIRED_COORDINATES,
+        )
+
+        for role, spec in (
+            ("terminal_owner", {"schema": "invented"}),
+            ("historical_reader_adjudication", {}),
+        ):
+            metadata = {
+                "protected_dispatch": {
+                    "root": str(self.root),
+                    "expected_base": self.git("rev-parse", "HEAD"),
+                    "source_paths": ["guide.md"],
+                    "instruction": "/redo-code-review guide.md",
+                },
+                role: spec,
+            }
+            inventory = {
+                "launch_calls": [
+                    {
+                        "id": "native",
+                        "selected": True,
+                        "command": ["agent"],
+                        "selectors": {"model": "explicit", "effort": "high"},
+                        "proves": list(REQUIRED_COORDINATES),
+                    }
+                ],
+                "execution_context": metadata,
+            }
+            launched = []
+            with self.subTest(role=role), self.assertRaises(ValueError):
+                preflight_and_launch(
+                    inventory, lambda route, launched=launched: launched.append(route)
+                )
+            self.assertEqual(launched, [])
+        self.assertNotIn(budget.HEADING, self.ledger.read_text())
 
     def test_cli_dry_run_and_errors(self) -> None:
         request = self.root / "request.json"

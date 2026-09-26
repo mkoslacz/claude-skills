@@ -457,7 +457,7 @@ there is none. A gate that names two modules makes both of them readers; read th
 **Requires:** {capability the work needs, e.g. isolated workspace — omit the line if none}
 **Decision needed:** {optional; the exact question to answer — the card waits until answered, firing the decision-needed-card gate}
 **Gate reader:** {each scoped whole-module `markdown-*` reader path, comma-separated — omit the line if none}
-**Test baseline:** {whole-tree count, exact command and measured commit — omit only for legacy guides}, optionally followed by `modules: name seconds, …` naming, for every module this card's DoD runs, that module's measured seconds from the same whole-tree runner output. A module the runner never timed is named `unmeasured`, never a guessed figure. The count, command and commit are what a later round compares against; any seconds figure here — whole-tree or per-module — is retained only to size the run and is never a threshold a card can be measured against.
+**Test baseline:** {recorded whole-tree suite count, exact command, and commit measured at — omit only for legacy guides}. Optionally append `modules: name seconds, …` for every DoD module timed by that same runner; otherwise mark it `unmeasured`. Compare count, command and commit across rounds. Seconds size the run, never set acceptance thresholds.
 
 #### Context
 Why we're doing this. What exists now and why it's insufficient. Point to specific code.
