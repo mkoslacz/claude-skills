@@ -925,6 +925,8 @@ class NativeAdapter(Protocol):
 
     def launch_coordinates(self, path: Path) -> dict[str, str | None]: ...
 
+    def calibrated_tier(self, path: Path) -> tuple[str, str] | None: ...
+
 
 def _records(path: Path) -> list[Mapping[str, Any]]:
     if not isinstance(path, Path):
@@ -1290,6 +1292,13 @@ def _codex_bound_rollouts(
 ) -> list[list[Mapping[str, Any]]]:
     """Follow a daemon result to root and child rollout bytes, validating lineage."""
 
+    from tools import codex_native
+
+    if len(records) == 1 and records[0].get("schema") == codex_native.BINDING:
+        try:
+            return [list(codex_native.binding_records(records[0]))]
+        except ValueError as error:
+            raise ProtectedAdmissionError(str(error)) from error
     manifest = _codex_result_manifest(records)
     if manifest is None:
         spawned, _ = _codex_spawned_thread_ids(records)
@@ -1384,6 +1393,9 @@ class _NativeRecordAdapter:
 
     runtime = ""
     label = ""
+
+    def calibrated_tier(self, path: Path) -> tuple[str, str] | None:
+        return None
 
     def _launch(self, records: Sequence[Mapping[str, Any]]) -> dict[str, str | None]:
         raise NotImplementedError
@@ -1493,6 +1505,18 @@ class CodexNativeRecordAdapter(_NativeRecordAdapter):
     runtime = "codex"
     label = "Codex"
 
+    def calibrated_tier(self, path: Path) -> tuple[str, str] | None:
+        from tools import codex_native
+
+        records = _records(path)
+        if len(records) != 1 or records[0].get("schema") != codex_native.BINDING:
+            return None
+        self._record_groups(path)  # Re-prove native call, child and live resolution.
+        binding = records[0]
+        declaration = json.loads(Path(binding["declaration"]).read_text())
+        entry = next(a for a in declaration["agents"] if a["agent"] == binding["agent"])
+        return str(entry["assigned_tier"]), str(entry["start_profile"])
+
     def _record_groups(self, path: Path) -> list[list[Mapping[str, Any]]]:
         return _codex_bound_rollouts(_records(path))
 
@@ -1586,6 +1610,11 @@ def read_launch_coordinates(runtime: str, native_path: Path) -> dict[str, str | 
     """
 
     return _adapter(runtime).launch_coordinates(native_path)
+
+
+def read_launch_calibration(runtime: str, native_path: Path) -> tuple[str, str] | None:
+    """A tier/profile proven by the runtime adapter, never a typed declaration."""
+    return _adapter(runtime).calibrated_tier(native_path)
 
 
 def _captured_writer(row: object) -> dict[str, Any] | None:

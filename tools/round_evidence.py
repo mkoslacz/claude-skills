@@ -2289,7 +2289,12 @@ def admit_capability(
 def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
     """Read explicit selectors from the actual call, with no config-file fallback."""
     entry = registered_runtime(call.get("runtime"))
-    if entry.pair_source == "arguments":
+    if entry.runtime_family == "codex" and call.get("transport") == "native":
+        from tools import codex_native
+
+        codex_native.validate_call(call)
+        pair = (call["arguments"]["model"], call["arguments"]["reasoning_effort"])
+    elif entry.pair_source == "arguments":
         params = call.get("arguments", {})
         pair = (params.get("model"), params.get("effort"))
         model = pair[0]
@@ -2393,6 +2398,11 @@ def read_calls(path: Path) -> list[Mapping[str, Any]]:
         raise RoundEvidenceError("launch calls must be an array of objects")
     for call in calls:
         entry = registered_runtime(call.get("runtime"))
+        if call.get("transport") == "native":
+            from tools import codex_native
+
+            codex_native.validate_call(call)
+            continue
         if entry.pair_source != "argv":
             continue
         recorded = call.get("launcher")
@@ -2621,7 +2631,33 @@ def declare(
         entry = admit_capability(call.get("runtime"), "implementation")
         model, effort = launch_pair(call)
         resolution_reason: str | None = None
-        if entry.catalogue_probe is not None:
+        if call.get("transport") == "native":
+            from tools import codex_native
+
+            root = Path(
+                git(guide.parent, "rev-parse", "--show-toplevel").decode().strip()
+            )
+            catalogue = codex_native.validate_call(call, root)
+            if (
+                git(root, "rev-parse", "HEAD").decode().strip()
+                != call["writer_dispatch"]["base"]
+            ):
+                raise RoundEvidenceError(
+                    "CODEX_NATIVE_HEAD: checkout differs from writer base"
+                )
+            if git(root, "status", "--porcelain=v1", "--untracked-files=all"):
+                raise RoundEvidenceError(
+                    "CODEX_NATIVE_HEAD: dirty shared checkout before reservation"
+                )
+            resolved = resolve_codex_pair(
+                agent.assigned_tier, agent.start_profile, catalogue, transport="native"
+            )
+            if (model, effort) != resolved:
+                raise RoundEvidenceError(
+                    f"NATIVE_PAIR_DISAGREES: {model}/{effort} differs from {resolved}"
+                )
+            resolution_reason = f"resolved native: {model}/{effort} from {agent.assigned_tier}/{agent.start_profile}"
+        elif entry.catalogue_probe is not None:
             catalogue = json.loads(Path(call["catalogue"]).read_text())
             resolved_model, resolved_effort = resolve_delegated_pair(
                 entry.name, agent.assigned_tier, agent.start_profile, catalogue
@@ -2670,6 +2706,11 @@ def declare(
                     else {}
                 ),
                 **({"launcher": call["launcher"]} if "launcher" in call else {}),
+                **(
+                    {"native_call": dict(call)}
+                    if call.get("transport") == "native"
+                    else {}
+                ),
             }
         )
     from tools import wave_driver
@@ -2683,6 +2724,12 @@ def declare(
     from tools import inner_redispatch
 
     budget_request = inner_redispatch.calls_budget(calls)
+    if output.exists():
+        raise FileExistsError(f"declaration already exists: {output}")
+    if not output.parent.is_dir():
+        raise RoundEvidenceError(
+            "declaration output must be new in an existing directory before budget reservation"
+        )
     try:
         budget_required = inner_redispatch.requires_budget(
             inner_redispatch.read_guide_identity(guide)
@@ -2739,6 +2786,7 @@ def capture(
     The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two. The admission reader compares the collected writer union with the checkout's current ``HEAD``; a stale collection is refused and must be re-captured after the last commit.
     """
     before = tree(root, base)
+    native_ownership: list[str] | None = None
     head = git(root, "rev-parse", "HEAD").decode().strip()
     git(root, "merge-base", "--is-ancestor", base, head)
     dirty = bool(git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all"))
@@ -2760,6 +2808,24 @@ def capture(
             )
         # A capture reads what a writer implemented, so it is admitted as one.
         adapter = admit_capability(runtime, "implementation").adapter
+        from tools import codex_native
+
+        if runtime == "codex":
+            native_rows = codex_native.rows(record)
+            if native_rows[0].get("schema") == codex_native.BINDING:
+                binding = native_rows[0]
+                declaration = json.loads(Path(binding["declaration"]).read_text())
+                call = next(
+                    a["native_call"]
+                    for a in declaration["agents"]
+                    if a["agent"] == binding["agent"]
+                )
+                if agent != binding["agent"] or base != call["writer_dispatch"]["base"]:
+                    raise RoundEvidenceError(
+                        "CODEX_NATIVE_HEAD: capture agent/base differs from declaration"
+                    )
+                codex_native.validate_call(call, root)
+                native_ownership = call["writer_dispatch"]["test_scope"]["owned_files"]
         writers = adapter.read_writers(record)["writers"]
         if len(writers) != 1:
             raise RoundEvidenceError(
@@ -2771,6 +2837,10 @@ def capture(
                 "integration owner differs from native terminal record"
             )
     paths = git_changed_paths(root, base)
+    if native_ownership is not None:
+        # Shared native writers retain only their declared disjoint bytes. The
+        # ordinary collection gate still rejects any path absent from the union.
+        paths = {p for p in paths if not outside_ownership(native_ownership, [p])}
     entries: dict[str, str | None] = {}
     for relative in sorted(paths):
         path = root / relative
@@ -2792,6 +2862,11 @@ def capture(
     }
     return {
         "agent": agent,
+        **(
+            {"native_binding": str(record.resolve())}
+            if native_ownership is not None and record is not None
+            else {}
+        ),
         "owner": owner,
         "terminal_state": state,
         "expected_base": base,
@@ -2839,6 +2914,64 @@ def resolve_produced_commit(
             return str(commit)
     raise RoundEvidenceError(
         f"writer {snapshot['owner']!r} has no commit matching its captured output"
+    )
+
+
+def native_producing_interval(
+    root: Path, snapshot: Mapping[str, Any], admitted: str
+) -> tuple[str, str]:
+    """Find one verbatim shared-writer commit; preserve the launch base separately.
+
+    Native writers share a checkout and finish before the orchestrator commits
+    each disjoint output in sequence. Each canonical receipt still proves an
+    exact whole commit difference, with no change to the provenance validator.
+    """
+    from tools import codex_native
+
+    binding_path = Path(snapshot["native_binding"])
+    binding = json.loads(binding_path.read_text())
+    codex_native.binding_records(binding)
+    declaration = json.loads(Path(binding["declaration"]).read_text())
+    call = next(
+        a["native_call"]
+        for a in declaration["agents"]
+        if a["agent"] == binding["agent"]
+    )
+    launch_base = call["writer_dispatch"]["base"]
+    if (
+        snapshot["expected_base"] != launch_base
+        or snapshot["agent"] != binding["agent"]
+    ):
+        raise RoundEvidenceError("native capture differs from its declared agent/base")
+    git(root, "merge-base", "--is-ancestor", launch_base, admitted)
+    entries = snapshot["produced_entries"]
+    if not entries:
+        return launch_base, launch_base
+    for commit in (
+        git(
+            root,
+            "rev-list",
+            "--reverse",
+            "--first-parent",
+            f"{launch_base}..{admitted}",
+        )
+        .decode()
+        .splitlines()
+    ):
+        parents = git(root, "rev-list", "--parents", "-n", "1", commit).decode().split()
+        if len(parents) != 2:
+            continue
+        base = parents[1]
+        before, after = tree(root, base), tree(root, commit)
+        changed = {
+            p: after.get(p)
+            for p in before.keys() | after.keys()
+            if before.get(p) != after.get(p)
+        }
+        if changed == entries:
+            return base, commit
+    raise RoundEvidenceError(
+        "native writer needs its own byte-verbatim producing commit"
     )
 
 
@@ -2923,7 +3056,15 @@ def generate_round(
                 f"writer {owner!r} changed outside guide ownership: {outside}",
                 ownership_diagnosis(guide, wave, owner, name, outside),
             )
-        final = resolve_produced_commit(root, snapshot, admitted_head)
+        if "native_binding" in snapshot:
+            produced_base, final = native_producing_interval(
+                root, snapshot, admitted_head
+            )
+        else:
+            produced_base, final = (
+                snapshot["expected_base"],
+                resolve_produced_commit(root, snapshot, admitted_head),
+            )
         workspace = Path(snapshot["workspace"])
         closeout = snapshot.get("workspace_closeout")
         # A dirty capture predates the orchestrator's verbatim commit. It needs
@@ -2964,14 +3105,14 @@ def generate_round(
             manifest["role"] = "integration"
         receipt = collect_receipts(
             [manifest],
-            snapshot["expected_base"],
+            produced_base,
             "isolated",
             [record],
             paths,
             root=root,
         )[0]
         manifests.append(manifest)
-        records.append({**record, "expected_base": snapshot["expected_base"]})
+        records.append({**record, "expected_base": produced_base})
         receipts.append(receipt)
     declared_set, repair_set = set(declared_paths), set(integration_repair)
     if declared_set != repair_set:
@@ -3286,6 +3427,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     declaration.add_argument(
         "--cards", help="comma-separated card ids: declare only their agents (a repair)"
     )
+    native_binding = commands.add_parser("bind-native")
+    native_binding.add_argument("--declaration", type=Path, required=True)
+    native_binding.add_argument("--agent", required=True)
+    native_binding.add_argument("--child-record", type=Path, required=True)
     snapshot = commands.add_parser("capture")
     snapshot.add_argument("--root", type=Path, required=True)
     snapshot.add_argument("--expected-base", required=True)
@@ -3508,7 +3653,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise RoundEvidenceError(
                 "attempt context requires exact repair verification"
             )
-        if args.command == "declare":
+        if args.command == "bind-native":
+            from tools import codex_native
+
+            result = codex_native.bind(args.declaration, args.agent, args.child_record)
+        elif args.command == "declare":
             result = declare(
                 args.guide,
                 args.wave,

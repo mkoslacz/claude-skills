@@ -294,7 +294,7 @@ def codex_grant_models() -> tuple[str, ...]:
 
 
 def resolve_codex_pair(
-    tier: str, profile: str, catalogue: Mapping[str, Any]
+    tier: str, profile: str, catalogue: Mapping[str, Any], *, transport: str = "cli"
 ) -> tuple[str, str]:
     """Resolve one plan tier/profile through the contract and live catalogue."""
 
@@ -317,6 +317,28 @@ def resolve_codex_pair(
             f"tier {tier!r} has no unambiguous {profile!r} arm"
         )
 
+    if not isinstance(catalogue, Mapping):
+        raise _delegated_pair_unresolved("catalogue is unreadable")
+    if transport == "native":
+        if catalogue.get("schema") != "codex-native-capabilities-v1":
+            raise _delegated_pair_unresolved(
+                "native tool catalogue required; model/list is not native evidence"
+            )
+        models = catalogue.get("models")
+        efforts = models.get(model) if isinstance(models, Mapping) else None
+        if (
+            not isinstance(efforts, list)
+            or not efforts
+            or any(not isinstance(e, str) or not e for e in efforts)
+        ):
+            raise _delegated_pair_unresolved(
+                f"advisory model {model!r} has no accepted effort on native transport"
+            )
+        return model, efforts[-1]
+    if transport != "cli" or catalogue.get("schema") == "codex-native-capabilities-v1":
+        raise _delegated_pair_unresolved(
+            "CLI model/list required; native availability is not CLI evidence"
+        )
     if not isinstance(catalogue, Mapping):
         raise _delegated_pair_unresolved("model/list is unreadable")
     result = catalogue.get("result", catalogue)

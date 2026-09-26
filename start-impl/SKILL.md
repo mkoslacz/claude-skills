@@ -218,7 +218,10 @@ resolve to rather than restating them here.
 
 For each guide execution wave in the execution plan:
 
-Render with `python3 <resolved-toolkit>/tools/wave_driver.py prepare <guide> <N> <SHA>`.
+For native Codex, use `references/runtime-execution.md` → `### Native Codex writer transport`
+with `wave_driver.py prepare --native-capabilities`. Native children are not delegation.
+
+For Claude Workflow, render with `python3 <resolved-toolkit>/tools/wave_driver.py prepare <guide> <N> <SHA>`.
 It writes each agent's brief and launch input, printing the input path; the host harness launches.
 Close with `python3 <resolved-toolkit>/tools/wave_driver.py close <N> <run-id> [--next M]`:
 re-test, integrate, reclaim, context re-record, install, commit, collect, gate, honouring,
@@ -229,6 +232,8 @@ an ancestor of the integration commit; report retained worktrees with the reason
 For cycle guides, supply `--execution-budget` per `references/runtime-execution.md` → `Internal redispatch bound`.
 Use generated `writer_dispatch` unchanged. Missing fast/wave lanes never authorize whole-suite
 writers. Repairs also take `--cards`, `--verification`, `--measurement-repairs`, `--attempt-context`.
+
+For CLI/app-server:
 
 Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> --base <SHA> --prompt-file <brief>…`: it launches delegated agents in parallel with one thread per agent, one worktree per agent, and one launch context each; collection takes N+1 captures (N agents plus the orchestrator).
 

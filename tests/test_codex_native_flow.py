@@ -1,0 +1,638 @@
+"""Public writer pipeline with a fake native transport; never calls a model."""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import io
+import json
+import tempfile
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import patch
+
+from tests.test_codex_wave import git
+from tools import (
+    codex_native,
+    inner_redispatch,
+    round_evidence,
+    tier_honouring,
+    wave_driver,
+)
+from tools.launch_preconditions import resolve_codex_pair
+from tools.protected_runtime_record import produce_record
+
+
+def instant() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def write_rows(path: Path, rows: list[dict]) -> None:
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+
+class NativeFlowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="native-flow-")
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name).resolve()
+        self.root = self.directory / "repo"
+        self.root.mkdir()
+        git(self.root, "init", "-q")
+        git(self.root, "config", "user.name", "Fixture")
+        git(self.root, "config", "user.email", "fixture@example.invalid")
+        self.guide = self.root / "guide.md"
+        self.ledger = self.root / "ledger.md"
+        self.ledger.write_text("# Ledger\n\n**Cycle plan:** `cycle.md`\n")
+        (self.root / "cycle.md").write_text("# Existing cycle\n")
+        self.native_dir = self.directory / "native"
+        self.native_dir.mkdir()
+        self.parent = self.native_dir / "parent.jsonl"
+        write_rows(
+            self.parent,
+            [
+                {
+                    "type": "session_meta",
+                    "timestamp": instant(),
+                    "payload": {"id": "parent", "cwd": str(self.root)},
+                }
+            ],
+        )
+        self.capabilities = self.directory / "capabilities.json"
+        self.capabilities.write_text(
+            json.dumps(
+                {
+                    "schema": codex_native.SCHEMA,
+                    "tool": codex_native.TOOL,
+                    "selectors": ["model", "reasoning_effort"],
+                    "fork_turns": "none",
+                    "evidence": "parent-call-and-child-rollout",
+                    "parent_record": str(self.parent),
+                    "child_records": str(self.native_dir),
+                    "models": {
+                        "gpt-6-luna": ["low", "max"],
+                        "gpt-6-sol": ["high", "ultra"],
+                        "gpt-6-astra": ["high", "ultra"],
+                    },
+                }
+            )
+        )
+        self.budget = self.directory / "budget.json"
+        self.budget.write_text(
+            json.dumps(
+                {
+                    "record": "ledger.md",
+                    "feedback": "initial",
+                    "kind": "planned",
+                    "cycle": 0,
+                    "dispatch": "native-wave-1",
+                }
+            )
+        )
+        self.transport_calls: list[dict] = []
+        self.setup_guide(["economy", "standard", "high"])
+
+    def setup_guide(self, tiers: list[str], profile: str = "default") -> None:
+        self.guide.write_text(
+            f"**Parent cycle:** `cycle.md`\n**Start profile:** {profile}\n\n"
+            + "".join(
+                f"### IMPL-{i}: Change {i}\n\n#### Scope\n- Files: `f{i}.py`\n\n"
+                for i in range(1, len(tiers) + 1)
+            )
+            + "## Execution plan\n\n### Guide execution wave 1 (parallel)\n"
+            + "".join(
+                f"- **Agent {i} — Workstream W{i}: change** — IMPL-{i} — files: `f{i}.py` — complexity: M — reasoning: {tier}\n"
+                for i, tier in enumerate(tiers, 1)
+            )
+        )
+        for i in range(1, len(tiers) + 1):
+            (self.root / f"f{i}.py").write_text("old\n")
+        self.base = self.commit("existing guide and cycle")
+
+    def commit(self, message: str) -> str:
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", message)
+        return git(self.root, "rev-parse", "HEAD")
+
+    def cli(self, main, args: list[str], expected: int = 0) -> dict:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(args)
+        self.assertEqual(code, expected, err.getvalue() + out.getvalue())
+        if expected:
+            return {"error": err.getvalue()}
+        return json.loads(out.getvalue())
+
+    def prepare(self, expected: int = 0, run: str = "one") -> dict:
+        result = self.cli(
+            wave_driver.main,
+            [
+                "prepare",
+                str(self.guide),
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.directory / "runs"),
+                "--run-id",
+                run,
+                "--native-capabilities",
+                str(self.capabilities),
+                "--execution-budget",
+                str(self.budget),
+                "--json",
+            ],
+            expected,
+        )
+        if expected == 0:
+            self.declaration = Path(result["tier_resolution"])
+            self.calls = json.loads(Path(result["calls"]).read_text())
+        return result
+
+    def fake_spawn(
+        self,
+        call: dict,
+        *,
+        change: tuple[str, object] | None = None,
+        terminal: bool = True,
+    ) -> Path:
+        """The transport double writes the observed runtime wire and child rollout."""
+        args = copy.deepcopy(call["arguments"])
+        if change:
+            args[change[0]] = change[1]
+        self.transport_calls.append(args)
+        number = len(self.transport_calls)
+        started = instant()
+        task = "/root/" + args["task_name"]
+        parent_rows = codex_native.rows(self.parent)
+        parent_rows += [
+            {
+                "type": "response_item",
+                "timestamp": started,
+                "payload": {
+                    "type": "function_call",
+                    "namespace": "collaboration",
+                    "name": "spawn_agent",
+                    "call_id": f"call-{number}",
+                    "arguments": json.dumps(args),
+                },
+            },
+            {
+                "type": "response_item",
+                "timestamp": instant(),
+                "payload": {
+                    "type": "function_call_output",
+                    "call_id": f"call-{number}",
+                    "output": json.dumps({"task_name": task}),
+                },
+            },
+        ]
+        write_rows(self.parent, parent_rows)
+        child = self.native_dir / f"child-{number}.jsonl"
+        records = [
+            {
+                "type": "session_meta",
+                "timestamp": instant(),
+                "payload": {
+                    "id": f"child-{number}",
+                    "parent_thread_id": "parent",
+                    "git": {"commit_hash": self.base},
+                    "agent_path": task,
+                    "cwd": str(self.root),
+                },
+            },
+            {
+                "type": "event_msg",
+                "timestamp": instant(),
+                "payload": {"type": "task_started", "turn_id": f"turn-{number}"},
+            },
+            {
+                "type": "turn_context",
+                "timestamp": instant(),
+                "payload": {
+                    "model": args["model"],
+                    "effort": args["reasoning_effort"],
+                    "cwd": str(self.root),
+                    "turn_id": f"turn-{number}",
+                },
+            },
+        ]
+        if terminal:
+            records.append(
+                {
+                    "type": "event_msg",
+                    "timestamp": instant(),
+                    "payload": {"type": "task_complete", "turn_id": f"turn-{number}"},
+                }
+            )
+        write_rows(child, records)
+        return child
+
+    def bind(self, call: dict, child: Path, expected: int = 0) -> dict:
+        return self.cli(
+            round_evidence.main,
+            [
+                "bind-native",
+                "--declaration",
+                str(self.declaration),
+                "--agent",
+                call["agent"],
+                "--child-record",
+                str(child),
+            ],
+            expected,
+        )
+
+    def capture(self, call: dict, expected: int = 0) -> dict:
+        return self.cli(
+            round_evidence.main,
+            [
+                "capture",
+                "--root",
+                str(self.root),
+                "--expected-base",
+                self.base,
+                "--agent",
+                call["agent"],
+                "--runtime",
+                "codex",
+                "--record",
+                call["record"],
+            ],
+            expected,
+        )
+
+    def test_public_native_wave_through_independent_admission(self) -> None:
+        with patch.object(
+            round_evidence,
+            "installed_codex_version",
+            side_effect=AssertionError("native must not probe CLI"),
+        ):
+            result = self.prepare()
+        self.assertFalse(result["launched"])
+        self.assertEqual(
+            [
+                (c["arguments"]["model"], c["arguments"]["reasoning_effort"])
+                for c in self.calls
+            ],
+            [("gpt-6-luna", "max"), ("gpt-6-luna", "max"), ("gpt-6-sol", "ultra")],
+        )
+        self.assertEqual(len(inner_redispatch._rows(self.ledger.read_text())), 1)
+        for i, call in enumerate(self.calls, 1):
+            child = self.fake_spawn(call)
+            self.bind(call, child)
+            (self.root / f"f{i}.py").write_text(f"writer {i}\n")
+        # One shared workspace, disjoint bytes per terminal child. The ledger is
+        # the integration owner's change, never a card writer's attributed file.
+        captures = []
+        for i, call in enumerate(self.calls, 1):
+            snapshot = self.capture(call)
+            self.assertEqual(set(snapshot["produced_entries"]), {f"f{i}.py"})
+            captures.append(snapshot)
+        for i in range(1, 4):
+            git(
+                self.root,
+                "commit",
+                "--only",
+                "-qm",
+                f"verbatim writer {i}",
+                "--",
+                f"f{i}.py",
+            )
+        writer_head = git(self.root, "rev-parse", "HEAD")
+        admitted_head = self.commit("existing budget reservation")
+        captures = [self.capture(call) for call in self.calls]
+        integration = self.cli(
+            round_evidence.main,
+            [
+                "capture",
+                "--root",
+                str(self.root),
+                "--expected-base",
+                writer_head,
+                "--integration-owner",
+                "orchestrator:integration",
+            ],
+        )
+        captures.append(integration)
+        capture_args = []
+        for i, snapshot in enumerate(captures):
+            path = self.directory / f"capture-{i}.json"
+            path.write_text(json.dumps(snapshot))
+            capture_args += ["--capture", str(path)]
+        collected = self.cli(
+            round_evidence.main,
+            [
+                "collect",
+                "--root",
+                str(self.root),
+                "--guide",
+                str(self.guide),
+                "--wave",
+                "1",
+                "--admitted-head",
+                admitted_head,
+                "--integration-path",
+                "ledger.md",
+                "--integration-repair",
+                "ledger.md=existing budget reservation",
+                *capture_args,
+            ],
+        )
+        collection = self.directory / "collection.json"
+        collection.write_text(json.dumps(collected))
+        probe = self.cli(
+            round_evidence.main,
+            [
+                "admitted-state",
+                "--probe",
+                "--root",
+                str(self.root),
+                "--guide",
+                str(self.guide),
+                "--collected",
+                str(collection),
+                "--head",
+                admitted_head,
+            ],
+        )
+        self.assertEqual(len(probe["writers"]), 4)
+        comparison = tier_honouring.compare(
+            tier_honouring.read_plan(self.guide.read_text()),
+            [
+                tier_honouring.read_record(Path(c["record"]), "codex")
+                for c in self.calls
+            ],
+            tier_honouring.read_declaration(self.declaration),
+        )
+        self.assertEqual(comparison.exit_code, 0, tier_honouring.render(comparison))
+        verifier = self.native_dir / "verifier.jsonl"
+        write_rows(
+            verifier,
+            [
+                {
+                    "type": "session_meta",
+                    "timestamp": instant(),
+                    "payload": {"id": "independent-verifier"},
+                },
+                {
+                    "type": "turn_context",
+                    "timestamp": instant(),
+                    "payload": {"model": "gpt-6-sol", "effort": "ultra"},
+                },
+            ],
+        )
+        state_file = self.directory / "admission.json"
+        self.cli(
+            round_evidence.main,
+            [
+                "admitted-state",
+                "--root",
+                str(self.root),
+                "--guide",
+                str(self.guide),
+                "--collected",
+                str(collection),
+                "--runtime",
+                "codex",
+                "--orchestrator-runtime",
+                "codex",
+                "--native",
+                str(verifier),
+                "--execution-owner",
+                "verifier",
+                "--verdict-owner",
+                "verifier",
+                "--output",
+                str(state_file),
+            ],
+        )
+        admitted = json.loads(
+            produce_record("codex", verifier, json.loads(state_file.read_text()))
+        )
+        self.assertEqual(admitted["verifier_resolved_model"], "gpt-6-sol")
+
+    def test_promotions_keep_existing_resolver(self) -> None:
+        self.setup_guide(["standard", "high"], "promoted")
+        self.prepare()
+        self.assertEqual(
+            [c["arguments"]["model"] for c in self.calls], ["gpt-6-sol", "gpt-6-sol"]
+        )
+
+    def test_prelaunch_refusals_do_not_launch_or_reserve(self) -> None:
+        original = json.loads(self.capabilities.read_text())
+        original_ledger = self.ledger.read_bytes()
+        for name, mutate in (
+            ("missing-model", lambda c: c["models"].pop("gpt-6-sol")),
+            (
+                "legacy-is-not-alias",
+                lambda c: c.update(models={"gpt-5.6-luna": ["max"]}),
+            ),
+            ("missing-evidence", lambda c: c.pop("evidence")),
+            ("missing-effort-control", lambda c: c.update(selectors=["model"])),
+            (
+                "missing-record",
+                lambda c: c.update(parent_record=str(self.directory / "absent")),
+            ),
+            ("cli-catalogue", lambda c: c.update(schema="model/list")),
+        ):
+            with self.subTest(name=name):
+                candidate = copy.deepcopy(original)
+                mutate(candidate)
+                self.capabilities.write_text(json.dumps(candidate))
+                self.prepare(2, name)
+                self.assertEqual(self.ledger.read_bytes(), original_ledger)
+                self.assertEqual(git(self.root, "diff", "--cached"), "")
+                self.assertEqual(self.transport_calls, [])
+        with self.assertRaisesRegex(
+            ValueError, "native availability is not CLI evidence"
+        ):
+            resolve_codex_pair("standard", "default", original)
+
+    def test_actual_call_mismatch_and_missing_terminal_cannot_be_collected(
+        self,
+    ) -> None:
+        self.setup_guide(["standard"])
+        self.prepare()
+        call = self.calls[0]
+        child = self.fake_spawn(call, change=("model", "gpt-6-astra"))
+        refused = self.bind(call, child, 1)
+        self.assertEqual(
+            refused["error"].strip(),
+            "round evidence blocked: CODEX_NATIVE_EVIDENCE: actual spawn model differs from declaration",
+        )
+        self.assertFalse(Path(call["record"]).exists())
+        self.assertEqual(len(inner_redispatch._rows(self.ledger.read_text())), 1)
+        # Fixing the fake runtime stream tests terminal failure, not budget reset.
+        parent_rows = codex_native.rows(self.parent)
+        parent_rows[1]["payload"]["arguments"] = json.dumps(call["arguments"])
+        write_rows(self.parent, parent_rows)
+        child_rows = codex_native.rows(child)
+        child_rows[2]["payload"]["model"] = call["arguments"]["model"]
+        write_rows(child, child_rows[:-1])
+        self.assertEqual(
+            self.bind(call, child, 1)["error"].strip(),
+            "round evidence blocked: CODEX_NATIVE_EVIDENCE: native writer has no terminal event for its accepted turn",
+        )
+
+    def test_head_failure_and_existing_declaration_preserve_budget(self) -> None:
+        git(self.root, "commit", "--allow-empty", "-qm", "moved head")
+        self.assertEqual(
+            self.prepare(2)["error"].strip(),
+            "wave driver: CODEX_NATIVE_HEAD: shared checkout differs from expected base",
+        )
+        self.assertEqual(inner_redispatch._rows(self.ledger.read_text()), [])
+        self.base = git(self.root, "rev-parse", "HEAD")
+        self.prepare()
+        ledger = self.ledger.read_bytes()
+        self.prepare(2)
+        self.assertEqual(self.ledger.read_bytes(), ledger)
+
+    def test_late_record_tampering_is_rechecked_at_capture(self) -> None:
+        self.setup_guide(["economy"])
+        self.prepare()
+        call = self.calls[0]
+        child = self.fake_spawn(call)
+        self.bind(call, child)
+        records = codex_native.rows(child)
+        records[2]["payload"]["effort"] = "low"
+        write_rows(child, records)
+        self.assertEqual(
+            self.capture(call, 1)["error"].strip(),
+            "round evidence blocked: CODEX_NATIVE_EVIDENCE: child accepted model/effort differs from declaration",
+        )
+
+    def test_cli_and_native_availability_remain_transport_local(self) -> None:
+        from tools import codex_wave, context_packet
+
+        text = self.guide.read_text()
+        briefs = []
+        for i, agent in enumerate(wave_driver.read_wave_agents(text, 1)):
+            path = self.directory / f"cli-brief-{i}.txt"
+            path.write_text(
+                wave_driver.render_brief(
+                    guide_path=self.guide,
+                    guide=text,
+                    wave=1,
+                    base=self.base,
+                    agent=agent,
+                    prefix=context_packet.full_worker_prefix(
+                        wave_driver.TOOLKIT_ROOT
+                    ).decode(),
+                )
+            )
+            briefs.append(path)
+        cli_catalogue = {
+            "data": [
+                {
+                    "model": "gpt-6-astra",
+                    "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                }
+            ],
+            "nextCursor": None,
+        }
+        ledger = self.ledger.read_bytes()
+        with (
+            patch.object(
+                codex_wave, "resolved_codex_path", return_value=Path("/fixture/codex")
+            ),
+            patch.object(
+                codex_wave, "installed_codex_version", return_value="codex-cli 0.154.0"
+            ),
+            self.assertRaisesRegex(ValueError, "not uniquely present in model/list"),
+        ):
+            codex_wave.prepare_wave(
+                root=self.root,
+                guide=self.guide,
+                wave=1,
+                base=self.base,
+                catalogue=cli_catalogue,
+                records=self.directory / "cli-records",
+                worktrees=self.directory / "cli-worktrees",
+                prompt_files=briefs,
+                execution_budget=json.loads(self.budget.read_text()),
+            )
+        self.assertEqual(self.ledger.read_bytes(), ledger)
+        self.assertEqual(list((self.directory / "cli-worktrees").iterdir()), [])
+        self.prepare()
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(self.transport_calls, [])
+
+    def test_combined_writer_commit_cannot_fake_individual_provenance(self) -> None:
+        self.setup_guide(["economy", "standard"])
+        self.prepare()
+        for i, call in enumerate(self.calls, 1):
+            self.bind(call, self.fake_spawn(call))
+            (self.root / f"f{i}.py").write_text("changed\n")
+        head = self.commit("combined output is not a writer interval")
+        args = []
+        for i, call in enumerate(self.calls):
+            path = self.directory / f"combined-{i}.json"
+            path.write_text(json.dumps(self.capture(call)))
+            args += ["--capture", str(path)]
+        result = self.cli(
+            round_evidence.main,
+            [
+                "collect",
+                "--root",
+                str(self.root),
+                "--guide",
+                str(self.guide),
+                "--wave",
+                "1",
+                "--admitted-head",
+                head,
+                *args,
+            ],
+            1,
+        )
+        self.assertEqual(
+            result["error"].strip(),
+            "round evidence blocked: native writer needs its own byte-verbatim producing commit",
+        )
+
+    def test_missing_lineage_resumed_turn_and_descendants_refuse(self) -> None:
+        self.setup_guide(["standard"])
+        self.prepare()
+        call = self.calls[0]
+        child = self.fake_spawn(call)
+        self.bind(call, child)
+        original = codex_native.rows(child)
+        for case in ("parent", "head", "resumed", "descendant", "no-pair"):
+            with self.subTest(case=case):
+                records = copy.deepcopy(original)
+                if case == "parent":
+                    records[0]["payload"]["parent_thread_id"] = "unrelated"
+                elif case == "head":
+                    records[0]["payload"]["git"]["commit_hash"] = "0" * 40
+                elif case == "resumed":
+                    records.insert(
+                        3,
+                        {
+                            "type": "turn_context",
+                            "payload": {**records[2]["payload"], "turn_id": "second"},
+                        },
+                    )
+                elif case == "descendant":
+                    records.insert(
+                        3,
+                        {
+                            "type": "response_item",
+                            "payload": {
+                                "type": "function_call",
+                                "namespace": "collaboration",
+                                "name": "spawn_agent",
+                            },
+                        },
+                    )
+                else:
+                    del records[2]["payload"]["model"]
+                write_rows(child, records)
+                self.capture(call, 1)
+        self.assertEqual(len(inner_redispatch._rows(self.ledger.read_text())), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

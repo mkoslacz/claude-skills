@@ -27,9 +27,10 @@ table:
 2. **Against the plan's own distinctions.**  A plan naming *k* distinct tiers
    across a set of agents whose launch records collapse to fewer than *k*
    distinct pairs cannot be honouring them all, and any two agents carrying
-   different assigned tiers and one identical pair contradict each other
-   directly.  This needs no declaration and no table at all -- it is the exact
-   shape of the measured failure.
+   different assigned tiers and one identical pair require a runtime adapter's
+   independent proof that its current resolver intentionally maps both tiers
+   to that pair. Without that proof they contradict each other. No calibration
+   matrix is kept here; a typed declaration alone is never that proof.
 
 Absent evidence never reads as agreement. Workflow runtime records can expose
 only half the pair: a model and no effort. This is the named ``half-pair``
@@ -65,6 +66,7 @@ from tools.protected_runtime_record import (  # noqa: E402
     ProtectedAdmissionError,
     native_runtimes,
     read_launch_coordinates,
+    read_launch_calibration,
 )
 
 
@@ -161,6 +163,7 @@ class LaunchRecord:
     model: str | None
     effort: str | None
     issued_at: str | None
+    native_calibration: tuple[str, str] | None = None
 
     @property
     def label(self) -> str:
@@ -425,6 +428,7 @@ def read_record(path: Path, runtime: str) -> LaunchRecord:
 
     try:
         launch = read_launch_coordinates(runtime, path)
+        native_calibration = read_launch_calibration(runtime, path)
     except ProtectedAdmissionError as error:
         raise TierHonouringError(
             f"cannot read launch record {path.name}: {error}; retry with explicit --record <path> arguments to select readable records"
@@ -438,6 +442,7 @@ def read_record(path: Path, runtime: str) -> LaunchRecord:
         model=launch.get("accepted_model"),
         effort=launch.get("accepted_effort"),
         issued_at=launch.get("issued_at"),
+        native_calibration=native_calibration,
     )
 
 
@@ -686,13 +691,13 @@ def _bind(
     )
 
 
-def _collapse_mismatches(rows: Sequence[Row]) -> tuple[set[int], list[str]]:
+def _collapse_mismatches(
+    rows: Sequence[Row], calibrated: frozenset[int] = frozenset()
+) -> tuple[set[int], list[str]]:
     """Apply the plan's own distinctions, with no table of any kind.
 
-    A plan naming *k* distinct tiers whose agents launched at fewer than *k*
-    distinct pairs cannot have honoured them all; and any two agents carrying
-    different assigned tiers and one identical pair contradict each other
-    outright.  Neither statement needs to know which pair belongs to which tier.
+    Equal pairs across different tiers require independent runtime calibration
+    for both rows. Absent that proof, retain the conservative collapse refusal.
     """
 
     comparable = [
@@ -712,6 +717,11 @@ def _collapse_mismatches(rows: Sequence[Row]) -> tuple[set[int], list[str]]:
                 continue
             if (row.model, row.effort) != (other.model, other.effort):
                 continue
+            if index in calibrated and other_index in calibrated:
+                # The live resolver can intentionally map economy and
+                # standard/default to one pair. Both native executions must
+                # prove that resolution; equal typed declarations do not do so.
+                continue
             flagged.update({index, other_index})
             findings.append(
                 f"{row.agent} ({row.assigned_tier}) and {other.agent} "
@@ -719,7 +729,7 @@ def _collapse_mismatches(rows: Sequence[Row]) -> tuple[set[int], list[str]]:
                 f"model={row.model} effort={row.effort}"
             )
     pairs = {(row.model, row.effort) for _, row in comparable}
-    if len(pairs) < len(tiers):
+    if len(pairs) < len(tiers) and flagged:
         noun = "pair" if len(pairs) == 1 else "pairs"
         findings.append(
             f"the plan names {len(tiers)} distinct tiers across these agents and "
@@ -744,6 +754,7 @@ def compare(
 
     rows: list[Row] = []
     refusals: list[str] = []
+    calibrated: set[int] = set()
 
     for record in records:
         agent, declared, binding_error = _bind(record, plan, declaration)
@@ -828,9 +839,15 @@ def compare(
         if declared is not None and declared.reason:
             notes.append(f"resolution reason: {declared.reason}")
         row.notes = tuple(notes)
+        if (
+            row.verdict == AGREE
+            and declared is not None
+            and record.native_calibration == (row.assigned_tier, row.start_profile)
+        ):
+            calibrated.add(len(rows))
         rows.append(row)
 
-    flagged, findings = _collapse_mismatches(rows)
+    flagged, findings = _collapse_mismatches(rows, frozenset(calibrated))
     for index in sorted(flagged):
         flagged_row = rows[index]
         if flagged_row.verdict == AGREE:

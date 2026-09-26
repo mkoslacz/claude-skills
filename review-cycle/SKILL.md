@@ -433,7 +433,7 @@ without one is a defect its reader names.
 | declare the round's writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare` |
 | build and revalidate a worker brief's committed-bytes packet | `<resolved-toolkit>/tools/context_packet.py` |
 | render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare` and `tools/inner_redispatch.py` |
-| launch one wave's delegated agents, or one pinned turn | `<resolved-toolkit>/tools/codex_wave.py` and `<resolved-toolkit>/tools/codex_thread.py` |
+| launch | Native: `references/runtime-execution.md` → Native Codex writer transport. CLI: `tools/codex_wave.py` / `tools/codex_thread.py` |
 | check the tier launched against the tier the plan assigned | `<resolved-toolkit>/tools/tier_honouring.py` |
 | normalize one terminal receipt per worker | `<resolved-toolkit>/tools/worker_terminal_record.py` |
 | close the wave and record its own gate exit status | `<resolved-toolkit>/tools/wave_driver.py close` and `<resolved-toolkit>/tools/codex_wave.py close` |

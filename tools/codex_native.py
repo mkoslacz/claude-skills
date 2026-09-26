@@ -1,0 +1,266 @@
+"""Native Codex transport helpers for the existing wave/evidence pipeline.
+
+Capabilities come from the host's exposed tool schema, never CLI model/list.
+The binding is ephemeral input, re-read against parent and child runtime logs on
+every use. It is not lifecycle state or an agent-authored execution receipt.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+SCHEMA = "codex-native-capabilities-v1"
+BINDING = "codex-native-binding-v1"
+TOOL = "collaboration.spawn_agent"
+
+
+def refuse(reason: str) -> ValueError:
+    return ValueError(f"CODEX_NATIVE_EVIDENCE: {reason}")
+
+
+def rows(path: Path) -> list[dict[str, Any]]:
+    try:
+        text = path.read_text()
+        try:
+            value = json.loads(text)
+            data = value if isinstance(value, list) else [value]
+        except json.JSONDecodeError:
+            data = [json.loads(line) for line in text.splitlines() if line.strip()]
+    except (OSError, ValueError) as error:
+        raise refuse(f"cannot read runtime record {path}") from error
+    if not data or any(not isinstance(row, dict) for row in data):
+        raise refuse(f"invalid runtime record {path}")
+    return data
+
+
+def meta(records: list[dict[str, Any]]) -> dict[str, Any]:
+    found = [r.get("payload") for r in records if r.get("type") == "session_meta"]
+    if len(found) != 1 or not isinstance(found[0], dict) or not found[0].get("id"):
+        raise refuse("runtime record has no unique session identity")
+    return found[0]
+
+
+def capabilities(path: Path, root: Path | None = None) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        raise refuse("native capabilities are unreadable") from error
+    if (
+        not isinstance(data, dict)
+        or data.get("schema") != SCHEMA
+        or data.get("tool") != TOOL
+    ):
+        raise refuse(
+            "requires this host's native collaboration.spawn_agent schema, not model/list"
+        )
+    if (
+        data.get("selectors") != ["model", "reasoning_effort"]
+        or data.get("fork_turns") != "none"
+    ):
+        raise refuse(
+            "native transport must support explicit model, reasoning_effort and fork_turns=none"
+        )
+    if data.get("evidence") != "parent-call-and-child-rollout":
+        raise refuse(
+            "parent call and child rollout evidence are required before dispatch"
+        )
+    for key in ("parent_record", "child_records"):
+        if not isinstance(data.get(key), str) or not Path(data[key]).is_absolute():
+            raise refuse(f"missing absolute {key}")
+    parent = meta(rows(Path(data["parent_record"])))
+    if root is not None and Path(parent.get("cwd", "")).resolve() != root.resolve():
+        raise refuse("native shared workspace differs from parent cwd")
+    if not Path(data["child_records"]).is_dir():
+        raise refuse("child rollout directory is unavailable")
+    if not isinstance(data.get("models"), dict) or not data["models"]:
+        raise refuse("native accepted model/effort enumeration is missing")
+    return data
+
+
+def task_name(call: Mapping[str, Any]) -> str:
+    # Bind a unique runtime-visible task name to the complete generated brief,
+    # coordinates, cards, base and output. No task name is reused across attempts.
+    body = {key: call[key] for key in ("agent", "record", "writer_dispatch")}
+    body["arguments"] = {k: v for k, v in call["arguments"].items() if k != "task_name"}
+    return (
+        "writer_"
+        + hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:24]
+    )
+
+
+def validate_call(call: Mapping[str, Any], root: Path | None = None) -> dict[str, Any]:
+    if call.get("runtime") != "codex" or call.get("transport") != "native":
+        raise refuse("native call must name codex/native")
+    data = capabilities(Path(call["catalogue"]), root)
+    args = call.get("arguments")
+    if not isinstance(args, dict) or set(args) != {
+        "task_name",
+        "fork_turns",
+        "model",
+        "reasoning_effort",
+        "message",
+    }:
+        raise refuse("native call requires exact spawn arguments")
+    if args["fork_turns"] != "none" or args["task_name"] != task_name(call):
+        raise refuse(
+            "native task identity or fork mode differs from generated dispatch"
+        )
+    if call.get("launcher") != {"tool": TOOL, "parent_record": data["parent_record"]}:
+        raise refuse("native launcher differs from capability evidence")
+    if "argv" in call:
+        raise refuse("native transport cannot carry CLI argv")
+    return data
+
+
+def binding_records(binding: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Prove declaration → actual parent call → unique child → accepted pair/end."""
+    from tools.protected_runtime_record import ADAPTERS
+    from tools.launch_preconditions import resolve_codex_pair
+
+    try:
+        declaration_path = Path(binding["declaration"])
+        declaration = json.loads(declaration_path.read_text())
+        entries = [a for a in declaration["agents"] if a["agent"] == binding["agent"]]
+        if len(entries) != 1:
+            raise refuse("binding has no unique declared agent")
+        entry = entries[0]
+        call = entry["native_call"]
+        data = validate_call(call)
+        args = call["arguments"]
+        resolved = resolve_codex_pair(
+            entry["assigned_tier"], entry["start_profile"], data, transport="native"
+        )
+        if resolved != (
+            entry["declared_model"],
+            entry["declared_effort"],
+        ) or resolved != (args["model"], args["reasoning_effort"]):
+            raise refuse("declared pair differs from native tier/profile resolution")
+        parent_rows = rows(Path(data["parent_record"]))
+        parent = meta(parent_rows)
+        matches = []
+        for row in parent_rows:
+            payload = row.get("payload", {})
+            if (
+                row.get("type") != "response_item"
+                or payload.get("type") != "function_call"
+                or payload.get("namespace") != "collaboration"
+                or payload.get("name") != "spawn_agent"
+            ):
+                continue
+            actual = json.loads(payload["arguments"])
+            if actual.get("task_name") == args["task_name"]:
+                matches.append((row, actual))
+        if len(matches) != 1:
+            raise refuse("no unique actual spawn_agent call for declared task")
+        launch, actual = matches[0]
+        for key in ("task_name", "fork_turns", "model", "reasoning_effort"):
+            if actual.get(key) != args[key]:
+                raise refuse(f"actual spawn {key} differs from declaration")
+        # Desktop encrypts message bodies at rest. Do not claim to decrypt or
+        # compare those bytes: the visible generated task identity binds the
+        # admitted brief, while selectors are independently visible in both logs.
+        message = actual.get("message")
+        if message != args["message"] and not (
+            isinstance(message, str) and message.startswith("gAAAAA")
+        ):
+            raise refuse(
+                "actual spawn message differs from generated brief instruction"
+            )
+        issued = datetime.fromisoformat(launch["timestamp"].replace("Z", "+00:00"))
+        declared = datetime.fromisoformat(declaration["declared_at"])
+        if declared >= issued or declaration_path.stat().st_mtime > issued.timestamp():
+            raise refuse("declaration was not written before native launch")
+        outputs = [
+            r["payload"]
+            for r in parent_rows
+            if r.get("type") == "response_item"
+            and r.get("payload", {}).get("type") == "function_call_output"
+            and r["payload"].get("call_id") == launch["payload"].get("call_id")
+        ]
+        if len(outputs) != 1:
+            raise refuse("actual spawn has no unique runtime return")
+        returned = json.loads(outputs[0]["output"])
+        child_path = Path(binding["child_record"])
+        if not child_path.resolve().is_relative_to(
+            Path(data["child_records"]).resolve()
+        ):
+            raise refuse("child record is outside declared native evidence directory")
+        child_rows = rows(child_path)
+        child = meta(child_rows)
+        child_git = child.get("git")
+        if (
+            not isinstance(child_git, Mapping)
+            or child_git.get("commit_hash") != call["writer_dispatch"]["base"]
+        ):
+            raise refuse("child started HEAD differs from the declared writer base")
+        if (
+            child.get("parent_thread_id") != parent["id"]
+            or child.get("agent_path") != returned.get("task_name")
+            or not str(child.get("agent_path", "")).endswith("/" + args["task_name"])
+        ):
+            raise refuse("child does not prove parent and returned task identity")
+        if child["id"] == parent["id"] or child.get("forked_from_id"):
+            raise refuse("writer must be a fresh child with fork_turns=none")
+        if Path(child.get("cwd", "")).resolve() != Path(parent["cwd"]).resolve():
+            raise refuse("child workspace differs from the admitted shared workspace")
+        contexts = [r["payload"] for r in child_rows if r.get("type") == "turn_context"]
+        if not contexts or any(
+            (c.get("model"), c.get("effort"))
+            != (entry["declared_model"], entry["declared_effort"])
+            for c in contexts
+        ):
+            raise refuse("child accepted model/effort differs from declaration")
+        if len({c.get("turn_id") for c in contexts}) != 1:
+            raise refuse("native writer was resumed; a fresh declaration is required")
+        turn = contexts[0].get("turn_id")
+        events = [
+            r.get("payload", {}) for r in child_rows if r.get("type") == "event_msg"
+        ]
+        terminals = [
+            e
+            for e in events
+            if e.get("type") in {"task_complete", "turn_aborted"}
+            and e.get("turn_id") == turn
+        ]
+        if (
+            not turn
+            or not terminals
+            or events[-1].get("type") not in {"task_complete", "turn_aborted"}
+        ):
+            raise refuse("native writer has no terminal event for its accepted turn")
+        if any(
+            r.get("payload", {}).get("name") in {"spawn_agent", "followup_task"}
+            for r in child_rows
+        ):
+            raise refuse("writer launched uncollected descendants")
+        launch_values = ADAPTERS["codex"].launch_coordinates(child_path)
+        if (
+            datetime.fromisoformat(
+                str(launch_values["issued_at"]).replace("Z", "+00:00")
+            )
+            < issued
+        ):
+            raise refuse("child record predates the actual launch")
+        return child_rows
+    except (KeyError, TypeError, OSError, json.JSONDecodeError) as error:
+        raise refuse(f"incomplete native binding: {error}") from error
+
+
+def bind(declaration: Path, agent: str, child: Path) -> dict[str, Any]:
+    payload = {
+        "schema": BINDING,
+        "declaration": str(declaration.resolve()),
+        "agent": agent,
+        "child_record": str(child.resolve()),
+    }
+    binding_records(payload)
+    declared = json.loads(declaration.read_text())
+    call = next(a["native_call"] for a in declared["agents"] if a["agent"] == agent)
+    with Path(call["record"]).open("x") as stream:
+        json.dump(payload, stream, sort_keys=True)
+    return payload
