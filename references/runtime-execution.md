@@ -677,8 +677,7 @@ Inspect what this session actually exposes, in this order:
    silently.
    One worked example per runtime the Step 2 tier-mapping table enumerates follows. Verify every
    one of them against the live session, not these sentences; parameter sets change without
-   notice. A short answer is not evidence that the enumeration was done — the length of the answer
-   is decided by the runtime, never by how quickly this step is discharged.
+   notice. Record evidence of the enumeration.
 
    - Claude Code today exposes two: `Agent` — per-agent `model` and workspace isolation, **no**
      `effort` — and `Workflow` — per-agent `model` **and** `effort`, plus deterministic
@@ -693,8 +692,10 @@ Inspect what this session actually exposes, in this order:
      the session's callable tools, record the three selectors per call exactly as above, and name
      in the implementation report the call actually used.
 
-   Launch-call names are examples matched against live enumeration, never model calibration.
-   A stale name requires fresh enumeration, not a guessed replacement.
+   Naming a launch call does not reopen this file's opening rule against vendor model names.
+   A model is a **value this file hands the runtime**; a call name is a
+   **string the session matches its own live enumeration against**. Stale call names require
+   fresh enumeration.
 2. **The install path this skill was loaded from** — `~/.claude/skills/…` or `~/.codex/skills/…`.
    Corroborating evidence only; a symlinked skill can be read from either.
 3. **The repository's entry file** is not a runtime signal here. This toolkit ships both `CLAUDE.md`
