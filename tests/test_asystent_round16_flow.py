@@ -216,16 +216,19 @@ class AsystentRound16FlowTests(unittest.TestCase):
                 "--attempt-context",
                 str(context),
             )
-            declared = command(*arguments, "--cards", "IMPL-108")
-            self.assertEqual(declared.returncode, 0, declared.stderr)
-            result = json.loads(output.read_text())
-            self.assertEqual([row["agent"] for row in result["agents"]], ["Agent 1"])
+            # Exercise the missing-subset control while its attempt context is
+            # still fresh; a successful launch below reserves cost in the ledger.
             refused = command(*arguments)
             self.assertNotEqual(refused.returncode, 0)
             self.assertEqual(
                 refused.stderr.strip(),
                 "round evidence blocked: repair dispatch requires explicit nonempty --cards",
             )
+            self.assertFalse(output.exists())
+            declared = command(*arguments, "--cards", "IMPL-108")
+            self.assertEqual(declared.returncode, 0, declared.stderr)
+            result = json.loads(output.read_text())
+            self.assertEqual([row["agent"] for row in result["agents"]], ["Agent 1"])
             self.assertEqual(git(root, "rev-parse", "HEAD"), historical_pin)
             self.assertEqual(git(root, "status", "--porcelain=v1"), f"M  {LIVE_LEDGER}")
         self.assertEqual(git(SOURCE_ROOT, "rev-parse", "HEAD"), source_head)
