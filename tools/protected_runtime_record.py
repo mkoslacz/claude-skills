@@ -859,6 +859,12 @@ def preflight_launch(
             chosen, coordinate
         ):
             return blocked_handoff(coordinate, call_text)
+    if isinstance(inventory, Mapping) and isinstance(
+        inventory.get("execution_context"), Mapping
+    ):
+        from tools.inner_redispatch import protected_hunt
+
+        protected_hunt(inventory["execution_context"], reserve=False)
     route = PreflightRoute(str(call_id), call_text)
     return {
         "status": "ready",
@@ -881,6 +887,12 @@ def preflight_and_launch(
     result = preflight_launch(inventory, selected_call=selected_call)
     if result["status"] != "ready":
         return result
+    if isinstance(inventory, Mapping) and isinstance(
+        inventory.get("execution_context"), Mapping
+    ):
+        from tools.inner_redispatch import protected_hunt
+
+        protected_hunt(inventory["execution_context"], reserve=True)
     result["launch_result"] = launch(result["route"])
     return result
 

@@ -2392,6 +2392,12 @@ def read_calls(path: Path) -> list[Mapping[str, Any]]:
     if not isinstance(calls, list) or not all(isinstance(c, dict) for c in calls):
         raise RoundEvidenceError("launch calls must be an array of objects")
     for call in calls:
+        if call.get("agent") is not None and not isinstance(
+            call.get("execution_budget"), Mapping
+        ):
+            raise RoundEvidenceError(
+                "INNER_REDISPATCH: transported writer needs execution_budget"
+            )
         entry = registered_runtime(call.get("runtime"))
         if entry.pair_source != "argv":
             continue
@@ -2433,6 +2439,13 @@ def read_calls(path: Path) -> list[Mapping[str, Any]]:
         if recorded.get("degradation_reason") != reason:
             raise RoundEvidenceError(
                 f"recorded {entry.label} degradation reason differs from the launch"
+            )
+    for call in calls:
+        if call.get("agent") is not None and not isinstance(
+            call.get("writer_dispatch"), dict
+        ):
+            raise RoundEvidenceError(
+                "WRITER_TEST_SCOPE: transported writer call requires writer_dispatch"
             )
     return list(calls)
 
@@ -2665,6 +2678,42 @@ def declare(
                 **({"launcher": call["launcher"]} if "launcher" in call else {}),
             }
         )
+    from tools import wave_driver
+
+    for call in calls:
+        if "writer_dispatch" in call:
+            try:
+                wave_driver.validate_writer_call(guide, guide_text, wave, call)
+            except wave_driver.WaveDriverError as error:
+                raise RoundEvidenceError(str(error)) from error
+    from tools import inner_redispatch
+
+    budget_request = inner_redispatch.calls_budget(calls)
+    if budget_request is not None or inner_redispatch.requires_budget(guide_text):
+        root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
+        if isinstance(budget_request, Mapping) and budget_request.get("feedback") != (
+            verification or "initial"
+        ):
+            raise RoundEvidenceError(
+                "INNER_REDISPATCH: feedback differs from the admitted attempt"
+            )
+        if isinstance(budget_request, Mapping) and budget_request.get("kind") not in {
+            "planned",
+            "repair",
+        }:
+            raise RoundEvidenceError(
+                "INNER_REDISPATCH: card writers require planned or repair scope"
+            )
+        try:
+            inner_redispatch.admit(
+                root=root,
+                guide=guide,
+                wave=wave,
+                agents=[agent.name for agent in plan],
+                request=budget_request,
+            )
+        except inner_redispatch.InnerRedispatchError as error:
+            raise RoundEvidenceError(str(error)) from error
     payload = {"schema": tier.RESOLUTION_SCHEMA, "guide": str(guide), "agents": agents}
     # One code-owned write instant; set mtime to that same instant rather than
     # deriving a convenient timestamp from a launch that already happened.

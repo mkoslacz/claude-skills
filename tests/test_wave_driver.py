@@ -153,6 +153,17 @@ def git(root: Path, *arguments: str) -> str:
 def drive(*argv: str) -> tuple[int, str, str]:
     """Run the shipped CLI, so the published invocation is what is measured."""
 
+    argv = tuple(argv)
+    if (
+        argv
+        and argv[0] == "prepare"
+        and "--execution-budget" not in argv
+        and "--root" in argv
+    ):
+        root = Path(argv[argv.index("--root") + 1])
+        budget_file = root.parent / "execution-budget.json"
+        if budget_file.exists():
+            argv += ("--execution-budget", str(budget_file))
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
         code = subject.main(list(argv))
@@ -203,6 +214,17 @@ class GitFixture(unittest.TestCase):
         git(self.root, "config", "user.name", "Wave")
         (self.root / GUIDE_PATH).write_text(LAUNCHABLE_GUIDE, encoding="utf-8")
         (self.root / DECOY_GUIDE_PATH).write_text(GUIDE, encoding="utf-8")
+        (self.root / "execution.md").write_text(
+            f"# Execution\n\nSource guide: `{GUIDE_PATH}`, `{DECOY_GUIDE_PATH}`\n"
+        )
+        self.budget = {
+            "record": "execution.md",
+            "feedback": "initial",
+            "kind": "planned",
+            "cycle": 0,
+            "dispatch": "fixture-wave",
+        }
+        (self.directory / "execution-budget.json").write_text(json.dumps(self.budget))
         for name in ("a.py", "b.py", "c.py"):
             (self.root / "src" / name).write_text(f"# {name}\n", encoding="utf-8")
         git(self.root, "add", "--all", "--")
@@ -297,7 +319,7 @@ class PrepareRendersOneBriefPerAgentTests(GitFixture):
         record = self.prepare()
         self.assertFalse(record["launched"])
         self.assertEqual(before, git(self.root, "worktree", "list", "--porcelain"))
-        self.assertEqual("", git(self.root, "status", "--porcelain"))
+        self.assertEqual("M  execution.md", git(self.root, "status", "--porcelain"))
         self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD"))
 
     def test_a_short_base_is_refused_before_anything_is_written(self) -> None:
@@ -338,6 +360,9 @@ class PrepareRendersOneBriefPerAgentTests(GitFixture):
             "### IMPL-2: The second card", "### IMPL-8: The renamed card", 1
         )
         (self.root / GUIDE_PATH).write_text(broken, encoding="utf-8")
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "--quiet", "--message", "invalid fixture guide")
+        self.base = git(self.root, "rev-parse", "HEAD")
         code, _, err = drive(
             "prepare",
             GUIDE_PATH,
@@ -508,6 +533,9 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             "Write the second file.", "Write the second file. " + filler, 1
         ).replace("Slice the guide at its own plan heading.", filler, 1)
         (self.root / GUIDE_PATH).write_text(fat, encoding="utf-8")
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "--quiet", "--message", "updated fixture guide")
+        self.base = git(self.root, "rev-parse", "HEAD")
         record = self.prepare(run_id="run-fat")
         briefs = sum(Path(agent["brief"]).stat().st_size for agent in record["agents"])
         self.assertGreater(briefs, subject.LAUNCH_SCRIPT_LIMIT_BYTES)
@@ -544,6 +572,9 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             "### IMPL-2: The card that quotes the plan heading",
         )
         (self.root / GUIDE_PATH).write_text(collided, encoding="utf-8")
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "--quiet", "--message", "updated fixture guide")
+        self.base = git(self.root, "rev-parse", "HEAD")
         code, _, err = drive(
             "prepare",
             GUIDE_PATH,
@@ -577,11 +608,8 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             "run-decoy",
         )
         self.assertEqual(2, code)
-        self.assertIn("WAVE_DRIVER_DECLARE", err)
-        calls = json.loads(
-            (self.run_dir("run-decoy") / "calls.json").read_text(encoding="utf-8")
-        )
-        self.assertEqual([call["agent"] for call in calls], ["Agent 1", "Agent 2"])
+        self.assertIn("execution plan lists no agents", err)
+        self.assertFalse((self.run_dir("run-decoy") / "calls.json").exists())
 
 
 class RenderedGuideHeadingsTests(unittest.TestCase):
@@ -816,6 +844,7 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
     def test_a_resumed_final_close_reports_an_empty_index_commit_as_done(self) -> None:
         # Nothing staged is the state a resumed close finds after its own commit
         # landed: the step is reported done, and no dispatcher call is made for it.
+        git(self.root, "commit", "--quiet", "--message", "prior execution checkpoint")
         code, result = self.final_close()
         self.assertEqual(0, code, result)
         step = self.commit_step(result)
@@ -1085,3 +1114,132 @@ class ReclaimWorktreesTests(GitFixture):
 
 if __name__ == "__main__":  # pragma: no cover - direct invocation
     unittest.main()
+
+
+class WriterTestScopeAdmissionTests(GitFixture):
+    def test_generated_call_has_one_role_scope_and_no_full_lane_fallback(self) -> None:
+        record = self.prepare()
+        calls = json.loads(Path(record["calls"]).read_text())
+        for call in calls:
+            brief = Path(call["writer_dispatch"]["brief"]).read_text()
+            self.assertEqual(brief.count("## Test scope\n"), 1)
+            self.assertEqual(
+                call["writer_dispatch"]["test_scope"]["selection"],
+                "affected-modules-and-targeted-reproductions",
+            )
+            self.assertEqual(
+                call["writer_dispatch"]["test_scope"]["whole_tree_owner"],
+                "final-integration",
+            )
+            self.assertIn(
+                "A missing fast/wave lane does not authorize the whole suite", brief
+            )
+            subject.validate_writer_call(
+                self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, call
+            )
+        script = Path(record["launch_script"]).read_text()
+        self.assertIn("agent(entry.prompt, {", script)
+        self.assertNotIn("once at the end", script)
+
+    def test_selective_repair_generates_only_the_admitted_writer(self) -> None:
+        from tools import round_evidence
+
+        with (
+            patch.object(round_evidence, "repair_dispatch_context"),
+            patch.object(
+                round_evidence, "repair_guide_text", return_value=LAUNCHABLE_GUIDE
+            ),
+            patch.object(subject, "_run", return_value=(0, "declared")) as declaration,
+        ):
+            record = subject.prepare(
+                root=self.root,
+                guide=Path(GUIDE_PATH),
+                wave=1,
+                base=self.base,
+                records_root=self.records_root,
+                run_id="repair",
+                execution_budget=self.budget,
+                cards=["IMPL-2"],
+                verification="docs/impl-guides/verification.md",
+            )
+        self.assertEqual([row["name"] for row in record["agents"]], ["Agent 2"])
+        calls = json.loads(Path(record["calls"]).read_text())
+        self.assertEqual(calls[0]["writer_dispatch"]["test_scope"]["cards"], ["IMPL-2"])
+        self.assertIn("--verification", declaration.call_args.args[0])
+        self.assertIn("--cards", declaration.call_args.args[0])
+
+    def test_conflicting_suffix_scope_or_native_template_is_refused(self) -> None:
+        record = self.prepare()
+        calls = json.loads(Path(record["calls"]).read_text())
+        call = calls[0]
+        path = Path(call["writer_dispatch"]["brief"])
+        original = path.read_text()
+        variants = [
+            original + "\nRun ./check.sh once at the end.\n",
+            original.replace("final-integration", "card-writer"),
+        ]
+        for variant in variants:
+            with self.subTest(variant=variant[-80:]):
+                path.write_text(variant)
+                with self.assertRaisesRegex(
+                    subject.WaveDriverError, "WRITER_TEST_SCOPE"
+                ):
+                    subject.validate_writer_call(
+                        self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, call
+                    )
+        path.write_text(original)
+        call["arguments"]["prompt"] += "\nRun ./check.sh once at the end."
+        with self.assertRaisesRegex(subject.WaveDriverError, "native launch"):
+            subject.validate_writer_call(
+                self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, call
+            )
+        call["arguments"]["prompt"] = record["agents"][0]["prompt"]
+        call["writer_dispatch"]["test_scope"]["selection"] = "full"
+        with self.assertRaisesRegex(subject.WaveDriverError, "conflicting role"):
+            subject.validate_writer_call(
+                self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, call
+            )
+
+    def test_codex_prompt_selector_cannot_override_the_admitted_text(self) -> None:
+        record = self.prepare()
+        call = json.loads(Path(record["calls"]).read_text())[0]
+        brief = Path(call["writer_dispatch"]["brief"]).read_text()
+        for suffix in (
+            ["--prompt", "Run ./check.sh once at the end"],
+            ["--prompt=Run ./check.sh once at the end"],
+            ["--prompt-file", "/tmp/override"],
+            ["--prompt-fi=/tmp/override"],
+        ):
+            with self.subTest(suffix=suffix):
+                call["argv"] = ["--prompt", brief, *suffix]
+                with self.assertRaisesRegex(
+                    subject.WaveDriverError, "one exact --prompt"
+                ):
+                    subject.validate_writer_call(
+                        self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, call
+                    )
+
+    def test_public_declare_checks_final_bytes_before_admission(self) -> None:
+        from tools import round_evidence
+
+        record = self.prepare()
+        calls_path = Path(record["calls"])
+        calls = json.loads(calls_path.read_text())
+        Path(calls[0]["writer_dispatch"]["brief"]).write_text(
+            Path(calls[0]["writer_dispatch"]["brief"]).read_text()
+            + "\nRun ./check.sh once at the end.\n"
+        )
+        output = self.directory / "refused.json"
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError, "WRITER_TEST_SCOPE"
+        ):
+            round_evidence.declare(
+                self.root / GUIDE_PATH, 1, round_evidence.read_calls(calls_path), output
+            )
+        self.assertFalse(output.exists())
+        del calls[0]["writer_dispatch"]
+        calls_path.write_text(json.dumps(calls))
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError, "requires writer_dispatch"
+        ):
+            round_evidence.read_calls(calls_path)

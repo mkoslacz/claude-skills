@@ -455,6 +455,7 @@ def verification(
     target_ivs: dict[str, frozenset[str]] | None = None,
     checks: object = CHECKS,
     guide: str = GUIDE,
+    holistic_ivs: frozenset[str] = frozenset(),
 ) -> object:
     return CONTRACT.VerificationEvidence(
         report=report,
@@ -464,6 +465,7 @@ def verification(
         previous_verification_report=previous,
         outcomes=outcomes,
         target_open_ivs=target_ivs or {},
+        holistic_ivs=holistic_ivs,
         global_checks=checks,
     )
 
@@ -4018,6 +4020,68 @@ class EvidenceAndTransitionTests(unittest.TestCase):
         with self.assertRaisesRegex(CONTRACT.TransitionViolation, "cumulative clean"):
             subject.enter_outcome()
 
+    def test_holistic_iv_stays_open_without_a_card_and_cannot_license_a_downgrade(
+        self,
+    ) -> None:
+        subject = machine()
+        first_dirty_pass(subject)
+        admit_and_accept_implementation(
+            subject,
+            implementation(IMPL_2, 2, CARDS, VERIFY_1),
+            changed_declared_scope=frozenset({CARD_A}),
+        )
+        ref = f"{VERIFY_2}#IV-01"
+        evidence = verification(
+            report=VERIFY_2,
+            implementation_report=IMPL_2,
+            implementation_order=2,
+            previous=VERIFY_1,
+            outcomes={CARD_A: "partial", CARD_B: "verified"},
+            target_ivs={ref: frozenset()},
+            holistic_ivs=frozenset({ref}),
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "downgrade"):
+            subject.accept_verification(evidence)
+        subject.accept_verification(
+            replace(evidence, outcomes={CARD_A: "verified", CARD_B: "verified"})
+        )
+        self.assertEqual(subject.open_target_ivs, {ref: frozenset()})
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            subject.enter_outcome()
+
+    def test_holistic_binding_is_explicit_exclusive_and_report_local(self) -> None:
+        ref = f"{VERIFY_1}#IV-01"
+        kwargs = {
+            "report": VERIFY_1,
+            "implementation_report": IMPL_1,
+            "implementation_order": 1,
+            "previous": None,
+            "outcomes": {CARD_A: "verified", CARD_B: "verified"},
+        }
+        for cards, holistic in (
+            (frozenset(), frozenset()),
+            (frozenset({CARD_A}), frozenset({ref})),
+        ):
+            with (
+                self.subTest(cards=cards, holistic=holistic),
+                self.assertRaises(CONTRACT.EvidenceViolation),
+            ):
+                verification(**kwargs, target_ivs={ref: cards}, holistic_ivs=holistic)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "present"):
+            verification(**kwargs, holistic_ivs=frozenset({ref}))
+        subject = machine()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        foreign = f"{VERIFY_2}#IV-01"
+        with self.assertRaisesRegex(CONTRACT.ScopeViolation, "exact verification"):
+            subject.accept_verification(
+                verification(
+                    **kwargs,
+                    target_ivs={foreign: frozenset()},
+                    holistic_ivs=frozenset({foreign}),
+                )
+            )
+
     def test_open_target_iv_blocks_outcome_even_when_cards_are_verified(self) -> None:
         subject = machine()
         admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
@@ -7515,6 +7579,21 @@ class EvidenceAndTransitionTests(unittest.TestCase):
 
 
 class OpenSetAndLineageTests(unittest.TestCase):
+    def test_explicit_holistic_iv_is_target_open_without_claiming_any_card(
+        self,
+    ) -> None:
+        ref = f"{VERIFY_1}#IV-01"
+        result = CONTRACT.classify_open_lineage(
+            open_refs=frozenset({ref}),
+            target_sources=frozenset(),
+            card_sources={},
+            iv_cards={ref: frozenset()},
+            holistic_ivs=frozenset({ref}),
+        )
+        self.assertEqual(result.target_open, frozenset({ref}))
+        self.assertFalse(result.target_cards)
+        self.assertFalse(result.legacy_open)
+
     def test_target_iv_is_derived_while_unrelated_open_work_stays_legacy(self) -> None:
         target_iv = "docs/impl-guides/verify-report-20260808-1200.md#IV-01"
         legacy = "docs/audits/legacy.md#CR-09"

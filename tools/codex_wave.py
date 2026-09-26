@@ -36,6 +36,7 @@ from tools import (
     context_packet,
     lifecycle_gate_dispatch,
     round_evidence,
+    wave_driver,
     tier_honouring as tier,
 )
 from tools.codex_thread import AppServer, DaemonError, control_socket, run_thread
@@ -244,7 +245,14 @@ def _validate_source(root: Path, base: str) -> None:
         raise CodexWaveError(f"CODEX_WAVE_BASE: expected {base}, HEAD is {head}")
     status = _git(root, "status", "--porcelain")
     if status:
-        raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
+        from tools import inner_redispatch
+
+        try:
+            inner_redispatch.pending_records(root)
+        except inner_redispatch.InnerRedispatchError as error:
+            raise CodexWaveError(
+                f"CODEX_WAVE_DIRTY: primary checkout is not clean: {error}"
+            ) from error
 
 
 def _agent_label(index: int) -> str:
@@ -274,7 +282,13 @@ def _cut_worktree(root: Path, destination: Path, base: str) -> None:
 
 
 def _read_prompts(
-    prompt_files: Sequence[Path], agents: Sequence[WaveAgent]
+    prompt_files: Sequence[Path],
+    agents: Sequence[WaveAgent],
+    *,
+    guide: Path,
+    guide_text: str,
+    wave: int,
+    base: str,
 ) -> tuple[str, ...]:
     if len(prompt_files) != len(agents):
         raise CodexWaveError(
@@ -289,6 +303,22 @@ def _read_prompts(
         raise CodexWaveError(
             "CODEX_WAVE_PROMPT_PREFIX: every brief must begin with full-prefix"
         )
+    rendered_agents = {
+        agent.plan.name: agent
+        for agent in wave_driver.read_wave_agents(guide_text, wave)
+    }
+    for agent, path, prompt in zip(agents, prompt_files, prompts, strict=True):
+        call = {
+            "agent": agent.plan.name,
+            "writer_dispatch": wave_driver.writer_dispatch(
+                rendered_agents[agent.plan.name], path, base
+            ),
+            "argv": ["--prompt", prompt],
+        }
+        try:
+            wave_driver.validate_writer_call(guide, guide_text, wave, call)
+        except wave_driver.WaveDriverError as error:
+            raise CodexWaveError(str(error)) from error
     return prompts
 
 
@@ -337,6 +367,7 @@ def prepare_wave(
     verification: str | None = None,
     measurement_repairs: str | None = None,
     attempt_context: Path | None = None,
+    execution_budget: Mapping[str, Any] | None = None,
 ) -> PreparedWave:
     """Cut N worktrees and declare N exact app-server calls before dispatch."""
 
@@ -347,7 +378,25 @@ def prepare_wave(
         root, guide, cards, verification, measurement_repairs, attempt_context
     )
     wave_agents = read_wave_agents(guide_text, wave, cards)
-    prompts = _read_prompts(prompt_files, wave_agents)
+    from tools import inner_redispatch
+
+    inner_redispatch.admit(
+        root=root,
+        guide=guide,
+        wave=wave,
+        agents=[agent.plan.name for agent in wave_agents],
+        request=execution_budget,
+        reserve=False,
+        required=True,
+    )
+    prompts = _read_prompts(
+        prompt_files,
+        wave_agents,
+        guide=guide,
+        guide_text=guide_text,
+        wave=wave,
+        base=base,
+    )
     if sandbox not in {"read-only", "workspace-write"}:
         raise CodexWaveError(f"CODEX_WAVE_SANDBOX: unsupported sandbox {sandbox!r}")
 
@@ -401,6 +450,16 @@ def prepare_wave(
         )
         call = {
             "agent": agent.plan.name,
+            "execution_budget": execution_budget,
+            "writer_dispatch": wave_driver.writer_dispatch(
+                next(
+                    item
+                    for item in wave_driver.read_wave_agents(guide_text, wave)
+                    if item.plan.name == agent.plan.name
+                ),
+                prompt_files[len(calls)],
+                base,
+            ),
             "runtime": "codex",
             "record": str(record),
             "catalogue": str(catalogue_path),
@@ -418,6 +477,8 @@ def prepare_wave(
             context,
             {
                 "agent": agent.plan.name,
+                "execution_budget": execution_budget,
+                "writer_dispatch": call["writer_dispatch"],
                 "guide": str(guide),
                 "wave": wave,
                 "record": str(record),
@@ -633,6 +694,7 @@ def execute_wave(
     verification: str | None = None,
     measurement_repairs: str | None = None,
     attempt_context: Path | None = None,
+    execution_budget: Mapping[str, Any] | None = None,
     admission_collections: Sequence[Path] = (),
     skip_declarations: Sequence[str] = (),
 ) -> dict[str, Any]:
@@ -671,7 +733,20 @@ def execute_wave(
         root, guide, cards, verification, measurement_repairs, attempt_context
     )
     agents = read_wave_agents(guide_text, wave, cards)
-    _read_prompts(prompt_files, agents)
+    _read_prompts(
+        prompt_files, agents, guide=guide, guide_text=guide_text, wave=wave, base=base
+    )
+    from tools import inner_redispatch
+
+    inner_redispatch.admit(
+        root=root,
+        guide=guide,
+        wave=wave,
+        agents=[agent.plan.name for agent in agents],
+        request=execution_budget,
+        reserve=False,
+        required=True,
+    )
     path = control_socket() if socket_path is None else socket_path
     catalogue = read_live_catalogue(path, min(timeout, 30))
     prepared = prepare_wave(
@@ -688,6 +763,7 @@ def execute_wave(
         verification=verification,
         measurement_repairs=measurement_repairs,
         attempt_context=attempt_context,
+        execution_budget=execution_budget,
     )
     outcomes = launch_wave(prepared, socket_path=path, timeout=timeout)
     return {
@@ -889,9 +965,17 @@ def close_wave(
                 changed_paths=tuple(sorted(entries)),
             )
         )
-    for writer in writers:
-        if writer.producing_commit != base:
-            _git(root, "cherry-pick", writer.producing_commit)
+    from tools import inner_redispatch
+
+    pending = [
+        writer.producing_commit for writer in writers if writer.producing_commit != base
+    ]
+    try:
+        with inner_redispatch.suspend_pending_records(root, pending):
+            for producing_commit in pending:
+                _git(root, "cherry-pick", producing_commit)
+    except inner_redispatch.InnerRedispatchError as error:
+        raise CodexWaveError(str(error)) from error
     return {
         "schema": "codex-wave-close-v1",
         "guide": str(guide),
@@ -1199,6 +1283,7 @@ def prune_writers(*, root: Path, upstream: str = "main") -> dict[str, Any]:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--guide", type=Path, required=True)
+    parser.add_argument("--execution-budget", type=Path)
     parser.add_argument("--wave", type=int, required=True)
     parser.add_argument("--base", required=True)
     parser.add_argument("--root", type=Path, default=Path.cwd())
@@ -1445,6 +1530,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             verification=args.verification,
             measurement_repairs=args.measurement_repairs,
             attempt_context=args.attempt_context,
+            execution_budget=json.loads(args.execution_budget.read_text())
+            if args.execution_budget
+            else None,
             admission_collections=args.admission_collection,
             skip_declarations=args.skip,
         )

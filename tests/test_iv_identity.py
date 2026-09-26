@@ -28,6 +28,58 @@ def historical_reports():
 
 
 class IVIdentityTests(unittest.TestCase):
+    def test_holistic_carry_requires_explicit_original_subject_and_predecessor(self):
+        source_path = "docs/impl-guides/first-verify-report.md"
+        guide = "docs/impl-guides/guide.md"
+        source_text = (
+            "## Findings\n| ID | Type | Source | Location |\n|---|---|---|---|\n"
+            "| IV-01 | Regression | holistic | tests/ |\n"
+        )
+        handoff = "\n## Handoff\n- Source: none\n- Scope: IV-01\n- State: reviewed\n- Evidence: fixture\n- Next: none\n"
+        source_text += handoff
+        ref = f"{source_path}#IV-01"
+        carry_text = (
+            f"- **Previous verification-chain head:** `{source_path}`\n"
+            f"## Carried target IVs\n| Finding | Card |\n|---|---|\n| `{ref}` | holistic |\n"
+        )
+        carry_text += handoff
+        origin = GUARD._artifact_from_text(source_path, source_text)[0]
+        carry = GUARD._artifact_from_text(
+            "docs/impl-guides/next-verify-report.md", carry_text
+        )[0]
+        self.assertFalse(carry.errors)
+        self.assertEqual(carry.carried_ivs, {ref: frozenset()})
+        self.assertEqual(GUARD.finding_identity_aliases([origin, carry])[1], [])
+        self.assertEqual(
+            round_close._verification_ivs(GUARD, source_text, source_path, guide),
+            {ref: frozenset()},
+        )
+        for invalid in ("", "unknown", "holistic / IMPL-1"):
+            with self.subTest(invalid=invalid):
+                changed_text = source_text.replace("| holistic |", f"| {invalid} |")
+                changed = GUARD._artifact_from_text(source_path, changed_text)[0]
+                self.assertTrue(GUARD.finding_identity_aliases([changed, carry])[1])
+                with self.assertRaisesRegex(
+                    round_close.RoundCloseError, "names no target card"
+                ):
+                    round_close._verification_ivs(
+                        GUARD, changed_text, source_path, guide
+                    )
+        for invalid in ("", "unknown", "holistic / IMPL-1"):
+            broken = GUARD._artifact_from_text(
+                carry.path, carry_text.replace("| holistic |", f"| {invalid} |")
+            )[0]
+            self.assertTrue(broken.errors)
+        with self.assertRaisesRegex(round_close.RoundCloseError, "mixes holistic"):
+            round_close._verification_ivs(
+                GUARD, source_text.replace("tests/", "IMPL-1"), source_path, guide
+            )
+        carry.verifications[f"{guide}#IMPL-1"] = "verified"
+        self.assertTrue(GUARD.finding_identity_aliases([origin, carry])[1])
+        carry.verifications.clear()
+        carry.previous_verification = "docs/impl-guides/foreign-verify-report.md"
+        self.assertTrue(GUARD.finding_identity_aliases([origin, carry])[1])
+
     def test_reemitting_real_historical_copies_is_refused_before_publication(self):
         name = f"{STEM}-verify-report-20260921-2258.md"
         errors = report_preflight.draft_errors(

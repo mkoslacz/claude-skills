@@ -6190,6 +6190,159 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                 )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_retained_evidence_publication_keeps_readers_without_toolkit_integration(
+        self,
+    ) -> None:
+        # The measured publication: 82 JSON, 92 TXT, 10 retained MD and two
+        # Markdown registers. A copy of data must not retest the toolkit.
+        prefix = "docs/cycle-state/evidence/round-1/"
+        files = {f"{prefix}capture-{i}.json": '{"captured": true}\n' for i in range(82)}
+        files.update({f"{prefix}gate-{i}.txt": "PASS\n" for i in range(92)})
+        files.update({f"{prefix}reading-{i}.md": "# Reading\n" for i in range(10)})
+        files.update(
+            {
+                "docs/cycle-state/ledger.md": "# Cost ledger\n",
+                "docs/cycle-state/stages.md": "# Stages\n",
+            }
+        )
+        plan = self.staged_plan(files)
+        self.assertEqual(len(plan.evidence), 186)
+        self.assertEqual(plan.gates, GUARD._MARKDOWN_FULL)
+        self.assertEqual(
+            Counter(item.role.value for item in plan.evidence),
+            {"retained-evidence": 184, "documentation": 2},
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_retained_data_is_flat_bounded_and_root_specific(self) -> None:
+        for prefix in ("docs/", "docs/plumbrule/"):
+            with self.subTest(prefix=prefix):
+                plan = self.staged_plan(
+                    {
+                        f"{prefix}cycle-state/evidence/round-2/calls.json": "[]\n",
+                        f"{prefix}cycle-state/evidence/round-2/empty.txt": "",
+                        f"{prefix}cycle-state/evidence/round-2/status.txt": "exit=0\n",
+                        f"{prefix}cycle-state/evidence/round-2/boundary.txt": "a"
+                        * GUARD._RETAINED_EVIDENCE_BYTES,
+                    }
+                )
+                self.assertEqual(plan.disposition, "exact")
+                self.assertEqual(plan.gates, GUARD._MARKDOWN_FULL)
+                self.assertTrue(
+                    all(
+                        item.role == GUARD.StagedRole.RETAINED_EVIDENCE
+                        for item in plan.evidence
+                    )
+                )
+        for path in (
+            "docs/cycle-state/evidence/round-0/capture.json",
+            "docs/cycle-state/evidence/round-01/capture.json",
+            "docs/cycle-state/evidence/round-1/nested/capture.json",
+            "docs/cycle-state/evidence/round-1/.hidden.json",
+            "docs/cycle-state/evidence/capture.json",
+            "docs/evidence/round-1/capture.json",
+            "docs/cycle-state/evidence/round-1/capture.jsonl",
+            "docs/notes.txt",
+        ):
+            with self.subTest(path=path):
+                plan = self.staged_plan({path: "{}\n"})
+                self.assertIn(GUARD.GateId.PYTHON_INTEGRATION, plan.gates)
+                self.assertNotEqual(
+                    plan.evidence[0].role, GUARD.StagedRole.RETAINED_EVIDENCE
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_retained_evidence_never_hides_executables_or_configuration(self) -> None:
+        prefix = "docs/cycle-state/evidence/round-1/"
+        for path, content in (
+            (f"{prefix}payload.sh", "echo execution\n"),
+            (f"{prefix}payload.py", "print('execution')\n"),
+            (f"{prefix}payload.txt", "#!/bin/sh\necho execution\n"),
+            (
+                f"{prefix}payload.txt",
+                "\ufeff#!/usr/bin/env python3\nprint('execution')\n",
+            ),
+            (f"{prefix}payload.txt", "import os\nos.system('echo execution')\n"),
+            (f"{prefix}payload.txt", "echo execution\n"),
+            (f"{prefix}payload.txt", "set -eu\necho execution\n"),
+            (f"{prefix}payload.txt", "SETTING = True\n"),
+            (f"{prefix}payload.md", "  #!/usr/bin/env python3\nprint('execution')\n"),
+            ("tools/check.py", "raise SystemExit(1)\n"),
+            ("package.json", '{"scripts":{"test":"node test.js"}}\n'),
+            ("pyproject.toml", "[project]\nname = 'changed'\n"),
+        ):
+            with self.subTest(path=path):
+                plan = self.staged_plan(
+                    {f"{prefix}capture.json": "{}\n", path: content}
+                )
+                self.assertEqual(plan.gates, GUARD._EXECUTABLE_FULL)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_malformed_unsafe_or_oversized_retained_evidence_is_refused(self) -> None:
+        for name, content in (
+            ("capture.json", "not JSON"),
+            ("capture.json", '{"a": 1, "a": 2}'),
+            ("capture.json", '{"cost": NaN}'),
+            ("capture.json", '{"cost": 1e9999}'),
+            ("capture.json", "true"),
+            ("capture.json", "[" * 2000 + "]" * 2000),
+            ("gate.txt", "PASS\x00hidden"),
+            ("gate.txt", "PASS\x1b[0m"),
+            ("capture.json", " " * (GUARD._RETAINED_EVIDENCE_BYTES + 1)),
+        ):
+            with self.subTest(name=name, content=content[:40]):
+                plan = self.staged_plan(
+                    {f"docs/cycle-state/evidence/round-1/{name}": content}
+                )
+                self.assertFalse(plan.executable)
+                self.assertEqual(plan.gates, ())
+                self.assertIn("invalid retained evidence", " ".join(plan.reasons))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_retained_index_mode_and_unreadable_blob_are_not_exempted(self) -> None:
+        for kind in ("executable", "symlink", "invalid-utf8"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.init_git(root)
+                relative = "docs/cycle-state/evidence/round-1/gate.txt"
+                path = root / relative
+                path.parent.mkdir(parents=True)
+                if kind == "symlink":
+                    path.symlink_to("../../../../README.md")
+                else:
+                    path.write_bytes(b"\xff" if kind == "invalid-utf8" else b"PASS\n")
+                    if kind == "executable":
+                        path.chmod(0o755)
+                self.git(root, "add", "--", relative)
+                plan = GUARD.derive_staged_gate_plan(root)
+                if kind == "executable":
+                    self.assertEqual(plan.gates, GUARD._EXECUTABLE_FULL)
+                else:
+                    self.assertFalse(plan.executable)
+                    self.assertEqual(plan.gates, ())
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_retained_measurement_failure_refuses_before_reading(self) -> None:
+        for measured in (
+            "git cat-file timed out (60s)",
+            subprocess.CompletedProcess([], 1, "", "missing blob"),
+            subprocess.CompletedProcess([], 0, "not-a-size", ""),
+        ):
+            with (
+                self.subTest(measured=measured),
+                patch.object(GUARD, "_git", return_value=measured),
+                patch.object(GUARD, "_index_text") as read,
+                self.assertRaises(ValueError),
+            ):
+                GUARD._classify_retained_evidence(
+                    Path("."),
+                    "docs/cycle-state/evidence/round-1/gate.txt",
+                    "100644",
+                    "a",
+                )
+            read.assert_not_called()
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_documentation_plus_executable_uses_the_integration_block(self) -> None:
         plan = self.staged_plan(
             {"README.md": "documentation\n", "tools/new_gate.py": "VALUE = 1\n"}

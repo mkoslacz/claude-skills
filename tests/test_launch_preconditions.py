@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import tools.launch_preconditions as launch_preconditions
-from tools import context_packet, round_close, round_evidence
+from tools import context_packet, round_close, round_evidence, wave_driver
 from tools.launch_preconditions import (
     head_sha,
     is_ancestor,
@@ -252,10 +252,22 @@ def launch_fixture(directory: Path, reasoning: str = "high") -> tuple[Path, Path
     binary.chmod(0o755)
     guide = directory / "guide.md"
     guide.write_text(
-        "**Start profile:** default\n\n## Execution plan\n\n"
+        "**Start profile:** default\n\n### IMPL-3: Fixture writer\n\n#### Scope\n- Files: `a.py`\n\n## Execution plan\n\n"
         "### Guide execution wave 1 (sequential)\n"
         "- **Agent 1 — Workstream B: fixture** — IMPL-3 — files: `a.py` — complexity: L — "
         f"reasoning: {reasoning}\n"
+    )
+    brief = directory / "writer-brief.txt"
+    agent = wave_driver.read_wave_agents(guide.read_text(), 1)[0]
+    brief.write_text(
+        wave_driver.render_brief(
+            guide_path=guide.resolve(),
+            guide=guide.read_text(),
+            wave=1,
+            base="a" * 40,
+            agent=agent,
+            prefix=context_packet.full_worker_prefix().decode(),
+        )
     )
     catalogue = directory / "models.json"
     catalogue.write_text(json.dumps(model_catalogue_fixture()))
@@ -264,6 +276,14 @@ def launch_fixture(directory: Path, reasoning: str = "high") -> tuple[Path, Path
         json.dumps(
             {
                 "agent": "Agent 1",
+                "writer_dispatch": wave_driver.writer_dispatch(agent, brief, "a" * 40),
+                "execution_budget": {
+                    "record": "execution.md",
+                    "feedback": "initial",
+                    "kind": "planned",
+                    "cycle": 0,
+                    "dispatch": "fixture-batch-1",
+                },
                 "guide": str(guide),
                 "wave": 1,
                 "record": "native.jsonl",
@@ -273,6 +293,10 @@ def launch_fixture(directory: Path, reasoning: str = "high") -> tuple[Path, Path
             }
         )
     )
+    _init_repo(directory)
+    (directory / "execution.md").write_text("# Execution\n\nSource guide: `guide.md`\n")
+    _git(directory, "add", "guide.md", "execution.md")
+    _git(directory, "commit", "-q", "-m", "fixture execution plan")
     return binary.resolve(), context
 
 
@@ -601,7 +625,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
                     "probe",
                     "--launch-context",
                     str(context),
-                    "one question",
+                    (directory / "writer-brief.txt").read_text(),
                 ],
                 capture_output=True,
                 text=True,
@@ -623,7 +647,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
                 "model_reasoning_effort=max",
                 "--cd",
                 ".",
-                "one question",
+                (directory / "writer-brief.txt").read_text(),
             ],
         )
         call = round_evidence.read_calls(directory / "calls.json")[0]
@@ -651,7 +675,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
                     "probe",
                     "--launch-context",
                     str(context),
-                    "one question",
+                    (directory / "writer-brief.txt").read_text(),
                 ],
                 capture_output=True,
                 text=True,
@@ -675,7 +699,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
                     "probe",
                     "--launch-context",
                     str(context),
-                    "one question",
+                    (directory / "writer-brief.txt").read_text(),
                 ],
                 capture_output=True,
                 text=True,
@@ -896,7 +920,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             "workspace-write",
             "-c",
             "model_reasoning_effort=ultra",
-            "a prompt with spaces",
+            (self.directory / "writer-brief.txt").read_text(),
         ]
         result = subprocess.run(
             [
@@ -937,7 +961,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             "workspace-write",
             "-c",
             "model_reasoning_effort=xhigh",
-            "a prompt",
+            (self.directory / "writer-brief.txt").read_text(),
         ]
         reason = "grant absent for sol"
         result = subprocess.run(
@@ -1078,6 +1102,8 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         ]
         base = {
             "agent": "Agent 1",
+            "execution_budget": metadata["execution_budget"],
+            "writer_dispatch": metadata["writer_dispatch"],
             "runtime": "codex",
             "record": "native.jsonl",
             "catalogue": metadata["catalogue"],

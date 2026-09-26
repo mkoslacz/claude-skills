@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import bisect
 import contextvars
 import importlib
 import importlib.machinery
 import json
+import math
 import multiprocessing
 import os
 import re
@@ -400,6 +402,7 @@ class StagedRole(StrEnum):
     VERIFICATION = "verification"
     OUTCOME_DECISION_MERGE = "outcome-decision-merge"
     DOCUMENTATION = "documentation"
+    RETAINED_EVIDENCE = "retained-evidence"
     EXECUTABLE = "executable"
     UNKNOWN = "unknown"
     AMBIGUOUS = "ambiguous"
@@ -480,6 +483,7 @@ _ROLE_GATES: Mapping[StagedRole, tuple[GateId, ...]] = {
         GateId.REVIEW_CYCLE_READER,
     ),
     StagedRole.DOCUMENTATION: _MARKDOWN_FULL,
+    StagedRole.RETAINED_EVIDENCE: _MARKDOWN_FULL,
     StagedRole.EXECUTABLE: _EXECUTABLE_FULL,
     StagedRole.UNKNOWN: _MARKDOWN_FULL + _EXECUTABLE_FULL[1:],
     StagedRole.AMBIGUOUS: _MARKDOWN_FULL,
@@ -1424,10 +1428,11 @@ def _parse_iv_carry(lines: list[str], artifact: Artifact) -> None:
             continue
         refs = _extract_refs(cells[0])
         cards = _extract_refs(cells[1]) if len(cells) == 2 else []
+        holistic = len(cells) == 2 and cells[1].strip(" `") == "holistic"
         if (
             len(refs) != 1
             or not refs[0].rpartition("#")[2].startswith("IV-")
-            or not cards
+            or (not cards and not holistic)
             or any(not ref.rpartition("#")[2].startswith("IMPL-") for ref in cards)
             or refs[0] in artifact.carried_ivs
         ):
@@ -1504,12 +1509,26 @@ def finding_identity_aliases(
                 or ref in aliases
                 or ref not in inherited
                 or cards != named
+                or (
+                    not cards
+                    and (
+                        not finding_is_holistic(source, ref.rpartition("#")[2])
+                        or predecessor is None
+                        or set(artifact.verifications) != set(predecessor.verifications)
+                    )
+                )
                 or not cards <= set(artifact.verifications)
             ):
                 errors.append(
                     f"{path}: carried target IV must retain an original ref from the exact predecessor: {ref}"
                 )
     return aliases, errors
+
+
+def finding_is_holistic(artifact: Artifact, identifier: str) -> bool:
+    """Only an explicit Source=holistic denotes a cycle finding without a card."""
+    subject = artifact.finding_subjects.get(identifier, ())
+    return len(subject) > 1 and subject[1].strip(" `") == "holistic"
 
 
 def finding_target_cards(artifact: Artifact, identifier: str) -> frozenset[str]:
@@ -3548,6 +3567,113 @@ def _fallback_role(path: str) -> StagedRole:
     )
 
 
+# `round_close.retain` produces one flat, bounded directory per delivery round.
+# Neither a docs-wide nor an extension-wide exemption describes that producer.
+_RETAINED_EVIDENCE_PATH = re.compile(
+    r"docs/(?:plumbrule/)?cycle-state/evidence/round-[1-9][0-9]*/"
+    r"[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:json|txt|md)\Z"
+)
+_RETAINED_EVIDENCE_BYTES = 256 * 1024
+
+
+def _retained_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    value: dict[str, object] = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        value[key] = item
+    return value
+
+
+def _retained_json_constant(value: str) -> None:
+    raise ValueError(f"non-finite JSON constant {value}")
+
+
+def _retained_script(content: str) -> bool:
+    """Conservatively keep recognizable programs out of the data-only class."""
+
+    stripped = content.lstrip("\ufeff \t\r\n")
+    # Retained gate output uses this exact one-line exit receipt. It contains
+    # only data, although Python also parses it as an assignment.
+    if re.fullmatch(r"exit=[0-9]{1,3}\s*", stripped):
+        return False
+    if stripped.startswith("#!") or re.match(
+        r"(?:set\s+-[A-Za-z]|(?:export|readonly)\s+[A-Za-z_]\w*=|"
+        r"(?:echo|printf|exec|eval|source|curl|wget|chmod|rm|cp|mv|mkdir|touch|"
+        r"python[0-9.]*|node|bash|sh|zsh)\s)",
+        stripped,
+    ):
+        return True
+    try:
+        program = ast.parse(stripped)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    # Bare names, constants and literal data are ordinary output. Assignments,
+    # imports, control flow, definitions and calls are executable/configuration
+    # syntax even when somebody saves them without a shebang as `receipt.txt`.
+    return any(
+        isinstance(node, ast.Call)
+        or (isinstance(node, ast.stmt) and not isinstance(node, (ast.Expr, ast.Pass)))
+        for node in ast.walk(program)
+    )
+
+
+def _classify_retained_evidence(
+    root: Path, path: str, mode: str, blob: str
+) -> tuple[StagedRole, str, str]:
+    """Validate staged data without evaluating any retained command or claim."""
+
+    if mode == "100755":
+        return StagedRole.EXECUTABLE, "executable mode", "retained path is executable"
+    measured = _git(root, "cat-file", "-s", blob)
+    if isinstance(measured, str):
+        raise ValueError(measured)
+    if measured.returncode:
+        raise ValueError(f"cannot measure staged blob: {measured.stderr.strip()}")
+    size = int(measured.stdout.strip())
+    if size < 0 or size > _RETAINED_EVIDENCE_BYTES:
+        raise ValueError(
+            f"staged evidence exceeds the {_RETAINED_EVIDENCE_BYTES} byte limit"
+        )
+    content, error = _index_text(root, path)
+    if error or content is None:
+        raise ValueError(error or "staged evidence is unreadable")
+    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", content):
+        raise ValueError("staged evidence contains unsafe control bytes")
+    if _retained_script(content):
+        return (
+            StagedRole.EXECUTABLE,
+            "recognized script syntax",
+            "retained path contains a script",
+        )
+    if path.endswith(".json"):
+        try:
+            value = json.loads(
+                content,
+                object_pairs_hook=_retained_json_object,
+                parse_constant=_retained_json_constant,
+            )
+        except (ValueError, RecursionError) as json_error:
+            raise ValueError(f"invalid retained JSON: {json_error}") from json_error
+        if not isinstance(value, (dict, list)):
+            raise ValueError("retained JSON must be an object or array")
+        pending = [(value, 0)]
+        while pending:
+            node, depth = pending.pop()
+            if depth > 64:
+                raise ValueError("retained JSON exceeds 64 nesting levels")
+            if isinstance(node, float) and not math.isfinite(node):
+                raise ValueError("retained JSON contains a non-finite number")
+            if isinstance(node, (dict, list)):
+                children = node.values() if isinstance(node, dict) else node
+                pending.extend((child, depth + 1) for child in children)
+    return (
+        StagedRole.RETAINED_EVIDENCE,
+        "bounded retained data",
+        "validated retained evidence selects Markdown, integrity and lifecycle readers",
+    )
+
+
 def _gates_for_path_role(path: str, role: StagedRole) -> tuple[GateId, ...]:
     if role == StagedRole.UNKNOWN and _lifecycle_path(path):
         return _MARKDOWN_FULL
@@ -3672,7 +3798,15 @@ def derive_staged_gate_plan(
             )
             continue
 
-        if _lifecycle_path(entry.path):
+        if _RETAINED_EVIDENCE_PATH.fullmatch(entry.path):
+            try:
+                role, shape, reason = _classify_retained_evidence(
+                    root, entry.path, mode, _object
+                )
+            except ValueError as error:
+                refusals.append(f"invalid retained evidence {entry.path}: {error}")
+                continue
+        elif _lifecycle_path(entry.path):
             content, content_error = _index_text(root, entry.path)
             if content_error or content is None:
                 refusals.append(

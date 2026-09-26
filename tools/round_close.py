@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -269,21 +270,38 @@ def integrate(
             "land on the primary checkout between cutting a writer's workspace and "
             "integrating its bytes"
         )
+    from tools import inner_redispatch
+
     if pending and git(root, "integrate/status", "status", "--porcelain"):
-        raise RoundCloseError(
-            "integrate/dirty: the primary checkout must be clean while writer commits "
-            "are still being picked; stage the integrator's own bytes afterwards"
-        )
+        try:
+            inner_redispatch.pending_records(root)
+        except inner_redispatch.InnerRedispatchError as error:
+            raise RoundCloseError(
+                "integrate/dirty: only reserved cost rows may be pending while writer commits "
+                "are picked; stage the integrator's other bytes afterwards"
+            ) from error
     if not pending and not _is_ancestor(root, base, head):
         raise RoundCloseError(
             f"integrate/base: HEAD {head} does not contain the wave base {base}"
         )
-    for writer in writers:
-        if writer not in pending:
-            steps.append({"step": "cherry-pick", "writer": writer, "state": "done"})
-            continue
-        git(root, f"integrate/cherry-pick {writer}", "cherry-pick", writer)
-        steps.append({"step": "cherry-pick", "writer": writer, "state": "picked"})
+    try:
+        with (
+            inner_redispatch.suspend_pending_records(root, pending)
+            if pending
+            else nullcontext()
+        ):
+            for writer in writers:
+                if writer not in pending:
+                    steps.append(
+                        {"step": "cherry-pick", "writer": writer, "state": "done"}
+                    )
+                    continue
+                git(root, f"integrate/cherry-pick {writer}", "cherry-pick", writer)
+                steps.append(
+                    {"step": "cherry-pick", "writer": writer, "state": "picked"}
+                )
+    except inner_redispatch.InnerRedispatchError as error:
+        raise RoundCloseError(str(error)) from error
     integration_base = git(root, "integrate/head", "rev-parse", "HEAD")
     integration_commit: str | None = None
     if message_file is not None:
@@ -1803,6 +1821,7 @@ def _verification_ivs(
     aliases: Mapping[str, str] | None = None,
 ) -> dict[str, frozenset[str]]:
     result: dict[str, frozenset[str]] = {}
+    artifact, _ = guard._artifact_from_text(report, text)
     for line in guard._finding_sections(report_preflight._visible(text)):
         cells = guard._cells(line)
         if not cells or not re.fullmatch(r"IV-\d+", cells[0]):
@@ -1812,11 +1831,15 @@ def _verification_ivs(
             for cell in cells[1:]
             for ref in guard._naming_mentions(cell)
         }
-        if not cards:
+        holistic = guard.finding_is_holistic(artifact, cells[0])
+        if holistic and cards:
+            raise RoundCloseError(
+                f"resume: {report}#{cells[0]} mixes holistic and card bindings"
+            )
+        if not cards and not holistic:
             raise RoundCloseError(f"resume: {report}#{cells[0]} names no target card")
         raw = f"{canonical_ref(report)}#{cells[0]}"
         result[(aliases or {}).get(raw, raw)] = frozenset(cards)
-    artifact, _ = guard._artifact_from_text(report, text)
     result.update(artifact.carried_ivs)
     return result
 
@@ -2653,6 +2676,9 @@ def resume_machine(
                     feedback_verification=prior_head,
                 )
             )
+            target_ivs = _verification_ivs(
+                guard, verify_text, report, segment.guide_id, aliases
+            )
             blocked = machine.accept_verification(
                 contract.VerificationEvidence(
                     report=canonical_ref(report),
@@ -2661,8 +2687,9 @@ def resume_machine(
                     implementation_order=number,
                     previous_verification_report=prior_head,
                     outcomes=check.verifications,
-                    target_open_ivs=_verification_ivs(
-                        guard, verify_text, report, segment.guide_id, aliases
+                    target_open_ivs=target_ivs,
+                    holistic_ivs=frozenset(
+                        ref for ref, cards in target_ivs.items() if not cards
                     ),
                     global_checks=_verification_global_checks(contract, verify_text),
                     measurement_corrections_checked=_measurement_corrections_checked(

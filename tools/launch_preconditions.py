@@ -604,6 +604,9 @@ def assert_verifier_readiness(metadata: Mapping[str, Any]) -> None:
         ):
             reports.append((path, text))
     if not reports:
+        from tools.inner_redispatch import protected_hunt
+
+        protected_hunt(metadata, reserve=False)
         return
     if len(reports) != 1:
         raise ValueError(
@@ -717,6 +720,8 @@ def record_launch(
     }
     if not guideless:
         call["agent"] = metadata["agent"]
+        call["writer_dispatch"] = metadata.get("writer_dispatch")
+        call["execution_budget"] = metadata.get("execution_budget")
     if degradation_reason is not None:
         call["degradation_reason"] = degradation_reason
         launcher["degradation_reason"] = degradation_reason
@@ -753,6 +758,10 @@ def record_launch(
         stream.write("\n")
     if guideless:
         read_calls(calls_path)
+        if declared_class == VERIFICATION_TASK_CLASS:
+            from tools.inner_redispatch import protected_hunt
+
+            protected_hunt(metadata, reserve=True)
         return
     assert isinstance(guide, str)
     declare(

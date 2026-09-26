@@ -1,0 +1,569 @@
+"""Real launch reservations bound extra passes and survive fresh processes."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tools import inner_redispatch as budget
+from tools import round_evidence, wave_driver, codex_wave
+
+
+class InnerRedispatchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.git("init", "-q")
+        self.git("config", "user.name", "fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.guide = self.root / "guide.md"
+        self.guide.write_text(
+            "**Parent cycle:** `cycle.md`\n**Start profile:** default\n\n"
+            "## Execution plan\n\n"
+            "### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream X: first** — IMPL-1 — files: `a.py` — complexity: M — reasoning: high\n"
+            "### Guide execution wave 2 (parallel)\n"
+            "- **Agent 2 — Workstream Y: second** — IMPL-2 — files: `b.py` — complexity: M — reasoning: high\n"
+            "### Guide execution wave 3 (sequential) — Integration\n"
+        )
+        self.ledger = self.root / "ledger.md"
+        self.ledger.write_text("# Ledger\n\n**Cycle plan:** `cycle.md`\n")
+        (self.root / "cycle.md").write_text("# cycle\n")
+        self.commit()
+        self.serial = 0
+
+    def git(self, *args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-C", str(self.root), *args], text=True
+        ).strip()
+
+    def commit(self) -> None:
+        self.git("add", "-A")
+        self.git("commit", "-qm", "fixture")
+
+    def request(
+        self, kind: str = "planned", cycle: int = 0, **overrides: object
+    ) -> dict[str, object]:
+        self.serial += 1
+        return {
+            "record": "ledger.md",
+            "feedback": "initial",
+            "kind": kind,
+            "cycle": cycle,
+            "dispatch": f"batch-{self.serial}",
+            **overrides,
+        }
+
+    def admit(
+        self,
+        request: object,
+        *,
+        wave: int = 1,
+        agents: tuple[str, ...] = ("Agent 1",),
+        reserve: bool = True,
+    ) -> dict[str, object]:
+        return budget.admit(
+            root=self.root,
+            guide=self.guide,
+            wave=wave,
+            agents=agents,
+            request=request,
+            reserve=reserve,
+        )
+
+    def test_planned_waves_and_integration_do_not_consume_extra_cycles(self) -> None:
+        self.assertEqual(self.admit(self.request())["used"], 0)
+        self.assertEqual(
+            self.admit(self.request(), wave=2, agents=("Agent 2",))["used"], 0
+        )
+        self.assertEqual(
+            self.admit(self.request("integration"), wave=3, agents=("integration",))[
+                "used"
+            ],
+            0,
+        )
+        self.assertEqual(len(budget._rows(self.ledger.read_text())), 3)
+
+    def test_one_extra_hunt_repair_then_boundary_refuses_a_fresh_process(self) -> None:
+        self.admit(self.request())
+        self.admit(self.request("hunt", 1), agents=("whole-scope-hunt",))
+        accepted = self.admit(self.request("repair", 1))
+        self.assertEqual((accepted["used"], accepted["limit"]), (1, 1))
+        self.commit()
+        request = self.root / "request.json"
+        request.write_text(json.dumps(self.request("hunt", 2)))
+        result = subprocess.run(
+            [
+                "python3",
+                str(Path(budget.__file__)),
+                "--root",
+                str(self.root),
+                "--guide",
+                str(self.guide),
+                "--wave",
+                "1",
+                "--agent",
+                "whole-scope-hunt",
+                "--request",
+                str(request),
+                "--reserve",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("extra cycle 2 exceeds 1/1 spent", result.stderr)
+        self.assertIn("formal impl-verify", result.stderr)
+        self.assertEqual(len(budget._rows(self.ledger.read_text())), 3)
+
+    def test_repair_without_hunt_still_consumes_cycle_and_second_batch_refuses(
+        self,
+    ) -> None:
+        self.admit(self.request("repair", 1))
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "repeated hunt/repair"
+        ):
+            self.admit(self.request("repair", 1))
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "hunt after repair"):
+            self.admit(self.request("hunt", 1))
+
+    def test_relabeling_repeated_work_as_planned_and_integration_refuses(self) -> None:
+        self.admit(self.request())
+        for request, message in (
+            (self.request(), "repeated planned"),
+            (self.request("planned", 1), "repeated planned"),
+            (self.request("integration"), "planned checkpoint"),
+        ):
+            with (
+                self.subTest(request=request),
+                self.assertRaisesRegex(budget.InnerRedispatchError, message),
+            ):
+                self.admit(request)
+
+    def test_fresh_batch_id_or_ledger_truncation_does_not_restore_budget(self) -> None:
+        self.admit(self.request("repair", 1))
+        self.commit()
+        self.ledger.write_text("# Ledger\n\n**Cycle plan:** `cycle.md`\n")
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "reservation was removed"
+        ):
+            self.admit(self.request())
+
+    def test_limit_is_explicit_finite_and_frozen_for_attempt(self) -> None:
+        for raw in ("-1", "10", "forever", "1.0"):
+            with self.subTest(raw=raw), self.assertRaises(budget.InnerRedispatchError):
+                budget.limit_from_plan(
+                    "## Execution plan\n**Internal redispatch limit:** " + raw
+                )
+        self.guide.write_text(
+            self.guide.read_text().replace(
+                "## Execution plan",
+                "## Execution plan\n**Internal redispatch limit:** 2",
+            )
+        )
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "committed plan"):
+            self.admit(self.request())
+        self.commit()
+        self.admit(self.request("repair", 1))
+        self.admit(self.request("repair", 2))
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 2/2"):
+            self.admit(self.request("repair", 3))
+        self.guide.write_text(
+            self.guide.read_text().replace("limit:** 2", "limit:** 3")
+        )
+        self.commit()
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "limit changed"):
+            self.admit(self.request("repair", 3))
+
+    def test_zero_limit_and_dry_preflight(self) -> None:
+        self.guide.write_text(
+            self.guide.read_text().replace(
+                "## Execution plan",
+                "## Execution plan\n**Internal redispatch limit:** 0",
+            )
+        )
+        self.commit()
+        before = self.ledger.read_bytes()
+        self.assertFalse(self.admit(self.request(), reserve=False)["reserved"])
+        self.assertEqual(before, self.ledger.read_bytes())
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 0/0"):
+            self.admit(self.request("hunt", 1))
+
+    def test_repeat_dispatch_and_cost_event_tamper_refuse(self) -> None:
+        request = self.request()
+        result = self.admit(request)
+        self.assertEqual(result["event"]["kind"], "launch")
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "already reserved"):
+            self.admit(request)
+        self.ledger.write_text(
+            self.ledger.read_text().replace("| planned |", "| repair |")
+        )
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "changed execution cost"
+        ):
+            self.admit(self.request())
+
+    def test_nonconsecutive_cycle_and_wrong_wave_owner_refuse(self) -> None:
+        for req, agents, pattern in (
+            (self.request("hunt", 3), ("hunt",), "consecutive"),
+            (self.request(), ("unknown",), "planned wave"),
+            (self.request("integration", 1), ("integration",), "current cycle"),
+        ):
+            with (
+                self.subTest(req=req),
+                self.assertRaisesRegex(budget.InnerRedispatchError, pattern),
+            ):
+                self.admit(
+                    req, wave=3 if req["kind"] == "integration" else 1, agents=agents
+                )
+
+    def test_bad_request_paths_and_scope_fail_closed(self) -> None:
+        cases = [
+            None,
+            {},
+            self.request(record="../ledger.md"),
+            self.request(record="/tmp/ledger.md"),
+            self.request(record="ledger.txt"),
+            self.request(record="no.md"),
+            self.request(feedback="not-committed.md"),
+            self.request(kind="local"),
+            self.request(cycle=True),
+            self.request(dispatch="bad\nname"),
+        ]
+        for req in cases:
+            with self.subTest(req=req), self.assertRaises(budget.InnerRedispatchError):
+                self.admit(req)
+        self.ledger.write_text("# foreign ledger\n**Cycle plan:** `other.md`\n")
+        self.commit()
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "another cycle"):
+            self.admit(self.request())
+
+    def test_declare_reserves_and_refuses_before_output_for_extra_launch(self) -> None:
+        call = {
+            "agent": "Agent 1",
+            "runtime": "claude",
+            "record": "worker.jsonl",
+            "arguments": {"model": "claude-opus-5", "effort": "medium"},
+            "execution_budget": self.request("repair", 1),
+        }
+        round_evidence.declare(self.guide, 1, [call], self.root / "declaration.json")
+        call["execution_budget"] = self.request("repair", 2)
+        with self.assertRaisesRegex(round_evidence.RoundEvidenceError, "exceeds 1/1"):
+            round_evidence.declare(self.guide, 1, [call], self.root / "refused.json")
+        self.assertFalse((self.root / "refused.json").exists())
+
+    def test_declare_requires_context_and_does_not_accept_writer_as_hunt(self) -> None:
+        call = {
+            "agent": "Agent 1",
+            "runtime": "claude",
+            "record": "worker.jsonl",
+            "arguments": {"model": "claude-opus-5", "effort": "medium"},
+        }
+        for req, pattern in (
+            (None, "needs exact execution_budget"),
+            (self.request("hunt", 1), "card writers require"),
+            (self.request(feedback="other.md"), "feedback differs"),
+        ):
+            call["execution_budget"] = req
+            with (
+                self.subTest(req=req),
+                self.assertRaisesRegex(round_evidence.RoundEvidenceError, pattern),
+            ):
+                round_evidence.declare(
+                    self.guide, 1, [call], self.root / "refused.json"
+                )
+
+    def test_native_prepare_refuses_before_creating_run_directory(self) -> None:
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "needs exact execution_budget"
+        ):
+            wave_driver.prepare(
+                root=self.root,
+                guide=self.guide,
+                wave=1,
+                base=self.git("rev-parse", "HEAD"),
+                records_root=self.root / "runs",
+                run_id="new-session",
+            )
+        self.assertFalse((self.root / "runs").exists())
+
+    def test_codex_prepare_refuses_before_provisioning_or_models(self) -> None:
+        with (
+            patch.object(codex_wave, "_validate_source"),
+            patch.object(codex_wave, "_read_prompts") as prompts,
+            patch.object(codex_wave, "_cut_worktree") as cut,
+            self.assertRaisesRegex(
+                budget.InnerRedispatchError, "needs exact execution_budget"
+            ),
+        ):
+            codex_wave.prepare_wave(
+                root=self.root,
+                guide=self.guide,
+                wave=1,
+                base=self.git("rev-parse", "HEAD"),
+                catalogue={},
+                records=self.root / "records",
+                worktrees=self.root / "worktrees",
+            )
+        prompts.assert_not_called()
+        cut.assert_not_called()
+
+    def test_initial_cannot_restart_after_a_spent_legacy_attempt(self) -> None:
+        self.ledger.write_text(
+            self.ledger.read_text()
+            + "\n| Iter | Delivery round | Current guide |\n|---|---|---|\n| 1 | 1 | `guide.md` |\n"
+        )
+        self.commit()
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "already spent"):
+            self.admit(self.request())
+
+    def test_arbitrary_committed_feedback_is_not_an_attempt_identity(self) -> None:
+        fake = self.root / "fake.md"
+        fake.write_text("# Not a verification\n")
+        self.commit()
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "exact verification head"
+        ):
+            self.admit(self.request(feedback="fake.md"))
+        fake.write_text("**Source:** `guide.md`, `impl.md`, `none`\n")
+        self.commit()
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "valid card verification"
+        ):
+            self.admit(self.request(feedback="fake.md"))
+
+    def test_repeated_integration_is_not_free(self) -> None:
+        self.admit(self.request("integration"), wave=3, agents=("integration",))
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "repeated integration"
+        ):
+            self.admit(self.request("integration"), wave=3, agents=("integration",))
+
+    def test_protected_hunt_checks_same_budget_and_formal_verifier_is_exempt(
+        self,
+    ) -> None:
+        metadata = {
+            "protected_dispatch": {
+                "root": str(self.root),
+                "instruction": "/redo-code-review guide.md",
+                "source_paths": ["guide.md"],
+            },
+            "execution_budget": self.request("hunt", 1),
+        }
+        budget.protected_hunt(metadata, reserve=False)
+        budget.protected_hunt(metadata, reserve=True)
+        metadata["execution_budget"] = self.request("hunt", 2)
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1"):
+            budget.protected_hunt(metadata, reserve=False)
+        (self.root / "impl.md").write_text(
+            "**Source:** `docs/impl-guides/guide.md`\n\n## Card results\n\n| Card | Status |\n|---|---|\n| docs/impl-guides/guide.md#IMPL-1 | implemented |\n"
+        )
+        (self.root / "verify.md").write_text(
+            "**Source:** `docs/impl-guides/guide.md`, `impl.md`, `none`\n\n## Card verification\n\n| Card | Status |\n|---|---|\n| docs/impl-guides/guide.md#IMPL-1 | partial |\n"
+        )
+        self.commit()
+        metadata["protected_dispatch"]["source_paths"] = [
+            "guide.md",
+            "impl.md",
+            "verify.md",
+        ]
+        for invocation in (
+            "/impl-verify guide.md impl.md",
+            "/outcome-review source.md verify.md",
+        ):
+            metadata["protected_dispatch"]["instruction"] = invocation
+            budget.protected_hunt(metadata, reserve=True)
+        self.assertEqual(len(budget._rows(self.ledger.read_text())), 1)
+
+    def test_uncommitted_reservation_is_indexed_and_cannot_be_restored_away(
+        self,
+    ) -> None:
+        original = self.ledger.read_text()
+        self.admit(self.request("repair", 1))
+        self.assertEqual(
+            self.git("show", ":ledger.md"), self.ledger.read_text().strip()
+        )
+        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        self.ledger.write_text(original)
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "indexed cost reservation"
+        ):
+            self.admit(self.request("repair", 1))
+
+    def test_changed_owners_alternate_ledger_and_formal_prefix_do_not_bypass(
+        self,
+    ) -> None:
+        self.admit(self.request("repair", 1))
+        self.commit()
+        original = self.guide.read_text()
+        self.guide.write_text(original.replace("Agent 1", "Agent 9"))
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "committed plan"):
+            self.admit(self.request(), agents=("Agent 9",))
+        self.guide.write_text(original)
+        (self.root / "other-ledger.md").write_text(
+            "# Ledger\n\n**Cycle plan:** `cycle.md`\n"
+        )
+        self.commit()
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "another execution ledger"
+        ):
+            self.admit(self.request("repair", 1, record="other-ledger.md"))
+        metadata = {
+            "protected_dispatch": {
+                "root": str(self.root),
+                "source_paths": ["guide.md"],
+                "instruction": "/impl-verify guide.md do another hunt",
+            }
+        }
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "execution_budget"):
+            budget.protected_hunt(metadata, reserve=False)
+
+    def test_new_guide_does_not_reset_cycle_and_stages_are_not_a_second_ledger(
+        self,
+    ) -> None:
+        (self.root / "cycle.md").write_text("# Cycle\n\n**First guide:** `guide.md`\n")
+        (self.root / "stages.md").write_text(
+            "# Stage table\n\n**Cycle plan:** `cycle.md`\n"
+        )
+        copied = self.root / "copy.md"
+        copied.write_text(self.guide.read_text())
+        self.commit()
+        self.admit(self.request())
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "another guide cannot restart"
+        ):
+            budget.admit(
+                root=self.root,
+                guide=copied,
+                wave=1,
+                agents=["Agent 1"],
+                request=self.request(),
+            )
+
+    def test_valid_exact_feedback_enters_a_new_attempt(self) -> None:
+        folder = self.root / "docs" / "impl-guides"
+        folder.mkdir(parents=True)
+        guide = folder / "guide.md"
+        guide.write_text(self.guide.read_text())
+        report = folder / "fixture-verify-report-20260926-1200.md"
+        report.write_text(
+            "**Source:** `docs/impl-guides/guide.md`, `docs/impl-guides/impl.md`, `none`\n\n## Card verification\n\n| Card | Status |\n|---|---|\n| docs/impl-guides/guide.md#IMPL-1 | partial |\n"
+        )
+        self.commit()
+        result = budget.admit(
+            root=self.root,
+            guide=guide,
+            wave=1,
+            agents=["Agent 1"],
+            request=self.request(feedback=report.relative_to(self.root).as_posix()),
+        )
+        self.assertEqual(result["used"], 0)
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "cannot return to initial"
+        ):
+            budget.admit(
+                root=self.root,
+                guide=guide,
+                wave=1,
+                agents=["Agent 1"],
+                request=self.request(),
+            )
+
+    def test_pending_exception_rejects_unrelated_bytes_and_forged_ownership(
+        self,
+    ) -> None:
+        self.admit(self.request())
+        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        (self.root / "unrelated.txt").write_text("user change")
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "unrelated or altered"
+        ):
+            budget.pending_records(self.root)
+        (self.root / "unrelated.txt").unlink()
+        self.guide.write_text(self.guide.read_text().replace("Agent 1", "Agent 9"))
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "unrelated or altered"
+        ):
+            budget.pending_records(self.root)
+
+    def test_native_protected_launch_callback_cannot_cross_cap(self) -> None:
+        from tools.protected_runtime_record import (
+            preflight_and_launch,
+            REQUIRED_COORDINATES,
+        )
+
+        inventory = {
+            "launch_calls": [
+                {
+                    "id": "native-hunt",
+                    "selected": True,
+                    "command": ["agent"],
+                    "selectors": {"model": "explicit", "effort": "high"},
+                    "proves": list(REQUIRED_COORDINATES),
+                }
+            ],
+            "execution_context": {
+                "protected_dispatch": {
+                    "root": str(self.root),
+                    "source_paths": ["guide.md"],
+                    "instruction": "/redo-code-review guide.md",
+                },
+                "execution_budget": self.request("hunt", 1),
+            },
+        }
+        launched = []
+        self.assertEqual(
+            preflight_and_launch(inventory, lambda route: launched.append(route))[
+                "status"
+            ],
+            "ready",
+        )
+        self.assertEqual(len(launched), 1)
+        inventory["execution_context"]["execution_budget"] = self.request("hunt", 2)
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1"):
+            preflight_and_launch(inventory, lambda route: launched.append(route))
+        self.assertEqual(len(launched), 1)
+
+    def test_cli_dry_run_and_errors(self) -> None:
+        request = self.root / "request.json"
+        request.write_text(json.dumps(self.request()))
+        argv = [
+            "--root",
+            str(self.root),
+            "--guide",
+            str(self.guide),
+            "--wave",
+            "1",
+            "--agent",
+            "Agent 1",
+            "--request",
+            str(request),
+        ]
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(budget.main(argv), 0)
+        self.assertFalse(json.loads(output.getvalue())["reserved"])
+        request.write_text("{}")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(budget.main(argv), 2)
+
+    def test_mismatched_batch_budget_refuses(self) -> None:
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "one batch"):
+            budget.calls_budget(
+                [
+                    {"execution_budget": self.request()},
+                    {"execution_budget": self.request()},
+                ]
+            )
+        self.assertIsNone(budget.calls_budget([]))
+
+
+if __name__ == "__main__":
+    unittest.main()

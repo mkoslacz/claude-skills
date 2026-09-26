@@ -11,6 +11,52 @@ never define or consume a Review Cycle `delivery_round` by themselves. That roun
 implementation attempt plus its fresh independent verify: the first attempt after a guide and each
 dirty repair attempt count separately, while a clean outcome does not.
 
+### Internal redispatch bound
+
+A formal round also has a finite **internal redispatch limit**: default **1** additional
+hunt→repair cycle per implementation attempt. The guide's final Execution plan may explicitly
+set `**Internal redispatch limit:** 0` through `9`; omission on an existing guide means 1.
+This counts additional whole-scope review/repair batches, including a repair without a hunt.
+It excludes each planned wave's first dispatch, its declared integration checkpoint, and a
+worker's ordinary local edit/test loop. A repeated planned wave/owner is a repair, never another
+free planned wave. A cycle admits one hunt, then one repair dispatch per planned wave/owner,
+and one integration checkpoint; another hunt or repeated repair starts the next cycle.
+
+Before dispatch, supply `execution_budget` in the existing call/context; both wave CLIs accept
+`--execution-budget <request.json>` with these exact fields:
+
+```json
+{"record":"docs/cycle-state/<existing-ledger>.md","feedback":"initial","kind":"planned","cycle":0,"dispatch":"attempt1-wave1"}
+```
+
+`feedback` is `initial` only before this guide's first verification, otherwise the same exact
+verification head admitted by repair-preflight. `kind` is `planned`, `hunt`, `repair`, or
+`integration`; extra cycles start at 1. The request is launch input, not a state store.
+The existing committed cycle ledger (or the existing standalone execution report naming the
+guide) owns the visible `## Internal dispatch cost` table. `tools/inner_redispatch.py` locks that
+file, appends each reservation and stages only that record before launch; its event ID joins
+the existing receipt's `launch` events. Resume compares both HEAD and index, so a restored file
+cannot erase a reservation. Aborted reservations stay spent. Keep this section last and commit
+it with the next existing execution checkpoint. Integration preserves only validated cost appends;
+other pending changes still refuse. Never create a second ledger or remove
+rows to make a new session, directory, dispatch ID, or edited limit regain budget.
+
+`round_evidence.py declare` reserves actual writer batches; the native and Codex wave preparers
+check before provisioning, and Codex checks before catalogue access. All transported writer launches require the record, including legacy standalone guides;
+standalone execution uses its existing report naming the exact guide. A protected guide-based hunt also needs this request and consumes
+one reservation; formal `/impl-verify` and `/outcome-review` retain their existing admission.
+Native protected launch inventories carry the same metadata as `execution_context`;
+`protected_runtime_record.preflight_and_launch` checks and reserves before invoking the transport.
+For a native protected batch launched outside that callback, call `tools/inner_redispatch.py --root . --guide <guide> --wave <N>
+--agent <whole-scope-batch-owner> --request <existing-launch-request> --reserve` before launching.
+Never relaunch a reserved dispatch; report an aborted batch as spent.
+
+At the cap, do not start another batch, raise the limit, or mint a package. Complete the
+implementation evidence and hand off to formal independent verification when its existing
+readiness checks pass. Otherwise return `BLOCKED`, naming the cap and the missing readiness
+condition. A local test failure is evidence for that handoff, not permission for an extra
+whole-scope dispatch. The delivery-round counter remains unchanged by this internal accounting.
+
 ## Task-class routing policy
 
 Steps 1–2 resolve each class's route, authority, and capability. `evidence-only`, `advisory`, and
@@ -239,6 +285,20 @@ captures, collections, declarations, receipts and gate lines — under
 the records directory. Those copies are evidence a verifier on another host reads, never a state
 store the guard derives from: no ref resolves through them, and a round whose records directory is
 gone is retained as an empty round carrying one line that says so.
+
+Publication classifies only flat `docs/cycle-state/evidence/round-N/<name>.json|txt|md`
+files (also under the existing `docs/plumbrule/` root) as retained evidence, with positive,
+un-padded `N`. The staged blob must be a non-executable regular file, at most 256 KiB,
+readable UTF-8 without unsafe control bytes; JSON must be an object or array with unique
+keys, finite numbers and at most 64 nesting levels. Executable modes, script shebangs
+(including BOM-prefixed ones), recognizable Python programs and common shell command
+signatures retain the integration gate, even in `.txt` or `.md`. These conservative
+signatures can also select integration for a retained source excerpt; no arbitrary prose
+is evaluated to prove it inert. Invalid or unreadable candidate data refuses publication.
+Unrecognized paths and extensions keep their normal gate class. This data-only class keeps all Markdown,
+integrity and lifecycle readers without selecting the toolkit's Python/shell/Node integration
+block. A real executable or configuration change in the same staged set still selects that
+block. Retained bytes neither become lifecycle state nor authorize any command inside them.
 
 Here `re-measured output` means the returned byte set after its claims were checked, not a
 repaired set: commit delegated bytes verbatim first as the writer's own commit. A defect found by

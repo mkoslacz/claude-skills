@@ -272,16 +272,25 @@ def _normalise_outcomes(
 
 def _normalise_iv_cards(
     iv_cards: Mapping[str, frozenset[str] | set[str] | tuple[str, ...]],
+    holistic_ivs: frozenset[str] = frozenset(),
 ) -> Mapping[str, frozenset[str]]:
     if type(iv_cards) not in {dict, MAPPING_PROXY_TYPE}:
         raise EvidenceViolation(
             "verification target IV rows must be an exact dict or immutable mapping"
         )
+    holistic = _normalise_ref_set(
+        holistic_ivs, boundary="verification", label="holistic IVs", prefix="IV-"
+    )
+    if not holistic <= iv_cards.keys():
+        raise EvidenceViolation("holistic IVs must be present in target IV rows")
     normalised: dict[str, frozenset[str]] = {}
     for finding, cards in iv_cards.items():
         _exact_ref(finding, prefix="IV-")
         exact_cards = frozenset(_exact_ref(card, prefix="IMPL-") for card in cards)
-        if not exact_cards:
+        if finding in holistic:
+            if exact_cards:
+                raise EvidenceViolation(f"holistic IV {finding} must not name cards")
+        elif not exact_cards:
             raise EvidenceViolation(f"{finding} must name at least one card")
         normalised[finding] = exact_cards
     return MappingProxyType(normalised)
@@ -2404,6 +2413,7 @@ class VerificationEvidence:
     measurement_corrections_checked: frozenset[str] = frozenset()
     measurement_dependencies_checked: frozenset[str] = frozenset()
     remeasured_cards: frozenset[str] = frozenset()
+    holistic_ivs: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -2455,8 +2465,11 @@ class VerificationEvidence:
             )
         object.__setattr__(self, "outcomes", _normalise_outcomes(self.outcomes))
         object.__setattr__(
-            self, "target_open_ivs", _normalise_iv_cards(self.target_open_ivs)
+            self,
+            "target_open_ivs",
+            _normalise_iv_cards(self.target_open_ivs, self.holistic_ivs),
         )
+        object.__setattr__(self, "holistic_ivs", frozenset(self.holistic_ivs))
         object.__setattr__(
             self,
             "global_checks",
@@ -2486,6 +2499,7 @@ def _normalise_verification_evidence(
         measurement_corrections_checked=value.measurement_corrections_checked,
         measurement_dependencies_checked=value.measurement_dependencies_checked,
         remeasured_cards=value.remeasured_cards,
+        holistic_ivs=value.holistic_ivs,
     )
 
 
@@ -3299,6 +3313,7 @@ def classify_open_lineage(
     target_sources: frozenset[str],
     card_sources: Mapping[str, frozenset[str]],
     iv_cards: Mapping[str, frozenset[str]],
+    holistic_ivs: frozenset[str] = frozenset(),
 ) -> LineageClassification:
     """Derive target/legacy classification by fixed point from exact Markdown refs."""
 
@@ -3307,7 +3322,8 @@ def classify_open_lineage(
         _exact_ref(card, prefix="IMPL-"): frozenset(_exact_ref(ref) for ref in sources)
         for card, sources in card_sources.items()
     }
-    normalised_ivs = _normalise_iv_cards(iv_cards)
+    normalised_ivs = _normalise_iv_cards(iv_cards, holistic_ivs)
+    target_findings.update(holistic_ivs)
     target_cards: set[str] = set()
     changed = True
     while changed:
@@ -5521,7 +5537,9 @@ class DeliveryPhaseMachine:
                 f"got {sorted(evidence.measurement_dependencies_checked)}"
             )
         outcomes = _normalise_outcomes(evidence.outcomes)
-        target_open_ivs = _normalise_iv_cards(evidence.target_open_ivs)
+        target_open_ivs = _normalise_iv_cards(
+            evidence.target_open_ivs, evidence.holistic_ivs
+        )
         if set(outcomes) != set(self.target_cards):
             raise ScopeViolation(
                 "verification rows must cover every target card, using not checked to abstain"
@@ -5567,6 +5585,13 @@ class DeliveryPhaseMachine:
                     f"target IV {finding} names non-target cards: {sorted(outsiders)}"
                 )
         entry_target_ivs = frozenset(self.open_target_ivs)
+        if any(
+            ref.rpartition("#")[0] != evidence.report
+            for ref in evidence.holistic_ivs - entry_target_ivs
+        ):
+            raise ScopeViolation(
+                "new holistic IVs must belong to the exact verification report"
+            )
         if entry_target_ivs:
             # The repair round admitted while cards are dirty must not empty the
             # IV set on its way out; that would lose the mandated replan, the

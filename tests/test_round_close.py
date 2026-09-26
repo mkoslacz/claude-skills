@@ -235,6 +235,46 @@ class RoundCloseIntegrateTests(GitFixture):
             "orchestrator:integration", json.loads(capture.read_text())["owner"]
         )
 
+    def test_reserved_cost_rows_survive_real_writer_cherry_picks(self) -> None:
+        from tools import inner_redispatch
+
+        guide = self.root / "guide.md"
+        guide.write_text(
+            "**Start profile:** default\n\n## Execution plan\n\n"
+            "**Internal redispatch limit:** 1\n\n### Guide execution wave 1\n"
+            "- **Agent 1 — Workstream A: writer** — IMPL-1 — files: `src/a.py` — complexity: M — reasoning: high\n"
+        )
+        ledger = self.root / "execution.md"
+        ledger.write_text("# Execution for `guide.md`\n")
+        self.base = self.commit("existing execution record")
+        self.writers = (self.produce("cost-writer", "a.py", "# paid writer\n"),)
+        inner_redispatch.admit(
+            root=self.root,
+            guide=guide,
+            wave=1,
+            agents=["Agent 1"],
+            request={
+                "record": "execution.md",
+                "feedback": "initial",
+                "kind": "planned",
+                "cycle": 0,
+                "dispatch": "writer-batch",
+            },
+        )
+        reserved = ledger.read_bytes()
+        result = succeeds(self, *self.arguments())
+        self.assertEqual(result["steps"][0]["state"], "picked")
+        self.assertEqual((self.root / "src/a.py").read_text(), "# paid writer\n")
+        self.assertEqual(ledger.read_bytes(), reserved)
+        self.assertEqual(
+            git(self.root, "diff", "--cached", "--name-only"), "execution.md"
+        )
+        self.assertEqual(inner_redispatch.pending_records(self.root), ("execution.md",))
+        self.commit("integrator retains cost evidence")
+        self.assertEqual(
+            len(inner_redispatch._rows(git(self.root, "show", "HEAD:execution.md"))), 1
+        )
+
     def test_a_completed_step_is_reported_done_and_never_repeated(self) -> None:
         capture = self.directory / "integration-capture.json"
         first = succeeds(
@@ -2075,6 +2115,49 @@ Independent walk found the remaining product gap recorded below.
                 ledger=self.ledger,
             )
 
+    def test_holistic_iv_resume_keeps_dirty_selection_and_spent_rounds(self) -> None:
+        report = self.root / self.verification
+        report.write_text(
+            report.read_text().replace(
+                "| ID | Card | Severity | Problem |\n|---|---|---|---|\n| IV-01 | IMPL-2 | medium | rejected measurement |",
+                "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
+                "|---|---|---|---|---|---|---|\n"
+                "| IV-01 | Regression | medium | holistic | tests/ | excessive cost | fix cost |",
+            )
+        )
+        self.commit()
+        machine, result = self.resume()
+        ref = f"{self.verification}#IV-01"
+        self.assertEqual(machine.open_target_ivs, {ref: frozenset()})
+        self.assertEqual(result["open_target_ivs"], [ref])
+        self.assertEqual(result["dirty"], [f"{self.guide}#IMPL-2"])
+        self.assertEqual(result["verified"], [f"{self.guide}#IMPL-1"])
+        self.assertEqual((result["spent_rounds"], result["next_attempt"]), (4, 5))
+        self.assertEqual(result["phase"], "verify dirty")
+        from tools import round_evidence
+
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            repaired = round_evidence.repair_preflight(
+                self.root.resolve(),
+                self.guide,
+                self.verification,
+                self.ledger,
+                None,
+                ["IMPL-2"],
+            )
+        self.assertTrue(repaired["launch_admitted"])
+        self.assertEqual(repaired["state"]["spent_rounds"], 4)
+        self.assertEqual(repaired["state"]["open_target_ivs"], [ref])
+
+    def test_ordinary_iv_with_nonexistent_card_still_refuses_resume(self) -> None:
+        report = self.root / self.verification
+        report.write_text(
+            report.read_text().replace("| IV-01 | IMPL-2 |", "| IV-01 | IMPL-999 |")
+        )
+        self.commit()
+        with self.assertRaisesRegex(Exception, "non-target cards"):
+            self.resume()
+
     def test_completed_round_restores_outcomes_head_cost_and_exact_next_selection(
         self,
     ) -> None:
@@ -2308,6 +2391,7 @@ def build_replan_history(
     remeasured: bool = False,
     with_replan_guide: bool = True,
     through_round_six: bool = True,
+    holistic: bool = False,
 ) -> dict[str, str]:
     """The round 17 → 18 shape, reduced to the fewest artifacts that keep it.
 
@@ -2347,7 +2431,7 @@ def build_replan_history(
         .replace(
             "| ID | Card | Severity | Problem |\n|---|---|---|---|\n| IV-01 | IMPL-2 | medium | rejected measurement |",
             typed
-            + "| IV-01 | DoD gap | medium | IMPL-2 | `src/path.py` | rejected measurement | repair it |",
+            + f"| IV-01 | DoD gap | medium | {'holistic' if holistic else 'IMPL-2'} | `src/path.py` | rejected measurement | repair it |",
         )
     )
     original = "docs/impl-guides/source-impl-guide-20251201-1000.md"
@@ -2520,7 +2604,7 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
 
 | Finding | Card |
 |---|---|
-| `{iv1}` | `{g0}#IMPL-2` |
+| `{iv1}` | {"holistic" if holistic else f"`{g0}#IMPL-2`"} |
 
 ## Findings
 {typed}| IV-02 | Regression | medium | IMPL-1 | `src/path.py` | regressed observable | restore it |
@@ -2757,6 +2841,22 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 "--ledger",
                 str(self.helper.ledger),
             )
+
+    def test_holistic_original_ref_survives_repair_carry_and_public_replan(
+        self,
+    ) -> None:
+        paths = build_replan_history(self.helper, holistic=True)
+        code, out, err = self.public(paths["g1"], paths["v6"])
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        original = f"{paths['v4']}#IV-01"
+        self.assertEqual(result["spent_rounds"], 6)
+        self.assertEqual(result["round_bound"], 6)
+        self.assertEqual(result["budget_state"], "exhausted")
+        self.assertEqual(result["dirty"], [f"{paths['g1']}#IMPL-4"])
+        self.assertEqual(result["open_set_cardinality"], 1)
+        self.assertEqual(result["open_set_digest"], subject.open_set_digest([original]))
+        self.assertIsNone(result["next_attempt"])
 
     def test_public_resume_follows_the_replan_and_keeps_cost_and_bound(self) -> None:
         paths = build_replan_history(self.helper)

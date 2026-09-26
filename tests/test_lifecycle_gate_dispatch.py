@@ -1081,6 +1081,55 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         self.assertNotIn("open(", flattened)
         self.assertFalse((root / "MARKER").exists())
 
+    def test_actual_retained_publication_dispatches_readers_and_mixed_code_integrates(
+        self,
+    ) -> None:
+        from tools import round_close
+
+        self.assertEqual(
+            round_close.RETAINED_BYTE_LIMIT, finding_guard._RETAINED_EVIDENCE_BYTES
+        )
+        with (
+            tempfile.TemporaryDirectory() as target_directory,
+            tempfile.TemporaryDirectory() as record_directory,
+        ):
+            root, records = Path(target_directory), Path(record_directory)
+            self.git(root, "init", "-q")
+            (records / "capture.json").write_text('{"observed_head":"abc"}\n')
+            (records / "gate.txt").write_text("PASS; this text is never executed\n")
+            (records / "reading.md").write_text("# Reading\n")
+            retained = round_close.retain(
+                root=root, delivery_round=1, records=records, files=()
+            )
+            self.assertEqual(len(retained["copied"]), 3)
+            (root / "docs/cycle-state/stages.md").write_text("# Stage register\n")
+            self.git(root, "add", "--", "docs")
+            calls: list[tuple[str, ...]] = []
+
+            def runner(argv: tuple[str, ...], **_kwargs: object) -> object:
+                calls.append(argv)
+                return SimpleNamespace(returncode=0)
+
+            plan, results = dispatch.dispatch_staged(root, runner=runner)
+            self.assertEqual(plan.gates, finding_guard._MARKDOWN_FULL)
+            self.assertEqual(len(results), len(finding_guard._MARKDOWN_FULL))
+            self.assertTrue(any("check" in argv for argv in calls))
+            self.assertFalse(
+                any(
+                    "--internal-" in argument or "concurrent_test_run" in argument
+                    for argv in calls
+                    for argument in argv
+                )
+            )
+            calls.clear()
+            (root / "package.json").write_text('{"scripts":{"test":"exit 1"}}\n')
+            self.git(root, "add", "--", "package.json")
+            mixed, _ = dispatch.dispatch_staged(root, runner=runner)
+            self.assertEqual(mixed.gates, finding_guard._EXECUTABLE_FULL)
+            self.assertTrue(
+                any("--internal-python-integration" in argv for argv in calls)
+            )
+
     def test_gate_plan_cli_is_evidence_only(self) -> None:
         directory, root = self.staged_source()
         self.addCleanup(directory.cleanup)
