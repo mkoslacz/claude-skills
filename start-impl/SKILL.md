@@ -226,11 +226,9 @@ prepare-next. Each delegated step reads its exit status and stops at the first f
 Reclaim only this wave's clean, unlocked worktrees inside its declared root, whose HEAD is
 an ancestor of the integration commit; report retained worktrees with the reason.
 
-Initial and repair launches supply `--execution-budget` per `references/runtime-execution.md`
-→ `### Internal redispatch bound`. Use generated briefs unchanged: `writer_dispatch` binds
-the sole `Test scope`; admission rejects overrides. Missing fast/wave lanes never authorize
-whole-suite writers. Repair generation also takes `--cards`, `--verification`,
-`--measurement-repairs`, `--attempt-context`. See `references/worker-execution-protocol.md`.
+Supply `--execution-budget` per `references/runtime-execution.md` → `Internal redispatch bound`.
+Use generated `writer_dispatch` unchanged. Missing fast/wave lanes never authorize whole-suite
+writers. Repairs also take `--cards`, `--verification`, `--measurement-repairs`, `--attempt-context`.
 
 Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> --base <SHA> --prompt-file <brief>…`: it launches delegated agents in parallel with one thread per agent, one worktree per agent, and one launch context each; collection takes N+1 captures (N agents plus the orchestrator).
 

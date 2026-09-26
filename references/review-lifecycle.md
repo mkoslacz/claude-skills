@@ -194,12 +194,10 @@ type and location. Guard, planning, closure and resume retain these identities a
 validate original ledger digests before canonical projection. IV replan evidence binds the current
 head's carried refs in `TargetIVReplanEvidence.carried_target_ivs`; its cards cite those originals.
 
-An explicit `Source = holistic` IV belongs to its exact verification report and cycle without a
-card binding. Its carry Card cell is exactly `holistic`; the reader validates the original subject
-and predecessor chain. It stays in the target open set during dirty-card repair and must be covered
-by the later ordinary IV replan. `VerificationEvidence.holistic_ivs` explicitly identifies these
-empty card bindings; an ordinary IV with no valid card remains invalid. Holistic never assigns all
-cards, closes work, restores round budget, or supplies a card-specific downgrade finding.
+Explicit `Source = holistic` IVs keep their exact report/cycle identity, empty card binding and
+open status through repair and IV replan. Carry uses `Card=holistic`, validated against the original
+and predecessor chain. Ordinary missing-card IVs refuse. Holistic cannot cover a verified-card
+downgrade, close work or restore round budget.
 
 A naming cell may hold refs, IDs, and the punctuation joining them only; no descriptive word.
 `holistic / IMPL-4` is prose, not a naming cell; write `IMPL-4`. This fail-safe rule deliberately does not diagnose the offending cell. Before

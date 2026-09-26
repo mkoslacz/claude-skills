@@ -142,6 +142,14 @@ def _rows(text: str) -> list[tuple[str, ...]]:
     return rows
 
 
+def _feedback_source(sources: Sequence[str], feedback: object) -> bool:
+    from tools.round_close import canonical_ref
+
+    return len(sources) == 1 and canonical_ref(sources[0]) == canonical_ref(
+        str(feedback)
+    )
+
+
 def _is_ledger(text: str) -> bool:
     return (
         re.search(r"^# [^\n]*\bledger\b", text, re.MULTILINE | re.IGNORECASE)
@@ -200,7 +208,7 @@ def admit(
         if len(source) != 3 or (
             round_close.canonical_ref(source[0])
             != round_close.canonical_ref(guide_path)
-            and replan_source != [feedback]
+            and not _feedback_source(replan_source, feedback)
         ):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: feedback is not this guide's exact verification head"
@@ -256,7 +264,7 @@ def admit(
             sources = round_close.BACKTICKED.findall(
                 round_close._field(guide_text, "Source") or ""
             )
-            if feedback == "initial" or sources != [feedback]:
+            if feedback == "initial" or not _feedback_source(sources, feedback):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: another guide cannot restart this cycle; require the admitted verification replan"
                 )
@@ -333,7 +341,7 @@ def admit(
             sources = round_close.BACKTICKED.findall(
                 round_close._field(guide_text, "Source") or ""
             )
-            if feedback == "initial" or sources != [feedback]:
+            if feedback == "initial" or not _feedback_source(sources, feedback):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: another guide cannot restart this cycle; require the admitted verification replan"
                 )
@@ -577,7 +585,16 @@ def _pending_row_owner(
             not artifact.verifications
             or artifact.errors
             or len(sources) != 3
-            or round_close.canonical_ref(sources[0]) != round_close.canonical_ref(guide)
+            or (
+                round_close.canonical_ref(sources[0])
+                != round_close.canonical_ref(guide)
+                and not _feedback_source(
+                    round_close.BACKTICKED.findall(
+                        round_close._field(source, "Source") or ""
+                    ),
+                    row[1],
+                )
+            )
         ):
             return False
     if int(row[3]) > int(row[2]):

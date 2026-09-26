@@ -104,19 +104,7 @@ gate bounds, overlays, workspace/commit rule, and requested return format. The t
 this protocol path and digest; it never maintains another procedure. Sequential fallback consumes the
 same protocol and packet admission rather than maintaining another worker procedure.
 
-`wave_driver.py` generates the sole structured `Test scope`: card IDs, owned files,
-affected modules/targeted reproductions, and `final-integration` as whole-tree owner.
-Quoted card baselines, hazards and project-wide gate instructions are requirements for that
-checkpoint, not permission for each writer to run them. Missing fast/wave lanes keep the
-writer scoped; unavailable targeted execution is reported to integration. Full gates and
-independent verification retain their existing rules, including safe evidence reuse.
-
-Transported writer calls carry `writer_dispatch` (base, brief path, test scope). The public
-`round_evidence.py declare` path and Codex wave preflight regenerate the entire brief and
-compare the actual launch prompt, so an appended override, altered scope, stale prefix or
-later native wrapper refuses before admission. Native generated wrappers bind the exact
-brief SHA-256 and require the worker to refuse changed bytes. Regenerate briefs for later
-repairs; never append a second task/test suffix or author launch prompts by hand.
+For writer generation/admission, apply `execution-cost-controls.md` → `Writer test scope`.
 
 ## Read-only agent class
 

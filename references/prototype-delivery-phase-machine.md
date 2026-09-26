@@ -237,10 +237,9 @@ verification head; an older IV is projected there by its original exact ref in C
 never re-emitted. `TargetIVReplanEvidence.carried_target_ivs` binds that projection. Admission
 replaces the guide, target cards and local verification chain, but spends no round until
 `begin_implementation_attempt` admits that guide's `/start-impl`. Open IVs then block further
-same-guide implementation; the ordering never drops their required replan. Explicit holistic IVs
-follow this same path with an empty card binding and their exact original report identity. They
-remain target-open even if all cards verify; only the subsequent IV plan creates their repair cards.
-A holistic IV cannot satisfy the named-card requirement for downgrading a verified card.
+same-guide implementation; the ordering never drops their required replan. Explicit holistic IVs follow the same path:
+empty card binding, exact original ref, still open even when all cards verify (see
+`review-lifecycle.md`).
 
 One finite direct-origin route lets that first target-IV guide retain the OP needed for direct
 Markdown closure without adding a second guide root. Its frozen evidence names exactly the current

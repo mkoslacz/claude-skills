@@ -1854,6 +1854,8 @@ def validate_direct_record(
 
 
 def _cli(argv: list[str] | None = None) -> int:
+    from tools.inner_redispatch import InnerRedispatchError
+
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--preflight", type=Path, help="normalized launch-call inventory JSON file"
@@ -1925,7 +1927,7 @@ def _cli(argv: list[str] | None = None) -> int:
             end="",
         )
         return 0
-    except (OSError, ProtectedAdmissionError) as error:
+    except (OSError, ProtectedAdmissionError, InnerRedispatchError) as error:
         print(f"BLOCKED: {error}", file=sys.stderr)
         return 1
 

@@ -476,6 +476,32 @@ class InnerRedispatchTests(unittest.TestCase):
                 request=self.request(),
             )
 
+    def test_replan_feedback_alias_also_preserves_pending_cost_admission(self) -> None:
+        folder = self.root / "docs" / "plumbrule" / "impl-guides"
+        folder.mkdir(parents=True)
+        report = folder / "prior-verify-report-20260926-1200.md"
+        report.write_text(
+            "**Source:** `docs/impl-guides/old-guide.md`, `docs/impl-guides/impl.md`, `none`\n\n## Card verification\n\n| Card | Status |\n|---|---|\n| docs/impl-guides/old-guide.md#IMPL-1 | verified |\n"
+        )
+        guide = folder / "replan-guide.md"
+        guide.write_text(
+            "**Source:** `docs/impl-guides/prior-verify-report-20260926-1200.md`\n"
+            + self.guide.read_text()
+        )
+        (self.root / "cycle.md").write_text(
+            "# Cycle\n\n**First guide:** `docs/impl-guides/old-guide.md`\n"
+        )
+        self.commit()
+        result = budget.admit(
+            root=self.root,
+            guide=guide,
+            wave=1,
+            agents=["Agent 1"],
+            request=self.request(feedback=report.relative_to(self.root).as_posix()),
+        )
+        self.assertEqual(result["used"], 0)
+        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+
     def test_pending_exception_rejects_unrelated_bytes_and_forged_ownership(
         self,
     ) -> None:
@@ -530,6 +556,16 @@ class InnerRedispatchTests(unittest.TestCase):
         with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1"):
             preflight_and_launch(inventory, lambda route: launched.append(route))
         self.assertEqual(len(launched), 1)
+
+        from tools.protected_runtime_record import _cli
+
+        path = self.root / "native-launch.json"
+        path.write_text(json.dumps(inventory))
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error):
+            self.assertEqual(_cli(["--preflight", str(path)]), 1)
+        self.assertTrue(error.getvalue().startswith("BLOCKED: INNER_REDISPATCH"))
+        self.assertNotIn("Traceback", error.getvalue())
 
     def test_cli_dry_run_and_errors(self) -> None:
         request = self.root / "request.json"

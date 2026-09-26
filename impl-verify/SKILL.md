@@ -609,9 +609,8 @@ Carry every still-open earlier IV by its original exact reference in `## Carried
 |---|---|
 | exact original report#IV-ID | exact guide#IMPL-ID |
 
-For a finding emitted with exact `Source = holistic`, write `holistic` in the carry table's
-Card cell; retain its original report ref without inventing an IMPL binding. It stays open through
-dirty-card repair and enters the later IV replan. It cannot license a verified-card downgrade.
+Carry explicit `Source = holistic` with `Card=holistic` and its original ref. It stays open through
+repair into IV replan, without an IMPL binding; it cannot justify a verified-card downgrade.
 
 Retain these refs in Handoff Scope. Do not re-emit them in Findings or Expected effects. Use the
 guard's canonical identities for historical explicit copies; preserve their occurrence provenance.
