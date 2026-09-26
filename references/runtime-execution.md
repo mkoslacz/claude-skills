@@ -268,66 +268,9 @@ delivery is the ledger's business, not this rule's. This paragraph, together wit
 
 ### Native Codex writer transport
 
-A native subtask of the current Codex host is not delegation to another runtime. Select it from
-the session's exposed tools when it provides explicit model/effort and readable native execution
-records. An ordinary continuation request supplies the cost constraint;
-the skill resolves transport and all tier coordinates. It does not ask for a new technical permission
-to call a native child. Cross-runtime delegation scope applies only when runtime families differ.
-
-The cost constraint preserves the advisory resolver for economy, standard/default, promotions,
-high and protected verification. A missing required model never promotes or demotes a card.
-
-For the measured `collaboration.spawn_agent` surface, record this invocation's exposed capabilities
-in the round's ephemeral evidence directory. This is a snapshot of tool instructions, not an API
-catalogue response. Never copy `model/list` into it or claim it proves CLI availability:
-
-```json
-{
-  "schema": "codex-native-capabilities-v1",
-  "tool": "collaboration.spawn_agent",
-  "selectors": ["model", "reasoning_effort"],
-  "fork_turns": "none",
-  "models": {"<exact exposed model>": ["<accepted efforts, weakest to strongest>"]},
-  "evidence": "parent-call-and-child-rollout",
-  "parent_record": "<absolute current parent rollout path>",
-  "child_records": "<absolute readable native rollout directory>"
-}
-```
-
-Use the current parent session identity to locate its exact rollout; corroborate `session_meta.id`
-and `cwd`, never select another task by recency. Record all exposed models/efforts, without aliases.
-If selectors, the parent log or access to child rollouts are missing, stop before dispatch and
-reservation with that precise cause. Unsupported native tool shapes need an adapter; do not
-invent an argv, parent call, child return or catalogue. The current adapter supports fresh children
-with `fork_turns=none`; full-history forks do not accept coordinate overrides on this surface.
-
-Run the existing `wave_driver.py prepare <guide> <wave> <base> --native-capabilities <snapshot>`
-with the same cycle budget and repair arguments as other transports. It checks capabilities,
-shared-workspace HEAD, disjoint ownership, tier/profile, exact generated brief/test scope and
-budget, then writes the pre-launch declaration and reserves the existing ledger once.
-It emits `launch.native.json`: pass each exact `arguments` object to its named host tool.
-Do not route this JSON through CLI or the Claude Workflow script. No model is launched by prepare.
-
-Collect each child through the native wait tool. Locate its own rollout by the returned task path
-and parent identity, then run `round_evidence.py bind-native --declaration <tier-resolution.json>
---agent <plan agent> --child-record <rollout>`. The binding re-reads the pre-launch declaration,
-actual parent call and matched tool return, child lineage, native `git.commit_hash` start HEAD,
-accepted model/effort and terminal turn.
-The native runtime-visible task name binds the generated brief, card/test scope, base and pair.
-Desktop may encrypt the message body at rest: the adapter compares readable bodies exactly and
-does not claim to decrypt encrypted bodies; selectors and task identity remain independently
-visible. This is execution evidence, never the child's self-report of its tier.
-
-Use ordinary `capture --runtime codex --record <generated binding path>` for each terminal writer.
-Native agents share the parent's checkout and write only disjoint owned paths; they never commit,
-spawn descendants or accept another task in the same declaration. Wait for every writer before
-committing. Capture preserves each writer's owned bytes and original declared launch base. Commit
-each captured output verbatim in its own commit, followed by the separate integration/report/ledger
-commit. Re-capture on the clean checkout. Collection derives each writer's exact producing
-parent/commit interval downstream of its launch base; the unchanged provenance validator checks
-the entire difference of each commit and their complete union. Unowned changes, a combined writer
-commit, missing terminal evidence or a changed pair refuse collection. Continue through ordinary
-tier-honouring, draft readiness and independent-verifier admission. This adds no lifecycle state.
+For native writers, read `references/codex-native-writer.md` on demand. It specifies capabilities,
+prepare/bind/capture/collect and execution evidence.
+Native children stay in the host runtime; a model/cost constraint is not cross-runtime delegation.
 
 ### Draft report preflight
 
@@ -741,26 +684,17 @@ Inspect what this session actually exposes, in this order:
      `effort` — and `Workflow` — per-agent `model` **and** `effort`, plus deterministic
      orchestration, gated on an explicit user opt-in to multi-agent orchestration. Both `agent()`
      options are optional there and inherit the session when omitted; a protected launch passes both.
-   - Codex today exposes `multi_agent_v1__spawn_agent` — per-agent model and effort selectors, and
-     no workspace-isolation parameter — whose terminations `multi_agent_v1__wait_agent` collects.
-     Both names are measured in this repository rather than invented: they appear in the
-     `docs/learnings/session-learnings-20260829-1450-travelio-rw.md` and
-     `docs/learnings/session-learnings-20260829-1502-travelio-gate-report-chain.md`
-     retrospectives, and in this delivery's chapter-1 implementation report
-     `docs/impl-guides/merged-review-v5-impl-guide-20260901-1244-impl-report-20260901-1411.md`.
-     That report also records the limit to carry across: the call did not expose the model the
-     orchestrating session was itself running at, so the model half fell to that session's default
-     and was written down as a resolution instead of being left unsaid.
+   - Codex exposes per-agent model and effort selectors without workspace isolation. The measured
+     native surface is `collaboration.spawn_agent` / `collaboration.wait_agent`; older sessions
+     exposed `multi_agent_v1__spawn_agent` / `multi_agent_v1__wait_agent`. Verify the live names,
+     selectors and native record access; follow `### Native Codex writer transport`. A child
+     catalogue never proves CLI availability or the parent session's own model/effort.
    - any other runtime exposes its own equivalents, and this file names none of them: enumerate
      the session's callable tools, record the three selectors per call exactly as above, and name
      in the implementation report the call actually used.
 
-   Naming a launch call does not reopen this file's opening rule against vendor model names. A
-   model name is a **value this file hands the runtime**: a stale one is sent, resolves a card one
-   rung below its calibrated combination, and the report still reads as compliant. A launch call
-   name is only a **string the session matches its own live enumeration against**: step (1) stays
-   the authority, a stale call name matches nothing, and the session falls back to enumerating
-   rather than to a wrong answer.
+   Launch-call names are examples matched against live enumeration, never model calibration.
+   A stale name requires fresh enumeration, not a guessed replacement.
 2. **The install path this skill was loaded from** — `~/.claude/skills/…` or `~/.codex/skills/…`.
    Corroborating evidence only; a symlinked skill can be read from either.
 3. **The repository's entry file** is not a runtime signal here. This toolkit ships both `CLAUDE.md`
