@@ -5,8 +5,8 @@ This procedure extends `runtime-execution.md`; the existing ledger and execution
 
 ### Internal redispatch bound
 
-A formal round also has a finite **internal redispatch limit**: default **1** additional
-hunt→repair cycle per implementation attempt. The guide's final Execution plan may explicitly
+Each formal cycle attempt has an **internal redispatch limit**: default **1** additional
+hunt→repair cycle. The guide's final Execution plan may explicitly
 set `**Internal redispatch limit:** 0` through `9`; omission on an existing guide means 1.
 This counts additional whole-scope review/repair batches, including a repair without a hunt.
 It excludes each planned wave's first dispatch, its declared integration checkpoint, and a
@@ -24,8 +24,7 @@ Before dispatch, supply `execution_budget` in the existing call/context; both wa
 `feedback` is `initial` only before this guide's first verification, otherwise the same exact
 verification head admitted by repair-preflight. `kind` is `planned`, `hunt`, `repair`, or
 `integration`; extra cycles start at 1. The request is launch input, not a state store.
-The existing committed cycle ledger (or the existing standalone execution report naming the
-guide) owns the visible `## Internal dispatch cost` table. `tools/inner_redispatch.py` locks that
+The existing committed cycle ledger owns the visible `## Internal dispatch cost` table. `tools/inner_redispatch.py` locks that
 file, appends each reservation and stages only that record before launch; its event ID joins
 the existing receipt's `launch` events. Resume compares both HEAD and index, so a restored file
 cannot erase a reservation. Aborted reservations stay spent. Keep this section last and commit
@@ -34,9 +33,12 @@ other pending changes still refuse. Never create a second ledger or remove
 rows to make a new session, directory, dispatch ID, or edited limit regain budget.
 
 `round_evidence.py declare` reserves actual writer batches; the native and Codex wave preparers
-check before provisioning, and Codex checks before catalogue access. All transported writer launches require the record, including legacy standalone guides;
-standalone execution uses its existing report naming the exact guide. A protected guide-based hunt also needs this request and consumes
-one reservation; formal `/impl-verify` and `/outcome-review` retain their existing admission.
+check before provisioning, and Codex checks before catalogue access. Every writer launch and
+protected hunt bound to a real `Parent cycle` requires this request; omitting the plan limit
+still means 1. Absent parent or `none` / `none — standalone goal` means standalone execution,
+which retains its existing launch path without a mandatory budget record. A final immutable
+implementation report is never a mutable cost ledger. Formal `/impl-verify`, `/outcome-review`
+and validated terminal/historical-reader roles retain their existing admission.
 Native protected launch inventories carry the same metadata as `execution_context`;
 `protected_runtime_record.preflight_and_launch` checks and reserves before invoking the transport.
 For a native protected batch launched outside that callback, call `tools/inner_redispatch.py --root . --guide <guide> --wave <N>

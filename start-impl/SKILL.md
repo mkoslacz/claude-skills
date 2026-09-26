@@ -226,7 +226,7 @@ prepare-next. Each delegated step reads its exit status and stops at the first f
 Reclaim only this wave's clean, unlocked worktrees inside its declared root, whose HEAD is
 an ancestor of the integration commit; report retained worktrees with the reason.
 
-Supply `--execution-budget` per `references/runtime-execution.md` → `Internal redispatch bound`.
+For cycle guides, supply `--execution-budget` per `references/runtime-execution.md` → `Internal redispatch bound`.
 Use generated `writer_dispatch` unchanged. Missing fast/wave lanes never authorize whole-suite
 writers. Repairs also take `--cards`, `--verification`, `--measurement-repairs`, `--attempt-context`.
 

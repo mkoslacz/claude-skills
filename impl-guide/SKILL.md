@@ -571,6 +571,7 @@ Anything slicing this section anchors `## Execution plan` at a line start and ta
 occurrence** — `rindex` over the anchored marker, never a bare search: a card that quotes the
 heading sits earlier in the guide, so an unanchored or first-occurrence slice returns that card's
 body as the plan and every agent line, wave and relation read out of it belongs to the wrong text.
+Use the redispatch-limit field only for cycle guides.
 
 ```markdown
 ## Execution plan

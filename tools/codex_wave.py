@@ -387,7 +387,6 @@ def prepare_wave(
         agents=[agent.plan.name for agent in wave_agents],
         request=execution_budget,
         reserve=False,
-        required=True,
     )
     prompts = _read_prompts(
         prompt_files,
@@ -745,7 +744,6 @@ def execute_wave(
         agents=[agent.plan.name for agent in agents],
         request=execution_budget,
         reserve=False,
-        required=True,
     )
     path = control_socket() if socket_path is None else socket_path
     catalogue = read_live_catalogue(path, min(timeout, 30))

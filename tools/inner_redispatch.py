@@ -158,11 +158,34 @@ def _is_ledger(text: str) -> bool:
     )
 
 
+def _parent_cycle(guide: str) -> str | None:
+    value = _field(guide, "Parent cycle")
+    if value is None or value.casefold() in {"none", "none — standalone goal"}:
+        return None
+    return value
+
+
 def requires_budget(guide: str) -> bool:
-    """Cycle launches always bind cost; standalone opt-in uses its existing report."""
+    """Formal cycle launches bind cost even when the plan omits its limit field."""
+    return _parent_cycle(guide) is not None
+
+
+def _mutable_standalone_record(path: str, text: str) -> bool:
+    from tools.report_preflight import _guard
+
+    guard = _guard()
+    try:
+        role, _shape, _reason = guard._classify_lifecycle(path, text, committed=True)
+    except ValueError:
+        return False
     return (
-        _field(guide, "Parent cycle") is not None
-        or "**Internal redispatch limit:**" in guide
+        role == guard.StagedRole.UNKNOWN
+        and re.search(
+            r"^(?:# Terminal\b|\*\*Live register:\*\*)",
+            text,
+            re.MULTILINE | re.IGNORECASE,
+        )
+        is None
     )
 
 
@@ -246,14 +269,14 @@ def admit(
     committed = _git(root, "show", f"HEAD:{record}", optional=True)
     if not committed:
         raise InnerRedispatchError(
-            "INNER_REDISPATCH: use an existing committed ledger or execution report"
+            "INNER_REDISPATCH: use an existing committed ledger or mutable execution record"
         )
     indexed = _git(root, "show", f":{record}", optional=True)
     if not indexed:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: execution record is missing from the Git index"
         )
-    parent = _field(guide_text, "Parent cycle")
+    parent = _parent_cycle(guide_text)
     if parent is not None:
         parent_text = _git(
             root, "show", f"HEAD:{_relative(root, parent)}", optional=True
@@ -293,10 +316,15 @@ def admit(
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: cycle has another execution ledger; retain its original record identity"
                 )
-    elif guide_path not in committed:
-        raise InnerRedispatchError(
-            "INNER_REDISPATCH: execution report names another guide"
-        )
+    else:
+        if not _mutable_standalone_record(record, committed):
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: immutable lifecycle artifact cannot be an execution cost record"
+            )
+        if guide_path not in committed:
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: execution record names another guide"
+            )
     from tools import tier_honouring
 
     owners = {
@@ -547,7 +575,7 @@ def _pending_row_owner(
         or int(row[2]) != limit_from_plan(source)
     ):
         return False
-    parent = _field(source, "Parent cycle")
+    parent = _parent_cycle(source)
     if parent is not None:
         if not _is_ledger(original) or _field(original, "Cycle plan") != parent:
             return False
@@ -571,7 +599,7 @@ def _pending_row_owner(
                 and _field(other, "Cycle plan") == parent
             ):
                 return False
-    elif guide not in original:
+    elif guide not in original or not _mutable_standalone_record(record, original):
         return False
     if row[1] != "initial":
         from tools.report_preflight import _guard
@@ -707,7 +735,9 @@ def protected_hunt(metadata: Mapping[str, Any], *, reserve: bool) -> None:
             implementations.append(str(source))
         if artifact.verifications:
             verifications.append(str(source))
-        if "\n## Execution plan" in text and requires_budget(text):
+        if "\n## Execution plan" in text and (
+            requires_budget(text) or metadata.get("execution_budget") is not None
+        ):
             guides.append(source)
     tokens = instruction.split()
     if (

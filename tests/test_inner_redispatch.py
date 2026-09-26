@@ -299,6 +299,97 @@ class InnerRedispatchTests(unittest.TestCase):
             )
         self.assertFalse((self.root / "runs").exists())
 
+    def test_standalone_native_prepare_declares_without_an_execution_record(
+        self,
+    ) -> None:
+        from tests.test_wave_driver import LAUNCHABLE_GUIDE
+
+        runs = tempfile.TemporaryDirectory()
+        self.addCleanup(runs.cleanup)
+        self.ledger.unlink()
+        (self.root / "cycle.md").unlink()
+        for index, parent in enumerate((None, "none", "none — standalone goal")):
+            with self.subTest(parent=parent):
+                self.guide.write_text(
+                    (f"**Parent cycle:** {parent}\n\n" if parent else "")
+                    + LAUNCHABLE_GUIDE.replace(
+                        "## Execution plan",
+                        "## Execution plan\n\n**Internal redispatch limit:** 1",
+                    )
+                )
+                self.commit()
+                prepared = wave_driver.prepare(
+                    root=self.root,
+                    guide=self.guide,
+                    wave=1,
+                    base=self.git("rev-parse", "HEAD"),
+                    records_root=Path(runs.name),
+                    run_id=f"initial-{index}",
+                )
+                self.assertEqual(prepared["tier_resolution_exit"], 0)
+                self.assertEqual(
+                    len(
+                        json.loads(Path(prepared["tier_resolution"]).read_text())[
+                            "agents"
+                        ]
+                    ),
+                    2,
+                )
+                self.assertFalse(self.ledger.exists())
+                self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_standalone_codex_prepare_needs_no_post_implementation_record(self) -> None:
+        from tests.test_codex_wave import WaveFixture, git
+        from tests.test_launch_preconditions import model_catalogue_fixture
+
+        fixture = WaveFixture(self)
+        (fixture.root / "docs/cycle-state/execution.md").unlink()
+        fixture.guide.write_text(
+            "**Parent cycle:** none — standalone goal\n\n" + fixture.guide.read_text()
+        )
+        git(fixture.root, "add", "-A")
+        git(fixture.root, "commit", "-qm", "standalone initial guide")
+        fixture.base = git(fixture.root, "rev-parse", "HEAD")
+        fixture.refresh_prompts()
+        prepared = codex_wave.prepare_wave(
+            root=fixture.root,
+            guide=fixture.guide,
+            wave=1,
+            base=fixture.base,
+            catalogue=model_catalogue_fixture(),
+            records=fixture.records,
+            worktrees=fixture.worktrees,
+            prompt_files=fixture.prompts[:2],
+        )
+        self.assertEqual(len(prepared.agents), 2)
+        self.assertTrue(prepared.declaration.exists())
+        self.assertEqual(git(fixture.root, "status", "--porcelain"), "")
+
+    def test_standalone_can_opt_into_an_existing_mutable_execution_record(
+        self,
+    ) -> None:
+        self.guide.write_text(
+            self.guide.read_text().replace("`cycle.md`", "none — standalone goal")
+        )
+        self.ledger.write_text("# Execution\n\nSource guide: `guide.md`\n")
+        self.commit()
+        self.assertFalse(budget.requires_budget(self.guide.read_text()))
+        self.assertTrue(self.admit(self.request())["reserved"])
+        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        metadata = {
+            "protected_dispatch": {
+                "root": str(self.root),
+                "source_paths": ["guide.md"],
+                "instruction": "/redo-code-review guide.md",
+            },
+            "execution_budget": self.request("hunt", 1),
+        }
+        budget.protected_hunt(metadata, reserve=True)
+        self.admit(self.request("repair", 1))
+        metadata["execution_budget"] = self.request("hunt", 2)
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1"):
+            budget.protected_hunt(metadata, reserve=False)
+
     def test_codex_prepare_refuses_before_provisioning_or_models(self) -> None:
         with (
             patch.object(codex_wave, "_validate_source"),
@@ -319,6 +410,26 @@ class InnerRedispatchTests(unittest.TestCase):
             )
         prompts.assert_not_called()
         cut.assert_not_called()
+
+    def test_standalone_refuses_immutable_report_or_terminal_snapshot_as_cost_record(
+        self,
+    ) -> None:
+        self.guide.write_text(
+            self.guide.read_text().replace("`cycle.md`", "none — standalone goal")
+        )
+        for text in (
+            "**Source:** `guide.md`\n\n## Card results\n\n| Card | Status |\n|---|---|\n| guide.md#IMPL-1 | implemented |\n",
+            "# Terminal ledger\n\n**Live register:** `execution.md`\nGuide: `guide.md`\n",
+        ):
+            with self.subTest(text=text):
+                self.ledger.write_text(text)
+                self.commit()
+                with self.assertRaisesRegex(
+                    budget.InnerRedispatchError, "immutable lifecycle artifact"
+                ):
+                    self.admit(self.request())
+                self.assertEqual(self.ledger.read_text(), text)
+                self.assertEqual(self.git("status", "--porcelain"), "")
 
     def test_initial_cannot_restart_after_a_spent_legacy_attempt(self) -> None:
         self.ledger.write_text(

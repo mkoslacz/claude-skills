@@ -10,7 +10,7 @@ dirty repair attempt count separately, while a clean outcome does not.
 
 ### Internal redispatch bound
 
-For writer/hunt launches, follow `references/execution-cost-controls.md` → `Internal redispatch bound`:
+For writer/hunt launches in a cycle, follow `references/execution-cost-controls.md` → `Internal redispatch bound`:
 default one extra hunt→repair per attempt; exhaustion leads to formal verification if ready, else BLOCKED.
 
 ## Task-class routing policy

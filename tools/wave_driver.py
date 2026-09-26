@@ -784,7 +784,6 @@ def prepare(
         agents=[agent.plan.name for agent in agents],
         request=execution_budget,
         reserve=False,
-        required=True,
     )
     repeated = repeated_card_headings(
         text, [card for agent in agents for card in agent.plan.cards]

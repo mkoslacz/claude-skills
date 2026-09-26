@@ -2392,12 +2392,6 @@ def read_calls(path: Path) -> list[Mapping[str, Any]]:
     if not isinstance(calls, list) or not all(isinstance(c, dict) for c in calls):
         raise RoundEvidenceError("launch calls must be an array of objects")
     for call in calls:
-        if call.get("agent") is not None and not isinstance(
-            call.get("execution_budget"), Mapping
-        ):
-            raise RoundEvidenceError(
-                "INNER_REDISPATCH: transported writer needs execution_budget"
-            )
         entry = registered_runtime(call.get("runtime"))
         if entry.pair_source != "argv":
             continue
