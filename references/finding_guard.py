@@ -3597,11 +3597,13 @@ def _retained_script(content: str) -> bool:
     # only data, although Python also parses it as an assignment.
     if re.fullmatch(r"exit=[0-9]{1,3}\s*", stripped):
         return False
-    if stripped.startswith("#!") or re.match(
+    # Shell comments may precede the first command; keep shebangs significant.
+    shell_prefix = re.sub(r"\A(?:#(?!!)[^\n]*(?:\n|$)[ \t\r\n]*)+", "", stripped)
+    if shell_prefix.startswith("#!") or re.match(
         r"(?:set\s+-[A-Za-z]|(?:export|readonly)\s+[A-Za-z_]\w*=|"
         r"(?:echo|printf|exec|eval|source|curl|wget|chmod|rm|cp|mv|mkdir|touch|"
         r"python[0-9.]*|node|bash|sh|zsh)\s)",
-        stripped,
+        shell_prefix,
     ):
         return True
     try:

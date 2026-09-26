@@ -6278,6 +6278,59 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                 self.assertEqual(plan.gates, GUARD._EXECUTABLE_FULL)
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_retained_gate_plan_cli_preserves_script_class_after_leading_comments(
+        self,
+    ) -> None:
+        cases = (
+            ("payload.txt", "printf 'execution\\n'\n", True),
+            (
+                "payload.txt",
+                "# diagnostic script\nprintf 'execution\\n'\n",
+                True,
+            ),
+            (
+                "payload.txt",
+                "\ufeff  # diagnostic script\r\n\n\t# another comment\r\n"
+                "\tprintf 'execution\\n'\n",
+                True,
+            ),
+            ("capture.json", '{"status": "PASS"}\n', False),
+            ("gate.txt", "# diagnostic output\nPASS\n", False),
+            ("gate.txt", "# diagnostic output\n", False),
+        )
+        for prefix in ("docs/", "docs/plumbrule/"):
+            for name, content, script in cases:
+                with (
+                    self.subTest(prefix=prefix, content=content),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory)
+                    self.init_git(root)
+                    path = f"{prefix}cycle-state/evidence/round-1/{name}"
+                    self.write(root, path, content)
+                    self.git(root, "add", "--", path)
+                    result = subprocess.run(
+                        [
+                            sys.executable,
+                            str(ROOT / "references" / "finding_guard.py"),
+                            "gate-plan",
+                            "--root",
+                            str(root),
+                        ],
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    plan = json.loads(result.stdout)
+                    self.assertEqual(
+                        plan["paths"][0]["role"],
+                        "executable" if script else "retained-evidence",
+                    )
+                    gates = GUARD._EXECUTABLE_FULL if script else GUARD._MARKDOWN_FULL
+                    self.assertEqual(plan["gates"], [gate.value for gate in gates])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_malformed_unsafe_or_oversized_retained_evidence_is_refused(self) -> None:
         for name, content in (
             ("capture.json", "not JSON"),

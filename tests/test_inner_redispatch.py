@@ -700,6 +700,89 @@ class InnerRedispatchTests(unittest.TestCase):
         self.assertTrue(error.getvalue().startswith("BLOCKED: INNER_REDISPATCH"))
         self.assertNotIn("Traceback", error.getvalue())
 
+    def test_declare_refuses_parent_drift_before_standalone_exception(self) -> None:
+        call = {
+            "agent": "Agent 1",
+            "runtime": "claude",
+            "record": "worker.jsonl",
+            "arguments": {"model": "claude-opus-5", "effort": "medium"},
+            "execution_budget": self.request("repair", 1),
+        }
+        round_evidence.declare(self.guide, 1, [call], self.root / "first.json")
+        original = self.guide.read_text()
+        retained = self.ledger.read_bytes(), self.git("show", ":ledger.md")
+        call.pop("execution_budget")
+        output = self.root / "extra.json"
+        for parent in (
+            "**Parent cycle:** none\n",
+            "**Parent cycle:** none — standalone goal\n",
+            "",
+        ):
+            with self.subTest(parent=parent):
+                self.guide.write_text(
+                    original.replace("**Parent cycle:** `cycle.md`\n", parent)
+                )
+                with self.assertRaisesRegex(
+                    round_evidence.RoundEvidenceError,
+                    "guide differs from the committed plan",
+                ):
+                    round_evidence.declare(self.guide, 1, [call], output)
+                self.assertFalse(output.exists())
+                self.assertEqual(
+                    (self.ledger.read_bytes(), self.git("show", ":ledger.md")), retained
+                )
+        self.assertEqual(len(budget._rows(self.ledger.read_text())), 1)
+
+    def test_native_launch_refuses_parent_drift_before_transport(self) -> None:
+        from tools.protected_runtime_record import (
+            preflight_and_launch,
+            REQUIRED_COORDINATES,
+        )
+
+        self.admit(self.request("repair", 1))
+        original = self.guide.read_text()
+        retained = self.ledger.read_bytes(), self.git("show", ":ledger.md")
+        inventory = {
+            "launch_calls": [
+                {
+                    "id": "native-hunt",
+                    "selected": True,
+                    "command": ["agent"],
+                    "selectors": {"model": "explicit", "effort": "high"},
+                    "proves": list(REQUIRED_COORDINATES),
+                }
+            ],
+            "execution_context": {
+                "protected_dispatch": {
+                    "root": str(self.root),
+                    "expected_base": self.git("rev-parse", "HEAD"),
+                    "source_paths": ["guide.md"],
+                    "instruction": "/redo-code-review guide.md",
+                }
+            },
+        }
+        launched = []
+        for parent in (
+            "**Parent cycle:** none\n",
+            "**Parent cycle:** none — standalone goal\n",
+            "",
+        ):
+            with self.subTest(parent=parent):
+                self.guide.write_text(
+                    original.replace("**Parent cycle:** `cycle.md`\n", parent)
+                )
+                with self.assertRaisesRegex(
+                    budget.InnerRedispatchError, "guide differs from the committed plan"
+                ):
+                    preflight_and_launch(
+                        inventory, lambda route: launched.append(route)
+                    )
+                self.assertEqual(launched, [])
+                self.assertEqual(
+                    (self.ledger.read_bytes(), self.git("show", ":ledger.md")), retained
+                )
+        self.assertEqual(len(budget._rows(self.ledger.read_text())), 1)
+
     def test_forged_specialized_roles_cannot_skip_native_hunt_admission(self) -> None:
         from tools.protected_runtime_record import (
             preflight_and_launch,

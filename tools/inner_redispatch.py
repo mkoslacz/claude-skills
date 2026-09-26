@@ -170,6 +170,18 @@ def requires_budget(guide: str) -> bool:
     return _parent_cycle(guide) is not None
 
 
+def read_guide_identity(guide: Path) -> str:
+    """Validate committed identity before considering the standalone exception."""
+    guide = guide.resolve()
+    text = guide.read_text(encoding="utf-8")
+    committed = _git(guide.parent, "show", f"HEAD:./{guide.name}", optional=True)
+    if committed and text != committed:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: guide differs from the committed plan"
+        )
+    return committed or text
+
+
 def _mutable_standalone_record(path: str, text: str) -> bool:
     from tools.report_preflight import _guard
 
@@ -206,7 +218,7 @@ def admit(
     """
     root = root.resolve()
     guide_path = guide.resolve().relative_to(root).as_posix()
-    guide_text = guide.read_text(encoding="utf-8")
+    guide_text = read_guide_identity(guide)
     if request is None and not required and not requires_budget(guide_text):
         return {"required": False}
     if not isinstance(request, Mapping) or set(request) != REQUEST_FIELDS:

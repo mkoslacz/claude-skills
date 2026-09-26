@@ -2683,7 +2683,13 @@ def declare(
     from tools import inner_redispatch
 
     budget_request = inner_redispatch.calls_budget(calls)
-    if budget_request is not None or inner_redispatch.requires_budget(guide_text):
+    try:
+        budget_required = inner_redispatch.requires_budget(
+            inner_redispatch.read_guide_identity(guide)
+        )
+    except inner_redispatch.InnerRedispatchError as error:
+        raise RoundEvidenceError(str(error)) from error
+    if budget_request is not None or budget_required:
         root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
         if isinstance(budget_request, Mapping) and budget_request.get("feedback") != (
             verification or "initial"
