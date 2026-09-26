@@ -55,9 +55,9 @@ Native agents share the parent's checkout and write only disjoint owned paths; t
 spawn descendants or accept another task in the same declaration. Wait for every writer before
 committing. Capture preserves each writer's owned bytes and original declared launch base. Commit
 each captured output verbatim in its own commit, followed by the separate integration/report/ledger
-commit. Re-capture on the clean checkout. Collection derives each writer's exact producing
+commit. Retain the original captures: native capture refuses after HEAD moves from the launch
+base. Collection checks the clean checkout and derives each writer's exact producing
 parent/commit interval downstream of its launch base; the unchanged provenance validator checks
 the entire difference of each commit and their complete union. Unowned changes, a combined writer
 commit, missing terminal evidence or a changed pair refuse collection. Continue through ordinary
 tier-honouring, draft readiness and independent-verifier admission. This adds no lifecycle state.
-

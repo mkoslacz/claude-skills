@@ -2784,6 +2784,7 @@ def capture(
     """Snapshot one writer's exact output at the current checkout state.
 
     The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two. The admission reader compares the collected writer union with the checkout's current ``HEAD``; a stale collection is refused and must be re-captured after the last commit.
+    Native writer captures retain the pre-commit bytes; only integration is re-captured.
     """
     before = tree(root, base)
     native_ownership: list[str] | None = None
@@ -2826,6 +2827,11 @@ def capture(
                     )
                 codex_native.validate_call(call, root)
                 native_ownership = call["writer_dispatch"]["test_scope"]["owned_files"]
+                if head != base:
+                    raise RoundEvidenceError(
+                        "CODEX_NATIVE_HEAD: capture must precede commits; "
+                        "retain the original native capture"
+                    )
         writers = adapter.read_writers(record)["writers"]
         if len(writers) != 1:
             raise RoundEvidenceError(

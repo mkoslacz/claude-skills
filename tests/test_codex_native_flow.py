@@ -291,6 +291,7 @@ class NativeFlowTests(unittest.TestCase):
             snapshot = self.capture(call)
             self.assertEqual(set(snapshot["produced_entries"]), {f"f{i}.py"})
             captures.append(snapshot)
+        writer_heads = []
         for i in range(1, 4):
             git(
                 self.root,
@@ -301,9 +302,16 @@ class NativeFlowTests(unittest.TestCase):
                 "--",
                 f"f{i}.py",
             )
+            writer_heads.append(git(self.root, "rev-parse", "HEAD"))
         writer_head = git(self.root, "rev-parse", "HEAD")
-        admitted_head = self.commit("existing budget reservation")
-        captures = [self.capture(call) for call in self.calls]
+        (self.root / "f1.py").write_text("integration correction\n")
+        admitted_head = self.commit(
+            "integration correction and existing budget reservation"
+        )
+        self.assertEqual(
+            self.capture(self.calls[0], 1)["error"].strip(),
+            "round evidence blocked: CODEX_NATIVE_HEAD: capture must precede commits; retain the original native capture",
+        )
         integration = self.cli(
             round_evidence.main,
             [
@@ -338,8 +346,20 @@ class NativeFlowTests(unittest.TestCase):
                 "ledger.md",
                 "--integration-repair",
                 "ledger.md=existing budget reservation",
+                "--integration-path",
+                "f1.py",
+                "--integration-repair",
+                "f1.py=post-writer integration correction",
                 *capture_args,
             ],
+        )
+        self.assertEqual(
+            next(
+                r["final_head"]
+                for r in collected["receipts"]
+                if r["owner"] == "child-1"
+            ),
+            writer_heads[0],
         )
         collection = self.directory / "collection.json"
         collection.write_text(json.dumps(collected))
@@ -566,11 +586,12 @@ class NativeFlowTests(unittest.TestCase):
         for i, call in enumerate(self.calls, 1):
             self.bind(call, self.fake_spawn(call))
             (self.root / f"f{i}.py").write_text("changed\n")
+        snapshots = [self.capture(call) for call in self.calls]
         head = self.commit("combined output is not a writer interval")
         args = []
-        for i, call in enumerate(self.calls):
+        for i, snapshot in enumerate(snapshots):
             path = self.directory / f"combined-{i}.json"
-            path.write_text(json.dumps(self.capture(call)))
+            path.write_text(json.dumps(snapshot))
             args += ["--capture", str(path)]
         result = self.cli(
             round_evidence.main,

@@ -485,9 +485,10 @@ def writer_dispatch(agent: WaveAgent, brief: Path, base: str) -> dict[str, Any]:
     }
 
 
-def brief_instruction(path: str, digest: str) -> str:
+def brief_instruction(path: str, digest: str, *, native: bool = False) -> str:
+    reader = "" if native else " with the Read tool"
     return (
-        f"Read {path} in full with the Read tool before anything else. "
+        f"Read {path} in full{reader} before anything else. "
         f"Verify its SHA-256 is {digest}; block on mismatch. "
         "That file is your complete brief, including its sole Test scope. "
         "Follow its HEAD precondition, commit-nothing rule and exact return shape. "
@@ -568,7 +569,11 @@ def validate_writer_call(
             )
     else:
         arguments = call.get("arguments")
-        wrapper = brief_instruction(brief, hashlib.sha256(actual.encode()).hexdigest())
+        wrapper = brief_instruction(
+            brief,
+            hashlib.sha256(actual.encode()).hexdigest(),
+            native=call.get("transport") == "native",
+        )
         if call.get("runtime") == "codex" and call.get("transport") == "native":
             from tools import codex_native
 
@@ -870,6 +875,7 @@ def prepare(
         prompt = brief_instruction(
             str(brief_path.resolve()),
             hashlib.sha256(brief_path.read_bytes()).hexdigest(),
+            native=native is not None,
         )
         assigned_tier = agent.plan.assigned_tier
         if assigned_tier is None:  # pragma: no cover - read_wave_agents refuses first
