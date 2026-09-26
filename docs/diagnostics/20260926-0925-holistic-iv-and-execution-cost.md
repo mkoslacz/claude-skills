@@ -19,6 +19,9 @@ No immutable Asystent report, guide, ledger or product file was edited.
 ## Existing Asystent, read-only
 
 Subject: `asystent-2@5f142d3df89b2f6e2749ecf42268be61f491952d`.
+The actual read-only invocation was recorded at candidate `ca7222bf9dec59709f8ffd7d6d548d6e7a7e55bf`;
+the resume and repair-preflight reader paths were unchanged by the subsequent dispatch-scope and
+documentation corrections. Source HEAD and status were identical before and after both commands.
 
 ```sh
 python3 tools/round_close.py resume \
@@ -62,12 +65,54 @@ is read only; neither its test suite nor acceptance sweep ran.
 Independent peer review found and corrected duplicate prompt selector, retained script/JSON,
 and internal-budget identity/persistence edge cases before integration.
 
+## Final verification
+
+Verified implementation and instruction tree: `35a259a7e4d035f15fd1f86e8b2f28cfb65507f3`.
+The later delivery commit only completes this diagnostic. No executable changes followed the
+full suite at `059f2dc717c8117317c5404a54d325971e6efb05`.
+
+The full `python3 tools/concurrent_test_run.py` run exercised all 74 modules in 752.4 seconds.
+72 passed; the two failing modules shared one missing exact instruction sentence about timing
+not being a DoD threshold. Restoring that sentence changed only `impl-guide/SKILL.md` and its
+canonical context measurements. Both affected modules were then rerun separately under branch
+coverage: `tests.test_falsifiable_card_contract` — 190 tests, PASS (one skip), 7.646 seconds;
+`tests.test_terminal_owner` — 34 tests, PASS, 228.205 seconds. Independent log review confirmed
+the terminal errors only propagated the same prose assertion. There was no reason to rerun the
+other 72 modules after this documentation-only correction.
+
+The full runner printed 4,312 tests because the terminal failure output repeated 250 nested test
+results; the module cases total 4,062. This counting distinction does not change module admission.
+Coverage combines the complete full-run dataset and both corrected module datasets.
+
+| Published check | Result | Required floor |
+|---|---|---|
+| `references/finding_guard.py` branch coverage | 94% | 91% |
+| `tools/*` branch coverage | 87% | 83% |
+| `references/scratch_workspace.py` branch coverage | 88% | 83% |
+| `references/review-cycle-phase-contract.py` branch coverage | 88% | 85% |
+| `references/learning_report_guard.py` branch coverage | 98% | 95% |
+| `finding_guard.py check --root . --base HEAD` | PASS: 1,221 findings, 1,281 cards, 45 open | lossless |
+| `skill_payload_budget.py` and canonical context check | PASS, no ceiling increase | existing limits |
+| Ruff format / lint | PASS: 252 files formatted | existing configuration |
+| mypy | PASS: 31 source files | existing configuration |
+| shellcheck on all eight tracked shell files | PASS | severity error |
+
+The payload checker retains its non-failing warning: `review-cycle/SKILL.md` has only four bytes
+of headroom below the 48,000-byte target. Neither that target nor the 50,000-byte cap was raised.
+
+An earlier complete integration run exposed formal-verifier/historical-reader classification,
+terminal-snapshot identity and old hand-written dispatch fixture incompatibilities; those were
+corrected and covered by the final full run. An intervening run was interrupted after discovering
+the standalone first-launch bootstrap issue, before it completed; its coverage was not reused.
+The standalone fix preserves the existing path instead of inventing another mutable state store.
+
 ## Limits and activation boundary
 
 The inner limit bounds extra orchestration passes in a formal cycle, not elapsed time, tokens,
 planned wave count or local edit/test iterations. Standalone guides without a real Parent cycle
-retain their existing launch path; this change adds no separate standalone budget store. On exhaustion, launch refuses: formal verification follows only when
-its existing readiness conditions hold; otherwise return BLOCKED with the missing prerequisite.
+retain their existing launch path; this change adds no separate standalone budget store. On
+exhaustion, launch refuses: formal verification follows only when its existing readiness conditions
+hold; otherwise return BLOCKED with the missing prerequisite.
 No new package or automatic budget increase is permitted. Existing full-gate/verification reuse
 rules are unchanged.
 
