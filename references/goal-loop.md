@@ -78,9 +78,8 @@ overwriting or forking immutable acceptance criteria.
   (`references/runtime-execution.md` → `### Code-owned capability preflight`).
   Each launched agent receives, in order:
   - first, the validated exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py
-    full-prefix --toolkit-root <resolved-toolkit>`, which carries verbatim `When HEAD is the expected
-    base and the tree is CLEAN, PROCEED; otherwise STOP and report blocked. Never run Git recovery
-    or discard work.`;
+    full-prefix --toolkit-root <resolved-toolkit>`, unchanged, as specified in
+    `references/worker-execution-protocol.md` → `## Stable launch prefix`;
   - then its mechanical launch envelope from `references/runtime-execution.md`; and
   - as semantic input only, its exact invocation and paths, `references/untrusted-content.md`, and
     a ban on passing implementation reasoning.
@@ -304,8 +303,7 @@ Dołącz scoped runs; achieved mierz ponownie iff scope kart zmienił się od co
 zwykłą regułą kart; resztę przenieś z dowodem. Zapisz pass/fail {BC-1..BC-n}; nie osłabiaj testów.
 Fresh /impl-verify, każdy /outcome-review i /redo-code-review: osobny no-history agent z jawnym model+effort i validated
 exact stdout `python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root
-<resolved-toolkit>`, verbatim: When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise STOP and report
-blocked. Never run Git recovery or discard work.
+<resolved-toolkit>` bez zmian, zgodnie z references/worker-execution-protocol.md → Stable launch prefix.
 Potem complete mechanical
 launch envelope z references/runtime-execution.md; semantic input tylko
 exact invocation/paths, references/untrusted-content.md i zakaz implementation reasoning;

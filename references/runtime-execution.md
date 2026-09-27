@@ -463,11 +463,11 @@ the proposed tree lacks terminal writer provenance, it refuses the commit and wa
 to finish or collects the missing writer evidence before retrying. The precondition stands beside
 that repair and does not replace it. Once protected measurement starts, the checkout stays frozen.
 
-Every generated worker prompt's mechanical envelope carries this exact sentence verbatim:
-
-```text
-When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise STOP and report blocked. Never run Git recovery or discard work.
-```
+Every generated worker prompt carries the validated exact `full-prefix` stdout specified by
+`references/worker-execution-protocol.md` → `## Stable launch prefix`, before its mechanical
+envelope. Use that generator's recovery contract unchanged; do not maintain a separate literal
+here. Native shared writers require `start-native` PASS; other executors, including protected
+verifiers, require CLEAN. Exact HEAD and the ban on Git recovery or discarding work apply to all.
 
 ## Orchestrating runtime and execution runtime
 
@@ -1075,11 +1075,14 @@ directory-redirection flag (`-C`), so every command handed to an agent is plain 
    before launch. For isolated work, no agent workspace exists until launch; the agent's first
    action there is plain `git rev-parse HEAD`, run inside and reporting its own workspace rather
    than the shared checkout. `tools/launch_preconditions.py` enforces the existing-workspace path.
-3. The worker proceeds only when its reported HEAD equals the expected base and
-   `git status --porcelain` is empty. Any mismatch — a clean ancestor, divergent/ahead HEAD, or
-   unresolved value — and any **dirty** tree **stops** and reports `blocked`. The worker runs no
-   repository-state recovery command and discards no work; the orchestrator must provision a new
-   exact-base checkout before retrying.
+3. Follow the generated recovery contract in `references/worker-execution-protocol.md` →
+   `## Stable launch prefix`. Every worker's reported HEAD must equal the expected base.
+   Native shared writers require the generated `start-native` command to PASS, as specified in
+   `references/codex-native-writer.md`; all other workers require `git status --porcelain` to be
+   empty. Any mismatch — a clean ancestor, divergent/ahead HEAD, or unresolved value — **stops**
+   and reports `blocked`, as does failed native admission or a **dirty** tree for other workers.
+   The worker runs no repository-state recovery command and discards no work; the orchestrator
+   must provision an exact-base checkout for a HEAD mismatch before retrying.
 
 Why mandatory, not just detected: in the 2026-08-02 attempt two of three agents sat at
 `8c86eae` — a lineage-era commit missing the guide and `references/finding_guard.py` — and noticed
