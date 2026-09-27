@@ -499,14 +499,49 @@ def codex_home() -> Path:
     return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
 
 
+CODEX_BINARY_ENVIRONMENT = "PLUMBRULE_CODEX_BINARY"
+
+
 def resolved_codex_path() -> Path:
-    path = codex_home() / "packages/standalone/current/bin/codex"
-    if not path.is_file() or not os.access(path, os.X_OK):
-        raise ValueError(
-            f"managed standalone Codex install not found at {path}\n"
-            "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
-        )
-    return path.resolve()
+    """Select the newest installed CLI, independently of stale daemon state.
+
+    PATH may still begin with the standalone installer's old symlink after npm
+    updates Codex. Compare every unique executable candidate with that managed
+    install; version ties retain PATH order. An explicit deployment pin refuses
+    if absent and never silently selects another installation.
+    """
+    explicit = os.environ.get(CODEX_BINARY_ENVIRONMENT)
+    if explicit:
+        path = Path(explicit).expanduser().resolve()
+        if not path.is_file() or not os.access(path, os.X_OK):
+            raise ValueError(
+                f"CODEX_RUNTIME_UNAVAILABLE: configured binary absent: {path}"
+            )
+        return path
+    wrapper = Path(__file__).with_name("codex").resolve()
+    paths = [
+        Path(directory) / "codex"
+        for directory in os.environ.get("PATH", "").split(os.pathsep)
+        if directory
+    ]
+    paths.append(codex_home() / "packages/standalone/current/bin/codex")
+    candidates: dict[Path, tuple[int, ...]] = {}
+    for path in paths:
+        path = path.expanduser().resolve()
+        if path == wrapper or path in candidates or not path.is_file():
+            continue
+        if not os.access(path, os.X_OK):
+            continue
+        try:
+            version = installed_codex_version(path)
+        except (OSError, ValueError):
+            continue
+        match = re.fullmatch(r"codex-cli (\d+)\.(\d+)\.(\d+)", version)
+        if match is not None:
+            candidates[path] = tuple(map(int, match.groups()))
+    if not candidates:
+        raise ValueError("CODEX_RUNTIME_UNAVAILABLE: no executable Codex installation")
+    return max(candidates, key=lambda path: candidates[path])
 
 
 def installed_codex_version(
@@ -544,6 +579,33 @@ def installed_codex_version(
             "DELEGATED_MODEL_UNREACHABLE: installed codex-cli version is unreadable"
         )
     return result.stdout.strip()
+
+
+def installed_cli_observation(executable: Path, version: str) -> dict[str, Any]:
+    """The launched file observation, distinct from a running server's identity."""
+    executable = executable.resolve()
+    stat = executable.stat()
+    return {
+        "schema": "plumbrule-installed-cli-v1",
+        "binary": str(executable),
+        "version": version,
+        "file_identity": [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns],
+    }
+
+
+def require_installed_cli_observation(recorded: Mapping[str, Any]) -> None:
+    """Admit a nonstandard launcher name only through exact executable evidence."""
+    observation = recorded.get("installed_cli")
+    binary = Path(recorded["binary"])
+    if (
+        not isinstance(observation, Mapping)
+        or observation.get("schema") != "plumbrule-installed-cli-v1"
+        or observation.get("binary") != str(binary.resolve())
+        or observation.get("version") != recorded.get("version")
+        or installed_cli_observation(binary, str(recorded["version"])) != observation
+        or installed_codex_version(binary) != recorded["version"]
+    ):
+        raise ValueError("CODEX_LAUNCHER_IDENTITY: installed CLI observation differs")
 
 
 def require_protected_launch_context(
@@ -690,6 +752,8 @@ def record_launch(
     task_class: str | None = None,
     orchestrator_runtime: str | None = None,
     dispatch_payload_binding: Mapping[str, Any] | None = None,
+    runtime_identity: Mapping[str, Any] | None = None,
+    catalogue: Mapping[str, Any] | None = None,
 ) -> None:
     """Record the argv this process dispatches, then declare before dispatch.
 
@@ -729,8 +793,20 @@ def record_launch(
         require_protected_launch_context(
             context, orchestrator_runtime, execution_runtime="codex"
         )
-    binary = resolved_codex_path()
-    version = installed_codex_version(binary)
+    if runtime_identity is None:
+        binary = resolved_codex_path()
+        version = installed_codex_version(binary)
+    else:
+        from tools.codex_runtime import require_catalogue_runtime
+
+        if catalogue is None:
+            raise ValueError("CODEX_CATALOGUE_RUNTIME: live catalogue required")
+        require_catalogue_runtime(catalogue, runtime_identity)
+        binary = Path(runtime_identity["binary"])
+        version = str(runtime_identity["version"])
+        Path(metadata["catalogue"]).write_text(
+            json.dumps(catalogue, indent=2) + "\n", encoding="utf-8"
+        )
     launcher: dict[str, Any] = {
         "argv": argv,
         "route": route,
@@ -738,6 +814,15 @@ def record_launch(
         "version": version,
         "fallback": fallback,
     }
+    if runtime_identity is not None:
+        launcher["execution_runtime"] = dict(runtime_identity)
+    else:
+        launcher["installed_cli"] = installed_cli_observation(binary, version)
+    if runtime_identity is None and route == "app-server":
+        launcher["execution_runtime"] = {
+            "transport": "existing-daemon",
+            "version": None,
+        }
     call: dict[str, Any] = {
         "runtime": "codex",
         "record": metadata["record"],
@@ -841,22 +926,48 @@ def codex_launcher_main(argv: list[str] | None = None) -> int:
 
 
 def _codex_preflight_main(argv: list[str]) -> int:
+    from contextlib import closing
+
+    from tools.codex_runtime import FreshAppServer, require_catalogue_runtime
+
     parser = argparse.ArgumentParser(prog="launch_preconditions.py codex-preflight")
     parser.add_argument(
         "--catalogue",
         type=Path,
-        required=True,
-        help="current dispatch's complete model/list JSON",
+        help="optional prior catalogue; a bound installation must match, availability is always queried live",
     )
     parser.add_argument("--model", required=True)
     parser.add_argument("--effort", required=True)
     args = parser.parse_args(argv)
     try:
+        expected: Mapping[str, Any] | None = None
+        if args.catalogue is not None:
+            supplied = json.loads(args.catalogue.read_text())
+            if not isinstance(supplied, Mapping):
+                raise ValueError(
+                    "CODEX_CATALOGUE_RUNTIME: supplied catalogue is unreadable"
+                )
+            if "runtime" in supplied:
+                expected = supplied["runtime"]
+                if not isinstance(expected, Mapping):
+                    raise ValueError(
+                        "CODEX_CATALOGUE_RUNTIME: supplied binding is unreadable"
+                    )
+                require_catalogue_runtime(supplied, expected)
         executable = resolved_codex_path()
-        version = installed_codex_version(executable)
-        codex_preflight(
-            version, json.loads(args.catalogue.read_text()), args.model, args.effort
-        )
+        with closing(FreshAppServer(executable, 30)) as client:
+            client.initialize()
+            runtime = client.runtime_identity()
+            if expected is not None and any(
+                expected.get(field) != runtime[field]
+                for field in ("binary", "version", "server_version")
+            ):
+                raise ValueError(
+                    "CODEX_CATALOGUE_RUNTIME: supplied catalogue names another installation"
+                )
+            catalogue = client.collect_catalogue()
+            require_catalogue_runtime(catalogue, runtime)
+            codex_preflight(runtime["version"], catalogue, args.model, args.effort)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(
             f"delegated preflight blocked before launch: model {args.model!r}: {error}",
@@ -867,8 +978,13 @@ def _codex_preflight_main(argv: list[str]) -> int:
         json.dumps(
             {
                 "status": "ready",
-                "version": version,
+                "version": runtime["version"],
                 "binary": str(executable),
+                "runtime": runtime,
+                "catalogue": catalogue,
+                "availability_source": "fresh model/list from the selected executable",
+                "dispatch_requires_fresh_recheck": True,
+                "model_turns_started": 0,
                 "model": args.model,
                 "effort": args.effort,
             }

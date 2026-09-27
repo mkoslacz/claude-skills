@@ -18,6 +18,24 @@ the target repository and current working directory. `--repo` names that target;
 are validated target-repository-relative paths. Callers never construct the workspace, open its
 low-level context, execute the child runner directly, or own a probe subprocess.
 
+For a protected Codex verifier, the generated dispatch supplies the closed
+`plumbrule_workspace` tool. Its `run-probes` action invokes this same managed helper
+on the host with the admitted source, exact base and fresh verifier owner pinned by
+the launcher. This is the supported bridge across Codex's globally read-only shell:
+the model never receives source or shared Git write access, and the helper's child
+still runs inside its own native boundary. Do not nest `sandbox-exec`, add a writable
+source root or ask the operator to reconstruct the tool protocol. The host preserves
+raw probe/cleanup evidence exclusively outside source; the model can only save a
+separate report draft there. Admission evidence remains host-generated. Pre-dispatch
+readiness exercises actual Codex write denials and the required host Git, process,
+publication and managed-child capabilities; a missing capability refuses dispatch.
+The verifier authors independent probe specifications with `spec_documents`, a mapping
+of new source-relative paths to complete JSON text. The ordinary CLI exposes the same
+mechanism as `--generated-specs <JSON-mapping-file>` alongside each declared `--spec`.
+Generated paths cannot replace existing or pinned source paths; their exact bytes and
+digests are recorded in the helper's evidence, capacity-measured, validated by the existing
+probe validators and materialized only inside the managed checkout.
+
 - Give every parallel agent a unique role-qualified `worker:<identity>` owner. Use a distinct
   `integrator:<identity>` for integrated-wave evidence and `verifier:<identity>` for fresh
   verification; never reuse one identity across agents. Distinct owners may execute concurrently.

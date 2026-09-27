@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import threading
 import uuid
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -925,6 +926,34 @@ def _claude_native_result(
     return native, result
 
 
+def require_external_terminal_outputs(context: Path, metadata: dict[str, Any]) -> None:
+    """Check every host-written launch path before creating even a catalogue."""
+    from tools.protected_workspace import assert_external_paths
+
+    paths = {
+        "context": context,
+        "calls": Path(metadata["calls"]),
+        "native": Path(metadata["record"]),
+        **{
+            suffix: context.with_suffix(suffix)
+            for suffix in (
+                ".catalogue.json",
+                ".prompt.txt",
+                ".binding.json",
+                ".log.jsonl",
+                ".stderr.txt",
+            )
+        },
+    }
+    assert_external_paths(Path(metadata["terminal_owner"]["root"]), paths)
+    if any(path.is_symlink() for path in paths.values()):
+        raise ValueError("PROTECTED_OUTPUT_SCOPE: terminal symlink output refused")
+    if len({path.resolve() for path in paths.values()}) != len(paths):
+        raise ValueError(
+            "PROTECTED_OUTPUT_SCOPE: terminal output paths must be distinct"
+        )
+
+
 def launch(
     context: Path, *, socket: str | None = None, timeout: float = 3600
 ) -> dict[str, Any]:
@@ -932,6 +961,7 @@ def launch(
     metadata = json.loads(context.read_text())
     spec = metadata["terminal_owner"]
     root = Path(spec["root"]).resolve()
+    require_external_terminal_outputs(context, metadata)
     if Path(metadata["calls"]).exists() or context.with_suffix(".prompt.txt").exists():
         raise ValueError(
             "terminal owner: context already launched; use terminal --collect"
@@ -949,6 +979,28 @@ def launch(
         if machine.terminal_package_context.start_profile == "promoted"
         else "high"
     )
+    if (
+        round_evidence.registered_runtime(metadata["execution_runtime"]).runtime_family
+        == "codex"
+    ):
+        from tools.codex_runtime import FreshAppServer
+
+        if socket is not None:
+            raise ValueError(
+                "CODEX_RUNTIME_IDENTITY_UNAVAILABLE: terminal owner uses a fresh app-server"
+            )
+        # Resolve the unchanged policy against the selected installation now.
+        # The dispatcher repeats availability on its own process before turn/start.
+        with closing(FreshAppServer(None, min(timeout, 30))) as client:
+            client.initialize()
+            catalogue = client.collect_catalogue()
+        catalogue_path = context.with_suffix(".catalogue.json")
+        round_close._write_exclusive(
+            catalogue_path,
+            round_close.canonical_json(catalogue),
+            step="terminal/catalogue",
+        )
+        metadata["catalogue"] = str(catalogue_path)
     model, effort = _resolved_pair(metadata, machine)
     source_paths = _source_paths(root, machine, summary, spec)
     metadata["protected_dispatch"] = {
@@ -1037,6 +1089,7 @@ def launch(
 def collect(context: Path) -> dict[str, Any]:
     """Receive only the native owner's output, commit it, then mint and hand off."""
     metadata = json.loads(context.read_text())
+    require_external_terminal_outputs(context, metadata)
     machine, summary = validate_context(metadata)
     spec, request = metadata["terminal_owner"], metadata["protected_dispatch"]
     root, contract = Path(spec["root"]).resolve(), round_close._phase_contract()
@@ -1131,6 +1184,19 @@ def collect(context: Path) -> dict[str, Any]:
         state,
         dispatch_calls_path=Path(metadata["calls"]),
     )
+    if round_evidence.registered_runtime(runtime).runtime_family == "codex":
+        execution = envelope.get("protected_execution", {})
+        if execution.get("route") != "fresh-app-server-stdio":
+            raise ValueError(
+                "terminal owner: fresh protected execution evidence is missing"
+            )
+        admitted = Path(execution["evidence_directory"]) / "admission.json"
+        if not admitted.is_file() or json.loads(admitted.read_text()) != json.loads(
+            record
+        ):
+            raise ValueError(
+                "terminal owner: native admission before judgment is missing or differs"
+            )
     binding = json.loads(record)["dispatch_payload_binding"]
     bound_envelope = json.dumps(
         {

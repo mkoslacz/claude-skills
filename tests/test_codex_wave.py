@@ -142,7 +142,10 @@ class WaveFixture:
         self.root, self.guide, self.base = repository_fixture(self.directory)
         codex_home = self.directory / "codex-home"
         self.binary, _context = launch_fixture(codex_home)
-        environment = patch.dict(os.environ, {"CODEX_HOME": str(codex_home)})
+        environment = patch.dict(
+            os.environ,
+            {"CODEX_HOME": str(codex_home), "PLUMBRULE_CODEX_BINARY": str(self.binary)},
+        )
         environment.start()
         case.addCleanup(environment.stop)
         self.records = self.directory / "records"
@@ -476,6 +479,28 @@ class WaveServer:
 
 
 class CodexWaveTests(unittest.TestCase):
+    def test_npm_launcher_keeps_installed_identity_separate_from_daemon(self) -> None:
+        fixture = WaveFixture(self)
+        npm = fixture.binary.with_name("codex.js")
+        fixture.binary.rename(npm)
+        with patch.dict(os.environ, {"PLUMBRULE_CODEX_BINARY": str(npm)}):
+            prepared = subject.prepare_wave(
+                execution_budget=fixture.budget(),
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=1,
+                base=fixture.base,
+                catalogue=model_catalogue_fixture(),
+                records=fixture.records,
+                worktrees=fixture.worktrees,
+                prompt_files=fixture.prompts[:2],
+            )
+        calls = round_evidence.read_calls(prepared.calls)
+        self.assertEqual(2, len(calls))
+        for call in calls:
+            self.assertEqual(str(npm), call["launcher"]["installed_cli"]["binary"])
+            self.assertIsNone(call["launcher"]["execution_runtime"]["version"])
+
     def test_wave_agents_reuse_the_shared_reader_and_absent_wave_refuses(self) -> None:
         fixture = WaveFixture(self)
         text = fixture.guide.read_text(encoding="utf-8")

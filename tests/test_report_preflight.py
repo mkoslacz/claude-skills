@@ -562,3 +562,186 @@ class AttemptedCardSubsetDraftTests(unittest.TestCase):
 
         self.assertIn(f"{self.PATH}: git show timed out (60s)", errors)
         self.assertFalse(any(self.EQUALITY in error for error in errors), errors)
+
+
+class PreAdmissionPublicationTests(unittest.TestCase):
+    """The public refusal route validates the form without creating a verdict."""
+
+    PATH = "docs/impl-guides/fixture-verify-report-20260927-2200.md"
+
+    def setUp(self):
+        from tests.test_report_content_contract_2 import (
+            PreAdmissionBlockedVerificationReportsTests,
+        )
+
+        self.fixture = PreAdmissionBlockedVerificationReportsTests()
+        self.text = self.fixture.report()
+
+    def errors(self, text):
+        return subject.draft_errors(text, artifact_path=self.PATH, role="verification")
+
+    def test_canonical_report_passes_the_actual_public_preflight_command(self):
+        from tests.test_report_content_contract_2 import (
+            pre_admission_blocked_report_errors,
+        )
+        import sys
+
+        self.assertEqual([], pre_admission_blocked_report_errors(self.text))
+        self.assertEqual([], self.errors(self.text))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            draft = root / "draft.md"
+            draft.write_text(self.text, encoding="utf-8")
+            done = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(subject.__file__).with_name("round_close.py")),
+                    "preflight",
+                    "--root",
+                    str(root),
+                    "--draft",
+                    str(draft),
+                    "--artifact-path",
+                    self.PATH,
+                    "--role",
+                    "verification",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(0, done.returncode, done.stderr + done.stdout)
+            result = json.loads(done.stdout)
+            self.assertTrue(result["mechanically_valid"])
+            self.assertEqual([], result["errors"])
+            self.assertEqual(self.text, draft.read_text(encoding="utf-8"))
+            self.assertEqual([draft], list(root.iterdir()))
+
+    def test_published_and_editable_readers_reject_author_mutations(self):
+        from tests.test_report_content_contract_2 import (
+            verification_admission_report_errors,
+        )
+
+        marker = "- **Protected admission:** `pre-admission-blocked-v1`"
+        source = "- Source: `docs/impl-guides/fixture.md`, `docs/impl-guides/fixture-impl-report.md`, `none`"
+        cases = {
+            "extra preamble": (
+                "Provenance before the canonical title.\n" + self.text,
+                "preamble",
+            ),
+            "extra moment": (
+                self.text.replace(
+                    marker,
+                    marker + "\n- **Source guide:** `docs/impl-guides/fixture.md`",
+                ),
+                "noncanonical field",
+            ),
+            "handoff evidence": (
+                self.text.replace(
+                    "- Evidence: `pre-admission-blocked-v1`",
+                    "- Evidence: permission denied in /private/tmp",
+                ),
+                "Handoff Evidence",
+            ),
+            "handoff source": (
+                self.text.replace(source, source + " — failed verifier"),
+                "Handoff Source",
+            ),
+            "duplicate marker": (
+                self.text.replace(marker, marker + "\n" + marker),
+                "exact Protected admission marker",
+            ),
+            "miscased marker": (
+                self.text.replace(marker, marker.replace("Protected", "protected")),
+                "exact Protected admission marker",
+            ),
+            "unknown coordinate": (
+                self.text.replace("`accepted_model`", "`made_up`"),
+                "unknown direct-admission key",
+            ),
+            "claimed verification": (
+                self.text.replace("| not checked |", "| verified |", 1),
+                "outcomes",
+            ),
+            "claimed probes": (
+                self.text.replace(
+                    "## Falsifiability samples",
+                    "| P1 | IMPL-01 | x | y | cmd | match | test |\n\n## Falsifiability samples",
+                ),
+                "Probe results",
+            ),
+            "invented admission": (
+                self.text.replace(
+                    "## Handoff",
+                    '```json\n{"schema":"direct-protected-admission-v2"}\n```\n\n## Handoff',
+                ),
+                "direct-admission JSON",
+            ),
+        }
+        for name, (mutated, expected) in cases.items():
+            with self.subTest(mutation=name):
+                for reader in (self.errors, verification_admission_report_errors):
+                    errors = reader(mutated)
+                    self.assertTrue(any(expected in error for error in errors), errors)
+        for replacement in (
+            "`not-the-marker`",
+            "> " + marker,
+            "```text\n" + marker + "\n```",
+        ):
+            with self.subTest(malformed_marker=replacement):
+                malformed = self.text.replace(marker, replacement)
+                self.assertTrue(self.errors(malformed))
+                self.assertTrue(verification_admission_report_errors(malformed))
+
+    def test_shared_grammar_tables_match_the_published_skill_template(self):
+        from tests.test_report_content_contract import (
+            IMPL_VERIFY_SKILL,
+            VERIFICATION_TEMPLATE_ANCHOR,
+            mandated_report_columns,
+        )
+        from tools.pre_admission_report import TABLES
+
+        for heading, columns in TABLES.items():
+            self.assertEqual(
+                mandated_report_columns(
+                    IMPL_VERIFY_SKILL, VERIFICATION_TEMPLATE_ANCHOR, heading
+                ),
+                columns,
+            )
+
+    def test_preflight_refusal_publication_cannot_close_pending_cards(self):
+        from tests.test_finding_guard import (
+            CANONICAL_PRE_ADMISSION_FIXTURE,
+            GUIDE,
+            IMPLEMENTATION,
+            SOURCE,
+            VERIFIED,
+        )
+
+        text = CANONICAL_PRE_ADMISSION_FIXTURE.read_text(encoding="utf-8")
+        self.assertEqual([], self.errors(text))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for relative, content in {
+                "docs/audits/review.md": SOURCE,
+                "docs/impl-guides/guide.md": GUIDE,
+                "docs/impl-guides/impl.md": IMPLEMENTATION,
+                self.PATH: text,
+            }.items():
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            guard = subject._guard()
+            analysis = guard.analyze(root)
+            self.assertEqual([], analysis.errors)
+            self.assertEqual(
+                {"docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"},
+                {ref for _state, ref, _why in guard.open_findings(analysis)},
+            )
+            # Existing verified work remains closed after the refusal is published.
+            (root / "docs/impl-guides/prior-verify-report-20260926-2200.md").write_text(
+                VERIFIED, encoding="utf-8"
+            )
+            analysis = guard.analyze(root)
+            self.assertEqual([], analysis.errors)
+            self.assertEqual([], guard.open_findings(analysis))

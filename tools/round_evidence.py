@@ -2317,10 +2317,25 @@ def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
             raise RoundEvidenceError(
                 f"{entry.label} call must carry its exact exec argv"
             )
+        observed_exec = False
+        launcher = call.get("launcher")
+        if (
+            len(argv) > 1
+            and argv[1] == "exec"
+            and isinstance(launcher, Mapping)
+            and launcher.get("route") == "exec"
+            and launcher.get("binary") == argv[0]
+            and launcher.get("argv") == argv
+            and Path(argv[0]).name != entry.binary_name
+        ):
+            from tools.launch_preconditions import require_installed_cli_observation
+
+            require_installed_cli_observation(launcher)
+            observed_exec = True
         is_exec = (
             len(argv) > 1
             and entry.binary_name is not None
-            and Path(argv[0]).name == entry.binary_name
+            and (Path(argv[0]).name == entry.binary_name or observed_exec)
             and argv[1] == "exec"
         )
         is_thread = (
@@ -2418,12 +2433,31 @@ def read_calls(path: Path) -> list[Mapping[str, Any]]:
             or not all(isinstance(a, str) for a in argv)
             or not isinstance(binary, str)
             or not Path(binary).is_absolute()
-            or Path(binary).name != entry.binary_name
             or not recorded.get("version")
         ):
             raise RoundEvidenceError(
                 "launcher record lacks absolute binary, version or argv"
             )
+        fresh_runtime = recorded.get("execution_runtime")
+        if (
+            isinstance(fresh_runtime, Mapping)
+            and fresh_runtime.get("transport") == "fresh-app-server-stdio"
+        ):
+            from tools.codex_runtime import require_catalogue_runtime
+
+            catalogue = json.loads(Path(call["catalogue"]).read_text())
+            require_catalogue_runtime(catalogue, fresh_runtime)
+            if (
+                fresh_runtime.get("binary") != binary
+                or fresh_runtime.get("version") != recorded["version"]
+            ):
+                raise RoundEvidenceError(
+                    "launcher differs from catalogue execution runtime"
+                )
+        elif Path(binary).name != entry.binary_name:
+            from tools.launch_preconditions import require_installed_cli_observation
+
+            require_installed_cli_observation(recorded)
         if recorded.get("route") == "exec":
             valid = argv[:2] == [binary, "exec"]
         elif recorded.get("route") == "app-server" and entry.thread_client:

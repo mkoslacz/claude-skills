@@ -2322,6 +2322,7 @@ def _snapshot_declared_overlays(
     allocation_root: Path,
     *,
     required_regular_paths: frozenset[Path] = frozenset(),
+    generated_specs: Mapping[Path, bytes] | None = None,
 ) -> tuple[tuple[_OverlaySnapshot, ...], CheckoutEstimate]:
     """Snapshot and conservatively measure every declared live mutation input."""
     if len(set(paths)) != len(paths):
@@ -2331,6 +2332,13 @@ def _snapshot_declared_overlays(
     if not required_regular_paths.issubset(paths):
         raise ScratchWorkspaceSafetyError(
             "required regular inputs must be included in the live declaration"
+        )
+    generated = dict(generated_specs or {})
+    if not generated.keys() <= required_regular_paths or not all(
+        isinstance(data, bytes) for data in generated.values()
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "generated inputs must be required probe spec bytes"
         )
     unit = _allocation_unit(allocation_root)
     snapshots: list[_OverlaySnapshot] = []
@@ -2348,6 +2356,18 @@ def _snapshot_declared_overlays(
             directories.add(parent)
         source = source_root / relative
         before = _lstat(source)
+        if relative in generated:
+            if before is not None:
+                raise ScratchWorkspaceSafetyError(
+                    f"generated probe spec would replace a source path: {relative}"
+                )
+            data = generated[relative]
+            logical_bytes += len(data)
+            allocated_bytes += _round_allocation(len(data), unit)
+            snapshots.append(
+                _OverlaySnapshot(relative, "regular", data, 0o600, None, None)
+            )
+            continue
         if before is None:
             if relative in required_regular_paths:
                 raise ScratchWorkspaceSafetyError(
@@ -3094,6 +3114,7 @@ class ScratchWorkspace:
         _node_test_path: NodeTestPathPredicate | None = None,
         _preselected_probe_selections: Mapping[Path, Mapping[str, Any]] | None = None,
         _probe_grouping_selector: ProbeGroupingSelector | None = None,
+        _generated_specs: Mapping[Path, bytes] | None = None,
         _capacity_estimator: CapacityEstimator = _estimate_checkout_capacity,
         _disk_usage_reader: DiskUsageReader = shutil.disk_usage,
     ) -> None:
@@ -3135,6 +3156,11 @@ class ScratchWorkspace:
                 "required regular inputs must be included in owned paths"
             )
         self._required_regular_paths = required_paths
+        self._generated_specs = dict(_generated_specs or {})
+        if not self._generated_specs.keys() <= required_paths:
+            raise ScratchWorkspaceSafetyError(
+                "generated input is not a required probe spec"
+            )
         self._probe_spec_requirements = _probe_spec_requirements
         self._probe_spec_validator = _probe_spec_validator
         self._node_test_path = _node_test_path
@@ -3320,11 +3346,16 @@ class ScratchWorkspace:
                 pinned_attribute_snapshots = _pinned_attribute_snapshots(
                     self.identity, entries, directories
                 )
+                if self._generated_specs.keys() & (entries.keys() | directories):
+                    raise ScratchWorkspaceSafetyError(
+                        "generated probe spec would replace a pinned source path"
+                    )
                 snapshots, live_estimate = _snapshot_declared_overlays(
                     self.identity.source_root,
                     tuple(self._allowed_paths),
                     allocation_root,
                     required_regular_paths=self._required_regular_paths,
+                    generated_specs=self._generated_specs,
                 )
                 snapshot_by_path = {
                     snapshot.relative: snapshot for snapshot in snapshots
@@ -4007,6 +4038,7 @@ class ScratchWorkspace:
         path = self._path
         self._closed = True
         self._overlay_snapshots.clear()
+        self._generated_specs.clear()
         self._preselected_probe_selections.clear()
         self._pinned_attribute_snapshots = ()
         self._pinned_directories = frozenset()
@@ -5210,6 +5242,7 @@ def _run_probes(
     temporary_root: str | os.PathLike[str] | None = None,
     capacity_estimator: CapacityEstimator = _estimate_checkout_capacity,
     disk_usage_reader: DiskUsageReader = shutil.disk_usage,
+    generated_specs: Mapping[str, bytes] | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Run one serial spec batch through the sole managed child boundary."""
     batch_started = time.monotonic()
@@ -5231,6 +5264,7 @@ def _run_probes(
     workspace: ScratchWorkspace | None = None
     grouped_specs: dict[Path, bool] = {}
     selections: dict[Path, dict[str, Any]] = {}
+    generated_documents: dict[Path, bytes] = {}
 
     def payload() -> dict[str, Any]:
         batch_ended = time.monotonic()
@@ -5273,6 +5307,20 @@ def _run_probes(
                 [path.as_posix() for path in overlay_paths]
                 if overlay_paths
                 else raw_overlays
+            ),
+            **(
+                {
+                    "generated_specs": {
+                        path.as_posix(): {
+                            "sha256": hashlib.sha256(data).hexdigest(),
+                            "byte_count": len(data),
+                            "text": data.decode("utf-8"),
+                        }
+                        for path, data in sorted(generated_documents.items())
+                    }
+                }
+                if generated_documents
+                else {}
             ),
             "selections": {
                 path.as_posix(): selection
@@ -5372,6 +5420,18 @@ def _run_probes(
             )
         if not spec_paths:
             raise ScratchWorkspaceSafetyError("at least one probe spec is required")
+        for raw_path, data in (generated_specs or {}).items():
+            path = _safe_relative_path(raw_path)
+            if (
+                path not in spec_paths
+                or path in generated_documents
+                or not isinstance(data, bytes)
+            ):
+                raise ScratchWorkspaceSafetyError(
+                    "generated inputs must name unique declared probe specs"
+                )
+            data.decode("utf-8")
+            generated_documents[path] = data
         declared_paths = (*spec_paths, *overlay_paths)
         if len(set(declared_paths)) != len(declared_paths):
             raise ScratchWorkspaceSafetyError(
@@ -5379,7 +5439,11 @@ def _run_probes(
             )
         selections = {}
         for spec in spec_paths:
-            source_spec = _read_regular_source_spec(identity.source_root, spec)
+            source_spec = (
+                generated_documents[spec]
+                if spec in generated_documents
+                else _read_regular_source_spec(identity.source_root, spec)
+            )
             # Selection is independently exported by the runner and happens before
             # any workspace allocation.  Keep the established structural refusal
             # reason when the same bytes are not a usable ordinary probe spec.
@@ -5415,6 +5479,7 @@ def _run_probes(
             _node_test_path=node_test_path,
             _preselected_probe_selections=selections,
             _probe_grouping_selector=grouping_selector,
+            _generated_specs=generated_documents,
             _capacity_estimator=capacity_estimator,
             _disk_usage_reader=disk_usage_reader,
         )
@@ -5799,6 +5864,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="target-repository-relative overlay leaf (repeatable)",
     )
     run_probes.add_argument(
+        "--generated-specs",
+        type=Path,
+        help="UTF-8 JSON mapping declared new spec paths to JSON text; writes only the managed checkout",
+    )
+    run_probes.add_argument(
         "--overlay-from-diff",
         metavar="REF",
         help=(
@@ -5825,6 +5895,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     if args.command == "run-probes":
+        generated_specs = None
+        if args.generated_specs is not None:
+            try:
+                documents = json.loads(args.generated_specs.read_text(encoding="utf-8"))
+                if not isinstance(documents, dict) or not all(
+                    isinstance(path, str) and isinstance(data, str)
+                    for path, data in documents.items()
+                ):
+                    raise ValueError("expected a mapping of spec paths to JSON text")
+                generated_specs = {
+                    path: data.encode("utf-8") for path, data in documents.items()
+                }
+            except (OSError, ValueError) as error:
+                run_probes.error(f"invalid generated specs: {error}")
         limits = CapacityLimits(
             max_live_owners=args.max_live_owners,
             max_managed_bytes=args.max_managed_bytes,
@@ -5839,6 +5923,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             overlay_from_diff=args.overlay_from_diff,
             limits=limits,
             child_timeout=args.timeout,
+            generated_specs=generated_specs,
         )
         print(json.dumps(payload, sort_keys=True, separators=(",", ":")))
         return status

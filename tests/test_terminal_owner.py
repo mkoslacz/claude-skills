@@ -1,4 +1,4 @@
-"""Terminal public driver through account-free native WebSocket and CLI protocols."""
+"""Terminal public driver through account-free fresh stdio and CLI protocols."""
 
 from __future__ import annotations
 
@@ -11,32 +11,16 @@ import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from tests.test_codex_thread import FakeServer
+from tests.test_codex_runtime import codex_runtime_fixture
 from tests.test_launch_preconditions import launch_fixture
 from tests import test_round_close as round_tests
 from tests.test_round_close import git
 from tools import round_close, round_evidence, terminal_owner as subject
 from tools.protected_runtime_record import canonical_json
 from tools.worker_terminal_record import collect_receipts
-
-
-class TerminalServer(FakeServer):
-    """The fixture's native completion carries its independently returned ledger rows."""
-
-    result: dict
-
-    def send(self, connection, message):
-        if "thread" in message.get("result", {}) and self.rollout.exists():
-            rows = [json.loads(line) for line in self.rollout.read_text().splitlines()]
-            for row in rows:
-                if "timestamp" in row:
-                    row["timestamp"] = "2099-01-01T00:00:00Z"
-                if row.get("payload", {}).get("type") == "task_complete":
-                    row["payload"]["last_agent_message"] = json.dumps(self.result)
-            self.rollout.write_text("\n".join(json.dumps(row) for row in rows))
-        super().send(connection, message)
 
 
 class TerminalOwnerTests(unittest.TestCase):
@@ -201,11 +185,50 @@ class TerminalOwnerTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.dict(os.environ, {"CODEX_HOME": str(self.records)}).start()
 
-    def dispatch(self, *, gate_failure=False):
-        server = TerminalServer(self.records)
-        server.result = self.result
-        self.addCleanup(server.worker.join, 2)
+    def codex_fixture(self):
+        """Fresh native protocol fixture; sandbox capability is independently tested.
+
+        Only readiness is substituted inside this in-process fixture dispatch. The
+        subprocess runtime, model/list, generated payload, native admission and
+        publication remain the production path; no live model is invoked.
+        """
+        from tools import codex_thread
+        from tools.protected_workspace import ProtectedWorkspace
+
+        self.binary = codex_runtime_fixture(self.records / "fresh-runtime")
+        returned = self.records / "returned.json"
+        returned.write_text(json.dumps(self.result))
+        requests = self.records / "native-tools.json"
+        requests.write_text(
+            json.dumps([{"tool": "plumbrule_admission", "arguments": {}}])
+        )
+        patch.dict(
+            os.environ,
+            {
+                "PLUMBRULE_CODEX_BINARY": str(self.binary),
+                "TERMINAL_FIXTURE_RESULT": str(returned),
+                "CODEX_FIXTURE_TOOLS": str(requests),
+            },
+        ).start()
         real = round_close.run_step
+
+        def steps(step, argv, *, cwd=None):
+            if step == "terminal/launch":
+                with patch.object(
+                    ProtectedWorkspace, "readiness", return_value={"fixture": True}
+                ):
+                    status = codex_thread.main(argv[2:])
+                if status:
+                    raise round_close.RoundCloseError(
+                        f"fixture native launch failed: {status}"
+                    )
+                return "fixture fresh native transport completed"
+            return real(step, argv, cwd=cwd)
+
+        return steps
+
+    def dispatch(self, *, gate_failure=False):
+        native_steps = self.codex_fixture()
 
         def steps(step, argv, *, cwd=None):
             if step == "terminal/gate":
@@ -214,15 +237,28 @@ class TerminalOwnerTests(unittest.TestCase):
                 # Gate classification/reader suites are tested separately. Native
                 # transport, Git, admission, result collection and mint are real here.
                 return "fixture staged-role gate passed"
-            return real(step, argv, cwd=cwd)
+            return native_steps(step, argv, cwd=cwd)
 
         with patch.object(round_close, "run_step", side_effect=steps):
-            result = subject.launch(
-                self.context, socket=str(server.path.resolve()), timeout=30
-            )
-        server.worker.join(2)
-        self.assertEqual([], server.errors)
-        return result, server
+            result = subject.launch(self.context, timeout=30)
+        messages = [
+            json.loads(line)
+            for line in (self.binary.parent / "fresh-messages.jsonl")
+            .read_text()
+            .splitlines()
+        ]
+        admission_responses = [
+            row for row in messages if row.get("id") == "tool-0" and "result" in row
+        ]
+        self.assertEqual(1, len(admission_responses))
+        self.assertTrue(
+            admission_responses[0]["result"]["success"], admission_responses
+        )
+        admitted = json.loads(
+            admission_responses[0]["result"]["contentItems"][0]["text"]
+        )
+        self.assertEqual("thread-fixture", admitted["state"]["execution_owner"])
+        return result, SimpleNamespace(messages=messages)
 
     def claude_fixture(self, *, delay=0, error=False, bootstrap=True):
         """An account-free CLI protocol fixture, never live Claude validation."""
@@ -692,6 +728,99 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.assertEqual((4, 4), (result["spent_rounds"], result["round_bound"]))
         self.assertEqual(result, subject.collect(self.context))
 
+    def test_ignored_source_context_refuses_before_any_host_write(self):
+        ignored = self.root / "ignored-launch"
+        ignored.mkdir()
+        with (self.root / ".git/info/exclude").open("a") as stream:
+            stream.write("\n/ignored-launch/\n")
+        context = ignored / "terminal.json"
+        original = self.context.read_bytes()
+        context.write_bytes(original)
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+        with (
+            patch.object(subject, "_subject") as reconstruct,
+            self.assertRaisesRegex(ValueError, "PROTECTED_OUTPUT_PATH"),
+        ):
+            subject.launch(context, timeout=1)
+        reconstruct.assert_not_called()
+        self.assertEqual(original, context.read_bytes())
+        self.assertEqual([context], list(ignored.iterdir()))
+        self.assertFalse((self.records / "calls.json").exists())
+
+    def test_terminal_generated_paths_are_checked_before_runtime_selection(self):
+        from tools import codex_runtime
+
+        original = self.context.read_text()
+        for field in ("calls", "record"):
+            for target in (
+                self.root / "host-output.json",
+                self.root / ".git/host-output.json",
+                Path(subject.__file__).parent / "host-output.json",
+            ):
+                metadata = json.loads(original)
+                metadata[field] = str(target)
+                self.context.write_text(json.dumps(metadata))
+                before = self.context.read_bytes()
+                with (
+                    self.subTest(field=field, target=target),
+                    patch.object(codex_runtime, "FreshAppServer") as runtime,
+                    self.assertRaisesRegex(ValueError, "PROTECTED_OUTPUT_PATH"),
+                ):
+                    subject.launch(self.context, timeout=1)
+                runtime.assert_not_called()
+                self.assertFalse(target.exists())
+                self.assertEqual(before, self.context.read_bytes())
+                self.assertFalse(self.context.with_suffix(".catalogue.json").exists())
+        self.context.write_text(original)
+
+    def test_terminal_sidecar_aliases_and_collisions_refuse_before_context_write(self):
+        original = self.context.read_text()
+        external = self.records / "existing-reference.txt"
+        external.write_text("preserved")
+        for suffix in (
+            ".catalogue.json",
+            ".prompt.txt",
+            ".binding.json",
+            ".log.jsonl",
+            ".stderr.txt",
+        ):
+            sidecar = self.context.with_suffix(suffix)
+            sidecar.symlink_to(external)
+            with (
+                self.subTest(suffix=suffix),
+                self.assertRaisesRegex(ValueError, "PROTECTED_OUTPUT_SCOPE"),
+            ):
+                subject.launch(self.context, timeout=1)
+            self.assertEqual("preserved", external.read_text())
+            self.assertEqual(original, self.context.read_text())
+            sidecar.unlink()
+        metadata = json.loads(original)
+        metadata["record"] = str(self.context.with_suffix(".catalogue.json"))
+        self.context.write_text(json.dumps(metadata))
+        before = self.context.read_text()
+        with self.assertRaisesRegex(ValueError, "paths must be distinct"):
+            subject.launch(self.context, timeout=1)
+        self.assertEqual(before, self.context.read_text())
+        self.assertFalse(self.context.with_suffix(".catalogue.json").exists())
+
+    def test_collect_refuses_source_native_path_before_recovery_write(self):
+        self.dispatch()
+        metadata = json.loads(self.context.read_text())
+        target = self.root / ".git/recovery-native.json"
+        metadata["record"] = str(target)
+        self.context.write_text(json.dumps(metadata))
+        before = self.context.read_bytes()
+        head = git(self.root, "rev-parse", "HEAD")
+        with (
+            patch.object(subject, "_recover_native") as recover,
+            self.assertRaisesRegex(ValueError, "PROTECTED_OUTPUT_PATH"),
+        ):
+            subject.collect(self.context)
+        recover.assert_not_called()
+        self.assertFalse(target.exists())
+        self.assertEqual(before, self.context.read_bytes())
+        self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
+
     def test_native_recovery_and_substituted_dispatch_refusals(self):
         expected, _ = self.dispatch()
         (self.records / "native.json").unlink()
@@ -720,7 +849,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         original = calls_path.read_text()
         calls[0]["dispatch_payload_binding"]["instruction_sha256"] = "a" * 64
         calls_path.write_text(json.dumps(calls))
-        with self.assertRaisesRegex(ValueError, "reconstructed task"):
+        with self.assertRaisesRegex(ValueError, "native admission before judgment"):
             subject.collect(self.context)
         calls_path.write_text(original)
         calls = json.loads(original)
@@ -742,12 +871,8 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
     def test_real_staged_role_gate_checks_the_external_terminal_ledger(self):
         # Keep the expensive live model out of regression tests, but use the real
         # public staged-role reader and Git boundary after the native wire fixture.
-        server = TerminalServer(self.records)
-        server.result = self.result
-        self.addCleanup(server.worker.join, 2)
-        result = subject.launch(
-            self.context, socket=str(server.path.resolve()), timeout=30
-        )
+        with patch.object(round_close, "run_step", side_effect=self.codex_fixture()):
+            result = subject.launch(self.context, timeout=30)
         self.assertFalse(result["product_success"])
         self.assertEqual("", git(self.root, "status", "--porcelain"))
         self.assertEqual(result, subject.collect(self.context))
@@ -807,6 +932,7 @@ class TerminalOwnerReplanTests(unittest.TestCase):
     admission_record = TerminalOwnerTests.admission_record
     bind_context = TerminalOwnerTests.bind_context
     dispatch = TerminalOwnerTests.dispatch
+    codex_fixture = TerminalOwnerTests.codex_fixture
     claude_fixture = TerminalOwnerTests.claude_fixture
     fixture_gate = TerminalOwnerTests.fixture_gate
 
@@ -888,13 +1014,8 @@ class TerminalOwnerReplanTests(unittest.TestCase):
         self.assertEqual(1, len(json.loads((self.records / "calls.json").read_text())))
 
     def test_real_staged_role_gate_accepts_the_replan_terminal_ledger(self):
-        server = TerminalServer(self.records)
-        server.result = self.result
-        self.addCleanup(server.worker.join, 2)
-        result = subject.launch(
-            self.context, socket=str(server.path.resolve()), timeout=30
-        )
-        server.worker.join(2)
+        with patch.object(round_close, "run_step", side_effect=self.codex_fixture()):
+            result = subject.launch(self.context, timeout=30)
         self.assert_bound_terminal(result)
         self.assertEqual(result, subject.collect(self.context))
 
@@ -925,6 +1046,7 @@ class TerminalOwnerStallTests(unittest.TestCase):
     admission_record = TerminalOwnerTests.admission_record
     bind_context = TerminalOwnerTests.bind_context
     dispatch = TerminalOwnerTests.dispatch
+    codex_fixture = TerminalOwnerTests.codex_fixture
     claude_fixture = TerminalOwnerTests.claude_fixture
     fixture_gate = TerminalOwnerTests.fixture_gate
     refresh_head = TerminalOwnerTests.refresh_head

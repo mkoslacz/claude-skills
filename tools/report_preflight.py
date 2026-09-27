@@ -24,6 +24,10 @@ from tools.durable_projection import (
     artifact_content_digest,
     extract_runtime_cost_receipt,
 )
+from tools.pre_admission_report import (
+    pre_admission_blocked_report_errors,
+    selects_pre_admission_blocked_form,
+)
 from tools.protected_runtime_record import (
     ProtectedAdmissionError,
     RuntimeCostReceiptError,
@@ -688,7 +692,13 @@ def draft_errors(
         elif history:
             attempted = []
     errors.extend(attempted)
-    if role == "verification":
+    # Admission refusal has its own complete non-semantic grammar: it cannot
+    # claim Global checks or repeat the normal Source/Verification moment fields.
+    # Selection alone never exempts content validation or the lifecycle checks.
+    pre_admission = role == "verification" and selects_pre_admission_blocked_form(text)
+    if pre_admission:
+        errors.extend(pre_admission_blocked_report_errors(text))
+    if role == "verification" and not pre_admission:
         if getattr(artifact, "finding_carries", None):
             errors.append(
                 "new reports must use ## Carried target IVs with original refs; do not re-emit old findings"
@@ -737,7 +747,7 @@ def draft_errors(
         errors.extend(full_gate_run_errors(text, root))
     # Source/decision templates permit descriptive provenance. Only delivery
     # reports define the repeated exact-path tuple checked here.
-    if role in {"implementation", "verification", "outcome"}:
+    if role in {"implementation", "verification", "outcome"} and not pre_admission:
         errors.extend(source_errors(text, role, source_reports))
     if artifact.findings and headings.count("## Expected effects") != 1:
         errors.append("new emitting draft needs exactly one Expected effects section")

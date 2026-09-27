@@ -19,10 +19,17 @@ from unittest.mock import patch
 
 from tests.test_asystent_round16_flow import GUIDE, LEDGER, PIN, REPORT
 from tests.test_asystent_round14_flow import SOURCE_ROOT, TOOLKIT
+from tests.test_codex_runtime import codex_runtime_fixture
 from tests.test_launch_preconditions import launch_fixture
-from tests.test_terminal_owner import TerminalServer
-from tools import context_packet, reader_adjudications, round_close, round_evidence
+from tools import (
+    codex_thread,
+    context_packet,
+    reader_adjudications,
+    round_close,
+    round_evidence,
+)
 from tools.protected_runtime_record import ADAPTERS
+from tools.protected_workspace import ProtectedWorkspace
 from tools.worker_terminal_record import collect_receipts
 
 ORIGINAL = "docs/plumbrule/impl-guides/operator-findings-20260916-2205-i1-alpha-impl-guide-20260916-2326.md"
@@ -155,6 +162,44 @@ class AsystentHistoricalOP16Tests(unittest.TestCase):
             )
             self.assertEqual(prepared["expected_base"], PIN)
             _, context = launch_fixture(records)
+            receipt = collect_receipts(
+                [
+                    {
+                        "owner": "fixture-exporter",
+                        "cards": [],
+                        "owned_paths": [],
+                        "role": "integration",
+                    }
+                ],
+                PIN,
+                "isolated",
+                [
+                    {
+                        "owner": "fixture-exporter",
+                        "final_head": PIN,
+                        "actual_changed_paths": [],
+                        "terminal_state": "complete",
+                        "workspace_closeout": "clean",
+                        "collector_status": "no-op",
+                    }
+                ],
+                [],
+                root=root,
+            )[0]
+            collected = {
+                "receipts": [receipt],
+                "writers": [
+                    {
+                        "owner": "fixture-exporter",
+                        "final_head": PIN,
+                        "joined_at": "2026-01-01T00:00:00Z",
+                        "workspace_closeout": "clean",
+                        "terminal_receipt": receipt,
+                    }
+                ],
+            }
+            collection = records / "collection.json"
+            collection.write_text(json.dumps(collected))
             request = {
                 "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
                 "root": str(root),
@@ -168,9 +213,10 @@ class AsystentHistoricalOP16Tests(unittest.TestCase):
                     "capability": "independent verification",
                     "reasoning_tier": "high",
                     "start_profile": "default",
-                    "model": "gpt-5.6-sol",
+                    "model": "gpt-6-sol",
                     "effort": "ultra",
                     "sandbox": "read-only",
+                    "collection": str(collection),
                 },
             }
             metadata = {
@@ -231,16 +277,34 @@ class AsystentHistoricalOP16Tests(unittest.TestCase):
             previous = Path.cwd()
             os.chdir(records)
             try:
-                server = TerminalServer(records)
-                server.result = {"report": report}
-                with patch.dict(os.environ, {"CODEX_HOME": str(records)}):
-                    self.command(
-                        sys.executable,
-                        TOOLKIT / "tools/codex_thread.py",
+                binary = codex_runtime_fixture(records / "fresh-runtime")
+                returned_path = records / "returned.json"
+                returned_path.write_text(json.dumps({"report": report}))
+                tool_requests = records / "native-tools.json"
+                tool_requests.write_text(
+                    json.dumps([{"tool": "plumbrule_admission", "arguments": {}}])
+                )
+                # Account-free native protocol fixture. Actual sandbox boundaries
+                # are independently exercised by the protected-workspace tests.
+                with (
+                    patch.dict(
+                        os.environ,
+                        {
+                            "CODEX_HOME": str(records),
+                            "PLUMBRULE_CODEX_BINARY": str(binary),
+                            "TERMINAL_FIXTURE_RESULT": str(returned_path),
+                            "CODEX_FIXTURE_TOOLS": str(tool_requests),
+                        },
+                    ),
+                    patch.object(
+                        ProtectedWorkspace, "readiness", return_value={"fixture": True}
+                    ),
+                ):
+                    argv = [
                         "--cd",
-                        root,
+                        str(root),
                         "--model",
-                        "gpt-5.6-sol",
+                        "gpt-6-sol",
                         "--effort",
                         "ultra",
                         "--sandbox",
@@ -250,47 +314,29 @@ class AsystentHistoricalOP16Tests(unittest.TestCase):
                         "--orchestrator-runtime",
                         "codex",
                         "--launch-context",
-                        context,
+                        str(context),
                         "--prompt-file",
-                        prompt,
+                        str(prompt),
                         "--payload-binding",
-                        bound,
-                        "--socket",
-                        server.path.resolve(),
+                        str(bound),
                         "--log",
-                        records / "transport.jsonl",
+                        str(records / "transport.jsonl"),
                         "--timeout",
                         "30",
-                    )
-                server.close()
+                    ]
+                    self.assertEqual(codex_thread.main(argv), 0)
+                messages = [
+                    json.loads(line)
+                    for line in (binary.parent / "fresh-messages.jsonl")
+                    .read_text()
+                    .splitlines()
+                ]
+                admission = next(row for row in messages if row.get("id") == "tool-0")
+                self.assertTrue(admission["result"]["success"], admission)
             finally:
                 os.chdir(previous)
             native_path = records / "native.json"
             native = ADAPTERS["codex"].read_verifier(native_path)
-            receipt = collect_receipts(
-                [
-                    {
-                        "owner": "fixture-exporter",
-                        "cards": [],
-                        "owned_paths": [],
-                        "role": "integration",
-                    }
-                ],
-                PIN,
-                "isolated",
-                [
-                    {
-                        "owner": "fixture-exporter",
-                        "final_head": PIN,
-                        "actual_changed_paths": [],
-                        "terminal_state": "complete",
-                        "workspace_closeout": "clean",
-                        "collector_status": "no-op",
-                    }
-                ],
-                [],
-                root=root,
-            )[0]
             state = {
                 "canonical_cwd": str(root),
                 "expected_base": PIN,
@@ -327,7 +373,9 @@ class AsystentHistoricalOP16Tests(unittest.TestCase):
             returned = json.loads(
                 next(
                     json.loads(line)["payload"]["last_agent_message"]
-                    for line in server.rollout.read_text().splitlines()
+                    for line in (binary.parent / "rollout.jsonl")
+                    .read_text()
+                    .splitlines()
                     if json.loads(line).get("payload", {}).get("type")
                     == "task_complete"
                 )

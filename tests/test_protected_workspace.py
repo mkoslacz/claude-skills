@@ -1,0 +1,336 @@
+"""Real sandbox and managed-lifecycle checks for the protected host broker."""
+
+from __future__ import annotations
+
+import json
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from references import scratch_workspace as scratch
+from tests.gate_scope import E2E_LEVEL, test_level
+from tools.protected_workspace import (
+    ProtectedWorkspace,
+    ProtectedWorkspaceError,
+    TOOL_NAME,
+    assert_external_paths,
+)
+
+
+@test_level(E2E_LEVEL)
+class ProtectedWorkspaceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="protected-workspace-test-")
+        self.base = Path(self.temporary.name).resolve()
+        self.root = self.base / "source"
+        self.root.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.name", "Workspace test")
+        self.git("config", "user.email", "workspace@example.invalid")
+        (self.root / "value.py").write_text("VALUE = 1\n")
+        # These assertions execute in the actual managed child sandbox. They
+        # exercise writes independently of any mock or probe return payload.
+        (self.root / "test_value.py").write_text(
+            "import unittest\nfrom pathlib import Path\nfrom value import VALUE\n"
+            "class Check(unittest.TestCase):\n"
+            " def test_value(self):\n"
+            "  Path('inside-child').write_text('allowed')\n"
+            f"  for value in {str([str(self.root / 'source-write'), str(self.root / '.git/config'), str(self.base / 'outside-write')])}:\n"
+            "   with self.assertRaises(PermissionError):\n"
+            "    Path(value).write_text('denied')\n"
+            "  self.assertEqual(VALUE, 1)\n"
+        )
+        (self.root / "probe.json").write_text(
+            json.dumps(
+                {
+                    "probes": [
+                        {
+                            "probe_id": "PROBE-1",
+                            "target_path": "value.py",
+                            "payload_old": "VALUE = 1\n",
+                            "payload_new": "VALUE = 2\n",
+                            "command": f"{sys.executable} -m unittest -v test_value",
+                            "predicted_reddened_tests": ["test_value"],
+                        }
+                    ]
+                }
+            )
+        )
+        self.git("add", ".")
+        self.git("commit", "-qm", "fixture")
+        self.head = self.git("rev-parse", "HEAD")
+        self.workspace = ProtectedWorkspace(
+            self.root, self.head, self.base / "evidence"
+        )
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(self.root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def probe(self) -> dict[str, object]:
+        return {
+            "action": "run-probes",
+            "specs": ["probe.json"],
+            "max_live_owners": 4,
+            "max_managed_bytes": 1 << 30,
+            "min_free_bytes": 1 << 20,
+            "timeout": 60,
+        }
+
+    def test_requires_admission_and_rejects_authority_overrides(self) -> None:
+        with self.assertRaisesRegex(ProtectedWorkspaceError, "ADMISSION_REQUIRED"):
+            self.workspace.handle(TOOL_NAME, self.probe())
+        for key, value in (
+            ("root", "/tmp"),
+            ("ref", "0" * 40),
+            ("owner", "worker:writer"),
+            ("overlays", ["value.py"]),
+            ("command", "true"),
+        ):
+            with self.subTest(key=key), self.assertRaises(ProtectedWorkspaceError):
+                self.workspace.handle(TOOL_NAME, {**self.probe(), key: value})
+        with self.assertRaises(ProtectedWorkspaceError):
+            self.workspace.handle("shell", {"action": "audit"})
+        with self.assertRaises(ProtectedWorkspaceError):
+            self.workspace.handle(TOOL_NAME, {"action": "delete"})
+
+    def test_drafts_do_not_overwrite_evidence_or_source(self) -> None:
+        evidence = self.workspace.save_evidence("admission.json", {"authentic": True})
+        self.assertEqual(Path(evidence["path"]).read_text(), '{"authentic":true}\n')
+        with self.assertRaises(FileExistsError):
+            self.workspace.save_evidence("admission.json", {"forged": True})
+        with self.assertRaises(ProtectedWorkspaceError):
+            self.workspace.save_evidence("../source/value.py", {})
+        draft = self.workspace.handle(
+            TOOL_NAME, {"action": "save-report", "text": "draft"}
+        )
+        self.assertEqual(Path(draft["path"]).read_text(), "draft")
+        self.assertEqual(
+            json.loads(Path(evidence["path"]).read_text()), {"authentic": True}
+        )
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        for content in (None, "", "x" * (4 * 1024 * 1024 + 1)):
+            with (
+                self.subTest(content_type=type(content)),
+                self.assertRaises(ProtectedWorkspaceError),
+            ):
+                self.workspace.handle(
+                    TOOL_NAME, {"action": "save-report", "text": content}
+                )
+
+    def test_symlink_and_replaced_evidence_directories_refuse(self) -> None:
+        target = self.base / "outside"
+        target.write_text("untouched")
+        (self.workspace.evidence_dir / "admission.json").symlink_to(target)
+        with self.assertRaises(FileExistsError):
+            self.workspace.save_evidence("admission.json", {})
+        self.assertEqual(target.read_text(), "untouched")
+        original = self.workspace.evidence_dir
+        original.rename(self.base / "old-evidence")
+        original.symlink_to(self.base / "old-evidence", target_is_directory=True)
+        with self.assertRaisesRegex(ProtectedWorkspaceError, "replaced"):
+            self.workspace.handle(TOOL_NAME, {"action": "save-report", "text": "draft"})
+
+    def test_changed_or_dirty_source_refuses(self) -> None:
+        (self.root / "value.py").write_text("VALUE = 3\n")
+        with self.assertRaisesRegex(ProtectedWorkspaceError, "SOURCE_DIRTY"):
+            self.workspace.mark_admitted()
+        refusal = self.workspace.handle(
+            TOOL_NAME, {"action": "save-report", "text": "pre-admission refusal draft"}
+        )
+        self.assertTrue(Path(refusal["path"]).is_file())
+        self.git("add", ".")
+        self.git("commit", "-qm", "changed")
+        with self.assertRaisesRegex(ProtectedWorkspaceError, "HEAD_CHANGED"):
+            self.workspace.handle(TOOL_NAME, {"action": "audit"})
+
+    def test_invalid_probe_inputs_refuse_before_allocation(self) -> None:
+        self.workspace.mark_admitted()
+        for change in (
+            {"specs": []},
+            {"specs": [2]},
+            {"specs": ["../escape"]},
+            {"timeout": float("inf")},
+            {"timeout": -1},
+            {"timeout": True},
+            {"max_live_owners": 0},
+        ):
+            with (
+                self.subTest(change=change),
+                self.assertRaises((ValueError, scratch.ScratchWorkspaceError)),
+            ):
+                self.workspace.handle(TOOL_NAME, {**self.probe(), **change})
+        missing = self.probe()
+        del missing["min_free_bytes"]
+        with self.assertRaisesRegex(ProtectedWorkspaceError, "capacity"):
+            self.workspace.handle(TOOL_NAME, missing)
+        self.assertTrue(scratch.audit_workspace(self.root).is_ok(assert_clean=True))
+
+    @unittest.skipUnless(sys.platform == "darwin", "native boundary is macOS-only")
+    def test_real_managed_probe_allocates_sandboxes_and_cleans(self) -> None:
+        self.workspace.mark_admitted()
+        before_config = (self.root / ".git/config").read_bytes()
+        result = self.workspace.handle(TOOL_NAME, self.probe())
+        self.assertEqual(result["exit_code"], 0, result)
+        self.assertEqual(result["evidence"]["owner"], self.workspace.owner)
+        self.assertTrue(result["evidence"]["allocation_created"])
+        self.assertTrue(scratch.audit_workspace(self.root).is_ok(assert_clean=True))
+        self.assertEqual((self.root / ".git/config").read_bytes(), before_config)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertFalse((self.base / "outside-write").exists())
+        audit = self.workspace.handle(TOOL_NAME, {"action": "audit"})
+        self.assertEqual(audit["managed_registered_count"], 0)
+
+    @unittest.skipUnless(sys.platform == "darwin", "native boundary is macOS-only")
+    def test_independent_generated_spec_runs_without_source_write(self) -> None:
+        self.workspace.mark_admitted()
+        content = (
+            (self.root / "probe.json")
+            .read_text()
+            .replace("PROBE-1", "PROBE-INDEPENDENT")
+        )
+        arguments = self.probe()
+        del arguments["specs"]
+        arguments["spec_documents"] = {"verifier/new-probe.json": content}
+        result = self.workspace.handle(TOOL_NAME, arguments)
+        self.assertEqual(result["exit_code"], 0, result)
+        generated = result["evidence"]["generated_specs"]["verifier/new-probe.json"]
+        self.assertEqual(generated["text"], content)
+        self.assertEqual(
+            generated["sha256"], hashlib.sha256(content.encode()).hexdigest()
+        )
+        self.assertEqual(generated["byte_count"], len(content.encode()))
+        self.assertFalse((self.root / "verifier").exists())
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertTrue(scratch.audit_workspace(self.root).is_ok(assert_clean=True))
+
+    def test_generated_specs_do_not_overwrite_sources_or_bypass_validation(
+        self,
+    ) -> None:
+        self.workspace.mark_admitted()
+        content = (self.root / "probe.json").read_text()
+        for path, document in (
+            ("probe.json", content),
+            ("new-probe.json", "invalid json"),
+        ):
+            with self.subTest(path=path):
+                result = self.workspace.handle(
+                    TOOL_NAME,
+                    {
+                        **self.probe(),
+                        "specs": [path],
+                        "spec_documents": {path: document},
+                    },
+                )
+                self.assertEqual(result["exit_code"], 1)
+                self.assertFalse(result["evidence"]["allocation_created"])
+        with self.assertRaises(ProtectedWorkspaceError):
+            self.workspace.handle(
+                TOOL_NAME, {**self.probe(), "spec_documents": {"new.json": {}}}
+            )
+        self.assertEqual((self.root / "probe.json").read_text(), content)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    @unittest.skipUnless(sys.platform == "darwin", "native boundary is macOS-only")
+    def test_public_managed_cli_accepts_generated_spec_mapping(self) -> None:
+        documents = self.base / "generated.json"
+        documents.write_text(
+            json.dumps({"new-probe.json": (self.root / "probe.json").read_text()})
+        )
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(Path(scratch.__file__)),
+                "run-probes",
+                "--repo",
+                str(self.root),
+                "--ref",
+                self.head,
+                "--owner",
+                self.workspace.owner,
+                "--spec",
+                "new-probe.json",
+                "--generated-specs",
+                str(documents),
+                "--max-live-owners",
+                "4",
+                "--max-managed-bytes",
+                str(1 << 30),
+                "--min-free-bytes",
+                str(1 << 20),
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(
+            list(json.loads(result.stdout)["generated_specs"]), ["new-probe.json"]
+        )
+        self.assertFalse((self.root / "new-probe.json").exists())
+        self.assertTrue(scratch.audit_workspace(self.root).is_ok(assert_clean=True))
+
+    @unittest.skipUnless(sys.platform == "darwin", "Codex boundary is macOS-only")
+    def test_real_codex_readiness_denies_all_model_writes(self) -> None:
+        binary = shutil.which("codex")
+        if binary is None:
+            self.skipTest("Codex binary unavailable")
+        result = self.workspace.readiness(Path(binary))
+        self.assertEqual(result["source_evidence_and_outside_writes"], "denied")
+        self.assertFalse(result["model_task_started"])
+        self.assertTrue((self.workspace.evidence_dir / "readiness.json").is_file())
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_readiness_refuses_missing_host_process_capability(self) -> None:
+        with (
+            mock.patch.object(
+                scratch, "_child_sandbox_executable", return_value="sandbox"
+            ),
+            mock.patch.object(scratch, "_child_git_executable", return_value="git"),
+            mock.patch.object(scratch, "_process_start_identity", return_value=None),
+            self.assertRaisesRegex(ProtectedWorkspaceError, "process identity"),
+        ):
+            self.workspace.readiness(Path("codex"))
+
+    def test_evidence_directory_cannot_modify_source(self) -> None:
+        with self.assertRaisesRegex(ProtectedWorkspaceError, "outside source"):
+            ProtectedWorkspace(self.root, self.head, self.root / "evidence")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        toolkit = Path(__file__).resolve().parents[1]
+        with self.assertRaisesRegex(ProtectedWorkspaceError, "toolkit"):
+            assert_external_paths(
+                self.root, {"native": toolkit / "refused-record.json"}
+            )
+        linked = self.base / "linked"
+        self.git("worktree", "add", "--detach", str(linked), self.head)
+        try:
+            with self.assertRaisesRegex(ProtectedWorkspaceError, "shared Git"):
+                assert_external_paths(linked, {"log": self.root / ".git/refused-log"})
+        finally:
+            self.git("worktree", "remove", str(linked))
+
+    @unittest.skipUnless(sys.platform == "darwin", "native boundary is macOS-only")
+    def test_readiness_rejects_a_runtime_that_does_not_enforce_denials(self) -> None:
+        fake_binary = self.base / "unconfined-fixture"
+        fake_binary.write_text('#!/bin/sh\nshift 5\nexec "$@"\n')
+        fake_binary.chmod(0o700)
+        with self.assertRaisesRegex(ProtectedWorkspaceError, "SANDBOX_UNAVAILABLE"):
+            self.workspace.readiness(fake_binary)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertFalse((self.workspace.evidence_dir / "readiness.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

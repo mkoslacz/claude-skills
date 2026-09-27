@@ -20,7 +20,7 @@ import socket
 import struct
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
 from typing import Any, TextIO
@@ -31,7 +31,6 @@ if __package__ in {None, ""}:
 from tools import context_packet
 from tools.launch_preconditions import (
     PROBE_TASK_CLASS,
-    VERIFICATION_SANDBOX,
     VERIFICATION_TASK_CLASS,
     assert_verifier_readiness,
     argv_flag_value,
@@ -40,7 +39,6 @@ from tools.launch_preconditions import (
     probe_launch_coordinates,
     record_launch,
     require_delegated_children_binding,
-    require_protected_launch_context,
 )
 from tools.protected_runtime_record import ADAPTERS, codex_spawned_thread_ids
 
@@ -513,6 +511,8 @@ def run_thread(
     effort: str,
     prompt: str,
     multi_agent: bool = False,
+    dynamic_tools: list[dict[str, Any]] | None = None,
+    on_started: Callable[[str, str], None] | None = None,
 ) -> tuple[dict[str, Any], int]:
     start: dict[str, Any] = {
         "cwd": str(cwd.resolve()),
@@ -522,11 +522,16 @@ def run_thread(
     }
     if multi_agent:
         start["config"] = {"features": {"multi_agent": True}}
+    if dynamic_tools is not None:
+        start["dynamicTools"] = dynamic_tools
+        start["config"] = {"features": {"multi_agent": False}}
     thread = client.request(
         "thread/start",
         start,
     )["thread"]
     thread_id = thread["id"]
+    if on_started is not None:
+        on_started(thread_id, client.rollout_path(thread_id))
     print(json.dumps({"threadId": thread_id}), flush=True)
     turn = client.request(
         "turn/start",
@@ -613,6 +618,7 @@ def protected_dispatch_prompt(
     prompt: str | None,
     prompt_file: Path | None,
     binding_file: Path | None,
+    reserve_hunt: bool = True,
 ) -> tuple[str, dict[str, Any]]:
     """Read once and validate the exact plaintext sent to a protected transport."""
 
@@ -633,7 +639,7 @@ def protected_dispatch_prompt(
         )
     except context_packet.PacketRefused as error:
         raise ValueError(str(error)) from error
-    assert_verifier_readiness(metadata, reserve_hunt=True)
+    assert_verifier_readiness(metadata, reserve_hunt=reserve_hunt)
     try:
         return payload.decode("utf-8"), verified
     except UnicodeDecodeError as error:
@@ -726,10 +732,40 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--launch-context", type=Path)
     parser.add_argument("--timeout", type=float, default=3600)
     args = parser.parse_args(argv)
-    override = socket_override(args.socket)
+    override = (
+        args.socket
+        if args.task_class == VERIFICATION_TASK_CLASS
+        else socket_override(args.socket)
+    )
     if override is not None:
         argv = socket_argv(argv, override)
     if args.resolve:
+        if args.task_class == VERIFICATION_TASK_CLASS:
+            from tools.codex_runtime import FreshAppServer
+
+            try:
+                if args.socket is not None:
+                    raise ValueError(
+                        "CODEX_RUNTIME_IDENTITY_UNAVAILABLE: verification owns a fresh app-server"
+                    )
+                with closing(FreshAppServer(None, min(args.timeout, 30))) as client:
+                    client.initialize()
+                    catalogue = client.collect_catalogue()
+                    print(
+                        json.dumps(
+                            {
+                                "route": "fresh-app-server-stdio",
+                                "status": "runtime-enumerated",
+                                "runtime": client.runtime_identity(),
+                                "catalogue": catalogue,
+                                "admission_established": False,
+                            }
+                        )
+                    )
+                return 0
+            except (OSError, ValueError) as error:
+                print(f"delegated thread blocked: {error}", file=sys.stderr)
+                return 1
         print(
             json.dumps(
                 resolve_launch(
@@ -744,6 +780,18 @@ def main(argv: list[str] | None = None) -> int:
         if args.orchestrator_runtime is not None:
             parser.error("--list-threads takes no --orchestrator-runtime")
         return list_threads_mode(args, argv, parser)
+    if args.task_class == VERIFICATION_TASK_CLASS:
+        if not all((args.cd, args.log, args.launch_context, args.orchestrator_runtime)):
+            parser.error(
+                "verification requires --cd, --log, --launch-context and --orchestrator-runtime"
+            )
+        try:
+            from tools.protected_codex import launch
+
+            return launch(args, argv)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"delegated thread blocked: {error}", file=sys.stderr)
+            return 1
     if args.task_class == PROBE_TASK_CLASS:
         try:
             args.model, args.effort, args.sandbox = probe_launch_coordinates(
@@ -771,17 +819,7 @@ def main(argv: list[str] | None = None) -> int:
             "launch requires --cd, --model, --sandbox, --effort, one of --prompt/--prompt-file, --log and --launch-context"
         )
     try:
-        if args.task_class == VERIFICATION_TASK_CLASS:
-            if args.orchestrator_runtime is None:
-                raise ValueError(
-                    "ORCHESTRATOR_RUNTIME_REQUIRED: verification needs an explicit host runtime"
-                )
-            if args.sandbox != VERIFICATION_SANDBOX:
-                raise ValueError(
-                    "PROTECTED_SANDBOX_DISAGREES: verification pins "
-                    f"--sandbox {VERIFICATION_SANDBOX}, not {args.sandbox!r}"
-                )
-        elif args.orchestrator_runtime is not None:
+        if args.orchestrator_runtime is not None:
             raise ValueError(
                 "ORCHESTRATOR_RUNTIME_WITHOUT_VERIFICATION: host runtime belongs only to verification"
             )
@@ -799,51 +837,23 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.log.exists():
             raise FileExistsError(f"launch log already exists at {args.log}")
-        dispatch_binding: dict[str, Any] | None = None
         prompt = args.prompt
-        if args.task_class == VERIFICATION_TASK_CLASS:
-            require_protected_launch_context(
-                args.launch_context,
-                args.orchestrator_runtime,
-                execution_runtime="codex",
-            )
-            prompt, dispatch_binding = protected_dispatch_prompt(
-                launch_context=args.launch_context,
-                prompt=args.prompt,
-                prompt_file=args.prompt_file,
-                binding_file=args.payload_binding,
-            )
-        else:
-            if args.payload_binding is not None:
-                raise ValueError("PROTECTED_PAYLOAD_BINDING_WITHOUT_VERIFICATION")
-            if args.prompt is not None and args.prompt_file is not None:
-                raise ValueError("PROMPT_SOURCE_AMBIGUOUS")
-            if args.prompt_file is not None:
-                prompt = args.prompt_file.read_text(encoding="utf-8")
+        if args.payload_binding is not None:
+            raise ValueError("PROTECTED_PAYLOAD_BINDING_WITHOUT_VERIFICATION")
+        if args.prompt is not None and args.prompt_file is not None:
+            raise ValueError("PROMPT_SOURCE_AMBIGUOUS")
+        if args.prompt_file is not None:
+            prompt = args.prompt_file.read_text(encoding="utf-8")
         assert prompt is not None
-        # Record and admit the role before opening the log or daemon socket. A
-        # cross-runtime protected call therefore starts no thread and creates no
-        # misleading launch file.
         recorded_argv = [sys.executable, str(Path(__file__).resolve()), *argv]
-        if dispatch_binding is None:
-            record_launch(
-                args.launch_context,
-                recorded_argv,
-                route="app-server",
-                degradation_reason=args.degradation_reason,
-                task_class=args.task_class,
-                orchestrator_runtime=args.orchestrator_runtime,
-            )
-        else:
-            record_launch(
-                args.launch_context,
-                recorded_argv,
-                route="app-server",
-                degradation_reason=args.degradation_reason,
-                task_class=args.task_class,
-                orchestrator_runtime=args.orchestrator_runtime,
-                dispatch_payload_binding=dispatch_binding,
-            )
+        record_launch(
+            args.launch_context,
+            recorded_argv,
+            route="app-server",
+            degradation_reason=args.degradation_reason,
+            task_class=args.task_class,
+            orchestrator_runtime=args.orchestrator_runtime,
+        )
         with (
             args.log.open("x", encoding="utf-8") as log,
             closing(
@@ -860,8 +870,6 @@ def main(argv: list[str] | None = None) -> int:
                 prompt=prompt,
                 multi_agent=multi_agent,
             )
-            if args.task_class == VERIFICATION_TASK_CLASS:
-                bind_verifier_native(args.launch_context, result)
             print(json.dumps(result), flush=True)
             return code
     except (OSError, ValueError, KeyError, TypeError) as error:

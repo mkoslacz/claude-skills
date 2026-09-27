@@ -24,7 +24,9 @@ from tests.test_launch_preconditions import (
     verifier_launch_fixture,
 )
 from tools import codex_thread as subject
-from tools import context_packet
+from tools import context_packet, protected_codex
+from tools.protected_workspace import ProtectedWorkspace
+from tests.test_codex_runtime import codex_runtime_fixture
 from tools.protected_runtime_record import ADAPTERS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -254,6 +256,9 @@ class CodexThreadTests(unittest.TestCase):
             os.environ,
             {
                 "CODEX_HOME": str(self.directory),
+                "PLUMBRULE_CODEX_BINARY": str(
+                    self.directory / "packages/standalone/current/bin/codex"
+                ),
                 subject.SOCKET_ENVIRONMENT: SOCKET_NAME,
             },
         )
@@ -437,14 +442,14 @@ class CodexThreadTests(unittest.TestCase):
     def test_same_host_verifier_binds_its_native_rollout_without_a_worker(self):
         from tools import round_evidence
 
-        server = self.server()
+        binary = codex_runtime_fixture(self.directory / "fresh")
         _, context = verifier_launch_fixture(self.directory)
         log = self.directory / "verifier-events.jsonl"
         command = [
             sys.executable,
             str(ROOT / "tools/codex_thread.py"),
             "--cd",
-            str(self.directory),
+            str(self.directory / "protected-target"),
             "--task-class",
             "verification",
             "--orchestrator-runtime",
@@ -466,11 +471,19 @@ class CodexThreadTests(unittest.TestCase):
             "--timeout",
             "5",
         ]
-        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        with (
+            patch.dict(os.environ, {"PLUMBRULE_CODEX_BINARY": str(binary)}),
+            patch.object(
+                ProtectedWorkspace, "readiness", return_value={"fixture": True}
+            ),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()) as stderr,
+        ):
+            result = subject.main(command[2:])
+        self.assertEqual(result, 0, stderr.getvalue())
         native = self.directory / "verifier-native.jsonl"
         binding = json.loads(native.read_text())
-        self.assertEqual(binding["path"], str(server.rollout))
+        self.assertEqual(binding["path"], str(binary.parent / "rollout.jsonl"))
         self.assertEqual(binding["threadId"], "thread-fixture")
         self.assertEqual(binding["children"], [])
         launch = ADAPTERS["codex"].read_verifier(native)
@@ -478,10 +491,11 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(launch["accepted_effort"], "ultra")
         self.assertEqual(launch["no_history_run_id"], "thread-fixture")
         call = round_evidence.read_calls(self.directory / "verifier-calls.json")[0]
-        self.assertEqual(call["argv"], command + ["--socket", SOCKET_NAME])
+        self.assertEqual(call["argv"], command)
         self.assertEqual(call["provenance"], "verification")
         dispatch = call["dispatch_payload_binding"]
-        prompt = (self.directory / "verifier-prompt.txt").read_bytes()
+        live_context = json.loads(context.read_text())
+        prompt = (Path(live_context["catalogue"]).parent / "prompt.txt").read_bytes()
         self.assertEqual(dispatch["payload_sha256"], hashlib.sha256(prompt).hexdigest())
         self.assertEqual(dispatch["payload_bytes"], len(prompt))
         self.assertEqual(
@@ -527,7 +541,7 @@ class CodexThreadTests(unittest.TestCase):
             mutate_target(Path(metadata["protected_dispatch"]["root"]))
         argv = [
             "--cd",
-            str(case),
+            str(case / "protected-target"),
             "--task-class",
             "verification",
             "--orchestrator-runtime",
@@ -548,6 +562,26 @@ class CodexThreadTests(unittest.TestCase):
         if include_binding:
             argv += ["--payload-binding", str(binding)]
         server = Mock()
+        runtime = {
+            "schema": "plumbrule-codex-process-v1",
+            "transport": "fresh-app-server-stdio",
+            "pid": 123,
+            "process_nonce": "fixture",
+            "binary": "/fixture/codex",
+            "version": "codex-cli 0.157.1",
+            "server_version": "codex-cli 0.157.1",
+        }
+        server.runtime_identity.return_value = runtime
+        server.collect_catalogue.return_value = {
+            "data": [
+                {
+                    "model": "gpt-6-sol",
+                    "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                }
+            ],
+            "nextCursor": None,
+            "runtime": runtime,
+        }
         transport = Mock(
             return_value=(
                 {
@@ -559,10 +593,13 @@ class CodexThreadTests(unittest.TestCase):
             )
         )
         with (
-            patch.object(subject, "AppServer", return_value=server),
-            patch.object(subject, "run_thread", transport),
-            patch.object(subject, "record_launch") as record_launch,
-            patch.object(subject, "bind_verifier_native"),
+            patch.object(protected_codex, "FreshThreadServer", return_value=server),
+            patch.object(protected_codex, "run_thread", transport),
+            patch.object(protected_codex, "record_launch") as record_launch,
+            patch.object(protected_codex, "bind_verifier_native"),
+            patch.object(
+                ProtectedWorkspace, "readiness", return_value={"fixture": True}
+            ),
             redirect_stdout(io.StringIO()),
         ):
             status = subject.main(argv)

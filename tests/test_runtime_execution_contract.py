@@ -603,7 +603,7 @@ DELEGATED_COORDINATE_CLAUSES = (
     ),
     (
         "unreachable model preflight",
-        "refuses an unreachable resolved model before launch as `DELEGATED_MODEL_UNREACHABLE`, naming the model and installed version",
+        "queries every `model/list` page with hidden models included, and refuses an unavailable pair as `DELEGATED_MODEL_UNREACHABLE`.",
     ),
     ("minimum CLI version", "requires at least **codex-cli 0.153.3**"),
     (
@@ -632,20 +632,7 @@ DELEGATED_GATE_CLAUSES = (
 DELEGATED_LAUNCH_ROUTE_CLAUSES = (
     (
         "resolved executable",
-        "**The launch resolves the executable it runs, and never lets `PATH` "
-        "choose.** A delegated launch names its own binary; a bare `codex` cannot "
-        "resolve the executable. This section names which Codex binary to launch: the "
-        "installer-managed standalone, not the npm shim. This host carries two "
-        "installs — an npm shim at "
-        "`/usr/local/bin/codex` and the installer-managed standalone reached through "
-        "`${CODEX_HOME:-$HOME/.codex}/packages/standalone/current/bin/codex` — and "
-        "which one a shell resolves depends on whether that shell inherited the "
-        "installer's `PATH` edit. Resolve the standalone under `CODEX_HOME`, run the "
-        "version preflight against **that same** executable rather than against "
-        "whatever `PATH` answers, and record the resolved absolute path and its "
-        "`codex --version` in the round record beside the model and the effort. The "
-        "grant stays repository-relative: no allowlist entry may carry one operator's "
-        "absolute home path.",
+        "**The launch resolves the executable it runs.** The toolkit compares executable Codex candidates from `PATH` and the managed standalone under `CODEX_HOME`, selects the newest valid installed version (PATH order breaks ties), and records its resolved absolute path and version. It skips its own wrapper. `PLUMBRULE_CODEX_BINARY` is an optional exact deployment pin; an absent pin refuses. A stale standalone symlink cannot hide a newer npm update. Protected launches start an owned fresh app-server from that selected path, confirm its `initialize` server version, collect every `model/list` page, and validate the required model/effort on the same process before dispatch. The catalogue is bound to that process identity; a historical or foreign-process catalogue refuses. An existing daemon's version is unknown unless observed from that server: updating files on disk never updates its identity. No model substitution, profile change or operator transport selection is authorized by runtime reconciliation. The grant stays repository-relative: no allowlist entry may carry one operator's absolute home path.",
     ),
     (
         "exec source-kind visibility",
@@ -657,7 +644,7 @@ DELEGATED_LAUNCH_ROUTE_CLAUSES = (
         'exec runs by default, because `sourceKinds` "when omitted or empty, defaults '
         'to interactive sources" while an exec run is recorded with `source: '
         '"exec"`. Re-querying with `sourceKinds: ["exec"]` returns those entries as '
-        "`status: notLoaded`. Pinning the standalone binary therefore changes the "
+        "`status: notLoaded`. Pinning the selected binary therefore changes the "
         "version floor and reproducibility of the launch, and changes nothing about "
         "what the operator can watch.",
     ),

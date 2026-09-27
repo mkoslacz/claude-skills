@@ -23,11 +23,11 @@ from __future__ import annotations
 import ast
 import io
 import json
+import os
 import re
 import sys
 import tempfile
 import unittest
-import subprocess
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -1201,9 +1201,13 @@ class DelegatedPreflightTests(unittest.TestCase):
                 )
 
     def test_cli_checks_installed_version_without_launching_a_worker(self) -> None:
+        from tests.test_codex_runtime import codex_runtime_fixture
+
         with tempfile.TemporaryDirectory() as directory:
             catalogue = Path(directory) / "models.json"
             catalogue.write_text(json.dumps(self.catalogue()))
+            pages = Path(directory) / "live-pages.json"
+            pages.write_text(json.dumps([self.catalogue()["result"]]))
             arguments = [
                 "codex-preflight",
                 "--catalogue",
@@ -1214,25 +1218,28 @@ class DelegatedPreflightTests(unittest.TestCase):
                 "effort-1",
             ]
             for version, expected in (("0.151.0", 1), ("0.153.3", 0)):
-                result = subprocess.CompletedProcess(
-                    ["codex", "--version"], 0, f"codex-cli {version}\n", ""
+                binary = codex_runtime_fixture(
+                    Path(directory) / version, version=version
                 )
                 with (
-                    patch.object(
-                        launch,
-                        "resolved_codex_path",
-                        return_value=Path(directory) / "codex",
+                    patch.dict(
+                        os.environ,
+                        {
+                            "PLUMBRULE_CODEX_BINARY": str(binary),
+                            "CODEX_FIXTURE_PAGES": str(pages),
+                        },
                     ),
-                    patch.object(launch.subprocess, "run", return_value=result) as run,
                     redirect_stdout(io.StringIO()),
                     redirect_stderr(io.StringIO()),
                 ):
                     self.assertEqual(launch.main(arguments), expected)
-                self.assertEqual(run.call_count, 1)
-                self.assertEqual(
-                    run.call_args.args[0],
-                    [str(Path(directory).resolve() / "codex"), "--version"],
-                )
+                methods = [
+                    json.loads(line)["method"]
+                    for line in (binary.parent / "fresh-messages.jsonl")
+                    .read_text()
+                    .splitlines()
+                ]
+                self.assertEqual(["initialize", "initialized", "model/list"], methods)
 
     def test_comparison_does_not_claim_to_detect_unpinned_launches(self) -> None:
         import tools.tier_honouring as subject

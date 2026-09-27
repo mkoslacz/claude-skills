@@ -46,6 +46,7 @@ from tools.launch_preconditions import (
     admission_breaches,
     codex_preflight,
     installed_codex_version,
+    installed_cli_observation,
     parse_skip_declarations,
     resolve_codex_pair,
     resolved_codex_path,
@@ -478,6 +479,8 @@ def prepare_wave(
                 "route": "app-server",
                 "binary": str(binary),
                 "version": version,
+                "installed_cli": installed_cli_observation(binary, version),
+                "execution_runtime": {"transport": "existing-daemon", "version": None},
                 "fallback": None,
             },
         }

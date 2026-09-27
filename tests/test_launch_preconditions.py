@@ -533,7 +533,15 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.directory = Path(tmp.name)
         self.binary, self.context = launch_fixture(self.directory)
-        self.environment = patch.dict(os.environ, {"CODEX_HOME": str(self.directory)})
+        self.environment = patch.dict(
+            os.environ,
+            {
+                "CODEX_HOME": str(self.directory),
+                "PLUMBRULE_CODEX_BINARY": str(
+                    self.directory / "packages/standalone/current/bin/codex"
+                ),
+            },
+        )
         self.environment.start()
         self.addCleanup(self.environment.stop)
 
@@ -558,7 +566,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             )
         self.assertEqual(launch_preconditions.codex_home(), self.directory.resolve())
 
-    def test_absent_standalone_refuses_without_path_fallback(self) -> None:
+    def test_absent_explicit_install_refuses_without_path_fallback(self) -> None:
         self.binary.unlink()
         result = subprocess.run(
             [str(ROOT / "tools/codex"), "--version"],
@@ -568,7 +576,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn(
-            f"managed standalone Codex install not found at {self.directory.resolve()}/packages/standalone/current/bin/codex\ncurl -fsSL https://chatgpt.com/codex/install.sh | sh",
+            f"CODEX_RUNTIME_UNAVAILABLE: configured binary absent: {self.binary}",
             result.stderr,
         )
 
@@ -614,7 +622,15 @@ class ManagedCodexLauncherTests(unittest.TestCase):
 
         directory = Path(tempfile.mkdtemp(dir=self.directory))
         binary, context = launch_fixture(directory, reasoning="economy")
-        with patch.dict(os.environ, {"CODEX_HOME": str(directory)}):
+        with patch.dict(
+            os.environ,
+            {
+                "CODEX_HOME": str(directory),
+                "PLUMBRULE_CODEX_BINARY": str(
+                    directory / "packages/standalone/current/bin/codex"
+                ),
+            },
+        ):
             result = subprocess.run(
                 [
                     str(ROOT / "tools/codex"),
@@ -662,7 +678,15 @@ class ManagedCodexLauncherTests(unittest.TestCase):
     def test_a_probe_launch_refuses_a_typed_model_that_disagrees(self) -> None:
         directory = Path(tempfile.mkdtemp(dir=self.directory))
         _, context = launch_fixture(directory, reasoning="economy")
-        with patch.dict(os.environ, {"CODEX_HOME": str(directory)}):
+        with patch.dict(
+            os.environ,
+            {
+                "CODEX_HOME": str(directory),
+                "PLUMBRULE_CODEX_BINARY": str(
+                    directory / "packages/standalone/current/bin/codex"
+                ),
+            },
+        ):
             result = subprocess.run(
                 [
                     str(ROOT / "tools/codex"),
@@ -692,7 +716,15 @@ class ManagedCodexLauncherTests(unittest.TestCase):
     def probe_exec(
         self, directory: Path, context: Path
     ) -> subprocess.CompletedProcess[str]:
-        with patch.dict(os.environ, {"CODEX_HOME": str(directory)}):
+        with patch.dict(
+            os.environ,
+            {
+                "CODEX_HOME": str(directory),
+                "PLUMBRULE_CODEX_BINARY": str(
+                    directory / "packages/standalone/current/bin/codex"
+                ),
+            },
+        ):
             return subprocess.run(
                 [
                     str(ROOT / "tools/codex"),
@@ -749,7 +781,15 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             "--effort",
             "ultra",
         ]
-        with patch.dict(os.environ, {"CODEX_HOME": str(directory)}):
+        with patch.dict(
+            os.environ,
+            {
+                "CODEX_HOME": str(directory),
+                "PLUMBRULE_CODEX_BINARY": str(
+                    directory / "packages/standalone/current/bin/codex"
+                ),
+            },
+        ):
             launch_preconditions.record_launch(
                 context,
                 command,
@@ -816,7 +856,15 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         directory = Path(tempfile.mkdtemp(dir=self.directory))
         _, context = verifier_launch_fixture(directory, orchestrator_runtime="claude")
         with (
-            patch.dict(os.environ, {"CODEX_HOME": str(directory)}),
+            patch.dict(
+                os.environ,
+                {
+                    "CODEX_HOME": str(directory),
+                    "PLUMBRULE_CODEX_BINARY": str(
+                        directory / "packages/standalone/current/bin/codex"
+                    ),
+                },
+            ),
             self.assertRaisesRegex(
                 round_evidence.RoundEvidenceError,
                 "CAPABILITY_NOT_DELEGABLE.*execution runtime 'codex'.*'claude'",

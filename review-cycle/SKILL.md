@@ -418,12 +418,8 @@ legitimate guide, not just a wasteful one.
 
 ## Which tool performs each step of a round
 
-Every step a round takes is a **named tool invocation** or a **documented operator act**; a step
-that is neither is session scratch, and this table is where that shows rather than where it hides.
-A `Performed by` cell reading `unowned — {finding ref}` names the finding that will take the step,
-so the boundary between tool and human is stated here instead of being left wherever the last
-session happened to leave it. The table is open: a step added later takes a row, and a tool shipped
-without one is a defect its reader names.
+Every round step names a tool, a documented operator act, or `unowned — {finding ref}` for the
+finding responsible for its gap. Each new step needs a row; every shipped tool belongs to a step.
 
 | Step of a round | Performed by |
 |---|---|
@@ -433,7 +429,7 @@ without one is a defect its reader names.
 | declare the round's writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare` |
 | build and revalidate a worker brief's committed-bytes packet | `<resolved-toolkit>/tools/context_packet.py` |
 | render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare` and `tools/inner_redispatch.py` |
-| launch | Native binding helper module: `tools/codex_native.py`; CLI/app-server launches: `tools/codex_wave.py` and `tools/codex_thread.py` |
+| launch | Native: `tools/codex_native.py`; CLI/app-server: `tools/codex_wave.py` and `tools/codex_thread.py`; runtime/catalogue: `tools/codex_runtime.py` |
 | check the tier launched against the tier the plan assigned | `<resolved-toolkit>/tools/tier_honouring.py` |
 | normalize one terminal receipt per worker | `<resolved-toolkit>/tools/worker_terminal_record.py` |
 | close the wave and record its own gate exit status | `<resolved-toolkit>/tools/wave_driver.py close` and `<resolved-toolkit>/tools/codex_wave.py close` |
@@ -443,7 +439,8 @@ without one is a defect its reader names.
 | count the git processes a module spawns, where a card's reading needs it | `<resolved-toolkit>/tools/git_spawn_census.py` |
 | capture the integration head and collect the admitted writer rows | `<resolved-toolkit>/tools/round_evidence.py capture`, `collect` and `admitted-state` |
 | preflight a verifier launch; mint and validate the protected-admission record | `<resolved-toolkit>/tools/protected_runtime_record.py` |
-| assemble/check an editable report before publication; no semantic launch | `<resolved-toolkit>/tools/round_close.py draft` and `preflight`, backed by `<resolved-toolkit>/tools/report_preflight.py`, `<resolved-toolkit>/tools/reader_adjudications.py`, `<resolved-toolkit>/tools/reader_dependencies.py`; `references/runtime-execution.md` → `### Draft report preflight` |
+| dispatch a protected owner and broker evidence/probes | `tools/protected_codex.py` and `tools/protected_workspace.py` |
+| assemble/check an editable report before publication; no semantic launch | `<resolved-toolkit>/tools/round_close.py draft` and `preflight`, backed by `tools/report_preflight.py`, `tools/pre_admission_report.py`, `tools/reader_adjudications.py`, `tools/reader_dependencies.py`; `references/runtime-execution.md` → `### Draft report preflight` |
 | integrate the round and render its implementation report | `<resolved-toolkit>/tools/round_close.py integrate` and `report` |
 | write the stage-table row and the `O(n)` observation | `<resolved-toolkit>/tools/round_close.py stage-row` and `observe` |
 | render the after-stage progress display from committed artifacts | `<resolved-toolkit>/tools/round_close.py progress` |

@@ -27,11 +27,18 @@ these supplied values and does not infer ancestry. Optional `admission` is the c
 object; optional `cost` supplies runtime inputs (`artifact_commit`, `events`, `local`, optional
 `native`), never a hand-typed digest or cost total. The skill's report template still defines the
 required semantic sections; assembly invents none.
-Verification drafts require `## Global checks` with `Check | Outcome | Evidence` and all three
+Ordinary verification drafts require `## Global checks` with `Check | Outcome | Evidence` and all three
 canonical checks (`full regression`, `quality gates`, `holistic audit`). The shared resume reader
 validates `PASS`/`FAIL`/`NOT RUN`, recorded test/stage totals, exit status, audit completion and
 contradictions while the report is editable. An invalid report is not a failed product gate.
 Historical reports keep their bytes and use the evidence-backed legacy reader.
+The canonical `pre-admission-blocked-v1` refusal is the narrow exception: the same
+complete special-form validator runs in editable preflight and the staged publication gate.
+Its only Source tuple is the canonical Handoff tuple; it cannot claim Global checks,
+admission or probe results. The marker selects this grammar but never bypasses its checks.
+Extra preamble, Verification moment fields or altered Handoff fields still refuse.
+Publication records `not checked` and a blocked handoff; it neither closes a card nor
+accepts the report as a completed independent verification.
 Structured table cells containing a literal bar refuse rather than silently rewriting the
 author's reading; use the existing Expected effects bar-free command rule.
 

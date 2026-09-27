@@ -68,7 +68,6 @@ from tests.test_report_content_contract import (
     PROBE_TABLE_MEASURED_REPORT,
     REPORT_TEMPLATE_ANCHOR,
     REVIEW_CYCLE_SKILL,
-    ReaderVisibleMarkdown,
     START_IMPL_SKILL,
     TERMINATION_ELEMENT_KEYWORDS,
     TERMINATION_HEADING,
@@ -120,7 +119,6 @@ from tests.test_report_content_contract import (
     staged_subject_paths,
     sweeping_the_whole_corpus,
     tracked_report_corpus,
-    validated_report_table,
     waiver_finding_reference,
     without_non_probe_table_text,
 )
@@ -1638,24 +1636,7 @@ PRE_ADMISSION_BLOCKED_MARKER_LINE = (
 )
 
 
-PRE_ADMISSION_BLOCKED_MARKER_LABEL = re.compile(
-    r"^\s*-\s+\*\*Protected admission", re.IGNORECASE
-)
-
-
 PRE_ADMISSION_COORDINATE_RULE_COMMIT = "1019ec8501ab9a52b78ca3032344688532352cbc"
-
-
-PRE_ADMISSION_BLOCKED_MISSING_COORDINATE_FIELD = re.compile(
-    r"^\s*-\s+\*\*Missing admission coordinate:?\*\*\s*`(?P<key>[^`]+)`\s*$",
-    re.IGNORECASE,
-)
-
-
-PRE_ADMISSION_BLOCKED_LAUNCH_CALL_FIELD = re.compile(
-    r"^\s*-\s+\*\*Receipt-producing launch call:?\*\*\s*`(?P<call>[^`]+)`\s*$",
-    re.IGNORECASE,
-)
 
 
 PRE_ADMISSION_BLOCKED_CARD_EVIDENCE = "Admission facts unavailable."
@@ -1670,46 +1651,7 @@ PRE_ADMISSION_BLOCKED_SAMPLE_CELLS = (
 )
 
 
-PRE_ADMISSION_BLOCKED_HANDOFF_STATE_FIELD = re.compile(
-    r"^\s*-\s+State:\s*(?P<value>.*)$", re.IGNORECASE
-)
-
-
-PRE_ADMISSION_BLOCKED_HANDOFF_FIELD = re.compile(
-    r"^\s*-\s+(?P<field>Source|Scope|State|Evidence|Next):\s*(?P<value>.+?)\s*$"
-)
-
-
-PRE_ADMISSION_BLOCKED_HANDOFF_FIELDS = (
-    "Source",
-    "Scope",
-    "State",
-    "Evidence",
-    "Next",
-)
-
-
 PRE_ADMISSION_BLOCKED_HANDOFF_NEXT = "direct protected admission required"
-
-
-PRE_ADMISSION_BLOCKED_HANDOFF_SOURCE = re.compile(
-    r"^`(?:docs/(?:audits|impl-guides)/[^`]+\.md|none)`"
-    r"(?:, `(?:docs/(?:audits|impl-guides)/[^`]+\.md|none)`){2}$"
-)
-
-
-PRE_ADMISSION_BLOCKED_IV = re.compile(r"\bIV-[0-9A-Za-z][0-9A-Za-z._-]*\b")
-
-
-PRE_ADMISSION_BLOCKED_ALLOWED_H2 = frozenset(
-    {
-        "## Verification moment",
-        "## Card verification",
-        "## Probe results",
-        "## Falsifiability samples",
-        "## Handoff",
-    }
-)
 
 
 DIRECT_PROTECTED_ADMISSION_HEAD = re.compile(r"[0-9a-f]{40}\Z")
@@ -2063,192 +2005,9 @@ def direct_protected_admission_report_errors(
 
 
 def _has_direct_protected_admission_json(text: str) -> bool:
-    """Whether raw, escaped, inline, or fenced JSON claims the direct record."""
-    decoder = json.JSONDecoder()
-    offset = 0
-    while (start := text.find("{", offset)) != -1:
-        try:
-            value, _end = decoder.raw_decode(text[start:])
-        except json.JSONDecodeError:
-            offset = start + 1
-            continue
-        if isinstance(value, Mapping) and value.get("schema") in {
-            DIRECT_PROTECTED_ADMISSION_REPORT_SCHEMA,
-            "direct-protected-admission-v2",
-        }:
-            return True
-        offset = start + 1
-    return False
+    from tools.pre_admission_report import has_direct_admission_json
 
-
-def _pre_admission_table_prose_errors(
-    document: ReaderVisibleMarkdown, heading: str
-) -> list[str]:
-    """A blocked table has no narrative channel for a semantic verdict."""
-    bounds = exact_h2_section_bounds(document.visible, heading)
-    if bounds is None:
-        return []
-    start, end = bounds
-    matches = markdown_table_matches(document, start, end)
-    if len(matches) != 1:
-        return []
-    match = matches[0]
-    if any(
-        document.visible[index].strip()
-        for index in range(start + 1, end)
-        if not match.start <= index < match.end
-    ):
-        return [f"pre-admission blocked {heading[3:]} contains prose outside its table"]
-    return []
-
-
-def _pre_admission_moment_errors(
-    document: ReaderVisibleMarkdown,
-    *,
-    require_missing_coordinate: bool = True,
-    require_receipt_call: bool = True,
-) -> list[str]:
-    """Validate the blocked marker, Commit, and code-owned route coordinates."""
-    bounds = exact_h2_section_bounds(document.visible, "## Verification moment")
-    if bounds is None:
-        return []
-    start, end = bounds
-    if any(
-        line.strip()
-        and VERIFICATION_MOMENT_COMMIT_FIELD.match(line) is None
-        and PROTECTED_ADMISSION_ENVELOPE_FIELD.match(line) is None
-        and PRE_ADMISSION_BLOCKED_MISSING_COORDINATE_FIELD.match(line) is None
-        and PRE_ADMISSION_BLOCKED_LAUNCH_CALL_FIELD.match(line) is None
-        for line in document.visible[start + 1 : end]
-    ):
-        errors = [
-            "pre-admission blocked Verification moment contains a noncanonical field"
-        ]
-    else:
-        errors = []
-    if not require_missing_coordinate:
-        return errors
-    missing_coordinates = [
-        match.group("key")
-        for line in document.visible[start + 1 : end]
-        if (match := PRE_ADMISSION_BLOCKED_MISSING_COORDINATE_FIELD.match(line))
-        is not None
-    ]
-    if len(missing_coordinates) != 1:
-        errors.append(
-            "pre-admission blocked Verification moment requires exactly one "
-            "Missing admission coordinate field"
-        )
-    elif missing_coordinates[0] not in (
-        DIRECT_PROTECTED_ADMISSION_REPORT_FIELDS
-        | DIRECT_PROTECTED_ADMISSION_RECEIPT_FIELDS
-    ):
-        errors.append(
-            "pre-admission blocked Verification moment names an unknown "
-            "direct-admission key"
-        )
-    launch_calls = [
-        match.group("call")
-        for line in document.visible[start + 1 : end]
-        if (match := PRE_ADMISSION_BLOCKED_LAUNCH_CALL_FIELD.match(line)) is not None
-    ]
-    if require_receipt_call and len(launch_calls) != 1:
-        errors.append(
-            "pre-admission blocked Verification moment requires exactly one "
-            "Receipt-producing launch call field"
-        )
-    elif require_receipt_call and not launch_calls[0].strip():
-        errors.append("pre-admission blocked Verification moment launch call is blank")
-    return errors
-
-
-def _pre_admission_preamble_errors(document: ReaderVisibleMarkdown) -> list[str]:
-    """The report title is not a second, free-form verdict channel."""
-    first_h2 = next(
-        (
-            index
-            for index, line in enumerate(document.visible)
-            if line.startswith("## ")
-        ),
-        len(document.visible),
-    )
-    preamble = [line for line in document.visible[:first_h2] if line.strip()]
-    if preamble != [PRE_ADMISSION_BLOCKED_TITLE]:
-        return ["pre-admission blocked report preamble is not canonical"]
-    return []
-
-
-def _pre_admission_handoff_errors(
-    document: ReaderVisibleMarkdown, blocked_cards: tuple[str, ...]
-) -> list[str]:
-    """Keep lifecycle Handoff complete without a free-form verdict channel."""
-    bounds = exact_h2_section_bounds(document.visible, "## Handoff")
-    if bounds is None:
-        return []
-    start, end = bounds
-    fields: list[tuple[str, str]] = []
-    for line in document.visible[start + 1 : end]:
-        if not line.strip():
-            continue
-        match = PRE_ADMISSION_BLOCKED_HANDOFF_FIELD.match(line)
-        if match is None:
-            return ["pre-admission blocked Handoff contains noncanonical content"]
-        fields.append((match.group("field"), match.group("value")))
-    if tuple(field for field, _value in fields) != PRE_ADMISSION_BLOCKED_HANDOFF_FIELDS:
-        return ["pre-admission blocked Handoff fields are not canonical"]
-    values = dict(fields)
-    errors: list[str] = []
-    if values["State"] != "`blocked`":
-        errors.append("pre-admission blocked Handoff State is not exactly blocked")
-    if values["Evidence"] != PRE_ADMISSION_BLOCKED_MARKER_FIELD:
-        errors.append("pre-admission blocked Handoff Evidence is not canonical")
-    if values["Next"] != PRE_ADMISSION_BLOCKED_HANDOFF_NEXT:
-        errors.append("pre-admission blocked Handoff Next is not canonical")
-    if PRE_ADMISSION_BLOCKED_HANDOFF_SOURCE.fullmatch(values["Source"]) is None:
-        errors.append("pre-admission blocked Handoff Source is not canonical")
-    if values["Scope"] != ", ".join(blocked_cards):
-        errors.append("pre-admission blocked Handoff Scope is not canonical")
-    return errors
-
-
-def _pre_admission_findings_errors(text: str) -> list[str]:
-    """Reject a visible findings claim while admission has barred semantic work."""
-    document = reader_visible_markdown(text)
-    starts = [
-        index
-        for index, line in enumerate(document.visible)
-        if line.startswith("## Findings")
-    ]
-    errors: list[str] = []
-    for start in starts:
-        end = next(
-            (
-                index
-                for index in range(start + 1, len(document.visible))
-                if document.visible[index].startswith("## ")
-            ),
-            len(document.visible),
-        )
-        matches = markdown_table_matches(document, start, end)
-        if len(matches) > 1:
-            errors.append("pre-admission blocked report has multiple Findings tables")
-            continue
-        table_lines: set[int] = set()
-        if matches:
-            match = matches[0]
-            table_lines.update(range(match.start, match.end))
-            if validated_report_table(match) is None:
-                errors.append("pre-admission blocked Findings table is malformed")
-            elif match.table.rows:
-                errors.append("pre-admission blocked report has nonempty Findings")
-            if has_detached_table_fragment(document, match, end):
-                errors.append("pre-admission blocked Findings table has detached rows")
-        if any(
-            document.visible[index].strip() and index not in table_lines
-            for index in range(start + 1, end)
-        ):
-            errors.append("pre-admission blocked report has nonempty Findings")
-    return errors
+    return has_direct_admission_json(text)
 
 
 def pre_admission_blocked_report_errors(
@@ -2258,165 +2017,24 @@ def pre_admission_blocked_report_errors(
     require_receipt_call: bool = True,
     expected_card_outcome: str = "not checked",
 ) -> list[str]:
-    """The only truthful report form when direct admission facts are unavailable."""
-    errors: list[str] = []
-    document = reader_visible_markdown(text)
-    visible = document.visible
-    errors.extend(_pre_admission_preamble_errors(document))
-    marker_values = _reader_visible_field_values(
-        text, PROTECTED_ADMISSION_ENVELOPE_FIELD
-    )
-    moment_marker_values = _section_field_values(
-        text, "## Verification moment", PROTECTED_ADMISSION_ENVELOPE_FIELD
-    )
-    marker_lines = [
-        line.strip()
-        for line in visible
-        if PRE_ADMISSION_BLOCKED_MARKER_LABEL.match(line) is not None
-    ]
-    if (
-        marker_values != [PRE_ADMISSION_BLOCKED_MARKER_FIELD]
-        or moment_marker_values != [PRE_ADMISSION_BLOCKED_MARKER_FIELD]
-        or marker_lines != [PRE_ADMISSION_BLOCKED_MARKER_LINE]
-    ):
-        errors.append(
-            "pre-admission block must have one exact Protected admission marker in "
-            "Verification moment"
-        )
-
-    if any(
-        line.strip() == DIRECT_PROTECTED_ADMISSION_REPORT_HEADING for line in visible
-    ):
-        errors.append("pre-admission blocked report contains direct-admission section")
-    if _has_direct_protected_admission_json(text):
-        errors.append("pre-admission blocked report contains direct-admission JSON")
-    unexpected_headings = [
-        line
-        for line in visible
-        if line.startswith("## ") and line not in PRE_ADMISSION_BLOCKED_ALLOWED_H2
-    ]
-    if unexpected_headings or any(
-        re.match(r"^#{3,6}(?:\s|$)", line) is not None for line in visible
-    ):
-        errors.append("pre-admission blocked report contains a disallowed heading")
-
-    if _verification_report_admitted_head(text) is None:
-        errors.append("pre-admission blocked report has no exact full Commit")
-    errors.extend(
-        _pre_admission_moment_errors(
-            document,
-            require_missing_coordinate=require_missing_coordinate,
-            require_receipt_call=require_receipt_call,
-        )
+    """Publication and editable preflight validate the same complete refusal form."""
+    from tools.pre_admission_report import (
+        pre_admission_blocked_report_errors as validate,
     )
 
-    card_table = report_section_table(text, "## Card verification")
-    expected_card_columns = mandated_report_columns(
-        IMPL_VERIFY_SKILL, VERIFICATION_TEMPLATE_ANCHOR, "## Card verification"
+    return validate(
+        text,
+        require_missing_coordinate=require_missing_coordinate,
+        require_receipt_call=require_receipt_call,
+        expected_card_outcome=expected_card_outcome,
     )
-    blocked_cards: tuple[str, ...] = ()
-    if card_table is None or card_table.columns != expected_card_columns:
-        errors.append("pre-admission blocked Card verification table is malformed")
-    elif not card_table.rows:
-        errors.append("pre-admission blocked Card verification table is empty")
-    elif any(row[1] != expected_card_outcome for row in card_table.rows):
-        errors.append(
-            "pre-admission blocked Card verification outcomes are not all "
-            f"`{expected_card_outcome}`"
-        )
-    else:
-        blocked_cards = tuple(row[0] for row in card_table.rows)
-        if len(set(blocked_cards)) != len(blocked_cards):
-            errors.append("pre-admission blocked Card verification has duplicate cards")
-        if any(
-            row[2] != PRE_ADMISSION_BLOCKED_CARD_EVIDENCE for row in card_table.rows
-        ):
-            errors.append(
-                "pre-admission blocked Card verification Evidence is not canonical"
-            )
-    errors.extend(_pre_admission_table_prose_errors(document, "## Card verification"))
-
-    handoff_state = _section_field_values(
-        text, "## Handoff", PRE_ADMISSION_BLOCKED_HANDOFF_STATE_FIELD
-    )
-    if handoff_state != ["`blocked`"]:
-        errors.append("pre-admission blocked Handoff State is not exactly blocked")
-    errors.extend(_pre_admission_handoff_errors(document, blocked_cards))
-
-    probe_table = report_section_table(text, PROBE_RESULTS_HEADING)
-    expected_probe_columns = mandated_report_columns(
-        IMPL_VERIFY_SKILL, VERIFICATION_TEMPLATE_ANCHOR, PROBE_RESULTS_HEADING
-    )
-    if probe_table is None or probe_table.columns != expected_probe_columns:
-        errors.append("pre-admission blocked Probe results table is malformed")
-    elif probe_table.rows:
-        errors.append("pre-admission blocked report has Probe results rows")
-    elif claims_probe_evidence(text):
-        errors.append("pre-admission blocked report claims probe evidence")
-    errors.extend(_pre_admission_table_prose_errors(document, PROBE_RESULTS_HEADING))
-
-    samples = report_section_table(text, "## Falsifiability samples")
-    expected_sample_columns = mandated_report_columns(
-        IMPL_VERIFY_SKILL,
-        VERIFICATION_TEMPLATE_ANCHOR,
-        "## Falsifiability samples",
-    )
-    if samples is None or samples.columns != expected_sample_columns:
-        errors.append("pre-admission blocked Falsifiability samples table is malformed")
-    elif not samples.rows:
-        errors.append("pre-admission blocked Falsifiability samples table is empty")
-    else:
-        sample_cards = tuple(row[0] for row in samples.rows)
-        if sample_cards != blocked_cards:
-            errors.append(
-                "pre-admission blocked Falsifiability samples do not match blocked cards"
-            )
-        if any(row[1:] != PRE_ADMISSION_BLOCKED_SAMPLE_CELLS for row in samples.rows):
-            errors.append(
-                "pre-admission blocked Falsifiability samples are not canonical"
-            )
-    errors.extend(
-        _pre_admission_table_prose_errors(document, "## Falsifiability samples")
-    )
-
-    if PRE_ADMISSION_BLOCKED_IV.search("\n".join(visible)):
-        errors.append("pre-admission blocked report emits IV")
-    errors.extend(_pre_admission_findings_errors(text))
-    return errors
 
 
 def selects_pre_admission_blocked_form(text: str) -> bool:
-    """Whether a report structurally declares the canonical pre-admission blocked form.
+    """A field selects the grammar; prose, quotes and hidden mentions do not."""
+    from tools.pre_admission_report import selects_pre_admission_blocked_form as selects
 
-    IMPL-02 (`…-2118.md#IMPL-02`, source `…-2049.md#IV-04`): this selection used to be
-    `PRE_ADMISSION_BLOCKED_MARKER in text` — a substring test over the whole file. A
-    report that merely *discusses* the blocked disposition in prose, which any report
-    explaining why it did **not** block naturally does, was therefore reclassified into
-    the blocked branch, failed twenty-odd assertions for the wrong reason, and had its
-    perfectly valid direct record never read at all. Measured on the report that
-    emitted `IV-04`: one prose word changed and the same bytes went from 0 errors to
-    21. Measured on the committed report the sibling `IV-02` names: two innocent prose
-    mentions produced 20 blocked-form errors in place of the 3 real ones.
-
-    The canonical form is defined by its own field line, not by a literal appearing in
-    a sentence. `references/runtime-execution.md`'s `### Pre-admission blocked
-    disposition` places `- **Protected admission:** `pre-admission-blocked-v1`` inside
-    the report's `## Verification moment`, and `pre_admission_blocked_report_errors`
-    below already validates exactly that field. Read through `_section_field_values`,
-    the module's own section-scoped reader, so a mention inside a fenced block, an HTML
-    comment, a quoted region, or any other section declares nothing — the same
-    reader-visible representation every identity parser here consumes, never a second
-    stripper invented at this call site.
-
-    Membership rather than equality of the whole list, so every existing rejection
-    survives: a duplicated marker field, or a miscased `- **protected admission:**`
-    label, still selects the blocked branch and still fails there on the exact-line
-    check, instead of escaping into the direct branch and failing for some other
-    reason. The change narrows *where* the marker counts, never *whether* it does.
-    """
-    return PRE_ADMISSION_BLOCKED_MARKER_FIELD in _section_field_values(
-        text, "## Verification moment", PROTECTED_ADMISSION_ENVELOPE_FIELD
-    )
+    return selects(text)
 
 
 def verification_admission_report_errors(
