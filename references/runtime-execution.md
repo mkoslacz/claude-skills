@@ -309,26 +309,19 @@ the complete plaintext payload: the canonical full prefix, a JSON dispatch envel
 source path with its byte count and digest, and the task, which directs the reviewer to open
 every exact original after native admission. Beside it goes the `protected-payload-binding-v1`
 record: payload byte count and SHA-256, envelope, instruction and protocol digests, the exact
-source tuple, and `native_message: opaque`. A `--task-class verification` launch of
-`tools/codex_thread.py` generates and sends both itself when no prompt is supplied. Optional
-`--prompt-file <prompt.txt> --payload-binding <binding.json>` inputs remain fully validated;
-it admits host and role before opening either and immediately before the transport call
-recomputes both from the same request: a truncated prefix, a duplicated, reordered or extra
-source path, a file changed after preparation, a missing binding, or a binding that no longer
-matches refuses by name and starts no thread, while the complete payload reaches exactly one
-call and its binding is retained as `dispatch_payload_binding` in the launch record.
-For an implementation verifier, supply `before_verifier: <readiness.json>` in launch context;
-`references/report-draft-preflight.md` defines the mandatory pre-dispatch check.
-The literal instruction is `/impl-verify <guide> <implementation-report>`; the current report
-owns the attempted subset. The launcher adds the host-operation bridge to the generated envelope.
-It owns a fresh app-server, reads the complete catalogue on that connection, and checks the resolved
-model/effort before `thread/start`; an old daemon socket cannot attest an updated installation.
-Its `--resolve --task-class verification` enumerates this runtime without asserting admission.
-Shell access stays `read-only`. `plumbrule_admission` derives the native receipt before judgment;
-`plumbrule_workspace` handles managed probes, cleanup, audit and external report drafts through
-`references/managed-probe-worktrees.md`. Readiness tests the actual sandbox and required host powers
-before the paid turn. Source/Git/toolkit output paths refuse; publication remains host-owned.
-The terminal owner uses this same route and requires its successful admission before publication.
+source tuple, and `native_message: opaque`. `tools/codex_thread.py --task-class verification`
+generates both; optional `--prompt-file <prompt.txt> --payload-binding <binding.json>` receives
+the same validation. Host/role admission precedes reads. Before dispatch, recompute both:
+changed inputs, truncated prefix, altered ordered source tuple or missing/mismatched binding
+refuse by name before thread creation. Send once; retain `dispatch_payload_binding`.
+Use `/impl-verify <guide> <implementation-report>` (report owns the attempted subset) and context
+`before_verifier: <readiness.json>` per `references/report-draft-preflight.md` before dispatch.
+Generated envelopes add the host bridge; runtime rules follow. `--resolve --task-class
+verification` enumerates, not admits. Shell stays `read-only`; `plumbrule_admission` derives native
+facts before judgment. `plumbrule_workspace` brokers probes, cleanup, audit and external drafts
+per `references/managed-probe-worktrees.md`. Test actual sandbox/host powers before the paid turn;
+refuse source/Git/toolkit outputs. Host owns publication; terminal owners use this route
+and require admission before publication.
 `tools/protected_runtime_record.py --dispatch-calls <calls.json>` copies that binding into a
 `direct-protected-admission-v2` record, and `--validate <record> --root <target>` re-reads every
 source row at `expected_base`, refusing a stale byte count or digest; a
@@ -583,32 +576,24 @@ A `multi_agent` child's rollout is a writer row of its own: it carries its own a
 read by `parentThreadId` from the root thread, and a launch whose children cannot be read refuses
 `DELEGATED_CHILDREN_UNREADABLE` before any child row is admitted.
 
-The delegated route requires at least **codex-cli 0.153.3**, the first version measured working in
-this cycle; 0.151.0 refused the resolved model. This is the tested floor, not a claim about untested
-intermediate releases. Before launch, run `python3 <resolved-toolkit>/tools/launch_preconditions.py
-codex-preflight --model <resolved model> --effort <resolved effort>`. It starts an owned fresh
-app-server from the selected executable, checks its observed server version, queries every
-`model/list` page with hidden models included, and refuses an unavailable pair as
-`DELEGATED_MODEL_UNREACHABLE`. Optional `--catalogue <prior model-list.json>` preserves an expected
-installation binding; it never supplies current availability. A bound catalogue naming another
-installation refuses. The result includes the actual runtime and newly read catalogue; dispatch
-still rechecks on its own process. No model turn starts during this preflight. The lower-level
-catalogue validator remains available to historical/native evidence readers
-([App Server model discovery](https://learn.chatgpt.com/docs/app-server#list-models-modellist)).
-The generator's `declare` also validates the required pair. Do not launch on a refusal.
+Codex requires at least **codex-cli 0.153.3** (first measured success; 0.151.0 refused;
+intermediate releases untested). Run `python3 <resolved-toolkit>/tools/launch_preconditions.py
+codex-preflight --model <resolved model> --effort <resolved effort>`. Its owned fresh app-server
+checks `initialize` version, queries every `model/list` page with hidden models included, and refuses an unavailable pair as `DELEGATED_MODEL_UNREACHABLE`.
+It returns runtime/catalogue without starting a model. Dispatch rechecks the pair on its own fresh
+process before `thread/start`; `declare` also validates it. Never launch on refusal.
+Optional `--catalogue <prior model-list.json>` pins installation, never live availability; another
+installation refuses. Historical/native validators still read recorded catalogues
+([model/list](https://learn.chatgpt.com/docs/app-server#list-models-modellist)).
 
-**The launch resolves the executable it runs.** The toolkit compares executable Codex candidates
-from `PATH` and the managed standalone under `CODEX_HOME`, selects the newest valid installed
-version (PATH order breaks ties), and records its resolved absolute path and version. It skips its
-own wrapper. `PLUMBRULE_CODEX_BINARY` is an optional exact deployment pin; an absent pin refuses.
-A stale standalone symlink cannot hide a newer npm update. Protected launches start an owned fresh
-app-server from that selected path, confirm its `initialize` server version, collect every
-`model/list` page, and validate the required model/effort on the same process before dispatch.
-The catalogue is bound to that process identity; a historical or foreign-process catalogue refuses.
-An existing daemon's version is unknown unless observed from that server: updating files on disk
-never updates its identity. No model substitution, profile change or operator transport selection
-is authorized by runtime reconciliation. The grant stays repository-relative: no allowlist entry
-may carry one operator's absolute home path.
+**The launch resolves the executable it runs.** Select the newest valid executable from `PATH` or
+the `CODEX_HOME` standalone, skipping the toolkit wrapper; PATH order breaks ties. Record resolved
+absolute path/version. `PLUMBRULE_CODEX_BINARY` optionally pins an exact path; an absent pin refuses.
+A newer npm outranks stale standalone. Fresh servers run that binary; catalogues bind to their
+process identity. Historical/foreign-process catalogues cannot establish live availability.
+Disk updates do not update daemon identity: observe its server version. Do not substitute
+models/profiles or ask operators to select transport. Grants stay repository-relative, never
+an operator's absolute home path.
 
 **A delegated `codex exec` run is invisible to the local app-server daemon, and the binary is not
 the reason.** Measured 2026-09-05 against the running daemon: `codex exec` exposes no `--remote`,
