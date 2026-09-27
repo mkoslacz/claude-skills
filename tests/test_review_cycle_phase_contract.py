@@ -3291,8 +3291,8 @@ class ContractShapeTests(unittest.TestCase):
         )
         self.assertIn("dla próby {N + 1} po {N}-tym verify", goal_loop)
         recovery = (
-            "When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise "
-            "STOP and report blocked. Never run Git recovery or discard work."
+            "PROCEED at expected HEAD: native shared writers need start-native PASS, others CLEAN; "
+            "otherwise STOP. Never run Git recovery or discard work."
         )
         self.assertIn(recovery, WORKER_PROTOCOL.read_text(encoding="utf-8"))
         self.assertIn("tools/context_packet.py full-prefix", start_impl)

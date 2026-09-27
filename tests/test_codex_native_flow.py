@@ -509,9 +509,9 @@ class NativeFlowTests(unittest.TestCase):
         )
         git(self.root, "add", "ledger.md")
         self.assertEqual(inner_redispatch.pending_records(self.root), ("ledger.md",))
-        self.assertIn(
-            "cost history was removed or changed",
-            self.start_writer(self.calls[0], 1)["error"],
+        self.assertEqual(
+            self.start_writer(self.calls[0], 1)["error"].strip(),
+            "round evidence blocked: CODEX_NATIVE_EVIDENCE: declared cost history was removed or changed",
         )
 
     def test_shared_start_refuses_foreign_self_ledger_and_head_changes(self) -> None:
@@ -523,9 +523,9 @@ class NativeFlowTests(unittest.TestCase):
                 target = self.root / path
                 before = target.read_bytes() if target.exists() else None
                 target.write_text("unadmitted\n")
-                self.assertIn(
-                    "unrelated or altered pending paths",
-                    self.start_writer(call, 1)["error"],
+                self.assertEqual(
+                    self.start_writer(call, 1)["error"].strip(),
+                    f"round evidence blocked: INNER_REDISPATCH: unrelated or altered pending paths: {path}",
                 )
                 if before is None:
                     target.unlink()
@@ -561,7 +561,10 @@ class NativeFlowTests(unittest.TestCase):
                 self.ledger.write_bytes(ledger)
                 git(self.root, "add", "ledger.md")
         git(self.root, "commit", "--allow-empty", "--only", "-qm", "moved HEAD")
-        self.assertIn("CODEX_NATIVE_HEAD", self.start_writer(call, 1)["error"])
+        self.assertEqual(
+            self.start_writer(call, 1)["error"].strip(),
+            "round evidence blocked: CODEX_NATIVE_HEAD: shared checkout differs from expected base",
+        )
 
     def test_prepare_and_declare_reject_altered_pending_cost(self) -> None:
         prepared = self.prepare()
@@ -569,7 +572,10 @@ class NativeFlowTests(unittest.TestCase):
             self.ledger.read_text().replace("# Ledger", "# Altered Ledger")
         )
         altered = self.ledger.read_bytes()
-        self.assertIn("altered pending paths", self.prepare(2, "refused")["error"])
+        self.assertEqual(
+            self.prepare(2, "refused")["error"].strip(),
+            "wave driver: INNER_REDISPATCH: unrelated or altered pending paths: ledger.md",
+        )
         refused = self.cli(
             round_evidence.main,
             [
@@ -585,14 +591,20 @@ class NativeFlowTests(unittest.TestCase):
             ],
             1,
         )
-        self.assertIn("altered pending paths", refused["error"])
+        self.assertEqual(
+            refused["error"].strip(),
+            "round evidence blocked: INNER_REDISPATCH: unrelated or altered pending paths: ledger.md",
+        )
         self.assertEqual(self.ledger.read_bytes(), altered)
 
     def test_native_prepare_refuses_overlap_without_reserving(self) -> None:
         self.guide.write_text(self.guide.read_text().replace("f2.py", "f1.py"))
         self.base = self.commit("conflicting ownership")
         ledger = self.ledger.read_bytes()
-        self.assertIn("overlapping ownership", self.prepare(2)["error"])
+        self.assertEqual(
+            self.prepare(2)["error"].strip(),
+            "wave driver: CODEX_NATIVE_OWNERSHIP: overlapping ownership: Agent 1 and Agent 2",
+        )
         self.assertEqual(self.ledger.read_bytes(), ledger)
         self.assertEqual(git(self.root, "diff", "--cached"), "")
 
@@ -605,8 +617,9 @@ class NativeFlowTests(unittest.TestCase):
         call["writer_dispatch"]["test_scope"]["owned_files"] = ["f1.py"]
         call["arguments"]["task_name"] = codex_native.task_name(call)
         self.declaration.write_text(json.dumps(payload))
-        self.assertIn(
-            "overlapping ownership", self.start_writer(self.calls[0], 1)["error"]
+        self.assertEqual(
+            self.start_writer(self.calls[0], 1)["error"].strip(),
+            "round evidence blocked: CODEX_NATIVE_OWNERSHIP: overlapping ownership: Agent 1 and Agent 2",
         )
         calls = json.loads(Path(prepared["calls"]).read_text())
         calls[1] = call
@@ -626,7 +639,10 @@ class NativeFlowTests(unittest.TestCase):
             ],
             1,
         )
-        self.assertIn("overlapping ownership", refused["error"])
+        self.assertEqual(
+            refused["error"].strip(),
+            "round evidence blocked: CODEX_NATIVE_OWNERSHIP: overlapping ownership: Agent 1 and Agent 2",
+        )
         self.assertEqual(len(inner_redispatch._rows(self.ledger.read_text())), 1)
 
     def test_prelaunch_refusals_do_not_launch_or_reserve(self) -> None:
