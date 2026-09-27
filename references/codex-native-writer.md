@@ -37,8 +37,20 @@ Run the existing `wave_driver.py prepare <guide> <wave> <base> --native-capabili
 with the same cycle budget and repair arguments as other transports. It checks capabilities,
 shared-workspace HEAD, disjoint ownership, tier/profile, exact generated brief/test scope and
 budget, then writes the pre-launch declaration and reserves the existing ledger once.
+Preparation and declaration accept only clean source paths plus pending cost appends validated
+by `inner_redispatch.pending_records`; a hunt reservation remains staged through repair.
 It emits `launch.native.json`: pass each exact `arguments` object to its named host tool.
 Do not route this JSON through CLI or the Claude Workflow script. No model is launched by prepare.
+
+The complete brief and canonical prefix require the writer to run its generated
+`round_evidence.py start-native` command before writing. Only exit 0 permits work. This read-only
+check requires the launch HEAD and admits validated pending cost records plus changes inside
+declared siblings' disjoint ownership. The starting writer's own scope must still be untouched.
+Foreign changes, overlapping ownership and altered cost records refuse. The existing ephemeral
+declaration retains byte-prefix digests of reserved ledgers: later valid appends are allowed,
+but restoring or rewriting both the index and working ledger cannot erase earlier reservations.
+This is launch evidence, not another ledger. Never commit, discard or manually exempt pending
+work to pass startup. Isolated writers retain their clean-worktree requirement.
 
 Collect each child through the native wait tool. Locate its own rollout by the returned task path
 and parent identity, then run `round_evidence.py bind-native --declaration <tier-resolution.json>

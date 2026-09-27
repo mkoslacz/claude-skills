@@ -535,6 +535,7 @@ def validate_writer_call(
         agent=agent,
         prefix=context_packet.full_worker_prefix(TOOLKIT_ROOT).decode("utf-8"),
         workspace_mode="shared" if call.get("transport") == "native" else "isolated",
+        native_declaration=Path(brief).parent.parent / tier.RESOLUTION_FILENAME,
     )
     try:
         actual = Path(brief).read_text(encoding="utf-8")
@@ -602,6 +603,7 @@ def render_brief(
     agent: WaveAgent,
     prefix: str,
     workspace_mode: str = "isolated",
+    native_declaration: Path | None = None,
 ) -> str:
     """One agent's complete brief: stable prefix first, volatile task tail after."""
 
@@ -612,12 +614,37 @@ def render_brief(
             f"WAVE_DRIVER_CARDS: {agent.label} names cards absent from the guide: "
             + ", ".join(missing)
         )
+    startup = ""
+    if workspace_mode == "shared":
+        if native_declaration is None:
+            raise WaveDriverError("CODEX_NATIVE_EVIDENCE: missing startup declaration")
+        command = shlex.join(
+            [
+                "python3",
+                str(TOOLKIT_ROOT / "tools" / "round_evidence.py"),
+                "start-native",
+                "--root",
+                ".",
+                "--declaration",
+                str(native_declaration.resolve()),
+                "--agent",
+                agent.plan.name,
+            ]
+        )
+        startup = (
+            "Before writing, run this read-only shared-workspace admission from the repository root:\n"
+            f"```bash\n{command}\n```\n"
+            "PROCEED only on exit 0. It admits validated pending cost appends and declared sibling changes, "
+            "never your own pre-existing edits, foreign changes, changed HEAD or altered cost history. "
+            "On refusal STOP and report blocked; do not clean, commit or change the ledger.\n"
+        )
     parts = [
         prefix,
         f"# {agent.label} — wave {wave} of the guide `{guide_path}`\n",
         "## Mandatory HEAD precondition\n"
         "Run `git rev-parse HEAD` first, then `git status --porcelain`, and report both. "
         f"Expected base commit: `{base}`. {context_packet.RECOVERY_CONTRACT}\n",
+        startup,
         "## You do not commit\n"
         + (
             "You are a native subtask in the parent's shared checkout. Write only your disjoint owned files. Do not spawn children, accept follow-up work, change HEAD or commit. "
@@ -801,22 +828,12 @@ def prepare(
     native_pairs: dict[str, tuple[str, str]] = {}
     if native_capabilities is not None:
         from tools import codex_native
-        from tools.launch_preconditions import ownership_errors, resolve_codex_pair
+        from tools.launch_preconditions import resolve_codex_pair
 
         native = codex_native.capabilities(native_capabilities, root)
-        if _git(root, "rev-parse", "HEAD") != base:
-            raise WaveDriverError(
-                "CODEX_NATIVE_HEAD: shared checkout differs from expected base"
-            )
-        if _git(root, "status", "--porcelain=v1", "--untracked-files=all"):
-            raise WaveDriverError(
-                "CODEX_NATIVE_HEAD: native preparation requires a clean shared checkout before reserving cost"
-            )
-        errors = ownership_errors(
-            {f"agent-{i}": list(a.files) for i, a in enumerate(agents)}
+        codex_native.admit_workspace(
+            root, base, {a.plan.name: list(a.files) for a in agents}
         )
-        if errors:
-            raise WaveDriverError("CODEX_NATIVE_OWNERSHIP: " + "; ".join(errors))
         for agent in agents:
             assert agent.plan.assigned_tier is not None
             native_pairs[agent.plan.name] = resolve_codex_pair(
@@ -869,6 +886,7 @@ def prepare(
                 agent=agent,
                 prefix=prefix,
                 workspace_mode="shared" if native is not None else "isolated",
+                native_declaration=run_dir / tier.RESOLUTION_FILENAME,
             ),
             encoding="utf-8",
         )

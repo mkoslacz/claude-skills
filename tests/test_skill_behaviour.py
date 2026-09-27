@@ -10310,8 +10310,8 @@ class StableWorkerProtocolTests(unittest.TestCase):
     def test_recovery_propagates_through_the_executable_prefix(self) -> None:
         self.assertEqual(
             context_packet.RECOVERY_CONTRACT,
-            "When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise "
-            "STOP and report blocked. Never run Git recovery or discard work.",
+            "PROCEED at expected HEAD: native shared writers need start-native PASS, others CLEAN; "
+            "otherwise STOP. Never run Git recovery or discard work.",
         )
         self.assertIn(context_packet.RECOVERY_CONTRACT, self.protocol)
         self.assertIn("emit", " ".join(self.start.split()))

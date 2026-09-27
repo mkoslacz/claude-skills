@@ -662,11 +662,12 @@ def _pending_row_owner(
     )
 
 
-def pending_records(root: Path) -> tuple[str, ...]:
+def pending_records(root: Path, *, writer_paths: Sequence[str] = ()) -> tuple[str, ...]:
     """The only dirty paths a wave may carry: exact indexed cost appends.
 
     Closing may unstage these paths temporarily while preserving their working
-    bytes, then restage them with integration evidence. No other diff qualifies.
+    bytes, then restage them with integration evidence. Native startup may also
+    name independently admitted sibling paths; cost records never get that exemption.
     """
     accepted = []
     for path in _git(root, "diff", "--name-only", "HEAD", "--").splitlines():
@@ -709,17 +710,25 @@ def pending_records(root: Path) -> tuple[str, ...]:
             accepted.append(path)
         except (ValueError, OSError):
             continue
-    dirty = {
-        entry[3:]
-        for entry in _git(
-            root, "status", "--porcelain=v1", "-z", "--untracked-files=all"
-        ).split("\0")
-        if entry
-    }
-    if not dirty <= set(accepted):
+    from tools.worker_terminal_record import git_changed_paths
+
+    dirty = git_changed_paths(root, "HEAD")
+    allowed = set(writer_paths) & dirty
+    for path in tuple(allowed):
+        if not path.endswith(".md"):
+            continue
+        versions = [
+            _git(root, "show", f"HEAD:{path}", optional=True),
+            _git(root, "show", f":{path}", optional=True),
+        ]
+        if (root / path).is_file():
+            versions.append((root / path).read_text(encoding="utf-8", errors="replace"))
+        if any(HEADING in text or _is_ledger(text) for text in versions):
+            allowed.remove(path)
+    if not dirty <= set(accepted) | allowed:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: unrelated or altered pending paths: "
-            + ", ".join(sorted(dirty - set(accepted)))
+            + ", ".join(sorted(dirty - set(accepted) - allowed))
         )
     return tuple(sorted(accepted))
 

@@ -5,7 +5,11 @@ from __future__ import annotations
 import contextlib
 import copy
 import io
+import hashlib
 import json
+import re
+import shlex
+import subprocess
 import tempfile
 import unittest
 from datetime import UTC, datetime
@@ -15,6 +19,7 @@ from unittest.mock import patch
 from tests.test_codex_wave import git
 from tools import (
     codex_native,
+    context_packet,
     inner_redispatch,
     round_evidence,
     tier_honouring,
@@ -158,7 +163,8 @@ class NativeFlowTests(unittest.TestCase):
         change: tuple[str, object] | None = None,
         terminal: bool = True,
     ) -> Path:
-        """The transport double writes the observed runtime wire and child rollout."""
+        """Follow the emitted startup contract before simulating a writer's output."""
+        self.start_writer(call)
         args = copy.deepcopy(call["arguments"])
         if change:
             args[change[0]] = change[1]
@@ -229,6 +235,29 @@ class NativeFlowTests(unittest.TestCase):
             )
         write_rows(child, records)
         return child
+
+    def start_writer(self, call: dict, expected: int = 0) -> dict:
+        brief = Path(call["writer_dispatch"]["brief"]).read_text()
+        self.assertTrue(brief.startswith(context_packet.full_worker_prefix().decode()))
+        self.assertNotIn(
+            "When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise STOP",
+            brief,
+        )
+        self.assertIn(
+            "native shared writers need start-native PASS, others CLEAN", brief
+        )
+        section = brief.split("## Mandatory HEAD precondition\n", 1)[1].split(
+            "## You do not commit", 1
+        )[0]
+        self.assertIn("PROCEED only on exit 0", section)
+        command = re.search(r"```bash\n([^\n]+)\n```", section)
+        self.assertIsNotNone(command, "writer must receive an executable startup check")
+        assert command is not None
+        result = subprocess.run(
+            shlex.split(command[1]), cwd=self.root, text=True, capture_output=True
+        )
+        self.assertEqual(result.returncode, expected, result.stderr + result.stdout)
+        return {"error": result.stderr} if expected else json.loads(result.stdout)
 
     def bind(self, call: dict, child: Path, expected: int = 0) -> dict:
         return self.cli(
@@ -440,6 +469,165 @@ class NativeFlowTests(unittest.TestCase):
         self.assertEqual(
             [c["arguments"]["model"] for c in self.calls], ["gpt-6-sol", "gpt-6-sol"]
         )
+
+    def test_pending_hunt_then_repair_keeps_cost_and_launch_base(self) -> None:
+        from tools import codex_wave
+
+        request = {
+            **json.loads(self.budget.read_text()),
+            "kind": "hunt",
+            "cycle": 1,
+            "dispatch": "hunt",
+        }
+        inner_redispatch.admit(
+            root=self.root,
+            guide=self.guide,
+            wave=1,
+            agents=["hunt-owner"],
+            request=request,
+        )
+        hunt = self.ledger.read_bytes()
+        codex_wave._validate_source(self.root, self.base)
+        self.budget.write_text(
+            json.dumps({**request, "kind": "repair", "dispatch": "repair"})
+        )
+        self.prepare()
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), self.base)
+        self.assertTrue(self.ledger.read_bytes().startswith(hunt))
+        self.assertEqual(
+            [r[4] for r in inner_redispatch._rows(self.ledger.read_text())],
+            ["hunt", "repair"],
+        )
+        reserved = self.ledger.read_bytes()
+        for call in self.calls:
+            self.start_writer(call)
+        self.assertEqual(self.ledger.read_bytes(), reserved)
+        # A well-formed rewrite that drops a pending hunt still violates launch history.
+        rows = self.ledger.read_text().splitlines(keepends=True)
+        self.ledger.write_text(
+            "".join(line for line in rows if " | hunt | " not in line)
+        )
+        git(self.root, "add", "ledger.md")
+        self.assertEqual(inner_redispatch.pending_records(self.root), ("ledger.md",))
+        self.assertIn(
+            "cost history was removed or changed",
+            self.start_writer(self.calls[0], 1)["error"],
+        )
+
+    def test_shared_start_refuses_foreign_self_ledger_and_head_changes(self) -> None:
+        self.prepare()
+        call = self.calls[0]
+        ledger = self.ledger.read_bytes()
+        for path in ("foreign.txt", "f1.py"):
+            with self.subTest(path=path):
+                target = self.root / path
+                before = target.read_bytes() if target.exists() else None
+                target.write_text("unadmitted\n")
+                self.assertIn(
+                    "unrelated or altered pending paths",
+                    self.start_writer(call, 1)["error"],
+                )
+                if before is None:
+                    target.unlink()
+                else:
+                    target.write_bytes(before)
+        for mutation in ("unstaged", "staged", "rollback", "valid-replacement"):
+            with self.subTest(ledger=mutation):
+                if mutation == "rollback":
+                    self.ledger.write_text(
+                        git(self.root, "show", "HEAD:ledger.md") + "\n"
+                    )
+                elif mutation == "valid-replacement":
+                    row = inner_redispatch._rows(ledger.decode())[0]
+                    values = (*row[:7], "replacement-dispatch")
+                    event = (
+                        "launch:"
+                        + hashlib.sha256(
+                            json.dumps(values, separators=(",", ":")).encode()
+                        ).hexdigest()
+                    )
+                    self.ledger.write_text(
+                        ledger.decode().replace(
+                            " | ".join(row), " | ".join((*values, event))
+                        )
+                    )
+                else:
+                    self.ledger.write_text(
+                        ledger.decode().replace("# Ledger", "# Changed Ledger")
+                    )
+                if mutation != "unstaged":
+                    git(self.root, "add", "ledger.md")
+                self.start_writer(call, 1)
+                self.ledger.write_bytes(ledger)
+                git(self.root, "add", "ledger.md")
+        git(self.root, "commit", "--allow-empty", "--only", "-qm", "moved HEAD")
+        self.assertIn("CODEX_NATIVE_HEAD", self.start_writer(call, 1)["error"])
+
+    def test_prepare_and_declare_reject_altered_pending_cost(self) -> None:
+        prepared = self.prepare()
+        self.ledger.write_text(
+            self.ledger.read_text().replace("# Ledger", "# Altered Ledger")
+        )
+        altered = self.ledger.read_bytes()
+        self.assertIn("altered pending paths", self.prepare(2, "refused")["error"])
+        refused = self.cli(
+            round_evidence.main,
+            [
+                "declare",
+                "--guide",
+                str(self.guide),
+                "--wave",
+                "1",
+                "--calls",
+                prepared["calls"],
+                "--output",
+                str(self.directory / "refused.json"),
+            ],
+            1,
+        )
+        self.assertIn("altered pending paths", refused["error"])
+        self.assertEqual(self.ledger.read_bytes(), altered)
+
+    def test_native_prepare_refuses_overlap_without_reserving(self) -> None:
+        self.guide.write_text(self.guide.read_text().replace("f2.py", "f1.py"))
+        self.base = self.commit("conflicting ownership")
+        ledger = self.ledger.read_bytes()
+        self.assertIn("overlapping ownership", self.prepare(2)["error"])
+        self.assertEqual(self.ledger.read_bytes(), ledger)
+        self.assertEqual(git(self.root, "diff", "--cached"), "")
+
+    def test_native_ownership_overlap_refuses_declaration_and_start(
+        self,
+    ) -> None:
+        prepared = self.prepare()
+        payload = json.loads(self.declaration.read_text())
+        call = payload["agents"][1]["native_call"]
+        call["writer_dispatch"]["test_scope"]["owned_files"] = ["f1.py"]
+        call["arguments"]["task_name"] = codex_native.task_name(call)
+        self.declaration.write_text(json.dumps(payload))
+        self.assertIn(
+            "overlapping ownership", self.start_writer(self.calls[0], 1)["error"]
+        )
+        calls = json.loads(Path(prepared["calls"]).read_text())
+        calls[1] = call
+        Path(prepared["calls"]).write_text(json.dumps(calls))
+        refused = self.cli(
+            round_evidence.main,
+            [
+                "declare",
+                "--guide",
+                str(self.guide),
+                "--wave",
+                "1",
+                "--calls",
+                prepared["calls"],
+                "--output",
+                str(self.directory / "overlap.json"),
+            ],
+            1,
+        )
+        self.assertIn("overlapping ownership", refused["error"])
+        self.assertEqual(len(inner_redispatch._rows(self.ledger.read_text())), 1)
 
     def test_prelaunch_refusals_do_not_launch_or_reserve(self) -> None:
         original = json.loads(self.capabilities.read_text())

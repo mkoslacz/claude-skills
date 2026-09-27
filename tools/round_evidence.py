@@ -2621,6 +2621,22 @@ def declare(
         )
     if len(calls) != len(plan):
         raise RoundEvidenceError("duplicate launch call")
+    native_calls = [call for call in calls if call.get("transport") == "native"]
+    if native_calls:
+        from tools import codex_native
+
+        root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
+        bases = {call["writer_dispatch"]["base"] for call in native_calls}
+        if len(bases) != 1:
+            raise RoundEvidenceError("CODEX_NATIVE_HEAD: native calls differ in base")
+        codex_native.admit_workspace(
+            root,
+            bases.pop(),
+            {
+                call["agent"]: call["writer_dispatch"]["test_scope"]["owned_files"]
+                for call in native_calls
+            },
+        )
     agents = []
     for agent in plan:
         call = next(call for call in calls if call["agent"] == agent.name)
@@ -2638,17 +2654,6 @@ def declare(
                 git(guide.parent, "rev-parse", "--show-toplevel").decode().strip()
             )
             catalogue = codex_native.validate_call(call, root)
-            if (
-                git(root, "rev-parse", "HEAD").decode().strip()
-                != call["writer_dispatch"]["base"]
-            ):
-                raise RoundEvidenceError(
-                    "CODEX_NATIVE_HEAD: checkout differs from writer base"
-                )
-            if git(root, "status", "--porcelain=v1", "--untracked-files=all"):
-                raise RoundEvidenceError(
-                    "CODEX_NATIVE_HEAD: dirty shared checkout before reservation"
-                )
             resolved = resolve_codex_pair(
                 agent.assigned_tier, agent.start_profile, catalogue, transport="native"
             )
@@ -2761,7 +2766,21 @@ def declare(
             )
         except inner_redispatch.InnerRedispatchError as error:
             raise RoundEvidenceError(str(error)) from error
-    payload = {"schema": tier.RESOLUTION_SCHEMA, "guide": str(guide), "agents": agents}
+    payload: dict[str, Any] = {
+        "schema": tier.RESOLUTION_SCHEMA,
+        "guide": str(guide),
+        "agents": agents,
+    }
+    if native_calls:
+        # Ephemeral launch evidence freezes the existing ledger's byte prefix,
+        # so rollback of both index and working file cannot erase spent cost.
+        payload["native_cost_records"] = {
+            path: {
+                "bytes": (root / path).stat().st_size,
+                "sha256": _file_sha256(root / path),
+            }
+            for path in inner_redispatch.pending_records(root)
+        }
     # One code-owned write instant; set mtime to that same instant rather than
     # deriving a convenient timestamp from a launch that already happened.
     with output.open("x", encoding="utf-8") as stream:
@@ -2770,6 +2789,45 @@ def declare(
         stream.write(canonical_json(payload))
     os.utime(output, (instant.timestamp(), instant.timestamp()))
     return payload
+
+
+def start_native(root: Path, declaration: Path, agent: str) -> dict[str, Any]:
+    """Read-only startup admission carried by the complete generated native brief."""
+    from tools import codex_native, wave_driver
+
+    payload = json.loads(declaration.read_text())
+    calls = [entry["native_call"] for entry in payload["agents"]]
+    ownership = {}
+    bases = set()
+    for call in calls:
+        codex_native.validate_call(call, root)
+        dispatch = call["writer_dispatch"]
+        brief = Path(dispatch["brief"])
+        expected = wave_driver.brief_instruction(
+            str(brief), hashlib.sha256(brief.read_bytes()).hexdigest(), native=True
+        )
+        if call["arguments"]["message"] != expected:
+            raise RoundEvidenceError(
+                "CODEX_NATIVE_EVIDENCE: startup brief changed after declaration"
+            )
+        if call["agent"] in ownership:
+            raise RoundEvidenceError("CODEX_NATIVE_OWNERSHIP: duplicate declared agent")
+        ownership[call["agent"]] = dispatch["test_scope"]["owned_files"]
+        bases.add(dispatch["base"])
+    if len(bases) != 1:
+        raise RoundEvidenceError("CODEX_NATIVE_HEAD: native calls differ in base")
+    pending = codex_native.admit_workspace(
+        root,
+        bases.pop(),
+        ownership,
+        starting_agent=agent,
+        cost_records=payload.get("native_cost_records"),
+    )
+    return {
+        "decision": "proceed",
+        "agent": agent,
+        "pending_cost_records": list(pending),
+    }
 
 
 def capture(
@@ -3437,6 +3495,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     native_binding.add_argument("--declaration", type=Path, required=True)
     native_binding.add_argument("--agent", required=True)
     native_binding.add_argument("--child-record", type=Path, required=True)
+    native_start = commands.add_parser("start-native")
+    native_start.add_argument("--declaration", type=Path, required=True)
+    native_start.add_argument("--agent", required=True)
+    native_start.add_argument("--root", type=Path, required=True)
     snapshot = commands.add_parser("capture")
     snapshot.add_argument("--root", type=Path, required=True)
     snapshot.add_argument("--expected-base", required=True)
@@ -3663,6 +3725,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             from tools import codex_native
 
             result = codex_native.bind(args.declaration, args.agent, args.child_record)
+        elif args.command == "start-native":
+            result = start_native(args.root, args.declaration, args.agent)
         elif args.command == "declare":
             result = declare(
                 args.guide,

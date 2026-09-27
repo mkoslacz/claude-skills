@@ -32,6 +32,12 @@ it with the next existing execution checkpoint. Integration preserves only valid
 other pending changes still refuse. Never create a second ledger or remove
 rows to make a new session, directory, dispatch ID, or edited limit regain budget.
 
+Native shared writers use the generated `start-native` check instead of global cleanliness:
+validated cost appends and declared disjoint sibling writes are admissible, while their own
+pre-existing edits and foreign changes refuse. The launch declaration retains ledger-prefix
+digests to detect rollback through both index and working file. This read-only startup check
+neither reserves again nor changes HEAD; the existing ledger remains the only cost authority.
+
 `round_evidence.py declare` reserves actual writer batches; the native and Codex wave preparers
 check before provisioning, and Codex checks before catalogue access. Every writer launch and
 protected hunt bound to a real `Parent cycle` requires this request; omitting the plan limit
@@ -82,4 +88,3 @@ Unrecognized paths and extensions keep their normal gate class. This data-only c
 integrity and lifecycle readers without selecting the toolkit's Python/shell/Node integration
 block. A real executable or configuration change in the same staged set still selects that
 block. Retained bytes neither become lifecycle state nor authorize any command inside them.
-

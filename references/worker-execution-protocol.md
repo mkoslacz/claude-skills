@@ -19,7 +19,7 @@ target repository and current working directory. That prefix names this canonica
 its SHA-256 digest before any task-specific content and
 contains this recovery contract verbatim:
 
-When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise STOP and report blocked. Never run Git recovery or discard work.
+PROCEED at expected HEAD: native shared writers need start-native PASS, others CLEAN; otherwise STOP. Never run Git recovery or discard work.
 
 The prefix bootstrap orders the worker to recompute this digest, read this canonical file in full,
 and block a missing file or mismatch before work. The caller also validates the prefix against the

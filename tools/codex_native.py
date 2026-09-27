@@ -93,6 +93,61 @@ def task_name(call: Mapping[str, Any]) -> str:
     )
 
 
+def admit_workspace(
+    root: Path,
+    base: str,
+    ownership: Mapping[str, list[str]],
+    *,
+    starting_agent: str | None = None,
+    cost_records: Mapping[str, Any] | None = None,
+) -> tuple[str, ...]:
+    """Admit pending cost before dispatch, plus declared siblings at writer start."""
+    from tools import inner_redispatch
+    from tools.launch_preconditions import ownership_errors
+    from tools.round_evidence import outside_ownership
+    from tools.worker_terminal_record import git_changed_paths
+
+    if inner_redispatch._git(root, "rev-parse", "HEAD").strip() != base:
+        raise ValueError(
+            "CODEX_NATIVE_HEAD: shared checkout differs from expected base"
+        )
+    errors = ownership_errors(
+        {
+            f"agent-{i}": [p.rstrip("/") for p in paths]
+            for i, paths in enumerate(ownership.values())
+        }
+    )
+    scopes = list(ownership.items())
+    for i, (owner, paths) in enumerate(scopes):
+        for other, boundaries in scopes[i + 1 :]:
+            if set(paths) - set(outside_ownership(boundaries, paths)) or set(
+                boundaries
+            ) - set(outside_ownership(paths, boundaries)):
+                errors.append(f"overlapping ownership: {owner} and {other}")
+    if errors:
+        raise ValueError("CODEX_NATIVE_OWNERSHIP: " + "; ".join(errors))
+    allowed: set[str] = set()
+    if starting_agent is not None:
+        if starting_agent not in ownership or cost_records is None:
+            raise refuse("startup requires a declared agent and cost-record baseline")
+        siblings = [
+            p for owner, paths in scopes if owner != starting_agent for p in paths
+        ]
+        dirty = git_changed_paths(root, base)
+        allowed = dirty - set(outside_ownership(siblings, sorted(dirty)))
+    pending = inner_redispatch.pending_records(root, writer_paths=sorted(allowed))
+    for path, expected in (cost_records or {}).items():
+        if path not in pending:
+            raise refuse("declared cost reservation is no longer pending")
+        current = (root / path).read_bytes()
+        if (
+            hashlib.sha256(current[: expected["bytes"]]).hexdigest()
+            != expected["sha256"]
+        ):
+            raise refuse("declared cost history was removed or changed")
+    return pending
+
+
 def validate_call(call: Mapping[str, Any], root: Path | None = None) -> dict[str, Any]:
     if call.get("runtime") != "codex" or call.get("transport") != "native":
         raise refuse("native call must name codex/native")
