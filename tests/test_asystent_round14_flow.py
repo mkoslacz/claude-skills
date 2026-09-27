@@ -43,7 +43,7 @@ def synthetic_writer_call(
 ) -> dict:
     """Generate real admission inputs without launching a product worker."""
 
-    agent = wave_driver.read_wave_agents(guide_text, 1)[0]
+    agent = wave_driver.read_wave_agents(guide_text, 1, ["IMPL-108"])[0]
     base = subprocess.check_output(
         ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
     ).strip()
@@ -56,6 +56,7 @@ def synthetic_writer_call(
             base=base,
             agent=agent,
             prefix=context_packet.full_worker_prefix(TOOLKIT).decode(),
+            verification=root / feedback,
         )
     )
     return {

@@ -191,9 +191,12 @@ class ContextBudgetRerecordTests(unittest.TestCase):
             json.dumps(budget, indent=1, ensure_ascii=False) + "\n", encoding="utf-8"
         )
 
-    def grow(self, path="references/review-lifecycle.md", count=19, align=True):
+    def grow(self, path="references/review-lifecycle.md", count=1, align=True):
         """`align=False` for the two tests whose subject IS the acknowledgement: one
         needs it missing so the refusal fires, the other needs its own stale figure kept."""
+        # Bookkeeping needs only one changed byte. Larger default growth can cross
+        # a real headroom floor and mask the unrelated assertion under test; floor
+        # and ceiling refusal tests derive their own explicit growth below.
         with (self.root / path).open("ab") as stream:
             stream.write(b"\n" + b"x" * (count - 1))
         if align:
@@ -289,7 +292,7 @@ class ContextBudgetRerecordTests(unittest.TestCase):
             for path, delta in previous.items():
                 self.assertEqual(
                     current[path],
-                    delta + (19 if path == "references/review-lifecycle.md" else 0),
+                    delta + (1 if path == "references/review-lifecycle.md" else 0),
                 )
         # Frozen fields and narratives are preserved, not just ceilings.
         restored = copy.deepcopy(budget)
@@ -476,7 +479,7 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         }
         baseline = self.commit("aligned context baseline")
 
-        self.grow("references/runtime-execution.md", count=19, align=False)
+        self.grow("references/runtime-execution.md", align=False)
         if not single_input:
             self.grow("redo-code-review/SKILL.md", count=17, align=False)
         code_head = self.commit(
@@ -595,7 +598,7 @@ class ContextBudgetRerecordTests(unittest.TestCase):
     def test_explicit_provenance_advance_refuses_a_dirty_measurement_input(self):
         self.restore_measurement_inputs_from_recorded_provenance()
         self.commit("aligned context baseline")
-        self.grow("references/runtime-execution.md", count=19, align=False)
+        self.grow("references/runtime-execution.md", align=False)
         before = self.snapshot()
         status, result = self.invoke("apply", "--advance-provenance")
         self.assertEqual(status, 2, result)
