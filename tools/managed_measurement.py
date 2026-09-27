@@ -1,0 +1,168 @@
+"""Fresh ordinary measurements in the existing leased native write boundary.
+
+This is a protected broker operation, not a probe spec, gate-reuse producer or
+general host runner. The host owns evidence and Git administration; the command
+can write only its disposable snapshot, including redirected temporary state.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+import os
+from pathlib import Path
+import subprocess
+import time
+from typing import Any
+
+scratch = importlib.import_module("references.scratch_workspace")
+
+
+class InterruptedMeasurement(BaseException):
+    """Let the broker save the interrupted evidence, then propagate cancellation."""
+
+    def __init__(self, cause: KeyboardInterrupt | SystemExit, evidence: dict[str, Any]):
+        self.cause, self.evidence = cause, evidence
+        super().__init__(str(cause))
+
+
+def run_measurement(
+    *,
+    root: Path,
+    expected_base: str,
+    owner: str,
+    measurement_owner: str,
+    kind: str,
+    command: list[str],
+    limits: Any,
+    timeout: float,
+    max_output_bytes: int,
+) -> dict[str, Any]:
+    """Capture one exact native command, then prove this owner's closeout."""
+    workspace = scratch.ScratchWorkspace(
+        root, owner=owner, ref=expected_base, capacity_limits=limits
+    )
+    started = time.monotonic()
+    result: dict[str, Any] = {
+        "returncode": None,
+        "stdout": "",
+        "stderr": "",
+        "timed_out": False,
+        "output_limit_exceeded": False,
+        "interrupted": False,
+    }
+    integrity: dict[str, Any] = {
+        "unchanged": False,
+        "head": None,
+        "tracked_changes": None,
+    }
+    errors: list[str] = []
+    native_command: list[str] | None = None
+    interruption: KeyboardInterrupt | SystemExit | None = None
+    # Validate availability before allocation, just as the probe route does.
+    sandbox = None
+    try:
+        sandbox = scratch._child_sandbox_executable()
+        scratch._child_git_executable()
+        if not callable(getattr(os, "waitid", None)):
+            raise scratch.ScratchWorkspaceSafetyError(
+                "measurement process supervision unavailable"
+            )
+        with workspace:
+            completed = workspace.run(
+                command,
+                timeout=timeout,
+                check=False,
+                _measurement_output_bytes=max_output_bytes,
+            )
+            native_command = list(completed.args)
+            result.update(
+                returncode=completed.returncode,
+                stdout=completed.stdout,
+                stderr=completed.stderr,
+            )
+            path = workspace.checkout_path
+            head = scratch._run_git(path, ["rev-parse", "HEAD"]).stdout.strip()
+            changed = scratch._run_git(
+                path, ["diff", "--name-only", "--no-ext-diff", "HEAD", "--"]
+            ).stdout.splitlines()
+            integrity = {
+                "unchanged": head == expected_base and not changed,
+                "head": head,
+                "tracked_changes": changed,
+            }
+            if not integrity["unchanged"]:
+                errors.append("MEASUREMENT_TRACKED_INPUTS_CHANGED")
+    except (Exception, KeyboardInterrupt, SystemExit) as error:
+        if isinstance(error, (KeyboardInterrupt, SystemExit)):
+            interruption = error
+            result["interrupted"] = True
+        cause = error.__cause__
+        bounded = cause if isinstance(cause, subprocess.TimeoutExpired) else error
+        if isinstance(
+            bounded, (subprocess.TimeoutExpired, scratch.MeasurementOutputLimitError)
+        ):
+            if isinstance(bounded, subprocess.TimeoutExpired):
+                native_command = list(bounded.cmd)
+            else:
+                native_command = list(bounded.command)
+            result.update(
+                stdout=bounded.output or "",
+                stderr=bounded.stderr or "",
+                timed_out=isinstance(bounded, subprocess.TimeoutExpired),
+                output_limit_exceeded=isinstance(
+                    bounded, scratch.MeasurementOutputLimitError
+                ),
+            )
+        errors.append(f"{type(error).__name__}: {error}")
+    finally:
+        # Signal/exception cleanup is also owned by ScratchWorkspace.__exit__.
+        # An ambiguous release remains an explicit failure, never a clean claim.
+        try:
+            workspace.close()
+        except Exception as error:
+            errors.append(f"measurement cleanup: {type(error).__name__}: {error}")
+    try:
+        closeout = scratch._owner_closeout(workspace)
+    except scratch.ScratchWorkspaceError as error:
+        closeout = scratch._unproven_owner_closeout(owner, str(error))
+    if not closeout.clean:
+        errors.append("MEASUREMENT_OWNER_CLOSEOUT_UNPROVEN")
+    capacity = workspace.admission_evidence
+    evidence = {
+        "schema": "protected-measurement-v1",
+        "kind": kind,
+        "source": os.fspath(root),
+        "expected_base": expected_base,
+        "owner": owner,
+        "measurement_owner": measurement_owner,
+        "command": command,
+        "native_command": native_command,
+        "cwd": closeout.path,
+        "sandbox": {
+            "executable": sandbox,
+            "profile_sha256": hashlib.sha256(
+                scratch._CHILD_SANDBOX_PROFILE.encode()
+            ).hexdigest(),
+        },
+        "limits": limits.as_dict(),
+        "timeout": timeout,
+        "max_output_bytes": max_output_bytes,
+        "duration_seconds": time.monotonic() - started,
+        "capacity_admission": capacity.as_dict() if capacity is not None else None,
+        "allocation_attempted": workspace.allocation_attempted,
+        "allocation_created": workspace.allocation_created,
+        "child_start_count": workspace.child_start_count,
+        "measurement_result": result,
+        "output_encoding": "utf-8; invalid bytes replaced",
+        "snapshot_integrity": integrity,
+        "owner_closeout": closeout.as_dict(),
+        "measurement_valid": not errors
+        and result["returncode"] is not None
+        and integrity["unchanged"],
+        "errors": errors,
+        "reusable_gate_record": False,
+    }
+    if interruption is not None:
+        raise InterruptedMeasurement(interruption, evidence)
+    return evidence

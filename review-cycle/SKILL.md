@@ -436,10 +436,10 @@ finding responsible for its gap. Each new step needs a row; every shipped tool b
 | run the suite at the declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth read by `<resolved-toolkit>/tools/gate_depth.py` |
 | run the staged-role gate over the round's own report | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py` |
 | measure a card's revert probe | `<resolved-toolkit>/tools/probe_runner.py` |
-| count the git processes a module spawns, where a card's reading needs it | `<resolved-toolkit>/tools/git_spawn_census.py` |
+| count module Git processes for a card reading | `<resolved-toolkit>/tools/git_spawn_census.py` |
 | capture the integration head and collect the admitted writer rows | `<resolved-toolkit>/tools/round_evidence.py capture`, `collect` and `admitted-state` |
-| preflight a verifier launch; mint and validate the protected-admission record | `<resolved-toolkit>/tools/protected_runtime_record.py` |
-| dispatch a protected owner and broker evidence/probes | `<resolved-toolkit>/tools/protected_codex.py` and `<resolved-toolkit>/tools/protected_workspace.py` |
+| preflight verification; mint/validate protected admission | `<resolved-toolkit>/tools/protected_runtime_record.py` |
+| protected launch; broker evidence, probes, measurements | `<resolved-toolkit>/tools/protected_codex.py`, `<resolved-toolkit>/tools/protected_workspace.py`, `<resolved-toolkit>/tools/managed_measurement.py` |
 | assemble/check an editable report before publication; no semantic launch | `<resolved-toolkit>/tools/round_close.py draft` and `preflight`, backed by `<resolved-toolkit>/tools/report_preflight.py`, `<resolved-toolkit>/tools/pre_admission_report.py`, `<resolved-toolkit>/tools/reader_adjudications.py`, `<resolved-toolkit>/tools/reader_dependencies.py`; `references/runtime-execution.md` → `### Draft report preflight` |
 | integrate the round and render its implementation report | `<resolved-toolkit>/tools/round_close.py integrate` and `report` |
 | write the stage-table row and the `O(n)` observation | `<resolved-toolkit>/tools/round_close.py stage-row` and `observe` |

@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -681,42 +682,177 @@ class PreAdmissionPublicationTests(unittest.TestCase):
     def errors(self, text):
         return subject.draft_errors(text, artifact_path=self.PATH, role="verification")
 
+    def root_variants(self):
+        return (
+            ("legacy", self.text, self.PATH),
+            (
+                "plumbrule",
+                self.text.replace("docs/", "docs/plumbrule/"),
+                self.PATH.replace("docs/", "docs/plumbrule/"),
+            ),
+            (
+                "mixed historical provenance",
+                self.text.replace(
+                    "`docs/impl-guides/fixture-impl-report.md`, `none`",
+                    "`docs/plumbrule/impl-guides/fixture-impl-report.md`, "
+                    "`docs/impl-guides/prior-verify-report-20260926-2200.md`",
+                ),
+                self.PATH.replace("docs/", "docs/plumbrule/"),
+            ),
+        )
+
+    def public_preflight(self, root, text, artifact_path):
+        draft = root / "draft.md"
+        draft.write_text(text, encoding="utf-8")
+        done = subprocess.run(
+            [
+                sys.executable,
+                str(Path(subject.__file__).with_name("round_close.py")),
+                "preflight",
+                "--root",
+                str(root),
+                "--draft",
+                str(draft),
+                "--artifact-path",
+                artifact_path,
+                "--role",
+                "verification",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(text, draft.read_text(encoding="utf-8"))
+        return done
+
     def test_canonical_report_passes_the_actual_public_preflight_command(self):
         from tests.test_report_content_contract_2 import (
             pre_admission_blocked_report_errors,
         )
-        import sys
 
-        self.assertEqual([], pre_admission_blocked_report_errors(self.text))
-        self.assertEqual([], self.errors(self.text))
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            draft = root / "draft.md"
-            draft.write_text(self.text, encoding="utf-8")
-            done = subprocess.run(
-                [
-                    sys.executable,
-                    str(Path(subject.__file__).with_name("round_close.py")),
-                    "preflight",
-                    "--root",
-                    str(root),
-                    "--draft",
-                    str(draft),
-                    "--artifact-path",
-                    self.PATH,
-                    "--role",
-                    "verification",
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
+        for name, text, artifact_path in self.root_variants():
+            with self.subTest(layout=name), tempfile.TemporaryDirectory() as directory:
+                self.assertEqual([], pre_admission_blocked_report_errors(text))
+                self.assertEqual([], self.errors(text))
+                root = Path(directory)
+                done = self.public_preflight(root, text, artifact_path)
+                self.assertEqual(0, done.returncode, done.stderr + done.stdout)
+                result = json.loads(done.stdout)
+                self.assertTrue(result["mechanically_valid"])
+                self.assertEqual([], result["errors"])
+                self.assertEqual([root / "draft.md"], list(root.iterdir()))
+
+    def test_publication_reader_accepts_exact_staged_paths_in_both_roots(self):
+        from tests.test_report_content_contract_2 import (
+            _init_test_git_repository,
+            _test_git,
+        )
+
+        for name, text, artifact_path in self.root_variants():
+            with self.subTest(layout=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                head = _init_test_git_repository(root)
+                text = text.replace(self.fixture.HEAD, head)
+                path = root / artifact_path
+                path.parent.mkdir(parents=True)
+                path.write_text(text, encoding="utf-8")
+                _test_git(root, "add", "--", artifact_path)
+
+                def publication_result(root=root, artifact_path=artifact_path):
+                    return subprocess.run(
+                        [
+                            sys.executable,
+                            "-m",
+                            "unittest",
+                            "-v",
+                            "tests.test_report_content_contract_2.BoundDispatchReportTests."
+                            "test_new_verification_reports_bind_the_actual_dispatch",
+                        ],
+                        cwd=Path(subject.__file__).resolve().parents[1],
+                        env={
+                            **os.environ,
+                            "LIFECYCLE_GATE_TARGET_ROOT": str(root),
+                            "LIFECYCLE_GATE_STAGED_PATHS": json.dumps([artifact_path]),
+                        },
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+
+                done = publication_result()
+                self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+                self.assertIn("Ran 1 test", done.stderr)
+                self.assertNotIn("skipped", done.stderr)
+                self.assertEqual(text.encode("utf-8"), path.read_bytes())
+                self.assertEqual(
+                    text.strip(), _test_git(root, "show", f":{artifact_path}")
+                )
+                source = next(
+                    line for line in text.splitlines() if line.startswith("- Source: ")
+                )
+                for mutated, error in (
+                    (text.replace(source, source + ", `none`"), "Handoff Source"),
+                    ("Extra preamble.\n" + text, "preamble"),
+                ):
+                    # The valid worktree copy cannot hide malformed staged bytes.
+                    path.write_text(mutated, encoding="utf-8")
+                    _test_git(root, "add", "--", artifact_path)
+                    path.write_text(text, encoding="utf-8")
+                    refused = publication_result()
+                    self.assertEqual(1, refused.returncode, refused.stderr)
+                    self.assertIn(error, refused.stderr)
+                    self.assertNotIn("skipped", refused.stderr)
+
+    def test_both_readers_refuse_malformed_source_tuples_and_author_mutations(self):
+        from tests.test_report_content_contract_2 import (
+            verification_admission_report_errors,
+        )
+
+        for name, text, artifact_path in self.root_variants():
+            source = next(
+                line for line in text.splitlines() if line.startswith("- Source: ")
             )
-            self.assertEqual(0, done.returncode, done.stderr + done.stdout)
-            result = json.loads(done.stdout)
-            self.assertTrue(result["mechanically_valid"])
-            self.assertEqual([], result["errors"])
-            self.assertEqual(self.text, draft.read_text(encoding="utf-8"))
-            self.assertEqual([draft], list(root.iterdir()))
+            members = source.removeprefix("- Source: ").split(", ")
+            cases = {
+                "missing member": source.rsplit(", ", 1)[0],
+                "extra member": source + ", `none`",
+                "unquoted member": source.replace(members[0], members[0].strip("`")),
+                "wrong separator": source.replace(", ", "; "),
+                "unseparated members": source.replace(", ", " "),
+                "prose suffix": source + " — failed verifier",
+                "foreign directory": source.replace("impl-guides/", "context/", 1),
+                "parent alias": source.replace(
+                    "impl-guides/", "impl-guides/../impl-guides/", 1
+                ),
+                "relative alias": source.replace("impl-guides/", "impl-guides/./", 1),
+                "doubled separator": source.replace("impl-guides/", "impl-guides//", 1),
+            }
+            mutations = {
+                label: text.replace(source, value) for label, value in cases.items()
+            }
+            mutations.update(
+                {
+                    "extra preamble": "An attempted verifier.\n" + text,
+                    "extra moment field": text.replace(
+                        "## Verification moment",
+                        "## Verification moment\n- **Reviewer:** verifier",
+                    ),
+                    "noncanonical evidence": text.replace(
+                        "- Evidence: `pre-admission-blocked-v1`",
+                        "- Evidence: admission failed",
+                    ),
+                }
+            )
+            for label, mutated in mutations.items():
+                with self.subTest(layout=name, mutation=label):
+                    self.assertTrue(self.errors(mutated))
+                    self.assertTrue(verification_admission_report_errors(mutated))
+                    with tempfile.TemporaryDirectory() as directory:
+                        done = self.public_preflight(
+                            Path(directory), mutated, artifact_path
+                        )
+                        self.assertEqual(1, done.returncode, done.stdout + done.stderr)
+                        self.assertFalse(json.loads(done.stdout)["mechanically_valid"])
 
     def test_published_and_editable_readers_reject_author_mutations(self):
         from tests.test_report_content_contract_2 import (
@@ -820,29 +956,44 @@ class PreAdmissionPublicationTests(unittest.TestCase):
         )
 
         text = CANONICAL_PRE_ADMISSION_FIXTURE.read_text(encoding="utf-8")
-        self.assertEqual([], self.errors(text))
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for relative, content in {
-                "docs/audits/review.md": SOURCE,
-                "docs/impl-guides/guide.md": GUIDE,
-                "docs/impl-guides/impl.md": IMPLEMENTATION,
-                self.PATH: text,
-            }.items():
-                path = root / relative
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(content, encoding="utf-8")
-            guard = subject._guard()
-            analysis = guard.analyze(root)
-            self.assertEqual([], analysis.errors)
-            self.assertEqual(
-                {"docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"},
-                {ref for _state, ref, _why in guard.open_findings(analysis)},
-            )
-            # Existing verified work remains closed after the refusal is published.
-            (root / "docs/impl-guides/prior-verify-report-20260926-2200.md").write_text(
-                VERIFIED, encoding="utf-8"
-            )
-            analysis = guard.analyze(root)
-            self.assertEqual([], analysis.errors)
-            self.assertEqual([], guard.open_findings(analysis))
+        for name, replacements in (
+            ("legacy", {}),
+            ("plumbrule", {"docs/": "docs/plumbrule/"}),
+            (
+                "mixed historical provenance",
+                {"docs/impl-guides/impl.md": "docs/plumbrule/impl-guides/impl.md"},
+            ),
+        ):
+            with self.subTest(layout=name), tempfile.TemporaryDirectory() as directory:
+
+                def as_layout(value, replacements=replacements):
+                    for original, replacement in replacements.items():
+                        value = value.replace(original, replacement)
+                    return value
+
+                self.assertEqual([], self.errors(as_layout(text)))
+                root = Path(directory)
+                for relative, content in {
+                    "docs/audits/review.md": SOURCE,
+                    "docs/impl-guides/guide.md": GUIDE,
+                    "docs/impl-guides/impl.md": IMPLEMENTATION,
+                    self.PATH: text,
+                }.items():
+                    path = root / as_layout(relative)
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(as_layout(content), encoding="utf-8")
+                guard = subject._guard()
+                analysis = guard.analyze(root)
+                self.assertEqual([], analysis.errors)
+                self.assertEqual(
+                    {"docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"},
+                    {ref for _state, ref, _why in guard.open_findings(analysis)},
+                )
+                # Existing verified work stays closed after the refusal is published.
+                prior = as_layout(
+                    "docs/impl-guides/prior-verify-report-20260926-2200.md"
+                )
+                (root / prior).write_text(as_layout(VERIFIED), encoding="utf-8")
+                analysis = guard.analyze(root)
+                self.assertEqual([], analysis.errors)
+                self.assertEqual([], guard.open_findings(analysis))

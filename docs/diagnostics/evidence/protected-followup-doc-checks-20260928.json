@@ -1,0 +1,20 @@
+{
+  "schema": "transcribed-tool-output-v1",
+  "evidence_type": "transcribed tool output",
+  "transcription_note": "Saved from previously completed exec_command/write_stdin tool results; commands were not rerun to create this artifact. The tool exposes combined output, so stdout/stderr are not separately attributed.",
+  "cwd": "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills",
+  "checks": [
+    {
+      "command": "python3 -m unittest tests.test_continuous_mode_contract.StepOwnershipTests tests.test_skill_behaviour.ContextCostTests tests.test_skill_behaviour.ContextBudgetGotchaTests tests.test_skill_behaviour.PerFileClaimInContextBudgetTests -q",
+      "exit_code": 0,
+      "elapsed_seconds": 5.725,
+      "elapsed_source": "unittest runner summary",
+      "captured_combined_output": "----------------------------------------------------------------------\nRan 61 tests in 5.725s\n\nOK\n"
+    },
+    {
+      "command": "python3 tools/skill_payload_budget.py",
+      "exit_code": 0,
+      "captured_combined_output": "add-to-cycle               10328 B  ok\nbrain-memory               28178 B  ok\nconversion-review           6627 B  ok\nextended-code-review       13819 B  ok\nguide-me                   12526 B  ok\nhandover                   11902 B  ok\nimpl-guide                 47927 B  ok\nimpl-verify                44225 B  ok\ningest-learnings           18856 B  ok\nkickstart                  12659 B  ok\nlatest-changes-review      14233 B  ok\nlearn-project              20908 B  ok\nlegal-review                6688 B  ok\nmemory-curate              12087 B  ok\nmerge-reviews               5796 B  ok\nopen-threads                4548 B  ok\noperator-brief              8833 B  ok\noutcome-review             39473 B  ok\npragmatic-review           11811 B  ok\nproduct-review             12748 B  ok\nprogress-status            15387 B  ok\nredo-code-review           19471 B  ok\nreview-cycle               47881 B  ok\nsession-learnings          22965 B  ok\nsession-wrap-up            29025 B  ok\nstart-impl                 47988 B  ok\ntests-review               13825 B  ok\ntoolkit-help                4114 B  ok\nux-review                   6181 B  ok\nvault-review               22379 B  ok\ntotal: 573388 B\nlargest: start-impl (47988 B)\ntarget: 48000 B | hard cap: 50000 B\nheadroom: start-impl leaves 12 B under the 48000 B target, under the 500 B floor; the recorded rule re-derives 53000 B, over the 50000 B hard cap, which has no waivers — re-deriving the target is unavailable\n"
+    }
+  ]
+}

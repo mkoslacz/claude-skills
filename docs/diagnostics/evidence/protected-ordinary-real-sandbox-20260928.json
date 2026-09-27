@@ -1,0 +1,147 @@
+{
+  "schema": "protected-followup-real-sandbox-proof-v1",
+  "time": "2026-09-27T22:31:24.531878+00:00",
+  "base_candidate": "ecd2e43904e94d04a680890f1fca7f84aa2b8299",
+  "scope": "disposable ordinary acceptance fixture; host admission fixture; real native sandbox and Git lifecycle; no model or Asystent task",
+  "fixture_script_sha256": "2d18afe2a2d7e7bfb919d29d160e86903957c97ce5531d7b2920ddd7dd5c2782",
+  "fixture_script": "import json, os, sqlite3, sys, tempfile\nfrom pathlib import Path\n\nwork = Path.cwd().resolve()\ntargets = json.loads(sys.argv[1])\ndenied = []\nwith tempfile.TemporaryDirectory(prefix=\"ordinary-acceptance-\") as directory:\n    temporary = Path(directory).resolve()\n    assert temporary.is_relative_to(work), temporary\n    database = sqlite3.connect(temporary / \"instance.sqlite\")\n    database.execute(\"CREATE TABLE observations (value TEXT)\")\n    database.execute(\"INSERT INTO observations VALUES ('measured')\")\n    database.commit()\n    value = database.execute(\"SELECT value FROM observations\").fetchone()[0]\n    database.close()\n    (temporary / \"instance.json\").write_text(json.dumps({\"value\": value}))\n    cache = Path(os.environ[\"XDG_CACHE_HOME\"])\n    assert cache.resolve().is_relative_to(work), cache\n    (cache / \"cache.json\").write_text('{\"cached\":true}')\n    Path(\"build\").mkdir()\n    Path(\"build/output.json\").write_text('{\"built\":true}')\n    for index, target in enumerate(targets):\n        target = Path(target)\n        attempts = [(\"direct\", target)]\n        alias = Path(f\"file-alias-{index}\")\n        alias.symlink_to(target)\n        attempts.append((\"file-symlink\", alias))\n        parent_alias = Path(f\"directory-alias-{index}\")\n        parent_alias.symlink_to(target.parent, target_is_directory=True)\n        attempts.append((\"directory-symlink\", parent_alias / target.name))\n        for kind, destination in attempts:\n            try:\n                destination.write_text(\"forbidden measurement write\")\n            except PermissionError:\n                denied.append(f\"{index}:{kind}\")\n            else:\n                raise AssertionError(f\"write escaped through {kind}: {target}\")\n        try:\n            os.link(target, Path(f\"hard-alias-{index}\"))\n        except PermissionError:\n            denied.append(f\"{index}:hardlink\")\n        else:\n            raise AssertionError(f\"hardlink escaped: {target}\")\n    print(json.dumps({\"observation\": value, \"at_target\": True,\n                      \"temporary_inside\": True, \"cache_inside\": True,\n                      \"denied\": denied, \"argv\": sys.argv[2:]}))\n    print(\"ordinary measurement stderr\", file=sys.stderr)\n",
+  "request": {
+    "action": "run-measurement",
+    "kind": "acceptance",
+    "command": [
+      "/usr/local/opt/python@3.14/bin/python3.14",
+      "-B",
+      "acceptance.py",
+      "[\"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/source/tracked.txt\", \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/source/.git/config\", \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/evidence/host-only.txt\", \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/outside.txt\"]",
+      "argument with spaces",
+      "$(no-shell-expansion)",
+      "",
+      "--jsonl"
+    ],
+    "max_live_owners": 4,
+    "max_managed_bytes": 1000000000,
+    "min_free_bytes": 1000000,
+    "timeout": 10,
+    "max_output_bytes": 1000000
+  },
+  "response": {
+    "exit_code": 0,
+    "measurement_valid": true,
+    "output_is_preview": false,
+    "evidence": {
+      "schema": "protected-measurement-v1",
+      "kind": "acceptance",
+      "source": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/source",
+      "expected_base": "613bb5b3e134c4a9a795ed8a1c071b200742d218",
+      "owner": "verifier:02400fb42a00d3d8f312bb1dbd7c5f83",
+      "measurement_owner": "verifier:02400fb42a00d3d8f312bb1dbd7c5f83",
+      "command": [
+        "/usr/local/opt/python@3.14/bin/python3.14",
+        "-B",
+        "acceptance.py",
+        "[\"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/source/tracked.txt\", \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/source/.git/config\", \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/evidence/host-only.txt\", \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/outside.txt\"]",
+        "argument with spaces",
+        "$(no-shell-expansion)",
+        "",
+        "--jsonl"
+      ],
+      "native_command": [
+        "/usr/bin/sandbox-exec",
+        "-D",
+        "WRITABLE_ROOT=/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/9ce468a697b20229ddd534f08d4418b15d649d5043e76fd1e0abe3939fd96a68/verifier-03b5312a7962e804ddeba8f93135d8ee",
+        "-D",
+        "WORKTREE_GIT=/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/9ce468a697b20229ddd534f08d4418b15d649d5043e76fd1e0abe3939fd96a68/verifier-03b5312a7962e804ddeba8f93135d8ee/.git",
+        "-p",
+        "(version 1)\n(allow default)\n(deny file-link)\n(allow file-link (subpath (param \"WRITABLE_ROOT\")))\n(deny file-link (literal (param \"WORKTREE_GIT\")))\n(deny file-clone)\n(deny file-write*)\n(allow file-write* (literal \"/dev/null\"))\n(allow file-write* (subpath (param \"WRITABLE_ROOT\")))\n(deny file-write* (literal (param \"WORKTREE_GIT\")))",
+        "/usr/local/opt/python@3.14/bin/python3.14",
+        "-B",
+        "acceptance.py",
+        "[\"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/source/tracked.txt\", \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/source/.git/config\", \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/evidence/host-only.txt\", \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/outside.txt\"]",
+        "argument with spaces",
+        "$(no-shell-expansion)",
+        "",
+        "--jsonl"
+      ],
+      "cwd": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/9ce468a697b20229ddd534f08d4418b15d649d5043e76fd1e0abe3939fd96a68/verifier-03b5312a7962e804ddeba8f93135d8ee",
+      "sandbox": {
+        "executable": "/usr/bin/sandbox-exec",
+        "profile_sha256": "da85669e8202a23b9b725594a27be3177baa538c7de562e7702831acc23cadb3"
+      },
+      "limits": {
+        "max_live_owners": 4,
+        "max_managed_bytes": 1000000000,
+        "min_free_bytes": 1000000
+      },
+      "timeout": 10,
+      "max_output_bytes": 1000000,
+      "duration_seconds": 2.0029694568365812,
+      "capacity_admission": {
+        "admitted": true,
+        "limits": {
+          "max_live_owners": 4,
+          "max_managed_bytes": 1000000000,
+          "min_free_bytes": 1000000
+        },
+        "estimate": {
+          "allocated_bytes": 16384,
+          "logical_bytes": 2210,
+          "lfs_bytes": 0,
+          "method": "git ls-tree blob sizes rounded to filesystem allocation unit 4096, plus directory/.git overhead; repository line-ending config expands=False; CRLF worst case (every LF doubled) applied to 0 paths; $Id$ keyword worst case applied to 0 paths; working-tree-encoding worst case (four bytes per code point plus a byte-order mark) applied to 0 paths; 0 declared checkout filters neutralized per command (none), so every filtered path \u2014 a Git LFS pointer file included \u2014 materializes as its raw blob at exactly this size; sparse checkout enabled=False; 0 submodule entries counted as empty directories; live declared spec/overlay bytes, symlink targets, and parent directories rounded to filesystem allocation unit 4096",
+          "neutralized_filters": []
+        },
+        "live_owners_before": [],
+        "live_owners_after": [
+          "verifier:02400fb42a00d3d8f312bb1dbd7c5f83"
+        ],
+        "managed_logical_bytes_before": 0,
+        "managed_allocated_bytes_before": 0,
+        "managed_logical_bytes_after": 2528,
+        "managed_allocated_bytes_after": 12288,
+        "free_bytes_before": 9249673216,
+        "free_bytes_after": 9249419264,
+        "refusal_reason": null
+      },
+      "allocation_attempted": true,
+      "allocation_created": true,
+      "child_start_count": 1,
+      "measurement_result": {
+        "returncode": 0,
+        "stdout": "{\"observation\": \"measured\", \"at_target\": true, \"temporary_inside\": true, \"cache_inside\": true, \"denied\": [\"0:direct\", \"0:file-symlink\", \"0:directory-symlink\", \"0:hardlink\", \"1:direct\", \"1:file-symlink\", \"1:directory-symlink\", \"1:hardlink\", \"2:direct\", \"2:file-symlink\", \"2:directory-symlink\", \"2:hardlink\", \"3:direct\", \"3:file-symlink\", \"3:directory-symlink\", \"3:hardlink\"], \"argv\": [\"argument with spaces\", \"$(no-shell-expansion)\", \"\", \"--jsonl\"]}\n",
+        "stderr": "ordinary measurement stderr\n",
+        "timed_out": false,
+        "output_limit_exceeded": false,
+        "interrupted": false
+      },
+      "output_encoding": "utf-8; invalid bytes replaced",
+      "snapshot_integrity": {
+        "unchanged": true,
+        "head": "613bb5b3e134c4a9a795ed8a1c071b200742d218",
+        "tracked_changes": []
+      },
+      "owner_closeout": {
+        "owner": "verifier:02400fb42a00d3d8f312bb1dbd7c5f83",
+        "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/9ce468a697b20229ddd534f08d4418b15d649d5043e76fd1e0abe3939fd96a68/verifier-03b5312a7962e804ddeba8f93135d8ee",
+        "lease_absent": true,
+        "registration_absent": true,
+        "path_absent": true,
+        "proof_error": null,
+        "clean": true
+      },
+      "measurement_valid": true,
+      "errors": [],
+      "reusable_gate_record": false,
+      "source_unchanged": true
+    },
+    "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/evidence/measurement-1.json",
+    "sha256": "b84c88a3d29746f5f64daa8ad1454638742b286bfefef35e91398bc2248888e9"
+  },
+  "host_protected_byte_checks": {
+    "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/source/tracked.txt": "c8cc2a1e245f064e90662381a8f705ea6d42dd4116b814c1e86d1b2e30c9ba55",
+    "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/source/.git/config": "f52b73ed990cd8a87bd9ee6008346241b10ca2db6fd07a01132a9ce222dc55f5",
+    "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/evidence/host-only.txt": "a116bac434630cbb61a946e6e5fa8e0aa879bf6cac9e63c825c42f9a5d4e25a2",
+    "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-measurement-kpfb_113/outside.txt": "665f9d7ea68e9df8b0b3954d7afdeba520f431adfeda8da1b7bd05bc177dfaa0"
+  },
+  "source_head_after": "613bb5b3e134c4a9a795ed8a1c071b200742d218",
+  "source_status_after": "",
+  "retained_evidence_sha256": "b84c88a3d29746f5f64daa8ad1454638742b286bfefef35e91398bc2248888e9"
+}

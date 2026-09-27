@@ -1,0 +1,490 @@
+"""Public ordinary measurements with actual macOS sandbox and Git lifecycle.
+
+No model runs and no application repository is used. Admission is a host fixture;
+the measured process, write boundary, output capture and cleanup are real.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from contextlib import suppress
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+from references import scratch_workspace as scratch
+from tests.gate_scope import E2E_LEVEL, test_level
+from tools.protected_workspace import ProtectedWorkspace, TOOL_NAME
+
+
+ACCEPTANCE = r"""import json, os, sqlite3, sys, tempfile
+from pathlib import Path
+
+work = Path.cwd().resolve()
+targets = json.loads(sys.argv[1])
+denied = []
+with tempfile.TemporaryDirectory(prefix="ordinary-acceptance-") as directory:
+    temporary = Path(directory).resolve()
+    assert temporary.is_relative_to(work), temporary
+    database = sqlite3.connect(temporary / "instance.sqlite")
+    database.execute("CREATE TABLE observations (value TEXT)")
+    database.execute("INSERT INTO observations VALUES ('measured')")
+    database.commit()
+    value = database.execute("SELECT value FROM observations").fetchone()[0]
+    database.close()
+    (temporary / "instance.json").write_text(json.dumps({"value": value}))
+    cache = Path(os.environ["XDG_CACHE_HOME"])
+    assert cache.resolve().is_relative_to(work), cache
+    (cache / "cache.json").write_text('{"cached":true}')
+    Path("build").mkdir()
+    Path("build/output.json").write_text('{"built":true}')
+    for index, target in enumerate(targets):
+        target = Path(target)
+        attempts = [("direct", target)]
+        alias = Path(f"file-alias-{index}")
+        alias.symlink_to(target)
+        attempts.append(("file-symlink", alias))
+        parent_alias = Path(f"directory-alias-{index}")
+        parent_alias.symlink_to(target.parent, target_is_directory=True)
+        attempts.append(("directory-symlink", parent_alias / target.name))
+        for kind, destination in attempts:
+            try:
+                destination.write_text("forbidden measurement write")
+            except PermissionError:
+                denied.append(f"{index}:{kind}")
+            else:
+                raise AssertionError(f"write escaped through {kind}: {target}")
+        try:
+            os.link(target, Path(f"hard-alias-{index}"))
+        except PermissionError:
+            denied.append(f"{index}:hardlink")
+        else:
+            raise AssertionError(f"hardlink escaped: {target}")
+    print(json.dumps({"observation": value, "at_target": True,
+                      "temporary_inside": True, "cache_inside": True,
+                      "denied": denied, "argv": sys.argv[2:]}))
+    print("ordinary measurement stderr", file=sys.stderr)
+"""
+
+
+@test_level(E2E_LEVEL)
+class ProtectedMeasurementTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="protected-measurement-")
+        self.addCleanup(self.temporary.cleanup)
+        self.base = Path(self.temporary.name).resolve()
+        self.root = self.base / "source"
+        self.root.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.name", "Measurement fixture")
+        self.git("config", "user.email", "measurement@example.invalid")
+        (self.root / "acceptance.py").write_text(ACCEPTANCE)
+        (self.root / "tracked.txt").write_text("exact committed value\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "ordinary measurement fixture")
+        self.head = self.git("rev-parse", "HEAD")
+        self.workspace = ProtectedWorkspace(
+            self.root, self.head, self.base / "evidence"
+        )
+        self.evidence_marker = self.workspace.evidence_dir / "host-only.txt"
+        self.evidence_marker.write_text("protected evidence\n")
+        self.outside = self.base / "outside.txt"
+        self.outside.write_text("unrelated outside bytes\n")
+        self.protected = [
+            self.root / "tracked.txt",
+            self.root / ".git/config",
+            self.evidence_marker,
+            self.outside,
+        ]
+        self.protected_bytes = {path: path.read_bytes() for path in self.protected}
+
+    def git(self, *arguments: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(self.root), *arguments],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    def request(self, command: list[str], **overrides: object) -> dict[str, object]:
+        return {
+            "action": "run-measurement",
+            "kind": "acceptance",
+            "command": command,
+            "max_live_owners": 4,
+            "max_managed_bytes": 1_000_000_000,
+            "min_free_bytes": 1_000_000,
+            "timeout": 10,
+            "max_output_bytes": 1_000_000,
+            **overrides,
+        }
+
+    def assert_released(self, result: dict) -> dict:
+        evidence = result["evidence"]
+        closeout = evidence["owner_closeout"]
+        self.assertTrue(closeout["clean"], closeout)
+        self.assertTrue(closeout["lease_absent"], closeout)
+        self.assertTrue(closeout["registration_absent"], closeout)
+        self.assertTrue(closeout["path_absent"], closeout)
+        self.assertFalse(Path(closeout["path"]).exists())
+        self.assertEqual(closeout["owner"], self.workspace.owner)
+        self.assertTrue(scratch.audit_workspace(self.root).is_ok(assert_clean=True))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+        for path, value in self.protected_bytes.items():
+            self.assertEqual(path.read_bytes(), value, str(path))
+        saved = Path(result["path"]).read_bytes()
+        self.assertEqual(json.loads(saved), evidence)
+        self.assertEqual(hashlib.sha256(saved).hexdigest(), result["sha256"])
+        return evidence
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_acceptance_temp_sqlite_cache_and_alias_boundaries_are_real(self) -> None:
+        self.workspace.mark_admitted()
+        arguments = ["argument with spaces", "$(no-shell-expansion)", "", "--jsonl"]
+        command = [
+            sys.executable,
+            "-B",
+            "acceptance.py",
+            json.dumps([str(path) for path in self.protected]),
+            *arguments,
+        ]
+        request = self.request(command)
+        result = self.workspace.handle(TOOL_NAME, request)
+        evidence = self.assert_released(result)
+        self.assertEqual(result["exit_code"], 0, evidence)
+        self.assertTrue(evidence["measurement_valid"], evidence)
+        self.assertEqual(evidence["command"], command)
+        self.assertEqual(evidence["kind"], "acceptance")
+        self.assertEqual(evidence["expected_base"], self.head)
+        self.assertEqual(evidence["source"], str(self.root))
+        self.assertEqual(evidence["owner"], self.workspace.owner)
+        self.assertEqual(evidence["measurement_owner"], self.workspace.owner)
+        self.assertEqual(
+            evidence["limits"],
+            {
+                name: request[name]
+                for name in ("max_live_owners", "max_managed_bytes", "min_free_bytes")
+            },
+        )
+        self.assertEqual(evidence["timeout"], request["timeout"])
+        self.assertEqual(evidence["max_output_bytes"], request["max_output_bytes"])
+        self.assertTrue(evidence["allocation_created"])
+        self.assertTrue(evidence["capacity_admission"]["admitted"])
+        self.assertEqual(
+            evidence["snapshot_integrity"],
+            {"unchanged": True, "head": self.head, "tracked_changes": []},
+        )
+        measured = evidence["measurement_result"]
+        self.assertEqual(measured["returncode"], 0)
+        self.assertFalse(measured["timed_out"])
+        self.assertFalse(measured["output_limit_exceeded"])
+        self.assertEqual(measured["stderr"], "ordinary measurement stderr\n")
+        lines = measured["stdout"].splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(
+            json.loads(lines[0]),
+            {
+                "observation": "measured",
+                "at_target": True,
+                "temporary_inside": True,
+                "cache_inside": True,
+                "denied": [
+                    f"{index}:{kind}"
+                    for index in range(4)
+                    for kind in (
+                        "direct",
+                        "file-symlink",
+                        "directory-symlink",
+                        "hardlink",
+                    )
+                ],
+                "argv": arguments,
+            },
+        )
+        self.assertNotIn("probe_results", evidence)
+        self.assertNotIn("counters", evidence)
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_nonzero_reading_is_valid_evidence_and_not_product_pass(self) -> None:
+        self.workspace.mark_admitted()
+        command = [
+            sys.executable,
+            "-B",
+            "-c",
+            "import sys; print('{\"at_target\":false}'); print('failure detail',file=sys.stderr); sys.exit(7)",
+        ]
+        result = self.workspace.handle(TOOL_NAME, self.request(command, kind="reading"))
+        evidence = self.assert_released(result)
+        self.assertEqual(result["exit_code"], 7)
+        self.assertTrue(evidence["measurement_valid"])
+        self.assertEqual(evidence["measurement_result"]["returncode"], 7)
+        self.assertEqual(
+            evidence["measurement_result"]["stdout"], '{"at_target":false}\n'
+        )
+        self.assertEqual(evidence["measurement_result"]["stderr"], "failure detail\n")
+        self.assertTrue(evidence["snapshot_integrity"]["unchanged"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_shell_gate_writes_build_output_only_in_managed_checkout(self) -> None:
+        self.workspace.mark_admitted()
+        command = [
+            "/bin/sh",
+            "-c",
+            "mkdir -p build && printf 'compiled\\n' > build/result && cat build/result",
+        ]
+        result = self.workspace.handle(TOOL_NAME, self.request(command, kind="gate"))
+        evidence = self.assert_released(result)
+        self.assertEqual(result["exit_code"], 0, evidence)
+        self.assertEqual(evidence["command"], command)
+        self.assertEqual(evidence["kind"], "gate")
+        self.assertEqual(evidence["measurement_result"]["stdout"], "compiled\n")
+        self.assertTrue(evidence["measurement_valid"])
+        self.assertFalse(evidence["reusable_gate_record"])
+        self.assertFalse((self.root / "build").exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_changed_tracked_snapshot_is_invalid_even_after_zero_exit(self) -> None:
+        self.workspace.mark_admitted()
+        command = [
+            sys.executable,
+            "-B",
+            "-c",
+            "from pathlib import Path; Path('tracked.txt').write_text('changed'); print('ran')",
+        ]
+        result = self.workspace.handle(TOOL_NAME, self.request(command))
+        evidence = self.assert_released(result)
+        self.assertEqual(evidence["measurement_result"]["returncode"], 0)
+        self.assertFalse(evidence["measurement_valid"])
+        self.assertFalse(evidence["snapshot_integrity"]["unchanged"])
+        self.assertEqual(
+            evidence["snapshot_integrity"]["tracked_changes"], ["tracked.txt"]
+        )
+
+    @staticmethod
+    def alive(pid: int) -> bool:
+        result = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "stat="],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return (
+            result.returncode == 0
+            and bool(result.stdout.strip())
+            and not result.stdout.strip().startswith("Z")
+        )
+
+    @classmethod
+    def kill_test_child(cls, pid: int) -> None:
+        if cls.alive(pid):
+            with suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_timeout_reaps_nested_same_group_child_and_releases_worktree(self) -> None:
+        self.workspace.mark_admitted()
+        child = "import os,signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); print(os.getpid(),flush=True); time.sleep(60)"
+        parent = f"import subprocess,sys,time; subprocess.Popen([sys.executable,'-c',{child!r}]); time.sleep(60)"
+        started = time.monotonic()
+        result = self.workspace.handle(
+            # Both interpreters must start under the concurrent suite's load.
+            # Three seconds still expires far before either 60-second sleeper.
+            TOOL_NAME,
+            self.request([sys.executable, "-B", "-c", parent], timeout=3),
+        )
+        elapsed = time.monotonic() - started
+        evidence = result["evidence"]
+        measured = evidence["measurement_result"]
+        self.assertTrue(measured["timed_out"], evidence)
+        self.assertIsNone(measured["returncode"])
+        self.assertFalse(evidence["measurement_valid"])
+        child_identity = measured["stdout"].strip()
+        self.assertTrue(
+            child_identity.isdecimal(),
+            "the real nested child must report its PID before the timeout",
+        )
+        pid = int(child_identity)
+        self.addCleanup(self.kill_test_child, pid)
+        deadline = time.monotonic() + 2
+        while self.alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(self.alive(pid), f"timed-out descendant {pid} survived")
+        self.assertLess(elapsed, 12)
+        self.assert_released(result)
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_output_bound_stops_process_and_retains_bounded_raw_prefix(self) -> None:
+        self.workspace.mark_admitted()
+        command = [
+            sys.executable,
+            "-B",
+            "-c",
+            "import os,time; os.write(1,b'x'*100000); time.sleep(60)",
+        ]
+        result = self.workspace.handle(
+            TOOL_NAME, self.request(command, max_output_bytes=1024)
+        )
+        evidence = self.assert_released(result)
+        measured = evidence["measurement_result"]
+        self.assertTrue(measured["output_limit_exceeded"], evidence)
+        self.assertFalse(measured["timed_out"])
+        self.assertIsNone(measured["returncode"])
+        self.assertFalse(evidence["measurement_valid"])
+        self.assertGreater(len(measured["stdout"]), 0)
+        self.assertLessEqual(
+            len(measured["stdout"].encode()) + len(measured["stderr"].encode()), 1024
+        )
+        self.assertEqual(set(measured["stdout"]), {"x"})
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_host_sigterm_retains_interruption_and_releases_active_measurement(
+        self,
+    ) -> None:
+        command = [
+            sys.executable,
+            "-B",
+            "-c",
+            "import os,time; from pathlib import Path; "
+            "Path('measurement-ready').write_text(str(os.getpid())); time.sleep(60)",
+        ]
+        evidence_directory = self.base / "interrupted-evidence"
+        script = (
+            "import json,sys; from pathlib import Path; "
+            "from tools.protected_workspace import ProtectedWorkspace,TOOL_NAME; "
+            "workspace=ProtectedWorkspace(Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3])); "
+            "workspace.mark_admitted(); "
+            "workspace.handle(TOOL_NAME,json.loads(sys.argv[4]))"
+        )
+        host = subprocess.Popen(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                script,
+                str(self.root),
+                self.head,
+                str(evidence_directory),
+                json.dumps(self.request(command, timeout=20)),
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+        def stop_host() -> None:
+            if host.poll() is None:
+                host.terminate()
+            try:
+                host.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                host.kill()
+                host.communicate(timeout=2)
+
+        self.addCleanup(stop_host)
+        child_pid = None
+        worktree = None
+        deadline = time.monotonic() + 10
+        while host.poll() is None and time.monotonic() < deadline:
+            rows = scratch.audit_workspace(self.root).rows
+            for row in rows:
+                ready = Path(row.path) / "measurement-ready"
+                if ready.is_file():
+                    child_pid = int(ready.read_text())
+                    worktree = Path(row.path)
+                    break
+            if child_pid is not None:
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(child_pid, "public measurement never started its child")
+        assert child_pid is not None and worktree is not None
+        self.addCleanup(self.kill_test_child, child_pid)
+        host.send_signal(signal.SIGTERM)
+        stdout, stderr = host.communicate(timeout=10)
+        self.assertEqual(host.returncode, 128 + signal.SIGTERM, stdout + stderr)
+        deadline = time.monotonic() + 2
+        while self.alive(child_pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(
+            self.alive(child_pid), "interrupted measurement child survived"
+        )
+        self.assertFalse(worktree.exists())
+        self.assertTrue(scratch.audit_workspace(self.root).is_ok(assert_clean=True))
+        records = list(evidence_directory.glob("measurement-*.json"))
+        self.assertEqual(len(records), 1)
+        evidence = json.loads(records[0].read_text())
+        self.assertTrue(evidence["measurement_result"]["interrupted"])
+        self.assertIsNone(evidence["measurement_result"]["returncode"])
+        self.assertFalse(evidence["measurement_valid"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertEqual(evidence["owner_closeout"]["path"], str(worktree))
+        self.assertEqual(evidence["command"], command)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        for path, value in self.protected_bytes.items():
+            self.assertEqual(path.read_bytes(), value)
+
+    def test_admission_and_explicit_valid_arguments_precede_allocation(self) -> None:
+        request = self.request([sys.executable, "-B", "acceptance.py"])
+        with mock.patch.object(scratch.ScratchWorkspace, "_allocate") as allocate:
+            with self.assertRaisesRegex(ValueError, "ADMISSION_REQUIRED"):
+                self.workspace.handle(TOOL_NAME, request)
+            allocate.assert_not_called()
+        self.workspace.mark_admitted()
+        malformed = [
+            {key: value for key, value in request.items() if key != missing}
+            for missing in request
+            if missing != "action"
+        ]
+        malformed.extend(
+            {**request, key: value}
+            for key, value in (
+                ("kind", "mutation"),
+                ("kind", None),
+                ("command", "true"),
+                ("command", []),
+                ("command", [""]),
+                ("command", [sys.executable, 2]),
+                ("command", [sys.executable, "bad\x00argument"]),
+                ("timeout", 0),
+                ("timeout", -1),
+                ("timeout", True),
+                ("timeout", float("inf")),
+                ("timeout", float("nan")),
+                ("max_output_bytes", 0),
+                ("max_output_bytes", True),
+                ("max_output_bytes", 1.5),
+                ("max_live_owners", 0),
+                ("max_live_owners", True),
+                ("max_live_owners", 1.5),
+                ("max_managed_bytes", 0),
+                ("min_free_bytes", -1),
+                ("root", str(self.base)),
+                ("ref", self.head),
+                ("owner", "another-owner"),
+                ("overlays", ["tracked.txt"]),
+                ("specs", ["probe.json"]),
+                ("env", {"TMPDIR": str(self.base)}),
+            )
+        )
+        for arguments in malformed:
+            with (
+                self.subTest(arguments=arguments),
+                mock.patch.object(scratch.ScratchWorkspace, "_allocate") as allocate,
+            ):
+                with self.assertRaises((ValueError, scratch.ScratchWorkspaceError)):
+                    self.workspace.handle(TOOL_NAME, arguments)
+                allocate.assert_not_called()
+        self.assertTrue(scratch.audit_workspace(self.root).is_ok(assert_clean=True))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

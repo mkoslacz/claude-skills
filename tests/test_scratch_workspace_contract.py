@@ -2512,7 +2512,7 @@ print("nested-config-stable", config_path.read_bytes() == before)
                 mock.patch.object(
                     _ScratchWorkspace,
                     "_kill_child_group",
-                    side_effect=lambda _process: order.append("kill"),
+                    side_effect=lambda _process, **_kwargs: order.append("kill"),
                 ),
                 mock.patch.object(scratch_workspace, "_remove_registered_path", refuse),
                 self.assertRaises(ScratchWorkspaceError) as raised,
@@ -2636,7 +2636,9 @@ print("nested-config-stable", config_path.read_bytes() == before)
                         mock.patch.object(
                             _ScratchWorkspace,
                             "_kill_child_group",
-                            side_effect=lambda _process: killed.append("kill"),
+                            side_effect=lambda _process, **_kwargs: killed.append(
+                                "kill"
+                            ),
                         ),
                         self.assertRaises(expected),
                     ):

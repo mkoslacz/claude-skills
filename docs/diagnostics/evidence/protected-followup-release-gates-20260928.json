@@ -1,0 +1,140 @@
+{
+  "schema": "protected-followup-release-gates-v1",
+  "recorded_at": "2026-09-27T23:03:17.298251+00:00",
+  "python": "3.14.5 (main, May 10 2026, 10:21:34) [Clang 17.0.0 (clang-1700.6.4.2)]",
+  "results": [
+    {
+      "command": [
+        "python3",
+        "-m",
+        "coverage",
+        "report",
+        "--include=references/finding_guard.py",
+        "--fail-under=91"
+      ],
+      "exit": 0,
+      "seconds": 0.4811655352823436,
+      "output": "Name                          Stmts   Miss Branch BrPart  Cover\n---------------------------------------------------------------\nreferences/finding_guard.py    1926     94    836     73    94%\n---------------------------------------------------------------\nTOTAL                          1926     94    836     73    94%\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-m",
+        "coverage",
+        "report",
+        "--include=tools/*",
+        "--fail-under=83"
+      ],
+      "exit": 0,
+      "seconds": 2.109938694629818,
+      "output": "Name                                Stmts   Miss Branch BrPart  Cover\n---------------------------------------------------------------------\ntools/__init__.py                       0      0      0      0   100%\ntools/codex_native.py                 183     34     92     23    77%\ntools/codex_runtime.py                153     13     56      9    89%\ntools/codex_thread.py                 561    145    228     59    69%\ntools/codex_wave.py                   569     51    160     33    88%\ntools/concurrent_test_run.py          223      2     42      2    98%\ntools/context_budget_rerecord.py      440     37    160     24    88%\ntools/context_packet.py               907    108    396     65    86%\ntools/durable_projection.py           212     53     72     24    71%\ntools/gate_depth.py                    75      7     24      3    86%\ntools/git_spawn_census.py             146      2     36      2    98%\ntools/inner_redispatch.py             390     49    220     40    84%\ntools/launch_preconditions.py         590     82    282     48    83%\ntools/lifecycle_gate_dispatch.py      463     48    188     28    88%\ntools/managed_measurement.py           64     11     14      5    79%\ntools/pre_admission_report.py         138      7     70      8    93%\ntools/probe_runner.py                1279    134    460     66    88%\ntools/protected_codex.py              183     17     64     14    87%\ntools/protected_runtime_record.py    1015    117    538    105    86%\ntools/protected_workspace.py          191      9     74      8    94%\ntools/reader_adjudications.py         299    122    140     16    58%\ntools/reader_dependencies.py          310     28    150     26    88%\ntools/report_preflight.py             674     59    354     43    90%\ntools/review_evidence.py              317     15    124     14    93%\ntools/review_route_plan.py            308     23    106      9    92%\ntools/round_close.py                 1738    145    682    111    89%\ntools/round_evidence.py              1703    176    806    106    87%\ntools/skill_payload_budget.py          91      2     30      3    96%\ntools/terminal_owner.py               491     58    216     47    84%\ntools/tier_honouring.py               480     16    184     13    96%\ntools/wave_driver.py                  559     31    190     24    93%\ntools/worker_terminal_record.py       475    123    236     62    73%\n---------------------------------------------------------------------\nTOTAL                               15227   1724   6394   1040    86%\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-m",
+        "coverage",
+        "report",
+        "--include=references/scratch_workspace.py",
+        "--fail-under=83"
+      ],
+      "exit": 0,
+      "seconds": 0.5499168802052736,
+      "output": "Name                              Stmts   Miss Branch BrPart  Cover\n-------------------------------------------------------------------\nreferences/scratch_workspace.py    2458    250    918    155    87%\n-------------------------------------------------------------------\nTOTAL                              2458    250    918    155    87%\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-m",
+        "coverage",
+        "report",
+        "--include=references/review-cycle-phase-contract.py",
+        "--fail-under=85"
+      ],
+      "exit": 0,
+      "seconds": 0.5694797849282622,
+      "output": "Name                                        Stmts   Miss Branch BrPart  Cover\n-----------------------------------------------------------------------------\nreferences/review-cycle-phase-contract.py    2781    250   1320    242    88%\n-----------------------------------------------------------------------------\nTOTAL                                        2781    250   1320    242    88%\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-m",
+        "coverage",
+        "report",
+        "--include=references/learning_report_guard.py",
+        "--fail-under=95"
+      ],
+      "exit": 0,
+      "seconds": 0.2417846038006246,
+      "output": "Name                                  Stmts   Miss Branch BrPart  Cover\n-----------------------------------------------------------------------\nreferences/learning_report_guard.py     191      3     62      3    98%\n-----------------------------------------------------------------------\nTOTAL                                   191      3     62      3    98%\n"
+    },
+    {
+      "command": [
+        "python3",
+        "references/finding_guard.py",
+        "check",
+        "--root",
+        ".",
+        "--base",
+        "HEAD"
+      ],
+      "exit": 0,
+      "seconds": 8.833953185006976,
+      "output": "finding guard: ok (1221 findings, 1281 cards, 45 open); 1047 artifacts in scope, 1047 Git-visible, 0 changed since the base\n"
+    },
+    {
+      "command": [
+        "python3",
+        "tools/skill_payload_budget.py"
+      ],
+      "exit": 0,
+      "seconds": 0.1448813946917653,
+      "output": "add-to-cycle               10328 B  ok\nbrain-memory               28178 B  ok\nconversion-review           6627 B  ok\nextended-code-review       13819 B  ok\nguide-me                   12526 B  ok\nhandover                   11902 B  ok\nimpl-guide                 47927 B  ok\nimpl-verify                44225 B  ok\ningest-learnings           18856 B  ok\nkickstart                  12659 B  ok\nlatest-changes-review      14233 B  ok\nlearn-project              20908 B  ok\nlegal-review                6688 B  ok\nmemory-curate              12087 B  ok\nmerge-reviews               5796 B  ok\nopen-threads                4548 B  ok\noperator-brief              8833 B  ok\noutcome-review             39473 B  ok\npragmatic-review           11811 B  ok\nproduct-review             12748 B  ok\nprogress-status            15387 B  ok\nredo-code-review           19471 B  ok\nreview-cycle               47881 B  ok\nsession-learnings          22965 B  ok\nsession-wrap-up            29025 B  ok\nstart-impl                 47988 B  ok\ntests-review               13825 B  ok\ntoolkit-help                4114 B  ok\nux-review                   6181 B  ok\nvault-review               22379 B  ok\ntotal: 573388 B\nlargest: start-impl (47988 B)\ntarget: 48000 B | hard cap: 50000 B\nheadroom: start-impl leaves 12 B under the 48000 B target, under the 500 B floor; the recorded rule re-derives 53000 B, over the 50000 B hard cap, which has no waivers \u2014 re-deriving the target is unavailable\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-m",
+        "ruff",
+        "format",
+        "--check",
+        "."
+      ],
+      "exit": 0,
+      "seconds": 0.08723549917340279,
+      "output": "265 files already formatted\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-m",
+        "ruff",
+        "check",
+        "."
+      ],
+      "exit": 0,
+      "seconds": 0.08026260882616043,
+      "output": "All checks passed!\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-m",
+        "mypy"
+      ],
+      "exit": 0,
+      "seconds": 0.3329238137230277,
+      "output": "Success: no issues found in 37 source files\n"
+    },
+    {
+      "command": [
+        "sh",
+        "-c",
+        "git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=error"
+      ],
+      "exit": 0,
+      "seconds": 1.573335009161383,
+      "output": ""
+    }
+  ]
+}

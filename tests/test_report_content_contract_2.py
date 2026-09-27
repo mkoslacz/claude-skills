@@ -2019,12 +2019,17 @@ def _is_verification_report_document(text: str) -> bool:
     return "## Verification moment" in lines and "## Card verification" in lines
 
 
+def _is_lifecycle_verification_report(record: str, text: str) -> bool:
+    """Physical lifecycle Markdown, excluding archived foreign diagnostic proof."""
+    return GUARD._lifecycle_path(record) and _is_verification_report_document(text)
+
+
 def direct_protected_admission_report_corpus(
     boundary: str,
     *,
     root: Path = ROOT,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]] | None:
-    """Every post-rule verification report, even under a deliberately wrong path."""
+    """Every lifecycle verification, including noncanonical names in either root."""
     corpus = tracked_report_corpus(
         boundary, prefix="docs/", role=None, subtree="docs", root=root
     )
@@ -2035,12 +2040,12 @@ def direct_protected_admission_report_corpus(
         [
             (record, text)
             for record, text in post
-            if _is_verification_report_document(text)
+            if _is_lifecycle_verification_report(record, text)
         ],
         [
             (record, text)
             for record, text in pre
-            if _is_verification_report_document(text)
+            if _is_lifecycle_verification_report(record, text)
         ],
     )
 
@@ -2155,8 +2160,7 @@ def bound_dispatch_report_corpus(
         [
             record
             for record in records
-            if record.startswith(("docs/audits/", "docs/impl-guides/"))
-            and _is_verification_report_document(texts[record])
+            if _is_lifecycle_verification_report(record, texts[record])
         ],
         before,
         prefix="docs/",
@@ -2865,6 +2869,41 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                 "the stage-0 corpus reader must surface a newly staged invalid "
                 "verification report",
             )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_lifecycle_roots_remain_checked_beside_foreign_diagnostic_copies(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = _init_test_git_repository(root)
+            text = self.staged_invalid_report().replace(self.HEAD, head)
+            reports = [
+                f"{prefix}misplaced-report.md" for prefix in GUARD.ARTIFACT_ROOTS
+            ]
+            copies = [
+                "docs/diagnostics/evidence/original-report.txt",
+                "docs/diagnostics/evidence/published-report.md",
+                "docs/plumbrule/README.md",
+            ]
+            for record in reports + copies:
+                path = root / record
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            _test_git(root, "add", "docs")
+            expected = sorted((record, text) for record in reports)
+            self.assertEqual(
+                direct_protected_admission_report_corpus(head, root=root),
+                (expected, []),
+            )
+            self.assertEqual(
+                bound_dispatch_report_corpus(root=root, boundary=head),
+                (expected, []),
+            )
+            for record in reports:
+                self.assertTrue(bound_dispatch_report_errors(record, text, root=root))
+            for record in copies:
+                self.assertEqual((root / record).read_bytes(), text.encode("utf-8"))
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_content_subject_and_real_commit_gate_cover_staged_noncanonical_paths(

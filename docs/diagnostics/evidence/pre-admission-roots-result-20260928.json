@@ -1,0 +1,68 @@
+{
+  "schema": "pre-admission-artifact-root-validation-v1",
+  "at": "2026-09-27T22:22:33.212415+00:00",
+  "base": "ecd2e43904e94d04a680890f1fca7f84aa2b8299",
+  "before": {
+    "path": "/tmp/pre-admission-artifact-roots-before.json",
+    "sha256": "e931fec82a1e56b9129143f620fade05712e088cda741f8fdc53e73701417ae4",
+    "bytes": 2322
+  },
+  "changes": [
+    {
+      "path": "tools/pre_admission_report.py",
+      "sha256": "1a8bd01f388b5166a28b45abb100bced69038062b8a0eafcc9b474c1d4e4ec62",
+      "bytes": 10894
+    },
+    {
+      "path": "tests/test_report_preflight.py",
+      "sha256": "8d9311eeb09e9d365d61b6d9693fff88934a3e99498d656e23e77901b0624f7d",
+      "bytes": 43012
+    },
+    {
+      "path": "tests/test_report_content_contract_2.py",
+      "sha256": "9f497825921ec10d6d60df4fe52353d9a62439e4be324c7fe4b7b4122a06141f",
+      "bytes": 356005
+    }
+  ],
+  "preserved_independent_diagnostics": {
+    "docs/diagnostics/20260928-protected-verification-recheck.md": "084d2c15e8e648212164bcb8ce3f391693bd7c4f6f690fec4497e35c60a3c8f2",
+    "docs/diagnostics/evidence/protected-verification-recheck-20260928.json": "34949d33f808c93da8f3369a8ee9ad773c3e4aa9405296cbbed9cf42c3228668"
+  },
+  "validation": [
+    {
+      "command": "python3 -m unittest tests.test_report_preflight.PreAdmissionPublicationTests -v",
+      "log": {
+        "path": "/tmp/pre-admission-artifact-roots-focused.log",
+        "sha256": "3274f1e3cb91fc9c314cb02f1f87182b5a801448e2f4a66491718d3848751bdc",
+        "bytes": 1263
+      },
+      "tests": 6,
+      "seconds": 18.079,
+      "exit": 0
+    },
+    {
+      "command": "python3 -m unittest tests.test_report_preflight tests.test_report_content_contract_2.PreAdmissionBlockedVerificationReportsTests tests.test_report_content_contract_2.CanonicalPreAdmissionFixtureTests tests.test_report_content_contract_2.BoundDispatchReportTests",
+      "log": {
+        "path": "/tmp/pre-admission-artifact-roots-modules.log",
+        "sha256": "c1fd37c743cba20375b96158fc9066c08ce0c9a42fd53249cf092aa749b09a90",
+        "bytes": 141
+      },
+      "tests": 41,
+      "seconds": 62.556,
+      "exit": 0
+    }
+  ],
+  "public_routes": [
+    "round_close.py preflight --role verification subprocess for legacy, docs/plumbrule, mixed historical provenance",
+    "Actual staged publication native-admission reader subprocess, all three physical layouts, no skipped/vacuous results",
+    "Malformed stage-0 Source or preamble refused even with valid worktree bytes",
+    "Lifecycle reader proves blocked refusal neither closes unresolved work nor reopens verified work for all three layouts"
+  ],
+  "limits": [
+    "No full suite, model turn, activation or Asystent run performed.",
+    "Public staged admission reader exercised; this targeted change does not by itself claim a complete new paid verifier flow."
+  ],
+  "ruff_format": "PASS",
+  "ruff_check": "PASS",
+  "mypy_tools_pre_admission_report": "PASS"
+}

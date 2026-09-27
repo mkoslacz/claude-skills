@@ -1,0 +1,386 @@
+
+=== tests.test_report_content_contract_2 ===
+....................................................................FF.......F...................................................................................................
+======================================================================
+FAIL: test_every_post_rule_verification_report_has_one_valid_direct_record (tests.test_report_content_contract_2.DirectProtectedAdmissionInVerificationReportsTests.test_every_post_rule_verification_report_has_one_valid_direct_record) (report='docs/diagnostics/evidence/protected-verification-20260927/live-verifier/original-report.txt')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tests/test_report_content_contract_2.py", line 2307, in test_every_post_rule_verification_report_has_one_valid_direct_record
+    self.assertEqual(
+    ~~~~~~~~~~~~~~~~^
+        direct_protected_admission_corpus_errors(report, text),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+        "nor the narrow pre-admission blocked form",
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+AssertionError: Lists differ: ['verification report has no parseable cur[630 chars]mit'] != []
+
+First list contains 7 additional elements.
+First extra element 0:
+'verification report has no parseable current protected-admission envelope'
+
+Diff is 739 characters long. Set self.maxDiff to None to see it. : docs/diagnostics/evidence/protected-verification-20260927/live-verifier/original-report.txt: protected admission is neither a valid direct receipt nor the narrow pre-admission blocked form
+
+======================================================================
+FAIL: test_every_post_rule_verification_report_has_one_valid_direct_record (tests.test_report_content_contract_2.DirectProtectedAdmissionInVerificationReportsTests.test_every_post_rule_verification_report_has_one_valid_direct_record) (report='docs/diagnostics/evidence/protected-verification-20260927/live-verifier/published-report.txt')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tests/test_report_content_contract_2.py", line 2307, in test_every_post_rule_verification_report_has_one_valid_direct_record
+    self.assertEqual(
+    ~~~~~~~~~~~~~~~~^
+        direct_protected_admission_corpus_errors(report, text),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+        "nor the narrow pre-admission blocked form",
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+AssertionError: Lists differ: ["writer 'synthetic-fixture-writer' proven[553 chars]mit'] != []
+
+First list contains 6 additional elements.
+First extra element 0:
+"writer 'synthetic-fixture-writer' provenance commit is unreadable"
+
+Diff is 659 characters long. Set self.maxDiff to None to see it. : docs/diagnostics/evidence/protected-verification-20260927/live-verifier/published-report.txt: protected admission is neither a valid direct receipt nor the narrow pre-admission blocked form
+
+======================================================================
+FAIL: test_the_recorded_admission_exception_still_names_a_live_defect (tests.test_report_content_contract_2.DirectProtectedAdmissionInVerificationReportsTests.test_the_recorded_admission_exception_still_names_a_live_defect)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tests/test_report_content_contract_2.py", line 2332, in test_the_recorded_admission_exception_still_names_a_live_defect
+    self.assertEqual(
+    ~~~~~~~~~~~~~~~~^
+        sorted(justified - set(DIRECT_ADMISSION_EXCEPTIONS)),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<4 lines>...
+        "the finding that carries it forward",
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+AssertionError: Lists differ: ['docs/diagnostics/evidence/protected-veri[144 chars]txt'] != []
+
+First list contains 2 additional elements.
+First extra element 0:
+'docs/diagnostics/evidence/protected-verification-20260927/live-verifier/original-report.txt'
+
++ []
+- ['docs/diagnostics/evidence/protected-verification-20260927/live-verifier/original-report.txt',
+-  'docs/diagnostics/evidence/protected-verification-20260927/live-verifier/published-report.txt'] : a post-rule verification report publishes neither a valid direct receipt nor the narrow pre-admission blocked form, and no exception records it; fix the report before it is committed, or record it with the finding that carries it forward
+
+----------------------------------------------------------------------
+Ran 176 tests in 650.826s
+
+FAILED (failures=3)
+
+
+=== tests.test_lightweight_contract ===
+.....................................................................................F...........................................
+======================================================================
+FAIL: test_the_live_post_rule_assertion_set_is_clean (tests.test_lightweight_contract.ProseAssertionSubjectTests.test_the_live_post_rule_assertion_set_is_clean)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tests/test_lightweight_contract.py", line 6737, in test_the_live_post_rule_assertion_set_is_clean
+    self.assertEqual(defects, [])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+AssertionError: Lists differ: ['tests/test_protected_codex_flow.py:203: [1855 chars]ion'] != []
+
+First list contains 7 additional elements.
+First extra element 0:
+'tests/test_protected_codex_flow.py:203: ProtectedDispatchFlowTests.test_generated_dispatch_runs_ordinary_measurement_after_admission adds a prose-presence assertion but declares no `prose-contract`; undeclared assertions are behavioural and must exercise the toolkit action'
+
+Diff is 2054 characters long. Set self.maxDiff to None to see it.
+
+----------------------------------------------------------------------
+Ran 129 tests in 50.855s
+
+FAILED (failures=1)
+
+
+=== tests.test_scratch_workspace_contract ===
+....EF...E...............................................................................
+======================================================================
+ERROR: test_a_child_that_cannot_start_or_is_interrupted_still_releases_its_checkout (tests.test_scratch_workspace_contract.ScratchWorkspaceContractTests.test_a_child_that_cannot_start_or_is_interrupted_still_releases_its_checkout) (owner='worker:child-interrupted')
+The two non-bound failure paths keep the obligations the bound path has.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/references/scratch_workspace.py", line 4131, in run
+    stdout, stderr = process.communicate(timeout=child_timeout)
+                     ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tests/test_scratch_workspace_contract.py", line 2606, in communicate
+    raise KeyboardInterrupt
+KeyboardInterrupt
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tests/test_scratch_workspace_contract.py", line 2643, in test_a_child_that_cannot_start_or_is_interrupted_still_releases_its_checkout
+    workspace.run((sys.executable, "-c", "pass"))
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/references/scratch_workspace.py", line 4157, in run
+    self._kill_child_group(process, drain=_measurement_output_bytes is None)
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py", line 1176, in __call__
+    return self._mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py", line 1180, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py", line 1247, in _execute_mock_call
+    result = effect(*args, **kwargs)
+TypeError: ScratchWorkspaceContractTests.test_a_child_that_cannot_start_or_is_interrupted_still_releases_its_checkout.<locals>.<lambda>() got an unexpected keyword argument 'drain'
+
+======================================================================
+ERROR: test_a_teardown_failure_on_the_bound_path_is_never_reported_as_clean (tests.test_scratch_workspace_contract.ScratchWorkspaceContractTests.test_a_teardown_failure_on_the_bound_path_is_never_reported_as_clean)
+A swallowed `close()` failure is a stranded lease behind a clean report.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/references/scratch_workspace.py", line 4131, in run
+    stdout, stderr = process.communicate(timeout=child_timeout)
+                     ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tests/test_scratch_workspace_contract.py", line 2487, in communicate
+    raise subprocess.TimeoutExpired(cmd=["stub"], timeout=timeout or 0.0)
+subprocess.TimeoutExpired: Command '['stub']' timed out after 0.5 seconds
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tests/test_scratch_workspace_contract.py", line 2520, in test_a_teardown_failure_on_the_bound_path_is_never_reported_as_clean
+    workspace.run((sys.executable, "-c", "pass"), timeout=0.5)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/references/scratch_workspace.py", line 4138, in run
+    self._kill_child_group(process, drain=_measurement_output_bytes is None)
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py", line 1176, in __call__
+    return self._mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py", line 1180, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py", line 1247, in _execute_mock_call
+    result = effect(*args, **kwargs)
+TypeError: ScratchWorkspaceContractTests.test_a_teardown_failure_on_the_bound_path_is_never_reported_as_clean.<locals>.<lambda>() got an unexpected keyword argument 'drain'
+
+======================================================================
+FAIL: test_a_child_that_cannot_start_or_is_interrupted_still_releases_its_checkout (tests.test_scratch_workspace_contract.ScratchWorkspaceContractTests.test_a_child_that_cannot_start_or_is_interrupted_still_releases_its_checkout)
+The two non-bound failure paths keep the obligations the bound path has.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tests/test_scratch_workspace_contract.py", line 2651, in test_a_child_that_cannot_start_or_is_interrupted_still_releases_its_checkout
+    self.assertEqual(killed, ["kill"])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != ['kill']
+
+Second list contains 1 additional elements.
+First extra element 0:
+'kill'
+
+- []
++ ['kill']
+
+----------------------------------------------------------------------
+Ran 88 tests in 147.012s
+
+FAILED (failures=1, errors=2)
+
+
+=== tests.test_continuous_mode_contract ===
+............................................................FF
+======================================================================
+FAIL: test_every_shipped_tool_is_claimed_by_a_step (tests.test_continuous_mode_contract.StepOwnershipTests.test_every_shipped_tool_is_claimed_by_a_step)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tests/test_continuous_mode_contract.py", line 1284, in test_every_shipped_tool_is_claimed_by_a_step
+    self.assertEqual(claimed, shipped_tool_names())
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Items in the second set but not the first:
+'managed_measurement.py'
+
+======================================================================
+FAIL: test_every_step_names_a_tool_an_operator_act_or_its_open_finding (tests.test_continuous_mode_contract.StepOwnershipTests.test_every_step_names_a_tool_an_operator_act_or_its_open_finding)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tests/test_continuous_mode_contract.py", line 1274, in test_every_step_names_a_tool_an_operator_act_or_its_open_finding
+    self.assertEqual(step_ownership_defects(self.skill), [])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['tools/managed_measurement.py: no step of a round names it'] != []
+
+First list contains 1 additional elements.
+First extra element 0:
+'tools/managed_measurement.py: no step of a round names it'
+
+- ['tools/managed_measurement.py: no step of a round names it']
++ []
+
+----------------------------------------------------------------------
+Ran 62 tests in 1.893s
+
+FAILED (failures=2)
+
+
+=== tests.test_protected_measurement ===
+.......E
+======================================================================
+ERROR: test_timeout_reaps_nested_same_group_child_and_releases_worktree (tests.test_protected_measurement.ProtectedMeasurementTests.test_timeout_reaps_nested_same_group_child_and_releases_worktree)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tests/test_protected_measurement.py", line 306, in test_timeout_reaps_nested_same_group_child_and_releases_worktree
+    pid = int(measured["stdout"].strip())
+ValueError: invalid literal for int() with base 10: ''
+
+----------------------------------------------------------------------
+Ran 8 tests in 18.211s
+
+FAILED (errors=1)
+
+
+=== tests.test_protected_codex_guards ===
+EE.......
+======================================================================
+ERROR: test_admission_is_saved_only_after_source_check_and_never_when_check_fails (tests.test_protected_codex_guards.ProtectedCodexGuardTests.test_admission_is_saved_only_after_source_check_and_never_when_check_fails) (source_check_fails=False)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tests/test_protected_codex_guards.py", line 267, in test_admission_is_saved_only_after_source_check_and_never_when_check_fails
+    result = broker.admit()
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tools/protected_codex.py", line 151, in admit
+    self.workspace.mark_admitted(execution_owner=self.thread_id)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py", line 1176, in __call__
+    return self._mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py", line 1180, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py", line 1247, in _execute_mock_call
+    result = effect(*args, **kwargs)
+TypeError: ProtectedCodexGuardTests.test_admission_is_saved_only_after_source_check_and_never_when_check_fails.<locals>.mark() got an unexpected keyword argument 'execution_owner'
+
+======================================================================
+ERROR: test_admission_is_saved_only_after_source_check_and_never_when_check_fails (tests.test_protected_codex_guards.ProtectedCodexGuardTests.test_admission_is_saved_only_after_source_check_and_never_when_check_fails) (source_check_fails=True)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tests/test_protected_codex_guards.py", line 265, in test_admission_is_saved_only_after_source_check_and_never_when_check_fails
+    broker.admit()
+    ~~~~~~~~~~~~^^
+  File "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tools/protected_codex.py", line 151, in admit
+    self.workspace.mark_admitted(execution_owner=self.thread_id)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py", line 1176, in __call__
+    return self._mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py", line 1180, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py", line 1247, in _execute_mock_call
+    result = effect(*args, **kwargs)
+TypeError: ProtectedCodexGuardTests.test_admission_is_saved_only_after_source_check_and_never_when_check_fails.<locals>.mark() got an unexpected keyword argument 'execution_owner'
+
+----------------------------------------------------------------------
+Ran 8 tests in 3.126s
+
+FAILED (errors=2)
+
+Combined 66 files, skipped 14
+   652.2s  tests.test_report_content_contract_2  176 tests  FAILED (1)  levels: e2e=0 integration=176 unit=0
+   418.6s  tests.test_terminal_owner  41 tests  ok  levels: e2e=0 integration=41 unit=0
+   333.2s  tests.test_finding_guard  163 tests  ok  levels: e2e=161 integration=2 unit=0
+   253.7s  tests.test_report_content_contract  185 tests  ok  levels: e2e=0 integration=185 unit=0
+   204.3s  tests.test_round_close  148 tests  ok  levels: e2e=0 integration=148 unit=0
+   180.1s  tests.test_runtime_execution_contract  313 tests  ok  levels: e2e=0 integration=313 unit=0
+   164.3s  tests.test_managed_probe_entrypoint_contract  51 tests  ok  levels: e2e=51 integration=0 unit=0
+   164.0s  tests.test_round_evidence  136 tests  ok  levels: e2e=0 integration=136 unit=0
+   148.0s  tests.test_scratch_workspace_contract  88 tests  FAILED (1)  levels: e2e=88 integration=0 unit=0
+   118.5s  tests.test_goal_loop_contract  35 tests  ok  levels: e2e=0 integration=35 unit=0
+   105.2s  tests.test_context_budget_rerecord  25 tests  ok  levels: e2e=0 integration=25 unit=0
+   101.8s  tests.test_brain_memory_contract  66 tests  ok  levels: e2e=0 integration=66 unit=0
+    93.5s  tests.test_codex_wave  38 tests  ok  levels: e2e=0 integration=38 unit=0
+    78.8s  tests.test_report_preflight  27 tests  ok  levels: e2e=0 integration=27 unit=0
+    78.7s  tests.test_reader_dependencies  10 tests  ok  levels: e2e=0 integration=10 unit=0
+    67.9s  tests.test_reader_repair_evidence  7 tests  ok  levels: e2e=0 integration=7 unit=0
+    66.8s  tests.test_codex_native_flow  15 tests  ok  levels: e2e=0 integration=15 unit=0
+    60.1s  tests.test_wave_driver  49 tests  ok  levels: e2e=0 integration=49 unit=0
+    58.4s  tests.test_codex_thread  41 tests  ok  levels: e2e=0 integration=41 unit=0
+    53.9s  tests.test_launch_preconditions  77 tests  ok  levels: e2e=0 integration=77 unit=0
+    53.4s  tests.test_finding_guard_2  173 tests  ok  levels: e2e=173 integration=0 unit=0
+    52.8s  tests.test_lightweight_contract  129 tests  FAILED (1)  levels: e2e=0 integration=129 unit=0
+    50.2s  tests.test_brain_memory_setup_contract  29 tests  ok  levels: e2e=0 integration=29 unit=0
+    45.9s  tests.test_foreign_repo_gate  47 tests  ok  levels: e2e=0 integration=47 unit=0
+    43.8s  tests.test_skill_behaviour  288 tests  ok  levels: e2e=0 integration=288 unit=0
+    41.6s  tests.test_probe_runner  142 tests  ok  levels: e2e=0 integration=142 unit=0
+    39.0s  tests.test_context_packet  51 tests  ok  levels: e2e=0 integration=51 unit=0
+    34.9s  tests.test_review_evidence  30 tests  ok  levels: e2e=0 integration=30 unit=0
+    31.7s  tests.test_inner_redispatch  35 tests  ok  levels: e2e=0 integration=35 unit=0
+    29.6s  tests.test_verification_checks  28 tests  ok  levels: e2e=0 integration=28 unit=0
+    29.3s  tests.test_lifecycle_gate_dispatch  91 tests  ok  levels: e2e=91 integration=0 unit=0
+    27.1s  tests.test_protected_workspace  13 tests  ok  levels: e2e=13 integration=0 unit=0
+    26.6s  tests.test_review_cycle_phase_contract  229 tests  ok  levels: e2e=0 integration=229 unit=0
+    25.9s  tests.test_codex_runtime  13 tests  ok  levels: e2e=0 integration=13 unit=0
+    22.6s  tests.test_falsifiable_card_contract  190 tests  ok  levels: e2e=0 integration=190 unit=0
+    22.0s  tests.test_protected_codex_flow  6 tests  ok  levels: e2e=0 integration=6 unit=0
+    19.3s  tests.test_protected_measurement  8 tests  FAILED (1)  levels: e2e=8 integration=0 unit=0
+    18.7s  tests.test_measurement_corrections  14 tests  ok  levels: e2e=0 integration=14 unit=0
+    15.4s  tests.test_historical_reader_corrections  8 tests  ok  levels: e2e=0 integration=8 unit=0
+    14.9s  tests.test_terminal_bootstrap_sandbox  4 tests  ok  levels: e2e=0 integration=4 unit=0
+    13.4s  tests.test_gate_reader_scope_contract  25 tests  ok  levels: e2e=0 integration=25 unit=0
+    11.9s  tests.test_worker_terminal_record  48 tests  ok  levels: e2e=0 integration=48 unit=0
+    11.8s  tests.test_review_route_plan  37 tests  ok  levels: e2e=0 integration=37 unit=0
+     9.6s  tests.test_install_contract  12 tests  ok  levels: e2e=0 integration=12 unit=0
+     9.4s  tests.test_protected_runtime_record  43 tests  ok  levels: e2e=0 integration=43 unit=0
+     8.8s  tests.test_durable_projection  21 tests  ok  levels: e2e=0 integration=21 unit=0
+     7.4s  tests.test_iv_identity  8 tests  ok  levels: e2e=0 integration=8 unit=0
+     6.6s  tests.test_binding_behaviour_claim_contract  12 tests  ok  levels: e2e=0 integration=12 unit=0
+     6.0s  tests.test_outcome_review_achieved_contract  23 tests  ok  levels: e2e=0 integration=23 unit=0
+     5.9s  tests.test_tier_honouring  64 tests  ok  levels: e2e=0 integration=64 unit=0
+     5.6s  tests.test_reader_adjudications  7 tests  ok  levels: e2e=0 integration=7 unit=0
+     5.4s  tests.test_concurrent_test_run  37 tests  ok  levels: e2e=4 integration=33 unit=0
+     5.0s  tests.test_protected_codex_guards  8 tests  FAILED (1)  levels: e2e=0 integration=8 unit=0
+     4.3s  tests.test_artifact_roots  3 tests  ok  levels: e2e=1 integration=0 unit=2
+     4.1s  tests.test_dependency_contract  22 tests  ok  levels: e2e=0 integration=22 unit=0
+     3.3s  tests.test_continuous_mode_contract  62 tests  FAILED (1)  levels: e2e=0 integration=62 unit=0
+     2.8s  tests.test_asystent_historical_op16  2 tests  ok  levels: e2e=0 integration=2 unit=0
+     2.8s  tests.test_asystent_round14_flow  1 tests  ok  levels: e2e=0 integration=1 unit=0
+     2.7s  tests.test_asystent_round18_flow  3 tests  ok  levels: e2e=0 integration=3 unit=0
+     2.6s  tests.test_git_spawn_census  42 tests  ok  levels: e2e=0 integration=42 unit=0
+     2.5s  tests.test_full_measurements_contract  16 tests  ok  levels: e2e=0 integration=16 unit=0
+     2.5s  tests.test_tests_review_contract  83 tests  ok  levels: e2e=0 integration=83 unit=0
+     2.3s  tests.test_review_cycle_change_brief_contract  40 tests  ok  levels: e2e=0 integration=40 unit=0
+     2.1s  tests.test_asystent_round16_flow  2 tests  ok  levels: e2e=0 integration=2 unit=0
+     2.0s  tests.test_project_context_contract  23 tests  ok  levels: e2e=0 integration=23 unit=0
+     2.0s  tests.test_gate_depth  19 tests  ok  levels: e2e=0 integration=19 unit=0
+     1.9s  tests.test_gate_scope  52 tests  ok  levels: e2e=1 integration=49 unit=2
+     1.7s  tests.test_suite_entrypoint_contract  15 tests  ok  levels: e2e=0 integration=15 unit=0
+     1.5s  tests.test_version_consistency  32 tests  ok  levels: e2e=0 integration=32 unit=0
+     1.4s  tests.test_skill_payload_budget  31 tests  ok  levels: e2e=0 integration=31 unit=0
+     1.3s  tests.test_operator_intake_research_contract  11 tests  ok  levels: e2e=0 integration=11 unit=0
+     1.2s  tests.test_learning_report_guard  23 tests  ok  levels: e2e=0 integration=23 unit=0
+     1.1s  tests.test_guide_me_contract  13 tests  ok  levels: e2e=0 integration=13 unit=0
+     1.0s  tests.test_session_learnings_invocation_contract  28 tests  ok  levels: e2e=0 integration=28 unit=0
+     1.0s  tests.test_memory_curate_terminal_gate  19 tests  ok  levels: e2e=0 integration=19 unit=0
+     1.0s  tests.test_prototype_delivery_handoff_contract  16 tests  ok  levels: e2e=0 integration=16 unit=0
+     0.9s  tests.test_add_to_cycle_contract  10 tests  ok  levels: e2e=0 integration=10 unit=0
+     0.8s  tests.test_vault_review_scope_contract  10 tests  ok  levels: e2e=0 integration=10 unit=0
+     0.8s  tests.test_quality_feedback_loop_contract  3 tests  ok  levels: e2e=0 integration=3 unit=0
+     0.8s  tests.test_naming_ceiling_contract  4 tests  ok  levels: e2e=0 integration=4 unit=0
+
+Ran 4149 tests in 652.2s across 80 modules (6 failed)
+
+Failing records:
+tests.test_continuous_mode_contract:
+  FAIL: test_every_shipped_tool_is_claimed_by_a_step (tests.test_continuous_mode_contract.StepOwnershipTests.test_every_shipped_tool_is_claimed_by_a_step)
+  FAIL: test_every_step_names_a_tool_an_operator_act_or_its_open_finding (tests.test_continuous_mode_contract.StepOwnershipTests.test_every_step_names_a_tool_an_operator_act_or_its_open_finding)
+tests.test_lightweight_contract:
+  FAIL: test_the_live_post_rule_assertion_set_is_clean (tests.test_lightweight_contract.ProseAssertionSubjectTests.test_the_live_post_rule_assertion_set_is_clean)
+tests.test_protected_codex_guards:
+  ERROR: test_admission_is_saved_only_after_source_check_and_never_when_check_fails (tests.test_protected_codex_guards.ProtectedCodexGuardTests.test_admission_is_saved_only_after_source_check_and_never_when_check_fails) (source_check_fails=False)
+  ERROR: test_admission_is_saved_only_after_source_check_and_never_when_check_fails (tests.test_protected_codex_guards.ProtectedCodexGuardTests.test_admission_is_saved_only_after_source_check_and_never_when_check_fails) (source_check_fails=True)
+tests.test_protected_measurement:
+  ERROR: test_timeout_reaps_nested_same_group_child_and_releases_worktree (tests.test_protected_measurement.ProtectedMeasurementTests.test_timeout_reaps_nested_same_group_child_and_releases_worktree)
+tests.test_report_content_contract_2:
+  FAIL: test_every_post_rule_verification_report_has_one_valid_direct_record (tests.test_report_content_contract_2.DirectProtectedAdmissionInVerificationReportsTests.test_every_post_rule_verification_report_has_one_valid_direct_record) (report='docs/diagnostics/evidence/protected-verification-20260927/live-verifier/original-report.txt')
+  FAIL: test_every_post_rule_verification_report_has_one_valid_direct_record (tests.test_report_content_contract_2.DirectProtectedAdmissionInVerificationReportsTests.test_every_post_rule_verification_report_has_one_valid_direct_record) (report='docs/diagnostics/evidence/protected-verification-20260927/live-verifier/published-report.txt')
+  FAIL: test_the_recorded_admission_exception_still_names_a_live_defect (tests.test_report_content_contract_2.DirectProtectedAdmissionInVerificationReportsTests.test_the_recorded_admission_exception_still_names_a_live_defect)
+tests.test_scratch_workspace_contract:
+  ERROR: test_a_child_that_cannot_start_or_is_interrupted_still_releases_its_checkout (tests.test_scratch_workspace_contract.ScratchWorkspaceContractTests.test_a_child_that_cannot_start_or_is_interrupted_still_releases_its_checkout) (owner='worker:child-interrupted')
+  ERROR: test_a_teardown_failure_on_the_bound_path_is_never_reported_as_clean (tests.test_scratch_workspace_contract.ScratchWorkspaceContractTests.test_a_teardown_failure_on_the_bound_path_is_never_reported_as_clean)
+  FAIL: test_a_child_that_cannot_start_or_is_interrupted_still_releases_its_checkout (tests.test_scratch_workspace_contract.ScratchWorkspaceContractTests.test_a_child_that_cannot_start_or_is_interrupted_still_releases_its_checkout)

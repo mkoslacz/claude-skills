@@ -57,6 +57,25 @@ states the resolution once in `## Full-gate runs`, as `Acceptance sweep: verifie
 owner)` or `Acceptance sweep: implementer — {exact target gate or explicit DoD requirement}`, and the
 verifier reads it there.
 
+## Fresh measurements from a protected verifier
+
+After protected admission, use the generated `plumbrule_workspace` tool's
+`run-measurement` action for ordinary fresh readings, the verifier-owned acceptance
+sweep, and gates that cannot be reused. Set `kind` to `reading`, `acceptance`, or
+`gate` and pass the target's exact argv as `command`, with explicit capacity,
+timeout and output bounds described in `managed-probe-worktrees.md`. The toolkit
+runs that command in a disposable checkout of the admitted commit; temporary,
+cache and build writes stay there. No probe specification or mutation overlay is
+needed, and the protected source checkout remains read-only.
+
+The returned `protected-measurement-v1` evidence preserves the native exit status,
+stdout/stderr, admitted base, verifier identity, snapshot integrity and cleanup.
+Record the command's own results, including failure or timeout; do not invent
+unittest totals for an acceptance JSONL or convert a reading into a mutation probe.
+This evidence is a fresh run, never a reusable `full-gate-run-v1` record. The owner
+and reuse rules above still decide whether to run it; redirected runtime state
+does not establish the producer's executable/environment identity for gate reuse.
+
 ## Full-gate runs
 
 **Producer.** At the final integration commit, on a clean checkout, the orchestrator runs each

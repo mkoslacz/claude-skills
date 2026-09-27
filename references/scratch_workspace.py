@@ -34,6 +34,7 @@ import os
 from pathlib import Path, PurePath
 import re
 import secrets
+import selectors
 import shutil
 import signal
 import stat
@@ -282,6 +283,92 @@ class ScratchWorkspaceError(RuntimeError):
 
 class ScratchWorkspaceSafetyError(ScratchWorkspaceError):
     """An ownership, containment, or Git-administration boundary was violated."""
+
+
+class MeasurementOutputLimitError(ScratchWorkspaceError):
+    """An ordinary command exceeded its aggregate stdout/stderr byte bound."""
+
+    def __init__(self, limit: int, command: Any, output: str, stderr: str) -> None:
+        self.output, self.stderr = output, stderr
+        self.command = list(command)
+        super().__init__(f"measurement output exceeded its {limit} byte bound")
+
+
+def _measurement_child_exited(process: subprocess.Popen[str]) -> bool:
+    """Observe exit without reaping: its process-group identity stays reserved."""
+    waitid = getattr(os, "waitid", None)
+    if not callable(waitid):
+        raise ScratchWorkspaceSafetyError("measurement process supervision unavailable")
+    return (
+        waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+    )
+
+
+def _signal_measurement_group(process: subprocess.Popen[str], number: int) -> None:
+    """Signal the still-reserved group; Darwin refuses signals to zombies."""
+    try:
+        os.killpg(process.pid, number)
+    except ProcessLookupError:
+        return
+    except PermissionError:
+        if not _measurement_child_exited(process):
+            raise
+        observed = subprocess.run(
+            ["/bin/ps", "-axo", "pgid=,stat="],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=CHILD_GROUP_REAP_SECONDS,
+        )
+        for line in observed.stdout.splitlines():
+            fields = line.split()
+            if (
+                len(fields) == 2
+                and fields[0] == str(process.pid)
+                and not fields[1].startswith("Z")
+            ):
+                raise ScratchWorkspaceSafetyError(
+                    "measurement process group could not be stopped"
+                ) from None
+
+
+def _bounded_measurement_output(
+    process: subprocess.Popen[str], timeout: float, limit: int
+) -> tuple[str, str]:
+    """Drain both native pipes without an unbounded buffer or post-exit wait."""
+    captured = [bytearray(), bytearray()]
+    deadline = time.monotonic() + timeout
+
+    def decoded() -> tuple[str, str]:
+        return (
+            captured[0].decode("utf-8", errors="replace"),
+            captured[1].decode("utf-8", errors="replace"),
+        )
+
+    with selectors.DefaultSelector() as selector:
+        for index, stream in enumerate((process.stdout, process.stderr)):
+            if stream is not None:
+                selector.register(stream, selectors.EVENT_READ, index)
+        while selector.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                stdout, stderr = decoded()
+                raise subprocess.TimeoutExpired(process.args, timeout, stdout, stderr)
+            for key, _ in selector.select(remaining):
+                room = limit - sum(map(len, captured))
+                chunk = os.read(key.fd, min(65536, room + 1))
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    continue
+                captured[key.data].extend(chunk[:room])
+                if len(chunk) > room:
+                    raise MeasurementOutputLimitError(limit, process.args, *decoded())
+        while not _measurement_child_exited(process):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, timeout, *decoded())
+            time.sleep(min(0.05, remaining))
+    return decoded()
 
 
 class CapacityAdmissionError(ScratchWorkspaceSafetyError):
@@ -3197,6 +3284,7 @@ class ScratchWorkspace:
         self._reset_duration_seconds = 0.0
         self._last_reset_duration_seconds = 0.0
         self._child_start_count = 0
+        self._active_measurement: subprocess.Popen[str] | None = None
         self._closed = False
         self._entered = False
         self._previous_handlers: dict[int, Any] = {}
@@ -3281,6 +3369,11 @@ class ScratchWorkspace:
             def cleanup_handler(
                 received: int, _frame: object, *, old: Any = previous
             ) -> None:
+                if self._active_measurement is not None:
+                    # Stop writers before removing their leased checkout. A
+                    # signal can interrupt the output drain while they run.
+                    self._kill_child_group(self._active_measurement, drain=False)
+                    self._active_measurement = None
                 with contextlib.suppress(Exception):
                     self.close()
                 self._restore_signal_cleanup()
@@ -3855,6 +3948,8 @@ class ScratchWorkspace:
     @staticmethod
     def _validate_child_command(
         command: Sequence[str | os.PathLike[str]],
+        *,
+        ordinary_measurement: bool = False,
     ) -> tuple[str, ...]:
         if not command:
             raise ScratchWorkspaceSafetyError(
@@ -3864,7 +3959,15 @@ class ScratchWorkspace:
         if any("\x00" in part for part in argv):
             raise ScratchWorkspaceSafetyError("probe argv may not contain NUL")
         executable = Path(argv[0]).name.casefold()
-        if executable in _SHELLS:
+        if ordinary_measurement:
+            # A reading can name .git/config or the word "git" as input data.
+            # Do not apply the probe-spec intent heuristic to arbitrary argv.
+            # Native filesystem confinement still denies administrative writes,
+            # including when an ordinary gate contains an exact shell block.
+            if executable in {"git", "git.exe"}:
+                ScratchWorkspace._validate_read_only_git_command(argv)
+            return argv
+        if executable in _SHELLS and not ordinary_measurement:
             raise ScratchWorkspaceSafetyError(
                 "shell child execution is not permitted for probes"
             )
@@ -3895,7 +3998,9 @@ class ScratchWorkspace:
             )
 
     @staticmethod
-    def _kill_child_group(process: subprocess.Popen[str]) -> None:
+    def _kill_child_group(
+        process: subprocess.Popen[str], *, drain: bool = True
+    ) -> None:
         """Kill a timed-out child's whole process group, reaping before draining.
 
         Signal order is load-bearing.  `SIGTERM` first because
@@ -3914,6 +4019,24 @@ class ScratchWorkspace:
         the direct child is gone, and a naive post-kill drain then blocks for the whole
         outer bound with nothing left to read.
         """
+        if not drain:
+            # The ordinary reader observes exit with WNOWAIT. Stop the group
+            # before reaping the leader, so a recycled PID cannot select an
+            # unrelated group. After a repeated cancellation, only close pipes.
+            if process.returncode is None:
+                _signal_measurement_group(process, signal.SIGTERM)
+                deadline = time.monotonic() + CHILD_TERMINATION_GRACE_SECONDS
+                while (
+                    not _measurement_child_exited(process)
+                    and time.monotonic() < deadline
+                ):
+                    time.sleep(0.05)
+                _signal_measurement_group(process, signal.SIGKILL)
+                process.wait(timeout=CHILD_GROUP_REAP_SECONDS)
+            for stream in (process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
+            return
         # `start_new_session=True` made the child a session leader, so its group id is
         # its own pid; it is also unreaped at this point — at worst a zombie — so that
         # pid cannot have been recycled onto some other group.
@@ -3953,14 +4076,22 @@ class ScratchWorkspace:
         env: Mapping[str, str] | None = None,
         timeout: float | None = None,
         check: bool = True,
+        _measurement_output_bytes: int | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Run one argv-only child behind the native shared-Git write boundary."""
         if not self._entered:
             with self:
                 return self.run(
-                    command, overlay=overlay, env=env, timeout=timeout, check=check
+                    command,
+                    overlay=overlay,
+                    env=env,
+                    timeout=timeout,
+                    check=check,
+                    _measurement_output_bytes=_measurement_output_bytes,
                 )
-        argv = self._validate_child_command(command)
+        argv = self._validate_child_command(
+            command, ordinary_measurement=_measurement_output_bytes is not None
+        )
         sandbox_executable = _child_sandbox_executable()
         git_executable = _child_git_executable()
         if Path(argv[0]).name.casefold() in {"git", "git.exe"}:
@@ -3989,14 +4120,22 @@ class ScratchWorkspace:
                 start_new_session=True,
             )
             self._child_start_count += 1
+            if _measurement_output_bytes is not None:
+                self._active_measurement = process
         except BaseException:
             with contextlib.suppress(Exception):
                 self.close()
             raise
         try:
-            stdout, stderr = process.communicate(timeout=child_timeout)
+            if _measurement_output_bytes is None:
+                stdout, stderr = process.communicate(timeout=child_timeout)
+            else:
+                stdout, stderr = _bounded_measurement_output(
+                    process, child_timeout, _measurement_output_bytes
+                )
+                self._kill_child_group(process, drain=False)
         except subprocess.TimeoutExpired as error:
-            self._kill_child_group(process)
+            self._kill_child_group(process, drain=_measurement_output_bytes is None)
             enforced = (
                 f"probe child exceeded its {child_timeout:g}s bound and was killed: "
                 f"{' '.join(argv)}"
@@ -4015,15 +4154,18 @@ class ScratchWorkspace:
                 ) from error
             raise ScratchWorkspaceError(enforced) from error
         except BaseException:
-            self._kill_child_group(process)
+            self._kill_child_group(process, drain=_measurement_output_bytes is None)
             with contextlib.suppress(Exception):
                 self.close()
             raise
+        finally:
+            self._active_measurement = None
         completed = subprocess.CompletedProcess(
             child_command, process.returncode, stdout, stderr
         )
         if completed.returncode:
-            self.close()
+            if _measurement_output_bytes is None:
+                self.close()
             if check:
                 raise ScratchWorkspaceError(
                     f"probe child failed ({completed.returncode}): {' '.join(argv)}\n"

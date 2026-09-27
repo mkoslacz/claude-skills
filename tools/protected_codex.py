@@ -148,7 +148,7 @@ class AdmissionBroker:
             state,
             dispatch_calls_path=Path(self.metadata["calls"]),
         )
-        self.workspace.mark_admitted()
+        self.workspace.mark_admitted(execution_owner=self.thread_id)
         self.workspace.save_evidence("admission.json", json.loads(record))
         from tools.report_preflight import protected_envelope_value
 

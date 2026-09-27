@@ -1,0 +1,52 @@
+{
+  "candidate": "ecd2e43904e94d04a680890f1fca7f84aa2b8299",
+  "asystent_head": "b1824f7009493a3a78d62c565c319a346eee47ab",
+  "pre_admission": [
+    {
+      "root_style": "legacy",
+      "argv": [
+        "/usr/local/opt/python@3.14/bin/python3.14",
+        "tools/round_close.py",
+        "preflight",
+        "--root",
+        "/Users/botmateusz/workspaces/asystent-2",
+        "--draft",
+        "/tmp/codex-recheck-abstention-legacy-ecd2e43.md",
+        "--artifact-path",
+        "docs/impl-guides/fixture-verify-report-20260928-0007.md",
+        "--role",
+        "verification"
+      ],
+      "exit": 0,
+      "stdout": "{\"errors\":[],\"limitation\":\"Mechanical validity does not prove expected-effect admissibility. The author must execute the exact Read how and demonstrate discrimination; independent review, ordinary EFF findings and closure rules remain unchanged.\",\"mechanically_valid\":true,\"schema\":\"report-preflight-v1\"}\n",
+      "stderr": ""
+    },
+    {
+      "root_style": "plumbrule",
+      "argv": [
+        "/usr/local/opt/python@3.14/bin/python3.14",
+        "tools/round_close.py",
+        "preflight",
+        "--root",
+        "/Users/botmateusz/workspaces/asystent-2",
+        "--draft",
+        "/tmp/codex-recheck-abstention-plumbrule-ecd2e43.md",
+        "--artifact-path",
+        "docs/plumbrule/impl-guides/fixture-verify-report-20260928-0007.md",
+        "--role",
+        "verification"
+      ],
+      "exit": 1,
+      "stdout": "{\"errors\":[\"pre-admission blocked Handoff Source is not canonical\"],\"limitation\":\"Mechanical validity does not prove expected-effect admissibility. The author must execute the exact Read how and demonstrate discrimination; independent review, ordinary EFF findings and closure rules remain unchanged.\",\"mechanically_valid\":false,\"schema\":\"report-preflight-v1\"}\n",
+      "stderr": ""
+    }
+  ],
+  "acceptance": {
+    "command": "python3 -B acceptance/run.py --op OP-35 --strict --jsonl --jobs 1 --probe-timeout 60 --no-cache",
+    "read_only_exit": 1,
+    "read_only_result": "{\"finding\": \"OP-35\", \"observable\": \"fields of every row of the local `questions` read and the absence of any confirmation secret\", \"value\": \"probe error: Traceback (most recent call last):   File \\\"/Users/botmateusz/workspaces/asystent-2/acceptance/run.py\\\", line 299, in main     value = module.measure(context)  # type: ignore[attr-defined] FileNotFoundError: [Errno 2] No usable temporary directory found in ['/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/', '/tmp', '/var/tmp', '/usr/tmp', '/Users/botmateusz/workspaces/asystent-2']\", \"at_target\": false, \"bound\": 60}\n",
+    "host_exit": 0,
+    "host_result": "{\"finding\": \"OP-35\", \"observable\": \"fields of every row of the local `questions` read and the absence of any confirmation secret\", \"value\": \"status=ok questions=1 complete=1/1 confirmation_state=ok collections=present secret_keys=0 secret_leaked=no_stored_secret\", \"at_target\": true, \"bound\": 60}\n",
+    "scope": "one OP only; no full sweep or new lifecycle verdict"
+  }
+}

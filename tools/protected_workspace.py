@@ -30,14 +30,27 @@ DYNAMIC_TOOLS: list[dict[str, Any]] = [
         "name": TOOL_NAME,
         "description": (
             "Protected verifier host operations. Source/ref/owner are pinned by "
-            "the launcher. Managed probes require prior protected admission. "
+            "the launcher. Probes and ordinary measurements require admission. "
             "Report drafts remain outside the source checkout and never publish "
             "or close lifecycle work themselves."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"enum": ["run-probes", "audit", "save-report"]},
+                "action": {
+                    "enum": ["run-probes", "run-measurement", "audit", "save-report"]
+                },
+                "kind": {"enum": ["reading", "acceptance", "gate"]},
+                "command": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {"type": "string"},
+                },
+                "max_output_bytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 67108864,
+                },
                 "specs": {"type": "array", "items": {"type": "string"}},
                 "spec_documents": {
                     "type": "object",
@@ -59,6 +72,16 @@ PROMPT_BRIDGE = """The source checkout and ordinary shell remain read-only.
 Perform verification and report mechanics yourself; do not spawn or delegate to child agents.
 Use the generated protected-admission tool before judging implementation meaning.
 Copy its report_envelope verbatim into the Verification moment Protected admission field.
+For ordinary Read how readings, acceptance sweeps and required non-reusable gates,
+call plumbrule_workspace action run-measurement, kind reading/acceptance/gate,
+command as the exact argv (including an existing sh -c gate block), explicit timeout,
+max_output_bytes (at most 64 MiB) and the three capacity limits below. It runs that
+command in a pinned managed snapshot with writable local temp/cache/build data,
+protects source and shared Git, records raw output/native exit and proves cleanup.
+Keep child processes in the foreground/process group; do not launch detached daemons.
+Follow full-measurements.md for measurement ownership and existing gate-reuse decisions.
+A valid measurement can report a negative product result; it is not a mutation probe,
+test-count adapter or reusable full-gate-run record. Cite its saved evidence path/hash.
 For managed probes call plumbrule_workspace with action run-probes, source-relative
 specs, and the existing explicit max_live_owners/max_managed_bytes/min_free_bytes
 limits; it pins this checkout, exact base and fresh verifier owner, runs the canonical
@@ -133,6 +156,7 @@ class ProtectedWorkspace:
             raise ProtectedWorkspaceError("protected evidence must be outside source")
         self._directory_identity = self.evidence_dir.stat()
         self._admitted = False
+        self.measurement_owner = self.owner
         self._sequence = 0
 
     def _assert_source(self) -> None:
@@ -141,9 +165,13 @@ class ProtectedWorkspace:
         if _git(self.root, "status", "--porcelain=v1", "--untracked-files=all"):
             raise ProtectedWorkspaceError("PROTECTED_SOURCE_DIRTY")
 
-    def mark_admitted(self) -> None:
+    def mark_admitted(self, execution_owner: str | None = None) -> None:
         """Host calls only after the native protected admission validator passes."""
         self._assert_source()
+        if execution_owner is not None:
+            if not isinstance(execution_owner, str) or not execution_owner.strip():
+                raise ProtectedWorkspaceError("protected measurement owner is missing")
+            self.measurement_owner = execution_owner
         self._admitted = True
 
     def _save(self, name: str, content: str) -> dict[str, Any]:
@@ -179,6 +207,10 @@ class ProtectedWorkspace:
         self._assert_source()
         sandbox = scratch._child_sandbox_executable()
         git = scratch._child_git_executable()
+        if not callable(getattr(os, "waitid", None)):
+            raise ProtectedWorkspaceError(
+                "protected measurement process supervision unavailable"
+            )
         if scratch._process_start_identity(os.getpid()) is None:
             raise ProtectedWorkspaceError("protected host process identity unavailable")
         # Check target Git administration and scratch publication, removing the
@@ -278,6 +310,16 @@ class ProtectedWorkspace:
         allowed = {
             "audit": {"action"},
             "save-report": {"action", "text"},
+            "run-measurement": {
+                "action",
+                "kind",
+                "command",
+                "timeout",
+                "max_output_bytes",
+                "max_live_owners",
+                "max_managed_bytes",
+                "min_free_bytes",
+            },
             "run-probes": {
                 "action",
                 "specs",
@@ -311,6 +353,8 @@ class ProtectedWorkspace:
             return dict(scratch.audit_workspace(self.root).as_dict())
         if not self._admitted:
             raise ProtectedWorkspaceError("PROTECTED_ADMISSION_REQUIRED")
+        if action == "run-measurement":
+            return self._measure(arguments)
         documents = arguments.get("spec_documents", {})
         if not isinstance(documents, Mapping) or not all(
             isinstance(path, str) and isinstance(content, str)
@@ -372,3 +416,95 @@ class ProtectedWorkspace:
             json.dumps(evidence, indent=2) + "\n",
         )
         return {"exit_code": status, "evidence": evidence, **saved}
+
+    def _measure(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        from tools.managed_measurement import InterruptedMeasurement, run_measurement
+
+        kind, command = arguments.get("kind"), arguments.get("command")
+        if kind not in ("reading", "acceptance", "gate"):
+            raise ProtectedWorkspaceError(
+                "measurement kind must be reading, acceptance or gate"
+            )
+        if (
+            not isinstance(command, list)
+            or not command
+            or not all(isinstance(part, str) and "\x00" not in part for part in command)
+            or not command[0].strip()
+            or sum(len(part.encode()) for part in command) > 1024 * 1024
+        ):
+            raise ProtectedWorkspaceError(
+                "measurement command must be a nonempty exact argv list, at most 1 MiB"
+            )
+        try:
+            scratch.ScratchWorkspace._validate_child_command(
+                command, ordinary_measurement=True
+            )
+            limits = scratch.CapacityLimits(
+                max_live_owners=arguments["max_live_owners"],
+                max_managed_bytes=arguments["max_managed_bytes"],
+                min_free_bytes=arguments["min_free_bytes"],
+            )
+        except (KeyError, scratch.ScratchWorkspaceSafetyError) as error:
+            raise ProtectedWorkspaceError(
+                f"measurement command/explicit capacity limits: {error}"
+            ) from error
+        timeout = arguments.get("timeout")
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
+            raise ProtectedWorkspaceError(
+                "measurement timeout must be explicit, finite and positive"
+            )
+        output_limit = arguments.get("max_output_bytes")
+        if (
+            isinstance(output_limit, bool)
+            or not isinstance(output_limit, int)
+            or not 0 < output_limit <= 64 * 1024 * 1024
+        ):
+            raise ProtectedWorkspaceError(
+                "measurement max_output_bytes must be explicit, positive and at most 64 MiB"
+            )
+        interruption: InterruptedMeasurement | None = None
+        try:
+            evidence = run_measurement(
+                root=self.root,
+                expected_base=self.expected_base,
+                owner=self.owner,
+                measurement_owner=self.measurement_owner,
+                kind=kind,
+                command=command,
+                limits=limits,
+                timeout=timeout,
+                max_output_bytes=output_limit,
+            )
+        except InterruptedMeasurement as interrupted:
+            interruption = interrupted
+            evidence = interrupted.evidence
+        self._assert_source()
+        evidence["source_unchanged"] = True
+        self._sequence += 1
+        saved = self._save(
+            f"measurement-{self._sequence}.json", json.dumps(evidence, indent=2) + "\n"
+        )
+        if interruption is not None:
+            raise interruption.cause
+        result = evidence["measurement_result"]
+        preview = {
+            **evidence,
+            "measurement_result": {
+                **result,
+                "stdout": result["stdout"][:8000],
+                "stderr": result["stderr"][:8000],
+            },
+        }
+        return {
+            "exit_code": result["returncode"],
+            "measurement_valid": evidence["measurement_valid"],
+            "output_is_preview": len(result["stdout"]) > 8000
+            or len(result["stderr"]) > 8000,
+            "evidence": preview,
+            **saved,
+        }

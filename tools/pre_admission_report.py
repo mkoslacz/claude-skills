@@ -51,10 +51,20 @@ SAMPLE_CELLS = (
     "—",
     "—",
 )
-SOURCE = re.compile(
-    r"^`(?:docs/(?:audits|impl-guides)/[^`]+\.md|none)`"
-    r"(?:, `(?:docs/(?:audits|impl-guides)/[^`]+\.md|none)`){2}$"
-)
+
+
+def _canonical_source_tuple(value: str) -> bool:
+    """Keep three ordered literal paths, using the lifecycle reader's roots."""
+    from tools.report_preflight import _guard
+
+    guard = _guard()
+    member = rf"`(?:{guard.ARTIFACT_PATH_PART}[^`]+\.md|none)`"
+    if re.fullmatch(rf"{member}(?:, {member}){{2}}", value) is None:
+        return False
+    return all(
+        path == "none" or guard._safe_staged_path(path) is None
+        for path in re.findall(r"`([^`]+)`", value)
+    )
 
 
 def _field_pattern(label: str) -> re.Pattern[str]:
@@ -278,7 +288,7 @@ def pre_admission_blocked_report_errors(
         if handoff_values.get(label) != expected:
             suffix = "not exactly blocked" if label == "State" else "not canonical"
             errors.append(f"pre-admission blocked Handoff {label} is {suffix}")
-    if not SOURCE.fullmatch(handoff_values.get("Source", "")):
+    if not _canonical_source_tuple(handoff_values.get("Source", "")):
         errors.append("pre-admission blocked Handoff Source is not canonical")
     if re.search(r"\bIV-[0-9A-Za-z][0-9A-Za-z._-]*\b", "\n".join(lines)):
         errors.append("pre-admission blocked report emits IV")

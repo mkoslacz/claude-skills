@@ -81,3 +81,25 @@ probe validators and materialized only inside the managed checkout.
   source-integrity proof, and repeats this global gate. Implementation and verification reports
   retain the capacity inputs, estimate/method, observed bytes, concurrency, owner-local closeouts,
   refusal evidence if exercised, source-integrity proof, and final post-join audit.
+
+## Ordinary protected measurements
+
+The generated `plumbrule_workspace` tool also offers `action: run-measurement`
+after admission. Use `kind: reading`, `acceptance`, or `gate` and `command` as the
+exact ordinary argv; supply positive `max_live_owners`, `max_managed_bytes`,
+`min_free_bytes`, `timeout` (seconds) and `max_output_bytes`. It uses the same
+leased native boundary without probe specs or overlays, pins the admitted base
+and native verifier identity, and redirects temporary files and caches into the
+disposable checkout. Build output may be untracked there; a change to tracked
+inputs or HEAD invalidates the measurement.
+
+The host exclusively retains `protected-measurement-v1` evidence with the native
+command, output and exit status, capacity admission, snapshot integrity and exact
+owner closeout. Failure, timeout or the output bound remains visible; none is a
+product PASS. Cleanup applies on success, failure and catchable signals. Capacity
+limits govern allocation admission, not a live disk quota. Commands must keep
+their children in the foreground and the managed process group; detached services
+are outside this cleanup contract. This route does not run arbitrary host commands
+or write source/shared Git. See `full-measurements.md` for measurement ownership and
+reuse: ordinary evidence does not become a reusable full-gate record or acquire
+synthetic test counters.

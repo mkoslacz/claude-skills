@@ -1,0 +1,11 @@
+test_both_readers_refuse_malformed_source_tuples_and_author_mutations (tests.test_report_preflight.PreAdmissionPublicationTests.test_both_readers_refuse_malformed_source_tuples_and_author_mutations) ... ok
+test_canonical_report_passes_the_actual_public_preflight_command (tests.test_report_preflight.PreAdmissionPublicationTests.test_canonical_report_passes_the_actual_public_preflight_command) ... ok
+test_preflight_refusal_publication_cannot_close_pending_cards (tests.test_report_preflight.PreAdmissionPublicationTests.test_preflight_refusal_publication_cannot_close_pending_cards) ... ok
+test_publication_reader_accepts_exact_staged_paths_in_both_roots (tests.test_report_preflight.PreAdmissionPublicationTests.test_publication_reader_accepts_exact_staged_paths_in_both_roots) ... ok
+test_published_and_editable_readers_reject_author_mutations (tests.test_report_preflight.PreAdmissionPublicationTests.test_published_and_editable_readers_reject_author_mutations) ... ok
+test_shared_grammar_tables_match_the_published_skill_template (tests.test_report_preflight.PreAdmissionPublicationTests.test_shared_grammar_tables_match_the_published_skill_template) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 18.079s
+
+OK

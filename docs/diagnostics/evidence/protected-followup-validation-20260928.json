@@ -1,0 +1,136 @@
+{
+  "schema": "protected-verification-followup-validation-v1",
+  "recorded_at": "2026-09-27T23:04:34.225936+00:00",
+  "base_candidate": "ecd2e43904e94d04a680890f1fca7f84aa2b8299",
+  "branch": "codex/protected-verification",
+  "scope": "Toolkit follow-up for ordinary protected measurements and both-root refusal Source. No review-cycle, activation, product continuation or new model task.",
+  "full_suite": {
+    "command": [
+      "python3",
+      "tools/concurrent_test_run.py"
+    ],
+    "exit": 1,
+    "tests": 4150,
+    "modules": 80,
+    "seconds": 689.2,
+    "failed_modules": [
+      "tests.test_lifecycle_gate_dispatch"
+    ],
+    "reason": "Unqualified helper paths in documentation; all other modules passed.",
+    "log": "docs/diagnostics/evidence/protected-followup-full-suite-20260928.log"
+  },
+  "scoped_correction": {
+    "paths": [
+      "review-cycle/SKILL.md"
+    ],
+    "description": "Qualify all three helpers with <resolved-toolkit>/; shorten neighboring descriptions without changing meaning or ceilings. No executable or test source changed after full run.",
+    "rerun": {
+      "module": "tests.test_lifecycle_gate_dispatch",
+      "tests": 91,
+      "seconds": 14.216,
+      "exit": 0,
+      "log": "docs/diagnostics/evidence/protected-followup-recipe-rerun-20260928.log"
+    },
+    "ownership_and_context": {
+      "tests": 61,
+      "seconds": 5.725,
+      "exit": 0,
+      "evidence": "docs/diagnostics/evidence/protected-followup-doc-checks-20260928.json"
+    }
+  },
+  "earlier_full_run": {
+    "log": "docs/diagnostics/evidence/protected-followup-full-suite-first-20260928.log",
+    "exit": 1,
+    "tests": 4149,
+    "modules": 80,
+    "failed_modules": 6,
+    "superseded_by": "Complete 4150-test run and scoped documentation correction/rerun; failed evidence preserved."
+  },
+  "required_gates": {
+    "evidence": "docs/diagnostics/evidence/protected-followup-release-gates-20260928.json",
+    "commands_passed": 11,
+    "coverage_percent": {
+      "references/finding_guard.py": 94,
+      "tools/*": 86,
+      "references/scratch_workspace.py": 87,
+      "references/review-cycle-phase-contract.py": 88,
+      "references/learning_report_guard.py": 98
+    },
+    "coverage_subject": "Complete 4150-test run; separate scoped rerun does not overwrite combined dataset."
+  },
+  "proof_types": {
+    "actual_native_sandbox": "Ordinary temp/SQLite/cache/build writes, negative product reading, exact shell gate, 16 direct/alias denials, timeout/output/cancellation cleanup. No mock used for these write boundaries.",
+    "protocol_fixture": "Generated dispatch and admission bind native fixture thread owner, then execute actual native measurement; not a model run.",
+    "model_tasks_started": 0,
+    "fresh_catalogues": "Owned npm0.157.1 and standalone0.154.0 app-server read-only discovery; no existing daemon restarted.",
+    "asystent_runs": 0
+  },
+  "source_sha256_at_full_run": {
+    "references/full-measurements.md": "56d0b2877fcd2d2a9fa83595dd826ca8f90ed7cd0409790e1618bdf39cfecd71",
+    "references/managed-probe-worktrees.md": "19837c2358193cabb09826535139513612101c681fea0e0ca30b5c4b4bb634e9",
+    "references/scratch_workspace.py": "c60797a88eb14ffc44ebd2b1808922f3026dfd006ecaec6c1f19720dc186b777",
+    "review-cycle/SKILL.md": "67ff38b9a0716a536034089b4eed10b0ff9243dbe820965caf5306a2f98beb6a",
+    "tests/test_protected_codex_flow.py": "ca79337836f52c1b14436959162b605aa60e6c0b45eb39a00d03e19e84d4eba1",
+    "tests/test_protected_codex_guards.py": "37f3be3521d63b06ceade576fcea52ee5ff1bbc8a596648d29717e76c2306cc2",
+    "tests/test_protected_measurement.py": "5370737c140439d9611e073221d36769185ffa3b503b455469999c77b0ed4cbe",
+    "tests/test_report_content_contract_2.py": "c8e1e010266ff8f36812274b7f7d984a6983be94aaaaf3c8a07b9e0acb22df8c",
+    "tests/test_report_preflight.py": "a1bb8524c848180c1281972632344cd21109739b617cb95a99df2c1fa5810917",
+    "tests/test_scratch_workspace_contract.py": "0dfe4f27adbb8b2c4f9c6693a833daffee24ba849b4e73e35f82dfafbb194f02",
+    "tests/test_terminal_owner.py": "53cd1789468fe34a3346c5becdeda09222414357a2c5d57d48b55de9f60714ad",
+    "tools/managed_measurement.py": "404c51885b7be39dbda579b028d951f598571d3b5a9e4b428b41b4651ee2bd16",
+    "tools/pre_admission_report.py": "1a8bd01f388b5166a28b45abb100bced69038062b8a0eafcc9b474c1d4e4ec62",
+    "tools/protected_codex.py": "0c8e1255c5ccb25e766f0c0e0663ededf1aad48f6c48496b39ffc3e9b79c5476",
+    "tools/protected_workspace.py": "a64af2001c33653072c045f8c5cc7b69e50af55f8e2aafeb923f5cb0548dc2e0"
+  },
+  "final_source_sha256": {
+    "references/full-measurements.md": "56d0b2877fcd2d2a9fa83595dd826ca8f90ed7cd0409790e1618bdf39cfecd71",
+    "references/managed-probe-worktrees.md": "19837c2358193cabb09826535139513612101c681fea0e0ca30b5c4b4bb634e9",
+    "references/scratch_workspace.py": "c60797a88eb14ffc44ebd2b1808922f3026dfd006ecaec6c1f19720dc186b777",
+    "review-cycle/SKILL.md": "2e20773e1fe4124f00b9e9f72b35b8cc3fb9236cc3d4ed9bf591332ffc8bf233",
+    "tests/test_protected_codex_flow.py": "ca79337836f52c1b14436959162b605aa60e6c0b45eb39a00d03e19e84d4eba1",
+    "tests/test_protected_codex_guards.py": "37f3be3521d63b06ceade576fcea52ee5ff1bbc8a596648d29717e76c2306cc2",
+    "tests/test_protected_measurement.py": "5370737c140439d9611e073221d36769185ffa3b503b455469999c77b0ed4cbe",
+    "tests/test_report_content_contract_2.py": "c8e1e010266ff8f36812274b7f7d984a6983be94aaaaf3c8a07b9e0acb22df8c",
+    "tests/test_report_preflight.py": "a1bb8524c848180c1281972632344cd21109739b617cb95a99df2c1fa5810917",
+    "tests/test_scratch_workspace_contract.py": "0dfe4f27adbb8b2c4f9c6693a833daffee24ba849b4e73e35f82dfafbb194f02",
+    "tests/test_terminal_owner.py": "53cd1789468fe34a3346c5becdeda09222414357a2c5d57d48b55de9f60714ad",
+    "tools/managed_measurement.py": "404c51885b7be39dbda579b028d951f598571d3b5a9e4b428b41b4651ee2bd16",
+    "tools/pre_admission_report.py": "1a8bd01f388b5166a28b45abb100bced69038062b8a0eafcc9b474c1d4e4ec62",
+    "tools/protected_codex.py": "0c8e1255c5ccb25e766f0c0e0663ededf1aad48f6c48496b39ffc3e9b79c5476",
+    "tools/protected_workspace.py": "a64af2001c33653072c045f8c5cc7b69e50af55f8e2aafeb923f5cb0548dc2e0"
+  },
+  "preserved_recheck_sha256": {
+    "docs/diagnostics/20260928-protected-verification-recheck.md": "084d2c15e8e648212164bcb8ce3f391693bd7c4f6f690fec4497e35c60a3c8f2",
+    "docs/diagnostics/evidence/protected-verification-recheck-20260928.json": "34949d33f808c93da8f3369a8ee9ad773c3e4aa9405296cbbed9cf42c3228668"
+  },
+  "artifact_sha256": {
+    "docs/diagnostics/20260928-protected-verification-followup.md": "e0fcd1db101ea1f2adc74e838ff0761d9166084485c5f735ef6610b0399b038d",
+    "docs/diagnostics/20260928-protected-verification-recheck.md": "084d2c15e8e648212164bcb8ce3f391693bd7c4f6f690fec4497e35c60a3c8f2",
+    "docs/diagnostics/evidence/pre-admission-roots-before-20260928.json": "e931fec82a1e56b9129143f620fade05712e088cda741f8fdc53e73701417ae4",
+    "docs/diagnostics/evidence/pre-admission-roots-focused-20260928.log": "3274f1e3cb91fc9c314cb02f1f87182b5a801448e2f4a66491718d3848751bdc",
+    "docs/diagnostics/evidence/pre-admission-roots-modules-20260928.log": "c1fd37c743cba20375b96158fc9066c08ce0c9a42fd53249cf092aa749b09a90",
+    "docs/diagnostics/evidence/pre-admission-roots-result-20260928.json": "e5c99f95824e95a109428a55d3a26efb660ae32e44b41f62c64a3cb5fc6417b6",
+    "docs/diagnostics/evidence/protected-followup-behaviour-fixtures-20260928.log": "db1000f18a5a3725518fad7d76a20dd5a71d06e3dc63913c463c81d683e1dd4c",
+    "docs/diagnostics/evidence/protected-followup-corpus-prose-20260928.log": "54ce3d5f1ad6be3b85ea1a04bb458d97135d4e9723352db08ade7025be20f835",
+    "docs/diagnostics/evidence/protected-followup-doc-checks-20260928.json": "11ff63ff9f9db86a1d84321d4f03e15f0079199bd67ae1becd2343d0f27204f2",
+    "docs/diagnostics/evidence/protected-followup-full-suite-20260928.log": "6e58bbb417c45b4eb3383926549c5f8c7133539fa9304a743385c8062e7427f7",
+    "docs/diagnostics/evidence/protected-followup-full-suite-first-20260928.log": "110c4b37eaba78df64f4346cb942c048c508f4546e403f809925a9166ab30442",
+    "docs/diagnostics/evidence/protected-followup-measurement-guards-20260928.log": "2c9da8c513e09ab807d3de06759fb56eaffb86d7fbe80aef725b594f7caffd7a",
+    "docs/diagnostics/evidence/protected-followup-native-tests-20260928.log": "f3e96acf6d6af00fb5042ca3c6afdc88c74a47f66022bcb9f07c0812c37504a0",
+    "docs/diagnostics/evidence/protected-followup-recipe-rerun-20260928.log": "218ca419d1bb1d2bf02f064a84af51eb9d3db37ba012b7687a9c611fab5a1cd4",
+    "docs/diagnostics/evidence/protected-followup-release-gates-20260928.json": "03fe815d38b20c08464c2aa6260692dcba1056a50f823110d46c1983a9a48968",
+    "docs/diagnostics/evidence/protected-followup-scratch-20260928.log": "c8adc03ddab0e163c76b1b39c6e9b6ebe4224f3eaf506e9327f710f870a0b09e",
+    "docs/diagnostics/evidence/protected-ordinary-before-20260928.json": "3e9d56f9087511c109f48199c2b46013e787a285b71a5b9c430abc78259754c6",
+    "docs/diagnostics/evidence/protected-ordinary-real-sandbox-20260928.json": "dfb8288719ceb7d97adf4ec9cf395655aa3ccdc9cefc11b45128a2a0557e58ef",
+    "docs/diagnostics/evidence/protected-runtime-catalogues-20260928.json": "e2b690ee5d6402d806932f029799df2164fe23e36deff4ef65f5b193ec365c15",
+    "docs/diagnostics/evidence/protected-verification-recheck-20260928.json": "34949d33f808c93da8f3369a8ee9ad773c3e4aa9405296cbbed9cf42c3228668"
+  },
+  "activation": {
+    "performed": false,
+    "active_toolkit_head": "0599bf14d57eb9c3f779e7c6234509ba9af4d47e",
+    "asystent_head": "b1824f7009493a3a78d62c565c319a346eee47ab",
+    "asystent_clean": true,
+    "product_attempt_bound": "2/2 unchanged; no new repair or attempt",
+    "readiness": "Both reported toolkit gaps repaired and checked in repository; activation remains a separate authorized action. Independent product verification remains pending."
+  }
+}

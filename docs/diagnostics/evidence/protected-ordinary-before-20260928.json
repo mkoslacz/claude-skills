@@ -1,0 +1,41 @@
+{
+  "baseline": "ecd2e439",
+  "fixture_only": true,
+  "model_started": false,
+  "public_action": {
+    "request": {
+      "action": "run-measurement",
+      "kind": "acceptance",
+      "command": [
+        "/usr/local/opt/python@3.14/bin/python3.14",
+        "-B",
+        "measurement.py"
+      ],
+      "max_live_owners": 4,
+      "max_managed_bytes": 1000000000,
+      "min_free_bytes": 1000000,
+      "timeout": 10,
+      "max_output_bytes": 1000000
+    },
+    "response": {
+      "error": "unknown protected workspace fields/action",
+      "type": "ProtectedWorkspaceError"
+    }
+  },
+  "actual_readonly_sandbox": {
+    "command": [
+      "/usr/local/bin/codex",
+      "sandbox",
+      "-P",
+      ":read-only",
+      "-C",
+      "/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/ordinary-before-5mflln81/source",
+      "/usr/local/opt/python@3.14/bin/python3.14",
+      "-B",
+      "measurement.py"
+    ],
+    "returncode": 1,
+    "stdout": "",
+    "stderr": "Traceback (most recent call last):\n  File \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/ordinary-before-5mflln81/source/measurement.py\", line 2, in <module>\n    print(tempfile.mkdtemp())\n          ~~~~~~~~~~~~~~~~^^\n  File \"/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/tempfile.py\", line 370, in mkdtemp\n    prefix, suffix, dir, output_type = _sanitize_params(prefix, suffix, dir)\n                                       ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/tempfile.py\", line 127, in _sanitize_params\n    dir = gettempdir()\n  File \"/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/tempfile.py\", line 312, in gettempdir\n    return _os.fsdecode(_gettempdir())\n                        ~~~~~~~~~~~^^\n  File \"/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/tempfile.py\", line 305, in _gettempdir\n    tempdir = _get_default_tempdir()\n  File \"/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/tempfile.py\", line 222, in _get_default_tempdir\n    raise FileNotFoundError(_errno.ENOENT,\n                            \"No usable temporary directory found in %s\" %\n                            dirlist)\nFileNotFoundError: [Errno 2] No usable temporary directory found in ['/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/', '/tmp', '/var/tmp', '/usr/tmp', '/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/ordinary-before-5mflln81/source']\n"
+  }
+}

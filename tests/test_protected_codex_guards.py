@@ -233,7 +233,7 @@ class ProtectedCodexGuardTests(unittest.TestCase):
                 calls = []
                 workspace = mock.Mock()
 
-                def mark(calls=calls, fail=fail):
+                def mark(*, execution_owner, calls=calls, fail=fail):
                     calls.append("source-check")
                     if fail:
                         raise ValueError("PROTECTED_SOURCE_DIRTY")
@@ -268,6 +268,9 @@ class ProtectedCodexGuardTests(unittest.TestCase):
                         self.assertIs(result, broker.admit())
                 self.assertEqual(
                     calls, ["source-check"] if fail else ["source-check", "save"]
+                )
+                workspace.mark_admitted.assert_called_once_with(
+                    execution_owner="fresh-verifier"
                 )
                 self.assertEqual(workspace.save_evidence.call_count, 0 if fail else 1)
                 if fail:

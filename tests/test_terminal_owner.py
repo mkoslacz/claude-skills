@@ -776,7 +776,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
     def test_terminal_ledger_name_refuses_before_catalogue_or_any_mutation(self):
         from tools import codex_runtime
 
-        original = self.context.read_text()
+        original = self.context.read_bytes()
         for output in (
             "docs/impl-guides/first-guide-terminal-ledger-20260927.md",
             "docs/impl-guides/other-guide-ledger-20260927-1200.md",
@@ -815,14 +815,14 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             self.assertFalse((self.root / output).exists())
             self.assertEqual(self.head, git(self.root, "rev-parse", "HEAD"))
             self.assertEqual("", git(self.root, "status", "--porcelain"))
-        self.context.write_text(original)
+        self.context.write_bytes(original)
 
     def test_existing_canonical_terminal_output_refuses_before_catalogue(self):
         from tools import codex_runtime
 
         self.output.write_text("Preserve the existing document.\n")
         self.fixture.commit()
-        metadata = json.loads(self.context.read_text())
+        metadata = json.loads(self.context.read_bytes())
         metadata["terminal_owner"]["expected_base"] = git(
             self.root, "rev-parse", "HEAD"
         )
@@ -852,7 +852,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
                 if path.is_file()
             },
         )
-        self.assertEqual("Preserve the existing document.\n", self.output.read_text())
+        self.assertEqual(b"Preserve the existing document.\n", self.output.read_bytes())
         self.assertEqual(
             metadata["terminal_owner"]["expected_base"],
             git(self.root, "rev-parse", "HEAD"),

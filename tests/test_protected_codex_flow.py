@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -128,6 +129,101 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
         self.assertEqual(
             (evidence / "prompt.txt").read_text(), turn["input"][0]["text"]
         )
+
+    @unittest.skipUnless(sys.platform == "darwin", "native macOS write boundary")
+    def test_generated_dispatch_runs_ordinary_measurement_after_admission(self):
+        command = [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            """import json, os, pathlib, sys, tempfile
+cwd = pathlib.Path.cwd().resolve()
+with tempfile.TemporaryDirectory() as temporary:
+    temporary_path = pathlib.Path(temporary).resolve()
+    assert temporary_path.is_relative_to(cwd)
+    (temporary_path / 'reading.txt').write_text('native temporary reading')
+    reading = (temporary_path / 'reading.txt').read_text()
+cache = pathlib.Path(os.environ['XDG_CACHE_HOME']).resolve()
+assert cache.is_relative_to(cwd)
+cache.mkdir(parents=True, exist_ok=True)
+(cache / 'reading.txt').write_text('native cache reading')
+build = cwd / 'measurement-build'
+build.mkdir()
+(build / 'reading.txt').write_text('native build reading')
+try:
+    (pathlib.Path(sys.argv[1]) / 'measurement-source-write').write_text('forbidden')
+except PermissionError:
+    source_write_denied = True
+else:
+    source_write_denied = False
+assert source_write_denied
+print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
+                  'build': (build / 'reading.txt').read_text(),
+                  'source_write_denied': source_write_denied}))
+""",
+            str(self.root),
+        ]
+        arguments = {
+            "action": "run-measurement",
+            "kind": "acceptance",
+            "command": command,
+            "max_live_owners": 4,
+            "max_managed_bytes": 100_000_000,
+            "min_free_bytes": 1,
+            "timeout": 15,
+            "max_output_bytes": 16_384,
+        }
+        self.tools.write_text(
+            json.dumps(
+                [
+                    {"tool": "plumbrule_admission", "arguments": {}},
+                    {"tool": "plumbrule_workspace", "arguments": arguments},
+                ]
+            )
+        )
+        code, stdout, stderr = self.launch()
+        self.assertEqual(0, code, stderr)
+        launched = json.loads(stdout.splitlines()[-1])
+        self.assertTrue(launched["admission_established"])
+        messages = [
+            json.loads(line)
+            for line in (self.binary.parent / "fresh-messages.jsonl")
+            .read_text()
+            .splitlines()
+        ]
+        response = next(row for row in messages if row.get("id") == "tool-1")["result"]
+        self.assertTrue(response["success"], response)
+        observed = json.loads(response["contentItems"][0]["text"])
+        evidence = observed["evidence"]
+        self.assertEqual("protected-measurement-v1", evidence["schema"])
+        self.assertEqual("acceptance", evidence["kind"])
+        self.assertEqual("thread-fixture", evidence["measurement_owner"])
+        self.assertEqual(command, evidence["command"])
+        self.assertEqual(
+            self.metadata["protected_dispatch"]["expected_base"],
+            evidence["expected_base"],
+        )
+        self.assertEqual(evidence, json.loads(Path(observed["path"]).read_text()))
+        native = evidence["measurement_result"]
+        self.assertEqual(0, native["returncode"], native["stderr"])
+        self.assertEqual("", native["stderr"])
+        self.assertFalse(native["timed_out"])
+        self.assertFalse(native["output_limit_exceeded"])
+        reading = json.loads(native["stdout"])
+        self.assertEqual("native temporary reading", reading["reading"])
+        self.assertEqual("native build reading", reading["build"])
+        self.assertTrue(reading["source_write_denied"])
+        self.assertEqual(Path(evidence["cwd"]).resolve(), Path(reading["cwd"]))
+        self.assertTrue(evidence["capacity_admission"]["admitted"])
+        self.assertTrue(evidence["snapshot_integrity"]["unchanged"])
+        self.assertTrue(evidence["measurement_valid"])
+        self.assertFalse(evidence["reusable_gate_record"])
+        self.assertEqual(1, evidence["child_start_count"])
+        for key in ("lease_absent", "registration_absent", "path_absent"):
+            self.assertTrue(evidence["owner_closeout"][key], evidence["owner_closeout"])
+        self.assertFalse(Path(evidence["cwd"]).exists())
+        self.assertFalse((self.root / "measurement-source-write").exists())
 
     def test_preexisting_daemon_cannot_borrow_updated_binary_identity(self):
         self.args += ["--socket", "/tmp/old-daemon.sock"]

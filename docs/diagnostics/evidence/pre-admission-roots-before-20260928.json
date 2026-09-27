@@ -1,0 +1,48 @@
+{
+  "preserved_diagnostics": {
+    "docs/diagnostics/20260928-protected-verification-recheck.md": "084d2c15e8e648212164bcb8ce3f391693bd7c4f6f690fec4497e35c60a3c8f2",
+    "docs/diagnostics/evidence/protected-verification-recheck-20260928.json": "34949d33f808c93da8f3369a8ee9ad773c3e4aa9405296cbbed9cf42c3228668"
+  },
+  "reproduction": [
+    {
+      "case": "legacy",
+      "argv": [
+        "/usr/local/opt/python@3.14/bin/python3.14",
+        "tools/round_close.py",
+        "preflight",
+        "--root",
+        "/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/pre-admission-root-repro-ty4ldbxw",
+        "--draft",
+        "/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/pre-admission-root-repro-ty4ldbxw/legacy.md",
+        "--artifact-path",
+        "docs/impl-guides/fixture-verify-report-20260928-0007.md",
+        "--role",
+        "verification"
+      ],
+      "exit": 0,
+      "stdout": "{\"errors\":[],\"limitation\":\"Mechanical validity does not prove expected-effect admissibility. The author must execute the exact Read how and demonstrate discrimination; independent review, ordinary EFF findings and closure rules remain unchanged.\",\"mechanically_valid\":true,\"schema\":\"report-preflight-v1\"}\n",
+      "publication_errors": []
+    },
+    {
+      "case": "new",
+      "argv": [
+        "/usr/local/opt/python@3.14/bin/python3.14",
+        "tools/round_close.py",
+        "preflight",
+        "--root",
+        "/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/pre-admission-root-repro-ty4ldbxw",
+        "--draft",
+        "/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/pre-admission-root-repro-ty4ldbxw/new.md",
+        "--artifact-path",
+        "docs/plumbrule/impl-guides/fixture-verify-report-20260928-0007.md",
+        "--role",
+        "verification"
+      ],
+      "exit": 1,
+      "stdout": "{\"errors\":[\"pre-admission blocked Handoff Source is not canonical\"],\"limitation\":\"Mechanical validity does not prove expected-effect admissibility. The author must execute the exact Read how and demonstrate discrimination; independent review, ordinary EFF findings and closure rules remain unchanged.\",\"mechanically_valid\":false,\"schema\":\"report-preflight-v1\"}\n",
+      "publication_errors": [
+        "pre-admission blocked Handoff Source is not canonical"
+      ]
+    }
+  ]
+}
