@@ -773,6 +773,106 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
                 self.assertFalse(self.context.with_suffix(".catalogue.json").exists())
         self.context.write_text(original)
 
+    def test_terminal_ledger_name_refuses_before_catalogue_or_any_mutation(self):
+        from tools import codex_runtime
+
+        original = self.context.read_text()
+        for output in (
+            "docs/impl-guides/first-guide-terminal-ledger-20260927.md",
+            "docs/impl-guides/other-guide-ledger-20260927-1200.md",
+        ):
+            metadata = json.loads(original)
+            metadata["terminal_owner"]["output"] = output
+            self.context.write_text(json.dumps(metadata))
+            before = {
+                path.relative_to(self.records): path.read_bytes()
+                for path in self.records.rglob("*")
+                if path.is_file()
+            }
+            with (
+                self.subTest(output=output),
+                patch.object(codex_runtime, "FreshAppServer") as runtime,
+                patch.object(
+                    round_close, "run_step", wraps=round_close.run_step
+                ) as dispatch,
+                self.assertRaisesRegex(
+                    ValueError, "canonical parent-cycle ledger path"
+                ),
+            ):
+                subject.launch(self.context, timeout=1)
+            runtime.assert_not_called()
+            self.assertNotIn(
+                "terminal/launch", [call.args[0] for call in dispatch.call_args_list]
+            )
+            self.assertEqual(
+                before,
+                {
+                    path.relative_to(self.records): path.read_bytes()
+                    for path in self.records.rglob("*")
+                    if path.is_file()
+                },
+            )
+            self.assertFalse((self.root / output).exists())
+            self.assertEqual(self.head, git(self.root, "rev-parse", "HEAD"))
+            self.assertEqual("", git(self.root, "status", "--porcelain"))
+        self.context.write_text(original)
+
+    def test_existing_canonical_terminal_output_refuses_before_catalogue(self):
+        from tools import codex_runtime
+
+        self.output.write_text("Preserve the existing document.\n")
+        self.fixture.commit()
+        metadata = json.loads(self.context.read_text())
+        metadata["terminal_owner"]["expected_base"] = git(
+            self.root, "rev-parse", "HEAD"
+        )
+        self.context.write_text(json.dumps(metadata))
+        before = {
+            path.relative_to(self.records): path.read_bytes()
+            for path in self.records.rglob("*")
+            if path.is_file()
+        }
+        with (
+            patch.object(codex_runtime, "FreshAppServer") as runtime,
+            patch.object(
+                round_close, "run_step", wraps=round_close.run_step
+            ) as dispatch,
+            self.assertRaisesRegex(ValueError, "output already exists before launch"),
+        ):
+            subject.launch(self.context, timeout=1)
+        runtime.assert_not_called()
+        self.assertNotIn(
+            "terminal/launch", [call.args[0] for call in dispatch.call_args_list]
+        )
+        self.assertEqual(
+            before,
+            {
+                path.relative_to(self.records): path.read_bytes()
+                for path in self.records.rglob("*")
+                if path.is_file()
+            },
+        )
+        self.assertEqual("Preserve the existing document.\n", self.output.read_text())
+        self.assertEqual(
+            metadata["terminal_owner"]["expected_base"],
+            git(self.root, "rev-parse", "HEAD"),
+        )
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+
+    def test_terminal_output_parent_cannot_redirect_publication_into_git(self):
+        metadata = json.loads(self.context.read_text())
+        machine, _summary = subject._subject(metadata)
+        alias_root = self.records / "aliased-source"
+        (alias_root / ".git").mkdir(parents=True)
+        (alias_root / "docs").mkdir()
+        (alias_root / "docs/impl-guides").symlink_to(
+            alias_root / ".git", target_is_directory=True
+        )
+        metadata["terminal_owner"]["root"] = str(alias_root)
+        with self.assertRaisesRegex(ValueError, "new local ledger"):
+            subject._terminal_output(metadata, machine, fresh=True)
+        self.assertEqual([], list((alias_root / ".git").iterdir()))
+
     def test_terminal_sidecar_aliases_and_collisions_refuse_before_context_write(self):
         original = self.context.read_text()
         external = self.records / "existing-reference.txt"

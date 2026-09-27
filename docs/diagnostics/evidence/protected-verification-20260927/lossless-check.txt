@@ -1,0 +1,1 @@
+finding guard: ok (1221 findings, 1281 cards, 45 open); 1047 artifacts in scope, 1047 Git-visible, 0 changed since the base

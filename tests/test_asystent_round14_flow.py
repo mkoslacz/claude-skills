@@ -22,7 +22,7 @@ from tools import context_packet, round_close, round_evidence, wave_driver
 from tools.protected_runtime_record import produce_record
 from tools.reader_adjudications import PRESERVED, read_reader_adjudications
 from tools.reader_dependencies import report_dependencies
-from tools.report_preflight import _guard, draft_errors
+from tools.report_preflight import _guard, draft_errors, protected_envelope_value
 
 TOOLKIT = Path(__file__).resolve().parents[1]
 SOURCE_ROOT = Path(
@@ -323,7 +323,8 @@ class AsystentRound14FlowTests(unittest.TestCase):
             fixture.HEAD = commit
             native = fixture.native_file("claude", Path(temporary))
             admission = produce_record("claude", native, fixture.state("run-1"))
-            verification = f"# SYNTHETIC TEST ONLY independent verification\n\nNo product checks were run. All evidence below models protocol transitions only.\n\n**Delivery round:** 15 of 15\n**Source:** `{GUIDE}`, `{impl}`, `{HEAD_REPORT}`\n\n## Verification moment\n- **Commit:** `{commit}`\n- **Impl guide:** `{GUIDE}`\n- **Implementation report:** `{impl}`\n- **Previous verification-chain head:** `{HEAD_REPORT}`\n- **Source reports:** `{source}`\n{metadata}\n\n## Protected independent admission\n\n```json\n{admission}```\n\n## Global checks\n\n| Check | Outcome | Evidence |\n|---|---|---|\n| full regression | PASS | Synthetic fixture: tests 1/1, exit 0 at `{commit}` |\n| quality gates | PASS | Synthetic fixture: stages 1/1, exit 0 at `{commit}` |\n| holistic audit | PASS | Synthetic fixture: ## Holistic audit |\n\n## Holistic audit\nSynthetic fixture: all original product gaps and card statuses retained.\n\n## Card verification\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            envelope = protected_envelope_value(json.loads(admission), root=root)
+            verification = f"# SYNTHETIC TEST ONLY independent verification\n\nNo product checks were run. All evidence below models protocol transitions only.\n\n**Delivery round:** 15 of 15\n**Source:** `{GUIDE}`, `{impl}`, `{HEAD_REPORT}`\n\n## Verification moment\n- **Protected admission:** {envelope}\n- **Commit:** `{commit}`\n- **Impl guide:** `{GUIDE}`\n- **Implementation report:** `{impl}`\n- **Previous verification-chain head:** `{HEAD_REPORT}`\n- **Source reports:** `{source}`\n{metadata}\n\n## Protected independent admission\n\n```json\n{admission}```\n\n## Global checks\n\n| Check | Outcome | Evidence |\n|---|---|---|\n| full regression | PASS | Synthetic fixture: tests 1/1, exit 0 at `{commit}` |\n| quality gates | PASS | Synthetic fixture: stages 1/1, exit 0 at `{commit}` |\n| holistic audit | PASS | Synthetic fixture: ## Holistic audit |\n\n## Holistic audit\nSynthetic fixture: all original product gaps and card statuses retained.\n\n## Card verification\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
             verification += "\n".join(
                 f"| `{card}` | {outcomes[card]} | Synthetic fixture; no claimed product closure. |"
                 for card in sorted(cards)

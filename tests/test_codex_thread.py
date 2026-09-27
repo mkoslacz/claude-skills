@@ -1412,6 +1412,275 @@ class BufferedWireTests(unittest.TestCase):
             },
         )
 
+    def test_protected_turn_collects_children_without_multi_agent_opt_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "root.jsonl"
+            path.write_text("{}\n")
+            client = Mock()
+            client.request.side_effect = [
+                {"thread": {"id": "root"}},
+                {"turn": {"id": "turn"}},
+            ]
+            client.wait_turn.return_value = "completed"
+            client.rollout_path.return_value = str(path)
+            client.child_rollouts.return_value = [{"threadId": "child"}]
+            with redirect_stdout(io.StringIO()):
+                result, code = subject.run_thread(
+                    client,
+                    cwd=ROOT,
+                    model="model",
+                    sandbox="read-only",
+                    effort="high",
+                    prompt="protected",
+                    dynamic_tools=[],
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(result["children"], [{"threadId": "child"}])
+            client.child_rollouts.assert_called_once_with("root", ())
+
+    def test_public_native_collection_uses_retained_notification_and_preserves_old_wrapper(
+        self,
+    ):
+        from tests.test_protected_runtime_record import ProtectedRuntimeRecordTests
+
+        fixture = ProtectedRuntimeRecordTests()
+        with tempfile.TemporaryDirectory() as directory:
+            area = Path(directory)
+            source = area / "source"
+            source.mkdir()
+            subprocess.run(["git", "init", "-q", str(source)], check=True)
+            native_records = fixture.codex_native_records()
+            native_context = next(
+                row["payload"]
+                for row in native_records
+                if row.get("type") == "turn_context"
+            )
+            native_context.update(cwd=str(source), sandbox_policy={"type": "read-only"})
+            native = fixture.write(area, "rollout", native_records)
+            owner = fixture.CODEX_SESSION_ID
+            record, context, log = (
+                area / name for name in ("bound.json", "context.json", "rpc.jsonl")
+            )
+            (source / "source.md").write_text("# Source\n")
+            subprocess.run(["git", "-C", str(source), "add", "source.md"], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(source),
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "commit",
+                    "-qm",
+                    "fixture",
+                    "--no-gpg-sign",
+                ],
+                check=True,
+            )
+            head = subprocess.check_output(
+                ["git", "-C", str(source), "rev-parse", "HEAD"], text=True
+            ).strip()
+            retained = area / "retained"
+            retained.mkdir()
+            request = {
+                "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
+                "root": str(source),
+                "toolkit_root": str(ROOT),
+                "expected_base": head,
+                "source_paths": ["source.md"],
+                "instruction": "Verify only",
+                "envelope": {
+                    "model": "accepted-model",
+                    "effort": "high",
+                    "protected_execution": {
+                        "route": "fresh-app-server-stdio",
+                        "evidence_directory": str(retained),
+                    },
+                },
+            }
+            payload, binding = context_packet.protected_payload(request)
+            (retained / "prompt.txt").write_bytes(payload)
+            (retained / "binding.json").write_text(json.dumps(binding))
+            metadata = {
+                "task_class": "verification",
+                "orchestrator_runtime": "codex",
+                "execution_runtime": "codex",
+                "calls": str(area / "calls.json"),
+                "record": str(record),
+                "protected_dispatch": request,
+            }
+            context.write_text(json.dumps(metadata))
+            argv = [
+                sys.executable,
+                str(ROOT / "tools/codex_thread.py"),
+                "--launch-context",
+                str(context),
+                "--log",
+                str(log),
+                "--cd",
+                str(source),
+                "--task-class",
+                "verification",
+                "--orchestrator-runtime",
+                "codex",
+                "--sandbox",
+                "read-only",
+                "--model",
+                "accepted-model",
+                "--effort",
+                "high",
+            ]
+            call = {
+                "runtime": "codex",
+                "record": str(record),
+                "argv": argv,
+                "provenance": "verification",
+                "dispatch_payload_binding": binding,
+                "launcher": {
+                    "binary": "/fixture/codex",
+                    "version": "0.157.1",
+                    "route": "app-server",
+                    "argv": argv,
+                },
+            }
+            Path(metadata["calls"]).write_text(json.dumps([call]))
+            thread = {"id": owner, "path": str(native)}
+            # Fresh transport records received messages, not outgoing requests.
+            log.write_text(
+                json.dumps({"method": "thread/started", "params": {"thread": thread}})
+                + "\n"
+            )
+            old = json.dumps(
+                {
+                    "threadId": owner,
+                    "path": str(native),
+                    "children": [],
+                    "status": "completed",
+                }
+            ).encode()
+            record.write_bytes(old)
+            client = Mock()
+            client.read_thread.return_value = thread
+            client.child_rollouts.return_value = []
+            with (
+                patch.object(protected_codex, "FreshThreadServer", return_value=client),
+                redirect_stdout(io.StringIO()) as output,
+            ):
+                code = subject.main(
+                    [
+                        "--collect-native",
+                        "--launch-context",
+                        str(context),
+                        "--log",
+                        str(log),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            collected = json.loads(output.getvalue())
+            self.assertEqual(collected["model_turns_started"], 0)
+            self.assertEqual(collected["accepted"]["no_history_run_id"], owner)
+            self.assertEqual(
+                record.with_name(
+                    record.name + ".previous-" + hashlib.sha256(old).hexdigest()
+                ).read_bytes(),
+                old,
+            )
+            client.child_rollouts.assert_called_once_with(owner, ())
+            before = record.read_bytes()
+            client.read_thread.return_value = {"id": "wrong", "path": str(native)}
+            with (
+                patch.object(protected_codex, "FreshThreadServer", return_value=client),
+                self.assertRaisesRegex(ValueError, "differs from retained"),
+            ):
+                subject.collect_verifier_native(context, log)
+            self.assertEqual(record.read_bytes(), before)
+            client.read_thread.return_value = thread
+            with native.open("a") as stream:
+                stream.write(
+                    json.dumps(
+                        {
+                            "type": "event_msg",
+                            "payload": {
+                                "type": "task_started",
+                                "turn_id": "continued-turn",
+                            },
+                        }
+                    )
+                    + "\n"
+                )
+            with (
+                patch.object(protected_codex, "FreshThreadServer", return_value=client),
+                self.assertRaisesRegex(ValueError, "continued beyond"),
+            ):
+                subject.collect_verifier_native(context, log)
+            self.assertEqual(record.read_bytes(), before)
+            with native.open("a") as stream:
+                stream.write(
+                    json.dumps(
+                        {
+                            "type": "turn_context",
+                            "payload": {
+                                "turn_id": "continued-turn",
+                                "model": "different-model",
+                                "effort": "low",
+                            },
+                        }
+                    )
+                    + "\n"
+                )
+                stream.write(
+                    json.dumps(
+                        {
+                            "type": "event_msg",
+                            "payload": {
+                                "type": "task_complete",
+                                "turn_id": "continued-turn",
+                            },
+                        }
+                    )
+                    + "\n"
+                )
+            with (
+                patch.object(protected_codex, "FreshThreadServer", return_value=client),
+                self.assertRaisesRegex(ValueError, "continued beyond"),
+            ):
+                subject.collect_verifier_native(context, log)
+            self.assertEqual(record.read_bytes(), before)
+            fixture.write(area, "rollout", native_records)
+            for field, value in (
+                ("cwd", str(area / "other-source")),
+                ("sandbox_policy", {"type": "workspace-write"}),
+                ("approval_policy", "on-request"),
+                ("sandbox_policy", None),
+            ):
+                original_value = native_context[field]
+                native_context[field] = value
+                fixture.write(area, "rollout", native_records)
+                with (
+                    self.subTest(field=field, value=value),
+                    patch.object(
+                        protected_codex, "FreshThreadServer", return_value=client
+                    ),
+                    self.assertRaisesRegex(ValueError, "accepted cwd/sandbox/approval"),
+                ):
+                    subject.collect_verifier_native(context, log)
+                self.assertEqual(record.read_bytes(), before)
+                native_context[field] = original_value
+            fixture.write(area, "rollout", native_records)
+            request["envelope"]["model"] = "wrong-required-model"
+            context.write_text(json.dumps(metadata))
+            with self.assertRaisesRegex(ValueError, "request/pair differs"):
+                subject.collect_verifier_native(context, log)
+            self.assertEqual(record.read_bytes(), before)
+            request["envelope"]["model"] = "accepted-model"
+            context.write_text(json.dumps(metadata))
+            Path(metadata["calls"]).unlink()
+            with self.assertRaises(FileNotFoundError):
+                subject.collect_verifier_native(context, log)
+            self.assertEqual(record.read_bytes(), before)
+
     def test_child_binding_refuses_missing_parent_path_or_readable_file(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

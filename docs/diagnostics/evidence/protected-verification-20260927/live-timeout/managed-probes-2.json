@@ -1,0 +1,290 @@
+{
+  "schema_version": 1,
+  "command": "run-probes",
+  "repository": "sha256:ee86a42a018c9a61781c4d1906ebf59f0302338fe1b7cbbe9c0e17582137f4e1",
+  "source_root": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product",
+  "base_sha": "53a4133c177b027b87dad47481876fa40c5e49d6",
+  "owner": "verifier:f7501ee2443822056f0bbcd6b05af66d",
+  "limits": {
+    "max_live_owners": 2,
+    "max_managed_bytes": 1073741824,
+    "min_free_bytes": 1048576
+  },
+  "child_timeout_seconds": 60,
+  "specs": [
+    ".plumbrule/verifier-value-at-target.json"
+  ],
+  "overlays": [],
+  "generated_specs": {
+    ".plumbrule/verifier-value-at-target.json": {
+      "sha256": "2644da732621ce9b77a221e84896efba9afafb9b4aac0c52bf285356bd02ad5b",
+      "byte_count": 343,
+      "text": "{\n  \"probes\": [\n    {\n      \"probe_id\": \"PROBE-AT-TARGET\",\n      \"target_path\": \"value.py\",\n      \"payload_old\": \"VALUE = 1\\n\",\n      \"payload_new\": \"VALUE = 2\\n\",\n      \"command\": \"/usr/local/opt/python@3.14/bin/python3.14 -B -m unittest -v test_value\",\n      \"predicted_reddened_tests\": [\n        \"test_current_contract\"\n      ]\n    }\n  ]\n}\n"
+    }
+  },
+  "selections": {
+    ".plumbrule/verifier-value-at-target.json": {
+      "schema_version": 2,
+      "mode": "singleton",
+      "reason": "evidence-plan-omitted",
+      "input_sha256": "2644da732621ce9b77a221e84896efba9afafb9b4aac0c52bf285356bd02ad5b",
+      "evidence_plan_sha256": null,
+      "sha256": "a660b5628d89fff7c5981e78b7949e0ad4add8f10eadc0d535f1d27d2b174710"
+    }
+  },
+  "admission": {
+    "admitted": true,
+    "limits": {
+      "max_live_owners": 2,
+      "max_managed_bytes": 1073741824,
+      "min_free_bytes": 1048576
+    },
+    "estimate": {
+      "allocated_bytes": 65536,
+      "logical_bytes": 5577,
+      "lfs_bytes": 0,
+      "method": "git ls-tree blob sizes rounded to filesystem allocation unit 4096, plus directory/.git overhead; repository line-ending config expands=False; CRLF worst case (every LF doubled) applied to 0 paths; $Id$ keyword worst case applied to 0 paths; working-tree-encoding worst case (four bytes per code point plus a byte-order mark) applied to 0 paths; 0 declared checkout filters neutralized per command (none), so every filtered path \u2014 a Git LFS pointer file included \u2014 materializes as its raw blob at exactly this size; sparse checkout enabled=False; 0 submodule entries counted as empty directories; live declared spec/overlay bytes, symlink targets, and parent directories rounded to filesystem allocation unit 4096",
+      "neutralized_filters": []
+    },
+    "live_owners_before": [],
+    "live_owners_after": [
+      "verifier:f7501ee2443822056f0bbcd6b05af66d"
+    ],
+    "managed_logical_bytes_before": 0,
+    "managed_allocated_bytes_before": 0,
+    "managed_logical_bytes_after": 6543,
+    "managed_allocated_bytes_after": 45056,
+    "free_bytes_before": 9341825024,
+    "free_bytes_after": 9341636608,
+    "refusal_reason": null
+  },
+  "results": [
+    {
+      "spec": ".plumbrule/verifier-value-at-target.json",
+      "returncode": 0,
+      "stdout": "{\"counters\":{\"baseline_actions\":1,\"baselines_inherited\":0,\"baselines_measured\":1,\"command_actions\":2,\"groups_matched\":1,\"groups_planned\":1,\"groups_skipped\":0,\"groups_started\":1,\"mutation_actions\":1,\"restorations_verified\":1},\"duration\":{\"baseline_seconds\":0.4433182552456856,\"clock\":\"time.monotonic\",\"ended_seconds\":2242530.146882098,\"mutation_seconds\":0.48504659719765186,\"started_seconds\":2242529.21368727,\"total_seconds\":0.9331948282197118},\"economics\":{\"A\":null,\"C\":1,\"F\":0,\"G\":1,\"G_planned\":1,\"S\":1,\"formula\":\"singleton (no evidence plan; raw A unavailable)\",\"full_singleton_actions_2S\":2,\"observed_command_actions\":2,\"planned_grouped_actions_C_plus_G\":2},\"errors\":[],\"fail_stop\":{\"automatic_fallback_executed\":false,\"failed_group_id\":null,\"recommendation\":null,\"remaining_skipped\":0,\"triggered\":false},\"groups\":[{\"actions\":{\"baseline\":1,\"mutation\":1,\"total\":2},\"baseline_source\":\"measured\",\"command\":\"/usr/local/opt/python@3.14/bin/python3.14 -B -m unittest -v test_value\",\"command_group_id\":\"C1\",\"direct_member_prediction_union\":[\"test_current_contract\"],\"group_id\":\"PROBE-AT-TARGET\",\"members\":[{\"assertion_id\":\"PROBE-AT-TARGET\",\"observed_discrimination\":true,\"predicted_reddened_tests\":[\"test_current_contract\"]}],\"observed_reddened_tests\":[\"test_current_contract\"],\"pilot\":false,\"pilot_compile_safety\":\"\",\"planned_actions\":{\"baseline\":1,\"baseline_source\":\"measured\",\"mutation\":1,\"total\":2},\"predicted_reddened_tests\":[\"test_current_contract\"],\"probe_id\":\"PROBE-AT-TARGET\",\"restore_verified\":true,\"target_path\":\"value.py\",\"verdict\":\"match\"}],\"mode\":\"singleton\",\"plan\":{\"C\":1,\"G\":1,\"grouping_requested\":false,\"pilot_group_ids\":[],\"raw_assertion_count\":null,\"sample_formula\":\"singleton (no evidence plan; raw A unavailable)\",\"sample_size\":1,\"selected_assertions\":[\"PROBE-AT-TARGET\"],\"valid\":true},\"plan_errors\":[],\"pre_run_action_plan\":{\"basis\":\"declared-and-validated-before-execution\",\"groups\":[{\"command_group_id\":\"C1\",\"group_id\":\"PROBE-AT-TARGET\",\"planned_baseline_actions\":1,\"planned_baseline_source\":\"measured\",\"planned_mutation_actions\":1,\"planned_total_actions\":2,\"probe_id\":\"PROBE-AT-TARGET\"}],\"planned_baseline_actions\":1,\"planned_inherited_baselines\":0,\"planned_measured_baselines\":1,\"planned_mutation_actions\":1,\"planned_total_actions\":2},\"results\":[{\"actions\":{\"baseline\":1,\"mutation\":1,\"total\":2},\"baseline\":[],\"baseline_ran\":\"1\",\"baseline_source\":\"measured\",\"caveat\":\"\",\"duration\":{\"baseline_seconds\":0.4433182552456856,\"clock\":\"time.monotonic\",\"mutation_seconds\":0.48504659719765186,\"total_seconds\":0.9283648524433374},\"healed\":[],\"predicted_observed\":[\"test_current_contract\"],\"probe_id\":\"PROBE-AT-TARGET\",\"ran\":\"1\",\"reasons\":[],\"reddened\":[\"test_current_contract\"],\"restore_verified\":true,\"verdict\":\"match\"}],\"schema_version\":1,\"selection\":{\"evidence_plan_sha256\":null,\"input_sha256\":\"2644da732621ce9b77a221e84896efba9afafb9b4aac0c52bf285356bd02ad5b\",\"mode\":\"singleton\",\"reason\":\"evidence-plan-omitted\",\"schema_version\":2,\"sha256\":\"a660b5628d89fff7c5981e78b7949e0ad4add8f10eadc0d535f1d27d2b174710\"},\"success\":true}\n",
+      "stderr": "",
+      "evidence": {
+        "counters": {
+          "baseline_actions": 1,
+          "baselines_inherited": 0,
+          "baselines_measured": 1,
+          "command_actions": 2,
+          "groups_matched": 1,
+          "groups_planned": 1,
+          "groups_skipped": 0,
+          "groups_started": 1,
+          "mutation_actions": 1,
+          "restorations_verified": 1
+        },
+        "duration": {
+          "baseline_seconds": 0.4433182552456856,
+          "clock": "time.monotonic",
+          "ended_seconds": 2242530.146882098,
+          "mutation_seconds": 0.48504659719765186,
+          "started_seconds": 2242529.21368727,
+          "total_seconds": 0.9331948282197118
+        },
+        "economics": {
+          "A": null,
+          "C": 1,
+          "F": 0,
+          "G": 1,
+          "G_planned": 1,
+          "S": 1,
+          "formula": "singleton (no evidence plan; raw A unavailable)",
+          "full_singleton_actions_2S": 2,
+          "observed_command_actions": 2,
+          "planned_grouped_actions_C_plus_G": 2
+        },
+        "errors": [],
+        "fail_stop": {
+          "automatic_fallback_executed": false,
+          "failed_group_id": null,
+          "recommendation": null,
+          "remaining_skipped": 0,
+          "triggered": false
+        },
+        "groups": [
+          {
+            "actions": {
+              "baseline": 1,
+              "mutation": 1,
+              "total": 2
+            },
+            "baseline_source": "measured",
+            "command": "/usr/local/opt/python@3.14/bin/python3.14 -B -m unittest -v test_value",
+            "command_group_id": "C1",
+            "direct_member_prediction_union": [
+              "test_current_contract"
+            ],
+            "group_id": "PROBE-AT-TARGET",
+            "members": [
+              {
+                "assertion_id": "PROBE-AT-TARGET",
+                "observed_discrimination": true,
+                "predicted_reddened_tests": [
+                  "test_current_contract"
+                ]
+              }
+            ],
+            "observed_reddened_tests": [
+              "test_current_contract"
+            ],
+            "pilot": false,
+            "pilot_compile_safety": "",
+            "planned_actions": {
+              "baseline": 1,
+              "baseline_source": "measured",
+              "mutation": 1,
+              "total": 2
+            },
+            "predicted_reddened_tests": [
+              "test_current_contract"
+            ],
+            "probe_id": "PROBE-AT-TARGET",
+            "restore_verified": true,
+            "target_path": "value.py",
+            "verdict": "match"
+          }
+        ],
+        "mode": "singleton",
+        "plan": {
+          "C": 1,
+          "G": 1,
+          "grouping_requested": false,
+          "pilot_group_ids": [],
+          "raw_assertion_count": null,
+          "sample_formula": "singleton (no evidence plan; raw A unavailable)",
+          "sample_size": 1,
+          "selected_assertions": [
+            "PROBE-AT-TARGET"
+          ],
+          "valid": true
+        },
+        "plan_errors": [],
+        "pre_run_action_plan": {
+          "basis": "declared-and-validated-before-execution",
+          "groups": [
+            {
+              "command_group_id": "C1",
+              "group_id": "PROBE-AT-TARGET",
+              "planned_baseline_actions": 1,
+              "planned_baseline_source": "measured",
+              "planned_mutation_actions": 1,
+              "planned_total_actions": 2,
+              "probe_id": "PROBE-AT-TARGET"
+            }
+          ],
+          "planned_baseline_actions": 1,
+          "planned_inherited_baselines": 0,
+          "planned_measured_baselines": 1,
+          "planned_mutation_actions": 1,
+          "planned_total_actions": 2
+        },
+        "results": [
+          {
+            "actions": {
+              "baseline": 1,
+              "mutation": 1,
+              "total": 2
+            },
+            "baseline": [],
+            "baseline_ran": "1",
+            "baseline_source": "measured",
+            "caveat": "",
+            "duration": {
+              "baseline_seconds": 0.4433182552456856,
+              "clock": "time.monotonic",
+              "mutation_seconds": 0.48504659719765186,
+              "total_seconds": 0.9283648524433374
+            },
+            "healed": [],
+            "predicted_observed": [
+              "test_current_contract"
+            ],
+            "probe_id": "PROBE-AT-TARGET",
+            "ran": "1",
+            "reasons": [],
+            "reddened": [
+              "test_current_contract"
+            ],
+            "restore_verified": true,
+            "verdict": "match"
+          }
+        ],
+        "schema_version": 1,
+        "selection": {
+          "evidence_plan_sha256": null,
+          "input_sha256": "2644da732621ce9b77a221e84896efba9afafb9b4aac0c52bf285356bd02ad5b",
+          "mode": "singleton",
+          "reason": "evidence-plan-omitted",
+          "schema_version": 2,
+          "sha256": "a660b5628d89fff7c5981e78b7949e0ad4add8f10eadc0d535f1d27d2b174710"
+        },
+        "success": true
+      },
+      "grouping_requested": false,
+      "expected_mode": "singleton",
+      "selection": {
+        "schema_version": 2,
+        "mode": "singleton",
+        "reason": "evidence-plan-omitted",
+        "input_sha256": "2644da732621ce9b77a221e84896efba9afafb9b4aac0c52bf285356bd02ad5b",
+        "evidence_plan_sha256": null,
+        "sha256": "a660b5628d89fff7c5981e78b7949e0ad4add8f10eadc0d535f1d27d2b174710"
+      },
+      "child_started": true,
+      "child_attempts": 1,
+      "skipped": false,
+      "skip_reason": null,
+      "reset": {
+        "count": 1,
+        "failures": 0,
+        "duration_seconds": 0.06403675489127636
+      },
+      "duration": {
+        "clock": "time.monotonic",
+        "started_seconds": 2242528.094883714,
+        "ended_seconds": 2242530.170006341,
+        "total_seconds": 2.075122626964003
+      },
+      "evidence_error": null
+    }
+  ],
+  "owner_closeout": {
+    "owner": "verifier:f7501ee2443822056f0bbcd6b05af66d",
+    "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/ee86a42a018c9a61781c4d1906ebf59f0302338fe1b7cbbe9c0e17582137f4e1/verifier-05fd04e4b151486f2d0d7aeaf2a70db0",
+    "lease_absent": true,
+    "registration_absent": true,
+    "path_absent": true,
+    "proof_error": null,
+    "clean": true
+  },
+  "allocation_attempted": true,
+  "allocation_created": true,
+  "error": null,
+  "batch_evidence": {
+    "clock": "time.monotonic",
+    "started_seconds": 2242527.89827655,
+    "ended_seconds": 2242530.383872641,
+    "duration_seconds": 2.485596090555191,
+    "specs_planned": 1,
+    "specs_started": 1,
+    "specs_skipped": 0,
+    "reset_count": 1,
+    "reset_failures": 0,
+    "reset_duration_seconds": 0.06403675489127636,
+    "children_started": 1,
+    "children_without_validated_evidence": 0,
+    "failed_child_attempts": 0,
+    "known_command_actions": 2,
+    "command_actions": 2,
+    "command_action_evidence": "complete",
+    "restorations_verified": 1,
+    "grouped_fail_stop": false,
+    "recommendation": null,
+    "automatic_fallback_executed": false
+  },
+  "success": true
+}

@@ -632,7 +632,7 @@ DELEGATED_GATE_CLAUSES = (
 DELEGATED_LAUNCH_ROUTE_CLAUSES = (
     (
         "resolved executable",
-        "**The launch resolves the executable it runs.** Select the newest valid executable from `PATH` or the `CODEX_HOME` standalone, skipping the toolkit wrapper; PATH order breaks ties. Record resolved absolute path/version. `PLUMBRULE_CODEX_BINARY` optionally pins an exact path; an absent pin refuses. A newer npm outranks stale standalone. Fresh servers run that binary; catalogues bind to their process identity. Historical/foreign-process catalogues cannot establish live availability. Disk updates do not update daemon identity: observe its server version. Do not substitute models/profiles or ask operators to select transport. Grants stay repository-relative, never an operator's absolute home path.",
+        "**The launch resolves the executable it runs.** Select the newest valid executable from `PATH` or the `CODEX_HOME` standalone, skipping the toolkit wrapper; PATH order breaks ties. Log resolved absolute path/version. `PLUMBRULE_CODEX_BINARY` optionally pins an exact path; a missing target refuses. A newer npm outranks stale standalone. Fresh servers run that binary; catalogues bind to their process identity. Historical/foreign-process catalogues cannot establish live availability. Disk updates do not update daemon identity: observe its server version. Do not substitute models/profiles or ask operators to select transport. Grants stay repository-relative, never an operator's absolute home path.",
     ),
     (
         "exec source-kind visibility",

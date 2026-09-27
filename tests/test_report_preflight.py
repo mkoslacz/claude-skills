@@ -3,6 +3,7 @@
 import copy
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,6 +36,106 @@ class SourceIdentityTests(unittest.TestCase):
                 )
             ),
         )
+
+
+class DirectAdmissionEnvelopePreflightTests(unittest.TestCase):
+    """A real authored shape passed preflight but failed the staged binding reader."""
+
+    def setUp(self):
+        from tests.test_report_content_contract_2 import (
+            DirectProtectedAdmissionInVerificationReportsTests,
+        )
+        from tests.test_round_close import MechanicalReportDraftTests
+
+        self.record = DirectProtectedAdmissionInVerificationReportsTests().record()
+        self.facts = MechanicalReportDraftTests().facts()
+        self.path = MechanicalReportDraftTests.REPORT_PATH
+        self.facts["admission"] = self.record
+        self.canonical = subject.render_draft(self.facts, artifact_path=self.path)
+        self.envelope = subject.protected_envelope_value(self.record)
+        bindings = subject.current_protected_envelope(self.canonical)
+        assert bindings is not None
+        # Exact observed mistake: bare keys plus backticked values, rather than
+        # complete key=value clauses. The native JSON itself is unchanged.
+        bad_value = "; ".join(f"{key} `{value}`" for key, value in bindings.items())
+        self.bad = self.canonical.replace(self.envelope, bad_value, 1)
+
+    def errors(self, text):
+        return subject.draft_errors(
+            text,
+            artifact_path=self.path,
+            role="verification",
+            source_reports=self.facts["source_reports"],
+        )
+
+    def test_public_preflight_and_staged_reader_agree_on_actual_bad_field(self):
+        from tests.test_report_content_contract_2 import (
+            direct_protected_admission_report_errors,
+        )
+
+        for reader in (self.errors, direct_protected_admission_report_errors):
+            with self.subTest(reader=reader.__name__):
+                self.assertEqual([], reader(self.canonical))
+                self.assertIn("no parseable current", "; ".join(reader(self.bad)))
+        for key, value in subject.current_protected_envelope(self.canonical).items():
+            with self.subTest(identity=key):
+                changed = self.canonical.replace(
+                    f"`{key}={value}`", f"`{key}=other`", 1
+                )
+                self.assertIn("differs from", "; ".join(self.errors(changed)))
+
+    def test_public_generator_changes_only_machine_field_and_preserves_native_record(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            draft, admission = root / "draft.md", root / "admission.json"
+            draft.write_text(self.bad)
+            admission.write_text(json.dumps(self.record))
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve().parents[1] / "tools/round_close.py"),
+                    "admission-envelope",
+                    "--draft",
+                    str(draft),
+                    "--admission",
+                    str(admission),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(self.canonical, result.stdout)
+            self.assertEqual(self.bad, draft.read_text())
+            self.assertEqual([], self.errors(result.stdout))
+            changed = [
+                (before, after)
+                for before, after in zip(
+                    self.bad.splitlines(), result.stdout.splitlines(), strict=True
+                )
+                if before != after
+            ]
+            self.assertEqual(1, len(changed))
+            self.assertTrue(changed[0][1].startswith("- **Protected admission:** "))
+
+    def test_generator_refuses_foreign_receipt_duplicate_fields_and_bound_cost(self):
+        wrong = copy.deepcopy(self.record)
+        wrong["verifier_resolved_model"] = "foreign-model"
+        with self.assertRaisesRegex(subject.DraftError, "differs from the report"):
+            subject.bind_admission_envelope(self.bad, record=wrong)
+        duplicated = self.bad.replace(
+            "## Verification moment\n",
+            "## Verification moment\n- **Protected admission:** duplicated\n",
+        )
+        with self.assertRaisesRegex(subject.DraftError, "exactly one current"):
+            subject.bind_admission_envelope(duplicated, record=self.record)
+        cost_bound = self.bad + '\n```json\n{"schema":"runtime-cost-receipt-v1"}\n```\n'
+        with self.assertRaisesRegex(
+            subject.DraftError, "before generating the cost receipt"
+        ):
+            subject.bind_admission_envelope(cost_bound, record=self.record)
 
 
 class VerifierReadinessTests(unittest.TestCase):

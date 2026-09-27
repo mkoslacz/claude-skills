@@ -1734,53 +1734,10 @@ def _direct_protected_admission_payload(text: str) -> tuple[str | None, list[str
 
 
 def _parse_current_protected_envelope(text: str) -> Mapping[str, str] | None:
-    """Read only already-structured fields from the existing full envelope.
+    """The authoring preflight and staged gate share the complete field grammar."""
+    from tools.report_preflight import current_protected_envelope
 
-    The full envelope remains runtime-owned prose today. If its one report field is a
-    complete JSON object, or if it unambiguously carries all six backticked
-    `key=value` clauses, bind the receipt to those facts. Any other representation is
-    deliberately unparseable here rather than a new serialization contract.
-    """
-    values = _section_field_values(
-        text, "## Verification moment", PROTECTED_ADMISSION_ENVELOPE_FIELD
-    )
-    if len(values) != 1:
-        return None
-    value = values[0].strip()
-    candidate = value
-    if candidate.startswith("`") and candidate.endswith("`"):
-        candidate = candidate[1:-1]
-    try:
-        decoded = json.loads(
-            candidate,
-            object_pairs_hook=_duplicate_free_admission_object,
-            parse_constant=_reject_admission_json_constant,
-        )
-    except (json.JSONDecodeError, ValueError):
-        decoded = None
-    if isinstance(decoded, Mapping):
-        bindings = {
-            field: decoded.get(field)
-            for field in DIRECT_PROTECTED_ADMISSION_ENVELOPE_FIELDS
-        }
-        if all(_admission_nonempty_text(value) for value in bindings.values()):
-            return {field: str(value) for field, value in bindings.items()}
-
-    clauses: dict[str, str] = {}
-    for fragment in re.findall(r"`([^`\r\n]+)`", value):
-        match = PROTECTED_ADMISSION_ENVELOPE_ASSIGNMENT.fullmatch(fragment.strip())
-        if match is None:
-            continue
-        field = match.group("field")
-        clause_value = match.group("value").strip()
-        if field in clauses or not clause_value:
-            return None
-        clauses[field] = clause_value
-    return (
-        clauses
-        if set(clauses) == set(DIRECT_PROTECTED_ADMISSION_ENVELOPE_FIELDS)
-        else None
-    )
+    return current_protected_envelope(text)
 
 
 def _verification_report_admitted_head(text: str) -> str | None:

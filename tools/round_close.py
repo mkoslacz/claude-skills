@@ -3964,6 +3964,13 @@ def _parser() -> argparse.ArgumentParser:
         required=True,
         help="runtime inputs: artifact_commit, events, local and optional native",
     )
+    envelope = commands.add_parser(
+        "admission-envelope",
+        help="print a draft with its one machine envelope rendered from its existing native admission; no writes",
+    )
+    envelope.add_argument("--root", type=Path)
+    envelope.add_argument("--draft", type=Path, required=True)
+    envelope.add_argument("--admission", type=Path, required=True)
     preflight = commands.add_parser(
         "preflight",
         help="check editable report bytes before requesting semantic review",
@@ -4129,6 +4136,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.draft.read_bytes().decode("utf-8"),
                     artifact_path=args.artifact_path,
                     cost=json.loads(args.cost.read_text(encoding="utf-8")),
+                ),
+                end="",
+            )
+            return 0
+        elif args.command == "admission-envelope":
+            print(
+                report_preflight.bind_admission_envelope(
+                    args.draft.read_bytes().decode("utf-8"),
+                    record=json.loads(args.admission.read_text(encoding="utf-8")),
+                    root=args.root,
                 ),
                 end="",
             )

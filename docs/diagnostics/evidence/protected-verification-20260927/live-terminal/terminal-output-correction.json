@@ -1,0 +1,8 @@
+{
+  "original_context_sha256": "241fa930eb58e043e8b7967777c0a58b48504cf55fb5010e3faed66e802d217f",
+  "original_output": "docs/impl-guides/fixture-guide-terminal-ledger-20260927.md",
+  "canonical_output": "docs/impl-guides/fixture-guide-ledger-20260927-2317.md",
+  "changed_field": "terminal_owner.output only",
+  "semantic_request_binding": "unchanged",
+  "native_model_turns_started": 0
+}

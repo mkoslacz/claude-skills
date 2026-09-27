@@ -1,0 +1,15 @@
+{
+  "argv": [
+    "/usr/local/opt/python@3.14/bin/python3.14",
+    "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tools/round_close.py",
+    "terminal",
+    "--context",
+    "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-context.json",
+    "--collect"
+  ],
+  "started_at": "2026-09-27T21:19:54.824531+00:00",
+  "stdout_path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-collect.stdout",
+  "stderr_path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-collect.stderr",
+  "completed_at": "2026-09-27T21:20:55.016104+00:00",
+  "returncode": 0
+}

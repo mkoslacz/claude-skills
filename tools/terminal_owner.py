@@ -352,7 +352,8 @@ def _rows(value: Any, identities: tuple[str, ...]) -> tuple[dict[str, Any], ...]
 
 def instruction(machine: Any) -> str:
     return (
-        "Act as the independent final review-cycle terminal owner. Read all bound originals; "
+        "Act as the independent final review-cycle terminal owner. Perform this assessment yourself; "
+        "do not spawn, delegate to, or consult child agents. Read all bound originals; "
         "check the phase snapshot, report provenance, every business criterion, global gates, "
         "remaining target refs and costs. No product edits, report edits, new attempt, approvals, "
         "or lifecycle closure. BOUND is blocked, never product success. Return only JSON with "
@@ -954,6 +955,28 @@ def require_external_terminal_outputs(context: Path, metadata: dict[str, Any]) -
         )
 
 
+def _terminal_output(
+    metadata: dict[str, Any], machine: Any, *, fresh: bool
+) -> tuple[str, Path]:
+    """Validate the known publication destination before paying for its owner."""
+    spec = metadata["terminal_owner"]
+    root, contract = Path(spec["root"]).resolve(), round_close._phase_contract()
+    output = round_close.canonical_ref(spec["output"])
+    output_path = root / spec["output"]
+    contract.TerminalArtifactDigest(path=output, sha256="0" * 64)
+    contract.validate_terminal_ledger_path(machine.terminal_package_context, output)
+    output_path.resolve().relative_to(root)
+    if (
+        output_path.is_symlink()
+        or not output_path.parent.is_dir()
+        or output_path.parent.resolve() != output_path.parent
+    ):
+        raise ValueError("terminal owner: output must be a new local ledger")
+    if fresh and output_path.exists():
+        raise ValueError("terminal owner: output already exists before launch")
+    return output, output_path
+
+
 def launch(
     context: Path, *, socket: str | None = None, timeout: float = 3600
 ) -> dict[str, Any]:
@@ -969,6 +992,7 @@ def launch(
     if round_close.git(root, "terminal/clean", "status", "--porcelain"):
         raise ValueError("terminal owner: source tree must be clean before launch")
     machine, summary = _subject(metadata)
+    _terminal_output(metadata, machine, fresh=True)
     head = round_close.git(root, "terminal/head", "rev-parse", "HEAD")
     if spec["expected_base"] != head:
         raise ValueError("terminal owner: expected base is stale")
@@ -1094,13 +1118,7 @@ def collect(context: Path) -> dict[str, Any]:
     spec, request = metadata["terminal_owner"], metadata["protected_dispatch"]
     root, contract = Path(spec["root"]).resolve(), round_close._phase_contract()
     head = spec["expected_base"]
-    output = round_close.canonical_ref(spec["output"])
-    output_path = root / spec["output"]
-    # Git path validation happens before output access or mutation.
-    contract.TerminalArtifactDigest(path=output, sha256="0" * 64)
-    output_path.resolve().relative_to(root)
-    if output_path.is_symlink() or not output_path.parent.is_dir():
-        raise ValueError("terminal owner: output must be a new local ledger")
+    output, output_path = _terminal_output(metadata, machine, fresh=False)
     current = round_close.git(root, "terminal/head", "rev-parse", "HEAD")
     if current != head:
         changed = round_close.git(

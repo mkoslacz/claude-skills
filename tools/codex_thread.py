@@ -317,7 +317,7 @@ class AppServer:
 
     @staticmethod
     def _parent_thread_id(thread: Mapping[str, Any]) -> str | None:
-        value = thread.get("parentThreadId")
+        value = thread.get("parentThreadId", thread.get("parent_thread_id"))
         if isinstance(value, str) and value:
             return value
         source = thread.get("source")
@@ -549,7 +549,7 @@ def run_thread(
         "path": root_path,
         "status": status,
     }
-    if multi_agent:
+    if multi_agent or dynamic_tools is not None:
         result["children"] = client.child_rollouts(
             thread_id, codex_spawned_thread_ids(Path(root_path))
         )
@@ -610,6 +610,217 @@ def bind_verifier_native(context: Path, result: Mapping[str, Any]) -> Path | Non
         stream.write(json.dumps(payload, sort_keys=True) + "\n")
     ADAPTERS["codex"].read_verifier(record)
     return record
+
+
+def _retained_verification_call(
+    metadata: Mapping[str, Any], context: Path, log: Path
+) -> tuple[str, str]:
+    from tools.round_evidence import launch_pair, read_calls
+    from tools.protected_runtime_record import _dispatch_binding_errors
+
+    calls = read_calls(Path(metadata["calls"]))
+    if len(calls) != 1 or calls[0].get("provenance") != "verification":
+        raise ValueError(
+            "protected native collection requires one original verification call"
+        )
+    call = calls[0]
+    request = metadata["protected_dispatch"]
+    envelope = request["envelope"]
+    pair = launch_pair(call)
+    if (
+        metadata.get("guide") is not None
+        or metadata.get("execution_runtime") != "codex"
+        or not metadata.get("orchestrator_runtime")
+        or call.get("record") != metadata["record"]
+        or pair != (envelope.get("model"), envelope.get("effort"))
+    ):
+        raise ValueError(
+            "protected native collection request/pair differs from original call"
+        )
+    flags = {
+        "--launch-context": str(context),
+        "--log": str(log),
+        "--cd": request["root"],
+        "--task-class": "verification",
+        "--orchestrator-runtime": metadata["orchestrator_runtime"],
+        "--sandbox": "read-only",
+    }
+    if any(
+        argv_flag_value(call["argv"], flag) != value for flag, value in flags.items()
+    ):
+        raise ValueError(
+            "protected native collection context/log differs from original call"
+        )
+    binding = call.get("dispatch_payload_binding")
+    if not isinstance(binding, Mapping) or _dispatch_binding_errors(
+        binding, expected_base=request["expected_base"], root=None
+    ):
+        raise ValueError(
+            "protected native collection original payload binding is invalid"
+        )
+    bound = json.dumps(
+        {
+            "envelope": envelope,
+            "expected_base": request["expected_base"],
+            "schema": request["schema"],
+            "source_tuple": binding["source_tuple"],
+        },
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode()
+    if (
+        hashlib.sha256(bound).hexdigest() != binding["envelope_sha256"]
+        or hashlib.sha256(request["instruction"].encode()).hexdigest()
+        != binding["instruction_sha256"]
+        or [row["path"] for row in binding["source_tuple"]] != request["source_paths"]
+    ):
+        raise ValueError("protected native collection original request binding differs")
+    execution = envelope.get("protected_execution", {})
+    if execution.get("route") != "fresh-app-server-stdio":
+        raise ValueError(
+            "protected native collection requires retained fresh execution evidence"
+        )
+    retained = Path(execution["evidence_directory"])
+    payload = (retained / "prompt.txt").read_bytes()
+    if (
+        json.loads((retained / "binding.json").read_text()) != binding
+        or len(payload) != binding["payload_bytes"]
+        or hashlib.sha256(payload).hexdigest() != binding["payload_sha256"]
+    ):
+        raise ValueError("protected native collection retained payload differs")
+    return pair
+
+
+def _require_collected_workspace(native_path: Path, root: Path) -> None:
+    from tools.protected_runtime_record import _records
+
+    contexts = [
+        row.get("payload")
+        for row in _records(native_path)
+        if row.get("type") == "turn_context"
+    ]
+    if not contexts:
+        raise ValueError("protected native collection has no accepted workspace policy")
+    for context in contexts:
+        if not isinstance(context, Mapping):
+            raise ValueError(
+                "protected native collection has unreadable workspace policy"
+            )
+        cwd, sandbox = context.get("cwd"), context.get("sandbox_policy")
+        if (
+            not isinstance(cwd, str)
+            or not Path(cwd).is_absolute()
+            or Path(cwd).resolve() != root.resolve()
+            or not isinstance(sandbox, Mapping)
+            or sandbox.get("type") != "read-only"
+            or context.get("approval_policy") != "never"
+        ):
+            raise ValueError(
+                "protected native collection accepted cwd/sandbox/approval differs from original request"
+            )
+
+
+def collect_verifier_native(
+    context: Path, log: Path, timeout: float = 30
+) -> dict[str, Any]:
+    """Rebind a retained completed launch and every native child without a new turn."""
+    import tempfile
+
+    from tools.protected_codex import FreshThreadServer, require_external_outputs
+
+    metadata = json.loads(context.read_text())
+    if metadata.get("task_class") != VERIFICATION_TASK_CLASS:
+        raise ValueError("protected native collection requires a verification context")
+    require_external_outputs(metadata, context, log)
+    expected_pair = _retained_verification_call(metadata, context, log)
+    rows = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+    requests = {
+        row["id"] for row in rows if row.get("method") == "thread/start" and "id" in row
+    }
+    started = [
+        row.get("result", {}).get("thread")
+        for row in rows
+        if row.get("id") in requests and isinstance(row.get("result"), dict)
+    ]
+    if not requests:
+        started = [
+            row.get("params", {}).get("thread")
+            for row in rows
+            if row.get("method") == "thread/started"
+        ]
+    if len(started) != 1 or not isinstance(started[0], dict):
+        raise ValueError(
+            "protected native collection requires one retained thread/start result"
+        )
+    owner = started[0].get("id")
+    path = started[0].get("path")
+    if not isinstance(owner, str) or not owner or not isinstance(path, str) or not path:
+        raise ValueError(
+            "protected native collection lacks exact retained thread identity/path"
+        )
+    with closing(FreshThreadServer(None, timeout)) as client:
+        client.initialize()
+        native = client.read_thread(owner)
+        if native.get("id") != owner or native.get("path") != path:
+            raise ValueError(
+                "protected native collection differs from retained thread/start"
+            )
+        children = client.child_rollouts(owner, codex_spawned_thread_ids(Path(path)))
+    payload = {
+        "threadId": owner,
+        "path": path,
+        "status": "completed",
+        "children": children,
+    }
+    record = Path(metadata["record"])
+    old = record.read_bytes() if record.exists() else None
+    if old is not None:
+        previous = json.loads(old)
+        if previous.get("threadId") != owner or previous.get("path") != path:
+            raise ValueError(
+                "protected native collection cannot replace a different owner"
+            )
+    with tempfile.NamedTemporaryFile(
+        mode="w", dir=record.parent, prefix=".native-collection-", delete=False
+    ) as stream:
+        temporary = Path(stream.name)
+        stream.write(json.dumps(payload, sort_keys=True) + "\n")
+    try:
+        accepted = ADAPTERS["codex"].read_verifier(temporary)
+        _require_collected_workspace(
+            Path(path), Path(metadata["protected_dispatch"]["root"])
+        )
+        if (accepted["accepted_model"], accepted["accepted_effort"]) != expected_pair:
+            raise ValueError(
+                "protected native collection accepted pair differs from original request"
+            )
+        writers = ADAPTERS["codex"].read_writers(temporary)["writers"]
+        if not writers or any(row["terminal_state"] != "complete" for row in writers):
+            raise ValueError(
+                "protected native collection requires completed root and helpers"
+            )
+        if old is not None and old != temporary.read_bytes():
+            backup = record.with_name(
+                record.name + ".previous-" + hashlib.sha256(old).hexdigest()
+            )
+            if not backup.exists():
+                with backup.open("xb") as retained:
+                    retained.write(old)
+            elif backup.is_symlink() or backup.read_bytes() != old:
+                raise ValueError("protected native collection backup differs")
+        temporary.replace(record)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {
+        "record": str(record),
+        "threadId": owner,
+        "accepted": dict(accepted),
+        "children": children,
+        "native_owners": writers,
+        "model_turns_started": 0,
+    }
 
 
 def protected_dispatch_prompt(
@@ -701,6 +912,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--resolve", action="store_true", help="initialize only; print the launch route"
     )
+    parser.add_argument(
+        "--collect-native",
+        action="store_true",
+        help="rebind one completed retained verification and its native children; start no turn",
+    )
     parser.add_argument("--cd", type=Path)
     parser.add_argument("--model")
     parser.add_argument("--sandbox", choices=tuple(SANDBOXES))
@@ -732,6 +948,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--launch-context", type=Path)
     parser.add_argument("--timeout", type=float, default=3600)
     args = parser.parse_args(argv)
+    if args.collect_native:
+        if args.launch_context is None or args.log is None:
+            parser.error("--collect-native requires --launch-context and --log")
+        try:
+            print(
+                json.dumps(
+                    collect_verifier_native(args.launch_context, args.log, args.timeout)
+                )
+            )
+            return 0
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"delegated thread blocked: {error}", file=sys.stderr)
+            return 1
     override = (
         args.socket
         if args.task_class == VERIFICATION_TASK_CLASS

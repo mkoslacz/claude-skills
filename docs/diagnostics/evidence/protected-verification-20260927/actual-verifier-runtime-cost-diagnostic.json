@@ -1,0 +1,44 @@
+{
+  "kind": "host-observed-native-cost-evidence",
+  "observed_at": "2026-09-27T20:49:43.207713+00:00",
+  "owners": [
+    {
+      "role": "independent_verdict_owner",
+      "native_path": "/Users/botmateusz/.codex/sessions/2026/09/27/rollout-2026-09-27T22-28-17-01a0e48d-dcce-7943-99d3-ef5164eed1ff.jsonl",
+      "accepted_model": "gpt-6-sol",
+      "accepted_effort": "ultra",
+      "runtime_total_token_usage": {
+        "input_tokens": 3970509,
+        "cached_input_tokens": 3843328,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 21814,
+        "reasoning_output_tokens": 3828,
+        "total_tokens": 3992323
+      },
+      "duration_ms": 762923,
+      "billed_money": "unavailable",
+      "coordination": "one native owner; helper duration overlaps parent"
+    },
+    {
+      "role": "mechanical_report_requirements_helper",
+      "native_path": "/Users/botmateusz/.codex/sessions/2026/09/27/rollout-2026-09-27T22-28-55-01a0e48e-6f35-79f0-ba1f-2dd78a99e9d3.jsonl",
+      "accepted_model": "gpt-6-sol",
+      "accepted_effort": "ultra",
+      "runtime_total_token_usage": {
+        "input_tokens": 1009514,
+        "cached_input_tokens": 913792,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 4288,
+        "reasoning_output_tokens": 732,
+        "total_tokens": 1013802
+      },
+      "duration_ms": 168087,
+      "billed_money": "unavailable",
+      "coordination": "forked mechanical helper; inherited Sol/ultra, off-table for economy mechanical gathering; no separate prelaunch resolution recorded"
+    }
+  ],
+  "prior_verifier_transport": "One earlier independent verifier timed out at its configured 480-second transport bound; successful admission and managed probes were retained; no completed report was saved. This is additional verifier cost, not another implementation attempt.",
+  "round_count": "Synthetic fixture implementation remains exactly attempt 1 of 1. No new implementation is authorized.",
+  "author_limitation": "The actual independent report omits the mechanical helper accepted pair and calls whole-run runtime tokens unavailable. This later host diagnostic reads native counters; it neither edits the semantic report nor proves a compliant prelaunch helper resolution.",
+  "aggregation": "Counters retained per owner. No sum is asserted as unique context, wall clock or billed usage; money stays unavailable."
+}

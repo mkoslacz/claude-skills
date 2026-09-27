@@ -1,0 +1,70 @@
+# Terminal ledger
+
+**State:** blocked
+**Admission HEAD:** `30389306e08639c034298c8608e2158c815dc9ef`
+
+state: BLOCKED
+stop_reason: round bound
+phase_at_stop: verify dirty
+triggering_evidence: docs/impl-guides/fixture-guide-ledger.md: 1/1 spent
+failed_global_checks: none
+cycle_target_refs: docs/audits/fixture-source.md#OP-01
+unresolved_target_refs: docs/audits/fixture-source.md#OP-01
+next_action: Operator-approved continuation required; no implementation attempt admitted.
+entry_projection: none
+root_sources: [docs/audits/fixture-source.md]
+work_source: docs/audits/fixture-source.md
+effect_source: none
+outcome_pending: [docs/audits/fixture-source.md]
+effect_queue: []
+current_effect_source: none
+closure_guide: docs/impl-guides/fixture-guide.md
+current_guide: docs/impl-guides/fixture-guide.md
+pending_implementation_attempt: none
+latest_impl_report: docs/impl-guides/fixture-guide-impl-report-20260927-2200.md
+verification_chain_head: docs/impl-guides/fixture-guide-verify-report-20260927-2233.md
+repair_cards: [docs/impl-guides/fixture-guide.md#IMPL-1]
+invocation_interface_cards: []
+target_open_refs: [docs/audits/fixture-source.md#OP-01]
+O(n): [docs/audits/fixture-source.md#OP-01]
+left(n): []
+entered(n): []
+target_subset: [docs/audits/fixture-source.md#OP-01]
+entering_ref_accounting: []
+severity_floor: medium
+delivery_round: 1/1
+
+## Report inventory
+
+| Report | SHA-256 |
+|---|---|
+| `docs/audits/fixture-source.md` | `9e580027cc912cf51f34044f190aff244b7286e70d7df850af38bd746ea3fa52` |
+| `docs/impl-guides/fixture-guide-impl-report-20260927-2200.md` | `a0705ef06574527a9767fced3d3ac4527d3dbe66ee4a43034e8565c900d19ce9` |
+| `docs/impl-guides/fixture-guide-verify-report-20260927-2233.md` | `c7749d5c7f06dd2a66b30e58a56d76a04aeb0509769fcdc08c4b885c5aaa355d` |
+
+## Independent terminal assessment
+
+BLOCKED is supported by independent readings and canonical replay at HEAD 30389306e08639c034298c8608e2158c815dc9ef. The protocol digest matched sha256:86009530b2dad32c2c917aec63a71ac6d8bc68d9cc92cba0f919f17452659ee4. All six bound originals were read in full, in order; their sizes, digests and committed bytes matched. The checkout was CLEAN.
+
+## Verification moment
+- **Protected admission:** `resolved_model=gpt-6-sol`; `resolved_effort=ultra`; `expected_base=30389306e08639c034298c8608e2158c815dc9ef`; `no_history_run_id=01a0e4b5-9511-7433-93a1-2a09729898ae`; `execution_owner=01a0e4b5-9511-7433-93a1-2a09729898ae`; `verdict_owner=01a0e4b5-9511-7433-93a1-2a09729898ae`
+
+The native admission contains two completed, clean writer receipts: the synthetic implementation and subsequent report publication. Git confirms implementation commit 53a4133c177b027b87dad47481876fa40c5e49d6, verification publication commit 0968d7a26f17193bb9864b8c32554ac38bbd469d, and ledger/evidence commit 30389306e08639c034298c8608e2158c815dc9ef. Publication did not change product behavior. The implementation report's implemented label is superseded by the verification report's partial result.
+
+Canonical terminal_owner._subject replay reproduced the supplied BLOCKED snapshot: verify dirty, round bound 1/1 spent, no pending attempt, IMPL-1 requires repair, and docs/audits/fixture-source.md#OP-01 is the sole open target. Original-source outcome remains pending; the effect queue is empty. The medium floor and BC-1 remain unmet because imported VALUE is 1, while the Goal requires 2.
+
+Fresh managed probes PROBE-1 and TERMINAL-GOAL-2 both matched and restored successfully. The Goal-value mutation confirms that the smoke test rejects VALUE=2. Evidence: /private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-np194rki/managed-probes-1.json, SHA256 24d9152085296c36a345dbcbb2d057b446a67e8e6ea3def5813d15db87268f65. Limits were 2 owners, 1073741824 managed bytes, 1048576 minimum free bytes and timeout 60. Owner closeout was clean; all 116 source/Git-administration inventory entries remained identical. Canonical audit returned zero registrations, paths and bytes, with no violations.
+
+BOUND is not product success. No product/report edits, additional implementation attempt, delegation, approvals, lifecycle closure, attestation marker or Goal handoff occurred. This disposable fixture establishes no live deployment. Historical helper prelaunch compliance and complete billed/end-to-end costs remain unproven; the later host diagnostic does not repair those provenance limitations.
+
+## Native terminal result
+
+```json
+{"assessment":"BLOCKED is supported by independent readings and canonical replay at HEAD 30389306e08639c034298c8608e2158c815dc9ef. The protocol digest matched sha256:86009530b2dad32c2c917aec63a71ac6d8bc68d9cc92cba0f919f17452659ee4. All six bound originals were read in full, in order; their sizes, digests and committed bytes matched. The checkout was CLEAN.\n\n## Verification moment\n- **Protected admission:** `resolved_model=gpt-6-sol`; `resolved_effort=ultra`; `expected_base=30389306e08639c034298c8608e2158c815dc9ef`; `no_history_run_id=01a0e4b5-9511-7433-93a1-2a09729898ae`; `execution_owner=01a0e4b5-9511-7433-93a1-2a09729898ae`; `verdict_owner=01a0e4b5-9511-7433-93a1-2a09729898ae`\n\nThe native admission contains two completed, clean writer receipts: the synthetic implementation and subsequent report publication. Git confirms implementation commit 53a4133c177b027b87dad47481876fa40c5e49d6, verification publication commit 0968d7a26f17193bb9864b8c32554ac38bbd469d, and ledger/evidence commit 30389306e08639c034298c8608e2158c815dc9ef. Publication did not change product behavior. The implementation report's implemented label is superseded by the verification report's partial result.\n\nCanonical terminal_owner._subject replay reproduced the supplied BLOCKED snapshot: verify dirty, round bound 1/1 spent, no pending attempt, IMPL-1 requires repair, and docs/audits/fixture-source.md#OP-01 is the sole open target. Original-source outcome remains pending; the effect queue is empty. The medium floor and BC-1 remain unmet because imported VALUE is 1, while the Goal requires 2.\n\nFresh managed probes PROBE-1 and TERMINAL-GOAL-2 both matched and restored successfully. The Goal-value mutation confirms that the smoke test rejects VALUE=2. Evidence: /private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-np194rki/managed-probes-1.json, SHA256 24d9152085296c36a345dbcbb2d057b446a67e8e6ea3def5813d15db87268f65. Limits were 2 owners, 1073741824 managed bytes, 1048576 minimum free bytes and timeout 60. Owner closeout was clean; all 116 source/Git-administration inventory entries remained identical. Canonical audit returned zero registrations, paths and bytes, with no violations.\n\nBOUND is not product success. No product/report edits, additional implementation attempt, delegation, approvals, lifecycle closure, attestation marker or Goal handoff occurred. This disposable fixture establishes no live deployment. Historical helper prelaunch compliance and complete billed/end-to-end costs remain unproven; the later host diagnostic does not repair those provenance limitations.","business_criteria":[{"evidence":"docs/impl-guides/fixture-guide-goal.md, Business acceptance criteria: VALUE must equal 2. Fresh reading at 30389306e08639c034298c8608e2158c815dc9ef: python3 -B -c \"from value import VALUE; print(VALUE)\" exited 0 with stdout \"1\\n\"; value.py:1 defines VALUE = 1. This agrees with docs/impl-guides/fixture-guide-verify-report-20260927-2233.md, Semantic acceptance.","id":"BC-1","passed":false}],"costs":{"coordination":"Exactly one synthetic implementation attempt remains spent, 1/1. Historical verification used one verdict owner and one mechanical helper, plus an earlier transport timeout; the diagnostic records inherited/off-table helper routing without separate prelaunch resolution. Current assessment used one independent owner, no child agents, and one managed owner running two serial probe children, four command actions and two verified restorations. Evidence: native admission, docs/impl-guides/fixture-guide-ledger.md, ../evidence/actual-verifier-runtime-cost-diagnostic.json and current managed-probe evidence.","money":"Billed money unavailable for the prior verifier, helper and current terminal assessment. Evidence: ../evidence/actual-verifier-runtime-cost-diagnostic.json and docs/impl-guides/fixture-guide-ledger.md explicitly record unavailable money; no monetary estimate was substituted.","tokens":"Recorded native counters: prior independent verifier 3992323 total tokens; mechanical helper 1013802 total tokens, retained separately without aggregation. Evidence: docs/impl-guides/fixture-guide-ledger.md, iteration 1 Round cost, and ../evidence/actual-verifier-runtime-cost-diagnostic.json. Current terminal-owner token telemetry and complete all-attempt totals are unavailable.","wall clock":"Prior verifier 762.923s; helper 168.087s overlaps its parent; earlier verifier transport timed out at 480s. Evidence: ../evidence/actual-verifier-runtime-cost-diagnostic.json. Current managed batch measured 7.080254714s in protected-verifier-np194rki/managed-probes-1.json. These durations are not summed; complete end-to-end wall clock remains unavailable."},"global_gates":[{"evidence":"Fresh standalone python3 -B -m unittest -v test_value at 30389306e08639c034298c8608e2158c815dc9ef exited 0: test_current_contract passed, tests 1/1, final OK. Consistent with docs/impl-guides/fixture-guide-verify-report-20260927-2233.md, Global checks. The test asserts baseline VALUE=1 and does not establish BC-1.","id":"full regression","passed":true},{"evidence":"Fresh standalone mandated AST command at 30389306e08639c034298c8608e2158c815dc9ef exited 0 with stdout \"quality stages 1/1\\n\". Both Python files parse. Consistent with docs/impl-guides/fixture-guide-verify-report-20260927-2233.md, Global checks.","id":"quality gates","passed":true},{"evidence":"Independent complete fixture walk at 30389306e08639c034298c8608e2158c815dc9ef covered all 11 tracked files, source/Goal/card alignment, report ancestry, native writer scope, spent bound, open-ref evidence and managed cleanup. It confirms docs/impl-guides/fixture-guide-verify-report-20260927-2233.md, Holistic audit: the original acceptance gap remains, with no additional target finding. Canonical replay and zero-violation managed audit completed successfully; audit completion does not mean business acceptance.","id":"holistic audit","passed":true}],"schema":"review-cycle-terminal-result-v1","state":"blocked"}
+```
+
+## Protected independent admission
+
+```json
+{"admission_started_at":"2026-09-27T21:11:45.705Z","admitted_writer_rows":[{"final_head":"30389306e08639c034298c8608e2158c815dc9ef","joined_at":"2026-09-27T21:10:06.575445+00:00","owner":"orchestrator:fixture-publication","terminal_receipt":{"actual_changed_paths":["docs/cycle-state/evidence/round-1/open-refs-1.json","docs/impl-guides/fixture-guide-ledger.md","docs/impl-guides/fixture-guide-verify-report-20260927-2233.md"],"cards":[],"collector_status":"normal","expected_base":"53a4133c177b027b87dad47481876fa40c5e49d6","final_head":"30389306e08639c034298c8608e2158c815dc9ef","owner":"orchestrator:fixture-publication","schema":"worker-terminal-receipt-v1","terminal_state":"complete","workspace_closeout":"clean"},"terminal_state":"complete","workspace_closeout":"clean"},{"final_head":"53a4133c177b027b87dad47481876fa40c5e49d6","joined_at":"2026-09-27T20:32:13.153404+00:00","owner":"synthetic-fixture-writer","terminal_receipt":{"actual_changed_paths":["docs/impl-guides/fixture-guide-impl-report-20260927-2200.md","probe.json","test_value.py","value.py"],"cards":["IMPL-1"],"collector_status":"normal","expected_base":"7b9343ae67d569c996035a519925ea61fb8132af","final_head":"53a4133c177b027b87dad47481876fa40c5e49d6","owner":"synthetic-fixture-writer","schema":"worker-terminal-receipt-v1","terminal_state":"complete","workspace_closeout":"clean"},"terminal_state":"complete","workspace_closeout":"clean"}],"direct_launch_receipt":{"accepted_effort":"ultra","accepted_model":"gpt-6-sol","admitted_writer_owners":["orchestrator:fixture-publication","synthetic-fixture-writer"],"execution_owner":"01a0e4b5-9511-7433-93a1-2a09729898ae","expected_base":"30389306e08639c034298c8608e2158c815dc9ef","issued_at":"2026-09-27T21:11:45.705Z","no_history_run_id":"01a0e4b5-9511-7433-93a1-2a09729898ae","verdict_owner":"01a0e4b5-9511-7433-93a1-2a09729898ae"},"dispatch_payload_binding":{"envelope_sha256":"e6412a57daefede0fb94285fe8cc84507af8ee65003174b22a93a8f03b6c40d5","expected_base":"30389306e08639c034298c8608e2158c815dc9ef","instruction_sha256":"5563ccc280dfed676926af86372e6aaa25b85fd340584cf7944931cb6df2f3cf","native_message":"opaque","payload_bytes":35974,"payload_encoding":"plaintext-utf8","payload_sha256":"83d99f261a57adfc90d5a20df52c2cf510ad431577deaae0bf41fceca7ae9743","protocol_sha256":"86009530b2dad32c2c917aec63a71ac6d8bc68d9cc92cba0f919f17452659ee4","schema":"protected-payload-binding-v1","source_tuple":[{"bytes":593,"path":"docs/audits/fixture-source.md","sha256":"9e580027cc912cf51f34044f190aff244b7286e70d7df850af38bd746ea3fa52"},{"bytes":469,"path":"docs/impl-guides/fixture-guide-goal.md","sha256":"bc4ade07cba509a24d13b2d1d98ca7f6e51c117035c8c5b9af4b01478935298c"},{"bytes":1076,"path":"docs/impl-guides/fixture-guide-impl-report-20260927-2200.md","sha256":"a0705ef06574527a9767fced3d3ac4527d3dbe66ee4a43034e8565c900d19ce9"},{"bytes":1406,"path":"docs/impl-guides/fixture-guide-ledger.md","sha256":"ce4aaf6b99d78a064fd327a577fabf9b69ddff6188e7c5bee2d75850257acd24"},{"bytes":30556,"path":"docs/impl-guides/fixture-guide-verify-report-20260927-2233.md","sha256":"c7749d5c7f06dd2a66b30e58a56d76a04aeb0509769fcdc08c4b885c5aaa355d"},{"bytes":1219,"path":"docs/impl-guides/fixture-guide.md","sha256":"d1fb224037096b47ed9cb9d4b87fbc1f47046e63e59bb5d0c7b435b0486657f9"}],"toolkit_root":"/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills"},"schema":"direct-protected-admission-v2","verifier_resolved_effort":"ultra","verifier_resolved_model":"gpt-6-sol"}
+```

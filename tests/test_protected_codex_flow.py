@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from tests.test_codex_runtime import codex_runtime_fixture
 from tests.test_launch_preconditions import verifier_launch_fixture
-from tools import codex_thread, protected_codex, round_evidence
+from tools import codex_thread, protected_codex, report_preflight, round_evidence
 from tools.protected_runtime_record import validate_record_bytes
 from tools.protected_workspace import ProtectedWorkspace
 
@@ -93,6 +93,25 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
             .read_text()
             .splitlines()
         ]
+        admitted = json.loads(
+            next(row for row in messages if row.get("id") == "tool-0")["result"][
+                "contentItems"
+            ][0]["text"]
+        )
+        self.assertEqual(
+            {
+                "resolved_model": "gpt-6-sol",
+                "resolved_effort": "ultra",
+                "expected_base": self.metadata["protected_dispatch"]["expected_base"],
+                "no_history_run_id": "thread-fixture",
+                "execution_owner": "thread-fixture",
+                "verdict_owner": "thread-fixture",
+            },
+            report_preflight.current_protected_envelope(
+                "## Verification moment\n- **Protected admission:** "
+                + admitted["report_envelope"]
+            ),
+        )
         methods = [row.get("method") for row in messages]
         self.assertLess(methods.index("model/list"), methods.index("thread/start"))
         start = next(

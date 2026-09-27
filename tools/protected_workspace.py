@@ -56,7 +56,9 @@ DYNAMIC_TOOLS: list[dict[str, Any]] = [
 ]
 
 PROMPT_BRIDGE = """The source checkout and ordinary shell remain read-only.
+Perform verification and report mechanics yourself; do not spawn or delegate to child agents.
 Use the generated protected-admission tool before judging implementation meaning.
+Copy its report_envelope verbatim into the Verification moment Protected admission field.
 For managed probes call plumbrule_workspace with action run-probes, source-relative
 specs, and the existing explicit max_live_owners/max_managed_bytes/min_free_bytes
 limits; it pins this checkout, exact base and fresh verifier owner, runs the canonical

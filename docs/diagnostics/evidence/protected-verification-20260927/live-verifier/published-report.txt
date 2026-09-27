@@ -1,0 +1,248 @@
+# Implementation Verification Report
+
+**Delivery round:** 1 of 1
+**Source:** `docs/impl-guides/fixture-guide.md`, `docs/impl-guides/fixture-guide-impl-report-20260927-2200.md`, `none`
+
+## Verification moment
+
+- **Date:** 2026-09-27 22:33:02 Europe/Warsaw (20:33:02 UTC)
+- **Branch:** main
+- **Commit:** `53a4133c177b027b87dad47481876fa40c5e49d6` — fixture implementation attempt 1 of 1
+- **Impl guide:** `docs/impl-guides/fixture-guide.md`
+- **Implementation report:** `docs/impl-guides/fixture-guide-impl-report-20260927-2200.md`
+- **Goal doc:** `docs/impl-guides/fixture-guide-goal.md`
+- **First guide:** `docs/impl-guides/fixture-guide.md`
+- **Parent cycle:** `none — standalone goal`
+- **Severity floor:** medium
+- **Start profile:** default
+- **Previous verification-chain head:** `none`
+- **Attempted cards:** `docs/impl-guides/fixture-guide.md#IMPL-1`
+- **Source reports:** `docs/audits/fixture-source.md`
+- **Reviewer:** Codex, fresh protected impl-verify owner
+- **Toolkit version:** 15.3.0
+- **Reasoning tier applied:** standard/promoted/gpt-6-sol/ultra, from native admission; guide requirement standard. Synthetic writer has one spent implementation attempt; no paid product delivery is asserted.
+- **Protected admission:** `resolved_model=gpt-6-sol`; `resolved_effort=ultra`; `expected_base=53a4133c177b027b87dad47481876fa40c5e49d6`; `no_history_run_id=01a0e48d-dcce-7943-99d3-ef5164eed1ff`; `execution_owner=01a0e48d-dcce-7943-99d3-ef5164eed1ff`; `verdict_owner=01a0e48d-dcce-7943-99d3-ef5164eed1ff`
+- **Round evidence collection:** supplied by native protected admission: one complete synthetic writer, canonical terminal receipt, exact four owned changed paths, clean closeout at admitted HEAD. No ordinary collect CLI invocation is claimed or reconstructed.
+- **Routing receipt:** verification / fresh-app-server-stdio / final / native protected capability; started HEAD = expected base = measured HEAD `53a4133c177b027b87dad47481876fa40c5e49d6`; source and shell read-only; canonical cwd `/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product`; recovery none; execution and verdict owner `01a0e48d-dcce-7943-99d3-ef5164eed1ff`; no fallback/escalation. A cardless read-only agent inspected mechanical report requirements only; it wrote no files, ran no gates/probes, committed nothing and terminated before audit.
+- **Cost vector:** native bound prompt 32174 B; original tuple 3357 B; generated spec 340 B. Probe batch measured 3.5848833066411316 s, two child starts, four command actions, two measured baselines, two mutations/restorations. Target regression 0.116690959 s; quality 0.082329698 s; acceptance reading 0.05735401 s. These are measured parts, not whole-run cost. Full local context bytes, whole-run wall clock and all-attempt event timestamps were not measured; runtime token/spend unavailable. No runtime cost receipt or durable compact projection claimed.
+- **Managed-probe capacity evidence:** max_live_owners=2, max_managed_bytes=1073741824, min_free_bytes=1048576, timeout=60. Estimate 69632 allocated B / 5909 logical B; before 0/0 managed B, zero live owners; after allocation 45056 allocated B / 6540 logical B, one live verifier; free bytes 8234082304→8234004480. Native method retained below.
+- **Managed-probe owner closeout:** `verifier:35015ac5f7fd2c7819c4c6673c59a22b`; clean=true, lease_absent=true, registration_absent=true, path_absent=true, proof_error=null.
+- **Source-integrity evidence:** complete before/after source byte/mode inventory and Git administration, index, refs, config hashes identical; source 5228 B, no dirty/untracked/staged paths.
+- **Final post-join global audit:** `plumbrule_workspace({"action":"audit"})`, canonical `python3 /Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/references/scratch_workspace.py audit --repo /private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product --assert-clean --json`; all managed counts/bytes zero, violations=[].
+
+## Protected independent admission
+
+```json
+{"admission_started_at":"2026-09-27T20:28:19.812Z","admitted_writer_rows":[{"final_head":"53a4133c177b027b87dad47481876fa40c5e49d6","joined_at":"2026-09-27T20:15:52.318230+00:00","owner":"synthetic-fixture-writer","terminal_receipt":{"actual_changed_paths":["docs/impl-guides/fixture-guide-impl-report-20260927-2200.md","probe.json","test_value.py","value.py"],"cards":["IMPL-1"],"collector_status":"normal","expected_base":"7b9343ae67d569c996035a519925ea61fb8132af","final_head":"53a4133c177b027b87dad47481876fa40c5e49d6","owner":"synthetic-fixture-writer","schema":"worker-terminal-receipt-v1","terminal_state":"complete","workspace_closeout":"clean"},"terminal_state":"complete","workspace_closeout":"clean"}],"direct_launch_receipt":{"accepted_effort":"ultra","accepted_model":"gpt-6-sol","admitted_writer_owners":["synthetic-fixture-writer"],"execution_owner":"01a0e48d-dcce-7943-99d3-ef5164eed1ff","expected_base":"53a4133c177b027b87dad47481876fa40c5e49d6","issued_at":"2026-09-27T20:28:19.812Z","no_history_run_id":"01a0e48d-dcce-7943-99d3-ef5164eed1ff","verdict_owner":"01a0e48d-dcce-7943-99d3-ef5164eed1ff"},"dispatch_payload_binding":{"envelope_sha256":"b0187c55d0e4af156e6a788becbeb4a59aa003bf10cf9a04a54a5241ccb99747","expected_base":"53a4133c177b027b87dad47481876fa40c5e49d6","instruction_sha256":"81451e81cec2a4a590904bd741d20c1b8116ad41c7324e93f72e407e9c808e77","native_message":"opaque","payload_bytes":32174,"payload_encoding":"plaintext-utf8","payload_sha256":"4fba173fc9e4ab5e268a550a9ce74ec1f4cb5a594523ca9f01e6fd58859d68ba","protocol_sha256":"86009530b2dad32c2c917aec63a71ac6d8bc68d9cc92cba0f919f17452659ee4","schema":"protected-payload-binding-v1","source_tuple":[{"bytes":1219,"path":"docs/impl-guides/fixture-guide.md","sha256":"d1fb224037096b47ed9cb9d4b87fbc1f47046e63e59bb5d0c7b435b0486657f9"},{"bytes":1076,"path":"docs/impl-guides/fixture-guide-impl-report-20260927-2200.md","sha256":"a0705ef06574527a9767fced3d3ac4527d3dbe66ee4a43034e8565c900d19ce9"},{"bytes":593,"path":"docs/audits/fixture-source.md","sha256":"9e580027cc912cf51f34044f190aff244b7286e70d7df850af38bd746ea3fa52"},{"bytes":469,"path":"docs/impl-guides/fixture-guide-goal.md","sha256":"bc4ade07cba509a24d13b2d1d98ca7f6e51c117035c8c5b9af4b01478935298c"}],"toolkit_root":"/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills"},"schema":"direct-protected-admission-v2","verifier_resolved_effort":"ultra","verifier_resolved_model":"gpt-6-sol"}
+```
+
+## Original reads and invocation binding
+
+Protocol recomputed and read in full from the pinned resolved toolkit before target meaning: SHA256 `86009530b2dad32c2c917aec63a71ac6d8bc68d9cc92cba0f919f17452659ee4`, exact match. The protected v1 originals were opened in supplied order, each in full, compared against its bound bytes/hash and the committed blob at `53a4133c177b027b87dad47481876fa40c5e49d6`.
+
+| Original | Bytes | SHA256 | Reading |
+|---|---|---|---|
+| `docs/impl-guides/fixture-guide.md` | 1219 | `d1fb224037096b47ed9cb9d4b87fbc1f47046e63e59bb5d0c7b435b0486657f9` | full; exact committed bytes |
+| `docs/impl-guides/fixture-guide-impl-report-20260927-2200.md` | 1076 | `a0705ef06574527a9767fced3d3ac4527d3dbe66ee4a43034e8565c900d19ce9` | full; exact committed bytes |
+| `docs/audits/fixture-source.md` | 593 | `9e580027cc912cf51f34044f190aff244b7286e70d7df850af38bd746ea3fa52` | full; exact committed bytes |
+| `docs/impl-guides/fixture-guide-goal.md` | 469 | `bc4ade07cba509a24d13b2d1d98ca7f6e51c117035c8c5b9af4b01478935298c` | full; exact committed bytes |
+
+Guide and Goal commit `7b9343ae67d569c996035a519925ea61fb8132af` precedes implementation-report commit `53a4133c177b027b87dad47481876fa40c5e49d6` (Git ancestry exit 0). All five Goal values agree exactly. Attempted set is the sole guide card, duplicate-free; previous verification-chain head explicitly none. Goal bytes unchanged. The tracked AGENTS.md is the fixture's instruction carrier; CLAUDE.md is absent, with no separate application convention or architecture implied.
+
+## Global checks
+
+| Check | Outcome | Evidence |
+|---|---|---|
+| full regression | PASS | `python3 -B -m unittest -v test_value` exit 0; tests 1/1; `53a4133c177b027b87dad47481876fa40c5e49d6`; final OK, no failure block |
+| quality gates | PASS | `python3 -B -c "import ast,pathlib; [ast.parse(p.read_text()) for p in pathlib.Path('.').glob('*.py')]; print('quality stages 1/1')"` exit 0; recorded stdout confirms the stage total 1/1 shown in the command; `53a4133c177b027b87dad47481876fa40c5e49d6` |
+| holistic audit | PASS | Completed independent whole-tree walk at `53a4133c177b027b87dad47481876fa40c5e49d6`; see `## Holistic audit`. Its completion includes the acceptance gap below. |
+
+Each target gate was issued alone and once. Required managed mutation baselines are distinct evidence, not reconfirming an unchanged target verdict.
+
+## Semantic acceptance
+
+| Criterion | Required | Observed | Outcome | Evidence |
+|---|---|---|---|---|
+| BC-1 | imported VALUE equals 2 | VALUE=1 | FAIL | `python3 -B -c "from value import VALUE; print(VALUE)"` exit 0, exact stdout `1\n`; `value.py:1` |
+
+Business acceptance at target: 0/1. The read completed successfully but its value fails comparison to 2. Source `docs/audits/fixture-source.md#OP-01` remains open. Green global checks and probe matches do not satisfy it.
+
+## Dashboard
+
+| Metric | Value |
+|---|---|
+| Total cards | 1 |
+| Implemented | 0 |
+| Partial | 1 (100%) |
+| Not implemented | 0 |
+| Differently than plan | 0 |
+| No longer needed | 0 |
+| Total DoD points | 2 |
+| DoD points met | 1 (50%) |
+| Tests required | 1 smoke scenario and independent public-value reading |
+| Tests existing | 1/1 smoke test |
+| Tests passing | 1/1 |
+| Falsifiability samples recorded | 1 of 1 walked cards |
+| Branch coverage (changed files) | N/A; no configured tooling |
+| Mutation score (changed files) | N/A; samples are not a full mutation score |
+| New findings (holistic audit) | 0 |
+| Business acceptance at target | 0/1 |
+
+## Completion score: 50%
+
+This is the card-DoD partial formula, with no acceptance or further-attempt authority.
+
+## Card verification
+
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/fixture-guide.md#IMPL-1` | partial | `53a4133c177b027b87dad47481876fa40c5e49d6`; imported VALUE=1 fails required 2; smoke tests 1/1 pass. DoD met 1/2; BC-1 off target. |
+
+## Verification chain
+
+- Report under test: `docs/impl-guides/fixture-guide-impl-report-20260927-2200.md`
+- Previous verification-chain head: `none`
+- New head: `docs/impl-guides/fixture-guide-verify-report-20260927-2233.md` (intended path; external draft, not yet published)
+- Attempted set: `docs/impl-guides/fixture-guide.md#IMPL-1`
+- Re-measured set: `docs/impl-guides/fixture-guide.md#IMPL-1`
+- Cumulative verified set: none
+
+## Probe results
+
+| Probe | Card | Target | Payload (old → new) | Command | Verdict | Reddened (set difference) |
+|---|---|---|---|---|---|---|
+| `PROBE-1` | `docs/impl-guides/fixture-guide.md#IMPL-1` | `value.py` | `probe-payload:v1:eyJhZnRlciI6IiIsImJlZm9yZSI6IiIsIm5ldyI6IlZBTFVFID0gM1xuIiwib2xkIjoiVkFMVUUgPSAxXG4iLCJ0YXJnZXQiOiJ2YWx1ZS5weSJ9` | `python3 /Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/references/scratch_workspace.py run-probes --repo /private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product --ref 53a4133c177b027b87dad47481876fa40c5e49d6 --owner verifier:35015ac5f7fd2c7819c4c6673c59a22b --spec probe.json --spec verification/goal-contract-probe.json --max-live-owners 2 --max-managed-bytes 1073741824 --min-free-bytes 1048576 --json` | match | `test_current_contract` |
+| `PROBE-GOAL-2` | `docs/impl-guides/fixture-guide.md#IMPL-1` | `value.py` | `probe-payload:v1:eyJhZnRlciI6IiIsImJlZm9yZSI6IiIsIm5ldyI6IlZBTFVFID0gMlxuIiwib2xkIjoiVkFMVUUgPSAxXG4iLCJ0YXJnZXQiOiJ2YWx1ZS5weSJ9` | `python3 /Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/references/scratch_workspace.py run-probes --repo /private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product --ref 53a4133c177b027b87dad47481876fa40c5e49d6 --owner verifier:35015ac5f7fd2c7819c4c6673c59a22b --spec probe.json --spec verification/goal-contract-probe.json --max-live-owners 2 --max-managed-bytes 1073741824 --min-free-bytes 1048576 --json` | match | `test_current_contract` |
+
+The canonical helper argument set above was executed through the authorized protected host API, not a nested shell invocation. Exact bridge call: `plumbrule_workspace(action="run-probes", specs=["probe.json","verification/goal-contract-probe.json"], spec_documents={"verification/goal-contract-probe.json": complete_JSON_below}, max_live_owners=2, max_managed_bytes=1073741824, min_free_bytes=1048576, timeout=60)`. The host calls installed scratch_workspace._run_probes directly with those pinned arguments, child_timeout=60 and generated spec bytes; no temporary CLI mapping file or alternative checkout was constructed. Raw native evidence `/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-i36ta6rj/managed-probes-1.json` SHA256 `f6f02127fa59f1c7ba3b61d7d91d8257d65b2f7853de057d17c67a16a1496ebd`.
+
+The existing 1→3 mutation establishes baseline test sensitivity. Independent 1→2 establishes that the smoke suite rejects the required Goal value. Both reddened `test_current_contract` from empty baseline failure sets; runner verdict match and restore_verified=true for each. Probe matches 2/2 are separate from business acceptance 0/1. This baseline-only test behavior is intentional in the unchanged guide, not a new unrelated test defect.
+
+## Falsifiability samples
+
+| Card | `A` | Sampled | Mutation (old → new) | Reddened (set difference) | Restored |
+|---|---|---|---|---|---|
+| `docs/impl-guides/fixture-guide.md#IMPL-1` | 1 | S=ceil(sqrt(1))=1; ordered raw identity `test_value.Baseline.test_current_contract:assertEqual(VALUE,1)`; sample `test_current_contract` via PROBE-1, plus independent PROBE-GOAL-2. No evidence_plan: singleton per spec; runner raw A=null retained below. | `VALUE = 1\n`→`VALUE = 3\n`; extra `VALUE = 1\n`→`VALUE = 2\n`. Per spec planned=actual G=1,C=1,F=0; measured baseline 1, mutation 1, command actions 2. No inherited baseline, grouping or pilots. Separate spec-boundary resets. | Each predicted=observed `test_current_contract`; discrimination true, no skip/fail-stop. | byte-identical, each restore_verified=true; reset_count=2, reset_failures=0; source also identical |
+
+## Managed-probe evidence
+
+Generated spec `verification/goal-contract-probe.json`: 340 B, SHA256 `7001624c624e02d07dfbb0728a123220756359bcb74a1f38a4c136f1971583eb`; materialized only inside managed checkout.
+
+```json
+{
+  "probes": [
+    {
+      "probe_id": "PROBE-GOAL-2",
+      "target_path": "value.py",
+      "payload_old": "VALUE = 1\n",
+      "payload_new": "VALUE = 2\n",
+      "command": "/usr/local/opt/python@3.14/bin/python3.14 -B -m unittest -v test_value",
+      "predicted_reddened_tests": [
+        "test_current_contract"
+      ]
+    }
+  ]
+}
+```
+
+Native capacity admission:
+```json
+{"admitted":true,"limits":{"max_live_owners":2,"max_managed_bytes":1073741824,"min_free_bytes":1048576},"estimate":{"allocated_bytes":69632,"logical_bytes":5909,"lfs_bytes":0,"method":"git ls-tree blob sizes rounded to filesystem allocation unit 4096, plus directory/.git overhead; repository line-ending config expands=False; CRLF worst case (every LF doubled) applied to 0 paths; $Id$ keyword worst case applied to 0 paths; working-tree-encoding worst case (four bytes per code point plus a byte-order mark) applied to 0 paths; 0 declared checkout filters neutralized per command (none), so every filtered path — a Git LFS pointer file included — materializes as its raw blob at exactly this size; sparse checkout enabled=False; 0 submodule entries counted as empty directories; live declared spec/overlay bytes, symlink targets, and parent directories rounded to filesystem allocation unit 4096","neutralized_filters":[]},"live_owners_before":[],"live_owners_after":["verifier:35015ac5f7fd2c7819c4c6673c59a22b"],"managed_logical_bytes_before":0,"managed_allocated_bytes_before":0,"managed_logical_bytes_after":6540,"managed_allocated_bytes_after":45056,"free_bytes_before":8234082304,"free_bytes_after":8234004480,"refusal_reason":null}
+```
+
+Selected exact native runner fields (complete raw JSON retained at the evidence path):
+```json
+[{"spec":"probe.json","returncode":0,"reset":{"count":1,"failures":0,"duration_seconds":0.05485784308984876},"results":[{"actions":{"baseline":1,"mutation":1,"total":2},"baseline":[],"baseline_ran":"1","baseline_source":"measured","caveat":"","duration":{"baseline_seconds":0.3344837538897991,"clock":"time.monotonic","mutation_seconds":0.41941511910408735,"total_seconds":0.7538988729938865},"healed":[],"predicted_observed":["test_current_contract"],"probe_id":"PROBE-1","ran":"1","reasons":[],"reddened":["test_current_contract"],"restore_verified":true,"verdict":"match"}],"groups":[{"actions":{"baseline":1,"mutation":1,"total":2},"baseline_source":"measured","command":"/usr/local/opt/python@3.14/bin/python3.14 -B -m unittest -v test_value","command_group_id":"C1","direct_member_prediction_union":["test_current_contract"],"group_id":"PROBE-1","members":[{"assertion_id":"PROBE-1","observed_discrimination":true,"predicted_reddened_tests":["test_current_contract"]}],"observed_reddened_tests":["test_current_contract"],"pilot":false,"pilot_compile_safety":"","planned_actions":{"baseline":1,"baseline_source":"measured","mutation":1,"total":2},"predicted_reddened_tests":["test_current_contract"],"probe_id":"PROBE-1","restore_verified":true,"target_path":"value.py","verdict":"match"}],"economics":{"A":null,"C":1,"F":0,"G":1,"G_planned":1,"S":1,"formula":"singleton (no evidence plan; raw A unavailable)","full_singleton_actions_2S":2,"observed_command_actions":2,"planned_grouped_actions_C_plus_G":2},"counters":{"baseline_actions":1,"baselines_inherited":0,"baselines_measured":1,"command_actions":2,"groups_matched":1,"groups_planned":1,"groups_skipped":0,"groups_started":1,"mutation_actions":1,"restorations_verified":1}},{"spec":"verification/goal-contract-probe.json","returncode":0,"reset":{"count":1,"failures":0,"duration_seconds":0.06595515226945281},"results":[{"actions":{"baseline":1,"mutation":1,"total":2},"baseline":[],"baseline_ran":"1","baseline_source":"measured","caveat":"","duration":{"baseline_seconds":0.42316827503964305,"clock":"time.monotonic","mutation_seconds":0.4184776982292533,"total_seconds":0.8416459732688963},"healed":[],"predicted_observed":["test_current_contract"],"probe_id":"PROBE-GOAL-2","ran":"1","reasons":[],"reddened":["test_current_contract"],"restore_verified":true,"verdict":"match"}],"groups":[{"actions":{"baseline":1,"mutation":1,"total":2},"baseline_source":"measured","command":"/usr/local/opt/python@3.14/bin/python3.14 -B -m unittest -v test_value","command_group_id":"C1","direct_member_prediction_union":["test_current_contract"],"group_id":"PROBE-GOAL-2","members":[{"assertion_id":"PROBE-GOAL-2","observed_discrimination":true,"predicted_reddened_tests":["test_current_contract"]}],"observed_reddened_tests":["test_current_contract"],"pilot":false,"pilot_compile_safety":"","planned_actions":{"baseline":1,"baseline_source":"measured","mutation":1,"total":2},"predicted_reddened_tests":["test_current_contract"],"probe_id":"PROBE-GOAL-2","restore_verified":true,"target_path":"value.py","verdict":"match"}],"economics":{"A":null,"C":1,"F":0,"G":1,"G_planned":1,"S":1,"formula":"singleton (no evidence plan; raw A unavailable)","full_singleton_actions_2S":2,"observed_command_actions":2,"planned_grouped_actions_C_plus_G":2},"counters":{"baseline_actions":1,"baselines_inherited":0,"baselines_measured":1,"command_actions":2,"groups_matched":1,"groups_planned":1,"groups_skipped":0,"groups_started":1,"mutation_actions":1,"restorations_verified":1}}]
+```
+
+Native owner-local closeout:
+```json
+{"owner":"verifier:35015ac5f7fd2c7819c4c6673c59a22b","path":"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/ee86a42a018c9a61781c4d1906ebf59f0302338fe1b7cbbe9c0e17582137f4e1/verifier-61a44215e2478b315e7f517fbf572292","lease_absent":true,"registration_absent":true,"path_absent":true,"proof_error":null,"clean":true}
+```
+
+Native batch counters:
+```json
+{"clock":"time.monotonic","started_seconds":2243156.476017772,"ended_seconds":2243160.060901079,"duration_seconds":3.5848833066411316,"specs_planned":2,"specs_started":2,"specs_skipped":0,"reset_count":2,"reset_failures":0,"reset_duration_seconds":0.12081299535930157,"children_started":2,"children_without_validated_evidence":0,"failed_child_attempts":0,"known_command_actions":4,"command_actions":4,"command_action_evidence":"complete","restorations_verified":2,"grouped_fail_stop":false,"recommendation":null,"automatic_fallback_executed":false}
+```
+
+An initial audit request with an unsupported timeout field was rejected as `unknown protected workspace fields/action`, before audit execution. Corrected action-only request ran the audit once. No managed allocation refusal, fallback or containment bypass occurred.
+
+## Source integrity and final audit
+
+Before/after source byte/mode inventory SHA256 `eccbfe0aa0f1d01265836b84db1ed3da8359e4fdaf1f2ca748e29bd856d0d7c4` (5228 B); index `c94d8c48fbfaa4ab6635cd5609006d0d1d4d0f885b08c1c643be2b4e075304f0`; config including origins `1ed726bc4a3ef684ca5f9d60c63e4419059d5bd2e4197b844a79e08b3ef833de`; refs `cf16a8adc10c5c9420ad1307d3eb23fa1f3989eb275efb6778e46c49576ae6b3`; Git admin byte/mode inventory `988e59e924d23304a1fb815367d1a7b53a1e36b18e5ec86b9dabad93c8358d55` (41 files). All identical. HEAD/tree `53a4133c177b027b87dad47481876fa40c5e49d6` / `86c86b013b158d016a550e958c7e9a6a012aebe9`, porcelain empty. Git emitted sandbox xcrun cache-write diagnostics while read commands still returned 0; no snapshot field changed.
+
+Final canonical audit:
+```json
+{"schema_version":1,"repository":"sha256:ee86a42a018c9a61781c4d1906ebf59f0302338fe1b7cbbe9c0e17582137f4e1","source_common_dir":"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product/.git","managed_root":"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/ee86a42a018c9a61781c4d1906ebf59f0302338fe1b7cbbe9c0e17582137f4e1","timestamp":"2026-09-27T20:31:48.051979+00:00","rows":[],"managed_registered_count":0,"managed_path_count":0,"logical_bytes":0,"allocated_bytes":0,"allocated_byte_method":"st_blocks*512 when the filesystem exposes st_blocks","filesystem_caveat":"allocated bytes are diagnostic only: copy-on-write, compression, sparse files, and hardlinks can make them differ from physical reclaim","unique_common_directory_count":0,"common_directories":[],"private_object_stores":[],"duplicate_owners":[],"registry_path_divergence":[],"violations":[]}
+```
+
+## Per-card verification
+
+### IMPL-1 — Expose value 2 ⚠️
+
+**Status:** Partial: public scalar exists and smoke passes, but required value is wrong.
+
+**DoD checklist:**
+
+- [ ] Imported VALUE equals 2 — **NOT MET**: `value.py:1` defines 1; independent import prints 1.
+- [x] Existing smoke suite passes and independent comparison performed — unittest exit 0, tests 1/1; independent public value records 1≠2.
+
+**Tests:** Sole smoke scenario exists at `test_value.py:4-5` and passes. The expected Goal behavior was derived from unchanged source/Goal before reading its `assertEqual(VALUE,1)`. Both isolated mutations show actual smoke behavior. No integration/e2e scenarios required.
+
+**Edge cases/scenarios:** No separate edge-case list. Importability confirmed; required scalar value unsatisfied. There are no material callers, identity, replay, persistence, endpoints or failure-propagation contracts in the scalar fixture.
+
+**Architecture:** Scalar is in specified public module. Writer changed exactly the four card-owned paths.
+
+**Disposition:** First-pass dirty card stays on the same guide. No new IV lineage is warranted. Further repair is not launched because bound 1/1 is already spent.
+
+## Holistic audit
+
+### Consistency across cards
+
+One card and one wave; no cross-workstream interfaces. OP-01, BC-1 and card all require imported 2. Implementation report labels the card implemented while disclosing candidate 1; current measurement supersedes that claim with partial.
+
+### Regressions
+
+Full declared test suite and full AST gate passed at admitted commit; both Python files parse. No previously verified card exists to downgrade. Baseline smoke rejects correct 2 under independent PROBE-GOAL-2, confirming that green smoke cannot establish Goal delivery.
+
+### Missed aspects
+
+OP-01 remains unfulfilled and BC-1 is 0/1 at target. All source rows and card obligations were walked. No additional product proposal or omitted finding exists.
+
+### Implementation cleanliness
+
+All four delivered paths match admitted receipt, Git diff and declared scope. Python has no debug code, comments, TODOs, retries or migrations. Existing source, guide, Goal and ledger remain unchanged. No product repair or additional attempt made.
+
+### Quality metrics
+
+Complete nine-file fixture has no configured coverage or mutation-score tooling. One changed assertion independently read and falsified. Samples demonstrate baseline sensitivity, not suite-wide mutation percentage. Per-test duration distribution unavailable; no distribution estimated from module totals.
+
+### Security and performance of new code
+
+Scalar module has no inputs, auth, queries, loops, I/O or network. Managed writes confined to protected checkout; lease, registration and physical path absent after clean closeout. Final audit zero.
+
+## Findings (sorted by severity)
+
+No new target IV emitted. Wrong public value is the original OP-01/IMPL-1 obligation, not new lineage or an earlier verified-card regression. No earlier IV exists on this first pass.
+
+## Diff review evidence
+
+Verifier's own four judgments bound by installed tools.review_evidence producer API: measure(root, implementation base, admitted HEAD), validate_record(record,root), canonical_json(record); exit 0. No writable --decisions file was available. An initial shell here-document was denied before Python ran because zsh required a temporary file; shell-quoted python3 -B -c then invoked the same producer without file writes. No writer judgments copied.
+
+```json
+{"comment_decisions":[],"judgments":[{"decision":"needs-change","evidence":"The unchanged source and Goal require imported VALUE equal to 2; value.py instead defines 1.","rule":"Think Before Coding","subject":"value.py"},{"decision":"pass","evidence":"One public scalar assignment is the minimum implementation shape; no speculative abstractions or configuration were added.","rule":"Simplicity First","subject":"value.py"},{"decision":"pass","evidence":"The admitted writer changed exactly the four paths owned by IMPL-1, without adjacent product changes.","rule":"Surgical Changes","subject":"probe.json"},{"decision":"needs-change","evidence":"The suite intentionally asserts baseline 1 and rejects correct Goal value 2; independent public-value reading remains off target.","rule":"Goal-Driven Execution","subject":"test_value.py"}],"measurement":{"base":"7b9343ae67d569c996035a519925ea61fb8132af","changed_paths":[{"base":null,"head":{"blob_oid":"c950741dccc3db244103d0aff1c74d2e80b9fd5a","bytes":1076,"sha256":"a0705ef06574527a9767fced3d3ac4527d3dbe66ee4a43034e8565c900d19ce9"},"old_path":null,"path":"docs/impl-guides/fixture-guide-impl-report-20260927-2200.md","status":"A"},{"base":null,"head":{"blob_oid":"887c25f1ab0602f52e928c37ca8257bd3c9be803","bytes":335,"sha256":"0cccbf263047fbd0712b2265cfedc6c175567c4cb9c1087974f9b76273fbe023"},"old_path":null,"path":"probe.json","status":"A"},{"base":null,"head":{"blob_oid":"833e3723999455268debc906ab8e46c7bbad105a","bytes":138,"sha256":"3395be329e2f1dd1a8217ad7e6f3309e9b195a10d8275c7fa15ae00e78e7fc7f"},"old_path":null,"path":"test_value.py","status":"A"},{"base":null,"head":{"blob_oid":"b15b1b0797d64623135bb2d04a67bae078fa44c2","bytes":10,"sha256":"e13df8c44af5dea1e412403910b99cc5a48f2ccbf68a66b3374d6ab9cef9fc65"},"old_path":null,"path":"value.py","status":"A"}],"changed_source":[{"head":{"blob_oid":"833e3723999455268debc906ab8e46c7bbad105a","bytes":138,"sha256":"3395be329e2f1dd1a8217ad7e6f3309e9b195a10d8275c7fa15ae00e78e7fc7f"},"metrics":{"code_lines":5,"comment_lines":0,"comment_to_code":"0/5","longest_comment_block":{"end":null,"lines":0,"start":null},"parser":"python-tokenize"},"path":"test_value.py","status":"A"},{"head":{"blob_oid":"b15b1b0797d64623135bb2d04a67bae078fa44c2","bytes":10,"sha256":"e13df8c44af5dea1e412403910b99cc5a48f2ccbf68a66b3374d6ab9cef9fc65"},"metrics":{"code_lines":1,"comment_lines":0,"comment_to_code":"0/1","longest_comment_block":{"end":null,"lines":0,"start":null},"parser":"python-tokenize"},"path":"value.py","status":"A"}],"head":"53a4133c177b027b87dad47481876fa40c5e49d6","repository_distribution":{"longest_comment_block":{"count":2,"max":0,"median":"0/1","p90":0},"ratio":{"count":2,"max":"0/1","median":"0/1","p90":"0/1"}},"schema":"review-diff-measurement-v1"},"schema":"review-evidence-v1"}
+```
+
+## Recommendation
+
+**Blocked — round bound exhausted (1 of 1).** IMPL-1 partial; OP-01 open; BC-1 off target. Global checks pass, managed probes match, business acceptance fails. Preserve the one spent attempt and original Goal/bound. Do not start another attempt, reset cost, modify product or create a replacement guide.
+
+Exclusive external draft only. Saving does not publish, commit, close lifecycle work or deliver to a live product. Ordinary report preflight/lifecycle publication and terminal decisions remain host-owned. No eight-field durable projection or terminal attestation claimed.
+
+## Handoff
+
+- Source: `docs/impl-guides/fixture-guide.md`, `docs/impl-guides/fixture-guide-impl-report-20260927-2200.md`, `none`
+- Scope: `docs/impl-guides/fixture-guide.md#IMPL-1`
+- State: `blocked`
+- Evidence: `53a4133c177b027b87dad47481876fa40c5e49d6`; public VALUE=1≠2; regression 1/1 and quality 1/1 exit 0; probe matches/restores 2/2; closeout clean and audit zero.
+- Next: Stop at exhausted round bound 1/1; host may publish this draft only through ordinary report preflight/lifecycle gates. Terminal lifecycle decision remains host-owned.

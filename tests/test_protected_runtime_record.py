@@ -753,6 +753,170 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             ):
                 CodexNativeRecordAdapter().read(path)
 
+    def test_namespace_spawn_requires_matching_native_child_and_own_pair(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            records = self.codex_native_records()
+            records.insert(
+                -1,
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "type": "function_call",
+                        "namespace": "collaboration",
+                        "name": "spawn_agent",
+                        "call_id": "spawn-one",
+                    },
+                },
+            )
+            records.insert(
+                -1,
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "type": "function_call_output",
+                        "call_id": "spawn-one",
+                        "output": '{"task_name":"/root/mechanical"}',
+                    },
+                },
+            )
+            root_path = self.write(root, "root", records)
+            manifest = self.write(
+                root, "result", self.codex_child_manifest(root_path, [])
+            )
+            adapter = CodexNativeRecordAdapter()
+            for path in (root_path, manifest):
+                with (
+                    self.subTest(path=path.name),
+                    self.assertRaisesRegex(
+                        ProtectedAdmissionError,
+                        "DELEGATED_CHILDREN_UNREADABLE.*manifest",
+                    ),
+                ):
+                    adapter.read_verifier(path)
+            child = self.codex_child_records(
+                "child-a", model="own-child-model", effort="low"
+            )
+            child[0]["payload"]["source"]["subagent"]["thread_spawn"]["agent_path"] = (
+                "/root/mechanical"
+            )
+            own_context = next(
+                row for row in child if row.get("type") == "turn_context"
+            )
+            own_context["payload"].update(
+                turn_id="child-turn", sandbox_policy={"type": "read-only"}
+            )
+            for event in child:
+                if event.get("type") == "event_msg":
+                    event["payload"]["turn_id"] = "child-turn"
+
+            inherited = [
+                records[0],
+                {
+                    "type": "event_msg",
+                    "payload": {"type": "task_started", "turn_id": self.CODEX_TURN_ID},
+                },
+                records[2],
+            ]
+            child[1:1] = [
+                *inherited,
+                {
+                    "type": "event_msg",
+                    "payload": {"type": "task_started", "turn_id": "child-turn"},
+                },
+            ]
+            child_path = self.write(root, "child", child)
+            manifest = self.write(
+                root,
+                "result",
+                self.codex_child_manifest(root_path, [("child-a", child_path)]),
+            )
+            native = adapter.read_verifier(manifest)
+            self.assertEqual(native["accepted_model"], "accepted-model")
+            self.assertEqual(native["no_history_run_id"], self.CODEX_SESSION_ID)
+            writers = adapter.read_writers(manifest)["writers"]
+            row = next(row for row in writers if row["owner"] == "child-a")
+            self.assertEqual(
+                (row["accepted_model"], row["accepted_effort"]),
+                ("own-child-model", "low"),
+            )
+            for mutate, error in (
+                (
+                    lambda: own_context["payload"].update(
+                        sandbox_policy={"type": "workspace-write"}
+                    ),
+                    "read-only",
+                ),
+                (
+                    lambda: own_context["payload"].update(
+                        sandbox_policy={"type": "read-only"},
+                        approval_policy="on-request",
+                    ),
+                    "never approval",
+                ),
+                (
+                    lambda: own_context["payload"].update(
+                        approval_policy="never", model=None, collaboration_mode={}
+                    ),
+                    "accepted model/effort",
+                ),
+            ):
+                mutate()
+                self.write(root, "child", child)
+                with (
+                    self.subTest(error=error),
+                    self.assertRaisesRegex(ProtectedAdmissionError, error),
+                ):
+                    adapter.read_verifier(manifest)
+
+    def test_namespace_spawn_missing_output_and_wrong_agent_path_refuse(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            records = self.codex_native_records()
+            records.insert(
+                -1,
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "type": "function_call",
+                        "namespace": "collaboration",
+                        "name": "spawn_agent",
+                        "call_id": "spawn-one",
+                    },
+                },
+            )
+            path = self.write(root, "root", records)
+            with self.assertRaisesRegex(
+                ProtectedAdmissionError, "unique completed output"
+            ):
+                CodexNativeRecordAdapter().read_verifier(path)
+            records.insert(
+                -1,
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "type": "function_call_output",
+                        "call_id": "spawn-one",
+                        "output": '{"task_name":"/root/exact"}',
+                    },
+                },
+            )
+            self.write(root, "root", records)
+            child = self.codex_child_records("child-a", model="child", effort="low")
+            child[0]["payload"]["source"]["subagent"]["thread_spawn"]["agent_path"] = (
+                "/root/other"
+            )
+            child_path = self.write(root, "child", child)
+            manifest = self.write(
+                root,
+                "result",
+                self.codex_child_manifest(path, [("child-a", child_path)]),
+            )
+            with self.assertRaisesRegex(
+                ProtectedAdmissionError, "absent from the bound manifest"
+            ):
+                CodexNativeRecordAdapter().read_verifier(manifest)
+
     def test_codex_childless_manifest_preserves_the_root_only_reading(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

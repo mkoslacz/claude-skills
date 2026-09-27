@@ -1,0 +1,27 @@
+{
+  "kind": "mechanical-sandbox-reproduction",
+  "model_task_started": false,
+  "semantic_admission_executed": false,
+  "binary": "/usr/local/lib/node_modules/@openai/codex/bin/codex.js",
+  "version": "codex-cli 0.157.1",
+  "sandbox_profile": ":read-only",
+  "returncode": 0,
+  "stderr": "",
+  "observed": {
+    "required_output_write": {
+      "allowed": false,
+      "errno": 1,
+      "error": "[Errno 1] Operation not permitted: '/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-baseline-9kcra8a2/admitted-state-required-output.json'"
+    },
+    "nested_native_boundary": {
+      "returncode": 71,
+      "stdout": "",
+      "stderr": "sandbox-exec: sandbox_apply: Operation not permitted\n"
+    }
+  },
+  "required_output_exists_after": false,
+  "same_native_boundary_on_host": {
+    "returncode": 0,
+    "stderr": ""
+  }
+}

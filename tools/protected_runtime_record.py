@@ -1165,12 +1165,18 @@ def _codex_rollout_writers(
     if owner is None or joined_at is None:
         return []
     terminal: str | None = None
+    active_turn: object = None
     for record in records:
-        kind = _nested(record.get("payload"), "type")
-        if kind == "task_complete":
-            terminal = "complete"
-        elif kind == "turn_aborted":
-            terminal = "blocked"
+        payload = record.get("payload")
+        kind = _nested(payload, "type")
+        if kind == "task_started":
+            terminal = None
+            active_turn = _nested(payload, "turn_id")
+        elif kind in {"task_complete", "turn_aborted"}:
+            event_turn = _nested(payload, "turn_id")
+            if active_turn and event_turn and active_turn != event_turn:
+                continue
+            terminal = "complete" if kind == "task_complete" else "blocked"
     if terminal is None:
         return []
     return [{"joined_at": joined_at, "owner": owner, "terminal_state": terminal}]
@@ -1191,18 +1197,39 @@ def _delegated_children_unreadable(reason: str) -> ProtectedAdmissionError:
     return ProtectedAdmissionError(f"DELEGATED_CHILDREN_UNREADABLE: {reason}")
 
 
-def _codex_spawned_thread_ids(
+def _codex_spawned_agents(
     records: Sequence[Mapping[str, Any]],
-) -> tuple[bool, tuple[str, ...]]:
-    """Read completed ``spawn_agent`` events without scanning prompt text."""
-
+) -> tuple[bool, tuple[str, ...], tuple[str, ...]]:
+    """Read native spawn events, including current namespace call/output pairs."""
     found = False
     children: list[str] = []
+    tasks: list[str] = []
+    calls: set[str] = set()
     for record in records:
-        if record.get("type") != "event_msg":
-            continue
         payload = record.get("payload")
-        if not isinstance(payload, Mapping) or payload.get("type") != "item_completed":
+        if not isinstance(payload, Mapping):
+            continue
+        if (
+            record.get("type") == "response_item"
+            and payload.get("type") == "function_call"
+        ):
+            if not (
+                (
+                    payload.get("namespace") == "collaboration"
+                    and payload.get("name") == "spawn_agent"
+                )
+                or payload.get("name")
+                in {"collaboration.spawn_agent", "multi_agent_v1__spawn_agent"}
+            ):
+                continue
+            call_id = payload.get("call_id")
+            if not _text(call_id) or call_id in calls:
+                raise _delegated_children_unreadable(
+                    "spawn_agent call identity is absent or repeated"
+                )
+            calls.add(str(call_id))
+            found = True
+        if record.get("type") != "event_msg" or payload.get("type") != "item_completed":
             continue
         item = payload.get("item")
         if (
@@ -1222,11 +1249,49 @@ def _codex_spawned_thread_ids(
                 "spawn_agent event has no readable child thread ids"
             )
         children.extend(str(value) for value in receiver_ids)
-    if len(children) != len(set(children)):
+    for call_id in calls:
+        outputs = [
+            r.get("payload", {})
+            for r in records
+            if r.get("type") == "response_item"
+            and isinstance(r.get("payload"), Mapping)
+            and r["payload"].get("type") == "function_call_output"
+            and r["payload"].get("call_id") == call_id
+        ]
+        if len(outputs) != 1:
+            raise _delegated_children_unreadable(
+                "spawn_agent call has no unique completed output"
+            )
+        try:
+            output = json.loads(outputs[0].get("output", ""))
+        except (TypeError, ValueError) as error:
+            raise _delegated_children_unreadable(
+                "spawn_agent output is unreadable"
+            ) from error
+        if not isinstance(output, Mapping):
+            raise _delegated_children_unreadable("spawn_agent output is unreadable")
+        task = output.get("task_name")
+        child = output.get("agent_id")
+        if _text(task):
+            tasks.append(str(task))
+        elif _text(child):
+            children.append(str(child))
+        else:
+            raise _delegated_children_unreadable(
+                "spawn_agent output has no native child identity"
+            )
+    if len(children) != len(set(children)) or len(tasks) != len(set(tasks)):
         raise _delegated_children_unreadable(
-            "spawn_agent events repeat a child thread id"
+            "spawn_agent events repeat a child identity"
         )
-    return found, tuple(children)
+    return found, tuple(children), tuple(tasks)
+
+
+def _codex_spawned_thread_ids(
+    records: Sequence[Mapping[str, Any]],
+) -> tuple[bool, tuple[str, ...]]:
+    found, children, _ = _codex_spawned_agents(records)
+    return found, children
 
 
 def codex_spawned_thread_ids(path: Path) -> tuple[str, ...]:
@@ -1247,7 +1312,7 @@ def _codex_child_lineage(
         payload = record.get("payload")
         if not isinstance(payload, Mapping):
             return None, None
-        parent = payload.get("parentThreadId")
+        parent = payload.get("parentThreadId", payload.get("parent_thread_id"))
         source_kind = payload.get("sourceKind")
         source = payload.get("source")
         if isinstance(source, Mapping):
@@ -1272,6 +1337,50 @@ def _codex_child_lineage(
             str(source_kind) if _text(source_kind) else None,
         )
     return None, None
+
+
+def _codex_child_task_name(records: Sequence[Mapping[str, Any]]) -> str | None:
+    for record in records:
+        if record.get("type") == "session_meta":
+            value = _nested(
+                record.get("payload"),
+                "source",
+                "subagent",
+                "thread_spawn",
+                "agent_path",
+            )
+            return str(value) if _text(value) else None
+    return None
+
+
+def _codex_owned_child_records(
+    records: list[Mapping[str, Any]], parent: Sequence[Mapping[str, Any]]
+) -> list[Mapping[str, Any]]:
+    """Exclude forked parent turns before reading a child's accepted coordinates."""
+    if sum(record.get("type") == "session_meta" for record in records) < 2:
+        return records
+    inherited = {
+        str(record["payload"]["turn_id"])
+        for record in parent
+        if isinstance(record.get("payload"), Mapping)
+        and _text(record["payload"].get("turn_id"))
+    }
+    owned = [records[0]]
+    active = False
+    for record in records[1:]:
+        payload = record.get("payload")
+        if (
+            record.get("type") == "event_msg"
+            and isinstance(payload, Mapping)
+            and payload.get("type") == "task_started"
+        ):
+            turn = payload.get("turn_id")
+            active = _text(turn) and turn not in inherited
+        if active:
+            owned.append(record)
+    if len(owned) == 1:
+        raise _delegated_children_unreadable("forked child has no own native turn")
+    return owned
 
 
 def _codex_result_manifest(
@@ -1330,6 +1439,7 @@ def _codex_bound_rollouts(
         )
 
     child_ids: list[str] = []
+    child_tasks: list[str] = []
     child_groups: list[list[Mapping[str, Any]]] = []
     for child in children:
         child_id = child.get("threadId")
@@ -1361,6 +1471,10 @@ def _codex_bound_rollouts(
             raise _delegated_children_unreadable(
                 f"child {child_id} rollout does not prove its parentThreadId and sourceKind"
             )
+        task_name = _codex_child_task_name(child_records)
+        if task_name is not None:
+            child_tasks.append(task_name)
+        child_records = _codex_owned_child_records(child_records, root_records)
         nested_spawn, _ = _codex_spawned_thread_ids(child_records)
         if nested_spawn:
             raise _delegated_children_unreadable(
@@ -1372,8 +1486,14 @@ def _codex_bound_rollouts(
         raise _delegated_children_unreadable(
             "child manifest repeats a root or child thread id"
         )
-    _, spawned_ids = _codex_spawned_thread_ids(root_records)
-    missing = sorted(set(spawned_ids) - set(child_ids))
+    _, spawned_ids, spawned_tasks = _codex_spawned_agents(root_records)
+    if len(child_tasks) != len(set(child_tasks)):
+        raise _delegated_children_unreadable(
+            "child manifest repeats a native agent_path"
+        )
+    missing = sorted(
+        (set(spawned_ids) - set(child_ids)) | (set(spawned_tasks) - set(child_tasks))
+    )
     if missing:
         raise _delegated_children_unreadable(
             "spawn_agent child is absent from the bound manifest: " + ", ".join(missing)
@@ -1520,14 +1640,68 @@ class CodexNativeRecordAdapter(_NativeRecordAdapter):
     def _record_groups(self, path: Path) -> list[list[Mapping[str, Any]]]:
         return _codex_bound_rollouts(_records(path))
 
+    @staticmethod
+    def _require_fresh_turns(groups: Sequence[Sequence[Mapping[str, Any]]]) -> None:
+        for records in groups:
+            turns = {
+                str(record["payload"]["turn_id"])
+                for record in records
+                if record.get("type") == "event_msg"
+                and isinstance(record.get("payload"), Mapping)
+                and record["payload"].get("type") == "task_started"
+                and _text(record["payload"].get("turn_id"))
+            }
+            contexts = [
+                record for record in records if record.get("type") == "turn_context"
+            ]
+            pairs = {
+                (_codex_model(record), _codex_effort(record)) for record in contexts
+            }
+            if len(turns) > 1 or len(pairs) > 1:
+                raise _delegated_children_unreadable(
+                    "protected owner continued beyond its original native turn/pair"
+                )
+
+    def read_verifier(self, path: Path) -> Mapping[str, Any]:
+        # Retained historical root transcripts remain readable; a generated
+        # launch wrapper attests one fresh protected turn, never a resumed one.
+        if _codex_result_manifest(_records(path)) is not None:
+            self._require_fresh_turns(self._record_groups(path))
+        return super().read_verifier(path)
+
     def _validate_groups(
         self,
         groups: Sequence[Sequence[Mapping[str, Any]]],
         coordinates: frozenset[str],
     ) -> None:
-        if WRITER_COORDINATE not in coordinates or len(groups) == 1:
+        if WRITER_COORDINATE not in coordinates:
+            self._require_fresh_turns(groups[1:])
+        if len(groups) == 1:
             return
-        for records in groups:
+        checked = groups if WRITER_COORDINATE in coordinates else groups[1:]
+        for records in checked:
+            if WRITER_COORDINATE not in coordinates:
+                contexts = [
+                    record.get("payload", {})
+                    for record in records
+                    if record.get("type") == "turn_context"
+                ]
+                if not contexts or any(
+                    context.get("approval_policy") != "never"
+                    or _nested(context, "sandbox_policy", "type") != "read-only"
+                    for context in contexts
+                ):
+                    raise _delegated_children_unreadable(
+                        "protected helper does not prove read-only sandbox and never approval"
+                    )
+            launch = self._launch(records)
+            if not all(
+                launch.get(key)
+                for key in ("accepted_model", "accepted_effort", "no_history_run_id")
+            ):
+                raise _delegated_children_unreadable(
+                    "child has no accepted model/effort pair"
+                )
             if not _codex_rollout_writers(records):
                 owner, _ = _codex_session(records)
                 raise _delegated_children_unreadable(

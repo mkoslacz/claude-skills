@@ -1,0 +1,13 @@
+{
+  "kind": "activation-boundary-observation",
+  "candidate_branch": "codex/protected-verification",
+  "original_head": "0599bf14d57eb9c3f779e7c6234509ba9af4d47e",
+  "original_status": "?? docs/learnings/session-learnings-20260926-0855-asystent-remainder-cost.md\n",
+  "installed_review_cycle_path": "/Users/botmateusz/workspaces/claude/claude-skills/review-cycle/SKILL.md",
+  "installed_review_cycle_sha256": "ae0eecf07d9eb77f52f3dec85c77b883e8971191ed1d61eebbffc44586b0e042",
+  "original_review_cycle_sha256": "ae0eecf07d9eb77f52f3dec85c77b883e8971191ed1d61eebbffc44586b0e042",
+  "candidate_review_cycle_sha256": "1f7932fcb5212bf4a9b3619a578e775eba2e34b5562f1b20f1b6360590332c2f",
+  "activation_performed": false,
+  "asystent_head": "b1824f7009493a3a78d62c565c319a346eee47ab",
+  "asystent_status": ""
+}

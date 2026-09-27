@@ -1,0 +1,31 @@
+.{"threadId": "thread-fixture"}
+{"threadId": "thread-fixture", "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmpwgmkjudq/fresh-runtime/rollout.jsonl", "status": "completed", "children": [], "protected_evidence": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-b7qa6dvk", "admission_established": true}
+.{"threadId": "thread-fixture"}
+{"threadId": "thread-fixture", "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmpqw6c9g_i/fresh-runtime/rollout.jsonl", "status": "completed", "children": [], "protected_evidence": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-lflg2cr1", "admission_established": true}
+.........{"threadId": "thread-fixture"}
+{"threadId": "thread-fixture", "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmp1ac0abqt/fresh-runtime/rollout.jsonl", "status": "completed", "children": [], "protected_evidence": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-xcmd9_vc", "admission_established": true}
+..{"threadId": "thread-fixture"}
+{"threadId": "thread-fixture", "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmply7yzct7/fresh-runtime/rollout.jsonl", "status": "completed", "children": [], "protected_evidence": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-v_1dxvry", "admission_established": true}
+..{"threadId": "thread-fixture"}
+{"threadId": "thread-fixture", "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmph3cvrs0e/fresh-runtime/rollout.jsonl", "status": "completed", "children": [], "protected_evidence": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-swyrt6c6", "admission_established": true}
+.{"threadId": "thread-fixture"}
+{"threadId": "thread-fixture", "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmpz4xe79um/fresh-runtime/rollout.jsonl", "status": "completed", "children": [], "protected_evidence": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-gqbdihjk", "admission_established": true}
+...........{"threadId": "thread-fixture"}
+{"threadId": "thread-fixture", "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmpidll7j00/fresh-runtime/rollout.jsonl", "status": "completed", "children": [], "protected_evidence": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-gdmjk17l", "admission_established": true}
+.{"threadId": "thread-fixture"}
+{"threadId": "thread-fixture", "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmpjuk0w65q/fresh-runtime/rollout.jsonl", "status": "completed", "children": [], "protected_evidence": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-e3lar909", "admission_established": true}
+..{"threadId": "thread-fixture"}
+{"threadId": "thread-fixture", "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmplbxckxxk/fresh-runtime/rollout.jsonl", "status": "completed", "children": [], "protected_evidence": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-tho44e19", "admission_established": true}
+..{"threadId": "thread-fixture"}
+{"threadId": "thread-fixture", "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmpg685g7u_/fresh-runtime/rollout.jsonl", "status": "completed", "children": [], "protected_evidence": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-c5kx5th2", "admission_established": true}
+.{"threadId": "thread-fixture"}
+{"threadId": "thread-fixture", "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmpugy_63yi/fresh-runtime/rollout.jsonl", "status": "completed", "children": [], "protected_evidence": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-tqpf3ubk", "admission_established": true}
+..{"threadId": "thread-fixture"}
+{"threadId": "thread-fixture", "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmpn4y5ckla/fresh-runtime/rollout.jsonl", "status": "completed", "children": [], "protected_evidence": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-w8ibfzr4", "admission_established": true}
+.{"threadId": "thread-fixture"}
+{"threadId": "thread-fixture", "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/tmp093xrow7/fresh-runtime/rollout.jsonl", "status": "completed", "children": [], "protected_evidence": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-wzbcqsn7", "admission_established": true}
+..........................................................................................................................................................................................................................................
+----------------------------------------------------------------------
+Ran 270 tests in 290.997s
+
+OK

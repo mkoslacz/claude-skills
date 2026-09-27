@@ -7,6 +7,7 @@ This module never runs a Read how, launches a reviewer, commits, or closes work.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import sys
 from collections.abc import Mapping, Sequence
@@ -29,10 +30,15 @@ from tools.pre_admission_report import (
     selects_pre_admission_blocked_form,
 )
 from tools.protected_runtime_record import (
+    ENVELOPE_FIELDS,
     ProtectedAdmissionError,
     RuntimeCostReceiptError,
+    _duplicate_free,
+    _reject_constant,
     canonical_json,
+    parse_canonical_json,
     produce_runtime_cost_receipt,
+    validate_record,
     validate_record_bytes,
     validate_runtime_cost_receipt,
 )
@@ -40,6 +46,9 @@ from tools.protected_runtime_record import (
 SCHEMA = "mechanical-report-v1"
 ROLES = ("implementation", "verification", "outcome", "source", "decision")
 ADMISSION_HEADING = "## Protected independent admission"
+PROTECTED_ENVELOPE_FIELD = re.compile(
+    r"^\s*-\s+\*\*Protected admission:?\*\*\s*(?P<value>.*)$", re.IGNORECASE
+)
 COST_HEADING = "Runtime cost receipt"
 LIMITATION = (
     "Mechanical validity does not prove expected-effect admissibility. The author "
@@ -166,6 +175,114 @@ def _field(lines: Sequence[str], label: str, *, bold: bool = True) -> str | None
     prefix = f"- **{label}:** " if bold else f"- {label}: "
     values = [line[len(prefix) :].strip() for line in lines if line.startswith(prefix)]
     return values[0] if len(values) == 1 else None
+
+
+def _protected_envelope_fields(text: str) -> list[tuple[int, str]]:
+    """Locate the current report field without admitting quoted/hidden examples."""
+    _source, visible, quoted = _guard()._reader_visible(text)
+    lines = ["" if index in quoted else line for index, line in enumerate(visible)]
+    starts = [i for i, line in enumerate(lines) if line == "## Verification moment"]
+    if len(starts) != 1:
+        return []
+    start = starts[0] + 1
+    end = next(
+        (i for i in range(start, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    return [
+        (index, match["value"].strip())
+        for index in range(start, end)
+        if (match := PROTECTED_ENVELOPE_FIELD.fullmatch(lines[index]))
+    ]
+
+
+def current_protected_envelope(text: str) -> Mapping[str, str] | None:
+    """Read the existing complete JSON or six backticked key=value grammar.
+
+    This is shared with the staged report reader. A marker, loose value-only
+    code spans, duplicate keys or incomplete identities never constitute a binding.
+    """
+    fields = _protected_envelope_fields(text)
+    if len(fields) != 1:
+        return None
+    value = fields[0][1]
+    candidate = value[1:-1] if value.startswith("`") and value.endswith("`") else value
+    try:
+        decoded = json.loads(
+            candidate,
+            object_pairs_hook=_duplicate_free,
+            parse_constant=_reject_constant,
+        )
+    except ValueError:
+        decoded = None
+    if isinstance(decoded, Mapping):
+        bindings = {field: decoded.get(field) for field in ENVELOPE_FIELDS}
+        if all(isinstance(item, str) and item.strip() for item in bindings.values()):
+            return {field: str(item) for field, item in bindings.items()}
+    clauses: dict[str, str] = {}
+    for fragment in re.findall(r"`([^`\r\n]+)`", value):
+        field, separator, item = fragment.strip().partition("=")
+        if separator and field in ENVELOPE_FIELDS:
+            if field in clauses or not item.strip():
+                return None
+            clauses[field] = item.strip()
+    return clauses if set(clauses) == set(ENVELOPE_FIELDS) else None
+
+
+def protected_envelope_value(
+    record: Mapping[str, Any], *, root: Path | None = None
+) -> str:
+    """Render only machine identities from the authentic admission object's facts."""
+    errors = validate_record(record, root=root)
+    if errors:
+        raise DraftError("; ".join(errors))
+    receipt = record["direct_launch_receipt"]
+    envelope = {
+        "resolved_model": record["verifier_resolved_model"],
+        "resolved_effort": record["verifier_resolved_effort"],
+        **{field: receipt[field] for field in ENVELOPE_FIELDS[2:]},
+    }
+    if any(any(c in str(value) for c in "`\r\n") for value in envelope.values()):
+        raise DraftError(
+            "protected admission identity cannot be rendered as a code span"
+        )
+    return "; ".join(f"`{field}={envelope[field]}`" for field in ENVELOPE_FIELDS)
+
+
+def bind_admission_envelope(
+    text: str, *, record: Mapping[str, Any], root: Path | None = None
+) -> str:
+    """Replace one machine metadata field, preserving every other authored byte.
+
+    The supplied native object must already occur verbatim in the report; this
+    neither creates nor changes an admission receipt, measurement or verdict.
+    Keep the original draft as provenance and run ordinary preflight afterward.
+    """
+    if "\r" in text:
+        raise DraftError("admission metadata binding requires LF report bytes")
+    payload, errors = admission_payload(text)
+    if payload is None or errors:
+        raise DraftError("; ".join(errors))
+    if parse_canonical_json(payload) != record:
+        raise DraftError("supplied native admission differs from the report record")
+    errors = validate_record(record, root=root)
+    if errors:
+        raise DraftError("; ".join(errors))
+    if _receipt_fenced(text):
+        raise DraftError("bind admission metadata before generating the cost receipt")
+    fields = _protected_envelope_fields(text)
+    if len(fields) != 1:
+        raise DraftError("expected exactly one current Protected admission field")
+    lines = text.splitlines(keepends=True)
+    index = fields[0][0]
+    original = lines[index]
+    ending = "\n" if original.endswith("\n") else ""
+    lines[index] = (
+        "- **Protected admission:** "
+        + protected_envelope_value(record, root=root)
+        + ending
+    )
+    return "".join(lines)
 
 
 def _tuple(value: str) -> list[str]:
@@ -770,7 +887,11 @@ def draft_errors(
             match = re.match(r"`?([0-9a-f]{40})(?:`|\s|$)", commit or "")
             errors.extend(
                 validate_record_bytes(
-                    payload, admitted_head=match[1] if match else None, root=root
+                    payload,
+                    admitted_head=match[1] if match else None,
+                    full_envelope=current_protected_envelope(text),
+                    require_envelope=role == "verification",
+                    root=root,
                 )
             )
     carries_receipt = _receipt_fenced(text) or f"## {COST_HEADING}" in headings
@@ -1170,6 +1291,18 @@ def render_draft(
                     "Source reports differs from the supplied authoritative source-report tuple"
                 )
             fields["Source reports"] = expected_reports
+            if "admission" in facts:
+                if not isinstance(facts["admission"], Mapping):
+                    raise DraftError("admission must be the producer's JSON object")
+                generated = protected_envelope_value(facts["admission"], root=root)
+                if (
+                    "Protected admission" in fields
+                    and fields["Protected admission"] != generated
+                ):
+                    raise DraftError(
+                        "Protected admission field differs from its native record"
+                    )
+                fields["Protected admission"] = generated
         bodies[heading] = {"fields": fields}
     lines = [f"# {_line(facts.get('title'))}", "", f"**Source:** {source}"]
     if "delivery_round" in facts:

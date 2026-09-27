@@ -1,0 +1,24 @@
+{
+  "argv": [
+    "/usr/local/opt/python@3.14/bin/python3.14",
+    "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tools/round_close.py",
+    "preflight",
+    "--root",
+    "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product",
+    "--draft",
+    "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-i36ta6rj/report-draft-4.md",
+    "--artifact-path",
+    "docs/impl-guides/fixture-guide-verify-report-20260927-2233.md",
+    "--role",
+    "verification",
+    "--source-report",
+    "docs/audits/fixture-source.md"
+  ],
+  "started_at": "2026-09-27T20:42:19.910161+00:00",
+  "completed_at": "2026-09-27T20:42:21.701285+00:00",
+  "returncode": 0,
+  "stdout": "{\"errors\":[],\"limitation\":\"Mechanical validity does not prove expected-effect admissibility. The author must execute the exact Read how and demonstrate discrimination; independent review, ordinary EFF findings and closure rules remain unchanged.\",\"mechanically_valid\":true,\"schema\":\"report-preflight-v1\"}\n",
+  "stderr": "",
+  "draft_sha256": "3f46c31889f531dd683cfac22a7f543892c40d5e07594cddf4b0bd692b2956d7",
+  "artifact_path": "docs/impl-guides/fixture-guide-verify-report-20260927-2233.md"
+}

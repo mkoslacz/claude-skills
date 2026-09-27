@@ -150,7 +150,13 @@ class AdmissionBroker:
         )
         self.workspace.mark_admitted()
         self.workspace.save_evidence("admission.json", json.loads(record))
-        self.admission = {"state": state, "record": json.loads(record)}
+        from tools.report_preflight import protected_envelope_value
+
+        self.admission = {
+            "state": state,
+            "record": json.loads(record),
+            "report_envelope": protected_envelope_value(json.loads(record), root=root),
+        }
         return self.admission
 
     def request(self, method: str, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -263,7 +269,7 @@ def launch(args: argparse.Namespace, argv: list[str]) -> int:
         )
     if args.enable or args.config:
         raise ValueError(
-            "PROTECTED_CHILDREN_REFUSED: independent protected owner is a single fresh thread"
+            "PROTECTED_CHILDREN_REFUSED: operator child/config overrides are outside generated protected dispatch"
         )
     # A supplied payload is still checked in full, before allocating runtime or evidence.
     if (

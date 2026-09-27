@@ -20,7 +20,6 @@ from unittest.mock import patch
 from tests.test_asystent_round14_flow import PREFIX, SOURCE_ROOT, TOOLKIT
 from tests.test_launch_preconditions import launch_fixture
 from tests import test_terminal_owner as terminal_tests
-from tests.test_codex_thread import SOCKET_NAME
 from tools import round_close, terminal_owner
 from tools.round_close import canonical_ref
 from tools.worker_terminal_record import collect_receipts
@@ -171,34 +170,37 @@ class AsystentRound18ReplanTests(unittest.TestCase):
 class AsystentRound18TerminalTests(unittest.TestCase):
     """The public terminal owner over the exact bytes; the owner transport is a fake."""
 
-    def dispatch(self) -> tuple[dict, object]:
-        # Each public step replays the exact 18-round history before its socket
-        # call, longer than the fake daemon's accept bound, so the fake native
-        # daemon starts only when the transport step itself begins.
-        servers: list[terminal_tests.TerminalServer] = []
-        real = round_close.run_step
+    # Reuse the account-free fresh stdio fixture, including generated admission
+    # and accepted native parameters. The exact eighteen-round source stays in
+    # its disposable clone; sandbox capabilities are tested independently.
+    codex_fixture = terminal_tests.TerminalOwnerTests.codex_fixture
+
+    def dispatch(self) -> tuple[dict, list[dict]]:
+        native_steps = self.codex_fixture()
 
         def steps(step, argv, *, cwd=None):
             if step == "terminal/gate":
                 return "fixture staged-role gate passed"
-            if step == "terminal/launch":
-                # The launch step replays the whole history before it connects,
-                # which alone outlasts the default 30 s accept bound on this host.
-                server = terminal_tests.TerminalServer(self.records, accept_timeout=600)
-                server.result = self.result
-                servers.append(server)
-            return real(step, argv, cwd=cwd)
+            return native_steps(step, argv, cwd=cwd)
 
         with patch.object(round_close, "run_step", side_effect=steps):
-            result = terminal_owner.launch(
-                self.context,
-                socket=str((self.records / SOCKET_NAME).resolve()),
-                timeout=1800,
-            )
-        self.assertEqual(1, len(servers))
-        servers[0].worker.join(2)
-        self.assertEqual([], servers[0].errors)
-        return result, servers[0]
+            # Admission replays the full retained history; preserve this
+            # historical fixture's bound rather than the tiny fixture's 30 s.
+            result = terminal_owner.launch(self.context, timeout=1800)
+        messages = [
+            json.loads(line)
+            for line in (self.binary.parent / "fresh-messages.jsonl")
+            .read_text()
+            .splitlines()
+        ]
+        admissions = [
+            row for row in messages if row.get("id") == "tool-0" and "result" in row
+        ]
+        self.assertEqual(1, len(admissions))
+        self.assertTrue(admissions[0]["result"]["success"], admissions)
+        admitted = json.loads(admissions[0]["result"]["contentItems"][0]["text"])
+        self.assertEqual("thread-fixture", admitted["state"]["execution_owner"])
+        return result, messages
 
     def test_public_terminal_attests_bound_eighteen_over_the_real_replan(self):
         case = AsystentRound18ReplanTests()

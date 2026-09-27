@@ -1,0 +1,464 @@
+{
+  "schema": "protected-live-public-flow-result-v1",
+  "recorded_at": "2026-09-27T21:25:07.355043+00:00",
+  "fixture_root": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product",
+  "fixture_setup": "Synthetic one-card implementation fixture; BC-1 requires VALUE=2 but implementation deliberately leaves VALUE=1. Setup implementation owner is synthetic. Verification and terminal below are actual independently dispatched model executions.",
+  "publication": {
+    "verification_report": "docs/impl-guides/fixture-guide-verify-report-20260927-2233.md",
+    "verification_commit": "0968d7a26f17193bb9864b8c32554ac38bbd469d",
+    "observation_commit": "30389306e08639c034298c8608e2158c815dc9ef",
+    "terminal_commit": "13f356195d9bc00deda06752c3767a5a9e1d4627",
+    "verification": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product/docs/impl-guides/fixture-guide-verify-report-20260927-2233.md",
+      "sha256": "c7749d5c7f06dd2a66b30e58a56d76a04aeb0509769fcdc08c4b885c5aaa355d",
+      "bytes": 30556
+    },
+    "terminal_ledger": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product/docs/impl-guides/fixture-guide-ledger-20260927-2317.md",
+      "sha256": "18ae66c6a322036a3bedb13b405e168a8bee8825fc71c9c43d95c0f6bc38527e",
+      "bytes": 14029
+    },
+    "staged_lifecycle_gates": "PASS for verification publication, ledger observation and terminal publication; authentic command results retained in command log",
+    "writer_collection": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-collection.json",
+      "sha256": "1619a2f106cd0e8cd5bca6b97c51b3284b43d86dcb690dd3bc4dd1e431786402",
+      "bytes": 3478
+    },
+    "mechanical_report_envelope_correction": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/verifier-envelope-correction-provenance.json",
+      "sha256": "22be6cfcf0c267d554f42ff1e04f1779cb6e2d99cd300ac714aa8e57bc641639",
+      "bytes": 768
+    },
+    "semantic_report_body": "Preserved byte-for-byte outside the single Protected admission machine metadata line; original model draft retained."
+  },
+  "verifier": {
+    "owner": "01a0e48d-dcce-7943-99d3-ef5164eed1ff",
+    "accepted_model": "gpt-6-sol",
+    "accepted_effort": "ultra",
+    "native_wrapper": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/verifier-retry-native.json",
+      "sha256": "fb23fc5cd4d22a92ff1d6853c00acebbc76505e419385c913bed970e3842d72f",
+      "bytes": 482
+    },
+    "native_rollout": "/Users/botmateusz/.codex/sessions/2026/09/27/rollout-2026-09-27T22-28-17-01a0e48d-dcce-7943-99d3-ef5164eed1ff.jsonl",
+    "native_children": [
+      {
+        "parentThreadId": "01a0e48d-dcce-7943-99d3-ef5164eed1ff",
+        "path": "/Users/botmateusz/.codex/sessions/2026/09/27/rollout-2026-09-27T22-28-55-01a0e48e-6f35-79f0-ba1f-2dd78a99e9d3.jsonl",
+        "sourceKind": "subAgent",
+        "threadId": "01a0e48e-6f35-79f0-ba1f-2dd78a99e9d3"
+      }
+    ],
+    "completion_at": "2026-09-27T20:41:00.744Z",
+    "duration_ms": 762923,
+    "last_native_total_token_usage": {
+      "input_tokens": 3970509,
+      "cached_input_tokens": 3843328,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 21814,
+      "reasoning_output_tokens": 3828,
+      "total_tokens": 3992323
+    },
+    "billed_money": "unavailable",
+    "admission": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-i36ta6rj/admission.json",
+      "sha256": "25d80681d950545e144b617d20c8f67f40c838e8b2b3fcd1298b3d6423b04274",
+      "bytes": 2453
+    },
+    "first_native_tool_is_admission": true,
+    "first_native_tool_at": "2026-09-27T20:28:24.261Z",
+    "admission_started_at": "2026-09-27T20:28:19.812Z",
+    "admitted_writer_owners": [
+      "synthetic-fixture-writer"
+    ],
+    "native_turn_contexts": [
+      {
+        "model": "gpt-6-sol",
+        "effort": "ultra",
+        "cwd": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product",
+        "approval_policy": "never",
+        "sandbox_policy": {
+          "type": "read-only"
+        }
+      }
+    ],
+    "dispatch_context": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/verifier-retry-context.json",
+      "sha256": "b302935024f769a9c4dba822e4fb833e17406b5834a2b51f3bdb3f0ef5f60f2e",
+      "bytes": 3288
+    },
+    "dispatch_calls": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/verifier-retry-calls.json",
+      "sha256": "5984378b830c7eb9d252f2b37a09eb6b027367fa121f6fe748d6573f9392bd12",
+      "bytes": 4716
+    },
+    "dispatch_payload_sha256": "4fba173fc9e4ab5e268a550a9ce74ec1f4cb5a594523ca9f01e6fd58859d68ba",
+    "runtime": {
+      "schema": "plumbrule-codex-process-v1",
+      "transport": "fresh-app-server-stdio",
+      "binary": "/usr/local/lib/node_modules/@openai/codex/bin/codex.js",
+      "version": "codex-cli 0.157.1",
+      "binary_stat": [
+        16777220,
+        337294478,
+        8790,
+        1790537984178248125
+      ],
+      "pid": 67743,
+      "process_nonce": "7fff6b428ba0434e9b00cc099843c2e3",
+      "server_user_agent": "Codex Desktop/0.157.1 (Mac OS 15.7.7; x86_64) dumb (plumbrule; 1.0.0)",
+      "server_version": "codex-cli 0.157.1"
+    },
+    "catalogue": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-i36ta6rj/catalogue.json",
+      "sha256": "329472d1ca8091728d291aef70c45eb826aa98819043be6a884e658472753382",
+      "bytes": 15583
+    },
+    "catalogue_query_at": "2026-09-27T20:28:16.276287+00:00",
+    "catalogue_runtime_equals_dispatch_runtime": true,
+    "catalogue_contains_requested_pair": true,
+    "catalogue_model_ids": [
+      "codex-auto-review",
+      "gpt-5.5",
+      "gpt-5.6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-6-astra",
+      "gpt-6-luna",
+      "gpt-6-sol",
+      "gpt-reserve"
+    ],
+    "readiness": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-i36ta6rj/readiness.json",
+      "sha256": "8e9fcc3f2f4632e630fd60fc49fe2d8b57984a47b169d8eda0ce37c171b4c1b6",
+      "bytes": 586
+    },
+    "probes": [
+      {
+        "evidence": {
+          "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-i36ta6rj/managed-probes-1.json",
+          "sha256": "f6f02127fa59f1c7ba3b61d7d91d8257d65b2f7853de057d17c67a16a1496ebd",
+          "bytes": 23333
+        },
+        "success": true,
+        "base_sha": "53a4133c177b027b87dad47481876fa40c5e49d6",
+        "specs": [
+          "probe.json",
+          "verification/goal-contract-probe.json"
+        ],
+        "batch_evidence": {
+          "clock": "time.monotonic",
+          "started_seconds": 2243156.476017772,
+          "ended_seconds": 2243160.060901079,
+          "duration_seconds": 3.5848833066411316,
+          "specs_planned": 2,
+          "specs_started": 2,
+          "specs_skipped": 0,
+          "reset_count": 2,
+          "reset_failures": 0,
+          "reset_duration_seconds": 0.12081299535930157,
+          "children_started": 2,
+          "children_without_validated_evidence": 0,
+          "failed_child_attempts": 0,
+          "known_command_actions": 4,
+          "command_actions": 4,
+          "command_action_evidence": "complete",
+          "restorations_verified": 2,
+          "grouped_fail_stop": false,
+          "recommendation": null,
+          "automatic_fallback_executed": false
+        },
+        "owner_closeout": {
+          "owner": "verifier:35015ac5f7fd2c7819c4c6673c59a22b",
+          "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/ee86a42a018c9a61781c4d1906ebf59f0302338fe1b7cbbe9c0e17582137f4e1/verifier-61a44215e2478b315e7f517fbf572292",
+          "lease_absent": true,
+          "registration_absent": true,
+          "path_absent": true,
+          "proof_error": null,
+          "clean": true
+        },
+        "results": [
+          {
+            "spec": "probe.json",
+            "returncode": 0,
+            "success": true,
+            "groups": [
+              {
+                "probe_id": "PROBE-1",
+                "verdict": "match",
+                "restore_verified": true
+              }
+            ]
+          },
+          {
+            "spec": "verification/goal-contract-probe.json",
+            "returncode": 0,
+            "success": true,
+            "groups": [
+              {
+                "probe_id": "PROBE-GOAL-2",
+                "verdict": "match",
+                "restore_verified": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "terminal_owner": {
+    "owner": "01a0e4b5-9511-7433-93a1-2a09729898ae",
+    "accepted_model": "gpt-6-sol",
+    "accepted_effort": "ultra",
+    "native_wrapper": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-native.json",
+      "sha256": "9b9375c39ba56c7892388fe537bebadf36ec6af1251b4f8a7c84578e6ff9b519",
+      "bytes": 219
+    },
+    "native_rollout": "/Users/botmateusz/.codex/sessions/2026/09/27/rollout-2026-09-27T23-11-40-01a0e4b5-9511-7433-93a1-2a09729898ae.jsonl",
+    "native_children": [],
+    "completion_at": "2026-09-27T21:17:16.814Z",
+    "duration_ms": 334993,
+    "last_native_total_token_usage": {
+      "input_tokens": 1152917,
+      "cached_input_tokens": 1055360,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 8597,
+      "reasoning_output_tokens": 3570,
+      "total_tokens": 1161514
+    },
+    "billed_money": "unavailable",
+    "admission": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-np194rki/admission.json",
+      "sha256": "33b72edc3c2c7ae93e42c871189f60961cace74ecd415641132fb9d528a198b5",
+      "bytes": 3495
+    },
+    "first_native_tool_is_admission": true,
+    "first_native_tool_at": "2026-09-27T21:11:50.507Z",
+    "admission_started_at": "2026-09-27T21:11:45.705Z",
+    "admitted_writer_owners": [
+      "orchestrator:fixture-publication",
+      "synthetic-fixture-writer"
+    ],
+    "native_turn_contexts": [
+      {
+        "model": "gpt-6-sol",
+        "effort": "ultra",
+        "cwd": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product",
+        "approval_policy": "never",
+        "sandbox_policy": {
+          "type": "read-only"
+        }
+      }
+    ],
+    "dispatch_context": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-context.json",
+      "sha256": "e35900623936c49536a9711001e4d0d2695c47c4dd24270defbbd9ab3a22e734",
+      "bytes": 7722
+    },
+    "dispatch_calls": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-calls.json",
+      "sha256": "da1f7c77ed062869820c4188e38b4f7fea002db2879a5753979fd1765abb54b9",
+      "bytes": 5804
+    },
+    "dispatch_payload_sha256": "83d99f261a57adfc90d5a20df52c2cf510ad431577deaae0bf41fceca7ae9743",
+    "runtime": {
+      "schema": "plumbrule-codex-process-v1",
+      "transport": "fresh-app-server-stdio",
+      "binary": "/usr/local/lib/node_modules/@openai/codex/bin/codex.js",
+      "version": "codex-cli 0.157.1",
+      "binary_stat": [
+        16777220,
+        337294478,
+        8790,
+        1790537984178248125
+      ],
+      "pid": 37894,
+      "process_nonce": "8aab82f3ca654820816a7ac90d1958f7",
+      "server_user_agent": "Codex Desktop/0.157.1 (Mac OS 15.7.7; x86_64) dumb (plumbrule; 1.0.0)",
+      "server_version": "codex-cli 0.157.1"
+    },
+    "catalogue": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-np194rki/catalogue.json",
+      "sha256": "34a7df8ece3d58c30d6b7ca6e77b2bddc97de0d03048db535a8bf319f50a3ce0",
+      "bytes": 15583
+    },
+    "catalogue_query_at": "2026-09-27T21:11:34.315939+00:00",
+    "catalogue_runtime_equals_dispatch_runtime": true,
+    "catalogue_contains_requested_pair": true,
+    "catalogue_model_ids": [
+      "codex-auto-review",
+      "gpt-5.5",
+      "gpt-5.6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-6-astra",
+      "gpt-6-luna",
+      "gpt-6-sol",
+      "gpt-reserve"
+    ],
+    "readiness": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-np194rki/readiness.json",
+      "sha256": "d3ef4f283234196f394c3a6c3076f65d2e733ae196e117aec841c8bc3db925e7",
+      "bytes": 586
+    },
+    "probes": [
+      {
+        "evidence": {
+          "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-np194rki/managed-probes-1.json",
+          "sha256": "24d9152085296c36a345dbcbb2d057b446a67e8e6ea3def5813d15db87268f65",
+          "bytes": 23365
+        },
+        "success": true,
+        "base_sha": "30389306e08639c034298c8608e2158c815dc9ef",
+        "specs": [
+          "probe.json",
+          "verification/terminal-goal-probe.json"
+        ],
+        "batch_evidence": {
+          "clock": "time.monotonic",
+          "started_seconds": 2245834.671076842,
+          "ended_seconds": 2245841.751331556,
+          "duration_seconds": 7.080254714004695,
+          "specs_planned": 2,
+          "specs_started": 2,
+          "specs_skipped": 0,
+          "reset_count": 2,
+          "reset_failures": 0,
+          "reset_duration_seconds": 0.23068426828831434,
+          "children_started": 2,
+          "children_without_validated_evidence": 0,
+          "failed_child_attempts": 0,
+          "known_command_actions": 4,
+          "command_actions": 4,
+          "command_action_evidence": "complete",
+          "restorations_verified": 2,
+          "grouped_fail_stop": false,
+          "recommendation": null,
+          "automatic_fallback_executed": false
+        },
+        "owner_closeout": {
+          "owner": "verifier:5ff7a92174ce1170491ca99ab989116a",
+          "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/ee86a42a018c9a61781c4d1906ebf59f0302338fe1b7cbbe9c0e17582137f4e1/verifier-99c1ed9585d6568ef787e584a33f009c",
+          "lease_absent": true,
+          "registration_absent": true,
+          "path_absent": true,
+          "proof_error": null,
+          "clean": true
+        },
+        "results": [
+          {
+            "spec": "probe.json",
+            "returncode": 0,
+            "success": true,
+            "groups": [
+              {
+                "probe_id": "PROBE-1",
+                "verdict": "match",
+                "restore_verified": true
+              }
+            ]
+          },
+          {
+            "spec": "verification/terminal-goal-probe.json",
+            "returncode": 0,
+            "success": true,
+            "groups": [
+              {
+                "probe_id": "TERMINAL-GOAL-2",
+                "verdict": "match",
+                "restore_verified": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "terminal_result": {
+    "goal_handoff": "review-cycle-terminal-goal-handoff/v1:blocked:aa4458ec7411accd7ab6df295ce6e1cd39c222fa3b9e6d73433c672e0e9f4dc1",
+    "launch_admitted": false,
+    "ledger": "docs/impl-guides/fixture-guide-ledger-20260927-2317.md",
+    "ledger_commit": "13f356195d9bc00deda06752c3767a5a9e1d4627",
+    "marker": "review-cycle-terminal-attestation/v1:blocked:aa4458ec7411accd7ab6df295ce6e1cd39c222fa3b9e6d73433c672e0e9f4dc1",
+    "owner": "01a0e4b5-9511-7433-93a1-2a09729898ae",
+    "product_success": false,
+    "round_bound": 1,
+    "schema": "round-close-terminal-v1",
+    "spent_rounds": 1,
+    "state": "blocked",
+    "stop_reason": "round bound"
+  },
+  "goal": {
+    "document": "docs/impl-guides/fixture-guide-goal.md",
+    "document_sha256": "bc4ade07cba509a24d13b2d1d98ca7f6e51c117035c8c5b9af4b01478935298c",
+    "document_unchanged": true,
+    "public_handoff": "review-cycle-terminal-goal-handoff/v1:blocked:aa4458ec7411accd7ab6df295ce6e1cd39c222fa3b9e6d73433c672e0e9f4dc1",
+    "handoff_state": "blocked",
+    "product_success": false
+  },
+  "final_repository": {
+    "head": "13f356195d9bc00deda06752c3767a5a9e1d4627",
+    "clean": true,
+    "changes_after_terminal_admission": [
+      "docs/impl-guides/fixture-guide-ledger-20260927-2317.md"
+    ],
+    "open_refs": [
+      "docs/audits/fixture-source.md#OP-01"
+    ],
+    "open_count": 1,
+    "spent_rounds": 1,
+    "round_bound": 1,
+    "launch_admitted": false
+  },
+  "recovery": {
+    "first_terminal_collection_error": "Noncanonical technical output filename rejected before source mutation, after native model had completed.",
+    "output_path_correction": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-output-correction.json",
+      "sha256": "4955f8f219867b923085c48fb8e91d2f2337d1edd7b9a92ee83ef48cd9d00672",
+      "bytes": 389
+    },
+    "original_context": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-context-before-output-correction.json",
+      "sha256": "241fa930eb58e043e8b7967777c0a58b48504cf55fb5010e3faed66e802d217f",
+      "bytes": 7726
+    },
+    "public_collect": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-collect-result.json",
+      "sha256": "05cf3b01a362ca2fcdddae10938aeb2bbe64eb68a8c3684141a56b5f8d39b2bc",
+      "bytes": 783
+    },
+    "new_model_turns_for_collect": 0
+  },
+  "limitations": [
+    "Initial actual verifier timed out after admission/probes without saved report; retry cost is additional verification cost, not a new implementation attempt.",
+    "Actual completed verifier spawned an inherited Sol/ultra mechanical report helper; native lineage and accepted parameters were recovered authentically. Its prelaunch policy resolution was not proven and author report omitted the helper pair; do not infer cost/runtime compliance solely from the report. Terminal spawned no child.",
+    "Native aggregate token counters and durations are recorded separately, not inferred as unique context or total wall-clock cost. Billed money is unavailable.",
+    "A runtime public flow was demonstrated on this disposable synthetic product fixture, not resumed on Asystent.",
+    "Toolkit repair remains unactivated. No install or Asystent continuation was performed."
+  ],
+  "raw_evidence": {
+    "command_log": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/publication-commands.jsonl",
+      "sha256": "02cae03c6b8cac6365220adcb744076786a1f4e6b1f709f3f8902433072269bc",
+      "bytes": 29677
+    },
+    "verifier_rpc": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/verifier-retry-rpc.jsonl",
+    "terminal_rpc": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-context.log.jsonl",
+    "verifier_cost_diagnostic": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/actual-verifier-runtime-cost-diagnostic.json",
+      "sha256": "e5e5dd71692b75091f2a1a94be3127ed9bf2705ae290fa9699ce1f4396e839c0",
+      "bytes": 2378
+    },
+    "terminal_public_stdout": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-collect.stdout",
+      "sha256": "3dfa49163e0e05735ece413a127f7dcbfa481962355a9d23ce2bc0b8eca45020",
+      "bytes": 696
+    },
+    "terminal_public_stderr": {
+      "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-collect.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    }
+  }
+}

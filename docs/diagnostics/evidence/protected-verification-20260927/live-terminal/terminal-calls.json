@@ -1,0 +1,131 @@
+[
+  {
+    "runtime": "codex",
+    "record": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-native.json",
+    "catalogue": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-np194rki/catalogue.json",
+    "argv": [
+      "/usr/local/opt/python@3.14/bin/python3.14",
+      "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tools/codex_thread.py",
+      "--cd",
+      "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product",
+      "--model",
+      "gpt-6-sol",
+      "--effort",
+      "ultra",
+      "--sandbox",
+      "read-only",
+      "--task-class",
+      "verification",
+      "--orchestrator-runtime",
+      "codex",
+      "--launch-context",
+      "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-context.json",
+      "--prompt-file",
+      "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-context.prompt.txt",
+      "--payload-binding",
+      "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-context.binding.json",
+      "--log",
+      "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-context.log.jsonl",
+      "--timeout",
+      "1200.0"
+    ],
+    "launcher": {
+      "argv": [
+        "/usr/local/opt/python@3.14/bin/python3.14",
+        "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tools/codex_thread.py",
+        "--cd",
+        "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product",
+        "--model",
+        "gpt-6-sol",
+        "--effort",
+        "ultra",
+        "--sandbox",
+        "read-only",
+        "--task-class",
+        "verification",
+        "--orchestrator-runtime",
+        "codex",
+        "--launch-context",
+        "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-context.json",
+        "--prompt-file",
+        "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-context.prompt.txt",
+        "--payload-binding",
+        "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-context.binding.json",
+        "--log",
+        "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-context.log.jsonl",
+        "--timeout",
+        "1200.0"
+      ],
+      "route": "app-server",
+      "binary": "/usr/local/lib/node_modules/@openai/codex/bin/codex.js",
+      "version": "codex-cli 0.157.1",
+      "fallback": null,
+      "execution_runtime": {
+        "schema": "plumbrule-codex-process-v1",
+        "transport": "fresh-app-server-stdio",
+        "binary": "/usr/local/lib/node_modules/@openai/codex/bin/codex.js",
+        "version": "codex-cli 0.157.1",
+        "binary_stat": [
+          16777220,
+          337294478,
+          8790,
+          1790537984178248125
+        ],
+        "pid": 37894,
+        "process_nonce": "8aab82f3ca654820816a7ac90d1958f7",
+        "server_user_agent": "Codex Desktop/0.157.1 (Mac OS 15.7.7; x86_64) dumb (plumbrule; 1.0.0)",
+        "server_version": "codex-cli 0.157.1"
+      }
+    },
+    "provenance": "verification",
+    "model": "gpt-6-sol",
+    "effort": "ultra",
+    "orchestrator_runtime": "codex",
+    "execution_runtime": "codex",
+    "dispatch_payload_binding": {
+      "envelope_sha256": "e6412a57daefede0fb94285fe8cc84507af8ee65003174b22a93a8f03b6c40d5",
+      "expected_base": "30389306e08639c034298c8608e2158c815dc9ef",
+      "instruction_sha256": "5563ccc280dfed676926af86372e6aaa25b85fd340584cf7944931cb6df2f3cf",
+      "native_message": "opaque",
+      "payload_bytes": 35974,
+      "payload_encoding": "plaintext-utf8",
+      "payload_sha256": "83d99f261a57adfc90d5a20df52c2cf510ad431577deaae0bf41fceca7ae9743",
+      "protocol_sha256": "86009530b2dad32c2c917aec63a71ac6d8bc68d9cc92cba0f919f17452659ee4",
+      "schema": "protected-payload-binding-v1",
+      "source_tuple": [
+        {
+          "bytes": 593,
+          "path": "docs/audits/fixture-source.md",
+          "sha256": "9e580027cc912cf51f34044f190aff244b7286e70d7df850af38bd746ea3fa52"
+        },
+        {
+          "bytes": 469,
+          "path": "docs/impl-guides/fixture-guide-goal.md",
+          "sha256": "bc4ade07cba509a24d13b2d1d98ca7f6e51c117035c8c5b9af4b01478935298c"
+        },
+        {
+          "bytes": 1076,
+          "path": "docs/impl-guides/fixture-guide-impl-report-20260927-2200.md",
+          "sha256": "a0705ef06574527a9767fced3d3ac4527d3dbe66ee4a43034e8565c900d19ce9"
+        },
+        {
+          "bytes": 1406,
+          "path": "docs/impl-guides/fixture-guide-ledger.md",
+          "sha256": "ce4aaf6b99d78a064fd327a577fabf9b69ddff6188e7c5bee2d75850257acd24"
+        },
+        {
+          "bytes": 30556,
+          "path": "docs/impl-guides/fixture-guide-verify-report-20260927-2233.md",
+          "sha256": "c7749d5c7f06dd2a66b30e58a56d76a04aeb0509769fcdc08c4b885c5aaa355d"
+        },
+        {
+          "bytes": 1219,
+          "path": "docs/impl-guides/fixture-guide.md",
+          "sha256": "d1fb224037096b47ed9cb9d4b87fbc1f47046e63e59bb5d0c7b435b0486657f9"
+        }
+      ],
+      "toolkit_root": "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills"
+    },
+    "calls": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-calls.json"
+  }
+]

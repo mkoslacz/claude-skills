@@ -587,8 +587,8 @@ installation refuses. Historical/native validators still read recorded catalogue
 ([model/list](https://learn.chatgpt.com/docs/app-server#list-models-modellist)).
 
 **The launch resolves the executable it runs.** Select the newest valid executable from `PATH` or
-the `CODEX_HOME` standalone, skipping the toolkit wrapper; PATH order breaks ties. Record resolved
-absolute path/version. `PLUMBRULE_CODEX_BINARY` optionally pins an exact path; an absent pin refuses.
+the `CODEX_HOME` standalone, skipping the toolkit wrapper; PATH order breaks ties. Log resolved
+absolute path/version. `PLUMBRULE_CODEX_BINARY` optionally pins an exact path; a missing target refuses.
 A newer npm outranks stale standalone. Fresh servers run that binary; catalogues bind to their
 process identity. Historical/foreign-process catalogues cannot establish live availability.
 Disk updates do not update daemon identity: observe its server version. Do not substitute

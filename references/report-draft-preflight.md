@@ -56,6 +56,25 @@ native receipts and gate logs once; pass their paths and compact diagnostics thr
 instead of printing entire reports or canonical JSON repeatedly. Use `durable_projection.py` for
 the existing compact presentation. Neither compact output nor a clean preflight closes work.
 
+## Native admission metadata
+
+The protected admission tool returns `report_envelope`, the six complete backticked `key=value`
+clauses derived from its native record. Copy that value verbatim into Verification moment's
+Protected admission field. Facts-based `draft` generates the same field from `admission`.
+Preflight and the staged reader bind all six identities to the unchanged JSON record.
+
+For an editable report whose machine field alone was misformatted:
+
+```text
+python3 <resolved-toolkit>/tools/round_close.py admission-envelope --root <target> --draft <original.md> --admission <native-admission.json>
+```
+
+Retain the original and save stdout as a new external draft. The command requires the supplied
+native object to equal the report's existing admission JSON; it replaces only the one machine
+metadata line and preserves every other byte. Re-run preflight and the publication gates.
+It refuses a cost-bound draft: bind admission metadata before generating a runtime cost receipt.
+It neither repairs semantic evidence nor creates or replaces a receipt.
+
 ## Runtime cost receipt for an authored report
 
 A report written from its skill's own template embeds the code-owned receipt while it is editable:

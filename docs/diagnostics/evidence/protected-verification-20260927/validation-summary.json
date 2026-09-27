@@ -1,0 +1,77 @@
+{
+  "kind": "repository-validation-summary",
+  "full_suite": {
+    "command": "ASYSTENT_REPRO_ROOT=/Users/botmateusz/workspaces/asystent-2 python3 tools/concurrent_test_run.py",
+    "tests": 4135,
+    "modules": 79,
+    "seconds": 946.7,
+    "initial_result": "one stale fixture failure, corrected and rerun",
+    "remaining_failures": 0,
+    "log": "full-suite.txt"
+  },
+  "targeted_after_final_changes": [
+    {
+      "modules": [
+        "tests.test_asystent_round14_flow"
+      ],
+      "tests": 1,
+      "seconds": 232.921,
+      "result": "PASS",
+      "log": "historical-round14-rerun.txt"
+    },
+    {
+      "modules": [
+        "tests.test_terminal_owner",
+        "tests.test_review_cycle_phase_contract"
+      ],
+      "tests": 270,
+      "seconds": 290.997,
+      "result": "PASS",
+      "log": "terminal-and-phase-rerun.txt"
+    }
+  ],
+  "coverage": [
+    {
+      "source": "references/finding_guard.py",
+      "minimum": 91,
+      "measured_percent": 93.66401158580739,
+      "result": "PASS"
+    },
+    {
+      "source": "tools/*",
+      "minimum": 83,
+      "measured_percent": 86.9755529685681,
+      "result": "PASS"
+    },
+    {
+      "source": "references/scratch_workspace.py",
+      "minimum": 83,
+      "measured_percent": 87.5923645320197,
+      "result": "PASS"
+    },
+    {
+      "source": "references/review-cycle-phase-contract.py",
+      "minimum": 85,
+      "measured_percent": 87.12509144111192,
+      "result": "PASS"
+    },
+    {
+      "source": "references/learning_report_guard.py",
+      "minimum": 95,
+      "measured_percent": 97.62845849802372,
+      "result": "PASS"
+    }
+  ],
+  "other_gates": {
+    "ruff_format": "PASS (263 files)",
+    "ruff_check": "PASS",
+    "mypy": "PASS (36 source files)",
+    "shellcheck_severity_error": "PASS",
+    "skill_payload_budget": "PASS; existing start-impl 12 B headroom notice unchanged",
+    "context_budget": "PASS, unchanged ceilings",
+    "finding_guard": "PASS, 1047 lifecycle artifacts, zero changed lifecycle artifacts",
+    "git_diff_check": "PASS"
+  },
+  "test_evidence_scope": "Fixtures and actual sandbox tests are distinct from the separately archived paid model runs. The final full suite predates the terminal filename preflight extraction; both affected whole modules were rerun afterward.",
+  "activation": "not performed"
+}

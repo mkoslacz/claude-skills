@@ -255,6 +255,10 @@ class ProtectedCodexGuardTests(unittest.TestCase):
                         "produce_record",
                         return_value='{"fixture":true}\n',
                     ),
+                    mock.patch(
+                        "tools.report_preflight.protected_envelope_value",
+                        return_value="fixture metadata; native rendering tested by flow",
+                    ),
                 ):
                     if fail:
                         with self.assertRaisesRegex(ValueError, "SOURCE_DIRTY"):

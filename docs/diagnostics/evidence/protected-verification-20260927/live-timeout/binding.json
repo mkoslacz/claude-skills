@@ -1,0 +1,34 @@
+{
+  "envelope_sha256": "0271e6f7a705ae85f484b2bf7eacb421e3816f2f41ecb7bc2bbfbfa3ee260dcd",
+  "expected_base": "53a4133c177b027b87dad47481876fa40c5e49d6",
+  "instruction_sha256": "81451e81cec2a4a590904bd741d20c1b8116ad41c7324e93f72e407e9c808e77",
+  "native_message": "opaque",
+  "payload_bytes": 32174,
+  "payload_encoding": "plaintext-utf8",
+  "payload_sha256": "2a701b1ea9a545eba8eb8555761a42aa47835c21ed82d4d01dfd150711bef3e5",
+  "protocol_sha256": "86009530b2dad32c2c917aec63a71ac6d8bc68d9cc92cba0f919f17452659ee4",
+  "schema": "protected-payload-binding-v1",
+  "source_tuple": [
+    {
+      "bytes": 1219,
+      "path": "docs/impl-guides/fixture-guide.md",
+      "sha256": "d1fb224037096b47ed9cb9d4b87fbc1f47046e63e59bb5d0c7b435b0486657f9"
+    },
+    {
+      "bytes": 1076,
+      "path": "docs/impl-guides/fixture-guide-impl-report-20260927-2200.md",
+      "sha256": "a0705ef06574527a9767fced3d3ac4527d3dbe66ee4a43034e8565c900d19ce9"
+    },
+    {
+      "bytes": 593,
+      "path": "docs/audits/fixture-source.md",
+      "sha256": "9e580027cc912cf51f34044f190aff244b7286e70d7df850af38bd746ea3fa52"
+    },
+    {
+      "bytes": 469,
+      "path": "docs/impl-guides/fixture-guide-goal.md",
+      "sha256": "bc4ade07cba509a24d13b2d1d98ca7f6e51c117035c8c5b9af4b01478935298c"
+    }
+  ],
+  "toolkit_root": "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills"
+}

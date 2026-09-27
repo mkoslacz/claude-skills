@@ -1,0 +1,43 @@
+{
+  "kind": "evidence-index",
+  "purpose": "toolkit validation only; no Asystent execution",
+  "baseline": "0599bf14d57eb9c3f779e7c6234509ba9af4d47e",
+  "live_fixture": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/fixture.json",
+  "first_live_launch": {
+    "thread": "01a0e484-51e4-75f1-8cf0-b993bab42bf4",
+    "model": "gpt-6-sol",
+    "effort": "ultra",
+    "timeout_seconds": 480,
+    "outcome": "transport timeout after successful admission, two managed probes and clean audit; no report was saved",
+    "model_turn_started": true
+  },
+  "synthetic_writer": "Fixture setup uses a labelled synthetic terminal native record; this is not evidence of a paid implementation model.",
+  "live_verifier_retry": {
+    "thread": "01a0e48d-dcce-7943-99d3-ef5164eed1ff",
+    "model": "gpt-6-sol",
+    "effort": "ultra",
+    "timeout_seconds": 1200,
+    "completed_at_utc": "2026-09-27T20:41:00.744Z",
+    "duration_ms": 762923,
+    "outcome": "completed; actual report published after the general public metadata command canonicalized exactly one admission-envelope line from the unchanged authentic native record",
+    "model_turn_started": true,
+    "publication_commit": "0968d7a26f17193bb9864b8c32554ac38bbd469d",
+    "published_report_sha256": "c7749d5c7f06dd2a66b30e58a56d76a04aeb0509769fcdc08c4b885c5aaa355d"
+  },
+  "live_terminal": {
+    "thread": "01a0e4b5-9511-7433-93a1-2a09729898ae",
+    "model": "gpt-6-sol",
+    "effort": "ultra",
+    "model_turn_started": true,
+    "duration_ms": 334993,
+    "completed_at_utc": "2026-09-27T21:17:16.814Z",
+    "publication_commit": "13f356195d9bc00deda06752c3767a5a9e1d4627",
+    "state": "blocked",
+    "stop_reason": "round bound",
+    "spent_rounds": 1,
+    "round_bound": 1,
+    "product_success": false,
+    "new_attempt_admitted": false,
+    "recovery": "Public --collect after correcting only output filename metadata; zero additional model turns; original context retained."
+  }
+}

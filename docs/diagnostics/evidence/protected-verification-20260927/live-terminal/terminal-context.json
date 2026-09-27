@@ -1,0 +1,53 @@
+{
+  "calls": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-calls.json",
+  "catalogue": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-np194rki/catalogue.json",
+  "execution_runtime": "codex",
+  "orchestrator_runtime": "codex",
+  "protected_dispatch": {
+    "envelope": {
+      "authority": "final",
+      "capability": "review-cycle-terminal-attestation",
+      "effort": "ultra",
+      "model": "gpt-6-sol",
+      "reasoning_tier": "high",
+      "sandbox": "read-only",
+      "start_profile": "default",
+      "task_class": "verification",
+      "protected_execution": {
+        "route": "fresh-app-server-stdio",
+        "evidence_directory": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-np194rki",
+        "instructions": "First call plumbrule_admission with no arguments. Use its native record and state in the report. The source checkout and ordinary shell remain read-only.\nPerform verification and report mechanics yourself; do not spawn or delegate to child agents.\nUse the generated protected-admission tool before judging implementation meaning.\nCopy its report_envelope verbatim into the Verification moment Protected admission field.\nFor managed probes call plumbrule_workspace with action run-probes, source-relative\nspecs, and the existing explicit max_live_owners/max_managed_bytes/min_free_bytes\nlimits; it pins this checkout, exact base and fresh verifier owner, runs the canonical\nmanaged helper on the host, and returns authentic probe and cleanup evidence.\nAuthor independent new probes with spec_documents, a mapping from new source-relative\nspec paths to their complete JSON text. Those bytes are validated and materialized only\ninside the managed checkout; existing source paths cannot be replaced. The result retains\nthe exact generated spec bytes and their digests alongside native probe evidence.\nDo not invoke the nested scratch shell route or reconstruct admission receipts.\nUse action audit for the canonical managed-worktree audit. Use action save-report\nwith the complete report text to create an exclusive draft outside the source;\npublication still requires the ordinary report preflight and lifecycle gates.\nThe tool cannot edit source files, run arbitrary host commands, overwrite evidence,\nchoose another base, or authorize another implementation attempt.\n"
+      }
+    },
+    "expected_base": "30389306e08639c034298c8608e2158c815dc9ef",
+    "instruction": "Act as the independent final review-cycle terminal owner. Perform this assessment yourself; do not spawn, delegate to, or consult child agents. Read all bound originals; check the phase snapshot, report provenance, every business criterion, global gates, remaining target refs and costs. No product edits, report edits, new attempt, approvals, or lifecycle closure. BOUND is blocked, never product success. Return only JSON with schema='review-cycle-terminal-result-v1', state='blocked', assessment as one non-empty STRING containing reasoned evidence and limitations (never an object or array), business_criteria and global_gates arrays of {id: string, passed: boolean, evidence: non-empty string with exact report/reading}. Use these exact ordered identities: {\"business_criteria\": [\"BC-1\"], \"global_gates\": [\"full regression\", \"quality gates\", \"holistic audit\"]}. costs must be an object with exactly four keys: tokens, money, wall clock, coordination. Each cost value must be a non-empty STRING combining the value and its evidence, never a nested object; unavailable telemetry stays unavailable. If the reconstructed terminal state is unsound, return an explanatory refusal instead of a result. Never author an attestation marker or Goal handoff. Derived phase snapshot follows:\nentry_projection: none\nroot_sources: [docs/audits/fixture-source.md]\nwork_source: docs/audits/fixture-source.md\neffect_source: none\noutcome_pending: [docs/audits/fixture-source.md]\neffect_queue: []\ncurrent_effect_source: none\nclosure_guide: docs/impl-guides/fixture-guide.md\ncurrent_guide: docs/impl-guides/fixture-guide.md\npending_implementation_attempt: none\nlatest_impl_report: docs/impl-guides/fixture-guide-impl-report-20260927-2200.md\nverification_chain_head: docs/impl-guides/fixture-guide-verify-report-20260927-2233.md\nrepair_cards: [docs/impl-guides/fixture-guide.md#IMPL-1]\ninvocation_interface_cards: []\ntarget_open_refs: [docs/audits/fixture-source.md#OP-01]\nO(n): [docs/audits/fixture-source.md#OP-01]\nleft(n): []\nentered(n): []\ntarget_subset: [docs/audits/fixture-source.md#OP-01]\nentering_ref_accounting: []\nseverity_floor: medium\ndelivery_round: 1/1\nstate: BLOCKED\nstop_reason: round bound\nphase_at_stop: verify dirty\ntriggering_evidence: docs/impl-guides/fixture-guide-ledger.md: 1/1 spent\nfailed_global_checks: none\ncycle_target_refs: docs/audits/fixture-source.md#OP-01\nunresolved_target_refs: docs/audits/fixture-source.md#OP-01\nnext_action: Operator-approved continuation required; no implementation attempt admitted.\nentry_projection: none\nroot_sources: [docs/audits/fixture-source.md]\nwork_source: docs/audits/fixture-source.md\neffect_source: none\noutcome_pending: [docs/audits/fixture-source.md]\neffect_queue: []\ncurrent_effect_source: none\nclosure_guide: docs/impl-guides/fixture-guide.md\ncurrent_guide: docs/impl-guides/fixture-guide.md\npending_implementation_attempt: none\nlatest_impl_report: docs/impl-guides/fixture-guide-impl-report-20260927-2200.md\nverification_chain_head: docs/impl-guides/fixture-guide-verify-report-20260927-2233.md\nrepair_cards: [docs/impl-guides/fixture-guide.md#IMPL-1]\ninvocation_interface_cards: []\ntarget_open_refs: [docs/audits/fixture-source.md#OP-01]\nO(n): [docs/audits/fixture-source.md#OP-01]\nleft(n): []\nentered(n): []\ntarget_subset: [docs/audits/fixture-source.md#OP-01]\nentering_ref_accounting: []\nseverity_floor: medium\ndelivery_round: 1/1",
+    "root": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product",
+    "schema": "protected-dispatch-request-v1",
+    "source_paths": [
+      "docs/audits/fixture-source.md",
+      "docs/impl-guides/fixture-guide-goal.md",
+      "docs/impl-guides/fixture-guide-impl-report-20260927-2200.md",
+      "docs/impl-guides/fixture-guide-ledger.md",
+      "docs/impl-guides/fixture-guide-verify-report-20260927-2233.md",
+      "docs/impl-guides/fixture-guide.md"
+    ],
+    "toolkit_root": "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills"
+  },
+  "record": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-native.json",
+  "task_class": "verification",
+  "terminal_owner": {
+    "collected": [
+      "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-collection.json"
+    ],
+    "expected_base": "30389306e08639c034298c8608e2158c815dc9ef",
+    "guide": "docs/impl-guides/fixture-guide.md",
+    "ledger": "docs/impl-guides/fixture-guide-ledger.md",
+    "message_file": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/terminal-commit.txt",
+    "orchestrator_owner": "orchestrator:fixture-publication",
+    "outcomes": [],
+    "output": "docs/impl-guides/fixture-guide-ledger-20260927-2317.md",
+    "root": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product",
+    "schema": "review-cycle-terminal-owner-v1",
+    "verification": "docs/impl-guides/fixture-guide-verify-report-20260927-2233.md"
+  }
+}

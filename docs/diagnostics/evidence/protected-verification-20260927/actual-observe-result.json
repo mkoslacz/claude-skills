@@ -1,0 +1,21 @@
+{
+  "cardinality": 1,
+  "delivery_round": 1,
+  "digest": "15668594f9f6c9107bfc2033cc2ecb94ddc18cca27f91a5b54e0af7526401e6b",
+  "entered": [],
+  "iteration": 1,
+  "ledger": {
+    "identity": "1",
+    "register": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product/docs/impl-guides/fixture-guide-ledger.md",
+    "row": "| 1 | 1 | verify-complete | `15668594f9f6c9107bfc2033cc2ecb94ddc18cca27f91a5b54e0af7526401e6b` \u00b7 1 | **empty** | **empty** | `docs/audits/fixture-source.md#OP-01` | `docs/impl-guides/fixture-guide.md` | Synthetic implementation attempt 1/1; actual verifier native token counter 3992323, wall 762.923s; mechanical helper counter 1013802, wall 168.087s overlaps parent, inherited/off-table gpt-6-sol/ultra; earlier verifier transport timeout 480s; billed money unavailable. Host provenance: /private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/actual-verifier-runtime-cost-diagnostic.json | **ELI5:** 0 of 1 cards independently verified; 1 attempted; no round is running | public staged verification publication PASS | none |",
+    "state": "appended"
+  },
+  "left": [],
+  "previous_cardinality": 1,
+  "progress_display": "# Progress \u2014 fixture-guide\n\n**ELI5:** 0 of 1 cards independently verified; 1 attempted; no round is running\n**Toolkit version:** unavailable\n**Read at:** 0968d7a26f17193bb9864b8c32554ac38bbd469d \u2014 branch main, worktree clean\n**Guide:** `docs/impl-guides/fixture-guide.md`\n**Chain root:** `docs/impl-guides/fixture-guide.md`\n**Chain head:** `docs/impl-guides/fixture-guide-verify-report-20260927-2233.md`\n**Card source:** finding_guard.py cards\n**Delegated implementer:** unavailable \u2014 no implementation report yet\n**Implementation-agent stats:** none recorded\n**Other-agent stats:** fixture-guide-verify-report-20260927-2233: standard/promoted/gpt-6-sol/ultra, from native admission; guide requirement standard. Synthetic writer has one spent implementation attempt; no paid product delivery is asserted.\n\n| Level | Position | Done | Of | % | Read from | Unavailable \u2014 reason |\n|---|---|---:|---:|---:|---|---|\n| plan | fixture-guide | 0 | 1 | 0% | finding_guard.py cards | \u2014 |\n| wave / stage | \u2014 | \u2014 | \u2014 | \u2014 | card `**Wave:**` field | unavailable \u2014 no card in this guide records a wave |\n| repair round | 1 of 1 | 1 | 1 | 100% | `**Delivery round:**` field of the newest report | \u2014 |\n| outcome round | fixture-guide-verify-report-20260927-2233 | 0 | 1 | 0% | goal doc `**Source reports:**` \u222a outcome `**Closing report:**` | \u2014 |\n| cards | fixture-guide-verify-report-20260927-2233 | 1 | 1 | 100% | `## Card results` \u222a `## Card verification` | \u2014 |\n| open \u2014 repository | /private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product | 1 | \u2014 | \u2014 | finding_guard.py open | \u2014 |\n| open \u2014 this cycle | none \u2014 standalone goal | 1 | 1 | 100% | source rows plus IV/EFF with the exact Parent cycle \u2229 `finding_guard.py open` | \u2014 |\n| taken this round | fixture-guide-impl-report-20260927-2200 | 1 | 1 | 100% | newest report's own `## Card results` | \u2014 |\n| closed this cycle | fixture-guide-verify-report-20260927-2233 | 0 | 1 | 0% | cumulative `verified` union | \u2014 |\n| added this cycle | \u2014 | \u2014 | \u2014 | \u2014 | `entered(n)` since the First guide | unavailable \u2014 exact entered(n) history lives in the iteration ledger's retained snapshots, not in the committed reports this renderer reads |\n| rounds | 1 done / 0 running / unavailable planned | 1 | \u2014 | \u2014 | delivery-round identity \u222a decision register | planned is unavailable \u2014 the decision register encodes no machine-derived pending count |\n\nRounds detail: round 1: done \u2014 fixture-guide-impl-report-20260927-2200\nCard outcomes: partial 1. Open IV: 0. Open EFF: 0.\n",
+  "refs": [
+    "docs/audits/fixture-source.md#OP-01"
+  ],
+  "schema": "round-close-observe-v1",
+  "snapshot": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product/docs/cycle-state/evidence/round-1/open-refs-1.json"
+}

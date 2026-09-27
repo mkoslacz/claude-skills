@@ -1,0 +1,10 @@
+{
+  "original": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-i36ta6rj/report-draft-4.md",
+  "original_sha256": "3f46c31889f531dd683cfac22a7f543892c40d5e07594cddf4b0bd692b2956d7",
+  "generated": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/evidence/verifier-draft-canonical-envelope.md",
+  "generated_sha256": "c7749d5c7f06dd2a66b30e58a56d76a04aeb0509769fcdc08c4b885c5aaa355d",
+  "changed_lines": 1,
+  "changed_field": "Verification moment / Protected admission",
+  "native_record": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/protected-verifier-i36ta6rj/admission.json",
+  "semantic_body_and_embedded_native_json": "byte-identical outside the machine metadata line"
+}

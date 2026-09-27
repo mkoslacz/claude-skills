@@ -1,0 +1,491 @@
+{
+  "schema_version": 1,
+  "command": "run-probes",
+  "repository": "sha256:ee86a42a018c9a61781c4d1906ebf59f0302338fe1b7cbbe9c0e17582137f4e1",
+  "source_root": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/plumbrule-protected-live-fixture-sv9oixck/product",
+  "base_sha": "53a4133c177b027b87dad47481876fa40c5e49d6",
+  "owner": "verifier:35015ac5f7fd2c7819c4c6673c59a22b",
+  "limits": {
+    "max_live_owners": 2,
+    "max_managed_bytes": 1073741824,
+    "min_free_bytes": 1048576
+  },
+  "child_timeout_seconds": 60,
+  "specs": [
+    "probe.json",
+    "verification/goal-contract-probe.json"
+  ],
+  "overlays": [],
+  "generated_specs": {
+    "verification/goal-contract-probe.json": {
+      "sha256": "7001624c624e02d07dfbb0728a123220756359bcb74a1f38a4c136f1971583eb",
+      "byte_count": 340,
+      "text": "{\n  \"probes\": [\n    {\n      \"probe_id\": \"PROBE-GOAL-2\",\n      \"target_path\": \"value.py\",\n      \"payload_old\": \"VALUE = 1\\n\",\n      \"payload_new\": \"VALUE = 2\\n\",\n      \"command\": \"/usr/local/opt/python@3.14/bin/python3.14 -B -m unittest -v test_value\",\n      \"predicted_reddened_tests\": [\n        \"test_current_contract\"\n      ]\n    }\n  ]\n}\n"
+    }
+  },
+  "selections": {
+    "probe.json": {
+      "schema_version": 2,
+      "mode": "singleton",
+      "reason": "evidence-plan-omitted",
+      "input_sha256": "0cccbf263047fbd0712b2265cfedc6c175567c4cb9c1087974f9b76273fbe023",
+      "evidence_plan_sha256": null,
+      "sha256": "64930b2e3804b2b15821a0fe72c6469c7a3a258b8a032c6c9f43d197f6988e7e"
+    },
+    "verification/goal-contract-probe.json": {
+      "schema_version": 2,
+      "mode": "singleton",
+      "reason": "evidence-plan-omitted",
+      "input_sha256": "7001624c624e02d07dfbb0728a123220756359bcb74a1f38a4c136f1971583eb",
+      "evidence_plan_sha256": null,
+      "sha256": "38b5527a7d0974aec134b747250a92b9aee2b20beac20529e4aada9e04d22f9d"
+    }
+  },
+  "admission": {
+    "admitted": true,
+    "limits": {
+      "max_live_owners": 2,
+      "max_managed_bytes": 1073741824,
+      "min_free_bytes": 1048576
+    },
+    "estimate": {
+      "allocated_bytes": 69632,
+      "logical_bytes": 5909,
+      "lfs_bytes": 0,
+      "method": "git ls-tree blob sizes rounded to filesystem allocation unit 4096, plus directory/.git overhead; repository line-ending config expands=False; CRLF worst case (every LF doubled) applied to 0 paths; $Id$ keyword worst case applied to 0 paths; working-tree-encoding worst case (four bytes per code point plus a byte-order mark) applied to 0 paths; 0 declared checkout filters neutralized per command (none), so every filtered path \u2014 a Git LFS pointer file included \u2014 materializes as its raw blob at exactly this size; sparse checkout enabled=False; 0 submodule entries counted as empty directories; live declared spec/overlay bytes, symlink targets, and parent directories rounded to filesystem allocation unit 4096",
+      "neutralized_filters": []
+    },
+    "live_owners_before": [],
+    "live_owners_after": [
+      "verifier:35015ac5f7fd2c7819c4c6673c59a22b"
+    ],
+    "managed_logical_bytes_before": 0,
+    "managed_allocated_bytes_before": 0,
+    "managed_logical_bytes_after": 6540,
+    "managed_allocated_bytes_after": 45056,
+    "free_bytes_before": 8234082304,
+    "free_bytes_after": 8234004480,
+    "refusal_reason": null
+  },
+  "results": [
+    {
+      "spec": "probe.json",
+      "returncode": 0,
+      "stdout": "{\"counters\":{\"baseline_actions\":1,\"baselines_inherited\":0,\"baselines_measured\":1,\"command_actions\":2,\"groups_matched\":1,\"groups_planned\":1,\"groups_skipped\":0,\"groups_started\":1,\"mutation_actions\":1,\"restorations_verified\":1},\"duration\":{\"baseline_seconds\":0.3344837538897991,\"clock\":\"time.monotonic\",\"ended_seconds\":2243158.281011326,\"mutation_seconds\":0.41941511910408735,\"started_seconds\":2243157.521934957,\"total_seconds\":0.7590763689950109},\"economics\":{\"A\":null,\"C\":1,\"F\":0,\"G\":1,\"G_planned\":1,\"S\":1,\"formula\":\"singleton (no evidence plan; raw A unavailable)\",\"full_singleton_actions_2S\":2,\"observed_command_actions\":2,\"planned_grouped_actions_C_plus_G\":2},\"errors\":[],\"fail_stop\":{\"automatic_fallback_executed\":false,\"failed_group_id\":null,\"recommendation\":null,\"remaining_skipped\":0,\"triggered\":false},\"groups\":[{\"actions\":{\"baseline\":1,\"mutation\":1,\"total\":2},\"baseline_source\":\"measured\",\"command\":\"/usr/local/opt/python@3.14/bin/python3.14 -B -m unittest -v test_value\",\"command_group_id\":\"C1\",\"direct_member_prediction_union\":[\"test_current_contract\"],\"group_id\":\"PROBE-1\",\"members\":[{\"assertion_id\":\"PROBE-1\",\"observed_discrimination\":true,\"predicted_reddened_tests\":[\"test_current_contract\"]}],\"observed_reddened_tests\":[\"test_current_contract\"],\"pilot\":false,\"pilot_compile_safety\":\"\",\"planned_actions\":{\"baseline\":1,\"baseline_source\":\"measured\",\"mutation\":1,\"total\":2},\"predicted_reddened_tests\":[\"test_current_contract\"],\"probe_id\":\"PROBE-1\",\"restore_verified\":true,\"target_path\":\"value.py\",\"verdict\":\"match\"}],\"mode\":\"singleton\",\"plan\":{\"C\":1,\"G\":1,\"grouping_requested\":false,\"pilot_group_ids\":[],\"raw_assertion_count\":null,\"sample_formula\":\"singleton (no evidence plan; raw A unavailable)\",\"sample_size\":1,\"selected_assertions\":[\"PROBE-1\"],\"valid\":true},\"plan_errors\":[],\"pre_run_action_plan\":{\"basis\":\"declared-and-validated-before-execution\",\"groups\":[{\"command_group_id\":\"C1\",\"group_id\":\"PROBE-1\",\"planned_baseline_actions\":1,\"planned_baseline_source\":\"measured\",\"planned_mutation_actions\":1,\"planned_total_actions\":2,\"probe_id\":\"PROBE-1\"}],\"planned_baseline_actions\":1,\"planned_inherited_baselines\":0,\"planned_measured_baselines\":1,\"planned_mutation_actions\":1,\"planned_total_actions\":2},\"results\":[{\"actions\":{\"baseline\":1,\"mutation\":1,\"total\":2},\"baseline\":[],\"baseline_ran\":\"1\",\"baseline_source\":\"measured\",\"caveat\":\"\",\"duration\":{\"baseline_seconds\":0.3344837538897991,\"clock\":\"time.monotonic\",\"mutation_seconds\":0.41941511910408735,\"total_seconds\":0.7538988729938865},\"healed\":[],\"predicted_observed\":[\"test_current_contract\"],\"probe_id\":\"PROBE-1\",\"ran\":\"1\",\"reasons\":[],\"reddened\":[\"test_current_contract\"],\"restore_verified\":true,\"verdict\":\"match\"}],\"schema_version\":1,\"selection\":{\"evidence_plan_sha256\":null,\"input_sha256\":\"0cccbf263047fbd0712b2265cfedc6c175567c4cb9c1087974f9b76273fbe023\",\"mode\":\"singleton\",\"reason\":\"evidence-plan-omitted\",\"schema_version\":2,\"sha256\":\"64930b2e3804b2b15821a0fe72c6469c7a3a258b8a032c6c9f43d197f6988e7e\"},\"success\":true}\n",
+      "stderr": "",
+      "evidence": {
+        "counters": {
+          "baseline_actions": 1,
+          "baselines_inherited": 0,
+          "baselines_measured": 1,
+          "command_actions": 2,
+          "groups_matched": 1,
+          "groups_planned": 1,
+          "groups_skipped": 0,
+          "groups_started": 1,
+          "mutation_actions": 1,
+          "restorations_verified": 1
+        },
+        "duration": {
+          "baseline_seconds": 0.3344837538897991,
+          "clock": "time.monotonic",
+          "ended_seconds": 2243158.281011326,
+          "mutation_seconds": 0.41941511910408735,
+          "started_seconds": 2243157.521934957,
+          "total_seconds": 0.7590763689950109
+        },
+        "economics": {
+          "A": null,
+          "C": 1,
+          "F": 0,
+          "G": 1,
+          "G_planned": 1,
+          "S": 1,
+          "formula": "singleton (no evidence plan; raw A unavailable)",
+          "full_singleton_actions_2S": 2,
+          "observed_command_actions": 2,
+          "planned_grouped_actions_C_plus_G": 2
+        },
+        "errors": [],
+        "fail_stop": {
+          "automatic_fallback_executed": false,
+          "failed_group_id": null,
+          "recommendation": null,
+          "remaining_skipped": 0,
+          "triggered": false
+        },
+        "groups": [
+          {
+            "actions": {
+              "baseline": 1,
+              "mutation": 1,
+              "total": 2
+            },
+            "baseline_source": "measured",
+            "command": "/usr/local/opt/python@3.14/bin/python3.14 -B -m unittest -v test_value",
+            "command_group_id": "C1",
+            "direct_member_prediction_union": [
+              "test_current_contract"
+            ],
+            "group_id": "PROBE-1",
+            "members": [
+              {
+                "assertion_id": "PROBE-1",
+                "observed_discrimination": true,
+                "predicted_reddened_tests": [
+                  "test_current_contract"
+                ]
+              }
+            ],
+            "observed_reddened_tests": [
+              "test_current_contract"
+            ],
+            "pilot": false,
+            "pilot_compile_safety": "",
+            "planned_actions": {
+              "baseline": 1,
+              "baseline_source": "measured",
+              "mutation": 1,
+              "total": 2
+            },
+            "predicted_reddened_tests": [
+              "test_current_contract"
+            ],
+            "probe_id": "PROBE-1",
+            "restore_verified": true,
+            "target_path": "value.py",
+            "verdict": "match"
+          }
+        ],
+        "mode": "singleton",
+        "plan": {
+          "C": 1,
+          "G": 1,
+          "grouping_requested": false,
+          "pilot_group_ids": [],
+          "raw_assertion_count": null,
+          "sample_formula": "singleton (no evidence plan; raw A unavailable)",
+          "sample_size": 1,
+          "selected_assertions": [
+            "PROBE-1"
+          ],
+          "valid": true
+        },
+        "plan_errors": [],
+        "pre_run_action_plan": {
+          "basis": "declared-and-validated-before-execution",
+          "groups": [
+            {
+              "command_group_id": "C1",
+              "group_id": "PROBE-1",
+              "planned_baseline_actions": 1,
+              "planned_baseline_source": "measured",
+              "planned_mutation_actions": 1,
+              "planned_total_actions": 2,
+              "probe_id": "PROBE-1"
+            }
+          ],
+          "planned_baseline_actions": 1,
+          "planned_inherited_baselines": 0,
+          "planned_measured_baselines": 1,
+          "planned_mutation_actions": 1,
+          "planned_total_actions": 2
+        },
+        "results": [
+          {
+            "actions": {
+              "baseline": 1,
+              "mutation": 1,
+              "total": 2
+            },
+            "baseline": [],
+            "baseline_ran": "1",
+            "baseline_source": "measured",
+            "caveat": "",
+            "duration": {
+              "baseline_seconds": 0.3344837538897991,
+              "clock": "time.monotonic",
+              "mutation_seconds": 0.41941511910408735,
+              "total_seconds": 0.7538988729938865
+            },
+            "healed": [],
+            "predicted_observed": [
+              "test_current_contract"
+            ],
+            "probe_id": "PROBE-1",
+            "ran": "1",
+            "reasons": [],
+            "reddened": [
+              "test_current_contract"
+            ],
+            "restore_verified": true,
+            "verdict": "match"
+          }
+        ],
+        "schema_version": 1,
+        "selection": {
+          "evidence_plan_sha256": null,
+          "input_sha256": "0cccbf263047fbd0712b2265cfedc6c175567c4cb9c1087974f9b76273fbe023",
+          "mode": "singleton",
+          "reason": "evidence-plan-omitted",
+          "schema_version": 2,
+          "sha256": "64930b2e3804b2b15821a0fe72c6469c7a3a258b8a032c6c9f43d197f6988e7e"
+        },
+        "success": true
+      },
+      "grouping_requested": false,
+      "expected_mode": "singleton",
+      "selection": {
+        "schema_version": 2,
+        "mode": "singleton",
+        "reason": "evidence-plan-omitted",
+        "input_sha256": "0cccbf263047fbd0712b2265cfedc6c175567c4cb9c1087974f9b76273fbe023",
+        "evidence_plan_sha256": null,
+        "sha256": "64930b2e3804b2b15821a0fe72c6469c7a3a258b8a032c6c9f43d197f6988e7e"
+      },
+      "child_started": true,
+      "child_attempts": 1,
+      "skipped": false,
+      "skip_reason": null,
+      "reset": {
+        "count": 1,
+        "failures": 0,
+        "duration_seconds": 0.05485784308984876
+      },
+      "duration": {
+        "clock": "time.monotonic",
+        "started_seconds": 2243156.629481,
+        "ended_seconds": 2243158.302646029,
+        "total_seconds": 1.6731650289148092
+      },
+      "evidence_error": null
+    },
+    {
+      "spec": "verification/goal-contract-probe.json",
+      "returncode": 0,
+      "stdout": "{\"counters\":{\"baseline_actions\":1,\"baselines_inherited\":0,\"baselines_measured\":1,\"command_actions\":2,\"groups_matched\":1,\"groups_planned\":1,\"groups_skipped\":0,\"groups_started\":1,\"mutation_actions\":1,\"restorations_verified\":1},\"duration\":{\"baseline_seconds\":0.42316827503964305,\"clock\":\"time.monotonic\",\"ended_seconds\":2243159.832224835,\"mutation_seconds\":0.4184776982292533,\"started_seconds\":2243158.985171323,\"total_seconds\":0.8470535119995475},\"economics\":{\"A\":null,\"C\":1,\"F\":0,\"G\":1,\"G_planned\":1,\"S\":1,\"formula\":\"singleton (no evidence plan; raw A unavailable)\",\"full_singleton_actions_2S\":2,\"observed_command_actions\":2,\"planned_grouped_actions_C_plus_G\":2},\"errors\":[],\"fail_stop\":{\"automatic_fallback_executed\":false,\"failed_group_id\":null,\"recommendation\":null,\"remaining_skipped\":0,\"triggered\":false},\"groups\":[{\"actions\":{\"baseline\":1,\"mutation\":1,\"total\":2},\"baseline_source\":\"measured\",\"command\":\"/usr/local/opt/python@3.14/bin/python3.14 -B -m unittest -v test_value\",\"command_group_id\":\"C1\",\"direct_member_prediction_union\":[\"test_current_contract\"],\"group_id\":\"PROBE-GOAL-2\",\"members\":[{\"assertion_id\":\"PROBE-GOAL-2\",\"observed_discrimination\":true,\"predicted_reddened_tests\":[\"test_current_contract\"]}],\"observed_reddened_tests\":[\"test_current_contract\"],\"pilot\":false,\"pilot_compile_safety\":\"\",\"planned_actions\":{\"baseline\":1,\"baseline_source\":\"measured\",\"mutation\":1,\"total\":2},\"predicted_reddened_tests\":[\"test_current_contract\"],\"probe_id\":\"PROBE-GOAL-2\",\"restore_verified\":true,\"target_path\":\"value.py\",\"verdict\":\"match\"}],\"mode\":\"singleton\",\"plan\":{\"C\":1,\"G\":1,\"grouping_requested\":false,\"pilot_group_ids\":[],\"raw_assertion_count\":null,\"sample_formula\":\"singleton (no evidence plan; raw A unavailable)\",\"sample_size\":1,\"selected_assertions\":[\"PROBE-GOAL-2\"],\"valid\":true},\"plan_errors\":[],\"pre_run_action_plan\":{\"basis\":\"declared-and-validated-before-execution\",\"groups\":[{\"command_group_id\":\"C1\",\"group_id\":\"PROBE-GOAL-2\",\"planned_baseline_actions\":1,\"planned_baseline_source\":\"measured\",\"planned_mutation_actions\":1,\"planned_total_actions\":2,\"probe_id\":\"PROBE-GOAL-2\"}],\"planned_baseline_actions\":1,\"planned_inherited_baselines\":0,\"planned_measured_baselines\":1,\"planned_mutation_actions\":1,\"planned_total_actions\":2},\"results\":[{\"actions\":{\"baseline\":1,\"mutation\":1,\"total\":2},\"baseline\":[],\"baseline_ran\":\"1\",\"baseline_source\":\"measured\",\"caveat\":\"\",\"duration\":{\"baseline_seconds\":0.42316827503964305,\"clock\":\"time.monotonic\",\"mutation_seconds\":0.4184776982292533,\"total_seconds\":0.8416459732688963},\"healed\":[],\"predicted_observed\":[\"test_current_contract\"],\"probe_id\":\"PROBE-GOAL-2\",\"ran\":\"1\",\"reasons\":[],\"reddened\":[\"test_current_contract\"],\"restore_verified\":true,\"verdict\":\"match\"}],\"schema_version\":1,\"selection\":{\"evidence_plan_sha256\":null,\"input_sha256\":\"7001624c624e02d07dfbb0728a123220756359bcb74a1f38a4c136f1971583eb\",\"mode\":\"singleton\",\"reason\":\"evidence-plan-omitted\",\"schema_version\":2,\"sha256\":\"38b5527a7d0974aec134b747250a92b9aee2b20beac20529e4aada9e04d22f9d\"},\"success\":true}\n",
+      "stderr": "",
+      "evidence": {
+        "counters": {
+          "baseline_actions": 1,
+          "baselines_inherited": 0,
+          "baselines_measured": 1,
+          "command_actions": 2,
+          "groups_matched": 1,
+          "groups_planned": 1,
+          "groups_skipped": 0,
+          "groups_started": 1,
+          "mutation_actions": 1,
+          "restorations_verified": 1
+        },
+        "duration": {
+          "baseline_seconds": 0.42316827503964305,
+          "clock": "time.monotonic",
+          "ended_seconds": 2243159.832224835,
+          "mutation_seconds": 0.4184776982292533,
+          "started_seconds": 2243158.985171323,
+          "total_seconds": 0.8470535119995475
+        },
+        "economics": {
+          "A": null,
+          "C": 1,
+          "F": 0,
+          "G": 1,
+          "G_planned": 1,
+          "S": 1,
+          "formula": "singleton (no evidence plan; raw A unavailable)",
+          "full_singleton_actions_2S": 2,
+          "observed_command_actions": 2,
+          "planned_grouped_actions_C_plus_G": 2
+        },
+        "errors": [],
+        "fail_stop": {
+          "automatic_fallback_executed": false,
+          "failed_group_id": null,
+          "recommendation": null,
+          "remaining_skipped": 0,
+          "triggered": false
+        },
+        "groups": [
+          {
+            "actions": {
+              "baseline": 1,
+              "mutation": 1,
+              "total": 2
+            },
+            "baseline_source": "measured",
+            "command": "/usr/local/opt/python@3.14/bin/python3.14 -B -m unittest -v test_value",
+            "command_group_id": "C1",
+            "direct_member_prediction_union": [
+              "test_current_contract"
+            ],
+            "group_id": "PROBE-GOAL-2",
+            "members": [
+              {
+                "assertion_id": "PROBE-GOAL-2",
+                "observed_discrimination": true,
+                "predicted_reddened_tests": [
+                  "test_current_contract"
+                ]
+              }
+            ],
+            "observed_reddened_tests": [
+              "test_current_contract"
+            ],
+            "pilot": false,
+            "pilot_compile_safety": "",
+            "planned_actions": {
+              "baseline": 1,
+              "baseline_source": "measured",
+              "mutation": 1,
+              "total": 2
+            },
+            "predicted_reddened_tests": [
+              "test_current_contract"
+            ],
+            "probe_id": "PROBE-GOAL-2",
+            "restore_verified": true,
+            "target_path": "value.py",
+            "verdict": "match"
+          }
+        ],
+        "mode": "singleton",
+        "plan": {
+          "C": 1,
+          "G": 1,
+          "grouping_requested": false,
+          "pilot_group_ids": [],
+          "raw_assertion_count": null,
+          "sample_formula": "singleton (no evidence plan; raw A unavailable)",
+          "sample_size": 1,
+          "selected_assertions": [
+            "PROBE-GOAL-2"
+          ],
+          "valid": true
+        },
+        "plan_errors": [],
+        "pre_run_action_plan": {
+          "basis": "declared-and-validated-before-execution",
+          "groups": [
+            {
+              "command_group_id": "C1",
+              "group_id": "PROBE-GOAL-2",
+              "planned_baseline_actions": 1,
+              "planned_baseline_source": "measured",
+              "planned_mutation_actions": 1,
+              "planned_total_actions": 2,
+              "probe_id": "PROBE-GOAL-2"
+            }
+          ],
+          "planned_baseline_actions": 1,
+          "planned_inherited_baselines": 0,
+          "planned_measured_baselines": 1,
+          "planned_mutation_actions": 1,
+          "planned_total_actions": 2
+        },
+        "results": [
+          {
+            "actions": {
+              "baseline": 1,
+              "mutation": 1,
+              "total": 2
+            },
+            "baseline": [],
+            "baseline_ran": "1",
+            "baseline_source": "measured",
+            "caveat": "",
+            "duration": {
+              "baseline_seconds": 0.42316827503964305,
+              "clock": "time.monotonic",
+              "mutation_seconds": 0.4184776982292533,
+              "total_seconds": 0.8416459732688963
+            },
+            "healed": [],
+            "predicted_observed": [
+              "test_current_contract"
+            ],
+            "probe_id": "PROBE-GOAL-2",
+            "ran": "1",
+            "reasons": [],
+            "reddened": [
+              "test_current_contract"
+            ],
+            "restore_verified": true,
+            "verdict": "match"
+          }
+        ],
+        "schema_version": 1,
+        "selection": {
+          "evidence_plan_sha256": null,
+          "input_sha256": "7001624c624e02d07dfbb0728a123220756359bcb74a1f38a4c136f1971583eb",
+          "mode": "singleton",
+          "reason": "evidence-plan-omitted",
+          "schema_version": 2,
+          "sha256": "38b5527a7d0974aec134b747250a92b9aee2b20beac20529e4aada9e04d22f9d"
+        },
+        "success": true
+      },
+      "grouping_requested": false,
+      "expected_mode": "singleton",
+      "selection": {
+        "schema_version": 2,
+        "mode": "singleton",
+        "reason": "evidence-plan-omitted",
+        "input_sha256": "7001624c624e02d07dfbb0728a123220756359bcb74a1f38a4c136f1971583eb",
+        "evidence_plan_sha256": null,
+        "sha256": "38b5527a7d0974aec134b747250a92b9aee2b20beac20529e4aada9e04d22f9d"
+      },
+      "child_started": true,
+      "child_attempts": 1,
+      "skipped": false,
+      "skip_reason": null,
+      "reset": {
+        "count": 1,
+        "failures": 0,
+        "duration_seconds": 0.06595515226945281
+      },
+      "duration": {
+        "clock": "time.monotonic",
+        "started_seconds": 2243158.303284072,
+        "ended_seconds": 2243159.853803993,
+        "total_seconds": 1.5505199213512242
+      },
+      "evidence_error": null
+    }
+  ],
+  "owner_closeout": {
+    "owner": "verifier:35015ac5f7fd2c7819c4c6673c59a22b",
+    "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/ee86a42a018c9a61781c4d1906ebf59f0302338fe1b7cbbe9c0e17582137f4e1/verifier-61a44215e2478b315e7f517fbf572292",
+    "lease_absent": true,
+    "registration_absent": true,
+    "path_absent": true,
+    "proof_error": null,
+    "clean": true
+  },
+  "allocation_attempted": true,
+  "allocation_created": true,
+  "error": null,
+  "batch_evidence": {
+    "clock": "time.monotonic",
+    "started_seconds": 2243156.476017772,
+    "ended_seconds": 2243160.060901079,
+    "duration_seconds": 3.5848833066411316,
+    "specs_planned": 2,
+    "specs_started": 2,
+    "specs_skipped": 0,
+    "reset_count": 2,
+    "reset_failures": 0,
+    "reset_duration_seconds": 0.12081299535930157,
+    "children_started": 2,
+    "children_without_validated_evidence": 0,
+    "failed_child_attempts": 0,
+    "known_command_actions": 4,
+    "command_actions": 4,
+    "command_action_evidence": "complete",
+    "restorations_verified": 2,
+    "grouped_fail_stop": false,
+    "recommendation": null,
+    "automatic_fallback_executed": false
+  },
+  "success": true
+}

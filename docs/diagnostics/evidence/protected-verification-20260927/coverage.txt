@@ -1,0 +1,59 @@
+Name                          Stmts   Miss Branch BrPart  Cover
+---------------------------------------------------------------
+references/finding_guard.py    1926     95    836     74    94%
+---------------------------------------------------------------
+TOTAL                          1926     95    836     74    94%
+
+Name                                Stmts   Miss Branch BrPart  Cover
+---------------------------------------------------------------------
+tools/__init__.py                       0      0      0      0   100%
+tools/codex_native.py                 183     34     92     23    77%
+tools/codex_runtime.py                153     13     56      9    89%
+tools/codex_thread.py                 561    145    228     59    69%
+tools/codex_wave.py                   569     51    160     33    88%
+tools/concurrent_test_run.py          223      2     42      2    98%
+tools/context_budget_rerecord.py      440     37    160     24    88%
+tools/context_packet.py               907    108    396     65    86%
+tools/durable_projection.py           212     53     72     24    71%
+tools/gate_depth.py                    75      7     24      3    86%
+tools/git_spawn_census.py             146      2     36      2    98%
+tools/inner_redispatch.py             390     49    220     40    84%
+tools/launch_preconditions.py         590     81    282     48    83%
+tools/lifecycle_gate_dispatch.py      463     48    188     28    88%
+tools/pre_admission_report.py         132      7     68      8    92%
+tools/probe_runner.py                1279    134    460     66    88%
+tools/protected_codex.py              183     14     64     15    88%
+tools/protected_runtime_record.py    1015    117    538    105    86%
+tools/protected_workspace.py          149      3     56      5    96%
+tools/reader_adjudications.py         299     52    140     29    79%
+tools/reader_dependencies.py          310     27    150     25    89%
+tools/report_preflight.py             674     55    354     42    90%
+tools/review_evidence.py              317     15    124     14    93%
+tools/review_route_plan.py            308     23    106      9    92%
+tools/round_close.py                 1738    142    682    109    89%
+tools/round_evidence.py              1703    135    806    103    90%
+tools/skill_payload_budget.py          91      2     30      3    96%
+tools/terminal_owner.py               491     61    216     50    83%
+tools/tier_honouring.py               480     16    184     13    96%
+tools/wave_driver.py                  559     31    190     24    93%
+tools/worker_terminal_record.py       475    123    236     62    73%
+---------------------------------------------------------------------
+TOTAL                               15115   1587   6360   1042    87%
+
+Name                              Stmts   Miss Branch BrPart  Cover
+-------------------------------------------------------------------
+references/scratch_workspace.py    2378    238    870    147    88%
+-------------------------------------------------------------------
+TOTAL                              2378    238    870    147    88%
+
+Name                                        Stmts   Miss Branch BrPart  Cover
+-----------------------------------------------------------------------------
+references/review-cycle-phase-contract.py    2781    264   1320    246    87%
+-----------------------------------------------------------------------------
+TOTAL                                        2781    264   1320    246    87%
+
+Name                                  Stmts   Miss Branch BrPart  Cover
+-----------------------------------------------------------------------
+references/learning_report_guard.py     191      3     62      3    98%
+-----------------------------------------------------------------------
+TOTAL                                   191      3     62      3    98%

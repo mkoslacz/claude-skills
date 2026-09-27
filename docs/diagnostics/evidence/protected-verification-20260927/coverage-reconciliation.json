@@ -1,0 +1,15 @@
+{
+  "kind": "coverage-reconciliation",
+  "reason": "Final prelaunch path validation extracted unchanged phase rule after the full suite. Replaced both changed source files with fresh whole-module coverage, retaining unchanged source coverage.",
+  "discarded_stale_source_paths": [
+    "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/references/review-cycle-phase-contract.py",
+    "/Users/botmateusz/.codex/worktrees/protected-verification/claude-skills/tools/terminal_owner.py"
+  ],
+  "fresh_runs": [
+    "tests.test_asystent_round14_flow",
+    "tests.test_terminal_owner",
+    "tests.test_review_cycle_phase_contract"
+  ],
+  "prior_combined_dataset_sha256": "3a7529677aaba28fe9b831d46597fecb4fc3d5236a4394b0a1143079d5022dba",
+  "final_combined_dataset_sha256": "a15bd0f95a3829c16f30203876639550d8a2cfe491325e00d3ffc2292a475e7b"
+}

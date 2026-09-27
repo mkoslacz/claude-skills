@@ -609,6 +609,25 @@ def _canonical_terminal_ledger_stem(
     return PurePosixPath(package_context.parent_cycle).stem
 
 
+def validate_terminal_ledger_path(
+    package_context: TerminalPackageContext, path: str
+) -> None:
+    """Apply the same package-owned ledger identity before dispatch and attestation."""
+    ledger_path = PurePosixPath(path)
+    parent_stem = _canonical_terminal_ledger_stem(package_context)
+    if (
+        ledger_path.parent.as_posix() != "docs/impl-guides"
+        or re.fullmatch(
+            rf"{re.escape(parent_stem)}-ledger-[0-9]{{8}}-[0-9]{{4}}\.md",
+            ledger_path.name,
+        )
+        is None
+    ):
+        raise EvidenceViolation(
+            "terminal ledger must use the exact canonical parent-cycle ledger path"
+        )
+
+
 @dataclass(frozen=True)
 class TerminalAttestationEvidence:
     """Complete frozen v1 evidence accepted only by the terminal phase machine.
@@ -702,19 +721,7 @@ class TerminalAttestationEvidence:
             raise EvidenceViolation(
                 "terminal Goal doc must be distinct from the ledger and reports"
             )
-        ledger_path = PurePosixPath(self.ledger.path)
-        parent_stem = _canonical_terminal_ledger_stem(self.package_context)
-        if (
-            ledger_path.parent.as_posix() != "docs/impl-guides"
-            or re.fullmatch(
-                rf"{re.escape(parent_stem)}-ledger-[0-9]{{8}}-[0-9]{{4}}\.md",
-                ledger_path.name,
-            )
-            is None
-        ):
-            raise EvidenceViolation(
-                "terminal ledger must use the exact canonical parent-cycle ledger path"
-            )
+        validate_terminal_ledger_path(self.package_context, self.ledger.path)
 
         if type(self.business_criterion_ids) is not frozenset:
             raise EvidenceViolation(
