@@ -24,7 +24,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from contextlib import closing, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, TextIO
@@ -115,7 +115,7 @@ def read_wave_agents(
 ) -> tuple[WaveAgent, ...]:
     """Read one wave through ``tier_honouring``'s sole agent-line reader.
 
-    *cards* narrows the reading to the agents owning any of them, through the
+    *cards* narrows both agents and their assigned cards, through the
     ``round_evidence.wave_card_subset`` selector a declaration and a collection
     already read — never a second selector of this module's own. A card no agent
     of the wave owns is refused there, by name. ``None`` keeps the whole wave, so
@@ -159,14 +159,18 @@ def read_wave_agents(
         return tuple(result)
     try:
         selected = {
-            agent.name
+            agent.name: agent
             for agent in round_evidence.wave_card_subset(
                 [wave_agent.plan for wave_agent in result], cards, wave
             )
         }
     except round_evidence.RoundEvidenceError as error:
         raise CodexWaveError(f"CODEX_WAVE_CARDS: {error}") from error
-    return tuple(agent for agent in result if agent.plan.name in selected)
+    return tuple(
+        replace(agent, plan=selected[agent.plan.name])
+        for agent in result
+        if agent.plan.name in selected
+    )
 
 
 def parse_cards(value: str | None) -> tuple[str, ...] | None:
@@ -289,6 +293,8 @@ def _read_prompts(
     guide_text: str,
     wave: int,
     base: str,
+    cards: Sequence[str] | None = None,
+    verification: Path | None = None,
 ) -> tuple[str, ...]:
     if len(prompt_files) != len(agents):
         raise CodexWaveError(
@@ -305,7 +311,7 @@ def _read_prompts(
         )
     rendered_agents = {
         agent.plan.name: agent
-        for agent in wave_driver.read_wave_agents(guide_text, wave)
+        for agent in wave_driver.read_wave_agents(guide_text, wave, cards)
     }
     for agent, path, prompt in zip(agents, prompt_files, prompts, strict=True):
         call = {
@@ -316,7 +322,9 @@ def _read_prompts(
             "argv": ["--prompt", prompt],
         }
         try:
-            wave_driver.validate_writer_call(guide, guide_text, wave, call)
+            wave_driver.validate_writer_call(
+                guide, guide_text, wave, call, cards=cards, verification=verification
+            )
         except wave_driver.WaveDriverError as error:
             raise CodexWaveError(str(error)) from error
     return prompts
@@ -395,6 +403,8 @@ def prepare_wave(
         guide_text=guide_text,
         wave=wave,
         base=base,
+        cards=cards,
+        verification=root / verification if verification is not None else None,
     )
     if sandbox not in {"read-only", "workspace-write"}:
         raise CodexWaveError(f"CODEX_WAVE_SANDBOX: unsupported sandbox {sandbox!r}")
@@ -453,7 +463,7 @@ def prepare_wave(
             "writer_dispatch": wave_driver.writer_dispatch(
                 next(
                     item
-                    for item in wave_driver.read_wave_agents(guide_text, wave)
+                    for item in wave_driver.read_wave_agents(guide_text, wave, cards)
                     if item.plan.name == agent.plan.name
                 ),
                 prompt_files[len(calls)],
@@ -733,7 +743,14 @@ def execute_wave(
     )
     agents = read_wave_agents(guide_text, wave, cards)
     _read_prompts(
-        prompt_files, agents, guide=guide, guide_text=guide_text, wave=wave, base=base
+        prompt_files,
+        agents,
+        guide=guide,
+        guide_text=guide_text,
+        wave=wave,
+        base=base,
+        cards=cards,
+        verification=root / verification if verification is not None else None,
     )
     from tools import inner_redispatch
 

@@ -1146,6 +1146,10 @@ class WriterTestScopeAdmissionTests(GitFixture):
     def test_selective_repair_generates_only_the_admitted_writer(self) -> None:
         from tools import round_evidence
 
+        feedback = self.root / "docs/impl-guides/verification.md"
+        feedback.parent.mkdir(parents=True, exist_ok=True)
+        feedback.write_text("# Independent feedback\n")
+
         with (
             patch.object(round_evidence, "repair_dispatch_context"),
             patch.object(

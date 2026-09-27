@@ -583,6 +583,7 @@ class CodexWaveTests(unittest.TestCase):
                     base=fixture.base,
                     agent=agent,
                     prefix=context_packet.full_worker_prefix().decode(),
+                    verification=fixture.root / verification,
                 )
             )
             prepared = subject.prepare_wave(

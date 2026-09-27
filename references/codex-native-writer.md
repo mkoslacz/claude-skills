@@ -42,6 +42,13 @@ by `inner_redispatch.pending_records`; a hunt reservation remains staged through
 It emits `launch.native.json`: pass each exact `arguments` object to its named host tool.
 Do not route this JSON through CLI or the Claude Workflow script. No model is launched by prepare.
 
+For repair, pass the exact admitted `--cards` and `--verification` unchanged. Each selected
+writer receives only its selected cards, even if it owns other verified cards. Its generated
+brief names the exact feedback path in the target checkout and pins its SHA-256. Declaration
+rebuilds that scoped brief before reservation or launch; altered scope or feedback refuses.
+Native collection compares the requested cards with the bound launch scope, including when
+the same agents would otherwise cover a larger set. Whole-wave preparation is unchanged.
+
 The complete brief and canonical prefix require the writer to run its generated
 `round_evidence.py start-native` command before writing. Only exit 0 permits work. This read-only
 check requires the launch HEAD and admits validated pending cost records plus changes inside

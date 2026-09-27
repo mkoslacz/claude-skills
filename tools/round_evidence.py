@@ -24,7 +24,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -2460,12 +2460,10 @@ def wave_card_subset(
     wave: int,
     closed: Mapping[str, str] | None = None,
 ) -> list[tier.PlanAgent]:
-    """The wave's agents that own any of *cards* — a dirty repair's launch set.
+    """Intersect each selected agent's cards with the admitted repair scope.
 
-    A repair launches one agent of a wave, never the wave, and the phase machine
-    admits it by card ids. Naming the same ids here selects exactly the agents
-    those cards belong to; a card no agent of the wave owns is refused by name
-    rather than silently ignored, and ``None`` keeps the whole-wave form.
+    Preserve plan order and ownership while excluding that agent's other cards.
+    A card no agent of the wave owns is refused; ``None`` keeps the whole wave.
 
     *closed* names a card the repair closes without a writer of its own: a
     sibling card, already owned by an agent selected here, whose captured
@@ -2501,7 +2499,12 @@ def wave_card_subset(
         )
     reached = direct | set(closed_norm.values())
     return [
-        agent
+        replace(
+            agent,
+            cards=tuple(
+                card for card in agent.cards if tier.normalise_card(card) in reached
+            ),
+        )
         for agent in agents
         if reached & {tier.normalise_card(card) for card in agent.cards}
     ]
@@ -2723,7 +2726,16 @@ def declare(
     for call in calls:
         if "writer_dispatch" in call:
             try:
-                wave_driver.validate_writer_call(guide, guide_text, wave, call)
+                wave_driver.validate_writer_call(
+                    guide,
+                    guide_text,
+                    wave,
+                    call,
+                    cards=cards,
+                    verification=root / verification
+                    if verification is not None
+                    else None,
+                )
             except wave_driver.WaveDriverError as error:
                 raise RoundEvidenceError(str(error)) from error
     from tools import inner_redispatch
@@ -2982,7 +2994,10 @@ def resolve_produced_commit(
 
 
 def native_producing_interval(
-    root: Path, snapshot: Mapping[str, Any], admitted: str
+    root: Path,
+    snapshot: Mapping[str, Any],
+    admitted: str,
+    expected_cards: Sequence[str] | None = None,
 ) -> tuple[str, str]:
     """Find one verbatim shared-writer commit; preserve the launch base separately.
 
@@ -3002,6 +3017,13 @@ def native_producing_interval(
         if a["agent"] == binding["agent"]
     )
     launch_base = call["writer_dispatch"]["base"]
+    if (
+        expected_cards is not None
+        and list(expected_cards) != call["writer_dispatch"]["test_scope"]["cards"]
+    ):
+        raise RoundEvidenceError(
+            "native collection cards differ from declared writer scope"
+        )
     if (
         snapshot["expected_base"] != launch_base
         or snapshot["agent"] != binding["agent"]
@@ -3121,8 +3143,10 @@ def generate_round(
                 ownership_diagnosis(guide, wave, owner, name, outside),
             )
         if "native_binding" in snapshot:
+            if name is None:
+                raise RoundEvidenceError("native capture requires a declared agent")
             produced_base, final = native_producing_interval(
-                root, snapshot, admitted_head
+                root, snapshot, admitted_head, agents[name].cards
             )
         else:
             produced_base, final = (

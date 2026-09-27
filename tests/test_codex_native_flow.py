@@ -19,6 +19,7 @@ from unittest.mock import patch
 from tests.test_codex_wave import git
 from tools import (
     codex_native,
+    codex_wave,
     context_packet,
     inner_redispatch,
     round_evidence,
@@ -129,7 +130,9 @@ class NativeFlowTests(unittest.TestCase):
             return {"error": err.getvalue()}
         return json.loads(out.getvalue())
 
-    def prepare(self, expected: int = 0, run: str = "one") -> dict:
+    def prepare(
+        self, expected: int = 0, run: str = "one", extra: tuple[str, ...] = ()
+    ) -> dict:
         result = self.cli(
             wave_driver.main,
             [
@@ -148,6 +151,7 @@ class NativeFlowTests(unittest.TestCase):
                 "--execution-budget",
                 str(self.budget),
                 "--json",
+                *extra,
             ],
             expected,
         )
@@ -462,6 +466,207 @@ class NativeFlowTests(unittest.TestCase):
             produce_record("codex", verifier, json.loads(state_file.read_text()))
         )
         self.assertEqual(admitted["verifier_resolved_model"], "gpt-6-sol")
+
+    def test_multicard_repair_preserves_exact_scope_and_feedback_through_collection(
+        self,
+    ) -> None:
+        self.guide = self.root / "docs/impl-guides/guide.md"
+        self.guide.parent.mkdir(parents=True)
+        selected = ["IMPL-1", "IMPL-3", "IMPL-4"]
+        self.guide.write_text(
+            "**Parent cycle:** `cycle.md`\n**Start profile:** default\n\n"
+            + "".join(
+                f"### IMPL-{i}: Change {i}\n\n#### Scope\n- Files: `f{1 if i < 3 else 2}.py`\n\n"
+                for i in range(1, 6)
+            )
+            + "## Execution plan\n\n### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream W1: first** — IMPL-1, IMPL-2 — files: `f1.py` — complexity: M — reasoning: economy\n"
+            "- **Agent 2 — Workstream W2: second** — IMPL-3, IMPL-4, IMPL-5 — files: `f2.py` — complexity: M — reasoning: standard\n"
+        )
+        feedback = self.root / "feedback.md"
+        feedback.write_text(
+            "# Verification\n\n**Source:** `docs/impl-guides/guide.md`, `implementation.md`, `none`\n\n## Card verification\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            + "".join(
+                f"| `docs/impl-guides/guide.md#IMPL-{i}` | {'partial' if f'IMPL-{i}' in selected else 'verified'} | exact independent feedback {i} |\n"
+                for i in range(1, 6)
+            )
+        )
+        self.base = self.commit("multicard guide and independent feedback")
+        self.prepare(run="whole")
+        self.assertEqual(
+            [c["writer_dispatch"]["test_scope"]["cards"] for c in self.calls],
+            [["IMPL-1", "IMPL-2"], ["IMPL-3", "IMPL-4", "IMPL-5"]],
+        )
+        request = json.loads(self.budget.read_text())
+        self.budget.write_text(
+            json.dumps(
+                {
+                    **request,
+                    "kind": "repair",
+                    "cycle": 1,
+                    "dispatch": "repair",
+                    "feedback": "feedback.md",
+                }
+            )
+        )
+        extra = ("--cards", ",".join(selected), "--verification", "feedback.md")
+        self.prepare(run="repair", extra=extra)
+        self.assertEqual(
+            [
+                list(a.plan.cards)
+                for a in codex_wave.read_wave_agents(
+                    self.guide.read_text(), 1, selected
+                )
+            ],
+            [["IMPL-1"], ["IMPL-3", "IMPL-4"]],
+        )
+        self.assertEqual(
+            [c["writer_dispatch"]["test_scope"]["cards"] for c in self.calls],
+            [["IMPL-1"], ["IMPL-3", "IMPL-4"]],
+        )
+        ledger = self.ledger.read_bytes()
+        self.assertEqual(
+            [row[4] for row in inner_redispatch._rows(self.ledger.read_text())],
+            ["planned", "repair"],
+        )
+        declaration = json.loads(self.declaration.read_text())
+        self.assertEqual(
+            [
+                a["native_call"]["writer_dispatch"]["test_scope"]["cards"]
+                for a in declaration["agents"]
+            ],
+            [["IMPL-1"], ["IMPL-3", "IMPL-4"]],
+        )
+        for call in self.calls:
+            brief = Path(call["writer_dispatch"]["brief"]).read_text()
+            assigned = call["writer_dispatch"]["test_scope"]["cards"]
+            self.assertEqual(re.findall(r"^### (IMPL-\d+):", brief, re.M), assigned)
+            self.assertEqual(
+                re.findall(
+                    r"^Read `([^`]+)` in full from your exact-base checkout before writing\.",
+                    brief,
+                    re.M,
+                ),
+                ["feedback.md"],
+            )
+            wave_driver.validate_writer_call(
+                self.guide,
+                self.guide.read_text(),
+                1,
+                call,
+                cards=selected,
+                verification=feedback,
+            )
+        original = copy.deepcopy(self.calls)
+        first_brief = Path(self.calls[0]["writer_dispatch"]["brief"])
+        original_text = first_brief.read_text()
+        for mutation in ("extra-card", "feedback"):
+            calls = copy.deepcopy(original)
+            if mutation == "extra-card":
+                calls[0]["writer_dispatch"]["test_scope"]["cards"].append("IMPL-2")
+            else:
+                first_brief.write_text(
+                    original_text.replace("`feedback.md`", "`other-feedback.md`")
+                )
+                calls[0]["arguments"]["message"] = wave_driver.brief_instruction(
+                    str(first_brief),
+                    hashlib.sha256(first_brief.read_bytes()).hexdigest(),
+                    native=True,
+                )
+            calls[0]["arguments"]["task_name"] = codex_native.task_name(calls[0])
+            calls_path = self.directory / f"{mutation}.json"
+            calls_path.write_text(json.dumps(calls))
+            refused = self.cli(
+                round_evidence.main,
+                [
+                    "declare",
+                    "--guide",
+                    str(self.guide),
+                    "--wave",
+                    "1",
+                    "--calls",
+                    str(calls_path),
+                    "--output",
+                    str(self.directory / f"{mutation}-declaration.json"),
+                    *extra,
+                ],
+                1,
+            )
+            self.assertTrue(
+                refused["error"].startswith(
+                    "round evidence blocked: WRITER_TEST_SCOPE:"
+                )
+            )
+            self.assertFalse((self.directory / f"{mutation}-declaration.json").exists())
+            self.assertEqual(self.transport_calls, [])
+            self.assertEqual(self.ledger.read_bytes(), ledger)
+            first_brief.write_text(original_text)
+        captures = []
+        for i, call in enumerate(self.calls, 1):
+            child = self.fake_spawn(call)
+            self.bind(call, child)
+            (self.root / f"f{i}.py").write_text(f"repaired writer {i}\n")
+        captures = [self.capture(call) for call in self.calls]
+        for i in (1, 2):
+            git(self.root, "commit", "--only", "-qm", f"writer {i}", "--", f"f{i}.py")
+        writer_head = git(self.root, "rev-parse", "HEAD")
+        head = self.commit("retained planned and repair cost")
+        captures.append(
+            self.cli(
+                round_evidence.main,
+                [
+                    "capture",
+                    "--root",
+                    str(self.root),
+                    "--expected-base",
+                    writer_head,
+                    "--integration-owner",
+                    "orchestrator:integration",
+                ],
+            )
+        )
+        capture_args = []
+        for i, snapshot in enumerate(captures):
+            path = self.directory / f"repair-capture-{i}.json"
+            path.write_text(json.dumps(snapshot))
+            capture_args += ["--capture", str(path)]
+        args = [
+            "collect",
+            "--root",
+            str(self.root),
+            "--guide",
+            str(self.guide),
+            "--wave",
+            "1",
+            "--admitted-head",
+            head,
+            "--integration-path",
+            "ledger.md",
+            "--integration-repair",
+            "ledger.md=retained cost",
+            *capture_args,
+        ]
+        collected = self.cli(round_evidence.main, [*args, *extra])
+        self.assertEqual(
+            [w["cards"] for w in collected["manifest"]["workers"]],
+            [["IMPL-1"], ["IMPL-3", "IMPL-4"], []],
+        )
+        self.assertEqual(self.ledger.read_bytes(), ledger)
+        self.assertEqual(
+            self.cli(
+                round_evidence.main,
+                [
+                    *args,
+                    "--cards",
+                    "IMPL-1,IMPL-2,IMPL-3,IMPL-4",
+                    "--verification",
+                    "feedback.md",
+                ],
+                1,
+            )["error"].strip(),
+            "round evidence blocked: native collection cards differ from declared writer scope",
+        )
 
     def test_promotions_keep_existing_resolver(self) -> None:
         self.setup_guide(["standard", "high"], "promoted")

@@ -69,6 +69,7 @@ from tests.gate_scope import (
     sweeping_the_whole_corpus,
 )
 from tests.support import load_guard
+from tools import context_packet
 
 GUARD = load_guard("finding_guard_goal_loop_contract")
 
@@ -2161,10 +2162,53 @@ PROTECTED_ADMISSION_FIELDS = (
     "fallback",
     "escalation",
 )
-RECOVERY_SENTENCE = (
-    "When HEAD is the expected base and the tree is CLEAN, PROCEED; otherwise STOP "
-    "and report blocked. Never run Git recovery or discard work."
+FULL_PREFIX_COMMAND = (
+    "tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>"
 )
+PROTOCOL_REFERENCE = "references/worker-execution-protocol.md"
+
+
+def generated_recovery_defects(prefix: str) -> list[str]:
+    expected = context_packet.full_worker_prefix(ROOT).decode()
+    defects = [] if prefix == expected else ["canonical full-prefix changed"]
+    contract = next(
+        (
+            line
+            for line in prefix.splitlines()
+            if line.startswith("Recovery contract: ")
+        ),
+        "",
+    )
+    requirements = (
+        "expected HEAD",
+        "native shared writers need start-native PASS",
+        "others CLEAN",
+        "otherwise STOP",
+        "Never run Git recovery or discard work.",
+    )
+    defects.extend(
+        f"generated recovery omits {requirement}"
+        for requirement in requirements
+        if requirement not in contract
+    )
+    return defects
+
+
+def goal_prefix_defects(goal_text: str) -> list[str]:
+    condition = _fenced_block_after_heading(goal_text, "Condition-string template")
+    instructions = goal_text.split("## Condition-string template", 1)[0]
+    defects = []
+    for name, text in (
+        ("launch instructions", instructions),
+        ("Goal condition", condition),
+    ):
+        collapsed = " ".join(text.split())
+        if (
+            collapsed.count(FULL_PREFIX_COMMAND) != 1
+            or PROTOCOL_REFERENCE not in collapsed
+        ):
+            defects.append(f"{name} must transport the exact canonical full-prefix")
+    return defects
 
 
 def protected_admission_contract_defects(
@@ -2202,7 +2246,7 @@ def protected_admission_contract_defects(
             "Missing/stale capability",
             "`BLOCKED`, never abstention or degradation",
             "no store, registry, sidecar, or cache",
-            RECOVERY_SENTENCE,
+            PROTOCOL_REFERENCE,
         )
         if fragment not in collapsed
     )
@@ -2218,22 +2262,20 @@ def protected_admission_contract_defects(
             if fragment not in text
         )
     goal_collapsed = " ".join(goal_text.split())
-    recovery_count = goal_collapsed.count(RECOVERY_SENTENCE)
-    if recovery_count != 2:
-        defects.append(
-            "no-history launch recovery sentence must occur exactly twice in "
-            f"goal-loop.md; observed {recovery_count}"
-        )
+    defects.extend(goal_prefix_defects(goal_text))
     defects.extend(
         f"no-history launch omits {fragment}"
         for fragment in (
             "`impl-verify`, each outcome root/effect, and re-audit",
             "tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>",
-            RECOVERY_SENTENCE,
+            PROTOCOL_REFERENCE,
             "semantic input only",
             "If fresh execution is unavailable, end `BLOCKED`",
         )
         if fragment not in goal_collapsed
+    )
+    defects.extend(
+        generated_recovery_defects(context_packet.full_worker_prefix(ROOT).decode())
     )
     return defects
 
@@ -2296,7 +2338,7 @@ def terminal_projection_integration_defects(
             "highest_severity_rows, gate_state, cost_vector, next_action",
             "no-history agent",
             "context_packet.py full-prefix --toolkit-root <resolved-toolkit>",
-            RECOVERY_SENTENCE,
+            PROTOCOL_REFERENCE,
             "complete mechanical launch envelope",
             "protected capability kończy BLOCKED",
             "accumulated full terminal ledger dokładnie raz",
@@ -2409,7 +2451,7 @@ def protected_admission_envelope_defects(
     started = envelope.get("started_head")
     if started != expected:
         defects.append("started HEAD does not equal expected base")
-    if mechanical.get("recovery_contract") != RECOVERY_SENTENCE:
+    if mechanical.get("recovery_contract") != context_packet.RECOVERY_CONTRACT:
         defects.append("recovery contract mismatch")
     if envelope.get("head_tree") != envelope.get("index_tree"):
         defects.append("index tree is not clean")
@@ -2590,7 +2632,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                 "started_clean": True,
                 "ancestor_proven": True,
                 "recovery_action": "none",
-                "recovery_contract": RECOVERY_SENTENCE,
+                "recovery_contract": context_packet.RECOVERY_CONTRACT,
                 "task_class": "independent verification",
                 "route": "protected-direct",
                 "authority": "final",
@@ -2628,9 +2670,14 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_schema_and_each_actor_wiring_are_mutation_sensitive(self) -> None:
+        self.assertEqual(
+            protected_admission_contract_defects(self.runtime, self.actors, self.goal),
+            [],
+        )
         for field in PROTECTED_ADMISSION_FIELDS:
             with self.subTest(field=field):
                 mutated = self.runtime.replace(f"\n{field}\n", "\n", 1)
+                self.assertNotEqual(mutated, self.runtime)
                 self.assertNotEqual(
                     protected_admission_contract_defects(
                         mutated, self.actors, self.goal
@@ -2645,6 +2692,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                     "- **Admission omitted:** {complete recomputed",
                     1,
                 )
+                self.assertNotEqual(mutated, self.actors)
                 self.assertTrue(
                     any(
                         defect.startswith(f"{actor} omits")
@@ -2883,42 +2931,51 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_missing_capability_and_recovery_are_explicit_blockers(self) -> None:
-        for old, new in (
-            ("Missing/stale capability", "Optional capability"),
-            (RECOVERY_SENTENCE, "proceed after changing HEAD"),
+        self.assertEqual(
+            protected_admission_contract_defects(self.runtime, self.actors, self.goal),
+            [],
+        )
+        for old in ("Missing/stale capability", PROTOCOL_REFERENCE):
+            mutated = self.runtime.replace(old, "missing contract", 1)
+            self.assertNotEqual(mutated, self.runtime)
+            self.assertTrue(
+                protected_admission_contract_defects(mutated, self.actors, self.goal)
+            )
+        prefix = context_packet.full_worker_prefix(ROOT).decode()
+        self.assertEqual(generated_recovery_defects(prefix), [])
+        for old in (
+            "expected HEAD",
+            "start-native PASS",
+            "others CLEAN",
+            "Never run Git recovery or discard work.",
         ):
-            with self.subTest(mutation=old):
-                mutated = self.runtime.replace(old, new, 1)
-                self.assertNotEqual(
-                    protected_admission_contract_defects(
-                        mutated, self.actors, self.goal
-                    ),
-                    [],
-                )
+            changed = prefix.replace(old, "weakened startup")
+            self.assertNotEqual(changed, prefix)
+            self.assertTrue(generated_recovery_defects(changed))
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_each_goal_recovery_copy_is_required_and_extra_copies_refuse(self) -> None:
-        pattern = re.compile(r"\s+".join(map(re.escape, RECOVERY_SENTENCE.split())))
+    def test_each_goal_launch_requires_the_canonical_full_prefix(self) -> None:
+        self.assertEqual(
+            protected_admission_contract_defects(self.runtime, self.actors, self.goal),
+            [],
+        )
+        pattern = re.compile(r"\s+".join(map(re.escape, FULL_PREFIX_COMMAND.split())))
         matches = list(pattern.finditer(self.goal))
         self.assertEqual(len(matches), 2)
-        for index, match in enumerate(matches):
-            for replacement in ("", "A mismatch may recover by moving HEAD."):
-                with self.subTest(copy=index, replacement=replacement):
-                    changed = (
-                        self.goal[: match.start()]
-                        + replacement
-                        + self.goal[match.end() :]
-                    )
-                    defects = protected_admission_contract_defects(
+        for match in matches:
+            for replacement in (
+                "",
+                "tools/context_packet.py prefix --toolkit-root <resolved-toolkit>",
+            ):
+                changed = (
+                    self.goal[: match.start()] + replacement + self.goal[match.end() :]
+                )
+                self.assertNotEqual(changed, self.goal)
+                self.assertTrue(
+                    protected_admission_contract_defects(
                         self.runtime, self.actors, changed
                     )
-                    self.assertTrue(
-                        any("exactly twice" in defect for defect in defects), defects
-                    )
-        defects = protected_admission_contract_defects(
-            self.runtime, self.actors, self.goal + "\n" + RECOVERY_SENTENCE
-        )
-        self.assertTrue(any("observed 3" in defect for defect in defects), defects)
+                )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_binary_goal_evaluator_is_mechanical_not_lifecycle_authority(
@@ -2957,6 +3014,12 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
             "review": self.review,
             "prototype": self.prototype,
         }
+        self.assertEqual(
+            terminal_projection_integration_defects(
+                self.goal, self.review, self.prototype
+            ),
+            [],
+        )
         for owner, old, new in mutations:
             with self.subTest(owner=owner, mutation=old):
                 self.assertEqual(sources[owner].count(old), 1)
@@ -3074,7 +3137,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
         for fragment in (
             "no-history agent",
             "context_packet.py full-prefix",
-            RECOVERY_SENTENCE,
+            PROTOCOL_REFERENCE,
             "complete mechanical launch envelope",
             "protected capability kończy BLOCKED",
         ):
@@ -3082,11 +3145,6 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                 self.assertIn(fragment, condition)
                 condition_offset = self.goal.index("## Condition-string template")
                 raw_fragment = {
-                    RECOVERY_SENTENCE: (
-                        "When HEAD is the expected base and the tree is CLEAN, "
-                        "PROCEED; otherwise STOP and report\nblocked. Never run Git "
-                        "recovery or discard work."
-                    ),
                     "complete mechanical launch envelope": (
                         "complete mechanical\nlaunch envelope"
                     ),
@@ -3094,6 +3152,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                 mutated = self.goal[:condition_offset] + self.goal[
                     condition_offset:
                 ].replace(raw_fragment, "weakened launch", 1)
+                self.assertNotEqual(mutated, self.goal)
                 self.assertNotEqual(
                     terminal_projection_integration_defects(
                         mutated, self.review, self.prototype
