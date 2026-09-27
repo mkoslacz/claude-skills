@@ -2,7 +2,7 @@
 
 ## Delivery boundary
 
-Current documentation/context candidate: `085a9e3379c00f4295569bb98203928838797280`; final validation and activation readiness are recorded in the P2 follow-up below. The earlier P1 evidence remains historical.
+Current repair-scope/Goal candidate: `befba1e00802cf60b95cb02c6b0ce280f984c2eb`. The final follow-up below records the exact subset/feedback repair, canonical Goal checks and successful full gate. Earlier readiness assessments and measurements remain historical; activation and Asystent continuation require a separate instruction.
 
 - Requested baseline: `63f7569ac79bfacc32bd68bc901343698e94a881`; the original checkout matched it.
 - Initial implementation: `5c1b809cbd6c7a548cd6992c1f170c737fd96701`.
@@ -271,3 +271,134 @@ No Asystent run/change, installation, activation, symlink change, merge or push 
 
 **Ready for separate activation.** The remaining documentation contradiction is repaired and
 the applicable contract, context and document checks pass. The candidate remains unactivated.
+
+## Repair subset and Goal-reader follow-up
+
+The preserved execution diagnostic
+`/Users/botmateusz/workspaces/asystent-2/docs/context/i1-alpha-remainder-native-repair-20260927-1605.md`
+and its retained calls/captures exposed two defects after activation of `6caab34`.
+This follow-up supersedes that candidate's earlier readiness assessment, not its retained
+measurements. The earlier checks did not cover a subset inside multi-card writers or the
+whole Goal contract module. The interrupted real writer launches remain spent execution;
+this toolkit repair creates no product verdict, lifecycle closure or new review-cycle.
+
+### Cause and bounded change
+
+`wave_card_subset` previously selected whole agents and retained all their cards. The generator,
+declaration, validator and collection therefore agreed on an over-wide assignment. It now
+intersects each selected agent's cards with the admitted subset, preserving plan order,
+ownership and `closed-by` sibling semantics. Both wave launch paths use that same projected
+plan. Full-wave selection remains unchanged.
+
+Repair briefs carry the exact committed verification path, relative to the target checkout,
+and its SHA-256. The writer must read it before writing, including in isolated worktrees.
+Declaration rebuilds the expected brief from trusted repair arguments before reservation;
+changed cards, feedback or prompt bytes refuse before dispatch. Native collection additionally
+compares its requested cards with the existing bound launch declaration, so selecting the
+same agents cannot broaden the collected repair. Startup, binding, producing-commit evidence,
+protected admission and the existing cost mechanism are retained.
+
+The entire Goal module now obtains the recovery contract from `context_packet` and checks
+canonical full-prefix transport at both launch sites. It no longer counts copied recovery
+sentences. Envelope checks still cover exact HEAD, clean protected starts, no-history,
+independent owners and no recovery. Prefix mutations cover native startup admission, CLEAN
+for other executors and the recovery prohibition; textual mutations must change a passing
+baseline.
+
+### Reproductions and focused validation
+
+- Baseline `6caab34`: the whole Goal module ran 35 tests with 5 failures
+  (`/tmp/native-subset-goal-red.log`).
+- The persistent public-flow regression was also run against `6caab34` in a disposable toolkit
+  clone. It reproduced three selected cards becoming five across two multi-card agents
+  (`/tmp/native-subset-repair-red.log`). The production diagnostic separately preserves the
+  real three-to-eight assignment; no original evidence was rewritten.
+- The new regression uses real preparation, repair feasibility, declaration, budget, startup,
+  binding, capture and collection. Only native transport/execution records are doubles.
+  It checks one selected card for the first writer, two for the second, other cards already
+  verified, full-wave preparation, exact feedback, pre-launch refusal of extra cards and
+  substituted feedback, collection refusal of broadened scope, and retained planned/repair cost.
+- Final focused check on `18bdbcfbb9b8e6945bfe54920cb1344e3d268aee`: **52 tests PASS in 55.918 s**,
+  including all 35 Goal tests and all 15 native-flow tests. Log:
+  `/tmp/native-subset-final-targeted-corrected.log`.
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_goal_loop_contract tests.test_codex_native_flow tests.test_codex_wave.CodexWaveTests.test_repair_reader_projection_and_feedback_reach_declaration_and_context tests.test_wave_driver.WriterTestScopeAdmissionTests.test_selective_repair_generates_only_the_admitted_writer -q
+```
+
+The broader four-module run exercised 237 tests; its only error was a tuple-index mistake in
+the new test fixture, corrected before the final checks. An intermediate focused invocation
+also named a nonexistent test class; the corrected command above passed. No admission or
+behavioral assertion was removed to obtain green.
+
+### Public documentation gate
+
+All 20 staged Asystent paths were copied byte-for-byte into a disposable clone at `fd57805`.
+The public dispatcher planned and executed the full documentation safe superset there:
+`python3 tools/lifecycle_gate_dispatch.py --root <isolated-copy> --path <each-of-the-20-paths> --execute`.
+The exact argv and result are retained in `/tmp/native-subset-document-gate-result.json`;
+full output is `/tmp/native-subset-document-gate.log`.
+
+Result: exit 0; lossless 154 findings / 139 cards / 13 open; seven reader groups ran
+22, 103, 19, 76, 308, 35 and 198 tests without failure. The staged-artifact Goal reader's
+19 tests include four intentional scope skips. Its final index tree stayed
+`91cfa5ad979ef59fed92f0b5198d215682c3816c`, exactly the original staged tree. No documentation
+commit or product command ran in the Asystent source checkout.
+
+### Full-gate fixture corrections
+
+The first full gate on `18bdbcfbb9b8e6945bfe54920cb1344e3d268aee` ran all 4,080 tests
+and found three failing modules (seven failures and one error); the other eleven published
+commands passed. Historical round-14 and round-16 replays share a synthetic writer-call helper
+that had not supplied the newly required exact feedback. That helper now uses the admitted
+`IMPL-108` projection and the same verification argument as declaration.
+
+The context bookkeeping module's default 19-byte synthetic growth crossed the existing delivery
+headroom floor (233,633 B became 233,652 B against a 257,000 B ceiling). A focused run against
+unchanged `6caab34` reproduced this failure: `/tmp/native-subset-context-baseline-red.log`.
+Bookkeeping and provenance tests now use the smallest positive growth, one byte; independent
+floor/ceiling refusal tests still derive their own boundary-crossing amounts. No production
+ceiling, headroom rule, retained constant or assertion was relaxed. These two test-file updates
+are the only source changes after the first full gate and justify its repetition.
+
+First-run output: `/tmp/native-subset-full-gate-00.log` through `-11.log` and
+`/tmp/native-subset-full-gate-results.json`. Corrected fixture validation:
+**28 tests PASS in 556.694 s**; `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_context_budget_rerecord tests.test_asystent_round14_flow tests.test_asystent_round16_flow -q`, log `/tmp/native-subset-gate-fixtures-green.log`.
+
+### Final gate and delivery boundary
+
+PASS on `befba1e00802cf60b95cb02c6b0ce280f984c2eb`: **4080 tests across 75 modules, zero failed modules**;
+suite wall time 812.8 s (815.758 s including runner completion).
+All twelve published commands listed in this report exited 0 on this final source/fixture commit.
+
+| Coverage scope | Result | Required floor |
+|---|---:|---:|
+| `references/finding_guard.py` | 94% | 91% |
+| `tools/*` | 87% | 83% |
+| `references/scratch_workspace.py` | 88% | 83% |
+| `references/review-cycle-phase-contract.py` | 88% | 85% |
+| `references/learning_report_guard.py` | 98% | 95% |
+
+The lossless check, payload budget, formatter, ruff, mypy and shellcheck passed.
+Output: `/tmp/native-subset-full-gate-v2-00.log` through `-11.log`, with exact argv,
+exit codes, durations and log hashes in `/tmp/native-subset-full-gate-v2-results.json`.
+Suite log SHA-256: `09d11a5f3bfed16a90d029b096896c59807124e079ab50bd2d5628bba2cf97ba`.
+Result manifest SHA-256: `b6ba12a923ddf3cbbf4a7187e22b7588488d816f6b900d76eed476532d2fb727`.
+
+Red/green and isolated documentation-gate digests are retained in
+`/tmp/native-subset-evidence-digests.json` (SHA-256 `ff008c4424ba2532e74e546fbc02e79b616ab89b9300f02e877594e18b5f2f3f`).
+
+Context-budget check passed with no remeasurement or ceiling change: the updated native
+reference is on demand. Core repair: `18bdbcfbb9b8e6945bfe54920cb1344e3d268aee`; final tested source/fixture commit: `befba1e00802cf60b95cb02c6b0ce280f984c2eb`.
+The following delivery commit changes only this report and receives its own lossless check.
+
+Asystent remains at `fd5780512d0b503a26bba46795173d784b0538df`; original status and staged
+patch bytes match the retained baseline. Patch SHA-256:
+`04bfb2c72360f6e6934a853d4d7d0813443d9b70370ff629c1fd40582955931e`.
+Attempt 2's planned dispatch and cost remain recorded; one additional internal repair slot
+remains available. This work neither spends that slot nor authorizes another planned dispatch.
+
+No model, product test, activation, installation/symlink change, merge, push or Asystent resume
+was performed. Toolkit historical-fixture tests use disposable clones and fake transports.
+Readiness is limited to the repaired and tested toolkit candidate. Activation and continuation
+of the preserved product attempt require a separate operator instruction.
