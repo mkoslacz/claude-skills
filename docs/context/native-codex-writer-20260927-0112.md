@@ -2,7 +2,7 @@
 
 ## Delivery boundary
 
-Current P1 candidate: `1c45184c7dce7b8bfa39dc8a743f091310bee22f`; final validation and activation readiness are recorded in the P1 follow-up below.
+Current documentation/context candidate: `085a9e3379c00f4295569bb98203928838797280`; final validation and activation readiness are recorded in the P2 follow-up below. The earlier P1 evidence remains historical.
 
 - Requested baseline: `63f7569ac79bfacc32bd68bc901343698e94a881`; the original checkout matched it.
 - Initial implementation: `5c1b809cbd6c7a548cd6992c1f170c737fd96701`.
@@ -207,3 +207,67 @@ continuation prompt needs no operator instructions for bypassing cleanliness or 
 transport. The candidate remains deliberately unactivated; actual model execution was
 excluded, so this readiness verdict covers the tested toolkit contract and fake-transport
 chain, not an observed live model run.
+
+## P2 follow-up: canonical startup references
+
+The independent review `/private/tmp/latest-changes-review-20260927-1226.md` confirmed
+P1 on `77326c73934106eafd431283f38ae9d9e78b549a` and identified the remaining documentation
+contradiction. This follow-up supersedes the earlier readiness assessment without reopening
+the passing adapter or rewriting historical reviews. No new review-cycle or lifecycle source
+was created; this is implementation evidence, not independent finding closure.
+
+### Change and scope
+
+`references/runtime-execution.md` and `references/goal-loop.md` now refer to the canonical
+worker protocol and its full-prefix generator instead of mandating a copied recovery sentence.
+The scan also found the split-line copy in goal-loop's no-history launch instructions and the
+general dirty-tree refusal in runtime-execution's Mandatory HEAD precondition. All four
+consumer locations now agree: native shared writers require generated `start-native` PASS;
+other executors require CLEAN. Exact HEAD and the prohibition on recovery/discarding work remain.
+
+The exact generated full prefix remains mandatory. Protected admission, no-history execution,
+original-source access, writer/verdict separation and isolated-workspace safeguards remain intact.
+No adapter, generator, native-flow regression or test logic changed. The only Python-file diff
+contains automatically remeasured context constants in `tests/test_skill_behaviour.py`.
+
+### Checks and delivery
+
+Documentation is committed through `028804b07c3c8eb352bd89c0984fcbba1ca2e5d8`; generated
+context measurements and final provenance are committed through
+`085a9e3379c00f4295569bb98203928838797280`, the final tested documentation/context snapshot.
+The subsequent delivery commit updates only this report.
+
+- Active-instruction scan: 101 tracked Markdown files outside reports/test fixtures/changelog;
+  three retired literal copies before, zero after, including the line-wrapped occurrence.
+  The additional semantic copy in Mandatory HEAD precondition was inspected and scoped.
+- Actual `context_packet.py full-prefix` stdout equals the generator output, carries the canonical
+  protocol bytes and digest, and has no retired literal. The canonical protocol is byte-identical
+  to the independently reviewed candidate. Evidence: `/tmp/native-doc-p2-final-scan.log`.
+- Initial contract check: 116 tests PASS. After the final wording and context changes:
+  **199 tests PASS in 44.662 s**, `/tmp/native-doc-p2-final-tests.log`, using:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_skill_behaviour.AgentRecoveryBriefTests tests.test_skill_behaviour.StableWorkerProtocolTests tests.test_skill_behaviour.RuntimeExecutionLaunchPreconditionsCitationTests tests.test_skill_behaviour.PhaseOrderingInstructionsTests tests.test_runtime_execution_contract.RuntimeExecutionContractTests tests.test_skill_behaviour.ContextCostTests tests.test_skill_behaviour.PerFileClaimInContextBudgetTests tests.test_skill_behaviour.ContextBudgetGotchaTests tests.test_version_consistency -q
+```
+
+`python3 tools/context_budget_rerecord.py apply --advance-provenance --json` completed its
+two committed passes with `final_verified`; the final `check --json` passes. An initial longer
+draft was refused by the headroom rule, so duplicated explanation was shortened instead of raising
+limits. Final maxima are review 190,006 B and delivery 233,633 B (+21 B each); ceilings remain
+214,000 B and 257,000 B. The Goal condition template shrank from 3,847 to 3,783 characters.
+Evidence: `/tmp/native-doc-p2-context-pass2.json` and
+`/tmp/native-doc-p2-context-final-check.json`.
+
+`python3 tools/skill_payload_budget.py`, ruff format/check on the measurement-only Python diff,
+and `git diff --check` all pass; commands and exit codes are in
+`/tmp/native-doc-p2-static-results.json`. The staged report passes
+`python3 references/finding_guard.py check --root . --base HEAD`: 1,221 findings,
+1,281 cards and 45 open, with 1,047 artifacts in scope (`/tmp/native-doc-p2-lossless.log`).
+
+The full 4,079-test suite was deliberately not repeated for this documentation-only correction.
+Its earlier passing evidence remains scoped to `1c45184c7dce7b8bfa39dc8a743f091310bee22f`.
+These checks launch no models; earlier execution evidence remains bounded by fake transports.
+No Asystent run/change, installation, activation, symlink change, merge or push occurred.
+
+**Ready for separate activation.** The remaining documentation contradiction is repaired and
+the applicable contract, context and document checks pass. The candidate remains unactivated.
