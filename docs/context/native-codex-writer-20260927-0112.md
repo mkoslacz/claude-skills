@@ -2,9 +2,11 @@
 
 ## Delivery boundary
 
+Current P1 candidate: `1c45184c7dce7b8bfa39dc8a743f091310bee22f`; final validation and activation readiness are recorded in the P1 follow-up below.
+
 - Requested baseline: `63f7569ac79bfacc32bd68bc901343698e94a881`; the original checkout matched it.
-- Implementation: `5c1b809cbd6c7a548cd6992c1f170c737fd96701`.
-- Final code, instructions and context-provenance snapshot tested by the full gate: `49db71f94e5fd1ffccd12ab8761c05fb53689ad3`.
+- Initial implementation: `5c1b809cbd6c7a548cd6992c1f170c737fd96701`.
+- Initial code, instructions and context-provenance snapshot tested by the full gate: `49db71f94e5fd1ffccd12ab8761c05fb53689ad3`.
 - Delivery branch: `codex/native-writer-consistency`, isolated worktree `/Users/botmateusz/workspaces/claude/claude-skills-native-writer`.
 - The original checkout and its untracked `docs/learnings/session-learnings-20260926-0855-asystent-remainder-cost.md` were preserved. No installation, symlink change, merge or push was performed. No file, guide, budget, tier or historical report in the Asystent source checkout was changed.
 
@@ -34,7 +36,7 @@ Targeted validation: 410 tests across the native flow, tier honouring, launch pr
 
 Historical local logs were read to confirm the actual parent function-call/return and child rollout shapes, including encrypted messages, task identity, `turn_context`, Git start HEAD and `task_complete`. They were not used to fabricate a pre-launch declaration. No actual model, Asystent product test or new review-cycle was run. The required whole-toolkit gate includes the existing Asystent-named history replays: they read pinned history in disposable clones, use fake native transport, and check that the source checkout's HEAD/status remain unchanged. They are toolkit regression tests, not product tests or authorization to continue the live cycle. No external CI result is claimed.
 
-## Final full-gate result
+## Initial full-gate result
 
 PASS on final implementation commit `49db71f94e5fd1ffccd12ab8761c05fb53689ad3`:
 4,074 tests across 75 modules, zero failed modules, suite wall time 775.5 s
@@ -85,8 +87,123 @@ The first full-gate attempt on `a3ec394b5d3af3d45f86e5266c9e993512f70a85` ran 4,
 
 Pre-final targeted evidence is retained locally at `/tmp/native-writer-targeted-final.log`, `/tmp/native-writer-capture-regression.log` and `/tmp/native-writer-final-targeted.log`. The interim 320-test run loaded the step table before its edit and retained those same two failures; the current table's ten checks then passed. These logs are local diagnostics, not model execution records.
 
-## Continuation assessment
+## Initial continuation assessment — superseded by P1 follow-up
 
 With this revision selected as the toolkit, a normal continuation prompt plus the existing cost constraint is sufficient for the supported native Codex surface: the skills determine transport, resolve the remaining tiers, and prepare true native evidence without asking the operator for argv or transport-specific permissions. This statement is supported by the full fake-transport chain and the observed native record format; live model execution was explicitly excluded.
 
 The installed toolkit remains at the original checkout, so it still requires explicit later activation or integration of this branch. A runtime lacking the required model selectors, model/effort pair, parent/child record access or start-HEAD/terminal evidence must refuse with that specific missing capability. Product regressions and the existing Asystent cycle budget remain outside this repair.
+
+## P1 follow-up: shared-workspace startup
+
+This section supersedes the earlier continuation-readiness assessment for candidate
+`32684d184f8d79b4e1c6fbcf9919343f79a1b53c`. The independent review at
+`/private/tmp/latest-changes-review-20260927-0934.md` confirmed the existing adapter,
+model selection, binding and provenance, but identified one remaining P1 (`LCR-01`).
+Only that startup defect is addressed here. No new review-cycle or lifecycle source was created.
+
+### Cause and reproduction
+
+The native transport shares the parent's checkout. Its first public preparation reserves
+cost and stages the ledger without moving HEAD, as the cost contract requires. Both the
+brief tail and canonical prefix nevertheless inherited the isolated writer's global
+CLEAN-or-STOP instruction. Native prepare/declare also rejected a valid pending hunt
+reservation. The transport double previously skipped the emitted startup condition,
+so its green capture/collection result did not establish that a compliant writer could start.
+
+Before editing, the supplied command was run unchanged:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 /tmp/codex-native-shared-ledger-repro.py
+```
+
+It reproduced `M  ledger.md`, a valid `pending_records` result, unchanged launch HEAD,
+the unconditional CLEAN clause, and native repair refusal. Output is retained at
+`/tmp/native-shared-p1-red.log`. That external diagnostic expects the old rejection;
+the persistent repository tests below are the green acceptance oracle.
+
+### Bounded repair
+
+- Native prepare and declare now share workspace admission that retains exact HEAD,
+  validates disjoint ownership, and uses the existing pending-cost validator. Only
+  valid pending reservations may accompany source before dispatch.
+- Every generated native brief carries a read-only `round_evidence.py start-native`
+  command. The canonical recovery sentence explicitly distinguishes native shared
+  writers from other writers; isolated writers still require CLEAN. A native writer
+  proceeds only on startup exit 0. No operator override or cleanup is needed.
+- At startup, only validated pending cost appends and changes inside declared sibling
+  scopes are admissible. The new writer's own scope must remain untouched. Foreign
+  edits, changed HEAD and overlapping scope still refuse. CLI callers retain the
+  pending-cost validator's strict default without the sibling-path allowance.
+- The existing ephemeral declaration retains ledger byte-prefix lengths and digests.
+  This allows later valid appends but detects removal/rewrite of pending history even
+  if both index and working ledger are rolled back together. It creates no second
+  cost ledger or reservation route and spends no budget at writer startup.
+- The fake transport now executes the actual command extracted from the complete
+  generated brief, including checks of the canonical prefix, before any writer output.
+  The public flow still reaches capture, collection and independent admission.
+
+### Validation and delivery
+
+Final implementation/test commit: `1c45184c7dce7b8bfa39dc8a743f091310bee22f`. The workspace-admission fix itself is
+`b8af78c359cee72b08ab3a90d654ed07775200cd`; context measurement/provenance is retained
+through `c7985494d3eac3404430b025b6706889889f61f2`. The generated protocol grew by 4 B;
+delivery context is 233,612 B, with unchanged ceilings and skill-size limits.
+
+Targeted commands:
+
+```bash
+python3 -m unittest tests.test_codex_native_flow tests.test_inner_redispatch tests.test_context_packet tests.test_wave_driver tests.test_codex_wave tests.test_round_evidence tests.test_skill_behaviour.AgentRecoveryBriefTests tests.test_skill_behaviour.StableWorkerProtocolTests -q
+python3 -m unittest tests.test_codex_native_flow tests.test_lightweight_contract.ProseAssertionSubjectTests tests.test_review_cycle_phase_contract.ContractShapeTests.test_delivery_round_contract_is_one_attempt_not_a_wave_or_ledger_tick -q
+```
+
+The first passed 334 tests in 215.037 s; the second passed 25 tests in 37.873 s after
+the test-contract correction. The native suite contains 14 public-flow tests. Local
+logs are `/tmp/native-shared-p1-targeted.log` and `/tmp/native-shared-p1-final-targeted.log`.
+
+| Acceptance condition | Observed regression result |
+|---|---|
+| First budgeted preparation permits startup | Actual emitted startup command exits 0 with staged ledger and unchanged HEAD. Complete prefix/brief is checked, including absence of the old unconditional CLEAN clause. |
+| Hunt to repair retains cost | Both public prepare and its public declaration complete; hunt and repair rows remain, startup changes no ledger bytes, HEAD stays at the launch base. |
+| Disjoint siblings may already be writing | The full flow starts each later writer after earlier siblings have changed their owned files. Every start passes before that writer produces output. |
+| Foreign work, HEAD, ownership and ledger drift refuse | Negative cases cover own pre-existing edits, foreign files, moved HEAD, overlapping declaration, unstaged/staged ledger changes, full rollback, a well-formed replacement reservation and removal of an earlier hunt. |
+| Capture/collect and verifier admission remain reachable | The public native flow still reaches retained capture, per-writer producing commits, union collection and protected independent admission. |
+| CLI and isolated protection remain | Existing CLI/wave regressions pass; the generic pending-cost call grants no sibling exemption, and the canonical contract still requires CLEAN for other writers. |
+
+The first full attempt at `c7985494d3eac3404430b025b6706889889f61f2` ran 4,079 tests,
+with two failed modules. One test retained the old recovery literal; the other
+classified eight new substring assertions as prose-presence assertions. The former
+now asserts the scoped recovery contract; the latter now asserts exact refused CLI
+results, retaining nonzero-exit checks. No rule was waived and no runtime code changed
+in that correction. The other eleven published gate commands passed. This actual
+failure and the subsequent test edit justify the second full run.
+
+**Final full gate: PASS — 4,079 tests across 75 modules, zero failures, 758.3 s suite
+wall time (760.641 s runner command).** All twelve commands listed in the initial
+full-gate section above were executed again and exited 0 on `1c45184c7dce7b8bfa39dc8a743f091310bee22f`.
+Coverage remains 94% for finding_guard, 87% for tools, 88% for scratch_workspace,
+88% for the phase contract and 98% for learning_report_guard; all required floors pass.
+Lossless, payload, ruff format/check, mypy and shellcheck also pass. Python/runtime
+selection follows the same checked preflight as the initial delivery.
+
+The failed attempt remains under `/tmp/native-shared-p1-full-gate-00.log` through
+`-11.log`; final output is `/tmp/native-shared-p1-final-gate-00.log` through `-11.log`.
+The final result manifest is `/tmp/native-shared-p1-final-gate-results.json`.
+
+- Final suite log SHA-256: `6eb85fae5059708cfe2cbcd0b6f6fbffc8bed1b50b3aab9bcb8b3b7f50576cd8`.
+- Final result manifest SHA-256: `cd73013f664c685e9c49e52f965b59b81bb4031db6c5abbc699b52f7c84ce044`.
+
+Only this delivery report is updated after the successful final source gate. Its update
+receives the ordinary lossless check; the unchanged green source gate is not repeated.
+This is implementation evidence, not an independent lifecycle finding-closure record.
+
+All execution transports in these tests are doubles. No model, Asystent product command,
+activation, installation/symlink change, merge or push occurred. The existing whole-toolkit
+history replays use disposable clones and fake native records; they preserve the Asystent
+source checkout. The active toolkit remains at `63f7569ac79bfacc32bd68bc901343698e94a881`.
+
+**Ready for separate activation.** The remaining P1 is repaired and the specified
+startup, cost, concurrency, refusal and downstream-admission criteria pass. A normal
+continuation prompt needs no operator instructions for bypassing cleanliness or selecting
+transport. The candidate remains deliberately unactivated; actual model execution was
+excluded, so this readiness verdict covers the tested toolkit contract and fake-transport
+chain, not an observed live model run.
