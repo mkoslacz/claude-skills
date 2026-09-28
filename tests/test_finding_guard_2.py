@@ -4806,6 +4806,13 @@ MISSING_IMPL_01 = (
     "partial/failed/blocked rows {IMPL-01, IMPL-02} (phase contract "
     "required_implementation_cards); missing IMPL-01"
 )
+ONLY_DOWNGRADE = f"`/start-impl docs/impl-guides/guide.md IMPL-01 {REPAIR_REPORT}`"
+REPLAN_DUE = (
+    f"{REPAIR_REPORT}: `/start-impl` repair in Handoff Next names {{IMPL-01}}, but "
+    "`/start-impl` is not admissible: every partial/failed/blocked row of this "
+    "report {IMPL-01} is a card a committed report verified, so no card is dirty "
+    f"and the open target IVs require `/impl-guide {REPAIR_REPORT} <floor>` first"
+)
 
 
 @test_level(E2E_LEVEL)
@@ -4888,6 +4895,206 @@ class RepairInvocationGuardTests(_FindingGuardSupport, unittest.TestCase):
             # active at HEAD, so the prospective rule leaves it alone.
             self.assertEqual(self.guard(root, "HEAD~1"), [])
             self.assertEqual(self.guard(root), [])
+
+    def planned_then_verified(
+        self, work_tree: Path, verification: str | None = VERIFICATION, *, nested=False
+    ) -> Path:
+        """Source and guide in one commit, `verification` in the next.
+
+        So `HEAD~1` predates the verifying report. `verification=None` commits
+        a non-lifecycle note instead, so `HEAD~1` still resolves, and `nested`
+        puts `--root` two directories below the work tree, where `ls-tree`
+        answers relative to it.
+        """
+        self.init_git(work_tree)
+        root = work_tree / "base" / "project" if nested else work_tree
+        root.mkdir(parents=True, exist_ok=True)
+        self.write(root, "docs/audits/review.md", SOURCE)
+        self.write(root, "docs/impl-guides/guide.md", GUIDE)
+        self.git(work_tree, "add", ".")
+        self.git(work_tree, "commit", "-qm", "source and guide")
+        if verification is None:
+            self.write(root, "notes.txt", "no verification yet\n")
+        else:
+            self.write(root, "docs/impl-guides/verify.md", verification)
+        self.git(work_tree, "add", ".")
+        self.git(work_tree, "commit", "-qm", "second commit")
+        return root
+
+    def preflight(self, root: Path) -> list[str]:
+        """Draft preflight's reading of the same report bytes."""
+        from tools import report_preflight
+
+        artifact, _ = report_preflight._guard()._artifact_from_text(
+            REPAIR_REPORT, (root / REPAIR_REPORT).read_text(encoding="utf-8")
+        )
+        return report_preflight.repair_invocation_errors(artifact, REPAIR_REPORT, root)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_verdict_is_the_same_at_every_base(self) -> None:
+        """`latest-changes-review-20260928-1654.md#LCR-01`, through the public CLI.
+
+        A base older than the verifying report put it in `changed`, which
+        dropped it from history: the only-downgrade repair passed `check --base
+        HEAD~1` and failed `--base HEAD` and preflight. History is now what HEAD
+        holds, so the base only chooses which reports are checked.
+        """
+        cases = (
+            (
+                "only downgrade, same-guide repair",
+                "verified",
+                ONLY_DOWNGRADE,
+                [REPLAN_DUE],
+            ),
+            (
+                "only downgrade, IV replan",
+                "verified",
+                f"`/impl-guide {REPAIR_REPORT} medium`",
+                [],
+            ),
+            ("mixed, routing set", "partial", ROUTING_ONLY, [MISSING_IMPL_01]),
+            ("mixed, admission set", "partial", ADMITTED, []),
+        )
+        for nested in (False, True):
+            for name, second, next_value, expected in cases:
+                with (
+                    self.subTest(nested=nested, case=name),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = self.planned_then_verified(Path(directory), nested=nested)
+                    self.reverify(root, next_value, second=second)
+                    self.assertEqual(self.preflight(root), expected)
+                    for base in ("HEAD", "HEAD~1"):
+                        result = self.run_guard(root, "check", "--base", base)
+                        self.assertEqual(
+                            (base, int(bool(expected)), result.stderr.splitlines()),
+                            (
+                                base,
+                                result.returncode,
+                                [f"ERROR: {error}" for error in expected],
+                            ),
+                            result.stdout,
+                        )
+                        self.assertEqual(self.guard(root, base), expected)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_history_is_the_reports_active_at_head(self) -> None:
+        """Only a committed, active report verifies; the report under check never does."""
+        edited = VERIFICATION.replace(
+            "| verified | test:first |", "| partial | test:first |"
+        )
+        stub = VERIFICATION.split("\n## Handoff\n", 1)[0] + "\n"
+        immutable = (
+            "docs/impl-guides/verify.md: committed lifecycle artifact is "
+            "immutable; write a new file"
+        )
+        unfinished = (
+            "docs/impl-guides/verify.md: lifecycle rows require a complete Handoff"
+        )
+        # (case, committed verification, working-tree verification,
+        #  preflight's refusals, the guard's full errors per base)
+        for name, verification, untracked, refused, expected in (
+            # A working-tree edit of a committed report cannot rewrite history:
+            # the repair is refused at both bases, beside HEAD's immutability error.
+            (
+                "edited committed report",
+                VERIFICATION,
+                edited,
+                [REPLAN_DUE],
+                {"HEAD": [REPLAN_DUE, immutable], "HEAD~1": [REPLAN_DUE]},
+            ),
+            # A Handoff-less stub committed first is not history, whatever it lists.
+            ("committed stub", stub, None, [], {"HEAD": [], "HEAD~1": [unfinished]}),
+            # Nor is a report that was never committed.
+            ("untracked report", None, VERIFICATION, [], {"HEAD": [], "HEAD~1": []}),
+        ):
+            with (
+                self.subTest(name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = self.planned_then_verified(Path(directory), verification)
+                if untracked is not None:
+                    self.write(root, "docs/impl-guides/verify.md", untracked)
+                self.reverify(root, ONLY_DOWNGRADE, second="verified")
+                self.assertEqual(self.preflight(root), refused)
+                for base, errors in expected.items():
+                    self.assertEqual((base, self.guard(root, base)), (base, errors))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_crlf_checkout_reads_its_history_without_git(self) -> None:
+        # An `autocrlf` checkout writes CRLF over LF blobs, so no file hashes
+        # to its blob as it stands; once CRLF becomes LF it is the blob, and
+        # the history is read from those bytes without one `cat-file`.
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.planned_then_verified(Path(directory))
+            self.git(root, "config", "core.autocrlf", "true")
+            (root / "docs/impl-guides/verify.md").unlink()
+            self.git(root, "checkout", "--", "docs/impl-guides/verify.md")
+            self.assertEqual(
+                (root / "docs/impl-guides/verify.md").read_bytes(),
+                VERIFICATION.replace("\n", "\r\n").encode(),
+            )
+            self.reverify(root, ONLY_DOWNGRADE, second="verified")
+            reads: list[list[str]] = []
+            run = GUARD.subprocess.run
+
+            def recorded(*args, **kwargs):
+                if "cat-file" in args[0]:
+                    reads.append(args[0])
+                return run(*args, **kwargs)
+
+            with patch.object(GUARD.subprocess, "run", side_effect=recorded):
+                verdicts = {base: self.guard(root, base) for base in ("HEAD", "HEAD~1")}
+            self.assertEqual(
+                (verdicts, reads),
+                ({"HEAD": [REPLAN_DUE], "HEAD~1": [REPLAN_DUE]}, []),
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_unreadable_history_fails_closed_at_every_base(self) -> None:
+        # A git that never answers is an error, never an empty history that
+        # would let the only-downgrade repair through again.
+        immutable = (
+            "ERROR: docs/impl-guides/verify.md: committed lifecycle artifact is "
+            "immutable; write a new file"
+        )
+        edited = VERIFICATION.replace(
+            "| verified | test:first |", "| partial | test:first |"
+        )
+        for wedged, working_tree, expected in (
+            # Only an edited committed report sends its history to `cat-file`.
+            (
+                "cat-file",
+                edited,
+                {
+                    "HEAD": [immutable, "ERROR: git cat-file timed out (60s)"],
+                    "HEAD~1": ["ERROR: git cat-file timed out (60s)"],
+                },
+            ),
+            (
+                "ls-tree",
+                None,
+                {
+                    "HEAD": ["ERROR: git ls-tree timed out (60s)"],
+                    "HEAD~1": ["ERROR: git ls-tree timed out (60s)"],
+                },
+            ),
+        ):
+            with (
+                self.subTest(wedged),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = self.planned_then_verified(Path(directory))
+                if working_tree is not None:
+                    self.write(root, "docs/impl-guides/verify.md", working_tree)
+                self.reverify(root, ONLY_DOWNGRADE, second="verified")
+                for base, lines in expected.items():
+                    code, stderr = self.run_guard_in_process(
+                        root, "check", "--base", base, wedge=self.wedged_git(wedged)
+                    )
+                    self.assertEqual(
+                        (base, code, stderr.splitlines()), (base, 1, lines)
+                    )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_only_downgrade_routes_to_the_target_iv_replan(self) -> None:

@@ -765,12 +765,13 @@ def repair_invocation_errors(
 ) -> list[str]:
     """The guard's prospective `/start-impl` repair rule, applied to a draft.
 
-    Committed verification is read from the reports HEAD holds, as the guard
-    reads it outside `changed`, the draft excluded by identity as the Carried
-    target IVs check excludes it: an untracked or staged report is not history.
-    A root placing `artifact_path` active at HEAD reads the bytes as history,
-    which the rule never refuses; without a root the committed side cannot be
-    read at all, so a strictly shaped span is refused rather than waved through.
+    Committed verification is the guard's own `_committed_verified_card_refs`:
+    the reports active at HEAD, at their committed bytes, so the draft — which
+    is not history — never counts, and neither does any other untracked or
+    staged report. A root placing `artifact_path` active at HEAD reads the
+    bytes as history, which the rule never refuses; without a root the
+    committed side cannot be read at all, so a strictly shaped span is refused
+    rather than waved through.
     """
     if not artifact.repair_invocations:
         return []
@@ -783,14 +784,10 @@ def repair_invocation_errors(
         return [f"{artifact_path}: {history}"]
     if history:
         return []
-    at_head, errors = _guard()._artifacts_at_head(root)
+    current = {item.path: item for item in _guard().analyze(root).artifacts}
+    committed, errors = _guard()._committed_verified_card_refs(root, current)
     if errors:
         return [f"{artifact_path}: {error}" for error in errors]
-    committed = _guard()._verified_card_refs(
-        item
-        for item in _guard().analyze(root).artifacts
-        if item.path in at_head and item.ref_path != artifact.ref_path
-    )
     return list(_guard().repair_invocation_refusals(artifact, committed))
 
 

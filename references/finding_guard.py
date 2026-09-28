@@ -7,6 +7,7 @@ import argparse
 import ast
 import bisect
 import contextvars
+import hashlib
 import importlib
 import importlib.machinery
 import json
@@ -3211,6 +3212,11 @@ def _git(
     - `analyze`: `rev-parse --verify --quiet --end-of-options <commit>^{commit}`,
       once per `landed` decision row, resolving the argument coordinate only.
     - `_nested_repositories`: `ls-files -z --stage -- docs/audits docs/impl-guides`.
+    - `_committed_verified_card_refs`: after its own `_default_base` calls,
+      `ls-tree -r -z --end-of-options <HEAD> -- docs/audits docs/impl-guides`,
+      then `cat-file blob <oid>` once per committed artifact whose working-tree
+      bytes do not hash to its blob; only when a changed report, or a draft
+      given a root, names a `/start-impl` repair.
     - `_declared_filter_drivers`: `config --null --get-regexp <filter key regex>`.
     - `_filter_attributed_paths`: `check-attr -z --stdin filter`.
 
@@ -4190,11 +4196,10 @@ def _silent_downgrades(
 def _verified_card_refs(artifacts: Iterable[Artifact]) -> set[str]:
     """Card refs an active artifact among `artifacts` marked `verified`.
 
-    The caller chooses which artifacts count as committed: `guard_changes`
-    passes every one outside its `changed` set, draft preflight every one HEAD
-    holds (`_artifacts_at_head`) but the draft. Both `_silent_downgrades` and
-    `repair_invocation_refusals` read it, so what "a committed report verified
-    this card" means cannot drift.
+    The caller chooses which artifacts count as committed: `_silent_downgrades`
+    passes every one outside its `changed` set, and
+    `_committed_verified_card_refs` the reports active at HEAD, at their
+    committed bytes, for both the guard's and draft preflight's repair rule.
     """
     return {
         card_ref
@@ -4205,33 +4210,85 @@ def _verified_card_refs(artifacts: Iterable[Artifact]) -> set[str]:
     }
 
 
-def _artifacts_at_head(root: Path) -> tuple[set[str], list[str]]:
-    """Lifecycle paths HEAD holds under `--root`, **`--root`-relative**.
+def _committed_verified_card_refs(
+    root: Path, current: Mapping[str, Artifact]
+) -> tuple[set[str], list[str]]:
+    """Card refs a report active at HEAD marked `verified`, read at HEAD.
 
-    Draft preflight's committed side: an untracked or staged report is not yet
-    history, as `guard_changes` counts it through `changed`. `ls-tree` hashes no
-    working-tree content, so no checkout filter runs. Without a HEAD nothing is
-    committed; a git that never answered is its error string.
+    The history a `/start-impl` repair recommendation is judged against, with
+    one answer for every `--base` and every working tree: the reports
+    `_active_at_head` calls immutable, at their committed bytes. It was once
+    every active artifact outside `changed`, and `changed` follows `--base`, so
+    a base older than the verifying report dropped that report and the same
+    inadmissible recommendation passed `check --base HEAD~1` while `--base
+    HEAD` and draft preflight refused it
+    (`docs/audits/latest-changes-review-20260928-1654.md#LCR-01`).
+
+    Nothing uncommitted is history: an untracked or staged report, or a
+    Handoff-less stub committed first and completed since (inactive at HEAD),
+    so the report under check never justifies itself. A working-tree edit of a
+    committed report cannot rewrite history either: its HEAD blob is read. A
+    committed `verified` stays history when a later report re-measures the
+    card, because closure is the optimistic union and only an `IV-nn` row
+    carries the regression. The same-attempt `## Superseded report` rule names
+    implementation reports only, which record no `verified` rows.
+
+    `current` is the caller's parse of the working tree: a file whose bytes
+    hash to its HEAD blob reuses that parse, in memory and with no checkout
+    filter. A file that matches only once CRLF becomes LF holds the blob's
+    exact bytes (an `autocrlf` or `eol=crlf` checkout), so those bytes are
+    parsed without asking Git, and skipped when they have no
+    `## Card verification` section to verify anything; measured, one
+    `cat-file` per such file cost 48 s where reuse cost 0.3 s. Only a file that
+    is missing or edited costs a `cat-file`.
     """
     head, errors = _default_base(root)
     if errors or head is None:
         return set(), errors
     listed = _git(
-        root,
-        "ls-tree",
-        "-r",
-        "--name-only",
-        "-z",
-        "--end-of-options",
-        head,
-        "--",
-        *ARTIFACT_PATHSPECS,
+        root, "ls-tree", "-r", "-z", "--end-of-options", head, "--", *ARTIFACT_PATHSPECS
     )
     if isinstance(listed, str):
         return set(), [listed]
     if listed.returncode:
         return set(), [f"cannot list committed artifacts: {listed.stderr.strip()}"]
-    return {record for record in listed.stdout.split("\0") if record}, []
+    history: list[Artifact] = []
+    for record in listed.stdout.split("\0"):
+        entry, _, path = record.partition("\t")
+        fields = entry.split()
+        if len(fields) != 3 or fields[1] != "blob" or not path.endswith(".md"):
+            continue
+        oid = fields[2]
+        parsed = current.get(path)
+        try:
+            data: bytes | None = (root / path).read_bytes()
+        except OSError:
+            data = None
+        if data is not None and parsed is not None and _blob_id(data, oid) == oid:
+            history.append(parsed)
+            continue
+        committed = None if data is None else data.replace(b"\r\n", b"\n")
+        if committed is not None and _blob_id(committed, oid) == oid:
+            if b"## Card verification" not in committed:
+                continue
+            try:
+                history.append(_artifact_from_text(path, committed.decode("utf-8"))[0])
+                continue
+            except UnicodeDecodeError:
+                pass
+        blob = _git(root, "cat-file", "blob", oid)
+        if isinstance(blob, str):
+            return set(), [blob]
+        if blob.returncode:
+            return set(), [f"cannot read committed {path}: {blob.stderr.strip()}"]
+        history.append(_artifact_from_text(path, blob.stdout)[0])
+    return _verified_card_refs(history), []
+
+
+def _blob_id(data: bytes, oid: str) -> str:
+    """Git's object id for `data`, in `oid`'s hash format."""
+    digest = hashlib.sha256 if len(oid) == 64 else hashlib.sha1
+    return digest(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 def repair_invocation_refusals(
@@ -4313,23 +4370,30 @@ def _repair_invocation_errors(
     changed: set[str],
     current: dict[str, Artifact],
     prefix: str,
-    analysis: Analysis,
 ) -> list[str]:
     """`repair_invocation_refusals` over changed reports that are not history.
 
-    Prospective, scoped exactly as `_effect_cell_count_errors` is: a report
-    active at HEAD is immutable, so refusing its recommendation would leave no
-    legal repair. HEAD is asked only for a report the pure rule refuses.
+    `changed` only selects the reports to check. Prospective, scoped exactly
+    as `_effect_cell_count_errors` is: a report active at HEAD is immutable,
+    so refusing its recommendation would leave no legal repair. The history
+    it is judged against is `_committed_verified_card_refs`, read at HEAD and
+    only when some changed report names a repair; HEAD is asked about the
+    report itself only when the pure rule refuses it.
     """
-    committed_verified = _verified_card_refs(
-        artifact for artifact in analysis.artifacts if artifact.path not in changed
-    )
-    errors: list[str] = []
-    for path in sorted(changed):
-        artifact = current.get(path)
-        if artifact is None or not artifact.active:
-            continue
-        refusals = repair_invocation_refusals(artifact, committed_verified)
+    candidates = [
+        path
+        for path in sorted(changed)
+        if (artifact := current.get(path)) is not None
+        and artifact.active
+        and artifact.repair_invocations
+    ]
+    if not candidates:
+        return []
+    committed_verified, errors = _committed_verified_card_refs(root, current)
+    if errors:
+        return errors
+    for path in candidates:
+        refusals = repair_invocation_refusals(current[path], committed_verified)
         if not refusals:
             continue
         history = _active_at_head(root, prefix, path)
@@ -4813,7 +4877,7 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     errors.extend(_namespace_error(set(current), raw_changed, visited, prefix))
     errors.extend(_reach_error(reachable, set(current)))
     errors.extend(_silent_downgrades(changed, current, analysis))
-    errors.extend(_repair_invocation_errors(root, changed, current, prefix, analysis))
+    errors.extend(_repair_invocation_errors(root, changed, current, prefix))
     errors.extend(_effect_cell_count_errors(root, changed, current, prefix))
     errors.extend(_attempted_subset_errors(root, current, prefix))
     for path in sorted(changed):
