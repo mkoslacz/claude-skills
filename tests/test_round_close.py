@@ -5674,7 +5674,12 @@ class LedgerInitTests(GitFixture):
             )
 
     def prepare(
-        self, run_id: str, dispatch: str | None = DISPATCH
+        self,
+        run_id: str,
+        dispatch: str | None = DISPATCH,
+        *,
+        guide: str = GUIDE,
+        ledger: str = LEDGER,
     ) -> tuple[int, str, str]:
         """The public wave preparation: renders briefs, then declares and reserves."""
 
@@ -5682,7 +5687,7 @@ class LedgerInitTests(GitFixture):
 
         argv = [
             "prepare",
-            self.GUIDE,
+            guide,
             "1",
             git(self.root, "rev-parse", "HEAD"),
             "--root",
@@ -5698,7 +5703,7 @@ class LedgerInitTests(GitFixture):
             request.write_text(
                 json.dumps(
                     {
-                        "record": self.LEDGER,
+                        "record": ledger,
                         "feedback": "initial",
                         "kind": "planned",
                         "cycle": 0,
@@ -6115,6 +6120,111 @@ class LedgerInitTests(GitFixture):
                 replayed["metadata_correction_predecessor"]["ledger_commit"],
             ),
         )
+
+        # The inherited three rounds are cost, not an attempt by this guide: the
+        # successor's first writer is prepared, declared and reserved.
+        from tools import inner_redispatch
+
+        path = self.root / successor
+        committed = path.read_bytes()
+        code, out, err = self.prepare(
+            "successor-wave-1", "successor-first", guide=guide, ledger=successor
+        )
+        self.assertEqual(0, code, err)
+        prepared = json.loads(out)
+        self.assertEqual(0, prepared["tier_resolution_exit"])
+        self.assertTrue(Path(prepared["tier_resolution"]).is_file())
+        self.assertEqual(
+            [(guide, "initial", "planned", "1", "Agent 1", "successor-first")],
+            [
+                (row[0], row[1], row[4], row[5], row[6], row[7])
+                for row in inner_redispatch._rows(path.read_text(encoding="utf-8"))
+            ],
+        )
+        self.assertEqual(f"M  {successor}", git(self.root, "status", "--porcelain"))
+        refusal = "wave driver: INNER_REDISPATCH: {}\n"
+        self.assertEqual(
+            (
+                2,
+                "",
+                refusal.format(
+                    "dispatch already reserved; use its existing execution, do not "
+                    "relaunch"
+                ),
+            ),
+            self.prepare(
+                "successor-again", "successor-first", guide=guide, ledger=successor
+            ),
+        )
+
+        # Negative controls start again from the committed successor ledger.
+        opened_at = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "checkout", "HEAD", "--", successor)
+        self.assertEqual(committed, path.read_bytes())
+        text = committed.decode("utf-8")
+        baseline = next(line for line in text.splitlines() if line.startswith("| 0 |"))
+        cases = (
+            (
+                "reset",
+                text.replace(baseline, baseline.replace("| 0 | 3 |", "| 0 | 0 |", 1)),
+                False,
+                "the ledger's O(0) records 0 delivery rounds, not the 3 its Cost "
+                "predecessor spent",
+            ),
+            (
+                "drop",
+                text.replace(
+                    baseline,
+                    baseline
+                    + "\n"
+                    + baseline.replace("| 0 | 3 | package |", "| 1 | 2 | spent |"),
+                ),
+                False,
+                "ledger drops the 3 delivery rounds its Cost predecessor spent; "
+                "successor cost cannot decrease",
+            ),
+            (
+                "spent",
+                text.replace(
+                    baseline,
+                    baseline
+                    + "\n"
+                    + baseline.replace("| 0 | 3 | package |", "| 1 | 4 | spent |"),
+                ),
+                False,
+                "ledger already spent this guide's initial attempt; supply its "
+                "exact verification",
+            ),
+            (
+                "digest",
+                text.replace(
+                    hashlib.sha256(ledger.read_bytes()).hexdigest(), "0" * 64, 1
+                ),
+                True,
+                "package: predecessor ledger digest differs",
+            ),
+        )
+        for name, changed, commit, detail in cases:
+            with self.subTest(case=name):
+                self.assertNotEqual(changed, text)
+                path.write_text(changed, encoding="utf-8")
+                git(self.root, "add", "--", successor)
+                if commit:
+                    self.commit(f"successor ledger: {name}")
+                self.assertEqual(
+                    (2, "", refusal.format(detail)),
+                    self.prepare(
+                        f"successor-{name}",
+                        f"successor-{name}",
+                        guide=guide,
+                        ledger=successor,
+                    ),
+                )
+                self.assertEqual(
+                    [],
+                    inner_redispatch._rows(path.read_text(encoding="utf-8")),
+                )
+                git(self.root, "reset", "-q", "--hard", opened_at)
 
     def test_a_reservation_survives_a_restored_ledger_and_a_relaunch(self) -> None:
         code, _, err = self.init()

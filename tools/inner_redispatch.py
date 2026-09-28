@@ -418,6 +418,14 @@ def admit(
                 )
             # The existing open-set ledger also binds legacy attempts that predate
             # structured dispatch cost rows. Reading its coordinates is enough.
+            # A metadata successor's ledger opens at its predecessor's proven
+            # spent rounds: those were spent by earlier guides, never this one,
+            # and no row may fall below them.
+            try:
+                proven = round_close.cost_predecessor(root, committed)
+            except round_close.RoundCloseError as error:
+                raise InnerRedispatchError(f"INNER_REDISPATCH: {error}") from error
+            inherited = 0 if proven is None else proven[4]
             table_lines = [
                 line for line in text.splitlines() if line.startswith("| Iter |")
             ]
@@ -426,14 +434,29 @@ def admit(
                     cell.strip() for cell in table_lines[0].strip("|").split("|")
                 ]
                 if "Delivery round" in columns and "Current guide" in columns:
+                    baseline: str | None = None
                     for line in text.splitlines():
                         cells = [cell.strip() for cell in line.strip("|").split("|")]
                         if len(cells) == len(columns) and cells[0].isdigit():
                             spent = cells[columns.index("Delivery round")]
                             current = cells[columns.index("Current guide")].strip("`")
+                            if baseline is None:
+                                baseline = spent
+                                if proven is not None and spent != str(inherited):
+                                    raise InnerRedispatchError(
+                                        f"INNER_REDISPATCH: the ledger's O(0) records "
+                                        f"{spent} delivery rounds, not the {inherited} "
+                                        "its Cost predecessor spent"
+                                    )
+                            if spent.isdigit() and int(spent) < inherited:
+                                raise InnerRedispatchError(
+                                    f"INNER_REDISPATCH: ledger drops the {inherited} "
+                                    "delivery rounds its Cost predecessor spent; "
+                                    "successor cost cannot decrease"
+                                )
                             if (
                                 spent.isdigit()
-                                and int(spent) > 0
+                                and int(spent) > inherited
                                 and round_close.canonical_ref(current)
                                 == round_close.canonical_ref(guide_path)
                             ):

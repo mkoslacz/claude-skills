@@ -1576,22 +1576,18 @@ def _blob_spent_rounds(blob: bytes, *, step: str) -> int:
         )
 
 
-def correction_predecessor(
-    root: Path, ledger: Path, facts: Mapping[str, Any], spent_rounds: int
-) -> dict[str, Any] | None:
-    """A metadata successor keeps committed predecessor cost, BCs and roots.
+def cost_predecessor(
+    root: Path, ledger_text: str
+) -> tuple[str, str, str, bytes, int] | None:
+    """A ledger's proven `Cost predecessor`: path, commit, digest, blob, spent rounds.
 
-    The committed ledger remains the sole counter. Historical tuple spelling is
-    retained as provenance, never passed off as a valid new terminal context.
+    None when the ledger names none. Otherwise the header must name an exact path
+    and full commit reachable from HEAD, and the committed blob must match the
+    recorded SHA-256 before its spent rounds are read: this is the only cost a
+    successor ledger may carry that its own guide did not spend.
     """
-    text = ledger.read_text(encoding="utf-8")
-    predecessor = _package_field(text, "Cost predecessor")
+    predecessor = _package_field(ledger_text, "Cost predecessor")
     if predecessor is None:
-        goal = _package_text(root, facts["terminal_context"]["goal_doc"])
-        if spent_rounds and _package_field(goal, "Migration predecessor") is not None:
-            raise RoundCloseError(
-                "package: attempted metadata correction needs a Cost predecessor"
-            )
         return None
     match = re.fullmatch(r"`([^`]+)` at `([0-9a-f]{40})`", predecessor)
     if match is None:
@@ -1604,9 +1600,35 @@ def correction_predecessor(
         raise RoundCloseError("package: predecessor commit is not reachable from HEAD")
     blob = _committed_blob(root, commit, path, label="package/cost-predecessor")
     digest = hashlib.sha256(blob).hexdigest()
-    if (_package_field(text, "Predecessor SHA-256") or "").strip("`") != digest:
+    if (_package_field(ledger_text, "Predecessor SHA-256") or "").strip("`") != digest:
         raise RoundCloseError("package: predecessor ledger digest differs")
-    old_rounds = _blob_spent_rounds(blob, step="package/predecessor")
+    return (
+        path,
+        commit,
+        digest,
+        blob,
+        _blob_spent_rounds(blob, step="package/predecessor"),
+    )
+
+
+def correction_predecessor(
+    root: Path, ledger: Path, facts: Mapping[str, Any], spent_rounds: int
+) -> dict[str, Any] | None:
+    """A metadata successor keeps committed predecessor cost, BCs and roots.
+
+    The committed ledger remains the sole counter. Historical tuple spelling is
+    retained as provenance, never passed off as a valid new terminal context.
+    """
+    text = ledger.read_text(encoding="utf-8")
+    proven = cost_predecessor(root, text)
+    if proven is None:
+        goal = _package_text(root, facts["terminal_context"]["goal_doc"])
+        if spent_rounds and _package_field(goal, "Migration predecessor") is not None:
+            raise RoundCloseError(
+                "package: attempted metadata correction needs a Cost predecessor"
+            )
+        return None
+    path, commit, digest, blob, old_rounds = proven
     _, _, successor_rows = _register_rows(
         text.splitlines(), LEDGER_HEADER, step="package/successor-baseline"
     )
