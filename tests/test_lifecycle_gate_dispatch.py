@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
@@ -157,6 +158,34 @@ class CycleStateHookTests(unittest.TestCase):
         for fragment in (path, "--execute --then-commit", "--commit-index"):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, result.stderr)
+        self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+        self.assertEqual(path, self.git(root, "diff", "--cached", "--name-only"))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_real_hook_refuses_a_program_kept_as_text(self) -> None:
+        # Asystent's a714ccd shape without the README that happened to trip the
+        # lifecycle glob: the program alone used to commit as role `unknown`.
+        root = self.repository()
+        before = self.git(root, "rev-parse", "HEAD")
+        path = "docs/cycle-state/evidence/s/repro/read.py.txt"
+        target = root / path
+        target.parent.mkdir(parents=True)
+        target.write_text("import json\nprint(json.dumps(1))\n", encoding="utf-8")
+        self.git(root, "add", "--", path)
+        result = subprocess.run(
+            ["git", "-C", str(root), "commit", "-m", "a program kept as text"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(
+            result.stderr.splitlines()[:2],
+            [
+                "pre-commit: staged source was not admitted by "
+                "lifecycle_gate_dispatch.py:",
+                f"  {path}",
+            ],
+        )
         self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
         self.assertEqual(path, self.git(root, "diff", "--cached", "--name-only"))
 
@@ -1125,7 +1154,11 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             (root / "package.json").write_text('{"scripts":{"test":"exit 1"}}\n')
             self.git(root, "add", "--", "package.json")
             mixed, _ = dispatch.dispatch_staged(root, runner=runner)
-            self.assertEqual(mixed.gates, finding_guard._EXECUTABLE_FULL)
+            # Not this toolkit's checkout: its readers stay beside the integration.
+            self.assertEqual(
+                mixed.gates,
+                finding_guard._MARKDOWN_FULL + finding_guard._EXECUTABLE_FULL[1:],
+            )
             self.assertTrue(
                 any("--internal-python-integration" in argv for argv in calls)
             )
@@ -1189,14 +1222,89 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             dispatch.commands_for_gate_ids((dispatch.GateId.LOSSLESS,))
 
     def test_internal_python_returns_last_status_or_refuses_empty_block(self) -> None:
+        # The toolkit block is this checkout's own suite, so name the checkout
+        # rather than trusting the directory the suite happens to run from.
         with patch.object(
             dispatch,
             "_run_fixed",
             return_value=(SimpleNamespace(returncode=7),),
-        ):
-            self.assertEqual(dispatch._internal_python(Path.cwd()), 7)
+        ) as run:
+            self.assertEqual(dispatch._internal_python(dispatch.ROOT), 7)
+        self.assertIs(run.call_args.args[0], dispatch._PYTHON_BLOCK)
         with patch.object(dispatch, "_run_fixed", return_value=()):
-            self.assertEqual(dispatch._internal_python(Path.cwd()), 1)
+            self.assertEqual(dispatch._internal_python(dispatch.ROOT), 1)
+
+    def test_internal_python_never_runs_the_toolkit_block_for_another_root(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            self.git(root, "init", "-q")
+            (root / "app.py").write_text("VALUE = 1\n", encoding="utf-8")
+            self.git(root, "add", "--", "app.py")
+            stderr = io.StringIO()
+            with (
+                patch.object(
+                    dispatch,
+                    "_run_fixed",
+                    side_effect=AssertionError("the toolkit block started"),
+                ) as run,
+                redirect_stderr(stderr),
+            ):
+                self.assertEqual(dispatch._internal_python(root), 2)
+        run.assert_not_called()
+        self.assertEqual(
+            stderr.getvalue(),
+            f"python integration not gated: {root} commits no "
+            ".plumbrule/integration-gate.json at HEAD for app.py; the toolkit suite "
+            "never gates another repository, and bytes gated elsewhere commit "
+            "through --commit-index\n",
+        )
+
+    def test_execute_flushes_its_plan_before_the_first_gate(self) -> None:
+        """A cancelled `--execute` keeps its plan record (Asystent kept 118 B)."""
+
+        directory, root = self.staged_source()
+        self.addCleanup(directory.cleanup)
+        # Outside the repository: an untracked record there would refuse the plan.
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        record = Path(scratch.name) / "plan.jsonl"
+        started = Path(scratch.name) / "gate-started"
+        # The first gate announces itself and then hangs, exactly the state a
+        # cancelled run was killed in. Stdout is a file, so block-buffered.
+        program = (
+            "import pathlib, sys, time\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "from tools import lifecycle_gate_dispatch as dispatch\n"
+            "def hang(root, plan, runner=None):\n"
+            f"    pathlib.Path({str(started)!r}).touch()\n"
+            "    time.sleep(120)\n"
+            "dispatch.dispatch_plan = hang\n"
+            "raise SystemExit(dispatch.main())\n"
+        )
+        with record.open("wb") as stdout:
+            child = subprocess.Popen(
+                [sys.executable, "-c", program, "--root", str(root), "--execute"],
+                stdout=stdout,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                deadline = time.monotonic() + 60
+                while not started.exists() and time.monotonic() < deadline:
+                    if child.poll() is not None:
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(started.exists(), "the first gate never started")
+            finally:
+                child.terminate()
+                child.wait(timeout=30)
+        self.assertEqual(child.returncode, -15)
+        lines = record.read_bytes().decode("utf-8").splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertEqual(
+            json.loads(lines[0])["paths"][0]["path"], "docs/audits/review.md"
+        )
 
     def test_tracked_shell_paths_are_nul_safe_and_report_git_failure(self) -> None:
         success = SimpleNamespace(
@@ -1999,6 +2107,8 @@ class GateCommitTests(unittest.TestCase):
             ((), 1),
             ((SimpleNamespace(returncode=0),), 1),
             ((SimpleNamespace(returncode=7),), 7),
+            # A cancelled gate: SIGTERM surfaces as a negative return code.
+            ((SimpleNamespace(returncode=-15),), -15),
         ):
             with (
                 self.subTest(expected=expected),
@@ -2011,6 +2121,61 @@ class GateCommitTests(unittest.TestCase):
                 self.assertEqual(status, expected)
                 self.assertIn("complete successful gate plan", error)
                 commit.assert_not_called()
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_cancelled_timed_out_or_failed_gate_never_commits(self) -> None:
+        """`--then-commit` after a gate that did not pass leaves HEAD and index alone."""
+
+        def signalled(root, plan):
+            # Every planned gate ran, and the last one was killed by SIGTERM.
+            return tuple(
+                SimpleNamespace(returncode=-15 if index == len(plan.gates) - 1 else 0)
+                for index in range(len(plan.gates))
+            )
+
+        def timed_out(root, plan):
+            raise subprocess.TimeoutExpired(("gate",), 5)
+
+        def unlaunchable(root, plan):
+            raise FileNotFoundError(2, "No such file or directory", "gate")
+
+        for gate, expected, line in (
+            (
+                signalled,
+                -15,
+                "dispatcher refused: commit requires a complete successful gate plan",
+            ),
+            (
+                timed_out,
+                1,
+                "dispatcher refused: a planned gate did not finish: "
+                "Command '('gate',)' timed out after 5 seconds",
+            ),
+            (
+                unlaunchable,
+                1,
+                "dispatcher refused: a planned gate could not run: "
+                "[Errno 2] No such file or directory: 'gate'",
+            ),
+        ):
+            with (
+                self.subTest(gate=gate.__name__),
+                patch.object(dispatch, "_commit_gated_plan") as commit,
+            ):
+                status, _, error = self.invoke(*self.commit_flags(), gate=gate)
+                self.assertEqual(status, expected)
+                self.assertEqual(error, line + "\n")
+                commit.assert_not_called()
+                self.assertEqual(
+                    self.git(self.root, "rev-parse", "HEAD").stdout.strip(), self.base
+                )
+                self.assertEqual(
+                    self.git(
+                        self.root, "diff", "--cached", "--name-only"
+                    ).stdout.splitlines(),
+                    [self.path],
+                )
+                self.assertFalse(self.capture_output.exists())
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_commit_failure_and_hardened_runner_refusal_are_returned(self) -> None:

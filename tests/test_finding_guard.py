@@ -6275,7 +6275,11 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                 plan = self.staged_plan(
                     {f"{prefix}capture.json": "{}\n", path: content}
                 )
-                self.assertEqual(plan.gates, GUARD._EXECUTABLE_FULL)
+                # A temporary repository is never this toolkit's checkout, so the
+                # retained data keeps its readers beside the integration block.
+                self.assertEqual(
+                    plan.gates, GUARD._MARKDOWN_FULL + GUARD._EXECUTABLE_FULL[1:]
+                )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_retained_gate_plan_cli_preserves_script_class_after_leading_comments(
@@ -6396,7 +6400,13 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
             read.assert_not_called()
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_documentation_plus_executable_uses_the_integration_block(self) -> None:
+    def test_documentation_plus_executable_keeps_readers_off_the_toolkit(
+        self,
+    ) -> None:
+        # The dedup used to drop every reader whenever the integration gate was
+        # selected, on the premise that "the integration suite reads every
+        # Markdown contract module". That premise is only this checkout's: another
+        # repository's integration gate reads none of them.
         plan = self.staged_plan(
             {"README.md": "documentation\n", "tools/new_gate.py": "VALUE = 1\n"}
         )
@@ -6406,12 +6416,212 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
             plan.gates,
             (
                 GUARD.GateId.LOSSLESS,
+                GUARD.GateId.FINDING_READER,
+                GUARD.GateId.FALSIFIABILITY_READER,
+                GUARD.GateId.GOAL_READER,
+                GUARD.GateId.LIGHTWEIGHT_READER,
+                GUARD.GateId.REPORT_READER,
+                GUARD.GateId.REVIEW_CYCLE_READER,
+                GUARD.GateId.RUNTIME_READER,
                 GUARD.GateId.PYTHON_INTEGRATION,
                 GUARD.GateId.SHELL_INTEGRATION,
                 GUARD.GateId.NODE_INTEGRATION,
             ),
         )
         self.assertEqual(len(plan.gates), len(set(plan.gates)))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_only_this_toolkit_checkout_folds_readers_into_its_own_suite(
+        self,
+    ) -> None:
+        union = GUARD._MARKDOWN_FULL + GUARD._EXECUTABLE_FULL
+        self.assertEqual(GUARD._ordered_gates(union, ROOT), GUARD._EXECUTABLE_FULL)
+        # A symlink to the checkout is the checkout; the comparison is resolved.
+        with tempfile.TemporaryDirectory() as directory:
+            alias = Path(directory) / "alias"
+            alias.symlink_to(ROOT, target_is_directory=True)
+            self.assertEqual(GUARD._ordered_gates(union, alias), GUARD._EXECUTABLE_FULL)
+            # A target carrying this toolkit's own file names is still a target.
+            lookalike = Path(directory) / "lookalike"
+            for relative in ("references/finding_guard.py", "tools/new_gate.py"):
+                self.write(lookalike, relative, "raise SystemExit(1)\n")
+            self.assertEqual(
+                GUARD._ordered_gates(union, lookalike),
+                GUARD._MARKDOWN_FULL + GUARD._EXECUTABLE_FULL[1:],
+            )
+        # Without the integration gate there is nothing to fold, even here.
+        self.assertEqual(
+            GUARD._ordered_gates(GUARD._MARKDOWN_FULL, ROOT), GUARD._MARKDOWN_FULL
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_program_kept_as_text_is_executable_by_its_extension_chain(
+        self,
+    ) -> None:
+        for path in (
+            "docs/cycle-state/evidence/s/repro/read.py.txt",
+            "docs/plumbrule/cycle-state/evidence/s/repro/run.sh.txt",
+            "scripts/probe.ts.txt",
+            "READ.PY.TXT",
+            # DIX is a Swift consumer: its reproductions keep their language too.
+            "docs/cycle-state/evidence/s/repro/probe.swift.txt",
+        ):
+            with self.subTest(path=path):
+                # Prose bytes: the extension chain alone decides the role.
+                plan = self.staged_plan({path: "not a program at all\n"})
+                self.assertEqual(plan.disposition, "exact")
+                self.assertEqual(
+                    [(item.role, item.reason) for item in plan.evidence],
+                    [
+                        (
+                            GUARD.StagedRole.EXECUTABLE,
+                            "recognized executable path selects the full "
+                            "integration block",
+                        )
+                    ],
+                )
+                self.assertEqual(plan.gates, GUARD._EXECUTABLE_FULL)
+        for path in (
+            "docs/notes.txt",
+            "notes.md.txt",
+            "archive.txt.gz",
+            "read.pytxt",
+            "draft-1.diff.txt",
+            "Sources/App/main.swift",
+        ):
+            with self.subTest(path=path):
+                self.assertNotEqual(
+                    GUARD._fallback_role(path), GUARD.StagedRole.EXECUTABLE
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_program_in_the_flat_round_directory_is_never_retained_data(
+        self,
+    ) -> None:
+        prefix = "docs/cycle-state/evidence/round-1/"
+        for name, content, reason in (
+            # Neither script reading matches these bytes: only the name can tell.
+            (
+                "probe.swift.txt",
+                'import Foundation\nlet url = URL(string: "a")\n',
+                "retained path names a program",
+            ),
+            ("probe.ts.txt", "const n: number = 1\n", "retained path names a program"),
+            ("repro.txt", "cd app\nnpm test\n", "retained path contains a script"),
+            (
+                "rerun.txt",
+                "git checkout abc\nswift test\n",
+                "retained path contains a script",
+            ),
+        ):
+            with self.subTest(name=name):
+                plan = self.staged_plan({prefix + name: content})
+                self.assertEqual(
+                    [(item.role, item.reason) for item in plan.evidence],
+                    [(GUARD.StagedRole.EXECUTABLE, reason)],
+                )
+        # Data in the same directory stays data, including a diff kept as text.
+        for name, content in (
+            ("draft-1.diff.txt", "--- a/x\n+++ b/x\n"),
+            ("gate.txt", "make: *** [test] Error 1\n"),
+        ):
+            with self.subTest(data=name):
+                plan = self.staged_plan({prefix + name: content})
+                self.assertEqual(
+                    [item.role for item in plan.evidence],
+                    [GUARD.StagedRole.RETAINED_EVIDENCE],
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_deleted_or_renamed_program_kept_as_text_stays_executable(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            program = "docs/cycle-state/evidence/s/repro/read.py.txt"
+            self.write(root, program, "print(1)\n")
+            self.git(root, "add", "--", program)
+            self.git(root, "commit", "-qm", "seed program")
+            self.git(root, "rm", "-q", "--", program)
+
+            deleted = GUARD.derive_staged_gate_plan(root)
+
+            self.assertEqual(
+                [(item.path, item.change, item.role) for item in deleted.evidence],
+                [(program, "deleted", GUARD.StagedRole.EXECUTABLE)],
+            )
+            self.assertEqual(deleted.gates, GUARD._EXECUTABLE_FULL)
+
+            self.git(root, "reset", "-q", "--hard")
+            destination = "docs/cycle-state/evidence/s/repro/read.md"
+            self.git(root, "mv", "--", program, destination)
+            renamed = GUARD.derive_staged_gate_plan(root)
+            self.assertEqual(
+                [(item.path, item.change, item.role) for item in renamed.evidence],
+                [(destination, "R", GUARD.StagedRole.DOCUMENTATION)],
+            )
+            # The former program's path still selects the integration block.
+            self.assertEqual(
+                renamed.gates, GUARD._MARKDOWN_FULL + GUARD._EXECUTABLE_FULL[1:]
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_evidence_text_blob_holding_a_script_is_executable_at_any_depth(
+        self,
+    ) -> None:
+        program = "import json\nprint(json.dumps({'finding': 'OP-01'}))\n"
+        for path, content, role, reason in (
+            (
+                "docs/cycle-state/evidence/x/repro/read.txt",
+                program,
+                GUARD.StagedRole.EXECUTABLE,
+                "recognized script syntax",
+            ),
+            (
+                "docs/plumbrule/cycle-state/evidence/read.txt",
+                "set -eu\ncp a b\n",
+                GUARD.StagedRole.EXECUTABLE,
+                "recognized script syntax",
+            ),
+            (
+                "docs/cycle-state/evidence/x/repro/notes.txt",
+                "PASS\n",
+                GUARD.StagedRole.UNKNOWN,
+                "unknown path selects the generic full safe superset",
+            ),
+            (
+                "docs/notes.txt",
+                program,
+                GUARD.StagedRole.UNKNOWN,
+                "unknown path selects the generic full safe superset",
+            ),
+            (
+                "docs/cycle-state/evidence/x/repro/read.log",
+                program,
+                GUARD.StagedRole.UNKNOWN,
+                "unknown path selects the generic full safe superset",
+            ),
+        ):
+            with self.subTest(path=path, content=content):
+                plan = self.staged_plan({path: content})
+                self.assertEqual(
+                    [(item.role, item.reason) for item in plan.evidence],
+                    [(role, reason)],
+                )
+                self.assertEqual(
+                    plan.gates,
+                    GUARD._EXECUTABLE_FULL
+                    if role == GUARD.StagedRole.EXECUTABLE
+                    else GUARD._MARKDOWN_FULL + GUARD._EXECUTABLE_FULL[1:],
+                )
+        # The flat round-N branch is unchanged: its data stays retained evidence.
+        flat = self.staged_plan(
+            {"docs/cycle-state/evidence/round-1/gate.txt": "PASS\n"}
+        )
+        self.assertEqual(
+            [item.role for item in flat.evidence], [GUARD.StagedRole.RETAINED_EVIDENCE]
+        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_nul_safe_status_preserves_space_and_unicode_paths(self) -> None:

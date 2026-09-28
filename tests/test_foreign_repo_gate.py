@@ -21,6 +21,8 @@ and `check` printed `ok (1 findings, 1 cards, 0 open)`.
 from __future__ import annotations
 
 import hashlib
+import io
+import json
 import os
 import shutil
 import subprocess
@@ -29,7 +31,9 @@ import tempfile
 import time
 import unicodedata
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from tests.support import load_guard
@@ -384,6 +388,11 @@ class ForeignRepositoryGateTests(unittest.TestCase):
     def test_dispatcher_publishes_the_missing_subject_contract(self) -> None:
         self.assertIn(
             "A gate whose subject the target does not have is skipped by name",
+            " ".join(dispatch.__doc__.split()),
+        )
+        self.assertIn(
+            "A gate the target owns is its own declared gate or a named non-pass, "
+            "never another repository's PASS.",
             " ".join(dispatch.__doc__.split()),
         )
 
@@ -1277,6 +1286,548 @@ class PlantedToolkitLookalikeTests(unittest.TestCase):
             "the fixture cannot discriminate: even a target-relative guard path "
             "left no sentinel, so the passing cases above measure nothing",
         )
+
+
+DECLARATION = ".plumbrule/integration-gate.json"
+PROGRAM = "docs/cycle-state/evidence/s/repro/read.py.txt"
+
+
+class ConsumerIntegrationGateTests(unittest.TestCase):
+    """The python-integration gate in a repository that is not this toolkit.
+
+    `_internal_python` ran `_PYTHON_BLOCK` for every root, and every command in
+    that block runs with the toolkit as its cwd, so a consumer's staged gate got
+    the toolkit's own PASS after ~20 minutes (Asystent `a714ccd`, whose executor
+    then committed past the cancelled run). Every case runs the real consumer
+    branch with `_run_fixed` replaced by a refusal: a regression that reaches the
+    toolkit block fails here in milliseconds, instead of launching this very
+    suite recursively.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if shutil.which("git") is None:
+            raise unittest.SkipTest("the consumer gate needs git")
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.scratch = Path(scratch.name).resolve()
+        self.repo = self.scratch / "consumer"
+        (self.repo / "src").mkdir(parents=True)
+        (self.repo / "src" / "app.py").write_text(
+            "def f():\n    return 1\n", encoding="utf-8"
+        )
+        self.git("init", "-q", ".")
+        self.git("config", "user.email", "gate@example.com")
+        self.git("config", "user.name", "Gate")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "a consumer with product source")
+        # The opt-in is this invocation's own; nothing inherited decides it.
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop(dispatch.PROJECT_GATE_ENVIRONMENT, None)
+        self.launched: list[subprocess.CompletedProcess[str]] = []
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(
+            ["git", *args],
+            cwd=self.repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def stage(self, relative: str, text: str) -> None:
+        path = self.repo / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        self.git("add", "--", relative)
+
+    def stage_product_change(self) -> None:
+        self.stage("src/app.py", "def f():\n    return 2\n")
+
+    def marker_gate(self, name: str, status: int = 0) -> list[str]:
+        """A harmless declared gate: it records its cwd outside the repository."""
+        marker = self.scratch / name
+        return [
+            sys.executable,
+            "-c",
+            "import os, pathlib, sys; "
+            f"pathlib.Path({str(marker)!r}).write_text(os.getcwd()); "
+            f"sys.exit({status})",
+        ]
+
+    def declaration(self, argv: list[str]) -> str:
+        return json.dumps(
+            {
+                "schema": "plumbrule-integration-gate-v1",
+                "argv": argv,
+                "reason": "the consumer's own suite",
+            }
+        )
+
+    def commit_declaration(self, text: str) -> None:
+        self.stage(DECLARATION, text)
+        self.git("commit", "-qm", "declare the consumer's integration gate")
+
+    def python_integration(self, root: Path | None = None) -> tuple[int, str, str]:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            patch.object(
+                dispatch,
+                "_run_fixed",
+                side_effect=AssertionError("the toolkit python block started"),
+            ) as toolkit,
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            status = dispatch._internal_python(root or self.repo)
+        toolkit.assert_not_called()
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def runner(self, argv: tuple[str, ...], **kwargs: Any) -> Any:
+        """Launch each planned gate, the python integration in-process."""
+        if "--internal-python-integration" in argv:
+            root = Path(argv[argv.index("--root") + 1])
+            status, out, err = self.python_integration(root)
+            result = subprocess.CompletedProcess(list(argv), status, out, err)
+        else:
+            result = subprocess.run(argv, **kwargs, capture_output=True, text=True)
+        self.launched.append(result)
+        return result
+
+    def main(self, *flags: str) -> tuple[int, str, str]:
+        real = dispatch.dispatch_plan
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            patch.object(sys, "argv", ["dispatch", "--root", str(self.repo), *flags]),
+            patch.object(
+                dispatch,
+                "dispatch_plan",
+                side_effect=lambda root, plan: real(root, plan, self.runner),
+            ),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            status = dispatch.main()
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def not_gated(self, subject: str) -> str:
+        return (
+            f"python integration not gated: {self.repo} commits no {DECLARATION} at "
+            f"HEAD for {subject}; the toolkit suite never gates another repository, "
+            "and bytes gated elsewhere commit through --commit-index\n"
+        )
+
+    def test_a_consumer_root_never_runs_the_toolkit_python_block(self) -> None:
+        self.stage_product_change()
+
+        self.assertEqual(
+            self.python_integration(), (2, "", self.not_gated("src/app.py"))
+        )
+
+    def test_then_commit_never_commits_a_consumer_plan_whose_integration_is_not_gated(
+        self,
+    ) -> None:
+        self.stage_product_change()
+        before = self.git("rev-parse", "HEAD")
+        message = self.scratch / "message.txt"
+        message.write_text("feat: product change\n", encoding="utf-8")
+        capture = self.scratch / "capture.json"
+
+        status, _, error = self.main(
+            "--path",
+            "src/app.py",
+            "--execute",
+            "--then-commit",
+            "--message-file",
+            str(message),
+            "--capture-base",
+            before,
+            "--capture-output",
+            str(capture),
+        )
+
+        self.assertEqual(status, 2)
+        self.assertEqual(
+            error,
+            "dispatcher refused: commit requires a complete successful gate plan\n",
+        )
+        # Lossless passed, then the python integration stopped the plan by name.
+        self.assertEqual([result.returncode for result in self.launched], [0, 2])
+        self.assertEqual(self.launched[-1].stderr, self.not_gated("src/app.py"))
+        self.assertEqual(self.git("rev-parse", "HEAD"), before)
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "src/app.py")
+        self.assertFalse(capture.exists())
+
+    def test_the_a714ccd_shape_validates_its_program_and_keeps_the_readers(
+        self,
+    ) -> None:
+        marker = self.scratch / "program-ran"
+        files = {
+            "docs/specs/i1-alpha-successor-20260928-1730.md": "# Spec\n\nOutcome.\n",
+            "docs/cycle-state/evidence/s/repro/README.md": "# Repro\n",
+            PROGRAM: "import pathlib\n"
+            f"pathlib.Path({str(marker)!r}).write_text('ran')\n",
+        }
+        for relative, text in files.items():
+            self.stage(relative, text)
+
+        plan = dispatch.derive_staged_gate_plan(self.repo)
+
+        self.assertEqual(
+            sorted((item.path, item.role.value) for item in plan.evidence),
+            [
+                ("docs/cycle-state/evidence/s/repro/README.md", "documentation"),
+                (PROGRAM, "executable"),
+                ("docs/specs/i1-alpha-successor-20260928-1730.md", "documentation"),
+            ],
+        )
+        self.assertEqual(plan.gates, GUARD._MARKDOWN_FULL + GUARD._EXECUTABLE_FULL[1:])
+        self.assertEqual(
+            self.python_integration(),
+            (0, f"retained program valid: {PROGRAM} (python compile)\n", ""),
+        )
+        # Validated, never executed.
+        self.assertFalse(marker.exists())
+
+    def test_a_syntax_error_in_a_retained_program_fails_naming_the_path(self) -> None:
+        broken = "def main(:\n    pass\n"
+        self.stage(PROGRAM, broken)
+        try:
+            compile(broken, PROGRAM, "exec", dont_inherit=True)
+        except SyntaxError as error:
+            expected = error
+        else:
+            self.fail("the fixture program compiled")
+
+        self.assertEqual(
+            self.python_integration(),
+            (
+                2,
+                "",
+                f"retained program invalid: {PROGRAM}: python compile failed at "
+                f"line {expected.lineno}: {expected.msg}\n",
+            ),
+        )
+
+    def test_shell_programs_are_parsed_and_other_kinds_are_named_non_passes(
+        self,
+    ) -> None:
+        marker = self.scratch / "shell-ran"
+        shell = "docs/cycle-state/evidence/s/repro/run.sh.txt"
+        self.stage(shell, f"touch {marker}\n")
+        self.assertEqual(
+            self.python_integration(),
+            (0, f"retained program valid: {shell} (bash -n)\n", ""),
+        )
+        self.assertFalse(marker.exists())
+
+        self.stage(shell, "if true; then\n")
+        status, stdout, stderr = self.python_integration()
+        self.assertEqual((status, stdout), (2, ""))
+        self.assertEqual(
+            stderr.splitlines()[0],
+            f"retained program invalid: {shell}: bash -n exited 2",
+        )
+
+        self.git("rm", "-q", "--cached", "--", shell)
+        (self.repo / shell).unlink()
+        # No shebang and no `.sh` in its name: the planner still reads it as a
+        # shell program, so the validator must be able to parse it too.
+        bare = "docs/cycle-state/evidence/s/repro/steps.txt"
+        self.stage(bare, f"set -eu\ntouch {marker}\n")
+        plan = dispatch.derive_staged_gate_plan(self.repo)
+        self.assertEqual(
+            [(item.path, item.role.value) for item in plan.evidence],
+            [(bare, "executable")],
+        )
+        self.assertEqual(
+            self.python_integration(),
+            (0, f"retained program valid: {bare} (bash -n)\n", ""),
+        )
+        self.assertFalse(marker.exists())
+        self.git("rm", "-q", "--cached", "--", bare)
+        (self.repo / bare).unlink()
+
+        probe = "docs/cycle-state/evidence/s/repro/probe.ts.txt"
+        self.stage(probe, "console.log(1)\n")
+        self.assertEqual(
+            self.python_integration(),
+            (
+                2,
+                "",
+                f"retained program not validated: {probe}: no validator for retained "
+                "program kind '.ts.txt'\n",
+            ),
+        )
+        self.git("rm", "-q", "--cached", "--", probe)
+        (self.repo / probe).unlink()
+        # Valid Swift that also compiles as Python: the name decides the kind.
+        swift = "docs/cycle-state/evidence/round-1/probe.swift.txt"
+        self.stage(swift, 'print("probe")\n')
+        self.assertEqual(
+            self.python_integration(),
+            (
+                2,
+                "",
+                f"retained program not validated: {swift}: no validator for retained "
+                "program kind '.swift.txt'\n",
+            ),
+        )
+
+    def test_a_declared_gate_without_the_opt_in_is_a_named_non_pass(self) -> None:
+        argv = self.marker_gate("gate-ran")
+        self.commit_declaration(self.declaration(argv))
+        self.stage_product_change()
+
+        self.assertEqual(
+            self.python_integration(),
+            (
+                2,
+                "",
+                f"python integration not gated: {self.repo} declares "
+                f"{json.dumps(argv)} in {DECLARATION}, but this invocation did not "
+                "opt in to project execution; pass --allow-project-gate or set "
+                "PLUMBRULE_ALLOW_PROJECT_GATE=1\n",
+            ),
+        )
+        self.assertFalse((self.scratch / "gate-ran").exists())
+
+    def test_a_declared_gate_with_the_opt_in_runs_in_the_consumer_root(self) -> None:
+        argv = self.marker_gate("gate-ran")
+        self.commit_declaration(self.declaration(argv))
+        self.stage_product_change()
+        os.environ[dispatch.PROJECT_GATE_ENVIRONMENT] = "1"
+
+        self.assertEqual(
+            self.python_integration(),
+            (
+                0,
+                f"python integration: running the declared gate {json.dumps(argv)} "
+                f"in {self.repo} for src/app.py\n",
+                "",
+            ),
+        )
+        self.assertEqual((self.scratch / "gate-ran").read_bytes(), bytes(self.repo))
+
+        failing = self.marker_gate("failing-gate-ran", status=3)
+        self.git("reset", "-q")
+        self.git("checkout", "--", "src/app.py")
+        self.commit_declaration(self.declaration(failing))
+        self.stage_product_change()
+        status, _, stderr = self.python_integration()
+        self.assertEqual(status, 3)
+        self.assertEqual(
+            stderr,
+            f"python integration failed: the declared gate {json.dumps(failing)} "
+            "exited 3\n",
+        )
+        self.assertTrue((self.scratch / "failing-gate-ran").exists())
+
+    def test_the_opt_in_flag_reaches_the_gate_through_main(self) -> None:
+        self.commit_declaration(self.declaration(self.marker_gate("gate-ran")))
+        self.stage_product_change()
+
+        refused, _, _ = self.main("--path", "src/app.py", "--execute")
+        self.assertEqual(refused, 2)
+        self.assertFalse((self.scratch / "gate-ran").exists())
+
+        admitted, stdout, stderr = self.main(
+            "--path", "src/app.py", "--execute", "--allow-project-gate"
+        )
+        self.assertEqual(admitted, 0, stderr)
+        self.assertEqual(os.environ[dispatch.PROJECT_GATE_ENVIRONMENT], "1")
+        self.assertEqual((self.scratch / "gate-ran").read_bytes(), bytes(self.repo))
+        self.assertEqual(
+            json.loads(stdout.splitlines()[0])["gates"],
+            ["lossless", "python-integration", "shell-integration", "node-integration"],
+        )
+        self.assertEqual(
+            [result.returncode for result in self.launched[-4:]], [0, 0, 0, 0]
+        )
+
+    def test_a_staged_declaration_never_authorizes_itself(self) -> None:
+        os.environ[dispatch.PROJECT_GATE_ENVIRONMENT] = "1"
+        self.stage(DECLARATION, self.declaration(self.marker_gate("staged-ran")))
+        self.stage_product_change()
+
+        self.assertEqual(
+            self.python_integration(),
+            (2, "", self.not_gated(f"{DECLARATION}, src/app.py")),
+        )
+        self.assertFalse((self.scratch / "staged-ran").exists())
+
+        # HEAD's declaration is the one that runs, whatever the index proposes.
+        self.git("reset", "-q")
+        (self.repo / DECLARATION).unlink()
+        self.git("checkout", "--", "src/app.py")
+        self.commit_declaration(self.declaration(self.marker_gate("committed-ran")))
+        self.stage(DECLARATION, self.declaration(self.marker_gate("edited-ran")))
+        self.stage_product_change()
+        status, _, stderr = self.python_integration()
+        self.assertEqual(status, 0, stderr)
+        self.assertTrue((self.scratch / "committed-ran").exists())
+        self.assertFalse((self.scratch / "edited-ran").exists())
+
+    def test_a_malformed_declaration_is_a_named_refusal(self) -> None:
+        good = json.loads(self.declaration(["true"]))
+        for text, detail in (
+            (
+                "not json",
+                "the declaration is not JSON: Expecting value: line 1 column 1 "
+                "(char 0)",
+            ),
+            (
+                '{"schema": 1, "schema": 2}',
+                "the declaration is not JSON: repeats a key",
+            ),
+            (
+                "[]",
+                "the declaration must be an object of exactly schema, argv and reason",
+            ),
+            (
+                json.dumps({**good, "shell": True}),
+                "the declaration must be an object of exactly schema, argv and reason",
+            ),
+            (
+                json.dumps({**good, "schema": "plumbrule-integration-gate-v2"}),
+                "schema must be plumbrule-integration-gate-v1",
+            ),
+            (
+                json.dumps({**good, "argv": []}),
+                "argv must be a non-empty list of non-empty strings",
+            ),
+            (
+                json.dumps({**good, "argv": "make test"}),
+                "argv must be a non-empty list of non-empty strings",
+            ),
+            (
+                json.dumps({**good, "argv": ["make", 1]}),
+                "argv must be a non-empty list of non-empty strings",
+            ),
+            (json.dumps({**good, "reason": " "}), "reason must be a non-empty string"),
+        ):
+            with self.subTest(detail=detail, text=text):
+                self.commit_declaration(text)
+                self.stage_product_change()
+                self.assertEqual(
+                    self.python_integration(),
+                    (
+                        2,
+                        "",
+                        f"python integration refused: {DECLARATION} at HEAD is "
+                        f"malformed: {detail}\n",
+                    ),
+                )
+                self.git("reset", "-q")
+                self.git("checkout", "--", "src/app.py")
+
+        # A declaration committed as a symlink is not a declaration.
+        (self.repo / DECLARATION).unlink()
+        (self.repo / DECLARATION).symlink_to("../src/app.py")
+        self.git("add", "--", DECLARATION)
+        self.git("commit", "-qm", "a symlinked declaration")
+        self.stage_product_change()
+        self.assertEqual(
+            self.python_integration(),
+            (
+                2,
+                "",
+                f"python integration refused: {DECLARATION} at HEAD is malformed: "
+                "the declaration is not committed as a regular file\n",
+            ),
+        )
+
+    def test_a_signalled_or_unlaunchable_declared_gate_is_a_named_non_pass(
+        self,
+    ) -> None:
+        os.environ[dispatch.PROJECT_GATE_ENVIRONMENT] = "1"
+        signalled = [
+            sys.executable,
+            "-c",
+            "import os, signal; os.kill(os.getpid(), signal.SIGTERM)",
+        ]
+        missing = [str(self.scratch / "no-such-gate")]
+        for argv, line in (
+            (
+                signalled,
+                "python integration failed: the declared gate "
+                f"{json.dumps(signalled)} was terminated by signal 15\n",
+            ),
+            (
+                missing,
+                "python integration refused: the declared gate "
+                f"{json.dumps(missing)} could not start: [Errno 2] No such file or "
+                f"directory: {missing[0]!r}\n",
+            ),
+        ):
+            with self.subTest(argv=argv):
+                self.commit_declaration(self.declaration(argv))
+                self.stage_product_change()
+                self.assertEqual(
+                    self.python_integration(),
+                    (
+                        2,
+                        "python integration: running the declared gate "
+                        f"{json.dumps(argv)} in {self.repo} for src/app.py\n",
+                        line,
+                    ),
+                )
+                self.git("reset", "-q")
+                self.git("checkout", "--", "src/app.py")
+
+    def test_nothing_to_gate_is_skipped_by_name_and_a_dirty_tree_is_refused(
+        self,
+    ) -> None:
+        self.stage("README.md", "# Consumer\n")
+        self.assertEqual(
+            self.python_integration(),
+            (
+                0,
+                f"python integration skipped: {self.repo} stages no executable or "
+                "unknown path\n",
+                "",
+            ),
+        )
+
+        self.stage_product_change()
+        (self.repo / "scratch.txt").write_text("untracked\n", encoding="utf-8")
+        self.assertEqual(
+            self.python_integration(),
+            (
+                2,
+                "",
+                "python integration refused: cannot derive the staged subject of "
+                f"{self.repo}: untracked path scratch.txt: stage or remove it before "
+                "planning\n",
+            ),
+        )
+
+    def test_planted_toolkit_lookalikes_never_make_a_consumer_the_toolkit(
+        self,
+    ) -> None:
+        for relative, name in (
+            ("tools/lifecycle_gate_dispatch.py", "dispatch"),
+            ("references/finding_guard.py", "guard"),
+            ("tools/concurrent_test_run.py", "runner"),
+        ):
+            self.stage(relative, PLANT.format(marker=str(self.scratch / name)))
+            (self.repo / relative).chmod(0o755)
+            self.git("add", "--", relative)
+        self.git("commit", "-qm", "a consumer that carries toolkit lookalikes")
+        self.stage_product_change()
+        self.stage("README.md", "# Consumer\n")
+
+        plan = dispatch.derive_staged_gate_plan(self.repo)
+
+        self.assertEqual(plan.gates, GUARD._MARKDOWN_FULL + GUARD._EXECUTABLE_FULL[1:])
+        self.assertEqual(
+            self.python_integration(), (2, "", self.not_gated("src/app.py"))
+        )
+        for name in ("dispatch", "guard", "runner"):
+            with self.subTest(name=name):
+                self.assertFalse((self.scratch / name).exists())
 
 
 # `IMPL-6`: the foreign-repository non-blocking contract

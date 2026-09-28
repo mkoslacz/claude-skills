@@ -7,12 +7,14 @@ object, validates the complete ID set, then runs frozen argv tuples with
 ``shell=False``.
 
 Foreign-repository contract: A gate whose subject the target does not have is
-skipped by name with its reason, never refused.
+skipped by name with its reason, never refused. A gate the target owns is its
+own declared gate or a named non-pass, never another repository's PASS.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import importlib.util
 import json
@@ -90,6 +92,13 @@ STAGED_SUBJECT_ENVIRONMENT = "LIFECYCLE_GATE_STAGED_PATHS"
 # code, but their lifecycle subject may live in another repository.  Bind that
 # distinct artifact root beside the already validated staged subject.
 ARTIFACT_TARGET_ROOT_ENVIRONMENT = "LIFECYCLE_GATE_TARGET_ROOT"
+# A consumer repository's own integration gate. The toolkit suite below gates this
+# checkout only; another repository names its gate in a committed declaration,
+# read from HEAD so a staged edit can never authorize itself, and that argv runs
+# only for an invocation that opted in to project-supplied execution.
+INTEGRATION_GATE_DECLARATION = ".plumbrule/integration-gate.json"
+INTEGRATION_GATE_SCHEMA = "plumbrule-integration-gate-v1"
+PROJECT_GATE_ENVIRONMENT = "PLUMBRULE_ALLOW_PROJECT_GATE"
 
 
 class GatePlan(Protocol):
@@ -758,8 +767,305 @@ _PYTHON_BLOCK = (
 
 
 def _internal_python(root: Path) -> int:
-    results = _run_fixed(_PYTHON_BLOCK, root)
-    return int(results[-1].returncode) if results else 1
+    # `_PYTHON_BLOCK` is this checkout's own suite: every command in it runs with
+    # the toolkit as its cwd, so for any other root it would return the toolkit's
+    # PASS — measured at ~20 minutes for Asystent's a714ccd, which then committed
+    # past the cancelled run. Ownership is decided by resolved path alone.
+    if root.resolve() == ROOT:
+        results = _run_fixed(_PYTHON_BLOCK, root)
+        return int(results[-1].returncode) if results else 1
+    return _consumer_python(root)
+
+
+def _consumer_python(root: Path) -> int:
+    """Gate a consumer's executable and unknown paths with what it owns.
+
+    Retained evidence programs are validated without being executed; every other
+    such path belongs to the consumer's own declared gate. Never the toolkit suite,
+    and never exit 0 unless every partition passed.
+    """
+
+    plan = derive_staged_gate_plan(root)
+    entries, status_errors = _GUARD_MODULE._staged_status(root)
+    reasons = (*plan.reasons, *status_errors)
+    if not plan.executable or reasons:
+        detail = "; ".join(reasons) or plan.disposition
+        print(
+            f"python integration refused: cannot derive the staged subject of {root}: "
+            f"{detail}",
+            file=sys.stderr,
+        )
+        return 2
+    programs: list[str] = []
+    gated: set[str] = set()
+    for item in plan.evidence:
+        if item.role not in (
+            StagedRole.EXECUTABLE,
+            StagedRole.UNKNOWN,
+        ) or _GUARD_MODULE._lifecycle_path(item.path):
+            continue
+        if (
+            item.role is StagedRole.EXECUTABLE
+            and item.change != "deleted"
+            and _GUARD_MODULE._EVIDENCE_TREE_PATH.fullmatch(item.path)
+        ):
+            programs.append(item.path)
+        else:
+            gated.add(item.path)
+    for entry in entries:
+        source = entry.source_path
+        if (
+            entry.index not in (" ", "?")
+            and source is not None
+            and not _GUARD_MODULE._lifecycle_path(source)
+            and _GUARD_MODULE._fallback_role(source)
+            in (StagedRole.EXECUTABLE, StagedRole.UNKNOWN)
+        ):
+            gated.add(source)
+    valid = [_validate_retained_program(root, path) for path in programs]
+    if not all(valid):
+        return 2
+    if gated:
+        return _run_declared_gate(root, sorted(gated))
+    if not programs:
+        print(
+            f"python integration skipped: {root} stages no executable or unknown path"
+        )
+    return 0
+
+
+def _retained_program_kind(path: str, content: str) -> str:
+    """``python``, ``shell``, or the unvalidated kind a non-pass names."""
+
+    suffixes = [suffix.casefold() for suffix in PurePosixPath(path).suffixes[-2:]]
+    if ".py" in suffixes:
+        return "python"
+    if ".sh" in suffixes or ".bash" in suffixes:
+        return "shell"
+    if any(suffix in _GUARD_MODULE._PROGRAM_TEXT_SUFFIXES for suffix in suffixes):
+        # The name already says which program this is (`probe.ts.txt`); bytes
+        # that also happen to parse as Python do not make it a Python program.
+        return "".join(suffixes)
+    first = content.lstrip("\ufeff").partition("\n")[0]
+    if first.startswith("#!"):
+        names = [PurePosixPath(word).name for word in first[2:].split()[:2]]
+        if names[:1] == ["env"]:
+            names = names[1:]
+        interpreter = names[0] if names else ""
+        if interpreter in {"sh", "bash"}:
+            return "shell"
+        if interpreter.startswith("python"):
+            return "python"
+        return f"#!{interpreter}"
+    # The planner's own shell reading comes first: `set -eu` also parses as the
+    # Python expression `set - eu`, and compiling it would validate nothing.
+    if _GUARD_MODULE._shell_script(content):
+        return "shell"
+    try:
+        ast.parse(content)
+    except (SyntaxError, ValueError, RecursionError):
+        pass
+    else:
+        if _GUARD_MODULE._retained_script(content):
+            return "python"
+    return "".join(suffixes) or "without a suffix"
+
+
+def _validate_retained_program(root: Path, path: str) -> bool:
+    """Compile or ``bash -n`` one staged retained program; never execute it."""
+
+    content, error = _GUARD_MODULE._index_text(root, path)
+    if error or content is None:
+        print(
+            f"retained program invalid: {path}: {error or 'staged blob unreadable'}",
+            file=sys.stderr,
+        )
+        return False
+    kind = _retained_program_kind(path, content)
+    if kind == "python":
+        try:
+            compile(content, path, "exec", dont_inherit=True)
+        except SyntaxError as failure:
+            print(
+                f"retained program invalid: {path}: python compile failed at line "
+                f"{failure.lineno}: {failure.msg}",
+                file=sys.stderr,
+            )
+            return False
+        except (ValueError, RecursionError, MemoryError) as failure:
+            print(
+                f"retained program invalid: {path}: python compile failed: {failure}",
+                file=sys.stderr,
+            )
+            return False
+        print(f"retained program valid: {path} (python compile)")
+        return True
+    if kind == "shell":
+        # `-n` reads without executing; the startup-file surface is closed too.
+        environment = {
+            name: value
+            for name, value in os.environ.items()
+            if name not in {"BASH_ENV", "ENV"}
+        }
+        try:
+            checked = subprocess.run(
+                ("bash", "--noprofile", "--norc", "-n"),
+                input=content.encode("utf-8"),
+                cwd=root,
+                env=environment,
+                capture_output=True,
+                check=False,
+                shell=False,
+                timeout=60,
+            )
+        except (OSError, subprocess.TimeoutExpired) as failure:
+            print(
+                f"retained program invalid: {path}: bash -n did not finish: {failure}",
+                file=sys.stderr,
+            )
+            return False
+        if checked.returncode:
+            print(
+                f"retained program invalid: {path}: bash -n exited {checked.returncode}",
+                file=sys.stderr,
+            )
+            detail = checked.stderr.decode("utf-8", "replace").strip()
+            if detail:
+                print(detail, file=sys.stderr)
+            return False
+        print(f"retained program valid: {path} (bash -n)")
+        return True
+    print(
+        f"retained program not validated: {path}: no validator for retained "
+        f"program kind {kind!r}",
+        file=sys.stderr,
+    )
+    return False
+
+
+def _declared_integration_gate(root: Path) -> tuple[str, ...] | None:
+    """The argv a consumer commits in its declaration at HEAD, or ``None``.
+
+    Only HEAD's tree is read — never the index or the worktree — so a staged edit
+    of the declaration cannot authorize the commit it rides in. A read failure is
+    ``DispatchRefused``; a malformed declaration is ``ValueError`` naming why.
+    """
+
+    git = _GUARD_MODULE._git
+    head = git(root, "rev-parse", "--verify", "--quiet", "HEAD")
+    if isinstance(head, str):
+        raise DispatchRefused(head)
+    if head.returncode:
+        return None
+    listed = git(root, "ls-tree", "-z", "HEAD", "--", INTEGRATION_GATE_DECLARATION)
+    if isinstance(listed, str):
+        raise DispatchRefused(listed)
+    if listed.returncode:
+        raise DispatchRefused(f"cannot list HEAD: {listed.stderr.strip()}")
+    records = [record for record in listed.stdout.split("\0") if record]
+    if not records:
+        return None
+    fields = records[0].partition("\t")[0].split()
+    if (
+        len(records) != 1
+        or len(fields) != 3
+        or fields[1] != "blob"
+        or fields[0] not in {"100644", "100755"}
+    ):
+        raise ValueError("the declaration is not committed as a regular file")
+    shown = git(root, "cat-file", "blob", fields[2])
+    if isinstance(shown, str):
+        raise DispatchRefused(shown)
+    if shown.returncode:
+        raise DispatchRefused(f"cannot read the declaration: {shown.stderr.strip()}")
+    try:
+        data = json.loads(
+            shown.stdout,
+            object_pairs_hook=round_evidence._unique_json_object,
+            parse_constant=round_evidence._refuse_constant,
+        )
+    except (ValueError, RecursionError) as error:
+        raise ValueError(f"the declaration is not JSON: {error}") from error
+    if not isinstance(data, dict) or set(data) != {"schema", "argv", "reason"}:
+        raise ValueError(
+            "the declaration must be an object of exactly schema, argv and reason"
+        )
+    if data["schema"] != INTEGRATION_GATE_SCHEMA:
+        raise ValueError(f"schema must be {INTEGRATION_GATE_SCHEMA}")
+    argv = data["argv"]
+    if (
+        not isinstance(argv, list)
+        or not argv
+        or not all(isinstance(part, str) and part and "\0" not in part for part in argv)
+    ):
+        raise ValueError("argv must be a non-empty list of non-empty strings")
+    if not isinstance(data["reason"], str) or not data["reason"].strip():
+        raise ValueError("reason must be a non-empty string")
+    return tuple(argv)
+
+
+def _run_declared_gate(root: Path, paths: Sequence[str]) -> int:
+    subject = ", ".join(paths)
+    try:
+        argv = _declared_integration_gate(root)
+    except DispatchRefused as error:
+        print(
+            f"python integration refused: cannot read {INTEGRATION_GATE_DECLARATION} "
+            f"at HEAD: {error}",
+            file=sys.stderr,
+        )
+        return 2
+    except ValueError as error:
+        print(
+            f"python integration refused: {INTEGRATION_GATE_DECLARATION} at HEAD is "
+            f"malformed: {error}",
+            file=sys.stderr,
+        )
+        return 2
+    if argv is None:
+        print(
+            f"python integration not gated: {root} commits no "
+            f"{INTEGRATION_GATE_DECLARATION} at HEAD for {subject}; the toolkit suite "
+            "never gates another repository, and bytes gated elsewhere commit through "
+            "--commit-index",
+            file=sys.stderr,
+        )
+        return 2
+    declared = json.dumps(list(argv))
+    if os.environ.get(PROJECT_GATE_ENVIRONMENT) != "1":
+        print(
+            f"python integration not gated: {root} declares {declared} in "
+            f"{INTEGRATION_GATE_DECLARATION}, but this invocation did not opt in to "
+            f"project execution; pass --allow-project-gate or set "
+            f"{PROJECT_GATE_ENVIRONMENT}=1",
+            file=sys.stderr,
+        )
+        return 2
+    print(
+        f"python integration: running the declared gate {declared} in {root} "
+        f"for {subject}",
+        flush=True,
+    )
+    try:
+        result = subprocess.run(argv, cwd=root, shell=False, check=False)
+    except (OSError, ValueError) as error:
+        print(
+            f"python integration refused: the declared gate {declared} could not "
+            f"start: {error}",
+            file=sys.stderr,
+        )
+        return 2
+    status = int(result.returncode)
+    if status == 0:
+        return 0
+    outcome = (
+        f"exited {status}" if status > 0 else f"was terminated by signal {-status}"
+    )
+    print(
+        f"python integration failed: the declared gate {declared} {outcome}",
+        file=sys.stderr,
+    )
+    return status if status > 0 else 2
 
 
 def _tracked_shell_paths(root: Path) -> tuple[tuple[str, ...], str | None]:
@@ -1173,6 +1479,15 @@ def main() -> int:
             "writer, integrator and final-wave commits take it"
         ),
     )
+    parser.add_argument(
+        "--allow-project-gate",
+        action="store_true",
+        help=(
+            "opt in to running a consumer's committed "
+            f"{INTEGRATION_GATE_DECLARATION} argv as its python integration gate; "
+            f"sets {PROJECT_GATE_ENVIRONMENT}=1 for the gate children"
+        ),
+    )
     internal = parser.add_mutually_exclusive_group()
     internal.add_argument("--internal-python-integration", action="store_true")
     internal.add_argument("--internal-shell-integration", action="store_true")
@@ -1187,6 +1502,7 @@ def main() -> int:
             args.execute
             or args.then_commit
             or args.observer_json
+            or args.allow_project_gate
             or args.message_file is None
             or args.internal_python_integration
             or args.internal_shell_integration
@@ -1241,6 +1557,10 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+    if args.allow_project_gate:
+        # The children inherit it; it is this invocation's own opt-in, not a
+        # value any target or plan supplies.
+        os.environ[PROJECT_GATE_ENVIRONMENT] = "1"
     if args.internal_python_integration:
         return _internal_python(root)
     if args.internal_shell_integration:
@@ -1249,7 +1569,9 @@ def main() -> int:
         return _internal_node(root)
 
     plan = _with_staged_source_proxy_reader(derive_staged_gate_plan(root, args.paths))
-    print(_plan_json(plan))
+    # Flushed before any gate starts: a cancelled `--execute` otherwise loses its
+    # only plan record in the block buffer (Asystent's gate-spec.txt kept 118 B).
+    print(_plan_json(plan), flush=True)
     if not plan.executable:
         return 1
     if not args.execute:
@@ -1258,6 +1580,18 @@ def main() -> int:
         results = dispatch_plan(root, plan)
     except DispatchRefused as error:
         print(f"dispatcher refused: {error}", file=sys.stderr)
+        return 1
+    except subprocess.TimeoutExpired as error:
+        print(
+            f"dispatcher refused: a planned gate did not finish: {error}",
+            file=sys.stderr,
+        )
+        return 1
+    except OSError as error:
+        print(
+            f"dispatcher refused: a planned gate could not run: {error}",
+            file=sys.stderr,
+        )
         return 1
     if args.observer_json:
         try:

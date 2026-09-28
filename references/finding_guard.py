@@ -3604,13 +3604,9 @@ def _classify_lifecycle(
     )
 
 
-def _fallback_role(path: str) -> StagedRole:
-    if _lifecycle_path(path):
-        return StagedRole.UNKNOWN
-    suffix = PurePosixPath(path).suffix.casefold()
-    if suffix == ".md":
-        return StagedRole.DOCUMENTATION
-    executable_suffixes = {
+# Suffixes whose bytes a runtime executes or loads as configuration.
+_EXECUTABLE_SUFFIXES = frozenset(
+    {
         ".cjs",
         ".js",
         ".json",
@@ -3623,9 +3619,58 @@ def _fallback_role(path: str) -> StagedRole:
         ".yaml",
         ".yml",
     }
+)
+
+
+# A consumer's program languages this toolkit neither runs nor gates. Alone they
+# stay `unknown` like the consumer's own source; kept as text they are named.
+_PROGRAM_TEXT_SUFFIXES = _EXECUTABLE_SUFFIXES | frozenset(
+    {
+        ".bash",
+        ".c",
+        ".cpp",
+        ".cs",
+        ".dart",
+        ".go",
+        ".java",
+        ".jsx",
+        ".kt",
+        ".kts",
+        ".m",
+        ".php",
+        ".pl",
+        ".rb",
+        ".rs",
+        ".swift",
+        ".zsh",
+    }
+)
+
+
+def _named_program(path: str) -> bool:
+    """Whether a `.txt` name keeps a program's own suffix (`probe.swift.txt`).
+
+    Asystent's a714ccd committed three `read.py.txt`-shaped programs as
+    `unknown`, which the hook never refuses. The reading is path-only, so a
+    deletion or a rename source is covered too.
+    """
+
+    pure = PurePosixPath(path)
     return (
-        StagedRole.EXECUTABLE if suffix in executable_suffixes else StagedRole.UNKNOWN
+        pure.suffix.casefold() == ".txt"
+        and PurePosixPath(pure.stem).suffix.casefold() in _PROGRAM_TEXT_SUFFIXES
     )
+
+
+def _fallback_role(path: str) -> StagedRole:
+    if _lifecycle_path(path):
+        return StagedRole.UNKNOWN
+    suffix = PurePosixPath(path).suffix.casefold()
+    if suffix == ".md":
+        return StagedRole.DOCUMENTATION
+    if suffix in _EXECUTABLE_SUFFIXES or _named_program(path):
+        return StagedRole.EXECUTABLE
+    return StagedRole.UNKNOWN
 
 
 # `round_close.retain` produces one flat, bounded directory per delivery round.
@@ -3635,6 +3680,10 @@ _RETAINED_EVIDENCE_PATH = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:json|txt|md)\Z"
 )
 _RETAINED_EVIDENCE_BYTES = 256 * 1024
+# Any path under an evidence tree, at any depth: reproduction programs live in
+# nested directories (`evidence/<topic>/repro/`) the flat round-N branch never
+# reads, so an unknown `.txt` there is asked what its staged bytes are.
+_EVIDENCE_TREE_PATH = re.compile(r"docs/(?:plumbrule/)?cycle-state/evidence/.+")
 
 
 def _retained_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -3650,6 +3699,23 @@ def _retained_json_constant(value: str) -> None:
     raise ValueError(f"non-finite JSON constant {value}")
 
 
+def _shell_script(content: str) -> bool:
+    """A shebang, or a first command only a shell program opens with."""
+
+    stripped = content.lstrip("\ufeff \t\r\n")
+    # Shell comments may precede the first command; keep shebangs significant.
+    shell_prefix = re.sub(r"\A(?:#(?!!)[^\n]*(?:\n|$)[ \t\r\n]*)+", "", stripped)
+    return shell_prefix.startswith("#!") or bool(
+        re.match(
+            r"(?:set\s+-[A-Za-z]|(?:export|readonly)\s+[A-Za-z_]\w*=|"
+            r"(?:echo|printf|exec|eval|source|curl|wget|chmod|rm|cp|mv|mkdir|touch|"
+            r"python[0-9.]*|node|bash|sh|zsh|cd|git|npm|npx|pnpm|yarn|make|pytest|"
+            r"uv|swift|xcodebuild|flutter|dart|cargo)\s)",
+            shell_prefix,
+        )
+    )
+
+
 def _retained_script(content: str) -> bool:
     """Conservatively keep recognizable programs out of the data-only class."""
 
@@ -3658,14 +3724,7 @@ def _retained_script(content: str) -> bool:
     # only data, although Python also parses it as an assignment.
     if re.fullmatch(r"exit=[0-9]{1,3}\s*", stripped):
         return False
-    # Shell comments may precede the first command; keep shebangs significant.
-    shell_prefix = re.sub(r"\A(?:#(?!!)[^\n]*(?:\n|$)[ \t\r\n]*)+", "", stripped)
-    if shell_prefix.startswith("#!") or re.match(
-        r"(?:set\s+-[A-Za-z]|(?:export|readonly)\s+[A-Za-z_]\w*=|"
-        r"(?:echo|printf|exec|eval|source|curl|wget|chmod|rm|cp|mv|mkdir|touch|"
-        r"python[0-9.]*|node|bash|sh|zsh)\s)",
-        shell_prefix,
-    ):
+    if _shell_script(stripped):
         return True
     try:
         program = ast.parse(stripped)
@@ -3688,6 +3747,10 @@ def _classify_retained_evidence(
 
     if mode == "100755":
         return StagedRole.EXECUTABLE, "executable mode", "retained path is executable"
+    if _named_program(path):
+        # Swift or TypeScript bytes match neither script reading below, so the
+        # name decides before the content could file the program as data.
+        return StagedRole.EXECUTABLE, "program name", "retained path names a program"
     measured = _git(root, "cat-file", "-s", blob)
     if isinstance(measured, str):
         raise ValueError(measured)
@@ -3743,11 +3806,35 @@ def _gates_for_path_role(path: str, role: StagedRole) -> tuple[GateId, ...]:
     return _ROLE_GATES[role]
 
 
-def _ordered_gates(gates: Iterable[GateId]) -> tuple[GateId, ...]:
+def _evidence_script(root: Path, path: str) -> bool:
+    """Whether an unknown evidence-tree `.txt` holds a recognizable program.
+
+    Unreadable or oversized bytes answer no, which keeps the path `unknown` —
+    a role that already selects every integration gate, so nothing is admitted.
+    """
+
+    suffix = PurePosixPath(path).suffix.casefold()
+    if suffix != ".txt" or not _EVIDENCE_TREE_PATH.fullmatch(path):
+        return False
+    content, error = _index_text(root, path)
+    if error or content is None or len(content) > _RETAINED_EVIDENCE_BYTES:
+        return False
+    return _retained_script(content)
+
+
+# The checkout this planner was loaded from, compared by resolved path and never
+# by anything a target carries: a target may plant `tools/` and `references/`
+# files with exactly this toolkit's names.
+_TOOLKIT_CHECKOUT = Path(__file__).resolve().parents[1]
+
+
+def _ordered_gates(gates: Iterable[GateId], root: Path) -> tuple[GateId, ...]:
     selected = set(gates)
-    # The whole Python integration suite already reads every Markdown contract
-    # module. Keeping both would preserve IDs but duplicate the actual work.
-    if GateId.PYTHON_INTEGRATION in selected:
+    # This toolkit's own Python integration suite already reads every Markdown
+    # contract module, so on this checkout keeping both would duplicate the work.
+    # Another repository's integration gate reads none of them: there the
+    # role-selected readers stay beside it.
+    if GateId.PYTHON_INTEGRATION in selected and root.resolve() == _TOOLKIT_CHECKOUT:
         selected.difference_update(
             gate for gate in GateId if gate.value.startswith("markdown-")
         )
@@ -3907,6 +3994,10 @@ def derive_staged_gate_plan(
                 if role == StagedRole.DOCUMENTATION
                 else "unknown path selects the generic full safe superset"
             )
+            if role == StagedRole.UNKNOWN and _evidence_script(root, entry.path):
+                role = StagedRole.EXECUTABLE
+                shape = "evidence text blob"
+                reason = "recognized script syntax"
         selected_gates.extend(_gates_for_path_role(entry.path, role))
         if role in (
             StagedRole.UNKNOWN,
@@ -3932,7 +4023,7 @@ def derive_staged_gate_plan(
         )
     return StagedGatePlan(
         "safe-superset" if safe_superset else "exact",
-        _ordered_gates(selected_gates),
+        _ordered_gates(selected_gates, root),
         tuple(evidence),
         (),
     )
