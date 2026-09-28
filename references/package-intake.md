@@ -7,6 +7,19 @@ replay's typed contract. Goal and parent record the selected positive `**Round b
 explicit unlimited request is unsupported and must be resolved before authoring, never replaced
 by 5 or a huge number. A refusal leaves a draft, not permission to bypass replay.
 
+**Live ledger.** A new cycle has no ledger, and every writer admission, replay, resume and the
+terminal owner read one. Once, before emission, run
+`round_close.py ledger-init --root <repo> --facts <facts.json>` over the draft package. It writes
+`docs/cycle-state/{plan stem}-ledger-YYYYMMDD-HHMM.md` with its `-stages-` table, records `O(0)`
+through `observe`, runs the complete check above over them, stages exactly its outputs and
+commits nothing; commit them with the package. A metadata successor adds
+`--cost-predecessor <old ledger>@<full sha>`, which writes the Cost predecessor pair below and
+carries its spent rounds into `O(0)`. It refuses a standalone Goal, a replan guide (the cycle's
+ledger continues), a second record for the same `**Cycle plan:**` whether committed, staged or
+untracked, and any record once delivery reports exist; a refusal removes only its own files.
+Never re-initialize to regain budget: resume uses `round_close.py resume`. The live ledger stays
+the terminal owner's input; its `docs/impl-guides/` terminal ledger is a separate immutable output.
+
 **Budget amendment.** The bound `N` is fixed for a run, and only the operator's explicit approval
 changes it; no driver, agent, stall or default raises it. One committed change replaces the positive
 integer of the whole `**Round bound:** N` line in the Goal and in its parent plan with the same new

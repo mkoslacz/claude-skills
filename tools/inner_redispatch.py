@@ -38,6 +38,10 @@ COLUMNS = (
 HEADER = "| " + " | ".join(COLUMNS) + " |"
 KINDS = frozenset({"planned", "hunt", "repair", "integration"})
 REQUEST_FIELDS = frozenset({"record", "feedback", "kind", "cycle", "dispatch"})
+#: `Parent cycle` values (casefolded) that mean a standalone Goal: no cycle ledger.
+STANDALONE_PARENTS = frozenset({"none", "none — standalone goal"})
+#: Where `cycle_ledgers` looks: the committed tree, the index, the working files.
+LEDGER_TREES = ("HEAD", "index", "worktree")
 
 
 class InnerRedispatchError(ValueError):
@@ -158,9 +162,46 @@ def _is_ledger(text: str) -> bool:
     )
 
 
+def cycle_ledgers(root: Path, parent: str, *, tree: str = "HEAD") -> tuple[str, ...]:
+    """Paths whose bytes in one tree are an execution ledger for ``parent``.
+
+    ``tree`` is ``HEAD``, ``index`` or ``worktree`` (tracked and untracked
+    working files). Admission reads HEAD; `round_close.py ledger-init` reads all
+    three, so an interrupted, uncommitted creation is found rather than repeated.
+    """
+    if tree not in LEDGER_TREES:
+        raise InnerRedispatchError(f"INNER_REDISPATCH: unknown ledger tree {tree}")
+    options = {"HEAD": (), "index": ("--cached",), "worktree": ("--untracked",)}
+    listed = _git(
+        root,
+        "grep",
+        *options[tree],
+        "-l",
+        "-F",
+        "**Cycle plan:**",
+        *(("HEAD",) if tree == "HEAD" else ()),
+        "--",
+        "*.md",
+        optional=True,
+    ).splitlines()
+    found = []
+    for entry in listed:
+        if tree == "HEAD":
+            path = entry.partition(":")[2]
+            text = _git(root, "show", f"HEAD:{path}", optional=True)
+        elif tree == "index":
+            path, text = entry, _git(root, "show", f":{entry}", optional=True)
+        else:
+            path = entry
+            text = (root / entry).read_text(encoding="utf-8", errors="replace")
+        if _is_ledger(text) and _field(text, "Cycle plan") == parent:
+            found.append(path)
+    return tuple(found)
+
+
 def _parent_cycle(guide: str) -> str | None:
     value = _field(guide, "Parent cycle")
-    if value is None or value.casefold() in {"none", "none — standalone goal"}:
+    if value is None or value.casefold() in STANDALONE_PARENTS:
         return None
     return value
 
@@ -308,26 +349,10 @@ def admit(
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: ledger belongs to another cycle"
             )
-        candidates = _git(
-            root,
-            "grep",
-            "-l",
-            "-F",
-            "**Cycle plan:**",
-            "HEAD",
-            "--",
-            "*.md",
-            optional=True,
-        ).splitlines()
-        for entry in candidates:
-            candidate = entry.partition(":")[2]
-            if candidate == record:
-                continue
-            other = _git(root, "show", f"HEAD:{candidate}", optional=True)
-            if _is_ledger(other) and _field(other, "Cycle plan") == parent:
-                raise InnerRedispatchError(
-                    "INNER_REDISPATCH: cycle has another execution ledger; retain its original record identity"
-                )
+        if any(candidate != record for candidate in cycle_ledgers(root, parent)):
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: cycle has another execution ledger; retain its original record identity"
+            )
     else:
         if not _mutable_standalone_record(record, committed):
             raise InnerRedispatchError(
@@ -591,26 +616,8 @@ def _pending_row_owner(
     if parent is not None:
         if not _is_ledger(original) or _field(original, "Cycle plan") != parent:
             return False
-        candidates = _git(
-            root,
-            "grep",
-            "-l",
-            "-F",
-            "**Cycle plan:**",
-            "HEAD",
-            "--",
-            "*.md",
-            optional=True,
-        ).splitlines()
-        for entry in candidates:
-            candidate = entry.partition(":")[2]
-            other = _git(root, "show", f"HEAD:{candidate}")
-            if (
-                candidate != record
-                and _is_ledger(other)
-                and _field(other, "Cycle plan") == parent
-            ):
-                return False
+        if any(candidate != record for candidate in cycle_ledgers(root, parent)):
+            return False
     elif guide not in original or not _mutable_standalone_record(record, original):
         return False
     if row[1] != "initial":

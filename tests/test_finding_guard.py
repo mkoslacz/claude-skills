@@ -6219,6 +6219,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
             with self.subTest(prefix=prefix):
                 plan = self.staged_plan(
                     {
+                        f"{prefix}cycle-state/evidence/round-0/open-refs-0.json": "{}\n",
                         f"{prefix}cycle-state/evidence/round-2/calls.json": "[]\n",
                         f"{prefix}cycle-state/evidence/round-2/empty.txt": "",
                         f"{prefix}cycle-state/evidence/round-2/status.txt": "exit=0\n",
@@ -6235,8 +6236,8 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                     )
                 )
         for path in (
-            "docs/cycle-state/evidence/round-0/capture.json",
             "docs/cycle-state/evidence/round-01/capture.json",
+            "docs/cycle-state/evidence/round-00/capture.json",
             "docs/cycle-state/evidence/round-1/nested/capture.json",
             "docs/cycle-state/evidence/round-1/.hidden.json",
             "docs/cycle-state/evidence/capture.json",

@@ -18,12 +18,17 @@ Before dispatch, supply `execution_budget` in the existing call/context; both wa
 `--execution-budget <request.json>` with these exact fields:
 
 ```json
-{"record":"docs/cycle-state/<existing-ledger>.md","feedback":"initial","kind":"planned","cycle":0,"dispatch":"attempt1-wave1"}
+{"record":"docs/cycle-state/<plan stem>-ledger-YYYYMMDD-HHMM.md","feedback":"initial","kind":"planned","cycle":0,"dispatch":"attempt1-wave1"}
 ```
 
 `feedback` is `initial` only before this guide's first verification, otherwise the same exact
 verification head admitted by repair-preflight. `kind` is `planned`, `hunt`, `repair`, or
 `integration`; extra cycles start at 1. The request is launch input, not a state store.
+The record is the live ledger that `round_close.py ledger-init` created and the package commit
+carries (`package-intake.md`). With a real `Parent cycle` and no committed ledger, stop
+`BLOCKED` naming `round_close.py ledger-init`; never render briefs, author launch prompts or
+launch writers by hand around the refusal. The live ledger stays the input the terminal owner
+reads; the terminal ledger it writes under `docs/impl-guides/` is a separate immutable output.
 The existing committed cycle ledger owns the visible `## Internal dispatch cost` table. `tools/inner_redispatch.py` locks that
 file, appends each reservation and stages only that record before launch; its event ID joins
 the existing receipt's `launch` events. Resume compares both HEAD and index, so a restored file

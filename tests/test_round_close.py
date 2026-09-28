@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import round_close as subject
 from tools import report_preflight
 
@@ -377,8 +378,10 @@ class RoundCloseObserveTests(GitFixture):
         )
 
     def observe(self, iteration: int, *extra: str) -> dict[str, Any]:
-        return succeeds(
-            self,
+        return succeeds(self, *self.observe_argv(iteration, *extra))
+
+    def observe_argv(self, iteration: int, *extra: str) -> tuple[str, ...]:
+        return (
             "observe",
             "--root",
             str(self.root),
@@ -403,6 +406,63 @@ class RoundCloseObserveTests(GitFixture):
             "--terminator",
             "continue",
             *extra,
+        )
+
+    def test_a_predecessor_this_ledger_never_recorded_is_refused(self) -> None:
+        # Another cycle's snapshot, or any set this ledger did not observe at
+        # O(n-1), would turn the next left/entered into a reading of that set.
+        first = self.observe(0)
+        foreign = self.directory / "another-cycle-open-refs-0.json"
+        foreign.write_text(
+            json.dumps({"refs": ["docs/audits/elsewhere.md#OP-09"]}), encoding="utf-8"
+        )
+        self.write_report("second-report.md")
+        self.commit("one finding enters")
+        held = subject.open_set_digest(frozenset({"docs/audits/elsewhere.md#OP-09"}))
+        self.assertEqual(
+            "round close blocked: observe/previous: "
+            f"`{foreign}` holds `{held}` · 1, but this ledger's O(0) is "
+            f"`{first['digest']}` · 1; pass the snapshot that observation retained\n",
+            refuses(self, *self.observe_argv(1, "--previous", str(foreign))),
+        )
+        second = self.observe(1, "--previous", first["snapshot"])
+        self.assertEqual(["docs/audits/second-report.md#OP-01"], second["entered"])
+
+    def test_a_ledger_that_cannot_answer_for_its_predecessor_is_refused(self) -> None:
+        first = self.observe(0)
+        text = self.ledger.read_text(encoding="utf-8")
+        row = next(line for line in text.splitlines() if line.startswith("| 0 |"))
+        cases = (
+            (
+                text.replace("| O(n) digest + cardinality |", "| O(n) |", 1),
+                "has no single `O(n) digest + cardinality` column, so no "
+                "predecessor can be checked against it",
+            ),
+            (
+                text.replace(row, "| 0 | 0 | verify |", 1),
+                f"line {text.splitlines().index(row) + 1} has 3 cells for 12 columns",
+            ),
+        )
+        for damaged, detail in cases:
+            with self.subTest(detail=detail):
+                self.ledger.write_text(damaged, encoding="utf-8")
+                self.assertEqual(
+                    f"round close blocked: observe/previous: {self.ledger} {detail}\n",
+                    refuses(
+                        self, *self.observe_argv(1, "--previous", first["snapshot"])
+                    ),
+                )
+                self.assertEqual(damaged, self.ledger.read_text(encoding="utf-8"))
+
+    def test_a_retained_snapshot_never_stands_in_for_another_set(self) -> None:
+        first = self.observe(0)
+        self.write_report("second-report.md")
+        self.commit("the open set moves after O(0) was retained")
+        self.assertEqual(
+            "round close blocked: observe/snapshot: "
+            f"`{first['snapshot']}` already retains another open set "
+            f"(`{first['digest']}`); an observation never rewrites one\n",
+            refuses(self, *self.observe_argv(0)),
         )
 
     def test_alias_only_snapshot_change_has_no_open_set_movement(self) -> None:
@@ -543,7 +603,10 @@ class RoundCloseObserveTests(GitFixture):
         retained = Path(first["snapshot"])
         self.assertEqual(
             (
-                self.root / subject.EVIDENCE_ROOT / "round-0" / "open-refs-0.json"
+                self.root
+                / subject.EVIDENCE_ROOT
+                / "round-0"
+                / f"{self.ledger.stem}-open-refs-0.json"
             ).resolve(),
             retained,
         )
@@ -5480,6 +5543,648 @@ class MechanicalReportDraftTests(GitFixture):
         self.assertEqual("a" * 40, result["committed_head"])
         self.assertIn(
             self.REPORT_PATH, git(self.root, "diff", "--cached", "--name-only")
+        )
+
+
+class LedgerInitTests(GitFixture):
+    """A new cycle's live ledger has one public creator, `round_close.py ledger-init`.
+
+    Writer admission, replay, resume and the terminal owner all read the live
+    ledger, and nothing created it: a plain `run` kept rows "in memory", every
+    writer launch was then refused, and the session wrote briefs by hand around
+    the refusal. Every case here starts from a committed package with no
+    `docs/cycle-state/` at all, and drives the published CLIs.
+    """
+
+    SOURCE = "docs/audits/operator-findings-20260928-1700-fresh.md"
+    GUIDE = "docs/impl-guides/operator-findings-20260928-1700-fresh-impl-guide-20260928-1710.md"
+    PLAN = "docs/impl-guides/review-cycle-direct-change-20260928-1710.md"
+    STAMP = "20260928-1710"
+    LEDGER = "docs/cycle-state/review-cycle-direct-change-20260928-1710-ledger-20260928-1710.md"
+    STAGES = "docs/cycle-state/review-cycle-direct-change-20260928-1710-stages-20260928-1710.md"
+    SNAPSHOT = (
+        "docs/cycle-state/evidence/round-0/review-cycle-direct-change-20260928-1710-"
+        "ledger-20260928-1710-open-refs-0.json"
+    )
+    DISPATCH = "attempt1-wave1"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write_package(self.GUIDE, self.PLAN)
+        self.commit("package: plan, guide, Goal and source, no ledger")
+        self.facts = self.directory / "facts.json"
+        self.save_facts(self.package_facts(self.GUIDE, self.PLAN))
+
+    def write_package(
+        self, guide: str, plan: str, goal_extra: str = "", bound: int = 2
+    ) -> None:
+        goal = guide[:-3] + "-goal.md"
+        identity = (
+            f"**Goal doc:** `{goal}`\n**First guide:** `{guide}`\n"
+            f"**Parent cycle:** `{plan}`\n**Severity floor:** medium\n"
+            "**Start profile:** default\n"
+        )
+        documents = {
+            self.SOURCE: "# Operator findings\n\n## Findings\n\n"
+            "| ID | Severity | Description |\n|---|---|---|\n"
+            "| OP-01 | medium | preserved requirement |\n\n## Handoff\n"
+            "- Source: `operator request`\n- Scope: `OP-01`\n- State: `reviewed`\n"
+            f"- Evidence: `fixture`\n- Next: `/impl-guide {self.SOURCE}`\n",
+            goal: f"# Goal\n\n{identity}**Source reports:** `{self.SOURCE}`\n"
+            f"**Round bound:** {bound}\n{goal_extra}\n## Business acceptance criteria\n\n"
+            "| ID | Criterion | How to verify |\n|---|---|---|\n"
+            "| BC-1 | preserved | read product |\n",
+            guide: f"# Implementation guide\n\n{identity}\n## Cards\n\n"
+            f"### IMPL-1: Product path\n\n**Source:** `{self.SOURCE}#OP-01`\n\n"
+            "#### Scope\n- Files: `src/path.py`\n\n## Execution plan\n\n"
+            "### Guide execution wave 1 (parallel)\n\n"
+            "- **Agent 1 — Workstream A: Product** — IMPL-1 — files: "
+            "`src/path.py` — complexity: M — reasoning: high\n\n"
+            "### Guide execution wave 2 (sequential) — Integration\n\n## Handoff\n"
+            f"- Source: `{self.SOURCE}`\n- Scope: `{self.SOURCE}#OP-01`\n"
+            f"- State: `planned`\n- Evidence: `fixture`\n- Next: `/start-impl {guide}`\n",
+            plan: f"# Cycle plan — direct-change\n\n{identity}**Round bound:** {bound}\n"
+            "**Execution mode:** run\n",
+            "src/path.py": "x = 1\n",
+        }
+        for path, text in documents.items():
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+
+    def package_facts(self, guide: str, plan: str, bound: int = 2) -> dict[str, Any]:
+        goal = guide[:-3] + "-goal.md"
+        return {
+            "pointers": {
+                "root_sources": [self.SOURCE],
+                "work_source": self.SOURCE,
+                "closure_guide": guide,
+                "current_guide": guide,
+                "severity_floor": "medium",
+                "round_bound": bound,
+                "target_open_refs": [f"{self.SOURCE}#OP-01"],
+                "global_open_set": [f"{self.SOURCE}#OP-01"],
+            },
+            "terminal_context": {
+                "goal_doc": goal,
+                "goal_sha256": hashlib.sha256(
+                    (self.root / goal).read_bytes()
+                ).hexdigest(),
+                "first_guide": guide,
+                "parent_cycle": plan,
+                "entry_guide": guide,
+                "severity_floor": "medium",
+                "start_profile": "default",
+                "business_criterion_ids": ["BC-1"],
+            },
+            "target_cards": [f"{guide}#IMPL-1"],
+            "target_findings": [f"{self.SOURCE}#OP-01"],
+            "attempted_cards": [f"{guide}#IMPL-1"],
+        }
+
+    def save_facts(self, facts: dict[str, Any]) -> None:
+        self.facts.write_text(json.dumps(facts), encoding="utf-8")
+
+    def test_an_earlier_cycles_round_zero_snapshot_is_left_alone(self) -> None:
+        # Snapshots are named for their ledger: the file an earlier cycle retained
+        # under the shared round directory is neither reused nor rewritten.
+        earlier = self.root / "docs/cycle-state/evidence/round-0/open-refs-0.json"
+        earlier.parent.mkdir(parents=True)
+        earlier.write_text(
+            '{"refs":["docs/audits/earlier.md#OP-01"]}\n', encoding="utf-8"
+        )
+        self.commit("an earlier cycle retained its O(0)")
+        before = earlier.read_bytes()
+        code, out, err = self.init()
+        self.assertEqual(0, code, err)
+        self.assertEqual(
+            ([self.LEDGER, self.STAGES, self.SNAPSHOT], before),
+            (json.loads(out)["staged"], earlier.read_bytes()),
+        )
+
+    def init(self, *extra: str, stamp: str = STAMP) -> tuple[int, str, str]:
+        with patch.object(subject, "_minute_stamp", return_value=stamp):
+            return drive(
+                "ledger-init",
+                "--root",
+                str(self.root),
+                "--facts",
+                str(self.facts),
+                *extra,
+            )
+
+    def prepare(
+        self, run_id: str, dispatch: str | None = DISPATCH
+    ) -> tuple[int, str, str]:
+        """The public wave preparation: renders briefs, then declares and reserves."""
+
+        from tools import wave_driver
+
+        argv = [
+            "prepare",
+            self.GUIDE,
+            "1",
+            git(self.root, "rev-parse", "HEAD"),
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.directory / "records"),
+            "--run-id",
+            run_id,
+            "--json",
+        ]
+        if dispatch is not None:
+            request = self.directory / f"{run_id}-budget.json"
+            request.write_text(
+                json.dumps(
+                    {
+                        "record": self.LEDGER,
+                        "feedback": "initial",
+                        "kind": "planned",
+                        "cycle": 0,
+                        "dispatch": dispatch,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            argv += ["--execution-budget", str(request)]
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = wave_driver.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def cycle_state(self) -> list[str]:
+        directory = self.root / "docs" / "cycle-state"
+        return sorted(
+            path.relative_to(self.root).as_posix()
+            for path in directory.rglob("*")
+            if path.is_file()
+        )
+
+    def second_ledger_refusal(self, trees: str) -> str:
+        return (
+            f"round close blocked: ledger-init: Cycle plan {self.PLAN} already has an "
+            f"execution ledger: {self.LEDGER} ({trees}); retain its original record "
+            "identity, never initialize a second one\n"
+        )
+
+    def test_a_fresh_package_reaches_its_first_admitted_writer(self) -> None:
+        self.assertFalse((self.root / "docs" / "cycle-state").exists())
+        self.assertEqual(
+            (
+                2,
+                "",
+                "wave driver: INNER_REDISPATCH: launch needs exact execution_budget "
+                "{record, feedback, kind, cycle, dispatch}\n",
+            ),
+            self.prepare("no-budget", dispatch=None),
+        )
+        self.assertEqual(
+            (
+                2,
+                "",
+                "wave driver: INNER_REDISPATCH: use an existing committed ledger or "
+                "mutable execution record\n",
+            ),
+            self.prepare("no-ledger"),
+        )
+
+        code, out, err = self.init()
+        self.assertEqual(0, code, err)
+        opened = json.loads(out)
+        self.assertEqual("round-close-ledger-init-v1", opened["schema"])
+        self.assertEqual(self.PLAN, opened["cycle_plan"])
+        self.assertEqual([self.LEDGER, self.STAGES, self.SNAPSHOT], opened["staged"])
+        self.assertEqual(
+            {"iteration": 0, "delivery_round": 0, "cardinality": 1},
+            {
+                key: opened["observation"][key]
+                for key in ("iteration", "delivery_round", "cardinality")
+            },
+        )
+        self.assertEqual(
+            subject.open_set_digest([f"{self.SOURCE}#OP-01"]),
+            opened["observation"]["digest"],
+        )
+        self.assertEqual(1, opened["admission"]["delivery_round"])
+        self.assertIsNone(opened["cost_predecessor"])
+        self.assertEqual(
+            sorted(f"A  {path}" for path in opened["staged"]),
+            sorted(git(self.root, "status", "--porcelain").splitlines()),
+        )
+        self.assertEqual(sorted(opened["staged"]), self.cycle_state())
+
+        ledger = (self.root / self.LEDGER).read_text(encoding="utf-8")
+        lines = ledger.splitlines()
+        self.assertEqual(
+            [f"**Cycle plan:** `{self.PLAN}`"],
+            [line for line in lines if line.startswith("**")],
+        )
+        template = (ROOT / "review-cycle" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertEqual(
+            [line for line in template.splitlines() if line.startswith("| Iter |")],
+            [line for line in lines if line.startswith("| Iter |")],
+        )
+        _, _, rows = subject._register_rows(lines, "| Iter |", step="test")
+        self.assertEqual(
+            [["0", "0", "package", "— (first observation)", "— (first observation)"]],
+            [row[:3] + row[4:6] for _, row in rows],
+        )
+        self.assertEqual(
+            [f"`{self.GUIDE}`", "**owed**", "**owed**", "**owed**"],
+            subject._last_row(self.root / self.STAGES, subject.STAGE_HEADER, step="t"),
+        )
+
+        self.commit("package: live ledger")
+        preflight = succeeds(
+            self,
+            "package-preflight",
+            "--root",
+            str(self.root),
+            "--facts",
+            str(self.facts),
+            "--ledger",
+            str(self.root / self.LEDGER),
+            "--stages",
+            str(self.root / self.STAGES),
+        )
+        replayed = succeeds(
+            self,
+            "replay",
+            "--facts",
+            str(self.facts),
+            "--ledger",
+            str(self.root / self.LEDGER),
+            "--stages",
+            str(self.root / self.STAGES),
+        )
+        for result in (preflight, replayed):
+            self.assertEqual(
+                (1, 2, None),
+                (
+                    result["admission"]["delivery_round"],
+                    result["admission"]["round_bound"],
+                    result["blocked"],
+                ),
+            )
+
+        code, out, err = self.prepare("wave-1")
+        self.assertEqual(0, code, err)
+        prepared = json.loads(out)
+        self.assertEqual(
+            (False, 0), (prepared["launched"], prepared["tier_resolution_exit"])
+        )
+        self.assertTrue(any(Path(prepared["run_dir"], "briefs").iterdir()))
+        from tools import inner_redispatch
+
+        reserved = inner_redispatch._rows(
+            (self.root / self.LEDGER).read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            [(self.GUIDE, "initial", "planned", "1", "Agent 1", self.DISPATCH)],
+            [(row[0], row[1], row[4], row[5], row[6], row[7]) for row in reserved],
+        )
+        self.assertEqual(f"M  {self.LEDGER}", git(self.root, "status", "--porcelain"))
+
+    def test_the_opened_ledger_commits_through_the_consumer_gate(self) -> None:
+        # The fixture is a consumer, not this toolkit: a snapshot the dispatcher
+        # read as `.json` configuration selected python integration, which in a
+        # consumer is a named non-pass, so the admitted commit route exited 2.
+        code, out, err = self.init()
+        self.assertEqual(0, code, err)
+        staged = json.loads(out)["staged"]
+        dispatched = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools" / "lifecycle_gate_dispatch.py"),
+                "--root",
+                str(self.root),
+                *(argument for path in staged for argument in ("--path", path)),
+                "--execute",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(0, dispatched.returncode, dispatched.stderr)
+        plan = json.loads(dispatched.stdout.splitlines()[0])
+        self.assertEqual(
+            {self.SNAPSHOT: "retained-evidence"},
+            {
+                item["path"]: item["role"]
+                for item in plan["paths"]
+                if item["path"] == self.SNAPSHOT
+            },
+        )
+        self.assertNotIn("python-integration", plan["gates"])
+
+    def test_a_second_init_is_refused_whether_the_first_is_staged_untracked_or_committed(
+        self,
+    ) -> None:
+        code, _, err = self.init()
+        self.assertEqual(0, code, err)
+        created = [self.LEDGER, self.STAGES, self.SNAPSHOT]
+        for name, trees in (
+            ("staged", "index, worktree"),
+            ("untracked", "worktree"),
+            ("committed", "HEAD, index, worktree"),
+        ):
+            with self.subTest(state=name):
+                if name == "untracked":
+                    git(self.root, "rm", "--cached", "--quiet", "--", *created)
+                if name == "committed":
+                    git(self.root, "add", "--", *created)
+                    self.commit("package: live ledger")
+                status = git(self.root, "status", "--porcelain")
+                ledger = (self.root / self.LEDGER).read_bytes()
+                self.assertEqual(
+                    (1, "", self.second_ledger_refusal(trees)),
+                    self.init(stamp="20260928-1711"),
+                )
+                self.assertEqual(sorted(created), self.cycle_state())
+                self.assertEqual(status, git(self.root, "status", "--porcelain"))
+                self.assertEqual(ledger, (self.root / self.LEDGER).read_bytes())
+
+    def test_init_is_refused_once_delivery_reports_exist(self) -> None:
+        code, _, err = self.init()
+        self.assertEqual(0, code, err)
+        self.commit("package: live ledger")
+        ledger = (self.root / self.LEDGER).read_bytes()
+        report = self.GUIDE[:-3] + "-impl-report-20260928-1800.md"
+        (self.root / report).write_text("# Implementation report\n", encoding="utf-8")
+        refusal = (
+            1,
+            "",
+            f"round close blocked: ledger-init: delivery reports already exist for "
+            f"{self.GUIDE}: {report}; use resume --root --guide --verification "
+            "--ledger with the committed ledger\n",
+        )
+        for state in ("untracked", "committed"):
+            with self.subTest(state=state):
+                if state == "committed":
+                    self.commit("the first delivery report")
+                self.assertEqual(refusal, self.init(stamp="20260928-1800"))
+                self.assertEqual(
+                    sorted([self.LEDGER, self.STAGES, self.SNAPSHOT]),
+                    self.cycle_state(),
+                )
+                self.assertEqual(ledger, (self.root / self.LEDGER).read_bytes())
+
+    def test_a_standalone_goal_or_a_replan_guide_is_refused_and_writes_nothing(
+        self,
+    ) -> None:
+        replan = self.GUIDE.replace("20260928-1710.md", "20260928-1800.md")
+        cases = (
+            (
+                "standalone",
+                ("terminal_context", "parent_cycle", "none — standalone goal"),
+                "round close blocked: ledger-init: Parent cycle `none — standalone "
+                "goal` is a standalone Goal; it keeps no cycle ledger and launches "
+                "through the standalone mutable execution record "
+                "(references/execution-cost-controls.md)\n",
+            ),
+            (
+                "replan",
+                ("pointers", "current_guide", replan),
+                f"round close blocked: ledger-init: current guide {replan} is not the "
+                f"First guide {self.GUIDE}; a replan continues the cycle's existing "
+                "ledger\n",
+            ),
+        )
+        for name, (section, key, value), refusal in cases:
+            with self.subTest(case=name):
+                facts = self.package_facts(self.GUIDE, self.PLAN)
+                facts[section][key] = value
+                self.save_facts(facts)
+                self.assertEqual((1, "", refusal), self.init())
+                self.assertFalse((self.root / "docs" / "cycle-state").exists())
+                self.assertEqual("", git(self.root, "status", "--porcelain"))
+
+    def test_a_refused_package_check_removes_every_file_the_init_created(self) -> None:
+        extra = f"{self.SOURCE}#OP-02"
+        cases = (
+            (
+                "open set",
+                ("pointers", "global_open_set", [f"{self.SOURCE}#OP-01", extra]),
+                "round close blocked: ledger-init: observed O(0) differs from the "
+                f"facts' global open set: only observed [], only in facts ['{extra}']\n",
+            ),
+            (
+                "goal digest",
+                ("terminal_context", "goal_sha256", "0" * 64),
+                "round close blocked: package: Goal digest differs from its current "
+                "bytes\n",
+            ),
+        )
+        for name, (section, key, value), refusal in cases:
+            with self.subTest(case=name):
+                facts = self.package_facts(self.GUIDE, self.PLAN)
+                facts[section][key] = value
+                self.save_facts(facts)
+                self.assertEqual((1, "", refusal), self.init())
+                self.assertFalse((self.root / "docs" / "cycle-state").exists())
+                self.assertEqual("", git(self.root, "status", "--porcelain"))
+
+    def test_an_ignored_output_is_refused_before_anything_is_written(self) -> None:
+        (self.root / ".gitignore").write_text(
+            "docs/cycle-state/evidence/\n", encoding="utf-8"
+        )
+        self.commit("the consumer ignores its evidence tree")
+        self.assertEqual(
+            (
+                1,
+                "",
+                f"round close blocked: ledger-init: {self.SNAPSHOT} is ignored here; "
+                "the live ledger, stage table and O(0) snapshot are committed "
+                "records, so stop ignoring them first\n",
+            ),
+            self.init(),
+        )
+        self.assertFalse((self.root / "docs" / "cycle-state").exists())
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+
+    def test_a_failed_staging_unstages_and_removes_what_it_created(self) -> None:
+        real = subject.git
+
+        def partial(root: Path, step: str, *arguments: str) -> str:
+            output = real(root, step, *arguments)
+            if step == "ledger-init/stage":
+                raise subject.RoundCloseError("ledger-init/stage: exit 1: interrupted")
+            return output
+
+        with patch.object(subject, "git", side_effect=partial):
+            self.assertEqual(
+                (
+                    1,
+                    "",
+                    "round close blocked: ledger-init/stage: exit 1: interrupted\n",
+                ),
+                self.init(),
+            )
+        self.assertFalse((self.root / "docs" / "cycle-state").exists())
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+        code, _, err = self.init()
+        self.assertEqual(0, code, err)
+
+    def test_a_metadata_successor_keeps_its_predecessor_spent_rounds(self) -> None:
+        code, _, err = self.init()
+        self.assertEqual(0, code, err)
+        ledger = self.root / self.LEDGER
+        text = ledger.read_text(encoding="utf-8")
+        first = next(line for line in text.splitlines() if line.startswith("| 0 |"))
+        ledger.write_text(
+            text.replace(
+                first,
+                first
+                + "\n"
+                + first.replace("| 0 | 0 | package |", "| 1 | 3 | spent |"),
+            ),
+            encoding="utf-8",
+        )
+        predecessor = self.commit("predecessor: three delivery rounds spent")
+        guide = self.GUIDE.replace("20260928-1710.md", "20260928-1900.md")
+        plan = self.PLAN.replace("20260928-1710.md", "20260928-1900.md")
+        goal = self.GUIDE[:-3] + "-goal.md"
+        self.write_package(
+            guide,
+            plan,
+            goal_extra=f"**Migration predecessor:** `{goal}`, `{self.GUIDE}`, `{self.PLAN}`\n",
+            bound=5,
+        )
+        self.commit("metadata successor package")
+        self.save_facts(self.package_facts(guide, plan, bound=5))
+        self.assertEqual(
+            (
+                1,
+                "",
+                "round close blocked: ledger-init: the Goal names a Migration "
+                "predecessor; pass --cost-predecessor <ledger>@<full sha> so its spent "
+                "rounds carry over\n",
+            ),
+            self.init(stamp="20260928-1900"),
+        )
+        code, out, err = self.init(
+            "--cost-predecessor", f"{self.LEDGER}@{predecessor}", stamp="20260928-1900"
+        )
+        self.assertEqual(0, code, err)
+        opened = json.loads(out)
+        successor = (
+            "docs/cycle-state/review-cycle-direct-change-20260928-1900-ledger-"
+            "20260928-1900.md"
+        )
+        self.assertEqual(
+            (
+                successor,
+                3,
+                4,
+                "docs/cycle-state/evidence/round-3/review-cycle-direct-change-"
+                "20260928-1900-ledger-20260928-1900-open-refs-0.json",
+            ),
+            (
+                opened["ledger"],
+                opened["observation"]["delivery_round"],
+                opened["admission"]["delivery_round"],
+                opened["snapshot"],
+            ),
+        )
+        self.assertEqual(
+            {
+                "ledger_path": self.LEDGER,
+                "ledger_commit": predecessor,
+                "ledger_sha256": hashlib.sha256(ledger.read_bytes()).hexdigest(),
+                "spent_rounds": 3,
+            },
+            opened["cost_predecessor"],
+        )
+        self.commit("successor: live ledger")
+        replayed = succeeds(
+            self,
+            "replay",
+            "--facts",
+            str(self.facts),
+            "--ledger",
+            str(self.root / successor),
+            "--stages",
+            str(self.root / opened["stages"]),
+        )
+        self.assertEqual(
+            (3, 4, predecessor),
+            (
+                replayed["committed_ledger_cost"]["spent_rounds"],
+                replayed["admission"]["delivery_round"],
+                replayed["metadata_correction_predecessor"]["ledger_commit"],
+            ),
+        )
+
+    def test_a_reservation_survives_a_restored_ledger_and_a_relaunch(self) -> None:
+        code, _, err = self.init()
+        self.assertEqual(0, code, err)
+        self.commit("package: live ledger")
+        code, _, err = self.prepare("wave-1")
+        self.assertEqual(0, code, err)
+        self.assertEqual(
+            (
+                2,
+                "",
+                "wave driver: INNER_REDISPATCH: dispatch already reserved; use its "
+                "existing execution, do not relaunch\n",
+            ),
+            self.prepare("wave-1-again"),
+        )
+        git(self.root, "restore", "--source=HEAD", "--worktree", "--", self.LEDGER)
+        self.assertEqual(
+            (
+                2,
+                "",
+                "wave driver: INNER_REDISPATCH: indexed cost reservation was removed "
+                "or changed\n",
+            ),
+            self.prepare("wave-1-restored", dispatch="attempt1-wave1-retry"),
+        )
+        git(self.root, "restore", "--", self.LEDGER)
+        self.commit("checkpoint: the reservation")
+        git(
+            self.root,
+            "restore",
+            "--source=HEAD~1",
+            "--staged",
+            "--worktree",
+            "--",
+            self.LEDGER,
+        )
+        self.assertEqual(
+            (
+                2,
+                "",
+                "wave driver: INNER_REDISPATCH: committed cost history was removed "
+                "or changed\n",
+            ),
+            self.prepare("wave-1-rewound", dispatch="attempt1-wave1-retry"),
+        )
+
+
+class LedgerInitInstructionTests(unittest.TestCase):
+    """The instructions name the ledger's creator; none keeps rows in memory."""
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_package_and_cost_instructions_name_ledger_init(self) -> None:
+        def collapsed(relative: str) -> str:
+            return " ".join((ROOT / relative).read_text(encoding="utf-8").split())
+
+        cycle = collapsed("review-cycle/SKILL.md")
+        self.assertNotIn("rows in memory", cycle)
+        self.assertIn(
+            "Rows go into the committed live ledger (`package-intake.md`)", cycle
+        )
+        self.assertIn(
+            "`round_close.py ledger-init --root <repo> --facts <facts.json>`",
+            collapsed("references/package-intake.md"),
+        )
+        self.assertIn(
+            "With a real `Parent cycle` and no committed ledger, stop `BLOCKED` "
+            "naming `round_close.py ledger-init`; never render briefs, author launch "
+            "prompts or launch writers by hand around the refusal.",
+            collapsed("references/execution-cost-controls.md"),
         )
 
 

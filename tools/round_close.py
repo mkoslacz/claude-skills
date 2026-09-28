@@ -33,6 +33,7 @@ import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
@@ -1033,7 +1034,11 @@ def observe(
     writing it for an unmeasured movement makes the two indistinguishable — in the
     exact cells the loop's stall terminator reads. Each observation retains its own
     refs snapshot beside the round's evidence, so the next one has a predecessor to
-    be given.
+    be given. The snapshot is named for this ledger, because the round directory
+    is shared by every cycle a repository runs: an earlier cycle's `open-refs-0.json`
+    once stood in for a new cycle's O(0), and the next deltas were read against
+    another cycle's set. A predecessor is admitted only when it holds exactly the
+    set this ledger recorded for the previous observation.
     """
 
     if previous is None and iteration != 0:
@@ -1055,6 +1060,14 @@ def observe(
     else:
         loaded = json.loads(previous.read_text(encoding="utf-8"))
         prior = frozenset(canonical_ref(str(ref)) for ref in loaded["refs"])
+        held = f"`{open_set_digest(prior)}` · {len(prior)}"
+        recorded = _recorded_observation(ledger, iteration - 1)
+        if recorded != held:
+            raise RoundCloseError(
+                f"observe/previous: `{previous}` holds {held}, but this ledger's "
+                f"O({iteration - 1}) is {recorded or 'not recorded'}; pass the "
+                "snapshot that observation retained"
+            )
         left = sorted(prior - current)
         entered = sorted(current - prior)
         left_cell, entered_cell = _ref_cell(left), _ref_cell(entered)
@@ -1072,6 +1085,19 @@ def observe(
         gate,
         terminator,
     )
+    retained = (
+        root.resolve()
+        / EVIDENCE_ROOT
+        / f"round-{delivery_round}"
+        / f"{ledger.stem}-open-refs-{iteration}.json"
+    )
+    if retained.exists():
+        kept = json.loads(retained.read_text(encoding="utf-8"))
+        if kept.get("digest") != digest:
+            raise RoundCloseError(
+                f"observe/snapshot: `{retained}` already retains another open set "
+                f"(`{kept.get('digest')}`); an observation never rewrites one"
+            )
     written = append_row(
         ledger, LEDGER_HEADER, cells, identity=0, step="observe/ledger"
     )
@@ -1083,12 +1109,6 @@ def observe(
         "cardinality": len(current),
         "refs": sorted(current),
     }
-    retained = (
-        root.resolve()
-        / EVIDENCE_ROOT
-        / f"round-{delivery_round}"
-        / f"open-refs-{iteration}.json"
-    )
     # Idempotent exactly as the ledger row above is: a re-run of the same
     # observation reports the file it already wrote rather than refusing on it.
     if not retained.exists():
@@ -1102,6 +1122,32 @@ def observe(
         "snapshot": str(retained),
         "ledger": written,
     }
+
+
+def _recorded_observation(ledger: Path, iteration: int) -> str | None:
+    """The `O(n) digest + cardinality` cell this ledger recorded for `iteration`."""
+
+    name = "O(n) digest + cardinality"
+    lines = ledger.read_text(encoding="utf-8").splitlines()
+    columns = _table_columns(ledger, LEDGER_HEADER, step="observe/previous")
+    if columns.count(name) != 1:
+        raise RoundCloseError(
+            f"observe/previous: {ledger} has no single `{name}` column, so no "
+            "predecessor can be checked against it"
+        )
+    column = columns.index(name)
+    _, _, rows = _register_rows(lines, LEDGER_HEADER, step="observe/previous")
+    cells = []
+    for position, row in rows:
+        if row[0] != str(iteration):
+            continue
+        if len(row) != len(columns):
+            raise RoundCloseError(
+                f"observe/previous: {ledger} line {position + 1} has {len(row)} "
+                f"cells for {len(columns)} columns"
+            )
+        cells.append(row[column])
+    return cells[-1] if cells else None
 
 
 def _require_stage_status(value: str, *, column: str) -> None:
@@ -1516,6 +1562,20 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
             )
 
 
+def _blob_spent_rounds(blob: bytes, *, step: str) -> int:
+    """A committed ledger blob's spent rounds, read by the existing register reader.
+
+    The reader owns row shape and the Delivery round column; it reads a file, so
+    the blob is materialized once in a scratch directory and never in the tree.
+    """
+    with tempfile.TemporaryDirectory() as scratch:
+        old_ledger = Path(scratch) / "ledger.md"
+        old_ledger.write_bytes(blob)
+        return _ledger_spent_rounds(
+            old_ledger, _last_row(old_ledger, LEDGER_HEADER, step=step)
+        )
+
+
 def correction_predecessor(
     root: Path, ledger: Path, facts: Mapping[str, Any], spent_rounds: int
 ) -> dict[str, Any] | None:
@@ -1546,13 +1606,7 @@ def correction_predecessor(
     digest = hashlib.sha256(blob).hexdigest()
     if (_package_field(text, "Predecessor SHA-256") or "").strip("`") != digest:
         raise RoundCloseError("package: predecessor ledger digest differs")
-    # The existing register reader owns row shape and the Delivery round column.
-    with tempfile.TemporaryDirectory() as scratch:
-        old_ledger = Path(scratch) / "ledger.md"
-        old_ledger.write_bytes(blob)
-        old_rounds = _ledger_spent_rounds(
-            old_ledger, _last_row(old_ledger, LEDGER_HEADER, step="package/predecessor")
-        )
+    old_rounds = _blob_spent_rounds(blob, step="package/predecessor")
     _, _, successor_rows = _register_rows(
         text.splitlines(), LEDGER_HEADER, step="package/successor-baseline"
     )
@@ -1789,6 +1843,257 @@ def replay(
             "round_bound": admission.round_bound,
             "attempted_cards": sorted(admission.attempted_cards),
         },
+    }
+
+
+#: The live execution ledger's directory; the terminal ledger stays in the guide's.
+CYCLE_STATE_ROOT = Path("docs") / "cycle-state"
+#: `review-cycle/SKILL.md`'s `## Iteration ledger` table header, byte for byte.
+LEDGER_TABLE = (
+    "| Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | "
+    "exact entered(n) | exact target subset | Current guide | Round cost | "
+    "Progress | Gate | Terminator |\n|" + "---|" * 12
+)
+STAGE_TABLE = "| " + " | ".join(STAGE_COLUMNS) + " |\n|" + "---|" * len(STAGE_COLUMNS)
+STAGE_OWED = "**owed**"
+
+
+def _minute_stamp() -> str:
+    return datetime.now().strftime("%Y%m%d-%H%M")
+
+
+def _existing_cycle_ledgers(root: Path, parent: str) -> list[str]:
+    """Every tree's execution ledger for this Cycle plan, named with its trees."""
+    from tools import inner_redispatch
+
+    seen: dict[str, list[str]] = {}
+    for tree in inner_redispatch.LEDGER_TREES:
+        for path in inner_redispatch.cycle_ledgers(root, parent, tree=tree):
+            seen.setdefault(path, []).append(tree)
+    return [f"{path} ({', '.join(trees)})" for path, trees in sorted(seen.items())]
+
+
+def _remove_created(files: Sequence[Path], directories: Sequence[Path]) -> None:
+    """Undo only what this invocation created: its files, then its empty directories."""
+    for path in files:
+        path.unlink(missing_ok=True)
+    for directory in directories:
+        try:
+            directory.rmdir()
+        except OSError:
+            continue
+
+
+def ledger_init(
+    *, root: Path, facts_file: Path, cost_predecessor: str | None
+) -> dict[str, Any]:
+    """Create a new cycle's live execution ledger and stage table, once.
+
+    The ledger is the input every writer admission, replay, resume and the
+    terminal owner read; nothing else creates it. Its O(0) row is written by
+    `observe`, its first stage row by `stage_row`, and the full package check is
+    `replay` over the draft. A refusal anywhere removes only the files created
+    here. The outputs are staged, never committed, so the package commit stays
+    atomic; a second record for the same Cycle plan, in any tree, is refused.
+    """
+    from tools import inner_redispatch
+
+    root = root.resolve()
+    facts = json.loads(facts_file.read_text(encoding="utf-8"))
+    _package_bootstrap(_phase_contract(), facts)
+    pointers, package = facts["pointers"], facts["terminal_context"]
+    parent = str(package["parent_cycle"])
+    if parent.strip("`").casefold() in inner_redispatch.STANDALONE_PARENTS:
+        raise RoundCloseError(
+            f"ledger-init: Parent cycle `{parent}` is a standalone Goal; it keeps no "
+            "cycle ledger and launches through the standalone mutable execution "
+            "record (references/execution-cost-controls.md)"
+        )
+    guide = str(pointers["current_guide"])
+    if canonical_ref(guide) != canonical_ref(str(package["first_guide"])):
+        raise RoundCloseError(
+            f"ledger-init: current guide {guide} is not the First guide "
+            f"{package['first_guide']}; a replan continues the cycle's existing ledger"
+        )
+    goal = _package_text(root, str(package["goal_doc"]))
+    if (
+        _package_field(goal, "Migration predecessor") is not None
+        and cost_predecessor is None
+    ):
+        raise RoundCloseError(
+            "ledger-init: the Goal names a Migration predecessor; pass "
+            "--cost-predecessor <ledger>@<full sha> so its spent rounds carry over"
+        )
+    stem = Path(guide).stem
+    reports = run_step(
+        "ledger-init/reports",
+        [
+            "git",
+            "-C",
+            str(root),
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            f"docs/impl-guides/{stem}-*report-*.md",
+            f"docs/plumbrule/impl-guides/{stem}-*report-*.md",
+        ],
+    )
+    if listed := sorted({path for path in reports.split("\0") if path}):
+        raise RoundCloseError(
+            f"ledger-init: delivery reports already exist for {guide}: "
+            f"{', '.join(listed)}; use resume --root --guide --verification --ledger "
+            "with the committed ledger"
+        )
+    existing = _existing_cycle_ledgers(root, parent)
+    if existing:
+        raise RoundCloseError(
+            f"ledger-init: Cycle plan {parent} already has an execution ledger: "
+            f"{'; '.join(existing)}; retain its original record identity, never "
+            "initialize a second one"
+        )
+    fields = [f"**Cycle plan:** `{parent}`"]
+    predecessor: dict[str, Any] | None = None
+    if cost_predecessor is not None:
+        path, _, commit = cost_predecessor.rpartition("@")
+        _require_sha(commit, label="ledger-init --cost-predecessor commit")
+        blob = _committed_blob(root, commit, path, label="ledger-init/cost-predecessor")
+        predecessor = {
+            "ledger_path": path,
+            "ledger_commit": commit,
+            "ledger_sha256": hashlib.sha256(blob).hexdigest(),
+            "spent_rounds": _blob_spent_rounds(blob, step="ledger-init/predecessor"),
+        }
+        fields += [
+            f"**Cost predecessor:** `{path}` at `{commit}`",
+            f"**Predecessor SHA-256:** `{predecessor['ledger_sha256']}`",
+        ]
+    baseline = 0 if predecessor is None else int(predecessor["spent_rounds"])
+    plan_stem, stamp = Path(parent).stem, _minute_stamp()
+    ledger = root / CYCLE_STATE_ROOT / f"{plan_stem}-ledger-{stamp}.md"
+    stages = root / CYCLE_STATE_ROOT / f"{plan_stem}-stages-{stamp}.md"
+    snapshot = (
+        root / EVIDENCE_ROOT / f"round-{baseline}" / f"{ledger.stem}-open-refs-0.json"
+    )
+    outputs = [path.relative_to(root).as_posix() for path in (ledger, stages, snapshot)]
+    ignored = subprocess.run(
+        ["git", "-C", str(root), "check-ignore", "--no-index", "--", *outputs],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if ignored.returncode not in (0, 1):
+        detail = (ignored.stderr or ignored.stdout).strip()
+        raise RoundCloseError(
+            f"ledger-init/ignored: exit {ignored.returncode}: {detail}"
+        )
+    if ignored.returncode == 0:
+        names = ", ".join(ignored.stdout.splitlines())
+        raise RoundCloseError(
+            f"ledger-init: {names} is ignored here; the live ledger, stage table and O(0) snapshot are "
+            "committed records, so stop ignoring them first"
+        )
+    indexed = set(
+        git(
+            root, "ledger-init/index", "ls-files", "-z", "--cached", "--", *outputs
+        ).split("\0")
+    )
+    missing = [
+        directory
+        for directory in (snapshot.parent, snapshot.parent.parent, ledger.parent)
+        if not directory.exists()
+    ]
+    created: list[Path] = []
+    try:
+        _write_exclusive(
+            ledger,
+            f"# Iteration ledger — {plan_stem}\n\n"
+            + "\n".join(fields)
+            + f"\n\n{LEDGER_TABLE}\n",
+            step="ledger-init/ledger",
+        )
+        created.append(ledger)
+        _write_exclusive(
+            stages,
+            f"# Stage table — {plan_stem}\n\n**Cycle plan:** `{parent}`\n\n"
+            f"{STAGE_TABLE}\n",
+            step="ledger-init/stages",
+        )
+        created.append(stages)
+        stage_row(
+            stages=stages,
+            guide=guide,
+            implementation=STAGE_OWED,
+            verification=STAGE_OWED,
+            outcome=STAGE_OWED,
+        )
+        if not snapshot.exists():
+            created.append(snapshot)
+        observed = observe(
+            root=root,
+            ledger=ledger,
+            iteration=0,
+            delivery_round=baseline,
+            phase="package",
+            guide=guide,
+            target_subset=sorted(
+                {canonical_ref(ref) for ref in pointers["target_open_refs"]}
+            ),
+            round_cost="0",
+            progress=(
+                f"**ELI5:** cycle ledger opened; delivery round {baseline + 1} of "
+                f"{pointers['round_bound']} not launched"
+            ),
+            gate="none",
+            terminator="none",
+            previous=None,
+        )
+        expected = {canonical_ref(ref) for ref in pointers["global_open_set"]}
+        if set(observed["refs"]) != expected:
+            raise RoundCloseError(
+                "ledger-init: observed O(0) differs from the facts' global open set: "
+                f"only observed {sorted(set(observed['refs']) - expected)}, only in "
+                f"facts {sorted(expected - set(observed['refs']))}"
+            )
+        preflight = replay(
+            facts_file=facts_file, ledger=ledger, stages=stages, draft_root=root
+        )
+        staged = [path.relative_to(root).as_posix() for path in created]
+        git(root, "ledger-init/stage", "add", "--", *staged)
+    except BaseException:
+        # A failed `git add` can leave part of its set staged: unstage exactly the
+        # paths this invocation created and the index did not already hold.
+        unstage = [
+            relative
+            for relative in (path.relative_to(root).as_posix() for path in created)
+            if relative not in indexed
+        ]
+        if unstage:
+            subprocess.run(
+                ["git", "-C", str(root), "rm", "--cached", "--quiet"]
+                + ["--ignore-unmatch", "--", *unstage],
+                capture_output=True,
+                check=False,
+            )
+        _remove_created(created, missing)
+        raise
+    return {
+        "schema": "round-close-ledger-init-v1",
+        "cycle_plan": parent,
+        "ledger": ledger.relative_to(root).as_posix(),
+        "stages": stages.relative_to(root).as_posix(),
+        "snapshot": snapshot.relative_to(root).as_posix(),
+        "staged": staged,
+        "observation": {
+            "iteration": 0,
+            "delivery_round": baseline,
+            "digest": observed["digest"],
+            "cardinality": observed["cardinality"],
+        },
+        "cost_predecessor": predecessor,
+        "admission": preflight["admission"],
     }
 
 
@@ -4052,6 +4357,20 @@ def _parser() -> argparse.ArgumentParser:
     package.add_argument("--ledger", type=Path)
     package.add_argument("--stages", type=Path)
 
+    opening = commands.add_parser(
+        "ledger-init",
+        help=(
+            "create and stage a new cycle's live ledger, stage table and O(0) once, "
+            "after the full package check; never commits"
+        ),
+    )
+    opening.add_argument("--root", type=Path, required=True)
+    opening.add_argument("--facts", type=Path, required=True)
+    opening.add_argument(
+        "--cost-predecessor",
+        help="<ledger path>@<full sha> whose spent rounds a metadata successor keeps",
+    )
+
     stage = commands.add_parser("stage-row")
     stage.add_argument("--stages", type=Path, required=True)
     stage.add_argument("--guide", required=True)
@@ -4259,6 +4578,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     stages=args.stages,
                     draft_root=args.root,
                 )
+        elif args.command == "ledger-init":
+            result = ledger_init(
+                root=args.root,
+                facts_file=args.facts,
+                cost_predecessor=args.cost_predecessor,
+            )
         elif args.command == "stage-row":
             result = stage_row(
                 stages=args.stages,
