@@ -2192,10 +2192,16 @@ Independent walk found the remaining product gap recorded below.
             current_open=machine.pointers.global_open_set,
             target_subset=machine.pointers.target_subset,
         )
+        # Without a re-measured regression, routing and admission coincide.
+        self.assertEqual(result["dirty"], result["repair_selection"])
+        self.assertEqual(
+            f"/start-impl {self.guide} IMPL-2 {self.verification}",
+            result["repair_invocation"],
+        )
         self.assertIsNone(machine.record_iteration(next_observation))
         self.assertIsNone(
             machine.begin_implementation_attempt(
-                guide=self.guide, attempted_cards=frozenset(result["dirty"])
+                guide=self.guide, attempted_cards=frozenset(result["repair_selection"])
             )
         )
         self.assertEqual(
@@ -2204,6 +2210,102 @@ Independent walk found the remaining product gap recorded below.
         self.assertEqual(
             self.verification,
             machine.pointers.pending_implementation_attempt.verification_feedback,
+        )
+
+    def test_a_mixed_regression_publishes_admission_beside_the_routing_set(
+        self,
+    ) -> None:
+        paths = build_mixed_regression_history(self)
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            machine, result = subject.resume_machine(
+                root=self.root,
+                guide=self.guide,
+                verification=paths["v5"],
+                ledger=self.ledger,
+            )
+        first, second = f"{self.guide}#IMPL-1", f"{self.guide}#IMPL-2"
+        self.assertEqual("verify dirty", result["phase"])
+        self.assertIsNone(result["stop_reason"])
+        # Routing is the cumulative union, in which IMPL-1 stays verified ...
+        self.assertEqual([first], result["verified"])
+        self.assertEqual([second], result["dirty"])
+        # ... while admission selects the latest measured rows, and is published.
+        self.assertEqual([first, second], result["repair_selection"])
+        self.assertEqual(
+            f"/start-impl {self.guide} IMPL-1,IMPL-2 {paths['v5']}",
+            result["repair_invocation"],
+        )
+        self.assertEqual(
+            frozenset(result["repair_selection"]),
+            machine.required_implementation_cards(),
+        )
+        # Differential: the guard's report-side selection is the contract's, and
+        # its rule accepts exactly the published invocation.
+        guard = report_preflight._guard()
+        text = (self.root / paths["v5"]).read_text()
+        committed = guard._verified_card_refs(
+            artifact
+            for artifact in guard.analyze(self.root).artifacts
+            if artifact.path != paths["v5"]
+        )
+
+        def refusals(command: str) -> list[str]:
+            report, _ = guard._artifact_from_text(
+                paths["v5"], text.replace("- Next: `none`", f"- Next: `{command}`")
+            )
+            return guard.repair_invocation_refusals(report, committed)
+
+        report, _ = guard._artifact_from_text(paths["v5"], text)
+        self.assertEqual(
+            machine.required_implementation_cards(),
+            {
+                card
+                for card, outcome in report.verifications.items()
+                if outcome in guard.TERMINAL_OUTCOMES
+            },
+        )
+        self.assertEqual([], refusals(result["repair_invocation"]))
+        self.assertEqual(
+            [
+                f"{paths['v5']}: `/start-impl` repair in Handoff Next names "
+                "{IMPL-2}, but the admitted same-guide repair is exactly this "
+                "report's partial/failed/blocked rows {IMPL-1, IMPL-2} (phase "
+                "contract required_implementation_cards); missing IMPL-1"
+            ],
+            refusals(f"/start-impl {self.guide} IMPL-2 {paths['v5']}"),
+        )
+        # The replayed ledger pointer, and so every handover rendering it,
+        # follows admission rather than routing.
+        self.assertEqual(frozenset({first, second}), machine.pointers.repair_cards)
+        self.assertEqual(
+            [f"repair_cards: [{first}, {second}]"],
+            [
+                line
+                for line in machine.pointers.render().splitlines()
+                if line.startswith("repair_cards:")
+            ],
+        )
+        # IV carry is untouched: the regression row and the carried IV stay open.
+        self.assertEqual(
+            [f"{paths['v4']}#IV-01", f"{paths['v5']}#IV-02"],
+            result["open_target_ivs"],
+        )
+        with self.assertRaises(Exception) as refused:
+            machine.begin_implementation_attempt(
+                guide=self.guide, attempted_cards=frozenset(result["dirty"])
+            )
+        self.assertEqual(
+            (
+                "ScopeViolation",
+                "implementation attempt must equal the repair selection; "
+                f"expected {[first, second]}, got {[second]}",
+            ),
+            (type(refused.exception).__name__, str(refused.exception)),
+        )
+        self.assertIsNone(
+            machine.begin_implementation_attempt(
+                guide=self.guide, attempted_cards=frozenset(result["repair_selection"])
+            )
         )
 
     def test_bootstrap_refuses_completed_current_reports_instead_of_forgetting_them(
@@ -2810,6 +2912,114 @@ Independent walk: IMPL-4's gap remains.
     return paths
 
 
+def build_mixed_regression_history(helper: RoundCloseResumeTests) -> dict[str, str]:
+    """Asystent 1146's shape: a verified card re-measured `partial` beside a dirty one.
+
+    Round 4 (V4: IMPL-1 verified, IMPL-2 partial, IV-01) is the setUp's. Round 5
+    repairs IMPL-2 on the same guide, carries V4#IV-01, re-measures IMPL-1 and
+    records it `partial` with its regression row V5#IV-02, and IMPL-2 stays
+    `partial`. The optimistic union keeps IMPL-1 closed, so the routing set is
+    `{IMPL-2}`; the contract admits only `{IMPL-1, IMPL-2}`.
+    """
+    root, g0, v4 = helper.root, helper.guide, helper.verification
+    package = "\n".join(
+        line
+        for line in (root / g0).read_text().splitlines()
+        if line.startswith("**") and not line.startswith("**Source:")
+    )
+    # A carried IV keeps its card through the typed row's Source cell.
+    (root / v4).write_text(
+        (root / v4)
+        .read_text()
+        .replace(
+            "| ID | Card | Severity | Problem |\n|---|---|---|---|\n"
+            "| IV-01 | IMPL-2 | medium | rejected measurement |",
+            "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
+            "|---|---|---|---|---|---|---|\n"
+            "| IV-01 | DoD gap | medium | IMPL-2 | `src/path.py` | rejected "
+            "measurement | repair it |",
+        )
+    )
+    i5 = "docs/impl-guides/first-guide-impl-report-20260101-1200.md"
+    v5 = "docs/impl-guides/first-guide-verify-report-20260101-1300.md"
+    (root / i5).write_text(
+        f"""# Implementation report
+**Delivery round:** 5 of 50
+**Source:** `{g0}`, `{v4}`
+{package}
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{g0}#IMPL-2` | implemented | remaining gap narrowed |
+
+## Handoff
+- Source: `{g0}`
+- Scope: `{g0}#IMPL-2`
+- State: `implemented`
+- Evidence: `fixture`
+- Next: `none`
+"""
+    )
+    (root / v5).write_text(
+        f"""# Verification
+**Delivery round:** 5 of 50
+**Source:** `{g0}`, `{i5}`, `{v4}`
+{package}
+- **Previous verification-chain head:** `{v4}`
+
+## Global checks
+| Check | Outcome | Evidence |
+|---|---|---|
+| full regression | PASS | `python3 -m unittest` exit 0; tests 5/5 |
+| quality gates | PASS | `./check.sh` exit 0; stages 3/3 |
+| holistic audit | PASS | See `## Holistic audit`; completed independent walk |
+
+## Holistic audit
+Independent walk: IMPL-1's observable regressed and IMPL-2's gap remains.
+
+{ADMISSION_BLOCK}
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{g0}#IMPL-1` | partial | re-measured: its declared scope changed and the observable regressed |
+| `{g0}#IMPL-2` | partial | gap remains |
+
+## Verification chain
+
+- Attempted set: `{g0}#IMPL-2`
+- Re-measured set: `{g0}#IMPL-2`, `{g0}#IMPL-1`
+
+## Carried target IVs
+
+| Finding | Card |
+|---|---|
+| `{v4}#IV-01` | `{g0}#IMPL-2` |
+
+## Findings
+| ID | Type | Severity | Source | Location | Problem | Recommendation |
+|---|---|---|---|---|---|---|
+| IV-02 | Regression | medium | IMPL-1 | `src/path.py` | regressed observable | restore it |
+
+## Handoff
+- Source: `{g0}`
+- Scope: `{g0}#IMPL-1`, `{g0}#IMPL-2`, IV-02, `{v4}#IV-01`
+- State: `partial`
+- Evidence: `fixture`
+- Next: `none`
+"""
+    )
+    op2, iv1, iv2 = f"{helper.fixture.SOURCE}#OP-02", f"{v4}#IV-01", f"{v5}#IV-02"
+    row = _ledger_row(2, 5, "verify-complete", {op2, iv1, iv2}, set(), {iv2}, g0)
+    helper.ledger.write_text(
+        helper.ledger.read_text().replace(
+            "\n\n## A prose section", "\n" + row + "\n\n## A prose section"
+        )
+    )
+    helper.commit()
+    return {"g0": g0, "v4": v4, "i5": i5, "v5": v5}
+
+
 class RoundCloseReplanResumeTests(unittest.TestCase):
     """Public resume across an authorized target-IV replan (Asystent rounds 17 → 18)."""
 
@@ -2882,6 +3092,12 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             result["next_action"],
         )
         self.assertEqual([f"{paths['g1']}#IMPL-4"], result["dirty"])
+        # A spent bound keeps the admitted selection as data but publishes no
+        # command beside `next_attempt: null`: admission would refuse it (BOUND).
+        self.assertEqual(
+            ([f"{paths['g1']}#IMPL-4"], None),
+            (result["repair_selection"], result["repair_invocation"]),
+        )
         self.assertEqual([f"{paths['g1']}#IMPL-3"], result["verified"])
         self.assertEqual(paths["v6"], result["verification_head"])
         self.assertEqual(
@@ -5042,6 +5258,181 @@ class MechanicalReportDraftTests(GitFixture):
                 )
             ),
         )
+
+    EARLIER_VERIFICATION = "docs/impl-guides/guide-verify-report-20260101-1100.md"
+
+    def mixed_regression_facts(self) -> dict[str, Any]:
+        """An earlier committed report verified IMPL-1; this draft re-measures it.
+
+        IMPL-1 is `partial` with its IV row beside a still-`partial` IMPL-2, so
+        the cumulative routing set is `{IMPL-2}` and contract admission is
+        `{IMPL-1, IMPL-2}` — Asystent 1146's shape, reduced.
+        """
+        earlier = self.root / self.EARLIER_VERIFICATION
+        earlier.parent.mkdir(parents=True, exist_ok=True)
+        earlier.write_text(
+            "# Verification\n\n## Card verification\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{self.GUIDE}#IMPL-1` | verified | earlier independent reading |\n"
+            f"| `{self.GUIDE}#IMPL-2` | partial | earlier gap |\n\n"
+            f"## Handoff\n- Source: `{self.GUIDE}`\n"
+            f"- Scope: `{self.GUIDE}#IMPL-1`, `{self.GUIDE}#IMPL-2`\n"
+            "- State: partial\n- Evidence: fixture\n- Next: `none`\n",
+            encoding="utf-8",
+        )
+        facts = self.current_facts()
+        sections = facts["sections"]
+        sections["Card verification"]["rows"] = [
+            [f"`{self.GUIDE}#IMPL-1`", "partial", "re-measured regression"],
+            [f"`{self.GUIDE}#IMPL-2`", "partial", "independent reading"],
+        ]
+        sections["Findings"] = {
+            "columns": ["ID", "Type", "Severity", "Source", "Location", "Problem"],
+            "rows": [
+                ["IV-01", "Regression", "medium", "IMPL-1", "`src/module.py`", "lost"]
+            ],
+        }
+        sections["Expected effects"] = {
+            "columns": ["Finding", "Observable", "Read how", "Value at emission"],
+            "rows": [
+                [
+                    f"`{self.REPORT_PATH}#IV-01`",
+                    "module value",
+                    '`python3 -c "print(1)"`',
+                    "off target",
+                ]
+            ],
+        }
+        return facts
+
+    def repair_command(self, ids: str) -> str:
+        return f"`/start-impl {self.GUIDE} {ids} {self.REPORT_PATH}`"
+
+    def test_a_repair_recommendation_is_refused_unless_it_equals_admission(
+        self,
+    ) -> None:
+        facts = self.mixed_regression_facts()
+        facts["handoff"]["Next"] = self.repair_command("IMPL-2")
+        refusal = (
+            f"{self.REPORT_PATH}: `/start-impl` repair in Handoff Next names "
+            "{IMPL-2}, but the admitted same-guide repair is exactly this report's "
+            "partial/failed/blocked rows {IMPL-1, IMPL-2} (phase contract "
+            "required_implementation_cards); missing IMPL-1"
+        )
+        with self.assertRaises(report_preflight.DraftError) as refused:
+            report_preflight.render_draft(
+                facts, artifact_path=self.REPORT_PATH, root=self.root
+            )
+        self.assertEqual(refusal, str(refused.exception))
+
+        facts["handoff"]["Next"] = self.repair_command("IMPL-1,IMPL-2")
+        rendered = report_preflight.render_draft(
+            facts, artifact_path=self.REPORT_PATH, root=self.root
+        )
+        self.assertEqual(
+            [],
+            report_preflight.draft_errors(
+                rendered,
+                artifact_path=self.REPORT_PATH,
+                role="verification",
+                root=self.root,
+            ),
+        )
+        # Without a root the committed verification cannot be read at all.
+        self.assertEqual(
+            ["`/start-impl` repair invocation validation requires the repository root"],
+            report_preflight.draft_errors(
+                rendered, artifact_path=self.REPORT_PATH, role="verification"
+            ),
+        )
+        # The public preflight command reads the same rule from a draft file.
+        draft = self.directory / "draft.md"
+        draft.write_text(
+            rendered.replace(
+                self.repair_command("IMPL-1,IMPL-2"), self.repair_command("IMPL-2")
+            ),
+            encoding="utf-8",
+        )
+        code, out, _ = drive(
+            "preflight",
+            "--root",
+            str(self.root),
+            "--draft",
+            str(draft),
+            "--artifact-path",
+            self.REPORT_PATH,
+            "--role",
+            "verification",
+        )
+        self.assertEqual((1, [refusal]), (code, json.loads(out)["errors"]))
+
+    def test_only_a_verification_head_holds_is_committed_evidence(self) -> None:
+        # IMPL-1 is this draft's only repairable row. Were the earlier report's
+        # `verified` IMPL-1 committed, no card would be dirty and only the IV
+        # replan could follow; a report HEAD does not hold is not that evidence,
+        # exactly as the guard leaves it in `changed`.
+        facts = self.mixed_regression_facts()
+        facts["sections"]["Card verification"]["rows"][1][1] = "verified"
+        facts["handoff"]["Next"] = "`pending`"
+        rendered = report_preflight.render_draft(
+            facts, artifact_path=self.REPORT_PATH
+        ).replace("- Next: `pending`", f"- Next: {self.repair_command('IMPL-1')}")
+        git(self.root, "rm", "--cached", "--quiet", "--", self.EARLIER_VERIFICATION)
+        git(self.root, "commit", "--quiet", "-m", "earlier report leaves HEAD")
+        self.assertTrue((self.root / self.EARLIER_VERIFICATION).is_file())
+
+        def errors() -> list[str]:
+            return report_preflight.draft_errors(
+                rendered,
+                artifact_path=self.REPORT_PATH,
+                role="verification",
+                root=self.root,
+            )
+
+        self.assertEqual([], errors())
+        git(self.root, "add", "--", self.EARLIER_VERIFICATION)
+        git(self.root, "commit", "--quiet", "-m", "earlier report is history")
+        self.assertEqual(
+            [
+                f"{self.REPORT_PATH}: `/start-impl` repair in Handoff Next names "
+                "{IMPL-1}, but `/start-impl` is not admissible: every "
+                "partial/failed/blocked row of this report {IMPL-1} is a card a "
+                "committed report verified, so no card is dirty and the open "
+                f"target IVs require `/impl-guide {self.REPORT_PATH} <floor>` first"
+            ],
+            errors(),
+        )
+
+    def test_a_committed_report_s_recommendation_is_history_not_a_refusal(
+        self,
+    ) -> None:
+        facts = self.mixed_regression_facts()
+        facts["handoff"]["Next"] = "`pending`"
+        rendered = report_preflight.render_draft(
+            facts, artifact_path=self.REPORT_PATH
+        ).replace("- Next: `pending`", f"- Next: {self.repair_command('IMPL-2')}")
+        (self.root / self.REPORT_PATH).write_text(rendered, encoding="utf-8")
+
+        def errors() -> list[str]:
+            return report_preflight.draft_errors(
+                rendered,
+                artifact_path=self.REPORT_PATH,
+                role="verification",
+                root=self.root,
+            )
+
+        # Written but uncommitted, the report is still editable and refused.
+        self.assertEqual(
+            [
+                f"{self.REPORT_PATH}: `/start-impl` repair in Handoff Next names "
+                "{IMPL-2}, but the admitted same-guide repair is exactly this "
+                "report's partial/failed/blocked rows {IMPL-1, IMPL-2} (phase "
+                "contract required_implementation_cards); missing IMPL-1"
+            ],
+            errors(),
+        )
+        self.commit("the wrong recommendation, committed")
+        self.assertEqual([], errors())
 
     def test_dry_correction_runs_zero_publish_or_semantic_launch_steps(self) -> None:
         facts_file = self.directory / "facts.json"

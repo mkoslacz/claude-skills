@@ -6,6 +6,13 @@ authoritative Markdown artifact, validates the embedded
 ``runtime-cost-receipt-v1`` produced by :mod:`protected_runtime_record`, and
 derives the cost vector from that receipt's event identities.  It does not
 write a cache, ledger, receipt, or projection artifact.
+
+Two artifact kinds project.  A lifecycle report projects its ``## Handoff``.
+A terminal ledger, recognised only by the header ``tools/terminal_owner.py``
+renders, has no Handoff: it projects its code-owned target proof, snapshot
+and owner receipt, after each is checked against the protected admission and
+native result it embeds.  A terminal ledger without the owner's receipt
+predates that receipt and is refused; the full ledger stays authoritative.
 """
 
 from __future__ import annotations
@@ -24,10 +31,13 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.protected_runtime_record import (
+    BOUND_SCHEMA,
     RUNTIME_COST_RECEIPT_SCHEMA,
     RuntimeCostReceiptError,
     _event_counts,
+    _instant,
     parse_canonical_json,
+    validate_record_bytes,
     validate_runtime_cost_receipt,
 )
 
@@ -62,6 +72,28 @@ SEVERITY_CELL_RE = re.compile(
     r"[^A-Za-z]*(?P<word>critical|crit\.|high|medium|med\.|low)", re.IGNORECASE
 )
 SEVERITY_ABBREVIATIONS = {"crit.": "critical", "med.": "medium"}
+# The exact header `tools/terminal_owner.py` renders; a hand-authored document
+# titled "Terminal ledger" is not a terminal ledger. That module is not imported
+# here: it imports this one through report_preflight.
+TERMINAL_HEADER_RE = re.compile(
+    r"# Terminal ledger\n\n\*\*State:\*\* (?P<state>success|blocked)\n"
+    r"\*\*Admission HEAD:\*\* `(?P<head>[0-9a-f]{40})`\n\n"
+)
+TERMINAL_RESULT_SCHEMA = "review-cycle-terminal-result-v1"
+TERMINAL_HEADINGS = (
+    "## Target proof",
+    "## Report inventory",
+    "## Independent terminal assessment",
+    "## Native terminal result",
+    "## Protected independent admission",
+    "## Runtime cost receipt",
+)
+TERMINAL_COSTS = frozenset({"tokens", "money", "wall clock", "coordination"})
+TERMINAL_FENCE_RE = re.compile(r"\n```json\n(?P<body>[^\n]+)\n```\n")
+TARGET_PROOF_RE = re.compile(
+    r"\ntarget_refs: \[(?P<refs>[^\n\]]*)\]\n"
+    r"target_open_refs: \[(?P<open>[^\n\]]*)\]\n"
+)
 
 
 class ProjectionRefused(ValueError):
@@ -170,6 +202,20 @@ def extract_runtime_cost_receipt(text: str) -> Mapping[str, Any]:
     return matches[0]
 
 
+def _receipt_fences(text: str) -> list[re.Match[str]]:
+    """JSON fences that parse canonically as a receipt, never a mere mention."""
+
+    found = []
+    for match in JSON_FENCE_RE.finditer(text):
+        try:
+            candidate = parse_canonical_json(match.group("body") + "\n")
+        except ValueError:
+            continue
+        if candidate.get("schema") == RUNTIME_COST_RECEIPT_SCHEMA:
+            found.append(match)
+    return found
+
+
 def artifact_content_digest(text: str) -> str:
     """Digest artifact content with only the receipt's digest value blanked.
 
@@ -180,13 +226,7 @@ def artifact_content_digest(text: str) -> str:
     digests are also accepted for legacy externally embedded payloads.
     """
 
-    matches = list(JSON_FENCE_RE.finditer(text))
-    receipt_matches = [
-        match
-        for match in matches
-        if match.group("body").lstrip().startswith("{")
-        and RUNTIME_COST_RECEIPT_SCHEMA in match.group("body")
-    ]
+    receipt_matches = _receipt_fences(text)
     if len(receipt_matches) != 1:
         raise ProjectionRefused(
             "cannot derive artifact digest without one receipt fence"
@@ -317,6 +357,195 @@ def _cost_vector(receipt: Mapping[str, Any]) -> dict[str, Any]:
     return cost
 
 
+def _terminal_json(
+    sections: Mapping[str, str], heading: str
+) -> tuple[str, Mapping[str, Any]]:
+    """The section's one canonical JSON fence, as its bytes and its value."""
+
+    match = TERMINAL_FENCE_RE.fullmatch(sections[heading])
+    if match is None:
+        raise ProjectionRefused(f"terminal ledger `{heading}` is not one JSON fence")
+    payload = match.group("body") + "\n"
+    try:
+        return payload, parse_canonical_json(payload)
+    except ValueError as error:
+        raise ProjectionRefused(
+            f"terminal ledger `{heading}` is not canonical JSON"
+        ) from error
+
+
+def _snapshot_value(snapshot: list[str], name: str) -> str:
+    values = [
+        line.removeprefix(f"{name}: ")
+        for line in snapshot
+        if line.startswith(f"{name}: ")
+    ]
+    if len(values) != 1 or not values[0].strip():
+        raise ProjectionRefused(f"terminal ledger snapshot needs exactly one {name}")
+    return values[0]
+
+
+def _ref_list(value: str) -> list[str]:
+    return [] if value in {"", "none"} else value.split(", ")
+
+
+def _terminal_projection(
+    root: Path,
+    text: str,
+    header: re.Match[str],
+    receipt: Mapping[str, Any],
+) -> dict[str, Any]:
+    """The target, gate, cost and next action of one code-rendered terminal ledger.
+
+    Only code-owned sections are read: the model-authored assessment and native
+    result are checked against each other and the admission, never projected.
+    """
+
+    state, head = header.group("state"), header.group("head")
+    lines = text.split("\n")
+    # The model's assessment is the only free text, and it sits between the
+    # third and fourth headings: each heading before it is its first occurrence
+    # and each one after it its last, so a heading line the owner wrote cannot
+    # move a boundary. Whatever lies between them must equal the native result.
+    starts = []
+    for index, heading in enumerate(TERMINAL_HEADINGS):
+        found = [number for number, line in enumerate(lines) if line == heading]
+        if not found:
+            raise ProjectionRefused(f"terminal ledger has no `{heading}` line")
+        starts.append(found[0] if index < 3 else found[-1])
+    if starts != sorted(set(starts)):
+        raise ProjectionRefused("terminal ledger sections are out of order")
+    sections = {
+        heading: "\n".join(lines[start + 1 : end])
+        for heading, start, end in zip(
+            TERMINAL_HEADINGS, starts, [*starts[1:], len(lines)], strict=True
+        )
+    }
+    _, result = _terminal_json(sections, "## Native terminal result")
+    costs = result.get("costs")
+    if (
+        result.get("schema") != TERMINAL_RESULT_SCHEMA
+        or result.get("state") != state
+        or not isinstance(costs, Mapping)
+        or set(costs) != TERMINAL_COSTS
+    ):
+        raise ProjectionRefused(
+            "terminal ledger native result does not match its header state"
+        )
+    if sections["## Independent terminal assessment"] != (
+        "\n" + str(result.get("assessment")) + "\n"
+    ):
+        raise ProjectionRefused(
+            "terminal ledger assessment differs from its native result"
+        )
+    payload, admission = _terminal_json(sections, "## Protected independent admission")
+    errors = validate_record_bytes(payload, admitted_head=head, root=root)
+    launch = admission.get("direct_launch_receipt")
+    binding = admission.get("dispatch_payload_binding")
+    if (
+        errors
+        or admission.get("schema") != BOUND_SCHEMA
+        or not isinstance(launch, Mapping)
+        or launch.get("expected_base") != head
+        or not isinstance(binding, Mapping)
+    ):
+        raise ProjectionRefused(
+            "terminal ledger protected admission is invalid: "
+            + ("; ".join(errors) or "no bound dispatch at its Admission HEAD")
+        )
+    if _terminal_json(sections, "## Runtime cost receipt")[1] != receipt:
+        raise ProjectionRefused("terminal ledger receipt is not its final section")
+    payload_bytes = binding["payload_bytes"]
+    local = receipt["local"]
+    if (
+        receipt.get("artifact_commit") != head
+        or receipt.get("events")
+        != [{"id": f"launch:{launch['no_history_run_id']}", "kind": "launch"}]
+        or local["prompt_bytes"]["value"] != payload_bytes
+        or local["context_bytes"]["value"]
+        != payload_bytes + sum(row["bytes"] for row in binding["source_tuple"])
+    ):
+        raise ProjectionRefused(
+            "terminal ledger receipt does not bind its owner's admitted launch"
+        )
+    # The producer measures the wall clock from the admission start to the native
+    # completion it names; the value must be that interval, never a free number.
+    wall = local["wall_clock_seconds"]
+    started_at = admission.get("admission_started_at")
+    completed_at = wall["provenance"].removeprefix(
+        f"native admission start {started_at} to native terminal completion "
+    )
+    started, completed = _instant(started_at), _instant(completed_at)
+    if (
+        completed_at == wall["provenance"]
+        or started is None
+        or completed is None
+        or completed < started
+        or wall["value"] != round((completed - started).total_seconds(), 3)
+    ):
+        raise ProjectionRefused(
+            "terminal ledger receipt wall clock is not its owner's admission-to-"
+            "completion interval"
+        )
+    proof = TARGET_PROOF_RE.fullmatch(sections["## Target proof"])
+    if proof is None:
+        raise ProjectionRefused("terminal ledger target proof is malformed")
+    refs, open_refs = _ref_list(proof["refs"]), _ref_list(proof["open"])
+    if (
+        len(set(refs)) != len(refs)
+        or len(set(open_refs)) != len(open_refs)
+        or not set(open_refs) <= set(refs)
+    ):
+        raise ProjectionRefused(
+            "terminal ledger target proof repeats or exceeds its targets"
+        )
+    snapshot = lines[: starts[0]]
+    # The proof restates the snapshot's own open set; a proof that disagrees
+    # with the phase pointers rendered beside it is not the producer's.
+    pointer_open = _snapshot_value(snapshot, "target_open_refs")
+    if not (pointer_open.startswith("[") and pointer_open.endswith("]")) or set(
+        _ref_list(pointer_open[1:-1])
+    ) != set(open_refs):
+        raise ProjectionRefused(
+            "terminal ledger target proof differs from its snapshot's target_open_refs"
+        )
+    blocked = "state: BLOCKED" in snapshot
+    if state == "blocked":
+        stop_reason = _snapshot_value(snapshot, "stop_reason")
+        next_action = _snapshot_value(snapshot, "next_action")
+        if (
+            not blocked
+            or set(_ref_list(_snapshot_value(snapshot, "cycle_target_refs")))
+            != set(refs)
+            or set(_ref_list(_snapshot_value(snapshot, "unresolved_target_refs")))
+            != set(open_refs)
+        ):
+            raise ProjectionRefused(
+                "terminal ledger target proof differs from its BLOCKED handover"
+            )
+        gate_state = f"blocked ({stop_reason})"
+    elif blocked or open_refs:
+        raise ProjectionRefused(
+            "terminal ledger success carries open targets or a BLOCKED handover"
+        )
+    else:
+        gate_state, next_action = "success", "none"
+    return {
+        "target_refs_and_counts": {
+            "count": len(refs),
+            "open": len(open_refs),
+            "closed": len(refs) - len(open_refs),
+            "refs": refs,
+            "open_refs": open_refs,
+        },
+        # Rows come from the code-rendered prefix only, never model text.
+        "highest_severity_rows": _severity_rows("\n".join(lines[: starts[2]])),
+        "gate_state": gate_state,
+        "cost_vector": _cost_vector(receipt),
+        "next_action": next_action,
+    }
+
+
 def project_artifact(root: Path, artifact_path: str, commit: str) -> dict[str, Any]:
     """Return the exact eight-field projection for one committed artifact."""
 
@@ -329,6 +558,16 @@ def project_artifact(root: Path, artifact_path: str, commit: str) -> dict[str, A
         raise ProjectionRefused(
             "authoritative artifact is not UTF-8 Markdown"
         ) from error
+    terminal = TERMINAL_HEADER_RE.match(text)
+    if (
+        terminal is not None
+        and not _receipt_fences(text)
+        and TERMINAL_HEADINGS[-1] not in text.split("\n")
+    ):
+        raise ProjectionRefused(
+            "terminal ledger carries no runtime-cost-receipt-v1 of its owner's run "
+            "(it predates that receipt); the full ledger is the authoritative evidence"
+        )
     receipt = extract_runtime_cost_receipt(text)
     receipt_errors = validate_runtime_cost_receipt(receipt)
     receipt_commit = receipt.get("artifact_commit")
@@ -354,26 +593,36 @@ def project_artifact(root: Path, artifact_path: str, commit: str) -> dict[str, A
         raise ProjectionRefused(
             "runtime cost receipt artifact path differs from requested artifact"
         )
-    # The template's human-readable Cost vector bullet may accompany this valid,
-    # digest-matched receipt. It supplies no projected value: missing, invalid or
-    # stale receipt evidence has already refused above, and _cost_vector reads
-    # only the receipt even when the bullet contradicts it (operator D1-A).
-    handoff = _handoff(text)
-    state = _field(handoff, "State")
-    next_action = _field(handoff, "Next")
-    if not state or not next_action:
-        raise ProjectionRefused("authoritative Handoff lacks State or Next")
     digest = hashlib.sha256(artifact).hexdigest()
-    projection: dict[str, Any] = {
+    identity = {
         "artifact_path": path,
         "artifact_commit": commit,
         "artifact_sha256": f"sha256:{digest}",
-        "target_refs_and_counts": _target_refs(handoff, path),
-        "highest_severity_rows": _severity_rows(text),
-        "gate_state": state,
-        "cost_vector": _cost_vector(receipt),
-        "next_action": next_action,
     }
+    if terminal is not None:
+        projection: dict[str, Any] = {
+            **identity,
+            **_terminal_projection(root, text, terminal, receipt),
+        }
+    else:
+        # The template's human-readable Cost vector bullet may accompany this
+        # valid, digest-matched receipt. It supplies no projected value: missing,
+        # invalid or stale receipt evidence has already refused above, and
+        # _cost_vector reads only the receipt even when the bullet contradicts it
+        # (operator D1-A).
+        handoff = _handoff(text)
+        state = _field(handoff, "State")
+        next_action = _field(handoff, "Next")
+        if not state or not next_action:
+            raise ProjectionRefused("authoritative Handoff lacks State or Next")
+        projection = {
+            **identity,
+            "target_refs_and_counts": _target_refs(handoff, path),
+            "highest_severity_rows": _severity_rows(text),
+            "gate_state": state,
+            "cost_vector": _cost_vector(receipt),
+            "next_action": next_action,
+        }
     if tuple(projection) != PROJECTION_FIELDS:
         raise ProjectionRefused(
             "projection fields are not the exact eight-field schema"

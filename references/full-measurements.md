@@ -59,9 +59,17 @@ verifier reads it there.
 
 ## Fresh measurements from a protected verifier
 
-After protected admission, use the generated `plumbrule_workspace` tool's
-`run-measurement` action for ordinary fresh readings, the verifier-owned acceptance
-sweep, and gates that cannot be reused. Set `kind` to `reading`, `acceptance`, or
+The owner and reuse rules above decide whether a protected verifier runs an ordinary
+fresh reading, the verifier-owned acceptance sweep, or a gate that cannot be reused.
+Its runtime decides only the mechanism. Verification never leaves the host's runtime
+family (`references/runtime-execution.md` → `### Delegated capability floor`), and
+both routes keep the same direct admission record, writer barrier, gate-reuse rules
+and report fields.
+
+**Protected Codex verifier** — a fresh app-server launched by
+`tools/codex_thread.py --task-class verification`, whose shell is read-only. After
+protected admission, use the generated `plumbrule_workspace` tool's
+`run-measurement` action for those runs. Set `kind` to `reading`, `acceptance`, or
 `gate` and pass the target's exact argv as `command`, with explicit capacity,
 timeout and output bounds described in `managed-probe-worktrees.md`. The toolkit
 runs that command in a disposable checkout of the admitted commit; temporary,
@@ -75,6 +83,24 @@ unittest totals for an acceptance JSONL or convert a reading into a mutation pro
 This evidence is a fresh run, never a reusable `full-gate-run-v1` record. The owner
 and reuse rules above still decide whether to run it; redirected runtime state
 does not establish the producer's executable/environment identity for gate reuse.
+
+**Native Claude protected verifier** — a `Workflow` `agent()` launch in the isolated
+worktree its runtime provides
+(`references/runtime-execution.md` → `## Step 3 — choose the workspace mode`). No
+`plumbrule_workspace` tool exists on this route, so the verifier runs the same exact
+commands through its own shell inside that worktree, at the admitted commit its
+admission record names; never in the source checkout and never inline in the
+orchestrator's tree. The checkout stays frozen once measurement starts: a change to
+tracked inputs or HEAD invalidates the measurement, as on the Codex route. Mutation
+probes still use the ordinary `run-probes` entry point in `managed-probe-worktrees.md`
+under a `verifier:` owner, with `--generated-specs` for its own specifications. The
+report records each command, its exit status and the result it read, and the native
+agent record is their provenance. This route produces no `protected-measurement-v1`
+evidence, and a report from it is not deficient for lacking that schema.
+
+**Claude CLI terminal owner** — `round_close.py terminal` on the `claude-print` route
+runs no measurement: its tools are `Read`, `Glob`, `Grep` and its read-only bootstrap
+commands, so it reads committed measurement evidence and never produces any.
 
 ## Full-gate runs
 

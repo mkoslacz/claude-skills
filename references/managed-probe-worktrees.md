@@ -84,8 +84,11 @@ probe validators and materialized only inside the managed checkout.
 
 ## Ordinary protected measurements
 
-The generated `plumbrule_workspace` tool also offers `action: run-measurement`
-after admission. Use `kind: reading`, `acceptance`, or `gate` and `command` as the
+For a protected Codex verifier, the generated `plumbrule_workspace` tool also offers
+`action: run-measurement` after admission; a native Claude protected verifier has no
+such tool and measures as `full-measurements.md` →
+`## Fresh measurements from a protected verifier` states. Use `kind: reading`,
+`acceptance`, or `gate` and `command` as the
 exact ordinary argv; supply positive `max_live_owners`, `max_managed_bytes`,
 `min_free_bytes`, `timeout` (seconds) and `max_output_bytes`. It uses the same
 leased native boundary without probe specs or overlays, pins the admitted base

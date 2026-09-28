@@ -527,6 +527,74 @@ class AuthoredReviewReceiptTests(unittest.TestCase):
         bound = bind_cost_receipt(prose, artifact_path=REVIEW_PATH, cost=self.cost)
         self.assertEqual([], self.errors(bound))
 
+    def test_the_digest_selects_the_receipt_never_a_fence_naming_its_schema(
+        self,
+    ) -> None:
+        bound = bind_cost_receipt(self.draft, artifact_path=REVIEW_PATH, cost=self.cost)
+        receipt = bound.split("## Runtime cost receipt\n\n```json\n", 1)[1]
+        receipt = receipt.split("\n```", 1)[0]
+        digest = json.loads(receipt)["artifact_sha256"]
+        # A single-receipt report reads back the exact digest its binder bound.
+        self.assertEqual(digest, artifact_content_digest(bound))
+        # A canonical fence that only names the schema is not a second receipt.
+        mention = (
+            '```json\n{"note":"a runtime-cost-receipt-v1 is named, not embedded"}\n'
+            "```\n\n"
+        )
+        named = bound.replace("## Expected effects", mention + "## Expected effects")
+        rebound = named.replace(digest, artifact_content_digest(named), 1)
+        self.assertEqual([], self.errors(rebound))
+        projection = project_artifact(self.root, REVIEW_PATH, self.commit(rebound))
+        self.assertEqual(
+            (2, 1),
+            (
+                projection["cost_vector"]["coordination"]["launches"],
+                projection["cost_vector"]["coordination"]["retries"],
+            ),
+        )
+        # A second canonical receipt is two receipts, never a choice between them.
+        twice = named.replace(mention, "```json\n" + receipt + "\n```\n\n")
+        with self.assertRaises(ProjectionRefused) as refused:
+            artifact_content_digest(twice)
+        self.assertEqual(
+            "cannot derive artifact digest without one receipt fence",
+            str(refused.exception),
+        )
+
+    def test_only_the_code_rendered_header_makes_a_terminal_ledger(self) -> None:
+        header = (
+            "# Terminal ledger\n\n**State:** blocked\n"
+            f"**Admission HEAD:** `{self.seed}`\n\n"
+        )
+        historical = header + "state: BLOCKED\nstop_reason: round bound\n"
+        for name, text, message in (
+            (
+                "historical ledger",
+                historical,
+                "terminal ledger carries no runtime-cost-receipt-v1 of its owner's "
+                "run (it predates that receipt); the full ledger is the "
+                "authoritative evidence",
+            ),
+            (
+                "hand-authored title",
+                historical.replace("**State:** blocked", "**State:** BLOCKED"),
+                "authoritative artifact must contain exactly one embedded "
+                "runtime-cost-receipt-v1",
+            ),
+            (
+                "short admission HEAD",
+                historical.replace(self.seed, self.seed[:12]),
+                "authoritative artifact must contain exactly one embedded "
+                "runtime-cost-receipt-v1",
+            ),
+        ):
+            with (
+                self.subTest(name),
+                self.assertRaises(ProjectionRefused) as refused,
+            ):
+                project_artifact(self.root, REVIEW_PATH, self.commit(text))
+            self.assertEqual(message, str(refused.exception))
+
     def test_the_receipt_commit_must_be_head_or_its_ancestor(self) -> None:
         stray = bind_cost_receipt(
             self.draft,

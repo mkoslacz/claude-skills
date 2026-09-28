@@ -198,6 +198,13 @@ UNREADABLE_REF_LIKE = re.compile(
 BLOCK_OPENER = re.compile(
     r"^ {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t]|#{1,6}(?:[ \t]|$)|>|\|)"
 )
+# A verification report's executable repair recommendation: a code span in its
+# Handoff `Next` or its `## Recommendation` section. Only the exact argument
+# shape `/start-impl {guide} {IMPL-n,IMPL-m} [{this report}]` is read; any other
+# span is ignored rather than guessed about.
+CODE_SPAN = re.compile(r"`([^`]+)`")
+REPAIR_CARD_LIST = re.compile(rf"{CARD_TOKEN}(?:,{CARD_TOKEN})*")
+RECOMMENDATION_HEADING = "## Recommendation"
 # The only finding identity that may license reopening a `verified` card, and
 # the residue test that separates a cell naming a card from prose mentioning it.
 DOWNGRADE_PREFIX = "IV-"
@@ -260,6 +267,11 @@ class Artifact:
     effect_row_cells: dict[str, int] = field(default_factory=dict)
     results: dict[str, str] = field(default_factory=dict)
     verifications: dict[str, str] = field(default_factory=dict)
+    # Every strictly shaped `/start-impl` repair span of a verification report,
+    # as (where, named card IDs). Carried rather than raised, for the reason
+    # `effect_row_cells` is: only a caller that knows which reports are still
+    # editable may refuse on it (`repair_invocation_refusals`).
+    repair_invocations: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
     # ``None`` means this is a legacy/minimal artifact without the full
     # implementation Summary contract.  A present Summary declares the exact
     # attempted-card set, including an explicit empty set.
@@ -1714,6 +1726,47 @@ def _parse_outcomes(
     return outcomes
 
 
+def _parse_repair_invocations(lines: list[str], artifact: Artifact) -> None:
+    """Collect a verification report's strictly shaped `/start-impl` repair spans.
+
+    The subject is a code span in Handoff `Next` or in the reader-visible
+    `## Recommendation` section whose whitespace-separated tokens are exactly
+    `/start-impl`, the one guide of this report's Card verification rows, a
+    comma-joined `IMPL-n` list, and optionally this report's own path — each
+    path compared by identity, so `docs/plumbrule/…` names `docs/…`. A span of
+    any other shape (another guide, another feedback report, `IMPL-1, IMPL-2`
+    with a space, a span wrapped across lines) is ignored, never guessed about.
+    Nothing is refused here: `repair_invocation_refusals` reads the result.
+    """
+    guides = {
+        _canonical_artifact_path(card_ref.rpartition("#")[0])
+        for card_ref in artifact.verifications
+    }
+    if len(guides) != 1:
+        return
+    (guide,) = guides
+    places = [("Handoff Next", artifact.handoff.get("Next", ""))]
+    places.extend(
+        (RECOMMENDATION_HEADING, line)
+        for line in _section(lines, RECOMMENDATION_HEADING)
+    )
+    for where, text in places:
+        for span in CODE_SPAN.findall(text):
+            tokens = span.split()
+            if (
+                len(tokens) not in (3, 4)
+                or tokens[0] != "/start-impl"
+                or _canonical_artifact_path(tokens[1]) != guide
+                or not REPAIR_CARD_LIST.fullmatch(tokens[2])
+                or (
+                    len(tokens) == 4
+                    and _canonical_artifact_path(tokens[3]) != artifact.ref_path
+                )
+            ):
+                continue
+            artifact.repair_invocations.append((where, tuple(tokens[2].split(","))))
+
+
 def _parse_attempted_card_subset(
     lines: list[str],
 ) -> tuple[set[str] | None, list[str]]:
@@ -2134,6 +2187,7 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
         "## Card verification",
         {"verified", "partial", "failed", "not checked", "blocked"},
     )
+    _parse_repair_invocations(lines, artifact)
     return artifact
 
 
@@ -3447,6 +3501,7 @@ def _artifact_from_text(path: str, content: str) -> tuple[Artifact, str]:
         "## Card verification",
         {"verified", "partial", "failed", "not checked", "blocked"},
     )
+    _parse_repair_invocations(lines, artifact)
     shapes = [
         name
         for name, present in (
@@ -4097,13 +4152,9 @@ def _silent_downgrades(
     Only changed artifacts are named, so the error is always fixable in the
     file being written.
     """
-    closed = {
-        card_ref
-        for artifact in analysis.artifacts
-        if artifact.active and artifact.path not in changed
-        for card_ref, outcome in artifact.verifications.items()
-        if outcome == "verified"
-    }
+    closed = _verified_card_refs(
+        artifact for artifact in analysis.artifacts if artifact.path not in changed
+    )
     errors: list[str] = []
     for path in sorted(changed):
         artifact = current.get(path)
@@ -4136,6 +4187,161 @@ def _silent_downgrades(
     return errors
 
 
+def _verified_card_refs(artifacts: Iterable[Artifact]) -> set[str]:
+    """Card refs an active artifact among `artifacts` marked `verified`.
+
+    The caller chooses which artifacts count as committed: `guard_changes`
+    passes every one outside its `changed` set, draft preflight every one HEAD
+    holds (`_artifacts_at_head`) but the draft. Both `_silent_downgrades` and
+    `repair_invocation_refusals` read it, so what "a committed report verified
+    this card" means cannot drift.
+    """
+    return {
+        card_ref
+        for artifact in artifacts
+        if artifact.active
+        for card_ref, outcome in artifact.verifications.items()
+        if outcome == "verified"
+    }
+
+
+def _artifacts_at_head(root: Path) -> tuple[set[str], list[str]]:
+    """Lifecycle paths HEAD holds under `--root`, **`--root`-relative**.
+
+    Draft preflight's committed side: an untracked or staged report is not yet
+    history, as `guard_changes` counts it through `changed`. `ls-tree` hashes no
+    working-tree content, so no checkout filter runs. Without a HEAD nothing is
+    committed; a git that never answered is its error string.
+    """
+    head, errors = _default_base(root)
+    if errors or head is None:
+        return set(), errors
+    listed = _git(
+        root,
+        "ls-tree",
+        "-r",
+        "--name-only",
+        "-z",
+        "--end-of-options",
+        head,
+        "--",
+        *ARTIFACT_PATHSPECS,
+    )
+    if isinstance(listed, str):
+        return set(), [listed]
+    if listed.returncode:
+        return set(), [f"cannot list committed artifacts: {listed.stderr.strip()}"]
+    return {record for record in listed.stdout.split("\0") if record}, []
+
+
+def repair_invocation_refusals(
+    artifact: Artifact, committed_verified: set[str]
+) -> list[str]:
+    """Refuse a `/start-impl` repair the phase contract's admission would refuse.
+
+    Admission (`required_implementation_cards`) selects the latest measured
+    partial/failed/blocked rows; the dirty routing set is the cumulative union,
+    in which a card a committed report verified stays closed. A report that
+    re-measures such a card `partial` beside a still-dirty one therefore has a
+    routing set smaller than its admitted repair, and publishing the routing set
+    as the command hands the next session a command the contract refuses.
+    Measured on Asystent's 1146 head, where replay rendered the routing set
+    `{IMPL-122,IMPL-126,IMPL-127}` as the terminal ledger's `repair_cards` and
+    the handover then treated it as the repair, against the admitted
+    `{IMPL-122,IMPL-126,IMPL-127,IMPL-129}` that report 1146's own command
+    named. This rule keeps a report from making the same substitution; replay
+    now records admission itself. Every repairable row belongs to the attempt:
+    no tool passes declared-scope changes, and a legal chain never lets an
+    attempted dirty card abstain, so this report's own rows are that selection. When
+    every one of them is a card a committed report verified, nothing is dirty
+    and only the target-IV replan may follow.
+
+    Pure over parsed state; the caller scopes it to reports that are not
+    committed history, because a committed report is immutable.
+    """
+    if not artifact.repair_invocations:
+        return []
+    own = {
+        card_ref
+        for card_ref, outcome in artifact.verifications.items()
+        if outcome in TERMINAL_OUTCOMES
+    }
+    own_ids = {card_ref.rpartition("#")[2] for card_ref in own}
+    closed = {_canonical_artifact_path(card_ref) for card_ref in committed_verified}
+
+    def shown(ids: Iterable[str]) -> str:
+        return "{" + ", ".join(sorted(ids)) + "}"
+
+    errors: list[str] = []
+    for where, named in artifact.repair_invocations:
+        prefix = (
+            f"{artifact.path}: `/start-impl` repair in {where} names {shown(named)}"
+        )
+        if not own:
+            errors.append(
+                f"{prefix}, but no card of this report is partial, failed or "
+                "blocked, so no same-guide repair is admissible"
+            )
+        elif {_canonical_artifact_path(card_ref) for card_ref in own} <= closed:
+            errors.append(
+                f"{prefix}, but `/start-impl` is not admissible: every "
+                f"partial/failed/blocked row of this report {shown(own_ids)} is a "
+                "card a committed report verified, so no card is dirty and the "
+                f"open target IVs require `/impl-guide {artifact.path} <floor>` first"
+            )
+        elif set(named) != own_ids:
+            missing = sorted(own_ids - set(named))
+            unexpected = sorted(set(named) - own_ids)
+            detail = "; ".join(
+                part
+                for part in (
+                    f"missing {', '.join(missing)}" if missing else "",
+                    f"unexpected {', '.join(unexpected)}" if unexpected else "",
+                )
+                if part
+            )
+            errors.append(
+                f"{prefix}, but the admitted same-guide repair is exactly this "
+                f"report's partial/failed/blocked rows {shown(own_ids)} (phase "
+                f"contract required_implementation_cards); {detail}"
+            )
+    return errors
+
+
+def _repair_invocation_errors(
+    root: Path,
+    changed: set[str],
+    current: dict[str, Artifact],
+    prefix: str,
+    analysis: Analysis,
+) -> list[str]:
+    """`repair_invocation_refusals` over changed reports that are not history.
+
+    Prospective, scoped exactly as `_effect_cell_count_errors` is: a report
+    active at HEAD is immutable, so refusing its recommendation would leave no
+    legal repair. HEAD is asked only for a report the pure rule refuses.
+    """
+    committed_verified = _verified_card_refs(
+        artifact for artifact in analysis.artifacts if artifact.path not in changed
+    )
+    errors: list[str] = []
+    for path in sorted(changed):
+        artifact = current.get(path)
+        if artifact is None or not artifact.active:
+            continue
+        refusals = repair_invocation_refusals(artifact, committed_verified)
+        if not refusals:
+            continue
+        history = _active_at_head(root, prefix, path)
+        if isinstance(history, str):
+            errors.append(f"{path}: {history}")
+            continue
+        if history:
+            continue
+        errors.extend(refusals)
+    return errors
+
+
 def _active_at_head(root: Path, prefix: str, path: str) -> bool | str:
     """Whether `path` is committed history — the prospective rules' one scope.
 
@@ -4146,8 +4352,9 @@ def _active_at_head(root: Path, prefix: str, path: str) -> bool | str:
     therefore lets its author complete. Mere presence at HEAD was wider than
     that rationale: a stub committed first and completed later carried any
     malformed field past both rules. `_effect_cell_count_errors`,
-    `_attempted_subset_errors`, `derive_staged_gate_plan` and draft preflight
-    all ask it here, so no two of them can drift apart on what "new" means.
+    `_attempted_subset_errors`, `_repair_invocation_errors`,
+    `derive_staged_gate_plan` and draft preflight all ask it here, so no two of
+    them can drift apart on what "new" means.
 
     `prefix` is `--root`'s place in the work tree (`_worktree_prefix`), because
     `HEAD:<path>` resolves from the work-tree root. A git that never answered
@@ -4606,6 +4813,7 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     errors.extend(_namespace_error(set(current), raw_changed, visited, prefix))
     errors.extend(_reach_error(reachable, set(current)))
     errors.extend(_silent_downgrades(changed, current, analysis))
+    errors.extend(_repair_invocation_errors(root, changed, current, prefix, analysis))
     errors.extend(_effect_cell_count_errors(root, changed, current, prefix))
     errors.extend(_attempted_subset_errors(root, current, prefix))
     for path in sorted(changed):

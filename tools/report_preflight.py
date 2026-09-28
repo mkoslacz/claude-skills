@@ -760,6 +760,40 @@ def remeasurement_declaration_errors(lines: list[str], artifact: Any) -> list[st
     )
 
 
+def repair_invocation_errors(
+    artifact: Any, artifact_path: str, root: Path | None
+) -> list[str]:
+    """The guard's prospective `/start-impl` repair rule, applied to a draft.
+
+    Committed verification is read from the reports HEAD holds, as the guard
+    reads it outside `changed`, the draft excluded by identity as the Carried
+    target IVs check excludes it: an untracked or staged report is not history.
+    A root placing `artifact_path` active at HEAD reads the bytes as history,
+    which the rule never refuses; without a root the committed side cannot be
+    read at all, so a strictly shaped span is refused rather than waved through.
+    """
+    if not artifact.repair_invocations:
+        return []
+    if root is None:
+        return [
+            "`/start-impl` repair invocation validation requires the repository root"
+        ]
+    history = _guard()._committed_history(root, artifact_path)
+    if isinstance(history, str):
+        return [f"{artifact_path}: {history}"]
+    if history:
+        return []
+    at_head, errors = _guard()._artifacts_at_head(root)
+    if errors:
+        return [f"{artifact_path}: {error}" for error in errors]
+    committed = _guard()._verified_card_refs(
+        item
+        for item in _guard().analyze(root).artifacts
+        if item.path in at_head and item.ref_path != artifact.ref_path
+    )
+    return list(_guard().repair_invocation_refusals(artifact, committed))
+
+
 def draft_errors(
     text: str,
     *,
@@ -860,6 +894,7 @@ def draft_errors(
             reader_adjudication_errors(text, artifact_path=artifact_path, root=root)
         )
         errors.extend(remeasurement_declaration_errors(lines, artifact))
+        errors.extend(repair_invocation_errors(artifact, artifact_path, root))
     if role == "implementation":
         errors.extend(full_gate_run_errors(text, root))
     # Source/decision templates permit descriptive provenance. Only delivery

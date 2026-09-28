@@ -4767,3 +4767,228 @@ class AbandonedPlanningTests(_FindingGuardSupport, unittest.TestCase):
                 self.FINDING,
                 [ref for _state, ref, _detail in GUARD.open_findings(analysis)],
             )
+
+
+# The mixed regression the phase contract admits only as a whole: a committed
+# report verified IMPL-01, and this one re-measures it `partial` (its IV row names
+# it) beside a still-`partial` IMPL-02. The cumulative routing set is `{IMPL-02}`;
+# admission (`required_implementation_cards`) is `{IMPL-01, IMPL-02}`.
+REPAIR_REVERIFICATION = """# Re-verification
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | {first} | re-measured: regression in test:first |
+| `docs/impl-guides/guide.md#IMPL-02` | {second} | edge case still missing |
+
+## Findings
+| ID | Severity | Card | Problem |
+|---|---|---|---|
+| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01` | regressed |
+
+## Recommendation
+
+{recommendation}
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`, `docs/impl-guides/verify.md`
+- Scope: `docs/impl-guides/guide.md#{{IMPL-01,IMPL-02}}`, `IV-01`
+- State: `partial`
+- Evidence: `test:suite`
+- Next: {next}
+"""
+REPAIR_REPORT = "docs/impl-guides/reverify.md"
+ROUTING_ONLY = f"`/start-impl docs/impl-guides/guide.md IMPL-02 {REPAIR_REPORT}`"
+ADMITTED = f"`/start-impl docs/impl-guides/guide.md IMPL-01,IMPL-02 {REPAIR_REPORT}`"
+MISSING_IMPL_01 = (
+    f"{REPAIR_REPORT}: `/start-impl` repair in Handoff Next names {{IMPL-02}}, "
+    "but the admitted same-guide repair is exactly this report's "
+    "partial/failed/blocked rows {IMPL-01, IMPL-02} (phase contract "
+    "required_implementation_cards); missing IMPL-01"
+)
+
+
+@test_level(E2E_LEVEL)
+class RepairInvocationGuardTests(_FindingGuardSupport, unittest.TestCase):
+    """A verification report's `/start-impl` repair must equal contract admission.
+
+    Measured on Asystent's 1146 head: its routing set `{IMPL-122,126,127}` omits
+    IMPL-129, a card an earlier committed report verified and 1146 re-measured
+    `partial`, while `begin_implementation_attempt` admits only
+    `{IMPL-122,126,127,129}`. Report 1146 named the admitted set; the terminal
+    ledger replayed the routing set as `repair_cards`, and nothing would have
+    stopped a report from publishing that set as its command.
+    """
+
+    def reverify(
+        self,
+        root: Path,
+        next_value: str,
+        *,
+        recommendation: str = "Repair the measured rows.",
+        first: str = "partial",
+        second: str = "partial",
+    ) -> None:
+        self.write(
+            root,
+            REPAIR_REPORT,
+            REPAIR_REVERIFICATION.format(
+                first=first,
+                second=second,
+                recommendation=recommendation,
+                next=next_value,
+            ),
+        )
+
+    def guard(self, root: Path, base: str = "HEAD") -> list[str]:
+        analysis = GUARD.analyze(root)
+        self.assertEqual(analysis.errors, [])
+        return GUARD.guard_changes(root, base, analysis)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_cumulative_routing_set_is_refused_naming_the_downgraded_card(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFICATION)
+            self.reverify(root, ROUTING_ONLY)
+
+            self.assertEqual(self.guard(root), [MISSING_IMPL_01])
+            result = self.run_guard(root, "check", "--base", "HEAD")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertEqual(result.stderr.splitlines(), [f"ERROR: {MISSING_IMPL_01}"])
+
+            self.reverify(root, ADMITTED)
+            self.assertEqual(self.guard(root), [])
+            # The carry is untouched: the downgrade's IV row stays open work,
+            # and the union still closes nothing it did not close before.
+            self.assertEqual(
+                [
+                    (state, ref)
+                    for state, ref, _detail in GUARD.open_findings(GUARD.analyze(root))
+                ],
+                [
+                    ("verification open", "docs/audits/review.md#CR-02"),
+                    ("unplanned", f"{REPAIR_REPORT}#IV-01"),
+                ],
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_committed_history_is_never_refused_for_its_recommendation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFICATION)
+            self.reverify(root, ROUTING_ONLY)
+            self.assertEqual(self.guard(root), [MISSING_IMPL_01])
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "wrong recommendation committed")
+
+            # A base before the commit puts the report back in `changed`; it is
+            # active at HEAD, so the prospective rule leaves it alone.
+            self.assertEqual(self.guard(root, "HEAD~1"), [])
+            self.assertEqual(self.guard(root), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_only_downgrade_routes_to_the_target_iv_replan(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFICATION)
+            self.reverify(
+                root,
+                f"`/start-impl docs/impl-guides/guide.md IMPL-01 {REPAIR_REPORT}`",
+                second="verified",
+            )
+
+            self.assertEqual(
+                self.guard(root),
+                [
+                    f"{REPAIR_REPORT}: `/start-impl` repair in Handoff Next names "
+                    "{IMPL-01}, but `/start-impl` is not admissible: every "
+                    "partial/failed/blocked row of this report {IMPL-01} is a card "
+                    "a committed report verified, so no card is dirty and the open "
+                    f"target IVs require `/impl-guide {REPAIR_REPORT} <floor>` first"
+                ],
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_repair_named_where_nothing_is_repairable_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFICATION)
+            self.reverify(
+                root,
+                "`/start-impl docs/impl-guides/guide.md IMPL-02`",
+                first="not checked",
+                second="verified",
+            )
+
+            self.assertEqual(
+                self.guard(root),
+                [
+                    f"{REPAIR_REPORT}: `/start-impl` repair in Handoff Next names "
+                    "{IMPL-02}, but no card of this report is partial, failed or "
+                    "blocked, so no same-guide repair is admissible"
+                ],
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_prose_around_the_span_and_the_other_strict_forms_are_still_read(
+        self,
+    ) -> None:
+        for next_value in (
+            f"`BOUND` operator gate — with a new budget, {ROUTING_ONLY}",
+            "`/start-impl docs/impl-guides/guide.md IMPL-02`",
+            "`/start-impl docs/plumbrule/impl-guides/guide.md IMPL-02 "
+            "docs/plumbrule/impl-guides/reverify.md`",
+        ):
+            with (
+                self.subTest(next_value=next_value),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.verified_round(root, VERIFICATION)
+                self.reverify(root, next_value)
+                self.assertEqual(self.guard(root), [MISSING_IMPL_01])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_span_of_any_other_shape_is_ignored_not_guessed_about(self) -> None:
+        for next_value in (
+            f"`/start-impl docs/impl-guides/other.md IMPL-02 {REPAIR_REPORT}`",
+            "`/start-impl docs/impl-guides/guide.md IMPL-02 "
+            "docs/impl-guides/verify.md`",
+            f"`/start-impl docs/impl-guides/guide.md IMPL-01, IMPL-02 {REPAIR_REPORT}`",
+            "`/start-impl docs/impl-guides/guide.md`",
+            "/start-impl docs/impl-guides/guide.md IMPL-02 (no code span)",
+            f"<!-- {ROUTING_ONLY} --> `none`",
+        ):
+            with (
+                self.subTest(next_value=next_value),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.verified_round(root, VERIFICATION)
+                self.reverify(root, next_value)
+                self.assertEqual(self.guard(root), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_recommendation_section_span_is_checked_too(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFICATION)
+            self.reverify(
+                root,
+                "`none`",
+                recommendation=f"Repair with {ROUTING_ONLY} once funded.",
+            )
+
+            self.assertEqual(
+                self.guard(root),
+                [MISSING_IMPL_01.replace("in Handoff Next", "in ## Recommendation")],
+            )
+            self.reverify(
+                root,
+                "`none`",
+                recommendation=f"```text\n{ROUTING_ONLY}\n```",
+            )
+            self.assertEqual(self.guard(root), [])

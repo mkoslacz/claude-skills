@@ -71,7 +71,7 @@ for line in sys.stdin:
             response = json.loads(next(sys.stdin))
             with trace.open("a") as stream: stream.write(json.dumps(response)+"\n")
         with rollout.open("a") as stream:
-            stream.write(json.dumps({"type":"event_msg","payload":{"type":"task_complete","last_agent_message":text}})+"\n")
+            stream.write(json.dumps({"type":"event_msg","timestamp":"2099-01-01T00:00:02Z","payload":{"type":"task_complete","last_agent_message":text}})+"\n")
         send({"method":"turn/completed","params":{"threadId":"thread-fixture","turn":{"id":"turn-fixture","status":"completed"}}})
         result = {"turn":{"id":"turn-fixture","status":"inProgress"}}
     elif method == "fixture/tool":

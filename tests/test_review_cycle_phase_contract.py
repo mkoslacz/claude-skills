@@ -13463,6 +13463,65 @@ class HistoricalTargetIVAndRemeasurementTests(unittest.TestCase):
         )
         self.assertEqual(set(subject.open_target_ivs), {regression})
 
+    def test_a_mixed_downgrade_admits_the_latest_measured_selection_only(self):
+        """Admission selects latest-measured rows; routing keeps the cumulative set.
+
+        A verified A re-measured `partial` beside a still-dirty B: the union keeps
+        A closed, so the dirty routing set is `{B}`, while the next attempt must
+        repair both measured rows. Replay of Asystent's 1146 head rendered the
+        routing set as the terminal ledger's `repair_cards`; admission refuses it.
+        """
+        subject = self.first_dirty(machine())
+        self.repair_b(subject)
+        regression = f"{VERIFY_2}#IV-01"
+        subject.accept_verification(
+            self.repair_verification(
+                {CARD_A: "partial", CARD_B: "partial"},
+                remeasured_cards=frozenset({CARD_A}),
+                target_open_ivs={regression: frozenset({CARD_A})},
+            )
+        )
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(subject.required_implementation_cards(), CARDS)
+        self.assertEqual(subject._dirty_target_cards(), frozenset({CARD_B}))
+        self.assertFalse(subject._target_iv_replan_due())
+        with self.assertRaises(CONTRACT.ScopeViolation) as refused:
+            copy.deepcopy(subject).begin_implementation_attempt(
+                guide=GUIDE, attempted_cards=frozenset({CARD_B})
+            )
+        self.assertEqual(
+            str(refused.exception),
+            "implementation attempt must equal the repair selection; "
+            f"expected {sorted(CARDS)}, got {[CARD_B]}",
+        )
+        self.assertIsNone(
+            subject.begin_implementation_attempt(guide=GUIDE, attempted_cards=CARDS)
+        )
+        self.assertEqual(set(subject.open_target_ivs), {regression})
+
+    def test_an_only_downgrade_admits_no_repair_and_routes_to_the_replan(self):
+        subject = self.first_dirty(machine())
+        self.repair_b(subject)
+        regression = f"{VERIFY_2}#IV-01"
+        subject.accept_verification(
+            self.repair_verification(
+                {CARD_A: "partial", CARD_B: "verified"},
+                remeasured_cards=frozenset({CARD_A}),
+                target_open_ivs={regression: frozenset({CARD_A})},
+            )
+        )
+        self.assertEqual(subject._dirty_target_cards(), frozenset())
+        self.assertTrue(subject._target_iv_replan_due())
+        replan = (
+            "an open target IV requires its replanned guide before another "
+            "implementation attempt, once no target card is dirty"
+        )
+        with self.assertRaises(CONTRACT.TransitionViolation) as refused:
+            subject.begin_implementation_attempt(
+                guide=GUIDE, attempted_cards=frozenset({CARD_A})
+            )
+        self.assertEqual(str(refused.exception), replan)
+
     def test_remeasured_downgrade_without_an_iv_is_refused(self):
         subject = self.first_dirty(machine())
         self.repair_b(subject)

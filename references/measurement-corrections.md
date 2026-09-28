@@ -74,8 +74,8 @@ easier replacement or omit its product-work caveat. Source/card/IV paths are can
 comparison. The IV must name a `Probe defect`; an unrelated IV or a worker's diagnosis grants no
 permission. These facts authorize only the adjudicated reader change, not a new acceptance target.
 
-Pass these validated rows as `RepairMeasurementCorrection(**row)` to the same machine restored by
-`round_close.resume_machine`, then call `begin_implementation_attempt` with the exact dirty set and
+Pass the validated rows as `RepairMeasurementCorrection(**row)` to the same machine rebuilt by
+`round_close.resume_machine`, then call `begin_implementation_attempt` with its `repair_selection` and
 `measurement_corrections=tuple(...)`. This spends only the normal next attempt. Every previously
 verified card, source, target IV, verification head and historical round cost remains intact. The
 machine refuses a stale head, missing admitted IV, unrelated card/source or weakened acceptance.

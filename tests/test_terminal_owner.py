@@ -5,11 +5,13 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -19,8 +21,45 @@ from tests.test_launch_preconditions import launch_fixture
 from tests import test_round_close as round_tests
 from tests.test_round_close import git
 from tools import codex_runtime, round_close, round_evidence, terminal_owner as subject
-from tools.protected_runtime_record import canonical_json
+from tools.durable_projection import PROJECTION_FIELDS, project_artifact
+from tools.protected_runtime_record import canonical_json, validate_record_bytes
+from tools.report_preflight import _bind_cost_digest, bind_cost_receipt
 from tools.worker_terminal_record import collect_receipts
+
+TOOLKIT = Path(__file__).resolve().parents[1]
+# Both native fixtures complete their owner's task at this instant.
+FIXTURE_COMPLETED_AT = "2099-01-01T00:00:02Z"
+BOUND_NEXT = (
+    "Operator-approved continuation required; no implementation attempt admitted."
+)
+
+
+def project_cli(root: Path, artifact: str, commit: str) -> subprocess.CompletedProcess:
+    """The public compact-projection consumer, run as a caller runs it."""
+    return subprocess.run(
+        [
+            sys.executable,
+            str(TOOLKIT / "tools/durable_projection.py"),
+            "--root",
+            str(root),
+            "--artifact",
+            artifact,
+            "--commit",
+            commit,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def rebind_receipt(text: str) -> str:
+    """Bind the ledger's receipt digest again, as a careful forger would."""
+    payload = text.rpartition("## Runtime cost receipt\n\n```json\n")[2].split(
+        "\n```", 1
+    )[0]
+    zeroed = canonical_json({**json.loads(payload), "artifact_sha256": "0" * 64})
+    return _bind_cost_digest(text.replace(payload, zeroed, 1), zeroed)
 
 
 class TerminalOwnerTests(unittest.TestCase):
@@ -303,7 +342,7 @@ assert all("Bash(" + command + ")" in args for command in commands.values())
 text = pathlib.Path(os.environ["TERMINAL_FIXTURE_RESULT"]).read_text()
 rows = [
     {"type": "user", "cwd": str(root), "sessionId": session, "timestamp": "2099-01-01T00:00:00Z", "message": {"role": "user", "content": prompt}},
-    {"type": "assistant", "cwd": str(root), "sessionId": session, "timestamp": "2099-01-01T00:00:01Z", "effort": value("--effort"), "message": {"model": value("--model"), "role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}},
+    {"type": "assistant", "cwd": str(root), "sessionId": session, "timestamp": "2099-01-01T00:00:02Z", "effort": value("--effort"), "message": {"model": value("--model"), "role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}},
 ]
 final = rows.pop()
 for number, command in enumerate(commands.values() if os.environ["TERMINAL_FIXTURE_BOOTSTRAP"] == "yes" else []):
@@ -336,6 +375,72 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             return "fixture staged-role gate passed"
         return self.real_step(step, argv, cwd=cwd)
 
+    def assert_projected(self, result: dict, *, gate_state: str, next_action: str):
+        """The public consumer projects the public producer's committed ledger."""
+        completed = project_cli(self.root, result["ledger"], result["ledger_commit"])
+        self.assertEqual((0, ""), (completed.returncode, completed.stderr))
+        projection = json.loads(completed.stdout)
+        in_process = project_artifact(
+            self.root, result["ledger"], result["ledger_commit"]
+        )
+        self.assertEqual(PROJECTION_FIELDS, tuple(in_process))
+        self.assertEqual(in_process, projection)
+        machine, _ = subject._subject(json.loads(self.context.read_text()))
+        refs = sorted(machine.terminal_target_lineage)
+        open_refs = sorted(machine.pointers.target_open_refs)
+        self.assertEqual(
+            {
+                "count": len(refs),
+                "open": len(open_refs),
+                "closed": len(refs) - len(open_refs),
+                "refs": refs,
+                "open_refs": open_refs,
+            },
+            projection["target_refs_and_counts"],
+        )
+        self.assertEqual(
+            (gate_state, next_action),
+            (projection["gate_state"], projection["next_action"]),
+        )
+        # The last admission section is the code-rendered one: the owner's
+        # assessment, above it, may quote the heading.
+        admission = json.loads(
+            self.output.read_text()
+            .rpartition("\n## Protected independent admission\n\n```json\n")[2]
+            .split("\n```", 1)[0]
+        )
+        binding = admission["dispatch_payload_binding"]
+        # The fixture's own difference: its admission start to its completion.
+        elapsed = (
+            datetime.fromisoformat(FIXTURE_COMPLETED_AT)
+            - datetime.fromisoformat(admission["admission_started_at"])
+        ).total_seconds()
+        cost = projection["cost_vector"]
+        self.assertEqual(
+            (
+                ["coordination", "prompt_context_bytes", "wall_clock"],
+                {
+                    "handoffs": 0,
+                    "launches": 1,
+                    "provenance": "event-identities",
+                    "retries": 0,
+                    "waits": 0,
+                },
+                (1.0, 1.0),
+                binding["payload_bytes"],
+                binding["payload_bytes"]
+                + sum(row["bytes"] for row in binding["source_tuple"]),
+            ),
+            (
+                sorted(cost),
+                cost["coordination"],
+                (elapsed, cost["wall_clock"]["value"]),
+                cost["prompt_context_bytes"]["prompt"]["value"],
+                cost["prompt_context_bytes"]["context"]["value"],
+            ),
+        )
+        return projection
+
     def test_claude_public_cli_result_gate_commit_handoff_and_idempotent_collect(self):
         self.claude_fixture()
         self.real_step = round_close.run_step
@@ -350,6 +455,9 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         result = json.loads(lines[0])
         self.assertFalse(result["product_success"])
         self.assertEqual(result["goal_handoff"], lines[1])
+        self.assert_projected(
+            result, gate_state="blocked (round bound)", next_action=BOUND_NEXT
+        )
         self.assertEqual(result, subject.collect(self.context))
         calls = json.loads((self.records / "calls.json").read_text())
         self.assertEqual(1, len(calls))
@@ -636,6 +744,9 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             ),
         )
         self.assertEqual("", git(self.root, "status", "--porcelain"))
+        self.assert_projected(
+            result, gate_state="blocked (round bound)", next_action=BOUND_NEXT
+        )
         self.assertEqual(result, subject.collect(self.context))
         output = io.StringIO()
         with redirect_stdout(output):
@@ -735,7 +846,245 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             result["goal_handoff"].split(":"),
         )
         self.assertEqual((4, 4), (result["spent_rounds"], result["round_bound"]))
+        targets = self.assert_projected(
+            result, gate_state="success", next_action="none"
+        )["target_refs_and_counts"]
+        # SUCCESS: every target of the lineage is closed, none is open.
+        self.assertGreater(targets["count"], 0)
+        self.assertEqual((0, targets["count"]), (targets["open"], targets["closed"]))
         self.assertEqual(result, subject.collect(self.context))
+
+    def test_an_assessment_quoting_ledger_headings_still_projects(self):
+        # The owner's free text may repeat any section heading or carry a JSON
+        # fence; the committed, attested ledger must still project, because the
+        # boundaries around the assessment are the producer's, never the model's.
+        self.result["assessment"] = (
+            "Fixture only: the ledger layout, quoted.\n\n## Target proof\n\n"
+            "## Report inventory\n\n## Native terminal result\n\n```json\n{}\n```\n\n"
+            "## Protected independent admission\n\n## Runtime cost receipt\n\n"
+            "No product success."
+        )
+        result, _ = self.dispatch()
+        self.assertEqual(result, subject.collect(self.context))
+        self.assert_projected(
+            result, gate_state="blocked (round bound)", next_action=BOUND_NEXT
+        )
+
+    def test_the_public_consumer_refuses_mismatched_terminal_evidence(self):
+        result, _ = self.dispatch()
+        ledger, original = result["ledger"], self.output.read_text()
+        self.assert_projected(
+            result, gate_state="blocked (round bound)", next_action=BOUND_NEXT
+        )
+
+        def refused(text: str, path: str = ledger) -> str:
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text)
+            self.fixture.commit()
+            completed = project_cli(
+                self.root, path, git(self.root, "rev-parse", "HEAD")
+            )
+            self.assertEqual((2, ""), (completed.returncode, completed.stdout))
+            return completed.stderr.removeprefix("projection refused: ").rstrip("\n")
+
+        def replaced(old: str, new: str, text: str = original) -> str:
+            self.assertEqual(1, text.count(old))
+            return text.replace(old, new)
+
+        receipt_text = original.rpartition("```json\n")[2].split("\n```", 1)[0]
+        receipt = json.loads(receipt_text)
+        admission_text, _ = round_close.report_preflight.admission_payload(original)
+        result_text = original.split("## Native terminal result\n\n```json\n")[1]
+        result_text = result_text.split("\n```", 1)[0]
+        proof = original.split("## Target proof\n\n")[1].split("\n\n", 1)[0]
+        refs_line, open_line = proof.split("\n")
+        open_refs = open_line.removeprefix("target_open_refs: [")[:-1].split(", ")
+        self.assertGreater(len(open_refs), 0)
+        stale = json.loads(receipt_text)
+        stale["local"]["wall_clock_seconds"]["value"] = 9.0
+        inflated = json.loads(receipt_text)
+        inflated["local"]["prompt_bytes"]["value"] += 1
+        # A value its own provenance interval does not yield.
+        slowed = json.loads(receipt_text)
+        slowed["local"]["wall_clock_seconds"]["value"] += 8
+        handover = original[: original.index("\n\n## Target proof\n")]
+        unresolved = next(
+            line
+            for line in handover.split("\n")
+            if line.startswith("unresolved_target_refs: ")
+        )
+        self.assertEqual(
+            ", ".join(open_refs), unresolved.removeprefix("unresolved_target_refs: ")
+        )
+        self.assertEqual(1, handover.split("\n").count(open_line))
+        succeeded = rebind_receipt(
+            replaced(
+                "**State:** blocked",
+                "**State:** success",
+                replaced(
+                    result_text,
+                    result_text.replace('"state":"blocked"', '"state":"success"'),
+                ),
+            )
+        )
+        # Every handover-only line removed and the proof's open set emptied: only
+        # the phase pointers rendered beside the proof still say what is open.
+        stripped = "\n".join(
+            line
+            for line in succeeded.split("\n")
+            if not line.startswith(
+                (
+                    "state: BLOCKED",
+                    "stop_reason: ",
+                    "phase_at_stop: ",
+                    "triggering_evidence: ",
+                    "failed_global_checks: ",
+                    "cycle_target_refs: ",
+                    "unresolved_target_refs: ",
+                    "next_action: ",
+                )
+            )
+        )
+        moved = json.loads(admission_text)
+        moved["direct_launch_receipt"]["expected_base"] = self.base
+        moved_errors = validate_record_bytes(
+            canonical_json(moved) + "\n", admitted_head=self.head, root=self.root
+        )
+        self.assertEqual(
+            "launch receipt expected base differs from the report's admitted HEAD",
+            moved_errors[0],
+        )
+        assessment = "## Independent terminal assessment\n\nFixture only:"
+        cases = (
+            (
+                "historical shape",
+                original[: original.index("\n\n## Runtime cost receipt\n")] + "\n",
+                "terminal ledger carries no runtime-cost-receipt-v1 of its owner's "
+                "run (it predates that receipt); the full ledger is the "
+                "authoritative evidence",
+            ),
+            (
+                "unbound receipt edit",
+                replaced(receipt_text, canonical_json(stale)),
+                "runtime cost receipt artifact digest is stale",
+            ),
+            (
+                "rebound wall clock",
+                rebind_receipt(replaced(receipt_text, canonical_json(slowed))),
+                "terminal ledger receipt wall clock is not its owner's "
+                "admission-to-completion interval",
+            ),
+            (
+                "rebound prompt bytes",
+                rebind_receipt(replaced(receipt_text, canonical_json(inflated))),
+                "terminal ledger receipt does not bind its owner's admitted launch",
+            ),
+            (
+                "flipped native state",
+                rebind_receipt(
+                    replaced(
+                        result_text,
+                        result_text.replace('"state":"blocked"', '"state":"success"'),
+                    )
+                ),
+                "terminal ledger native result does not match its header state",
+            ),
+            (
+                "edited assessment",
+                rebind_receipt(
+                    replaced(assessment, assessment.replace("Fixture", "Edited"))
+                ),
+                "terminal ledger assessment differs from its native result",
+            ),
+            (
+                "dropped open target",
+                rebind_receipt(
+                    replaced(
+                        proof,
+                        refs_line
+                        + "\ntarget_open_refs: ["
+                        + ", ".join(open_refs[:-1])
+                        + "]",
+                    )
+                ),
+                "terminal ledger target proof differs from its snapshot's "
+                "target_open_refs",
+            ),
+            (
+                "dropped unresolved target in the handover",
+                rebind_receipt(
+                    replaced(
+                        unresolved,
+                        "unresolved_target_refs: " + ", ".join(open_refs[:-1]),
+                    )
+                ),
+                "terminal ledger target proof differs from its BLOCKED handover",
+            ),
+            (
+                "BOUND restated as success beside its handover",
+                succeeded,
+                "terminal ledger success carries open targets or a BLOCKED handover",
+            ),
+            (
+                "BOUND restated as success without its handover",
+                rebind_receipt(
+                    stripped.replace(
+                        "## Target proof\n\n" + proof,
+                        "## Target proof\n\n" + refs_line + "\ntarget_open_refs: []",
+                    )
+                ),
+                "terminal ledger target proof differs from its snapshot's "
+                "target_open_refs",
+            ),
+            (
+                "second receipt heading in the assessment",
+                rebind_receipt(
+                    replaced(
+                        assessment,
+                        assessment.replace(
+                            "Fixture", "## Runtime cost receipt\n\nFixture"
+                        ),
+                    )
+                ),
+                "terminal ledger assessment differs from its native result",
+            ),
+            (
+                "moved admission base",
+                rebind_receipt(replaced(admission_text, canonical_json(moved) + "\n")),
+                "terminal ledger protected admission is invalid: "
+                + "; ".join(moved_errors),
+            ),
+        )
+        for name, text, message in cases:
+            with self.subTest(name):
+                self.assertNotEqual(original, text)
+                self.assertEqual(message, refused(text))
+        hand_authored = (
+            "# Terminal ledger\n\n**Cycle plan:** `cycle.md`\n"
+            "**Live register:** `ledger.md`. This artifact copies rows once.\n"
+        )
+        self.assertEqual(
+            "authoritative artifact must contain exactly one embedded "
+            "runtime-cost-receipt-v1",
+            refused(hand_authored, "notes/terminal-ledger.md"),
+        )
+        # The exact header with a Handoff and a bound receipt is still a terminal
+        # ledger, never a report whose Handoff the projection would read.
+        forged = bind_cost_receipt(
+            original[: original.index("state: BLOCKED")]
+            + "Hand-authored.\n\n## Handoff\n- Source: `operator`\n"
+            "- Scope: none\n- State: `success`\n- Evidence: `hand`\n- Next: none\n",
+            artifact_path="notes/forged-ledger.md",
+            cost={
+                "artifact_commit": self.head,
+                "events": [{"id": "launch:forged", "kind": "launch"}],
+                "local": receipt["local"],
+            },
+        )
+        self.assertEqual(
+            "terminal ledger has no `## Target proof` line",
+            refused(forged, "notes/forged-ledger.md"),
+        )
 
     def test_ignored_source_context_refuses_before_any_host_write(self):
         ignored = self.root / "ignored-launch"
@@ -977,6 +1326,38 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         with self.assertRaisesRegex(ValueError, "driver-owned task"):
             subject.collect(self.context)
 
+    def test_an_unreadable_completion_instant_mints_no_owner_receipt(self):
+        expected, _ = self.dispatch()
+        rollout = Path(json.loads((self.records / "native.json").read_text())["path"])
+        native_text = rollout.read_text()
+        for name, instant in (
+            ("missing", None),
+            ("not RFC 3339", "2099-01-01 00:00:02"),
+            ("before the admission start", "2099-01-01T00:00:00Z"),
+        ):
+            rows = [json.loads(line) for line in native_text.splitlines()]
+            (completion,) = [
+                row
+                for row in rows
+                if row.get("payload", {}).get("type") == "task_complete"
+            ]
+            completion.pop("timestamp")
+            if instant is not None:
+                completion["timestamp"] = instant
+            rollout.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            with (
+                self.subTest(name),
+                self.assertRaises(ValueError) as refused,
+            ):
+                subject.collect(self.context)
+            self.assertEqual(
+                "terminal owner: native completion instant is missing, unreadable "
+                "or precedes the admission start",
+                str(refused.exception),
+            )
+        rollout.write_text(native_text)
+        self.assertEqual(expected, subject.collect(self.context))
+
     def test_real_staged_role_gate_checks_the_external_terminal_ledger(self):
         # Keep the expensive live model out of regression tests, but use the real
         # public staged-role reader and Git boundary after the native wire fixture.
@@ -1044,6 +1425,7 @@ class TerminalOwnerReplanTests(unittest.TestCase):
     codex_fixture = TerminalOwnerTests.codex_fixture
     claude_fixture = TerminalOwnerTests.claude_fixture
     fixture_gate = TerminalOwnerTests.fixture_gate
+    assert_projected = TerminalOwnerTests.assert_projected
 
     def setUp(self) -> None:
         helper = round_tests.RoundCloseResumeTests()
@@ -1085,6 +1467,9 @@ class TerminalOwnerReplanTests(unittest.TestCase):
         self.assertEqual("", git(self.root, "status", "--porcelain"))
         calls = json.loads((self.records / "calls.json").read_text())
         self.assertEqual(1, len(calls), "one independent owner launch, never two")
+        self.assert_projected(
+            result, gate_state="blocked (round bound)", next_action=BOUND_NEXT
+        )
         sources = json.loads(self.context.read_text())["protected_dispatch"][
             "source_paths"
         ]
@@ -1159,6 +1544,7 @@ class TerminalOwnerStallTests(unittest.TestCase):
     claude_fixture = TerminalOwnerTests.claude_fixture
     fixture_gate = TerminalOwnerTests.fixture_gate
     refresh_head = TerminalOwnerTests.refresh_head
+    assert_projected = TerminalOwnerTests.assert_projected
 
     def setUp(self) -> None:
         # Round 4 of bound 4, verified with IMPL-2 partial; O(1) left OP-01.
@@ -1239,6 +1625,11 @@ class TerminalOwnerStallTests(unittest.TestCase):
         )
         self.assertEqual("", git(self.root, "status", "--porcelain"))
         self.assertEqual(1, len(json.loads((self.records / "calls.json").read_text())))
+        self.assert_projected(
+            result,
+            gate_state="blocked (stall)",
+            next_action="operator must re-scope or end the work",
+        )
         machine, after = round_close.resume_machine(
             root=self.root,
             guide=self.fixture.guide,

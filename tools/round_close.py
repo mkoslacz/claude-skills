@@ -2395,6 +2395,28 @@ def _remeasured_cards(check: Any, attempted: frozenset[str]) -> frozenset[str]:
     )
 
 
+def _admitted_repair_selection(machine: Any) -> frozenset[str]:
+    """The exact card set the next same-guide `/start-impl` must name.
+
+    It is the contract's own admission selection — the latest measured
+    partial/failed/blocked rows — and never `_dirty_target_cards`, which is the
+    cumulative routing set: a card a committed report verified and a later one
+    re-measured `partial` stays closed under the optimistic union, so routing
+    omits it, while `begin_implementation_attempt` refuses any attempt without
+    it. Measured on Asystent's 1146 head: routing `{IMPL-122,126,127}`,
+    admission `{IMPL-122,126,127,129}`. Outside a dirty verification, or once
+    only a target-IV replan may follow, no repair is admissible at all. The
+    phase is compared through its own enum because each `_phase_contract()`
+    load is a fresh module.
+    """
+    if (
+        machine.phase is not type(machine.phase).VERIFY_DIRTY
+        or machine._target_iv_replan_due()
+    ):
+        return frozenset()
+    return frozenset(machine.required_implementation_cards())
+
+
 def resume_machine(
     *, root: Path, guide: str, verification: str, ledger: Path
 ) -> tuple[Any, dict[str, Any]]:
@@ -2611,7 +2633,7 @@ def resume_machine(
                 entering_ref_accounting=_entering_accounting(
                     contract, root, snapshot.entered, number
                 ),
-                repair_cards=machine._dirty_target_cards(),
+                repair_cards=_admitted_repair_selection(machine),
             )
             if handover is not None:
                 stopped.append(handover)
@@ -2750,7 +2772,30 @@ def resume_machine(
         if outcome is contract.CardOutcome.VERIFIED
     )
     dirty = sorted(machine._dirty_target_cards())
+    selection = sorted(_admitted_repair_selection(machine))
     head = machine.pointers.verification_chain_head
+    repair_invocation = None
+    if selection and head is not None and not stopped and spent < bound:
+        # Rendered by the contract from physical paths, the arguments a caller
+        # actually passes: `dirty` stays the cumulative routing set, and this is
+        # the one command admission accepts. A spent bound admits no attempt, so
+        # it gets no command beside `next_attempt: null`; the selection stays.
+        physical_guide = (
+            artifact_file(root, machine.pointers.current_guide)
+            .relative_to(root)
+            .as_posix()
+        )
+        repair_invocation = contract.plan_implementation_invocation(
+            route="repair",
+            guide=physical_guide,
+            repair_cards=frozenset(
+                f"{physical_guide}#{card.rpartition('#')[2]}" for card in selection
+            ),
+            verification_feedback=artifact_file(root, head)
+            .relative_to(root)
+            .as_posix(),
+            interface_gate_open=True,
+        ).command
     replan_due = (
         spent < bound
         and str(machine.phase) == str(contract.Phase.VERIFY_DIRTY)
@@ -2775,6 +2820,8 @@ def resume_machine(
         ],
         "verified": verified,
         "dirty": dirty,
+        "repair_selection": selection,
+        "repair_invocation": repair_invocation,
         "open_target_ivs": sorted(machine.open_target_ivs),
         "open_historical_ivs": sorted(machine._open_historical_ivs()),
         "historical_iv_copies": dict(sorted(aliases.items())),

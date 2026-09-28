@@ -28,7 +28,9 @@ from tools.launch_preconditions import (
 )
 from tools.protected_runtime_record import (
     ADAPTERS,
+    _instant,
     produce_record,
+    produce_runtime_cost_receipt,
     validate_record_bytes,
 )
 
@@ -256,7 +258,10 @@ def _recover_native(context: Path, metadata: dict[str, Any]) -> None:
     )
 
 
-def _native_result(record: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+def _native_result(
+    record: Path,
+) -> tuple[dict[str, Any], dict[str, Any], object]:
+    """The native return, its result and the instant its task completed."""
     native = dict(ADAPTERS["codex"].read_verifier(record))
     wrapper = json.loads(record.read_text())
     if (
@@ -272,12 +277,13 @@ def _native_result(record: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         for line in Path(wrapper["path"]).read_text().splitlines()
         if line.strip()
     ]
-    completions = [
-        row["payload"]
+    terminal_rows = [
+        row
         for row in rows
         if row.get("type") == "event_msg"
         and row.get("payload", {}).get("type") in {"task_complete", "turn_aborted"}
     ]
+    completions = [row["payload"] for row in terminal_rows]
     starts = [
         row
         for row in rows
@@ -293,7 +299,7 @@ def _native_result(record: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     last = completions[-1].get("last_agent_message")
     if not isinstance(last, str):
         raise ValueError("terminal owner: native completion has no returned result")
-    return native, _returned_result(last)
+    return native, _returned_result(last), terminal_rows[-1].get("timestamp")
 
 
 def _returned_result(text: str) -> dict[str, Any]:
@@ -795,7 +801,7 @@ def _launch_claude(
 
 def _claude_native_result(
     context: Path, metadata: dict[str, Any]
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[dict[str, Any], dict[str, Any], object]:
     calls = round_evidence.read_calls(Path(metadata["calls"]))
     if len(calls) != 1:
         raise ValueError("terminal owner: Claude requires one recorded native launch")
@@ -924,7 +930,8 @@ def _claude_native_result(
             destination.write(data)
     result = _returned_result(text)
     _validate_bootstrap(rows, metadata, call["dispatch_payload_binding"])
-    return native, result
+    # The row whose text is the returned result carries the completion instant.
+    return native, result, assistants[-1].get("timestamp")
 
 
 def require_external_terminal_outputs(context: Path, metadata: dict[str, Any]) -> None:
@@ -1117,6 +1124,53 @@ def launch(
     return collect(context)
 
 
+def _owner_cost_receipt(
+    output: str,
+    head: str,
+    owner_id: str,
+    native: dict[str, Any],
+    completed_at: object,
+    binding: dict[str, Any],
+) -> str:
+    """The owner's own runtime-cost-receipt-v1, from retained evidence only.
+
+    No clock is read: a repeated collect must re-render the committed bytes.
+    Tokens and money are never estimated, so the native dimensions stay empty.
+    """
+    started, completed = _instant(native["issued_at"]), _instant(completed_at)
+    if started is None or completed is None or completed < started:
+        raise ValueError(
+            "terminal owner: native completion instant is missing, unreadable "
+            "or precedes the admission start"
+        )
+    context_bytes = binding["payload_bytes"] + sum(
+        row["bytes"] for row in binding["source_tuple"]
+    )
+    return produce_runtime_cost_receipt(
+        artifact_path=output,
+        artifact_commit=head,
+        artifact_sha256="0" * 64,
+        events=[{"id": f"launch:{owner_id}", "kind": "launch"}],
+        local={
+            "prompt_bytes": {
+                "provenance": "protected-payload-binding-v1 payload_bytes",
+                "value": binding["payload_bytes"],
+            },
+            "context_bytes": {
+                "provenance": "protected-payload-binding-v1 payload_bytes "
+                "+ sum of source_tuple bytes",
+                "value": context_bytes,
+            },
+            "wall_clock_seconds": {
+                "provenance": f"native admission start {native['issued_at']} "
+                f"to native terminal completion {completed_at}",
+                "value": round((completed - started).total_seconds(), 3),
+            },
+        },
+        native={},
+    ).rstrip("\n")
+
+
 def collect(context: Path) -> dict[str, Any]:
     """Receive only the native owner's output, commit it, then mint and hand off."""
     metadata = json.loads(context.read_text())
@@ -1159,10 +1213,10 @@ def collect(context: Path) -> dict[str, Any]:
             raise ValueError("terminal owner: source tree changed after admission")
     runtime = metadata["execution_runtime"]
     if round_evidence.registered_runtime(runtime).runtime_family == "claude":
-        native, result = _claude_native_result(context, metadata)
+        native, result, completed_at = _claude_native_result(context, metadata)
     else:
         _recover_native(context, metadata)
-        native, result = _native_result(Path(metadata["record"]))
+        native, result, completed_at = _native_result(Path(metadata["record"]))
     owner_id = native["no_history_run_id"]
     if owner_id == spec["orchestrator_owner"] or result["state"] != machine.phase.value:
         raise ValueError("terminal owner: self-issued or contradictory verdict")
@@ -1243,6 +1297,9 @@ def collect(context: Path) -> dict[str, Any]:
         raise ValueError(
             "terminal owner: native dispatch does not bind the reconstructed task"
         )
+    cost_payload = _owner_cost_receipt(
+        spec["output"], head, owner_id, native, completed_at, binding
+    )
     criteria = _rows(
         result["business_criteria"],
         machine.terminal_package_context.business_criterion_ids,
@@ -1283,7 +1340,13 @@ def collect(context: Path) -> dict[str, Any]:
             if machine.blocked_handover
             else machine.pointers.render()
         )
-        + "\n\n## Report inventory\n\n| Report | SHA-256 |\n|---|---|\n"
+        # The target proof the frozen attestation binds; a SUCCESS snapshot
+        # carries no lineage, so the ledger states both sets itself.
+        + "\n\n## Target proof\n\ntarget_refs: ["
+        + ", ".join(sorted(machine.terminal_target_lineage))
+        + "]\ntarget_open_refs: ["
+        + ", ".join(sorted(machine.pointers.target_open_refs))
+        + "]\n\n## Report inventory\n\n| Report | SHA-256 |\n|---|---|\n"
         + inventory
         + "\n\n## Independent terminal assessment\n\n"
         + result["assessment"]
@@ -1291,8 +1354,12 @@ def collect(context: Path) -> dict[str, Any]:
         + round_close.canonical_json(result)
         + "```\n\n## Protected independent admission\n\n```json\n"
         + record
-        + "```\n"
+        + f"```\n\n## {report_preflight.COST_HEADING}\n\n```json\n"
+        + cost_payload
+        + "\n```\n"
     )
+    # Bound before the attestation digests the ledger, so it binds these bytes.
+    rendered = report_preflight._bind_cost_digest(rendered, cost_payload)
     evidence = contract.TerminalAttestationEvidence(
         owner=owner,
         package_context=machine.terminal_package_context,
