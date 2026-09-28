@@ -1251,6 +1251,39 @@ class LightweightContractTests(unittest.TestCase):
                 self.assertEqual(link.readlink(), Path("../references"))
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_no_skill_commits_through_a_plain_git_commit(self) -> None:
+        """Every commit a skill instructs takes one of the dispatcher's routes.
+
+        The toolkit's hook refuses a plain `git commit` of a lifecycle path, and
+        a repository without the hook publishes it unchecked; no skill can stop
+        a direct commit afterwards, so none may instruct one.
+        """
+
+        plain = re.compile(r"(?:^|&&|\|\||;)\s*git(?:\s+-[Cc]\s+\S+)*\s+commit(?:\s|$)")
+        self.assertEqual(
+            (True, True, True, False, False),
+            tuple(
+                bool(plain.search(line))
+                for line in (
+                    'git commit -m "x"',
+                    "git -C . commit -m x",
+                    "git add a && git commit -m x",
+                    "lifecycle_gate_dispatch.py --commit-index --message-file m",
+                    "A plain `git commit` would commit whatever else is staged.",
+                )
+            ),
+        )
+        offenders = [
+            f"{skill_file.relative_to(ROOT)}:{number}"
+            for skill_file in self.narrowed_skill_files()
+            for number, line in enumerate(
+                skill_file.read_text(encoding="utf-8").splitlines(), start=1
+            )
+            if plain.search(line)
+        ]
+        self.assertEqual([], offenders)
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_active_skills_do_not_reference_removed_runtime(self) -> None:
         for skill_file in self.narrowed_skill_files():
             text = skill_file.read_text(encoding="utf-8")

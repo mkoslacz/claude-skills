@@ -533,6 +533,9 @@ class ForeignRepositoryGateTests(unittest.TestCase):
         )
         self.assertNotEqual(0, refused.returncode)
         self.assertIn(path, refused.stdout + refused.stderr)
+        # The refusal names the routes that do commit, not a gate run to repeat.
+        self.assertIn("--execute --then-commit", refused.stderr)
+        self.assertIn("--commit-index", refused.stderr)
 
         admitted = subprocess.run(
             [
@@ -1326,6 +1329,7 @@ class ConsumerIntegrationGateTests(unittest.TestCase):
         # The opt-in is this invocation's own; nothing inherited decides it.
         self.enterContext(patch.dict(os.environ))
         os.environ.pop(dispatch.PROJECT_GATE_ENVIRONMENT, None)
+        os.environ.pop(dispatch.PACKAGE_SCRIPTS_ENVIRONMENT, None)
         self.launched: list[subprocess.CompletedProcess[str]] = []
 
     def git(self, *args: str) -> str:
@@ -1576,6 +1580,212 @@ class ConsumerIntegrationGateTests(unittest.TestCase):
             ),
         )
 
+    FAKE_NPM = """#!{python}
+import json, os, pathlib, signal, subprocess, sys
+log = pathlib.Path(os.environ["FAKE_NODE_LOG"])
+with log.open("a") as stream:
+    stream.write(json.dumps([pathlib.Path(sys.argv[0]).name, *sys.argv[1:]]) + "\\n")
+if pathlib.Path(sys.argv[0]).name == "node":
+    raise SystemExit(0)
+scripts = json.loads(pathlib.Path("package.json").read_text())["scripts"]
+if sys.argv[1:2] == ["audit"]:
+    print("{{}}")
+    raise SystemExit(0)
+name = "preinstall" if sys.argv[1:2] == ["ci"] else sys.argv[2]
+if scripts.get(name) == "SIGNAL":
+    os.kill(os.getpid(), signal.SIGTERM)
+raise SystemExit(subprocess.run(scripts[name], shell=True).returncode)
+"""
+
+    def node_project(self, **overrides: str) -> tuple[Path, Path]:
+        """A consumer Node project whose every script leaves a marker, and fakes.
+
+        The fake `npm` runs only this fixture's own `package.json` scripts, so
+        whether the project's code ran is read from its markers, and nothing is
+        installed: the fixture declares no dependency.
+        """
+
+        markers = self.scratch / "markers"
+        markers.mkdir()
+        scripts = {
+            name: f"touch {markers / name.replace(':', '-')}"
+            for name in ("preinstall", "test", "test:coverage", "format:check", "lint")
+        }
+        scripts.update(overrides)
+        self.stage(
+            "package.json",
+            json.dumps({"name": "fixture", "version": "1.0.0", "scripts": scripts}),
+        )
+        self.stage("quality/check-npm-audit.js", "process.exit(0);\n")
+        self.git("commit", "-qm", "a Node project")
+        tools = self.scratch / "bin"
+        tools.mkdir()
+        for name in ("npm", "node"):
+            fake = tools / name
+            fake.write_text(self.FAKE_NPM.format(python=sys.executable), "utf-8")
+            fake.chmod(0o755)
+        log = self.scratch / "node-calls.jsonl"
+        os.environ["FAKE_NODE_LOG"] = str(log)
+        os.environ["PATH"] = f"{tools}{os.pathsep}{os.environ['PATH']}"
+        return markers, log
+
+    def node_integration(self) -> tuple[int, str, str]:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            status = dispatch._internal_node(self.repo)
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def calls(self, log: Path) -> list[list[str]]:
+        if not log.exists():
+            return []
+        return [json.loads(line)[:3] for line in log.read_text("utf-8").splitlines()]
+
+    def test_a_node_project_runs_none_of_its_code_without_the_opt_in(self) -> None:
+        markers, log = self.node_project()
+
+        self.assertEqual(
+            self.node_integration(),
+            (
+                2,
+                "",
+                f"node integration not gated: {self.repo} carries package.json, "
+                "whose install scripts, audit checker and package scripts are the "
+                "project's own code, and this invocation did not opt in to project "
+                "execution; pass --allow-project-gate or --allow-package-scripts, or "
+                "set PLUMBRULE_ALLOW_PROJECT_GATE=1 or "
+                "REFRESH_ALLOW_PACKAGE_SCRIPTS=1\n",
+            ),
+        )
+        self.assertEqual([], self.calls(log))
+        self.assertEqual([], sorted(path.name for path in markers.iterdir()))
+
+    def test_either_spelling_of_the_one_consent_runs_the_whole_node_path(
+        self,
+    ) -> None:
+        markers, log = self.node_project()
+        for variable in (
+            dispatch.PACKAGE_SCRIPTS_ENVIRONMENT,
+            dispatch.PROJECT_GATE_ENVIRONMENT,
+        ):
+            with self.subTest(consent=variable):
+                for marker in markers.iterdir():
+                    marker.unlink()
+                log.unlink(missing_ok=True)
+                os.environ[variable] = "1"
+                try:
+                    status, out, err = self.node_integration()
+                finally:
+                    del os.environ[variable]
+                self.assertEqual((status, err), (0, ""))
+                self.assertEqual(
+                    out,
+                    f"node integration: running the project's own install, audit "
+                    f"checker and scripts in {self.repo} ({variable})\n",
+                )
+                self.assertEqual(
+                    [
+                        ["npm", "ci"],
+                        ["npm", "audit", "--json"],
+                        ["node", "quality/check-npm-audit.js"],
+                        ["npm", "run", "test"],
+                        ["npm", "run", "test:coverage"],
+                        ["npm", "run", "format:check"],
+                        ["npm", "run", "lint"],
+                    ],
+                    [
+                        call[:3] if call[0] == "npm" else call[:2]
+                        for call in self.calls(log)
+                    ],
+                )
+                self.assertEqual(
+                    ["format-check", "lint", "preinstall", "test", "test-coverage"],
+                    sorted(path.name for path in markers.iterdir()),
+                )
+
+    def test_only_an_affirmative_value_is_consent(self) -> None:
+        for value, expected in (
+            ("1", dispatch.PACKAGE_SCRIPTS_ENVIRONMENT),
+            ("true", dispatch.PACKAGE_SCRIPTS_ENVIRONMENT),
+            ("YES", dispatch.PACKAGE_SCRIPTS_ENVIRONMENT),
+            ("0", None),
+            ("off", None),
+            ("none", None),
+            ("", None),
+        ):
+            with self.subTest(value=value):
+                os.environ[dispatch.PACKAGE_SCRIPTS_ENVIRONMENT] = value
+                self.assertEqual(expected, dispatch.project_execution_consent())
+        del os.environ[dispatch.PACKAGE_SCRIPTS_ENVIRONMENT]
+        os.environ[dispatch.PROJECT_GATE_ENVIRONMENT] = "true"
+        self.assertIsNone(dispatch.project_execution_consent())
+
+    def test_a_failed_signalled_or_unlaunchable_node_step_is_never_a_pass(
+        self,
+    ) -> None:
+        markers, log = self.node_project(test="SIGNAL", lint="exit 7")
+        os.environ[dispatch.PROJECT_GATE_ENVIRONMENT] = "1"
+        self.assertEqual(
+            self.node_integration(),
+            (
+                2,
+                f"node integration: running the project's own install, audit "
+                f"checker and scripts in {self.repo} "
+                f"({dispatch.PROJECT_GATE_ENVIRONMENT})\n",
+                "node integration failed: npm run test was terminated by signal 15\n",
+            ),
+        )
+        # The run stopped at the signalled step: no later script ran.
+        self.assertFalse((markers / "lint").exists())
+        package = json.loads((self.repo / "package.json").read_text("utf-8"))
+        package["scripts"]["test"] = f"touch {markers / 'test'}"
+        self.stage("package.json", json.dumps(package))
+        status, _, err = self.node_integration()
+        self.assertEqual(
+            (status, err), (7, "node integration failed: npm run lint exited 7\n")
+        )
+        os.environ["PATH"] = str(self.scratch / "empty")
+        status, _, err = self.node_integration()
+        self.assertEqual(status, 2)
+        self.assertTrue(
+            err.startswith("node integration refused: a step could not start: "), err
+        )
+
+    def test_then_commit_never_commits_after_a_signalled_node_step(self) -> None:
+        markers, log = self.node_project(test="SIGNAL")
+        self.commit_declaration(self.declaration(self.marker_gate("python-gate")))
+        self.stage("src/app.js", "module.exports = 1;\n")
+        before = self.git("rev-parse", "HEAD")
+        message = self.scratch / "message.txt"
+        message.write_text("feat: a Node change\n", encoding="utf-8")
+
+        status, _, error = self.main(
+            "--path",
+            "src/app.js",
+            "--execute",
+            "--allow-package-scripts",
+            "--then-commit",
+            "--message-file",
+            str(message),
+            "--capture-base",
+            before,
+            "--capture-output",
+            str(self.scratch / "capture.json"),
+        )
+
+        self.assertEqual(
+            (status, error),
+            (
+                2,
+                "dispatcher refused: commit requires a complete successful gate plan\n",
+            ),
+        )
+        self.assertEqual(
+            "node integration failed: npm run test was terminated by signal 15\n",
+            self.launched[-1].stderr,
+        )
+        self.assertEqual(self.git("rev-parse", "HEAD"), before)
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "src/app.js")
+
     def test_a_declared_gate_without_the_opt_in_is_a_named_non_pass(self) -> None:
         argv = self.marker_gate("gate-ran")
         self.commit_declaration(self.declaration(argv))
@@ -1588,8 +1798,9 @@ class ConsumerIntegrationGateTests(unittest.TestCase):
                 "",
                 f"python integration not gated: {self.repo} declares "
                 f"{json.dumps(argv)} in {DECLARATION}, but this invocation did not "
-                "opt in to project execution; pass --allow-project-gate or set "
-                "PLUMBRULE_ALLOW_PROJECT_GATE=1\n",
+                "opt in to project execution; pass --allow-project-gate or "
+                "--allow-package-scripts, or set PLUMBRULE_ALLOW_PROJECT_GATE=1 or "
+                "REFRESH_ALLOW_PACKAGE_SCRIPTS=1\n",
             ),
         )
         self.assertFalse((self.scratch / "gate-ran").exists())

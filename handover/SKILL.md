@@ -97,11 +97,25 @@ it moves the ground under that session. Another session live in this tree means:
 say so and stop with the work where it is.
 
 ```bash
+# <resolved-toolkit>: resolve the toolkit from this skill's real path; <scratch>: `mktemp -d`, outside the repository
 git switch -c wip/20260819-1730-handover-prompt
 git add path/one.md path/two.py          # every path enumerated; never -A, never a directory
-git commit -m "wip: {what is unfinished} [handover]"
+printf 'wip: {what is unfinished} [handover]\n' > <scratch>/message.txt
+python3 <resolved-toolkit>/tools/lifecycle_gate_dispatch.py --root . --commit-index \
+  --message-file <scratch>/message.txt --path path/one.md --path path/two.py
 git rev-parse HEAD
 ```
+
+Unfinished work is committed verbatim, not gated: `--commit-index` is the dispatcher's checked
+verbatim route, which refuses unless the index holds exactly the declared paths. A plain
+`git commit` would commit whatever else is staged, and nothing stops it where no hook is installed.
+
+**Never park a lifecycle draft under its artifact path** — the audit, guide and cycle-state roots
+the lifecycle reader derives its graph from. No reader has passed it, and a committed report
+carrying a Handoff block becomes immutable history the receiving session can no longer finish.
+Park it under a `handover/{branch stamp}/` directory beside them instead, and name its intended
+path in the prompt; the receiving session moves it back and commits it through its staged role
+gate.
 
 Rules that do not bend:
 

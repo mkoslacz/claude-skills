@@ -99,6 +99,29 @@ ARTIFACT_TARGET_ROOT_ENVIRONMENT = "LIFECYCLE_GATE_TARGET_ROOT"
 INTEGRATION_GATE_DECLARATION = ".plumbrule/integration-gate.json"
 INTEGRATION_GATE_SCHEMA = "plumbrule-integration-gate-v1"
 PROJECT_GATE_ENVIRONMENT = "PLUMBRULE_ALLOW_PROJECT_GATE"
+#: `start-impl`'s project-execution opt-in for a target's recorded commands. It is
+#: the same consent, so a target's own code runs under either spelling.
+PACKAGE_SCRIPTS_ENVIRONMENT = "REFRESH_ALLOW_PACKAGE_SCRIPTS"
+CONSENT_HINT = (
+    "pass --allow-project-gate or --allow-package-scripts, or set "
+    f"{PROJECT_GATE_ENVIRONMENT}=1 or {PACKAGE_SCRIPTS_ENVIRONMENT}=1"
+)
+
+
+def project_execution_consent() -> str | None:
+    """The opt-in admitting a target repository's own code here, or ``None``.
+
+    One consent covers every consumer gate that executes the target's code — a
+    declared Python gate, `npm ci` with its lifecycle scripts, the target's audit
+    checker and its package scripts — so the operator never approves it twice.
+    """
+
+    if os.environ.get(PROJECT_GATE_ENVIRONMENT) == "1":
+        return PROJECT_GATE_ENVIRONMENT
+    value = os.environ.get(PACKAGE_SCRIPTS_ENVIRONMENT, "").strip().casefold()
+    if value in {"1", "true", "yes"}:
+        return PACKAGE_SCRIPTS_ENVIRONMENT
+    return None
 
 
 class GatePlan(Protocol):
@@ -1032,12 +1055,11 @@ def _run_declared_gate(root: Path, paths: Sequence[str]) -> int:
         )
         return 2
     declared = json.dumps(list(argv))
-    if os.environ.get(PROJECT_GATE_ENVIRONMENT) != "1":
+    if project_execution_consent() is None:
         print(
             f"python integration not gated: {root} declares {declared} in "
             f"{INTEGRATION_GATE_DECLARATION}, but this invocation did not opt in to "
-            f"project execution; pass --allow-project-gate or set "
-            f"{PROJECT_GATE_ENVIRONMENT}=1",
+            f"project execution; {CONSENT_HINT}",
             file=sys.stderr,
         )
         return 2
@@ -1165,6 +1187,18 @@ def _npm_audit(root: Path) -> int:
     return int(policy.returncode)
 
 
+def _node_outcome(step: str, status: int) -> int:
+    """A Node step's status as this gate's result: a failure is never a pass."""
+
+    if status == 0:
+        return 0
+    outcome = (
+        f"exited {status}" if status > 0 else f"was terminated by signal {-status}"
+    )
+    print(f"node integration failed: {step} {outcome}", file=sys.stderr)
+    return status if status > 0 else 2
+
+
 def _internal_node(root: Path) -> int:
     # Same target-root convention as `_npm_audit` above, and the same reason: the
     # one Node project this toolkit's own tree used to carry left it in round 13
@@ -1173,19 +1207,51 @@ def _internal_node(root: Path) -> int:
     if node_project is None:
         print("node integration skipped: target root has no package.json")
         return 0
-    node_root = "."
-    setup = _run_fixed((GateCommand(("npm", "ci"), "target", node_root),), node_project)
-    if not setup or setup[-1].returncode:
-        return int(setup[-1].returncode) if setup else 1
-    audit_status = _npm_audit(node_project)
-    if audit_status:
-        return audit_status
-    commands = tuple(
-        GateCommand(("npm", "run", script), "target", node_root)
-        for script in ("test", "test:coverage", "format:check", "lint")
+    # `npm ci` runs the target's lifecycle scripts, the audit policy is the
+    # target's own `quality/check-npm-audit.js`, and every `npm run` is a
+    # package script: all of it is the project's code, admitted like Python's.
+    consent = project_execution_consent()
+    if consent is None:
+        print(
+            f"node integration not gated: {root} carries package.json, whose "
+            "install scripts, audit checker and package scripts are the project's "
+            f"own code, and this invocation did not opt in to project execution; "
+            f"{CONSENT_HINT}",
+            file=sys.stderr,
+        )
+        return 2
+    print(
+        f"node integration: running the project's own install, audit checker and "
+        f"scripts in {root} ({consent})",
+        flush=True,
     )
-    results = _run_fixed(commands, node_project)
-    return int(results[-1].returncode) if results else 1
+    node_root = "."
+    try:
+        setup = _run_fixed(
+            (GateCommand(("npm", "ci"), "target", node_root),), node_project
+        )
+        if not setup:
+            return _node_outcome("npm ci", 1)
+        if setup[-1].returncode:
+            return _node_outcome("npm ci", int(setup[-1].returncode))
+        audit_status = _npm_audit(node_project)
+        if audit_status:
+            return _node_outcome("the audit policy", audit_status)
+        commands = tuple(
+            GateCommand(("npm", "run", script), "target", node_root)
+            for script in ("test", "test:coverage", "format:check", "lint")
+        )
+        results = _run_fixed(commands, node_project)
+    except OSError as error:
+        print(
+            f"node integration refused: a step could not start: {error}",
+            file=sys.stderr,
+        )
+        return 2
+    if not results:
+        return _node_outcome("npm run", 1)
+    last = " ".join(commands[min(len(results), len(commands)) - 1].argv)
+    return _node_outcome(last, int(results[-1].returncode))
 
 
 def _plan_json(
@@ -1481,11 +1547,14 @@ def main() -> int:
     )
     parser.add_argument(
         "--allow-project-gate",
+        "--allow-package-scripts",
+        dest="allow_project_gate",
         action="store_true",
         help=(
-            "opt in to running a consumer's committed "
-            f"{INTEGRATION_GATE_DECLARATION} argv as its python integration gate; "
-            f"sets {PROJECT_GATE_ENVIRONMENT}=1 for the gate children"
+            "opt in to the target repository's own code: its committed "
+            f"{INTEGRATION_GATE_DECLARATION} argv and its Node install, audit "
+            f"checker and package scripts; sets {PROJECT_GATE_ENVIRONMENT}=1 for "
+            "the gate children"
         ),
     )
     internal = parser.add_mutually_exclusive_group()

@@ -350,10 +350,29 @@ glob is not. **Never stage a path this session did not write** — in a shared w
 directory stage sweeps in another session's uncommitted work, and this step then publishes it.
 
 ```bash
-git add CLAUDE.md {exact-lifecycle-artifact-paths} .claude/settings.json  # only exact paths this session wrote or touched — list every one
-git commit -m "chore: session wrap-up [session-wrap-up]"
+# <resolved-toolkit>: resolve the toolkit from this skill's real path; <scratch>: `mktemp -d`, outside the repository
+git add {every exact path this session wrote or touched}  # never -A, never a directory
+printf 'chore: session wrap-up [session-wrap-up]\n' > <scratch>/message.txt
+python3 <resolved-toolkit>/tools/lifecycle_gate_dispatch.py --root . {--path <each staged path>} \
+  --execute --then-commit --message-file <scratch>/message.txt \
+  --capture-base "$(git rev-parse HEAD)" --capture-output <scratch>/capture.json
 git status  # should be clean
 ```
+
+The dispatcher plans exactly the staged set and commits it only after every planned gate passes
+(`references/review-lifecycle.md` → `### Staged role gate`). It refuses while any other path is
+untracked or unstaged: in a tree another session is using, stop and report rather than stage,
+stash or delete its work. A refusal or non-pass commits nothing and is reported as it is.
+
+`.claude/settings.json` is configuration, not Markdown: stage and commit it on its own. In this
+toolkit's own checkout the same route runs its full Python gate; in a repository that declares no
+integration gate that route is a named non-pass, so commit it with `--commit-index --message-file
+<scratch>/message.txt --path .claude/settings.json`, a verbatim commit the operator accepts
+ungated. The version bump commit takes the same two routes: `CHANGELOG.md` through the gate, a
+manifest the plan cannot gate through `--commit-index`.
+
+Never fall back to a plain `git commit`: the toolkit's hook refuses one for lifecycle paths, and in
+a repository without that hook it would publish them unchecked, which no skill can stop afterwards.
 
 **Push only on explicit request — never unconditionally.** `references/review-lifecycle.md` says
 "Do not push, merge, tag, or stage unrelated work unless the user asked", and

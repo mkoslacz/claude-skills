@@ -1405,7 +1405,10 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         )
 
     def test_internal_node_treats_malformed_manifest_as_a_gate_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(os.environ, {dispatch.PROJECT_GATE_ENVIRONMENT: "1"}),
+        ):
             root = Path(directory)
             (root / "package.json").write_text("{not json\n", encoding="utf-8")
             self.assertEqual(dispatch._node_project_root(root), root)
@@ -1419,7 +1422,10 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][0].argv, ("npm", "ci"))
 
     def test_internal_node_propagates_each_boundary_and_final_status(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(os.environ, {dispatch.PROJECT_GATE_ENVIRONMENT: "1"}),
+        ):
             root = Path(directory)
             (root / "package.json").write_text("{}\n", encoding="utf-8")
             with patch.object(dispatch, "_run_fixed", return_value=()):

@@ -11,7 +11,9 @@
 # ordinary — the target's own plan decides, never a layout this hook assumes.
 # `git commit --no-verify` bypasses this guard, and a fresh clone has no active
 # hook until ./install.sh runs; it protects against accidental staged work, not
-# deliberate bypasses. Where no toolkit resolves beside this hook — a foreign
+# deliberate bypasses. A consumer repository that never installed it has no
+# commit-time guard at all: there a direct `git commit` is outside anything a skill
+# can stop, and the dispatcher's two routes are the only checked publication. Where no toolkit resolves beside this hook — a foreign
 # checkout carrying a copy — only the lifecycle shape guard runs, and says so.
 # The plan is derived by `PLUMBRULE_PYTHON`, else the `python3` on PATH; an
 # interpreter that cannot run the dispatcher refuses the commit by name rather
@@ -35,7 +37,8 @@ done <<< "$staged_paths"
 if ((${#offending_paths[@]})); then
   echo "pre-commit: lifecycle path(s) were not admitted by lifecycle_gate_dispatch.py:" >&2
   printf '  %s\n' "${offending_paths[@]}" >&2
-  echo "Run the dispatcher for the exact lifecycle path(s) before committing." >&2
+  echo "Gate and commit them through the dispatcher: lifecycle_gate_dispatch.py --root . --path <each> --execute --then-commit --message-file <message> --capture-base <full SHA> --capture-output <capture.json>." >&2
+  echo "Bytes that already passed that gate commit verbatim through --commit-index --message-file <message>." >&2
   echo "This guard is bypassed by --no-verify; a fresh clone has no hook until ./install.sh." >&2
   exit 1
 fi
