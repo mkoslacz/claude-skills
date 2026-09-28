@@ -2212,6 +2212,42 @@ Independent walk found the remaining product gap recorded below.
         self.assertEqual(repaired["state"]["spent_rounds"], 4)
         self.assertEqual(repaired["state"]["open_target_ivs"], [ref])
 
+    def test_a_padded_history_admits_its_repair_by_either_card_spelling(
+        self,
+    ) -> None:
+        # A guide spelling its cards `IMPL-01` (DIX) is repaired by the same card
+        # whether the admission names `IMPL-2` or `IMPL-02`; the phase machine
+        # compared the caller's spelling with the guide's and refused.
+        import re
+
+        for path in self.root.rglob("*.md"):
+            if ".git" in path.parts:
+                continue
+            text = path.read_text(encoding="utf-8")
+            padded = re.sub(r"IMPL-([12])\b", r"IMPL-0\1", text)
+            if padded != text:
+                path.write_text(padded, encoding="utf-8")
+        self.commit()
+        from tools import round_evidence
+
+        for cards in (["IMPL-2"], ["IMPL-02"]):
+            with (
+                self.subTest(cards=cards),
+                patch.object(subject, "validate_record_bytes", return_value=[]),
+            ):
+                repaired = round_evidence.repair_preflight(
+                    self.root.resolve(),
+                    self.guide,
+                    self.verification,
+                    self.ledger,
+                    None,
+                    cards,
+                )
+                self.assertEqual(
+                    (True, [f"{self.guide}#IMPL-02"]),
+                    (repaired["launch_admitted"], repaired["attempted_cards"]),
+                )
+
     def test_ordinary_iv_with_nonexistent_card_still_refuses_resume(self) -> None:
         report = self.root / self.verification
         report.write_text(

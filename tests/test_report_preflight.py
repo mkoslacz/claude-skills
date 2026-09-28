@@ -233,6 +233,56 @@ class VerifierReadinessTests(unittest.TestCase):
         )
         self.assertNotIn("verified", self.text)
 
+    def test_a_zero_padded_card_is_one_card_to_the_readiness_reader(self):
+        # Zero padding is not identity: a reading named `#IMPL-1` belongs to the
+        # Card results row `#IMPL-01`, and a heading `### IMPL-1` records it.
+        padded = self.CARD.replace("IMPL-88", "IMPL-01")
+        plain = self.CARD.replace("IMPL-88", "IMPL-1")
+        self.guide = self.guide.replace("IMPL-88", "IMPL-01")
+        report = self.text.replace(f"`{self.CARD}`", f"`{padded}`")
+        cases = (
+            (
+                "padded reading",
+                report.replace("### IMPL-88", "### IMPL-01"),
+                padded,
+                [],
+            ),
+            ("plain reading", report.replace("### IMPL-88", "### IMPL-01"), plain, []),
+            ("plain heading", report.replace("### IMPL-88", "### IMPL-1"), padded, []),
+            (
+                "missing recording",
+                report.split("### IMPL-88")[0],
+                plain,
+                [f"missing required recording for {padded}: {self.COMMAND}"],
+            ),
+            (
+                "another card",
+                report.replace("### IMPL-88", "### IMPL-01"),
+                self.CARD.replace("IMPL-88", "IMPL-3"),
+                [
+                    "required reading card is outside Card results: "
+                    + self.CARD.replace("IMPL-88", "IMPL-3")
+                ],
+            ),
+        )
+        for name, text, card, expected in cases:
+            with self.subTest(case=name):
+                if text != self.text:
+                    self.rewrite_report(text)
+                self.ready["required_readings"] = [
+                    {"card": card, "command": self.COMMAND, "result": self.RESULT}
+                ]
+                self.assertEqual(expected, self.errors())
+        rows = f"| `{self.CARD.replace('IMPL-88', 'IMPL-02')}` | implemented | x |"
+        self.rewrite_report(
+            report.replace("\n\n### IMPL-88", f"\n{rows}\n\n### IMPL-01")
+        )
+        self.ready["required_readings"] = []
+        self.assertEqual(
+            ["before-verifier writer provenance: missing card receipts: IMPL-2"],
+            self.errors(),
+        )
+
     def test_one_of_six_card_receipts_refuses_even_without_reading_obligations(self):
         rows = "\n".join(
             f"| `{self.CARD.replace('IMPL-88', f'IMPL-{number}')}` | failed | needs repair |"

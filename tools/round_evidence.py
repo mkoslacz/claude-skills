@@ -1917,7 +1917,7 @@ def repair_feasibility(
                 "repair cards contain duplicates or unknown guide cards"
             )
         if any(
-            "#" in value and value != known[card]
+            "#" in value and value.rpartition("#")[0] != known[card].rpartition("#")[0]
             for value, card in zip(values, normalized, strict=True)
         ):
             raise RoundEvidenceError("repair cards name a different guide")
@@ -1925,6 +1925,11 @@ def repair_feasibility(
 
     launched = exact_selection(cards)
     selected = exact_selection(attempt_cards) if attempt_cards is not None else launched
+    # The guide's own spelling of each card (`#IMPL-01` or `#IMPL-1`).
+    known_cards = {
+        tier.normalise_card(card.key.rpartition("#")[2]): card.key
+        for card in guide.cards
+    }
     if not launched <= selected:
         raise RoundEvidenceError("worker cards escape the admitted attempt")
     for correction in corrections:
@@ -1938,7 +1943,7 @@ def repair_feasibility(
                 None,
             )
             if owner is None or not any(
-                f"{guide.ref_path}#{tier.normalise_card(card)}" in selected
+                known_cards.get(tier.normalise_card(card)) in selected
                 for card in owner.cards
             ):
                 raise RoundEvidenceError(
@@ -1991,8 +1996,19 @@ def repair_preflight(
         root, guide, verification, supplement, cards, recheck_readers=recheck_readers
     )
     contract = round_close._phase_contract()
+    # The phase machine keys cards by the guide's own spelling (`#IMPL-01`), so
+    # an admitted `IMPL-1` is translated through the guide, never retyped.
+    from tools.report_preflight import _guard
+
+    spelled = {
+        tier.normalise_card(card.key.rpartition("#")[2]): card.key.rpartition("#")[2]
+        for card in _guard().parse_artifact(root, root / guide).cards
+    }
     selected = frozenset(
-        f"{round_close.canonical_ref(guide)}#{card.rpartition('#')[2]}"
+        f"{round_close.canonical_ref(guide)}#"
+        + spelled.get(
+            tier.normalise_card(card.rpartition("#")[2]), card.rpartition("#")[2]
+        )
         for card in cards
     )
     blocked = machine.begin_implementation_attempt(

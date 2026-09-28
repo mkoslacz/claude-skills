@@ -358,3 +358,46 @@ class HistoricalAdjudicationClosureTests(_FindingGuardSupport, unittest.TestCase
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PaddedHistoricalRepairTests(unittest.TestCase):
+    """A historical-closure repair on a guide spelling its cards `IMPL-01`."""
+
+    def test_either_spelling_of_the_owner_card_admits_the_repair(self) -> None:
+        fixture = HistoricalReaderCorrectionTests(
+            "test_exact_original_source_and_closure_survive_reader_only_projection"
+        )
+        write = fixture.write
+
+        def padded(path: str, text: str) -> None:
+            if path == "docs/impl-guides/recovery-impl-guide-20260923-1000.md":
+                text = text.replace("IMPL-108", "IMPL-01")
+            write(path, text)
+
+        fixture.write = padded  # type: ignore[method-assign]
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        root = fixture.root.resolve()
+        for cards in (
+            ["IMPL-1"],
+            ["IMPL-01"],
+            [f"{fixture.current}#IMPL-1"],
+            [f"{fixture.current}#IMPL-01"],
+        ):
+            with self.subTest(cards=cards):
+                rows = evidence.repair_feasibility(
+                    root, fixture.current, fixture.feedback, fixture.SUPPLEMENT, cards
+                )
+                self.assertEqual(
+                    [fixture.closure], [row["historical_closure"] for row in rows]
+                )
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "repair cards name a different guide"
+        ):
+            evidence.repair_feasibility(
+                root,
+                fixture.current,
+                fixture.feedback,
+                fixture.SUPPLEMENT,
+                [f"{fixture.ORIGINAL}#IMPL-1"],
+            )

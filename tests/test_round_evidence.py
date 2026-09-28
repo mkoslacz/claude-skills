@@ -158,6 +158,96 @@ class RoundEvidenceTests(unittest.TestCase):
             ["worker:B"],
         )
 
+    def test_a_padded_guide_selects_declares_and_collects_one_card_per_id(
+        self,
+    ) -> None:
+        # DIX's guide spells its cards `IMPL-01`; an admission may name `IMPL-2`.
+        # Zero padding is not identity: every public boundary reads one card.
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(
+            guide(("Agent 1", "IMPL-01", "a.py"), ("Agent 2", "IMPL-02", "b.py"))
+        )
+        call = {
+            "agent": "Agent 2",
+            "runtime": "claude",
+            "record": "agent-2.jsonl",
+            "arguments": {"model": "claude-opus-5", "effort": "medium"},
+        }
+        declared = [
+            evidence.declare(
+                plan, 1, [call], Path(self.directory.name) / f"{cards}.json", [cards]
+            )["agents"]
+            for cards in ("IMPL-02", "IMPL-2")
+        ]
+        self.assertEqual(
+            [["Agent 2"], ["Agent 2"]],
+            [[entry["agent"] for entry in agents] for agents in declared],
+        )
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, r"outside wave 1: \['IMPL-9'\]"
+        ):
+            evidence.declare(
+                plan, 1, [call], Path(self.directory.name) / "d.json", ["IMPL-09"]
+            )
+        (self.root / "b.py").write_text("B")
+        head = self.commit("B")
+        snapshot = self.capture(agent="Agent 2", owner="worker:B")
+        rounds = [
+            evidence.generate_round(
+                self.root, plan.read_text(), 1, [snapshot], head, [cards]
+            )
+            for cards in ("IMPL-02", "IMPL-2")
+        ]
+        self.assertEqual(
+            [
+                (sorted(result), [w["cards"] for w in result["manifest"]["workers"]])
+                for result in rounds
+            ],
+            [(["manifest", "receipts", "terminal_records", "writers"], [["IMPL-2"]])]
+            * 2,
+        )
+        for required in (["IMPL-02"], ["IMPL-2"]):
+            evidence.admitted_probe(self.root, rounds[0], head, required_cards=required)
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "missing card receipts: IMPL-1"
+        ):
+            evidence.admitted_probe(
+                self.root, rounds[0], head, required_cards=["IMPL-01", "IMPL-02"]
+            )
+        snapshot_path = Path(self.directory.name) / "b.json"
+        snapshot_path.write_text(json.dumps(snapshot))
+        collected = []
+        for cards in ("IMPL-02", "IMPL-2"):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                status = evidence.main(
+                    [
+                        "collect",
+                        "--root",
+                        str(self.root),
+                        "--guide",
+                        str(plan),
+                        "--wave",
+                        "1",
+                        "--cards",
+                        cards,
+                        "--capture",
+                        str(snapshot_path),
+                        "--admitted-head",
+                        head,
+                    ]
+                )
+            self.assertEqual(0, status)
+            collected.append(json.loads(output.getvalue()))
+        self.assertEqual(
+            [["worker:B"], ["worker:B"]],
+            [
+                [w["owner"] for w in result["manifest"]["workers"]]
+                for result in collected
+            ],
+        )
+        self.assertEqual(sorted(collected[0]), sorted(collected[1]))
+
     def test_incomplete_launch_refusal_names_cards_repair(self) -> None:
         plan = Path(self.directory.name) / "guide.md"
         plan.write_text(

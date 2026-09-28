@@ -90,5 +90,7 @@ With the repair branch's toolkit, never against the live checkout:
 - The integration checkpoint reserved one `kind: integration` row.
 - Preparing an already reserved dispatch refused (`dispatch already reserved`).
 
-Launch, `collect`, `gate-run`, the report and the verification need real agents and were not run;
-nor was `collect` with zero-padded card ids.
+Launch, `collect` over real writer records, `gate-run`, the report and the verification need real
+agents and were not run here. `collect` and verifier readiness with zero-padded card ids are covered
+by deterministic fixture tests in the toolkit (`tests/test_round_evidence.py`,
+`tests/test_report_preflight.py`); those tests are not a DIX execution.

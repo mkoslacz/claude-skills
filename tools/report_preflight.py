@@ -1003,6 +1003,14 @@ def _line(value: object) -> str:
     return value
 
 
+def _card_key(ref: str) -> str:
+    """A card ref with its id in the plan's spelling: `…#IMPL-01` is `…#IMPL-1`."""
+
+    path, hash_, card = ref.rpartition("#")
+    match = re.fullmatch(r"IMPL-0*(\d+)", card)
+    return f"{path}#IMPL-{int(match.group(1))}" if hash_ and match else ref
+
+
 def verifier_readiness_errors(
     text: str, *, root: Path, artifact_path: str, readiness: Mapping[str, Any]
 ) -> list[str]:
@@ -1118,6 +1126,9 @@ def verifier_readiness_errors(
         if table_rows and "Evidence" in table_rows[0]
         else None
     )
+    # Zero padding is not identity (`tier_honouring.normalise_card`): a reading
+    # named `…#IMPL-1` belongs to the Card results row `…#IMPL-01`.
+    results = {_card_key(ref): ref for ref in artifact.results}
     seen: set[tuple[str, str]] = set()
     for row in required:
         if not isinstance(row, Mapping) or set(row) != {"card", "command", "result"}:
@@ -1131,9 +1142,10 @@ def verifier_readiness_errors(
             errors.append("required reading fields must be nonempty strings")
             continue
         card = canonical(card)
-        if card not in artifact.results:
+        if _card_key(card) not in results:
             errors.append(f"required reading card is outside Card results: {card}")
             continue
+        card = results[_card_key(card)]
         if (card, command) in seen:
             errors.append(f"duplicate required reading: {card}: {command}")
         seen.add((card, command))
@@ -1144,9 +1156,15 @@ def verifier_readiness_errors(
             for row in table_rows[1:]
             if evidence_column is not None
             and len(row) > evidence_column
-            and canonical(row[0].strip("`")) == card
+            and _card_key(canonical(row[0].strip("`"))) == _card_key(card)
         ]
         card_id = card.rsplit("#", 1)[-1]
+        padded = re.fullmatch(r"IMPL-0*(\d+)", card_id)
+        heading = (
+            rf"IMPL-0*{int(padded.group(1))}(?:\b|$)"
+            if padded
+            else rf"{re.escape(card_id)}(?:\b|$)"
+        )
         for index, token in enumerate(tokens):
             if (
                 token.type != "heading_open"
@@ -1156,7 +1174,7 @@ def verifier_readiness_errors(
             ):
                 continue
             title = tokens[index + 1].content
-            if not re.match(rf"{re.escape(card_id)}(?:\b|$)", title):
+            if not re.match(heading, title):
                 continue
             end = len(source_lines)
             for following in tokens[index + 2 :]:
