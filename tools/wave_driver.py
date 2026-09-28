@@ -312,21 +312,36 @@ def read_wave_agents(
 
 
 def card_blocks(guide: str) -> dict[str, str]:
-    """Every `### IMPL-nn` card of *guide*, keyed by its identifier."""
+    """Every `### IMPL-nn` card of *guide*, keyed by its identifier.
+
+    Keys use the plan's spelling (`tier.normalise_card`): a guide heading
+    `### IMPL-01:` and an agent line naming `IMPL-01` are the plan's `IMPL-1`,
+    because zero padding is not identity.
+    """
 
     blocks: dict[str, str] = {}
     for match in CARD_BLOCK.finditer(guide):
-        blocks[match.group(1)] = match.group(0).rstrip() + "\n"
+        blocks[_card_key(match.group(1), blocks)] = match.group(0).rstrip() + "\n"
     return blocks
 
 
-def card_headings(guide: str) -> dict[str, str]:
-    """Each card's identifier and the heading text the guide gives it."""
+def _card_key(identifier: str, seen: Mapping[str, str]) -> str:
+    key = tier.normalise_card(identifier)
+    if key in seen:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_CARDS: the guide carries {identifier} and another "
+            f"heading that is also {key}"
+        )
+    return key
 
-    return {
-        match.group(1): " ".join(match.group(2).split())
-        for match in CARD_HEADING.finditer(guide)
-    }
+
+def card_headings(guide: str) -> dict[str, str]:
+    """Each card's identifier, in the plan's spelling, and its heading text."""
+
+    headings: dict[str, str] = {}
+    for match in CARD_HEADING.finditer(guide):
+        headings[_card_key(match.group(1), headings)] = " ".join(match.group(2).split())
+    return headings
 
 
 def repeated_card_headings(
@@ -370,7 +385,9 @@ def hazards_section(guide: str) -> str:
 # --- the launch pair ------------------------------------------------------------------
 
 
-def advisory_claude_routes(contract: str) -> dict[str, tuple[tuple[str, str], ...]]:
+def advisory_claude_routes(
+    contract: str,
+) -> dict[str, tuple[tuple[str, str | None], ...]]:
     """Each tier's ordered `(model, effort)` arms, read from the contract itself.
 
     The model half is the canonical transcript identifier the Claude adapter
@@ -379,22 +396,23 @@ def advisory_claude_routes(contract: str) -> dict[str, tuple[tuple[str, str], ..
     keeps no translation table.
 
     This is a card-wave projection of the shared column: each rung's first-listed
-    arm, stopping at the first one that names no effort.  The `economy` row's
-    Haiku takes no effort parameter, and a card-wave pair must carry one, so that
-    tier still resolves to no pair here; a cardless agent resolves it through
-    `tools/launch_preconditions.py rung` instead.
+    arm, stopping at the first one the column's grammar cannot read.  An arm the
+    table marks as taking no effort (the `economy` row's Haiku) carries ``None``:
+    that absence is the model's own interface, carried through prepare, the
+    launch arguments, the declaration and the tier comparison, never an effort
+    left out.
     """
 
     try:
         column = advisory_claude_column(contract)
     except AdvisoryTableError as error:
         raise WaveDriverError(f"WAVE_DRIVER_TIER: {error}") from error
-    routes: dict[str, tuple[tuple[str, str], ...]] = {}
+    routes: dict[str, tuple[tuple[str, str | None], ...]] = {}
     for name, rungs in column.items():
-        arms: list[tuple[str, str]] = []
+        arms: list[tuple[str, str | None]] = []
         for alternatives in rungs:
             first = alternatives[0]
-            if first is None or first.effort is None:
+            if first is None:
                 break
             arms.append((first.model, first.effort))
         routes[name] = tuple(arms)
@@ -402,21 +420,44 @@ def advisory_claude_routes(contract: str) -> dict[str, tuple[tuple[str, str], ..
 
 
 def resolve_launch_pair(
-    assigned_tier: str, profile: str, *, toolkit: Path
-) -> tuple[str, str]:
-    """The canonical model and effort one plan tier and start profile resolve to."""
+    assigned_tier: str, profile: str, *, toolkit: Path, alternative: bool = False
+) -> tuple[str, str | None]:
+    """The canonical model and effort one plan tier and start profile resolve to.
+
+    ``alternative`` takes the rung's second-listed combination, which the
+    contract admits only for a named reason the caller records.
+    """
 
     contract = toolkit / RUNTIME_CONTRACT_RELATIVE
     try:
         text = contract.read_text(encoding="utf-8")
     except OSError as error:
         raise WaveDriverError(f"WAVE_DRIVER_TIER: {error}") from error
+    if alternative:
+        try:
+            rungs = advisory_claude_column(text).get(assigned_tier, ())
+        except AdvisoryTableError as error:
+            raise WaveDriverError(f"WAVE_DRIVER_TIER: {error}") from error
+        position = LAUNCH_PROFILE_ARMS.get(profile)
+        if (
+            position is None
+            or len(rungs) <= position
+            or len(rungs[position]) < 2
+            or rungs[position][1] is None
+        ):
+            raise WaveDriverError(
+                f"WAVE_DRIVER_TIER: the advisory table lists no second combination "
+                f"at {assigned_tier}/{profile}"
+            )
+        second = rungs[position][1]
+        assert second is not None
+        return second.model, second.effort
     arms = advisory_claude_routes(text).get(assigned_tier, ())
     index = LAUNCH_PROFILE_ARMS.get(profile)
     if index is None or len(arms) <= index:
         raise WaveDriverError(
-            f"WAVE_DRIVER_TIER: the advisory table names no {profile!r} arm with an "
-            f"effort for tier {assigned_tier!r}"
+            f"WAVE_DRIVER_TIER: the advisory table names no {profile!r} arm for "
+            f"tier {assigned_tier!r}"
         )
     return arms[index]
 
@@ -716,13 +757,14 @@ def render_launch_script(
     (`F-42`, `F-66`).  Nothing of a brief's body reaches this script.
     """
 
+    # A model that takes no effort is handed none: the key is absent, not null.
     entries = [
         {
             "label": agent["label"],
             "brief": agent["brief"],
             "prompt": agent["prompt"],
             "model": agent["alias"],
-            "effort": agent["effort"],
+            **({"effort": agent["effort"]} if agent["effort"] is not None else {}),
         }
         for agent in agents
     ]
@@ -754,7 +796,7 @@ def render_launch_script(
         + "    agent(entry.prompt, {\n"
         + "      label: entry.label,\n"
         + "      model: entry.model,\n"
-        + "      effort: entry.effort,\n"
+        + '      ...("effort" in entry ? { effort: entry.effort } : {}),\n'
         + f'      isolation: "{LAUNCH_ISOLATION}",\n'
         + "    }),\n"
         + "  ),\n"
@@ -778,11 +820,23 @@ def prepare(
     measurement_repairs: str | None = None,
     attempt_context: Path | None = None,
     native_capabilities: Path | None = None,
+    alternatives: Mapping[str, str] | None = None,
+    operator_pair: tuple[str, str | None, str] | None = None,
 ) -> dict[str, Any]:
-    """Render every artifact one launch consumes; launch nothing."""
+    """Render every artifact one launch consumes; launch nothing.
+
+    ``alternatives`` maps a tier to the named reason its agents take the rung's
+    second-listed combination; ``operator_pair`` is an operator directive
+    ``(model, effort, reason)`` every agent of the wave launches at. Either
+    reason travels with the call and the declaration.
+    """
 
     if FULL_SHA.fullmatch(base) is None:
         raise WaveDriverError("WAVE_DRIVER_BASE: base must be a full lowercase SHA")
+    if operator_pair is not None and alternatives:
+        raise WaveDriverError(
+            "WAVE_DRIVER_TIER: --operator-pair and --alternative are one choice"
+        )
     guide_path = guide if guide.is_absolute() else root / guide
     try:
         text = guide_path.read_text(encoding="utf-8")
@@ -809,6 +863,26 @@ def prepare(
             root, guide_path, measurement_repairs, verification
         )
     agents = read_wave_agents(text, wave, cards)
+    assigned = {agent.plan.assigned_tier for agent in agents}
+    unused = sorted(set(alternatives or {}) - assigned)
+    if unused:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_TIER: --alternative names {', '.join(unused)}, which no "
+            f"agent of wave {wave} is assigned"
+        )
+    if operator_pair is not None:
+        placed = _pair_rungs(toolkit, operator_pair[0], operator_pair[1])
+        for agent in agents:
+            floor = (
+                tier.TIER_WORDS.index(str(agent.plan.assigned_tier)),
+                tier.PROFILE_WORDS.index(agent.plan.start_profile),
+            )
+            if not any(rung >= floor for rung in placed):
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_TIER: --operator-pair {operator_pair[0]}:"
+                    f"{operator_pair[1] or ''} would launch {agent.label} below its "
+                    f"{agent.plan.assigned_tier}/{agent.plan.start_profile} rung"
+                )
 
     native = None
     native_pairs: dict[str, tuple[str, str]] = {}
@@ -885,12 +959,30 @@ def prepare(
         assigned_tier = agent.plan.assigned_tier
         if assigned_tier is None:  # pragma: no cover - read_wave_agents refuses first
             raise WaveDriverError(f"WAVE_DRIVER_TIER: {agent.label} has no tier")
+        chosen = (alternatives or {}).get(assigned_tier)
+        if native is not None and (chosen is not None or operator_pair is not None):
+            raise WaveDriverError(
+                "WAVE_DRIVER_TIER: a native Codex pair resolves through its catalogue; "
+                "--alternative and --operator-pair select a Claude combination"
+            )
         model, effort = (
             native_pairs[agent.plan.name]
             if native is not None
+            else (operator_pair[0], operator_pair[1])
+            if operator_pair is not None
             else resolve_launch_pair(
-                assigned_tier, agent.plan.start_profile, toolkit=toolkit
+                assigned_tier,
+                agent.plan.start_profile,
+                toolkit=toolkit,
+                alternative=chosen is not None,
             )
+        )
+        stated = (
+            f"{tier.OPERATOR_PAIR_REASON}{operator_pair[2]}"
+            if operator_pair is not None
+            else f"within-row alternative: {chosen}"
+            if chosen is not None
+            else None
         )
         record = records / f"{slug}.jsonl"
         rendered.append(
@@ -922,6 +1014,7 @@ def prepare(
                     "prompt": prompt,
                 },
                 "writer_dispatch": writer_dispatch(agent, brief_path, base),
+                **({"resolution_reason": stated} if stated is not None else {}),
                 "launcher": {
                     "tool": LAUNCH_TOOL,
                     "alias_passed_to_the_harness": model
@@ -1438,6 +1531,24 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         help="this Codex host's exposed native tool capabilities; selects native shared-workspace calls",
     )
+    render.add_argument(
+        "--alternative",
+        action="append",
+        default=[],
+        metavar="TIER=REASON",
+        help=(
+            "launch this tier's agents on its rung's second-listed combination, "
+            "for the named reason recorded with the call and the declaration"
+        ),
+    )
+    render.add_argument(
+        "--operator-pair",
+        metavar="MODEL:EFFORT=REASON",
+        help=(
+            "launch every agent of the wave at an operator directive's pair, one the "
+            "advisory Claude column lists, for the reason recorded with each call"
+        ),
+    )
     render.add_argument("--json", action="store_true")
 
     closing = commands.add_parser("close")
@@ -1476,6 +1587,89 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _alternatives(declared: Sequence[str]) -> dict[str, str]:
+    """`TIER=REASON` declarations, each tier once and each reason non-empty."""
+
+    chosen: dict[str, str] = {}
+    for item in declared:
+        tier_name, separator, reason = item.partition("=")
+        if not separator or not tier_name or not reason.strip():
+            raise WaveDriverError(
+                f"WAVE_DRIVER_TIER: --alternative takes TIER=REASON, not {item!r}"
+            )
+        if tier_name in chosen:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_TIER: --alternative names {tier_name!r} twice"
+            )
+        if tier_name not in tier.TIER_WORDS:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_TIER: --alternative names {tier_name!r}, not a plan tier"
+            )
+        chosen[tier_name] = reason.strip()
+    return chosen
+
+
+def _pair_rungs(toolkit: Path, model: str, effort: str | None) -> list[tuple[int, int]]:
+    """`(tier, profile)` positions of every rung whose combination is this pair."""
+
+    try:
+        column = advisory_claude_column(
+            (toolkit / RUNTIME_CONTRACT_RELATIVE).read_text(encoding="utf-8")
+        )
+    except (OSError, AdvisoryTableError) as error:
+        raise WaveDriverError(f"WAVE_DRIVER_TIER: {error}") from error
+    return [
+        (tier.TIER_WORDS.index(name), position)
+        for name, rungs in column.items()
+        if name in tier.TIER_WORDS
+        for position, alternatives in enumerate(rungs)
+        for arm in alternatives
+        if arm is not None
+        and arm.model == model
+        and (effort in arm.efforts if effort is not None else not arm.efforts)
+    ]
+
+
+def _operator_pair(
+    declared: str | None, toolkit: Path
+) -> tuple[str, str | None, str] | None:
+    """`MODEL:EFFORT=REASON`, admitted only as a combination the column lists.
+
+    The advisory Claude column is the only list of launchable pairs: a directive
+    names one of them (`claude-opus-5-5:max`), or an effortless model with an
+    empty effort (`claude-haiku-4-5-20251001:`), never a pair the table lacks.
+    """
+
+    if declared is None:
+        return None
+    pair, separator, reason = declared.partition("=")
+    model, colon, effort = pair.rpartition(":")
+    if not separator or not colon or not model or not reason.strip():
+        raise WaveDriverError(
+            f"WAVE_DRIVER_TIER: --operator-pair takes MODEL:EFFORT=REASON, not {declared!r}"
+        )
+    try:
+        column = advisory_claude_column(
+            (toolkit / RUNTIME_CONTRACT_RELATIVE).read_text(encoding="utf-8")
+        )
+    except (OSError, AdvisoryTableError) as error:
+        raise WaveDriverError(f"WAVE_DRIVER_TIER: {error}") from error
+    listed = {
+        (arm.model, candidate)
+        for rungs in column.values()
+        for alternatives in rungs
+        for arm in alternatives
+        if arm is not None
+        for candidate in (arm.efforts or ("",))
+    }
+    if (model, effort) not in listed:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_TIER: {model}:{effort} is no combination the advisory "
+            "Claude column lists"
+        )
+    return model, effort or None, reason.strip()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -1493,6 +1687,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 measurement_repairs=args.measurement_repairs,
                 attempt_context=args.attempt_context,
                 native_capabilities=args.native_capabilities,
+                alternatives=_alternatives(args.alternative),
+                operator_pair=_operator_pair(args.operator_pair, args.toolkit),
                 execution_budget=json.loads(args.execution_budget.read_text())
                 if args.execution_budget
                 else None,

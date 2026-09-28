@@ -279,7 +279,7 @@ def _advisory_codex_routes(contract: str) -> dict[str, tuple[str, ...]]:
 #: from it, and `rung` below resolves a cardless agent's launch from it.  One arm of
 #: a cell is a family and its version, then either the efforts it is read at or the
 #: contract's own mark that the model takes no effort at all — the `economy` row's
-#: first-listed arm, which the card-wave projection cannot carry and `rung` can.
+#: first-listed arm, which both readers carry with no effort half.
 CLAUDE_COLUMN = "claude family"
 EFFORTLESS_ARM_MARK = "no `effort` parameter"
 _CLAUDE_ARM = re.compile(r"([A-Z][A-Za-z]*)\s+(\d[\d.]*)")
@@ -321,6 +321,19 @@ def _claude_arm(text: str) -> ClaudeArm | None:
         return None
     family, version = head.groups()
     model = f"claude-{family.casefold()}-{version.replace('.', '-')}"
+    # A cell may name the exact transcript identifier (`claude-haiku-4-5-20251001`,
+    # a dated snapshot); it must extend the family and version the arm spells.
+    named = [
+        token for token in _BACKTICKED.findall(stripped) if token.startswith("claude-")
+    ]
+    if len(named) > 1 or (
+        named
+        and named[0] != model
+        and re.fullmatch(re.escape(model) + r"-\d{8}", named[0]) is None
+    ):
+        return None
+    if named:
+        model = named[0]
     efforts = _CLAUDE_ARM_EFFORTS.match(stripped, head.end())
     if efforts is not None:
         return ClaudeArm(model, tuple(_BACKTICKED.findall(efforts.group(1))))
@@ -1042,6 +1055,33 @@ def codex_launcher_main(argv: list[str] | None = None) -> int:
         return 1
 
 
+def advisory_model_takes_no_effort(model: str, contract: str | None = None) -> bool:
+    """Whether the advisory Claude column lists *model* only as taking no effort.
+
+    The table's own mark is the only source, never a model list written here: a
+    model the column never names, or names with an effort anywhere, is not
+    effortless, so a missing effort on it stays missing information.
+    """
+
+    try:
+        text = (
+            contract
+            if contract is not None
+            else RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
+        )
+        column = advisory_claude_column(text)
+    except (OSError, AdvisoryTableError):
+        return False
+    arms = [
+        arm
+        for rungs in column.values()
+        for alternatives in rungs
+        for arm in alternatives
+        if arm is not None and arm.model == model
+    ]
+    return bool(arms) and all(not arm.efforts for arm in arms)
+
+
 # --- the cardless rung ----------------------------------------------------------------
 
 #: `references/runtime-execution.md` Step 2 resolves a rung per launched agent from
@@ -1052,6 +1092,7 @@ def codex_launcher_main(argv: list[str] | None = None) -> int:
 #: `cardless-rung-v1` line and writes no file.
 CARDLESS_RUNG_SCHEMA = "cardless-rung-v1"
 RUNG_RUNTIME = "claude-code"
+CODEX_RUNG_RUNTIME = "codex"
 RUNG_SELECTORS = ("model", "model,effort")
 INTERFACE_LIMITATION = "the launch call carries no effort selector"
 _TASK_CLASS_SECTION = re.compile(
@@ -1070,8 +1111,33 @@ def _rung_refusal(code: str, detail: str) -> ValueError:
     return ValueError(f"{code}: {detail}")
 
 
-def _task_class_route(contract: str, task_class: str) -> tuple[str, str, str]:
-    """`(tier, profile, authority)` for one row of `## Task-class routing policy`."""
+@dataclass(frozen=True)
+class ClassRoute:
+    """One route a `## Task-class routing policy` row names.
+
+    ``variant`` is ``default`` for a row's plain route, the role word a route is
+    qualified by (`owner`, `runner`), or the tier of a conditional route; ``when``
+    carries that condition's own words.
+    """
+
+    variant: str
+    tier: str
+    profile: str
+    authority: str
+    when: str | None = None
+
+
+#: A conditional clause: `` `high` for architecture/security/lifecycle redesign``.
+_CONDITIONAL_CLAUSE = re.compile(r"`([^`]+)` for (.+?)\.?")
+#: A role clause written with a bare tier word: ``economy runner``.
+_BARE_ROLE_CLAUSE = re.compile(r"([a-z]+) ([a-z]+)\.?")
+#: "Economy never signs ... gate meaning": an economy route the row qualifies by
+#: role but gives no authority collects mechanics and owns no verdict.
+_ECONOMY_AUTHORITY = "evidence-only"
+
+
+def _task_class_routes(contract: str, task_class: str) -> tuple[ClassRoute, ...]:
+    """Every route one row of `## Task-class routing policy` names, in row order."""
 
     from tools import tier_honouring
 
@@ -1117,30 +1183,88 @@ def _task_class_route(contract: str, task_class: str) -> tuple[str, str, str]:
             "this resolver cannot see; its launch is admitted by "
             "`tools/protected_runtime_record.py --preflight`",
         )
-    # A row that qualifies its route by role (`economy runner; … owner`) or by a
-    # condition (`; `high` for …`) holds more than one route. Taking the first
-    # backticked pair would pick one silently.
-    others = [
-        token
-        for token in re.findall(r"`([^`]+)`", cell[route.end() :])
-        if _NEUTRAL_ROUTE.fullmatch(token)
-        and token.partition("/")[0] in tier_honouring.TIER_WORDS
-    ]
-    if route.start() or others:
-        raise _rung_refusal(
-            "RUNG_CLASS_CONDITIONAL",
-            f"{task_class!r} routes by role or condition ({cell}); this resolver "
-            "never picks one of its routes: resolve the agent under the task class "
-            "its role or condition names",
-        )
-    shape = _NEUTRAL_ROUTE.fullmatch(neutral)
-    if shape is None:
+
+    def shape(value: str) -> tuple[str, str]:
+        match = _NEUTRAL_ROUTE.fullmatch(value)
+        if match is None or match.group(1) not in tier_honouring.TIER_WORDS:
+            raise _rung_refusal(
+                "RUNG_UNPARSEABLE",
+                f"the routing row {task_class!r} names no tier in `{value}`",
+            )
+        return match.group(1), match.group(2) or "default"
+
+    routes: list[ClassRoute] = []
+    for clause in (part.strip() for part in cell.split(";")):
+        pair = _CLASS_ROUTE.match(clause)
+        if pair is not None:
+            role = re.fullmatch(r"\s+([a-z]+)", clause[pair.end() :])
+            routes.append(
+                ClassRoute(
+                    role.group(1) if role else "default",
+                    *shape(pair.group(1)),
+                    pair.group(2),
+                )
+            )
+            continue
+        condition = _CONDITIONAL_CLAUSE.fullmatch(clause)
+        if condition is not None and routes:
+            tier, profile = shape(condition.group(1))
+            routes.append(
+                ClassRoute(tier, tier, profile, routes[0].authority, condition.group(2))
+            )
+            continue
+        bare = _BARE_ROLE_CLAUSE.fullmatch(clause)
+        if bare is not None and bare.group(1) == "economy":
+            routes.append(
+                ClassRoute(bare.group(2), "economy", "default", _ECONOMY_AUTHORITY)
+            )
+            continue
+        # Prose may follow a route; a clause naming a route none of the three
+        # grammars reads would otherwise vanish and leave one route standing.
+        if "`" in clause or clause.split(" ", 1)[0] in tier_honouring.TIER_WORDS:
+            raise _rung_refusal(
+                "RUNG_UNPARSEABLE",
+                f"the routing row {task_class!r} names a route this resolver cannot "
+                f"read: {clause!r}",
+            )
+    names = [candidate.variant for candidate in routes]
+    if len(set(names)) != len(names):
         raise _rung_refusal(
             "RUNG_UNPARSEABLE",
-            f"the routing row {task_class!r} names no tier in `{neutral}`",
+            f"the routing row {task_class!r} names one variant twice: {names}",
         )
-    tier, profile = shape.groups()
-    return tier, profile or "default", authority
+    return tuple(routes)
+
+
+def _select_route(
+    task_class: str, routes: Sequence[ClassRoute], variant: str | None
+) -> ClassRoute:
+    """The route this agent takes; a row naming several needs `--variant`.
+
+    A role or a condition is the orchestrator's knowledge of the agent, never
+    the resolver's guess: taking a row's first route would run an owner as its
+    runner, or an architecture redesign at the ordinary planning rung.
+    """
+
+    if len(routes) == 1 and variant in (None, routes[0].variant):
+        return routes[0]
+    offered = " or ".join(
+        f"--variant {route.variant} (`{route.tier}/{route.profile}`, "
+        f"`{route.authority}`" + (f", for {route.when})" if route.when else ")")
+        for route in routes
+    )
+    if variant is None:
+        raise _rung_refusal(
+            "RUNG_VARIANT_REQUIRED",
+            f"{task_class!r} names {len(routes)} routes by role or condition; pass "
+            f"{offered}",
+        )
+    chosen = [route for route in routes if route.variant == variant]
+    if not chosen:
+        raise _rung_refusal(
+            "RUNG_VARIANT_UNKNOWN", f"{task_class!r} takes {offered}, not {variant!r}"
+        )
+    return chosen[0]
 
 
 def _calibrated_rungs(
@@ -1173,8 +1297,15 @@ def resolve_cardless_rung(
     alternative: bool = False,
     reason: str | None = None,
     accept_uplift: str | None = None,
+    variant: str | None = None,
+    catalogue: Path | None = None,
 ) -> dict[str, Any]:
     """The `cardless-rung-v1` record, or a `ValueError` naming the refusal.
+
+    A Claude agent resolves from the advisory Claude column; a Codex agent from
+    the same row's route through ``resolve_codex_pair`` over the live catalogue
+    ``catalogue`` names. A row naming several routes resolves the one
+    ``variant`` selects.
 
     ``selectors`` is what Step 1's live enumeration found the chosen launch call
     carrying.  Where it carries no effort and the resolved model takes one, the
@@ -1186,14 +1317,7 @@ def resolve_cardless_rung(
 
     from tools import tier_honouring, wave_driver
 
-    if runtime != RUNG_RUNTIME:
-        if runtime == "codex":
-            raise _rung_refusal(
-                "RUNG_RUNTIME",
-                "a Codex agent resolves through its live model/list: "
-                "`tools/launch_preconditions.py::resolve_codex_pair`, and "
-                "`--task-class probe` on the `tools/codex` launch route for a probe",
-            )
+    if runtime not in (RUNG_RUNTIME, CODEX_RUNG_RUNTIME):
         raise _rung_refusal(
             "RUNG_RUNTIME",
             f"the advisory table has no column for runtime {runtime!r}; Step 2 "
@@ -1204,7 +1328,14 @@ def resolve_cardless_rung(
         raise _rung_refusal(
             "RUNG_SELECTORS", f"expected one of {', '.join(RUNG_SELECTORS)}"
         )
-    tier, profile, authority = _task_class_route(contract, task_class)
+    routes = _task_class_routes(contract, task_class)
+    route = _select_route(task_class, routes, variant)
+    tier, profile, authority = route.tier, route.profile, route.authority
+    chosen = (
+        {"variant": route.variant, **({"condition": route.when} if route.when else {})}
+        if len(routes) > 1
+        else {}
+    )
     for flag, value in (
         ("--operator-pair", operator_pair),
         ("--alternative", True if alternative else None),
@@ -1217,11 +1348,60 @@ def resolve_cardless_rung(
         raise _rung_refusal(
             "RUNG_REASON_REQUIRED", "--accept-uplift needs a non-empty reason"
         )
+    profiles = tier_honouring.PROFILE_WORDS
+
+    def strength(label: str) -> tuple[int, int]:
+        rung_tier, _, rung_profile = label.partition("/")
+        if rung_tier not in tier_honouring.TIER_WORDS:
+            raise _rung_refusal(
+                "RUNG_UNPARSEABLE", f"tier {rung_tier!r} is not a plan tier word"
+            )
+        return (
+            tier_honouring.TIER_WORDS.index(rung_tier),
+            profiles.index(rung_profile),
+        )
+
+    def meets_route(placed: Sequence[str], pair: str) -> None:
+        """A `final` route never takes an operator pair below or beside it."""
+
+        if authority != "final":
+            return
+        if not placed:
+            raise _rung_refusal(
+                "RUNG_OPERATOR_UNPLACED",
+                f"{task_class!r} is `final` at {tier}/{profile}, and {pair} is no "
+                "calibrated rung, so nothing shows it meets that route",
+            )
+        if max(strength(label) for label in placed) < strength(f"{tier}/{profile}"):
+            raise _rung_refusal(
+                "RUNG_OPERATOR_BELOW",
+                f"{task_class!r} is `final` at {tier}/{profile}; {pair} equals "
+                f"{', '.join(placed)}, below that route",
+            )
+
+    if runtime == CODEX_RUNG_RUNTIME:
+        if session_effort is not None or accept_uplift is not None:
+            raise _rung_refusal(
+                "RUNG_SELECTORS",
+                "--session-effort and --accept-uplift describe a Claude model-only "
+                "call; a Codex launch pins its own effort",
+            )
+        return _codex_rung(
+            contract,
+            task_class=task_class,
+            route=route,
+            chosen=chosen,
+            selectors=selectors,
+            catalogue=catalogue,
+            operator_pair=operator_pair,
+            alternative=alternative,
+            reason=reason,
+            meets_route=meets_route,
+        )
     try:
         column = advisory_claude_column(contract)
     except AdvisoryTableError as error:
         raise _rung_refusal("RUNG_UNPARSEABLE", str(error)) from error
-    profiles = tier_honouring.PROFILE_WORDS
     rungs = column.get(tier, ())
     if profile not in profiles or len(rungs) <= profiles.index(profile):
         raise _rung_refusal(
@@ -1237,7 +1417,9 @@ def resolve_cardless_rung(
                 "RUNG_OPERATOR_PAIR", f"expected MODEL:EFFORT, not {operator_pair!r}"
             )
         arm: ClaudeArm | None = ClaudeArm(model, (effort,))
-        baseline = _calibrated_rungs(column, profiles, model, effort) or baseline
+        placed = _calibrated_rungs(column, profiles, model, effort)
+        meets_route(placed, f"{model}/{effort}")
+        baseline = placed or baseline
     else:
         index = 1 if alternative else 0
         if len(alternatives) <= index:
@@ -1274,6 +1456,7 @@ def resolve_cardless_rung(
         "source": "contract" if operator_pair is None else "operator",
         "resolved": {"model": arm.model, "effort": arm.effort},
         "arguments": arguments,
+        **chosen,
     }
     if operator_pair is not None or alternative:
         record["reason"] = reason
@@ -1289,18 +1472,6 @@ def resolve_cardless_rung(
             "when it cannot be observed) or launch on a call carrying an effort",
         )
     actual = _calibrated_rungs(column, profiles, arm.model, session_effort)
-
-    def strength(label: str) -> tuple[int, int]:
-        rung_tier, _, rung_profile = label.partition("/")
-        if rung_tier not in tier_honouring.TIER_WORDS:
-            raise _rung_refusal(
-                "RUNG_UNPARSEABLE", f"tier {rung_tier!r} is not a plan tier word"
-            )
-        return (
-            tier_honouring.TIER_WORDS.index(rung_tier),
-            profiles.index(rung_profile),
-        )
-
     floor = max(strength(rung) for rung in baseline)
     stronger = [label for label in actual if strength(label) > floor]
     record.update(
@@ -1356,12 +1527,134 @@ def resolve_cardless_rung(
     return record
 
 
+def _codex_rung(
+    contract: str,
+    *,
+    task_class: str,
+    route: ClassRoute,
+    chosen: Mapping[str, str],
+    selectors: str,
+    catalogue: Path | None,
+    operator_pair: str | None,
+    alternative: bool,
+    reason: str | None,
+    meets_route: Any,
+) -> dict[str, Any]:
+    """A Codex agent's rung: the row's route through ``resolve_codex_pair``.
+
+    The catalogue is the live evidence `resolve_codex_pair` already requires: the
+    `codex-preflight` output (CLI transport) or the host's native `spawn_agent`
+    capabilities (native transport). A Codex launch always pins its effort.
+    """
+
+    from tools import codex_native, tier_honouring
+
+    if selectors != "model,effort":
+        raise _rung_refusal(
+            "RUNG_SELECTORS",
+            "a Codex launch pins its model and reasoning effort; pass "
+            "--selectors model,effort",
+        )
+    if alternative:
+        raise _rung_refusal(
+            "RUNG_ALTERNATIVE",
+            "a Codex rung resolves its profile's arm through the live catalogue; "
+            "there is no second combination to pick",
+        )
+    if catalogue is None:
+        raise _rung_refusal(
+            "RUNG_CATALOGUE",
+            "a Codex agent resolves against its live catalogue: pass --catalogue "
+            "with `launch_preconditions.py codex-preflight` output (CLI) or the "
+            "host's native spawn_agent capabilities (native)",
+        )
+    try:
+        data = json.loads(catalogue.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise _rung_refusal("RUNG_CATALOGUE", f"unreadable: {error}") from error
+    version = ""
+    listing: Any
+    if isinstance(data, Mapping) and data.get("schema") == codex_native.SCHEMA:
+        transport, listing = "native", codex_native.capabilities(catalogue)
+    elif isinstance(data, Mapping) and data.get("status") == "ready":
+        transport, listing = "cli", data.get("catalogue")
+        version = str(data.get("version") or "")
+    else:
+        raise _rung_refusal(
+            "RUNG_CATALOGUE",
+            "expected `codex-preflight` output or native spawn_agent capabilities",
+        )
+    if not isinstance(listing, Mapping):
+        raise _rung_refusal("RUNG_CATALOGUE", "the catalogue is unreadable")
+    source = "contract"
+    if operator_pair is None:
+        model, effort = resolve_codex_pair(
+            route.tier, route.profile, listing, transport=transport
+        )
+        if transport == "cli":
+            # The same availability and minimum-version check a launch runs.
+            codex_preflight(version, listing, model, effort)
+    else:
+        model, separator, effort = operator_pair.rpartition(":")
+        if not separator or not model or not effort:
+            raise _rung_refusal(
+                "RUNG_OPERATOR_PAIR", f"expected MODEL:EFFORT, not {operator_pair!r}"
+            )
+        if transport == "native":
+            efforts = listing.get("models", {}).get(model)
+            if not isinstance(efforts, list) or effort not in efforts:
+                raise _rung_refusal(
+                    "RUNG_OPERATOR_PAIR",
+                    f"{model}/{effort} is not offered by the native catalogue",
+                )
+        else:
+            codex_preflight(version, listing, model, effort)
+        # Codex calibration is a model per tier/profile at its strongest effort.
+        placed = []
+        for rung_tier, models in _advisory_codex_routes(contract).items():
+            for rung_profile, candidate in zip(
+                tier_honouring.PROFILE_WORDS, models, strict=False
+            ):
+                if candidate == model and (model, effort) == resolve_codex_pair(
+                    rung_tier, rung_profile, listing, transport=transport
+                ):
+                    placed.append(f"{rung_tier}/{rung_profile}")
+        meets_route(placed, f"{model}/{effort}")
+        source = "operator"
+    record: dict[str, Any] = {
+        "schema": CARDLESS_RUNG_SCHEMA,
+        "task_class": task_class,
+        "authority": route.authority,
+        "tier": route.tier,
+        "profile": route.profile,
+        "runtime": CODEX_RUNG_RUNTIME,
+        "transport": transport,
+        "selectors": selectors.split(","),
+        "source": source,
+        "resolved": {"model": model, "effort": effort},
+        "arguments": {"model": model, "reasoning_effort": effort},
+        **chosen,
+    }
+    if operator_pair is not None:
+        record["reason"] = reason
+    if transport == "cli":
+        # Availability is re-read live immediately before dispatch.
+        record["dispatch_recheck"] = [
+            "codex-preflight",
+            "--model",
+            model,
+            "--effort",
+            effort,
+        ]
+    return record
+
+
 def _rung_main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="launch_preconditions.py rung",
         description=(
-            "Resolve a cardless agent's Claude launch from its task class before "
-            "launch; prints one cardless-rung-v1 JSON line and writes no file."
+            "Resolve a cardless agent's Claude or Codex launch from its task class "
+            "before launch; prints one cardless-rung-v1 JSON line and writes no file."
         ),
     )
     parser.add_argument(
@@ -1370,7 +1663,24 @@ def _rung_main(argv: list[str]) -> int:
         help="the exact row name of `## Task-class routing policy`",
     )
     parser.add_argument(
-        "--runtime", required=True, help=f"the execution runtime; {RUNG_RUNTIME}"
+        "--runtime",
+        required=True,
+        help=f"the execution runtime: {RUNG_RUNTIME} or {CODEX_RUNG_RUNTIME}",
+    )
+    parser.add_argument(
+        "--variant",
+        help=(
+            "which route a row naming several takes: its role (`runner`, `owner`) "
+            "or its condition (`high`), or `default` for the row's plain route"
+        ),
+    )
+    parser.add_argument(
+        "--catalogue",
+        type=Path,
+        help=(
+            "codex only: `codex-preflight` output or native spawn_agent "
+            "capabilities the pair is resolved against"
+        ),
     )
     parser.add_argument(
         "--selectors",
@@ -1416,6 +1726,8 @@ def _rung_main(argv: list[str]) -> int:
             alternative=args.alternative,
             reason=args.reason,
             accept_uplift=args.accept_uplift,
+            variant=args.variant,
+            catalogue=args.catalogue,
         )
     except OSError as error:
         print(f"RUNG_UNPARSEABLE: {error}", file=sys.stderr)

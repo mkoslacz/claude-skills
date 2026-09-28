@@ -7335,7 +7335,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         codex = economy[header.index("GPT-6 family ($/MTok in/out)")]
         self.assertEqual(
             claude,
-            "Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low`",
+            "Haiku 4.5 ($1/$5; `claude-haiku-4-5-20251001`) — **no `effort` parameter; "
+            "sending one errors** — or Sonnet 5 at `low`",
         )
         self.assertEqual(codex, "Luna at its strongest accepted effort ($0.10/$0.50)")
         self.assertNotRegex(codex, r"`(?:low|medium|high|xhigh|max)`")

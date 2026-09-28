@@ -130,6 +130,8 @@ UNASSIGNED = "unassigned"
 UNMATCHED = "unmatched"
 REFUSED = "refused"
 HALF_PAIR = "half-pair"
+#: The resolution reason `wave_driver.py prepare --operator-pair` declares.
+OPERATOR_PAIR_REASON = "operator pair: "
 
 EXIT_OK = 0
 EXIT_MISMATCH = 1
@@ -174,7 +176,7 @@ class LaunchRecord:
         absent = []
         if not self.model:
             absent.append("model")
-        if not self.effort:
+        if not self.effort and not (self.model and _effortless(self.model)):
             absent.append("effort")
         return tuple(absent)
 
@@ -500,7 +502,7 @@ class DeclaredResolution:
     assigned_tier: str
     start_profile: str
     model: str
-    effort: str
+    effort: str | None
     reason: str | None
 
 
@@ -551,6 +553,22 @@ def _required_text(entry: Mapping[str, Any], key: str, where: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise TierHonouringError(f"declared resolution {where} states no {key}")
     return value.strip()
+
+
+def _effortless(model: str) -> bool:
+    """The advisory column's own statement that *model* takes no effort."""
+
+    from tools.launch_preconditions import advisory_model_takes_no_effort
+
+    return advisory_model_takes_no_effort(model)
+
+
+def _declared_effort(entry: Mapping[str, Any], model: str, where: str) -> str | None:
+    """A declared effort, or ``None`` stated for a model that takes none."""
+
+    if entry.get("declared_effort") is None and _effortless(model):
+        return None
+    return _required_text(entry, "declared_effort", where)
 
 
 def read_declaration(path: Path) -> Declaration:
@@ -606,8 +624,8 @@ def read_declaration(path: Path) -> Declaration:
                 runtime=runtime.strip() if isinstance(runtime, str) else None,
                 assigned_tier=tier,
                 start_profile=profile,
-                model=_required_text(entry, "declared_model", agent),
-                effort=_required_text(entry, "declared_effort", agent),
+                model=(model := _required_text(entry, "declared_model", agent)),
+                effort=_declared_effort(entry, model, agent),
                 reason=reason.strip() if isinstance(reason, str) else None,
             )
         )
@@ -692,18 +710,24 @@ def _bind(
 
 
 def _collapse_mismatches(
-    rows: Sequence[Row], calibrated: frozenset[int] = frozenset()
+    rows: Sequence[Row],
+    calibrated: frozenset[int] = frozenset(),
+    directed: frozenset[int] = frozenset(),
 ) -> tuple[set[int], list[str]]:
     """Apply the plan's own distinctions, with no table of any kind.
 
     Equal pairs across different tiers require independent runtime calibration
-    for both rows. Absent that proof, retain the conservative collapse refusal.
+    for both rows, or an operator directive both declarations stated before
+    launch. Absent either, retain the conservative collapse refusal. A model
+    that takes no effort compares on its model with ``None`` as the effort.
     """
 
     comparable = [
         (index, row)
         for index, row in enumerate(rows)
-        if row.assigned_tier is not None and row.model and row.effort
+        if row.assigned_tier is not None
+        and row.model
+        and (row.effort or _effortless(row.model))
     ]
     tiers = {row.assigned_tier for _, row in comparable}
     if len(tiers) < 2:
@@ -721,6 +745,10 @@ def _collapse_mismatches(
                 # The live resolver can intentionally map economy and
                 # standard/default to one pair. Both native executions must
                 # prove that resolution; equal typed declarations do not do so.
+                continue
+            if index in directed and other_index in directed:
+                # An operator directive collapses tiers on purpose, and both
+                # declarations named it before launch; its reason is a note.
                 continue
             flagged.update({index, other_index})
             findings.append(
@@ -755,6 +783,7 @@ def compare(
     rows: list[Row] = []
     refusals: list[str] = []
     calibrated: set[int] = set()
+    directed: set[int] = set()
 
     for record in records:
         agent, declared, binding_error = _bind(record, plan, declaration)
@@ -845,9 +874,17 @@ def compare(
             and record.native_calibration == (row.assigned_tier, row.start_profile)
         ):
             calibrated.add(len(rows))
+        if (
+            row.verdict == AGREE
+            and declared is not None
+            and (declared.reason or "").startswith(OPERATOR_PAIR_REASON)
+        ):
+            directed.add(len(rows))
         rows.append(row)
 
-    flagged, findings = _collapse_mismatches(rows, frozenset(calibrated))
+    flagged, findings = _collapse_mismatches(
+        rows, frozenset(calibrated), frozenset(directed)
+    )
     for index in sorted(flagged):
         flagged_row = rows[index]
         if flagged_row.verdict == AGREE:

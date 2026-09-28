@@ -253,6 +253,471 @@ class GitFixture(unittest.TestCase):
         return dict(json.loads(out))
 
 
+class ZeroPaddedCardIdentifierTests(GitFixture):
+    """A guide spelling its cards `IMPL-01` prepares like one spelling `IMPL-1`.
+
+    The plan reader normalises `IMPL-01` to `IMPL-1` (zero padding is not
+    identity), and the card lookup used the heading literally, so DIX's wave 1
+    (`IMPL-01`..`IMPL-06`) refused with `WAVE_DRIVER_CARDS` although every card
+    was in its guide.
+    """
+
+    def test_padded_headings_and_agent_lines_render_their_card_blocks(self) -> None:
+        guide = self.root / GUIDE_PATH
+        guide.write_text(
+            guide.read_text(encoding="utf-8")
+            .replace("### IMPL-1:", "### IMPL-01:")
+            .replace("### IMPL-2:", "### IMPL-02:")
+            .replace("— IMPL-1 —", "— IMPL-01 —")
+            .replace("— IMPL-2 —", "— IMPL-02 —"),
+            encoding="utf-8",
+        )
+        git(self.root, "commit", "--quiet", "--all", "--message", "padded ids")
+        self.base = git(self.root, "rev-parse", "HEAD")
+        prepared = self.prepare(run_id="padded")
+        self.assertEqual(0, prepared["tier_resolution_exit"])
+        self.assertEqual(
+            [["IMPL-1"], ["IMPL-2"]], [agent["cards"] for agent in prepared["agents"]]
+        )
+        briefs = [
+            Path(agent["brief"]).read_text(encoding="utf-8")
+            for agent in prepared["agents"]
+        ]
+        # Each brief carries its own card and not its sibling's.
+        self.assertEqual(
+            [(True, False), (True, False)],
+            [
+                ("### IMPL-01:" in briefs[0], "### IMPL-02:" in briefs[0]),
+                ("### IMPL-02:" in briefs[1], "### IMPL-01:" in briefs[1]),
+            ],
+        )
+
+    def test_padded_cards_sharing_one_heading_are_still_refused(self) -> None:
+        guide = self.root / GUIDE_PATH
+        text = guide.read_text(encoding="utf-8")
+        first = text.split("### IMPL-1:", 1)[1].split("\n", 1)[0]
+        guide.write_text(
+            text.replace("### IMPL-1:", "### IMPL-01:")
+            .replace("### IMPL-2: The second card", f"### IMPL-02:{first}")
+            .replace("— IMPL-1 —", "— IMPL-01 —")
+            .replace("— IMPL-2 —", "— IMPL-02 —"),
+            encoding="utf-8",
+        )
+        git(self.root, "commit", "--quiet", "--all", "--message", "shared heading")
+        code, _, err = drive(
+            "prepare",
+            GUIDE_PATH,
+            "1",
+            git(self.root, "rev-parse", "HEAD"),
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--run-id",
+            "shared",
+            "--json",
+        )
+        self.assertEqual(
+            (
+                2,
+                f"wave driver: WAVE_DRIVER_HEADINGS: wave 1 cards share a heading: "
+                f"IMPL-1, IMPL-2 carry {' '.join(first.split())!r}\n",
+            ),
+            (code, err),
+        )
+
+
+class MixedTierWaveTests(GitFixture):
+    """One wave, one standard and one economy agent: DIX's wave 4 shape."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        guide = self.root / GUIDE_PATH
+        text = guide.read_text(encoding="utf-8")
+        second, rest = text.split("### IMPL-2:", 1)[1].split("### IMPL-3:", 1)
+        plan_line = "— IMPL-2 — files: `src/b.py` — complexity: S — reasoning: standard"
+        self.assertIn(plan_line, rest)
+        guide.write_text(
+            text.split("### IMPL-2:", 1)[0]
+            + "### IMPL-2:"
+            + second.replace(
+                "**Reasoning tier:** standard", "**Reasoning tier:** economy"
+            )
+            + "### IMPL-3:"
+            + rest.replace(plan_line, plan_line.replace("standard", "economy")),
+            encoding="utf-8",
+        )
+        git(self.root, "commit", "--quiet", "--all", "--message", "a mixed wave")
+        self.base = git(self.root, "rev-parse", "HEAD")
+
+    def test_a_declared_operator_directive_collapses_tiers_on_purpose(self) -> None:
+        economy = EconomyCardWaveTests.honoured
+        code, out, err = drive(
+            "prepare",
+            GUIDE_PATH,
+            "1",
+            self.base,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--run-id",
+            "directive",
+            "--json",
+            "--operator-pair",
+            "claude-opus-5-5:max=every agent at Opus/max",
+        )
+        self.assertEqual(0, code, err)
+        prepared = json.loads(out)
+        self.assertEqual(
+            ["standard", "economy"], [agent["tier"] for agent in prepared["agents"]]
+        )
+        self.assertEqual(
+            (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
+            economy(self, prepared, "claude-opus-5-5", "max"),
+        )
+
+    def test_a_directive_never_launches_a_card_below_its_rung(self) -> None:
+        for flags, expected in (
+            (
+                ("--operator-pair", "claude-haiku-4-5-20251001:=cheaper"),
+                "--operator-pair claude-haiku-4-5-20251001: would launch Agent 1 — "
+                "Workstream A: alpha below its standard/default rung",
+            ),
+            (
+                ("--alternative", "high=x"),
+                "--alternative names high, which no agent of wave 1 is assigned",
+            ),
+            (
+                ("--alternative", "bogus=x"),
+                "--alternative names 'bogus', not a plan tier",
+            ),
+        ):
+            with self.subTest(flags=flags):
+                self.assertEqual(
+                    (2, "", f"wave driver: WAVE_DRIVER_TIER: {expected}\n"),
+                    drive(
+                        "prepare",
+                        GUIDE_PATH,
+                        "1",
+                        self.base,
+                        "--root",
+                        str(self.root),
+                        "--records-root",
+                        str(self.records_root),
+                        "--run-id",
+                        f"refused-{len(expected)}",
+                        "--json",
+                        *flags,
+                    ),
+                )
+
+    def test_two_headings_one_card_is_refused_not_overwritten(self) -> None:
+        guide = (self.root / GUIDE_PATH).read_text(encoding="utf-8")
+        doubled = guide.replace(
+            "### IMPL-2:", "### IMPL-01: a padded twin\n\n### IMPL-2:"
+        )
+        with self.assertRaises(subject.WaveDriverError) as refusal:
+            subject.card_blocks(doubled)
+        self.assertEqual(
+            "WAVE_DRIVER_CARDS: the guide carries IMPL-01 and another heading that "
+            "is also IMPL-1",
+            str(refusal.exception),
+        )
+
+    def test_effortless_pairs_across_tiers_are_still_a_collapse(self) -> None:
+        def row(agent: str, tier_word: str) -> tier_honouring.Row:
+            return tier_honouring.Row(
+                record=f"{agent}.jsonl",
+                agent=agent,
+                wave=1,
+                cards=(),
+                assigned_tier=tier_word,
+                start_profile="default",
+                declared_model=EconomyCardWaveTests.HAIKU,
+                declared_effort=None,
+                model=EconomyCardWaveTests.HAIKU,
+                effort=None,
+                verdict=tier_honouring.AGREE,
+            )
+
+        rows = [row("Agent 1", "standard"), row("Agent 2", "economy")]
+        self.assertEqual({0, 1}, tier_honouring._collapse_mismatches(rows)[0])
+        self.assertEqual(
+            set(),
+            tier_honouring._collapse_mismatches(rows, directed=frozenset({0, 1}))[0],
+        )
+
+
+class EconomyCardWaveTests(GitFixture):
+    """An `economy` card wave launches on a model that takes no effort.
+
+    The advisory column's first economy arm is Haiku 4.5, which takes no effort
+    parameter; before this, prepare refused the whole wave by name
+    (`WAVE_DRIVER_TIER`). Its absent effort is carried through the launch
+    arguments, the declaration and the tier comparison as the model's own
+    interface, while an effort-bearing model's missing effort stays refused.
+    """
+
+    HAIKU = "claude-haiku-4-5-20251001"
+
+    def setUp(self) -> None:
+        super().setUp()
+        guide = self.root / GUIDE_PATH
+        text = guide.read_text(encoding="utf-8")
+        wave_one, rest = text.split("### IMPL-3:", 1)
+        plan, tail = rest.split("### Guide execution wave 2", 1)
+        guide.write_text(
+            wave_one.replace(
+                "**Reasoning tier:** standard", "**Reasoning tier:** economy"
+            )
+            + "### IMPL-3:"
+            + plan.replace("reasoning: standard", "reasoning: economy")
+            + "### Guide execution wave 2"
+            + tail,
+            encoding="utf-8",
+        )
+        git(self.root, "commit", "--quiet", "--all", "--message", "an economy wave")
+        self.base = git(self.root, "rev-parse", "HEAD")
+
+    def prepare_economy(self, run_id: str, *extra: str) -> tuple[int, str, str]:
+        return drive(
+            "prepare",
+            GUIDE_PATH,
+            "1",
+            self.base,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--run-id",
+            run_id,
+            "--json",
+            *extra,
+        )
+
+    def honoured(
+        self, prepared: dict[str, Any], model: str, effort: str | None
+    ) -> tuple[int, list[str]]:
+        """Write each agent's launch record, then run the tier check on them."""
+
+        from tests.test_tier_honouring import native_records
+
+        run_dir = Path(prepared["run_dir"])
+        for agent in prepared["agents"]:
+            Path(agent["record"]).write_text(
+                "".join(
+                    f"{json.dumps(record)}\n"
+                    for record in native_records(
+                        model=model, effort=effort, issued_at="2099-01-01T00:00:00Z"
+                    )
+                ),
+                encoding="utf-8",
+            )
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = tier_honouring.main(
+                [
+                    "report",
+                    "--guide",
+                    str(self.root / GUIDE_PATH),
+                    "--records",
+                    str(run_dir / subject.RECORDS_DIRNAME),
+                    "--resolution",
+                    prepared["tier_resolution"],
+                    "--wave",
+                    "1",
+                    "--json",
+                ]
+            )
+        rows = json.loads(out.getvalue())["rows"] if out.getvalue() else []
+        return code, [row["verdict"] for row in rows]
+
+    def test_an_economy_wave_launches_haiku_with_no_effort_end_to_end(self) -> None:
+        code, out, err = self.prepare_economy("economy-haiku")
+        self.assertEqual(0, code, err)
+        prepared = json.loads(out)
+        self.assertEqual(0, prepared["tier_resolution_exit"])
+        self.assertEqual(
+            [(self.HAIKU, None, "haiku")] * 2,
+            [(a["model"], a["effort"], a["alias"]) for a in prepared["agents"]],
+        )
+        calls = json.loads(Path(prepared["calls"]).read_text(encoding="utf-8"))
+        self.assertEqual(
+            [{"model": self.HAIKU, "effort": None}] * 2,
+            [
+                {key: call["arguments"][key] for key in ("model", "effort")}
+                for call in calls
+            ],
+        )
+        script = Path(prepared["launch_script"]).read_text(encoding="utf-8")
+        entries = json.loads(script.split("const AGENTS = ", 1)[1].split(";\n\n", 1)[0])
+        self.assertEqual(
+            [{"model": "haiku"}] * 2,
+            [
+                {key: entry[key] for key in entry if key in ("model", "effort")}
+                for entry in entries
+            ],
+        )
+        declared = json.loads(
+            Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
+        )["agents"]
+        self.assertEqual(
+            [(self.HAIKU, None)] * 2,
+            [(entry["declared_model"], entry["declared_effort"]) for entry in declared],
+        )
+        # The launch record states Haiku and no effort: the pair agrees.
+        self.assertEqual(
+            (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
+            self.honoured(prepared, self.HAIKU, None),
+        )
+        # An effort the runtime did apply to it is a mismatch, never agreement.
+        self.assertEqual(
+            (tier_honouring.EXIT_MISMATCH, [tier_honouring.MISMATCH] * 2),
+            self.honoured(prepared, self.HAIKU, "xhigh"),
+        )
+
+    def test_the_named_economy_alternative_carries_its_effort_and_reason(
+        self,
+    ) -> None:
+        reason = "the launch interface is not shown to take this Haiku"
+        code, out, err = self.prepare_economy(
+            "economy-alternative", "--alternative", f"economy={reason}"
+        )
+        self.assertEqual(0, code, err)
+        prepared = json.loads(out)
+        self.assertEqual(
+            [("claude-sonnet-5", "low", "sonnet")] * 2,
+            [(a["model"], a["effort"], a["alias"]) for a in prepared["agents"]],
+        )
+        declared = json.loads(
+            Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
+        )["agents"]
+        self.assertEqual(
+            [("claude-sonnet-5", "low", f"within-row alternative: {reason}")] * 2,
+            [
+                (
+                    entry["declared_model"],
+                    entry["declared_effort"],
+                    entry["resolution_reason"],
+                )
+                for entry in declared
+            ],
+        )
+        self.assertEqual(
+            (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
+            self.honoured(prepared, "claude-sonnet-5", "low"),
+        )
+        # An effort-bearing model with no recorded effort is still half a pair.
+        self.assertEqual(
+            (tier_honouring.EXIT_MISMATCH, [tier_honouring.HALF_PAIR] * 2),
+            self.honoured(prepared, "claude-sonnet-5", None),
+        )
+
+    def test_an_operator_directive_launches_the_wave_at_its_named_pair(
+        self,
+    ) -> None:
+        reason = "the operator's every-agent Opus/max directive"
+        code, out, err = self.prepare_economy(
+            "operator-pair", "--operator-pair", f"claude-opus-5-5:max={reason}"
+        )
+        self.assertEqual(0, code, err)
+        prepared = json.loads(out)
+        declared = json.loads(
+            Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
+        )["agents"]
+        self.assertEqual(
+            [("claude-opus-5-5", "max", f"operator pair: {reason}")] * 2,
+            [
+                (
+                    entry["declared_model"],
+                    entry["declared_effort"],
+                    entry["resolution_reason"],
+                )
+                for entry in declared
+            ],
+        )
+        self.assertEqual(
+            (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
+            self.honoured(prepared, "claude-opus-5-5", "max"),
+        )
+        for flags, expected in (
+            (
+                ("--operator-pair", "claude-opus-5-5:low=cheaper"),
+                "claude-opus-5-5:low is no combination the advisory Claude column "
+                "lists",
+            ),
+            (
+                ("--operator-pair", "claude-opus-5-5:max"),
+                "--operator-pair takes MODEL:EFFORT=REASON, not 'claude-opus-5-5:max'",
+            ),
+            (
+                (
+                    "--operator-pair",
+                    f"claude-opus-5-5:max={reason}",
+                    "--alternative",
+                    "economy=cheaper",
+                ),
+                "--operator-pair and --alternative are one choice",
+            ),
+        ):
+            with self.subTest(flags=flags):
+                self.assertEqual(
+                    (2, "", f"wave driver: WAVE_DRIVER_TIER: {expected}\n"),
+                    self.prepare_economy(
+                        f"refused-{len(flags)}-{len(expected)}", *flags
+                    ),
+                )
+
+    def test_a_missing_effort_on_an_effort_bearing_model_stays_refused(
+        self,
+    ) -> None:
+        from tools import round_evidence
+
+        call = {
+            "runtime": "claude-code",
+            "arguments": {"model": "claude-sonnet-5", "effort": None},
+        }
+        with self.assertRaises(round_evidence.RoundEvidenceError) as refusal:
+            round_evidence.writer_launch_pair(call)
+        self.assertEqual(
+            "launch call has no explicit model/effort pair", str(refusal.exception)
+        )
+        self.assertEqual(
+            (self.HAIKU, None),
+            round_evidence.writer_launch_pair(
+                {"runtime": "claude-code", "arguments": {"model": self.HAIKU}}
+            ),
+        )
+        # The strict reader every protected and delegated route uses keeps
+        # refusing even Haiku: no verifier or owner launches without an effort.
+        with self.assertRaises(round_evidence.RoundEvidenceError):
+            round_evidence.launch_pair(
+                {"runtime": "claude-code", "arguments": {"model": self.HAIKU}}
+            )
+        git(self.root, "checkout", "--quiet", "HEAD~1", "--", GUIDE_PATH)
+        git(self.root, "commit", "--quiet", "--all", "--message", "standard")
+        standard_head = git(self.root, "rev-parse", "HEAD")
+        for flag, expected in (
+            (
+                "standard=cheaper",
+                "wave driver: WAVE_DRIVER_TIER: the advisory table lists no second "
+                "combination at standard/default\n",
+            ),
+            (
+                "economy=",
+                "wave driver: WAVE_DRIVER_TIER: --alternative takes TIER=REASON, not "
+                "'economy='\n",
+            ),
+        ):
+            with self.subTest(flag=flag):
+                self.base = standard_head
+                self.assertEqual(
+                    (2, "", expected),
+                    self.prepare_economy(f"refused-{len(flag)}", "--alternative", flag),
+                )
+
+
 class PrepareRendersOneBriefPerAgentTests(GitFixture):
     """`OP-08`: a brief per plan agent, the launch input, and no launch."""
 
@@ -462,9 +927,16 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             ("claude-opus-5-5", "xhigh"),
             subject.resolve_launch_pair("standard", "promoted", toolkit=ROOT),
         )
-        with self.assertRaises(subject.WaveDriverError) as refusal:
-            subject.resolve_launch_pair("economy", "default", toolkit=ROOT)
-        self.assertIn("WAVE_DRIVER_TIER", str(refusal.exception))
+        self.assertEqual(
+            ("claude-haiku-4-5-20251001", None),
+            subject.resolve_launch_pair("economy", "default", toolkit=ROOT),
+        )
+        self.assertEqual(
+            ("claude-sonnet-5", "low"),
+            subject.resolve_launch_pair(
+                "economy", "default", toolkit=ROOT, alternative=True
+            ),
+        )
 
     def test_a_harness_alias_never_reaches_a_launch_artifact(self) -> None:
         with patch.object(

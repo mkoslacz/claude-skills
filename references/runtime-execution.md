@@ -851,7 +851,7 @@ shared-directory path below or move the card into its own guide execution wave �
 ## Advisory calibration (measured 2026-08-03; model update 2026-09-22; profile and family routing updated 2026-09-24)
 
 This advisory names models. Step 2's enumerated values always win: use the strongest match,
-record degradation in the implementation report; revisit on new families.
+record degradation; revisit on new families.
 
 Opus 5.5 needs client v2.1.280+. Use its ID below or pin
 `ANTHROPIC_DEFAULT_OPUS_MODEL`; check the `opus` alias and native record against it.
@@ -861,7 +861,7 @@ Admission/mismatch rules apply. Explicit table efforts override the API default,
 |---|---|---|
 | `high` | Opus 5.5 at `max` ($4/$20; `claude-opus-5-5`) or Fable 5 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (`default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
 | `standard` | Sonnet 5 at `xhigh` (`default`; $2/$10) → Opus 5.5 at `xhigh` (`promoted`) | Luna at its strongest accepted effort (`default`; $0.10/$0.50) → Sol at its strongest accepted effort (`promoted`; $2/$10) |
-| `economy` | Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low` | Luna at its strongest accepted effort ($0.10/$0.50) |
+| `economy` | Haiku 4.5 ($1/$5; `claude-haiku-4-5-20251001`) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low` | Luna at its strongest accepted effort ($0.10/$0.50) |
 
 ### Delegated Codex CLI calibration (historical catalogue measured 2026-09-05; GPT-6 routing updated 2026-09-24)
 

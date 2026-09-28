@@ -2118,7 +2118,9 @@ def append_failure_row(
 # `claude-opus-5-5`, `claude-sonnet-5`, `claude-fable-5-1`. A harness alias (`opus`,
 # `sonnet`) never matches it — there is no alias table, so `launch_pair` refuses
 # rather than guessing a translation.
-CANONICAL_CLAUDE_MODEL_ID = re.compile(r"^claude-[a-z]+-\d+(-\d+)?$")
+#: `claude-<family>-<version>`, optionally a dated snapshot (`-20251001`), which is
+#: how the transcript names Haiku 4.5.
+CANONICAL_CLAUDE_MODEL_ID = re.compile(r"^claude-[a-z]+-\d+(-\d+)?(-\d{8})?$")
 
 
 # The capability floor `references/runtime-execution.md` states as registered
@@ -2288,6 +2290,19 @@ def admit_capability(
 
 def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
     """Read explicit selectors from the actual call, with no config-file fallback."""
+
+    model, effort = writer_launch_pair(call)
+    if effort is None:
+        raise RoundEvidenceError("launch call has no explicit model/effort pair")
+    return model, effort
+
+
+def writer_launch_pair(call: Mapping[str, Any]) -> tuple[str, str | None]:
+    """A card writer's selectors: `launch_pair`, admitting a model with no effort.
+
+    The effort half is ``None`` only for a Claude model the advisory column marks
+    as taking no effort; every other missing effort is refused.
+    """
     entry = registered_runtime(call.get("runtime"))
     if entry.runtime_family == "codex" and call.get("transport") == "native":
         from tools import codex_native
@@ -2365,6 +2380,11 @@ def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
                 f"{entry.label} launch must pin model and effort exactly once"
             )
         pair = (models[0], efforts[0])
+    if entry.pair_source == "arguments" and pair[1] is None:
+        from tools.launch_preconditions import advisory_model_takes_no_effort
+
+        if isinstance(pair[0], str) and advisory_model_takes_no_effort(pair[0]):
+            return pair[0], None
     if any(not isinstance(value, str) or not value for value in pair):
         raise RoundEvidenceError("launch call has no explicit model/effort pair")
     return str(pair[0]), str(pair[1])
@@ -2682,7 +2702,7 @@ def declare(
         # A declaration is an implementation launch, so the capability floor is
         # read here: the entry it returns is what routes every branch below.
         entry = admit_capability(call.get("runtime"), "implementation")
-        model, effort = launch_pair(call)
+        model, effort = writer_launch_pair(call)
         resolution_reason: str | None = None
         if call.get("transport") == "native":
             from tools import codex_native
@@ -2700,6 +2720,10 @@ def declare(
                 )
             resolution_reason = f"resolved native: {model}/{effort} from {agent.assigned_tier}/{agent.start_profile}"
         elif entry.catalogue_probe is not None:
+            if effort is None:
+                raise RoundEvidenceError(
+                    "launch call has no explicit model/effort pair"
+                )
             catalogue = json.loads(Path(call["catalogue"]).read_text())
             resolved_model, resolved_effort = resolve_delegated_pair(
                 entry.name, agent.assigned_tier, agent.start_profile, catalogue
@@ -2731,6 +2755,13 @@ def declare(
             else:
                 codex_preflight(version, catalogue, model, effort)
                 resolution_reason = f"degraded: {reason}"
+        stated = call.get("resolution_reason")
+        if resolution_reason is None and stated is not None:
+            # A Claude writer's pair comes from the contract; a within-row
+            # alternative carries the named reason it was chosen for.
+            if not isinstance(stated, str) or not stated.strip():
+                raise RoundEvidenceError("launch call resolution reason is empty")
+            resolution_reason = stated.strip()
         if not call.get("record"):
             raise RoundEvidenceError("launch call lacks runtime or native record path")
         agents.append(
