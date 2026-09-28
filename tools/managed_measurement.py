@@ -38,7 +38,11 @@ def run_measurement(
     timeout: float,
     max_output_bytes: int,
 ) -> dict[str, Any]:
-    """Capture one exact native command, then prove this owner's closeout."""
+    """Capture one exact native command, then prove this owner's closeout.
+
+    Negative native return codes indicate interrupted, invalid measurements.
+    Positive exits remain valid observations, including shell-style exit codes.
+    """
     workspace = scratch.ScratchWorkspace(
         root, owner=owner, ref=expected_base, capacity_limits=limits
     )
@@ -81,6 +85,9 @@ def run_measurement(
                 stdout=completed.stdout,
                 stderr=completed.stderr,
             )
+            if completed.returncode < 0:
+                result["interrupted"] = True
+                errors.append("MEASUREMENT_INTERRUPTED_BY_SIGNAL")
             path = workspace.checkout_path
             head = scratch._run_git(path, ["rev-parse", "HEAD"]).stdout.strip()
             changed = scratch._run_git(

@@ -446,8 +446,8 @@ class ExplicitLaunchSelectorTests(unittest.TestCase):
             cycle,
         )
         self.assertIn(
-            "| preflight a verifier launch; mint and validate the protected-admission "
-            "record | `<resolved-toolkit>/tools/protected_runtime_record.py` |",
+            "| preflight verification; mint/validate protected admission | "
+            "`<resolved-toolkit>/tools/protected_runtime_record.py` |",
             cycle,
         )
         loop = text("references/goal-loop.md")

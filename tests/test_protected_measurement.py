@@ -233,6 +233,36 @@ class ProtectedMeasurementTests(unittest.TestCase):
         self.assertTrue(evidence["snapshot_integrity"]["unchanged"])
 
     @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_signal_termination_is_interrupted_invalid_evidence(self) -> None:
+        self.workspace.mark_admitted()
+        for termination in (signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(signal=termination):
+                command = [
+                    sys.executable,
+                    "-B",
+                    "-c",
+                    "import os, sys; print('partial reading', flush=True); "
+                    "print('before interruption', file=sys.stderr, flush=True); "
+                    f"os.kill(os.getpid(), {int(termination)})",
+                ]
+                result = self.workspace.handle(TOOL_NAME, self.request(command))
+                evidence = self.assert_released(result)
+                measured = evidence["measurement_result"]
+                self.assertEqual(result["exit_code"], -termination)
+                self.assertEqual(measured["returncode"], -termination)
+                self.assertTrue(measured["interrupted"])
+                self.assertFalse(result["measurement_valid"])
+                self.assertFalse(evidence["measurement_valid"])
+                self.assertEqual(measured["stdout"], "partial reading\n")
+                self.assertEqual(measured["stderr"], "before interruption\n")
+                self.assertFalse(measured["timed_out"])
+                self.assertFalse(measured["output_limit_exceeded"])
+                self.assertTrue(evidence["snapshot_integrity"]["unchanged"])
+                self.assertEqual(
+                    evidence["errors"], ["MEASUREMENT_INTERRUPTED_BY_SIGNAL"]
+                )
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
     def test_shell_gate_writes_build_output_only_in_managed_checkout(self) -> None:
         self.workspace.mark_admitted()
         command = [
