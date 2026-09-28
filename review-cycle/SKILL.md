@@ -425,7 +425,7 @@ finding responsible for its gap. Each new step needs a row; every shipped tool b
 |---|---|
 | read the open set and the parked branches | `references/finding_guard.py open` |
 | plan the opening code review, `full` only | `<resolved-toolkit>/tools/review_route_plan.py` |
-| resolve the two launch preconditions before a wave | `<resolved-toolkit>/tools/launch_preconditions.py` |
+| resolve wave launch preconditions; a cardless rung | `<resolved-toolkit>/tools/launch_preconditions.py` |
 | declare the round's writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare` |
 | build and revalidate a worker brief's committed-bytes packet | `<resolved-toolkit>/tools/context_packet.py` |
 | render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare` and `tools/inner_redispatch.py` |

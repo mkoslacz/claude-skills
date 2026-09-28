@@ -1511,6 +1511,11 @@ INHERITED_RUNG_RECORDED = (
 INHERITED_EFFORT_CLAUSE = (
     "**An inherited effort is a resolution decision, not a degradation.**"
 )
+# Defect C: the cardless-rung clause names the executable that performs its
+# resolution, as `tools/<module>.py <subcommand>` right after "**before launch**".
+CARDLESS_RUNG_POINTER = re.compile(
+    r"\*\*before launch\*\* via `tools/([a-z_]+)\.py ([a-z-]+)`"
+)
 
 # IMPL-8 (2140 round): the verification-tier floor becomes a single cross-artifact grep
 # only if the implementation-report and verification-report templates carry an
@@ -8904,6 +8909,47 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(INHERITED_RUNG_RECORDED, step_two)
         self.assertIn(
             "exactly as the inherited effort one coordinate over already is", step_two
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_cardless_rung_clause_names_a_resolver_that_runs(self) -> None:
+        # Defect C (2026-09-28). IMPL-11 fixed the cardless rung in prose only, and it
+        # recurred: an evidence fan-out launched on a model-only call inherited the
+        # session's effort and ran one tier above `economy`, undisclosed. The clause
+        # now names the resolver that performs the resolution. The pointer is read out
+        # of the clause and run with the clause's own read-only route, so a pointer to
+        # a missing tool, an unknown subcommand, or a resolver answering another route
+        # reddens here — a prose match alone never does.
+        step_two = " ".join(
+            section_body(self.runtime_reference(), STEP_TWO_HEADING).split()
+        )
+        clause = step_two[step_two.index(NON_CARD_RUNG_CLAUSE) :]
+        clause = clause[: clause.index(" - **")]
+        pointers = CARDLESS_RUNG_POINTER.findall(clause)
+        self.assertEqual(
+            len(pointers), 1, f"the clause names no single resolver: {clause}"
+        )
+        module_name, subcommand = pointers[0]
+        task_class, tier, authority = re.findall(r"`([^`]+)`", CARDLESS_READ_ONLY_ROUTE)
+        resolver = importlib.import_module(f"tools.{module_name}")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = resolver.main(
+                [
+                    subcommand,
+                    "--task-class",
+                    task_class,
+                    "--runtime",
+                    "claude-code",
+                    "--selectors",
+                    "model",
+                ]
+            )
+        self.assertEqual((code, err.getvalue()), (0, ""))
+        record = json.loads(out.getvalue())
+        self.assertEqual(
+            (record["task_class"], record["tier"], record["authority"]),
+            (task_class, tier, authority),
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)

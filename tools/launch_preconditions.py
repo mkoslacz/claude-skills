@@ -25,6 +25,11 @@ existing shared/sequential workspace in the orchestrator's pre-dispatch run:
 Every breach class is derived from the supplied input, never counted or named
 literally, the same shape `tools/skill_payload_budget.py::stale_exemptions` uses:
 compute the offending set, report it sorted, and let its size speak for itself.
+
+The `rung` subcommand is the Claude twin of the Codex probe resolver: it turns a
+cardless agent's task class into exact launch arguments before launch, reading the
+class row of `## Task-class routing policy` and the advisory Claude column, and
+names the effort a model-only launch call inherits instead of passing it silently.
 """
 
 from __future__ import annotations
@@ -38,6 +43,7 @@ import sys
 import tempfile
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -264,6 +270,117 @@ def _advisory_codex_routes(contract: str) -> dict[str, tuple[str, ...]]:
     if not routes:
         raise _delegated_pair_unresolved("advisory table has no tier rows")
     return routes
+
+
+# --- the advisory Claude column --------------------------------------------------------
+
+#: The advisory table's Claude column has one parser, shared by every reader of it:
+#: `tools/wave_driver.py::advisory_claude_routes` projects card-wave launch pairs
+#: from it, and `rung` below resolves a cardless agent's launch from it.  One arm of
+#: a cell is a family and its version, then either the efforts it is read at or the
+#: contract's own mark that the model takes no effort at all — the `economy` row's
+#: first-listed arm, which the card-wave projection cannot carry and `rung` can.
+CLAUDE_COLUMN = "claude family"
+EFFORTLESS_ARM_MARK = "no `effort` parameter"
+_CLAUDE_ARM = re.compile(r"([A-Z][A-Za-z]*)\s+(\d[\d.]*)")
+_CLAUDE_ARM_EFFORTS = re.compile(r"\s+at\s+(`[a-z]+`(?:/`[a-z]+`)*)")
+_CLAUDE_ALTERNATIVE = re.compile(r"\s+(?:—\s+)?or\s+(?=[A-Z])")
+_BACKTICKED = re.compile(r"`([^`]+)`")
+
+
+class AdvisoryTableError(ValueError):
+    """The advisory calibration table cannot be read as a Claude column."""
+
+
+@dataclass(frozen=True)
+class ClaudeArm:
+    """One listed combination: the canonical model id and the efforts it is read at.
+
+    ``efforts`` is empty exactly when the table marks the model as taking no
+    effort parameter; an arm naming neither an effort nor that mark is never
+    built, so an empty tuple is always the table's own statement.
+    """
+
+    model: str
+    efforts: tuple[str, ...]
+
+    @property
+    def effort(self) -> str | None:
+        return self.efforts[0] if self.efforts else None
+
+
+#: A rung's listed alternatives, first-listed first; ``None`` marks one the
+#: column's grammar cannot read, so a reader that needs it refuses by name.
+ClaudeRung = tuple[ClaudeArm | None, ...]
+
+
+def _claude_arm(text: str) -> ClaudeArm | None:
+    stripped = text.strip()
+    head = _CLAUDE_ARM.match(stripped)
+    if head is None:
+        return None
+    family, version = head.groups()
+    model = f"claude-{family.casefold()}-{version.replace('.', '-')}"
+    efforts = _CLAUDE_ARM_EFFORTS.match(stripped, head.end())
+    if efforts is not None:
+        return ClaudeArm(model, tuple(_BACKTICKED.findall(efforts.group(1))))
+    if EFFORTLESS_ARM_MARK in stripped:
+        return ClaudeArm(model, ())
+    return None
+
+
+def advisory_claude_column(contract: str) -> dict[str, tuple[ClaudeRung, ...]]:
+    """Every tier's ordered rungs, each with its listed alternatives, in table order.
+
+    A cell's `→` separates ordered rungs (the `default` rung, then the `promoted`
+    one); an `or` inside a rung separates within-row alternatives.  The model half
+    is the canonical transcript identifier (`claude-opus-5-5`), never the alias a
+    launch tool is handed.
+    """
+
+    sections = _ADVISORY_SECTION.findall(contract)
+    if len(sections) != 1:
+        raise AdvisoryTableError(
+            "the runtime contract has no unique advisory calibration section"
+        )
+    rows = [
+        cells for line in sections[0].splitlines() if (cells := _markdown_cells(line))
+    ]
+    headers = [
+        (index, cells)
+        for index, cells in enumerate(rows)
+        if cells and cells[0].strip("`*").casefold() == "tier"
+    ]
+    if len(headers) != 1:
+        raise AdvisoryTableError("the advisory table has no unique Tier header")
+    header_index, header = headers[0]
+    columns = [
+        index for index, cell in enumerate(header) if CLAUDE_COLUMN in cell.casefold()
+    ]
+    if len(columns) != 1:
+        raise AdvisoryTableError(
+            "the advisory table has no unique Claude family column"
+        )
+    column = columns[0]
+    tiers: dict[str, tuple[ClaudeRung, ...]] = {}
+    for cells in rows[header_index + 1 :]:
+        if len(cells) <= column:
+            continue
+        name = cells[0].strip("`*").casefold()
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+            continue
+        if name in tiers:
+            raise AdvisoryTableError(f"the advisory table names tier {name!r} twice")
+        tiers[name] = tuple(
+            tuple(
+                _claude_arm(alternative)
+                for alternative in _CLAUDE_ALTERNATIVE.split(rung.strip())
+            )
+            for rung in cells[column].split("→")
+        )
+    if not tiers:
+        raise AdvisoryTableError("the advisory table has no tier rows")
+    return tiers
 
 
 def codex_grant_models() -> tuple[str, ...]:
@@ -925,6 +1042,391 @@ def codex_launcher_main(argv: list[str] | None = None) -> int:
         return 1
 
 
+# --- the cardless rung ----------------------------------------------------------------
+
+#: `references/runtime-execution.md` Step 2 resolves a rung per launched agent from
+#: its task class, whether or not a card names it.  `rung` is that resolution as
+#: code for the Claude runtime: the class's minimum route comes from the routing
+#: table's own row and the launch pair from the advisory Claude column through
+#: `advisory_claude_column`, so no model is ever typed here.  It reads, prints one
+#: `cardless-rung-v1` line and writes no file.
+CARDLESS_RUNG_SCHEMA = "cardless-rung-v1"
+RUNG_RUNTIME = "claude-code"
+RUNG_SELECTORS = ("model", "model,effort")
+INTERFACE_LIMITATION = "the launch call carries no effort selector"
+_TASK_CLASS_SECTION = re.compile(
+    r"^## Task-class routing policy\b.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL
+)
+#: A routing cell's route and authority: two adjacent backticked values.  A route
+#: written as `max(...)` depends on another launch's judged or measured rung; a
+#: cell opening with the card route has no route of its own.
+_CLASS_ROUTE = re.compile(r"`([^`]+)`,\s*`([^`]+)`")
+_NEUTRAL_ROUTE = re.compile(r"([a-z][a-z0-9-]*)(?:/([a-z][a-z0-9-]*))?")
+_RELATIVE_ROUTE_PREFIX = "max("
+_CARD_ROUTE_CELL = "card route"
+
+
+def _rung_refusal(code: str, detail: str) -> ValueError:
+    return ValueError(f"{code}: {detail}")
+
+
+def _task_class_route(contract: str, task_class: str) -> tuple[str, str, str]:
+    """`(tier, profile, authority)` for one row of `## Task-class routing policy`."""
+
+    from tools import tier_honouring
+
+    sections = _TASK_CLASS_SECTION.findall(contract)
+    if len(sections) != 1:
+        raise _rung_refusal(
+            "RUNG_UNPARSEABLE",
+            "the runtime contract has no unique task-class routing policy section",
+        )
+    rows = [
+        cells
+        for line in sections[0].splitlines()
+        if (cells := _markdown_cells(line)) and len(cells) >= 2
+    ]
+    body = [cells for cells in rows[1:] if not set(cells[0]) <= {"-", ":"}]
+    matches = [cells for cells in body if cells[0] == task_class]
+    if len(matches) != 1:
+        known = ", ".join(repr(cells[0]) for cells in body)
+        raise _rung_refusal(
+            "RUNG_CLASS_UNKNOWN",
+            f"{task_class!r} is not exactly one row of the task-class routing "
+            f"policy; its rows are {known}",
+        )
+    cell = matches[0][1]
+    route = _CLASS_ROUTE.search(cell)
+    if route is None:
+        if cell.startswith(_CARD_ROUTE_CELL):
+            raise _rung_refusal(
+                "RUNG_CLASS_CARD",
+                f"{task_class!r} follows its card's route; "
+                "`tools/wave_driver.py prepare` resolves it from the plan's tier "
+                "and start profile",
+            )
+        raise _rung_refusal(
+            "RUNG_UNPARSEABLE",
+            f"the routing row {task_class!r} names no backticked route and authority",
+        )
+    neutral, authority = route.groups()
+    if neutral.startswith(_RELATIVE_ROUTE_PREFIX):
+        raise _rung_refusal(
+            "RUNG_CLASS_PROTECTED",
+            f"{task_class!r} routes `{neutral}`, `{authority}`, relative to a rung "
+            "this resolver cannot see; its launch is admitted by "
+            "`tools/protected_runtime_record.py --preflight`",
+        )
+    # A row that qualifies its route by role (`economy runner; … owner`) or by a
+    # condition (`; `high` for …`) holds more than one route. Taking the first
+    # backticked pair would pick one silently.
+    others = [
+        token
+        for token in re.findall(r"`([^`]+)`", cell[route.end() :])
+        if _NEUTRAL_ROUTE.fullmatch(token)
+        and token.partition("/")[0] in tier_honouring.TIER_WORDS
+    ]
+    if route.start() or others:
+        raise _rung_refusal(
+            "RUNG_CLASS_CONDITIONAL",
+            f"{task_class!r} routes by role or condition ({cell}); this resolver "
+            "never picks one of its routes: resolve the agent under the task class "
+            "its role or condition names",
+        )
+    shape = _NEUTRAL_ROUTE.fullmatch(neutral)
+    if shape is None:
+        raise _rung_refusal(
+            "RUNG_UNPARSEABLE",
+            f"the routing row {task_class!r} names no tier in `{neutral}`",
+        )
+    tier, profile = shape.groups()
+    return tier, profile or "default", authority
+
+
+def _calibrated_rungs(
+    column: Mapping[str, Sequence[ClaudeRung]],
+    profiles: Sequence[str],
+    model: str,
+    effort: str,
+) -> list[str]:
+    """Every `tier/profile` rung listing `(model, effort)` among its combinations."""
+
+    return [
+        f"{tier}/{profile}"
+        for tier, rungs in column.items()
+        for profile, alternatives in zip(profiles, rungs, strict=False)
+        if any(
+            arm is not None and arm.model == model and effort in arm.efforts
+            for arm in alternatives
+        )
+    ]
+
+
+def resolve_cardless_rung(
+    contract: str,
+    *,
+    task_class: str,
+    runtime: str,
+    selectors: str,
+    session_effort: str | None = None,
+    operator_pair: str | None = None,
+    alternative: bool = False,
+    reason: str | None = None,
+    accept_uplift: str | None = None,
+) -> dict[str, Any]:
+    """The `cardless-rung-v1` record, or a `ValueError` naming the refusal.
+
+    ``selectors`` is what Step 1's live enumeration found the chosen launch call
+    carrying.  Where it carries no effort and the resolved model takes one, the
+    agent inherits the orchestrating session's live effort: that pair is named and
+    matched against the calibrated rungs. A stronger rung is refused unless the
+    uplift is accepted with a reason; a weaker one is always refused; a pair no
+    rung places is refused, and only a non-`final` launch may accept it by name.
+    """
+
+    from tools import tier_honouring, wave_driver
+
+    if runtime != RUNG_RUNTIME:
+        if runtime == "codex":
+            raise _rung_refusal(
+                "RUNG_RUNTIME",
+                "a Codex agent resolves through its live model/list: "
+                "`tools/launch_preconditions.py::resolve_codex_pair`, and "
+                "`--task-class probe` on the `tools/codex` launch route for a probe",
+            )
+        raise _rung_refusal(
+            "RUNG_RUNTIME",
+            f"the advisory table has no column for runtime {runtime!r}; Step 2 "
+            "resolves it to the strongest available option and records the "
+            "degradation",
+        )
+    if selectors not in RUNG_SELECTORS:
+        raise _rung_refusal(
+            "RUNG_SELECTORS", f"expected one of {', '.join(RUNG_SELECTORS)}"
+        )
+    tier, profile, authority = _task_class_route(contract, task_class)
+    for flag, value in (
+        ("--operator-pair", operator_pair),
+        ("--alternative", True if alternative else None),
+    ):
+        if value is not None and not (reason or "").strip():
+            raise _rung_refusal(
+                "RUNG_REASON_REQUIRED", f"{flag} needs --reason naming why"
+            )
+    if accept_uplift is not None and not accept_uplift.strip():
+        raise _rung_refusal(
+            "RUNG_REASON_REQUIRED", "--accept-uplift needs a non-empty reason"
+        )
+    try:
+        column = advisory_claude_column(contract)
+    except AdvisoryTableError as error:
+        raise _rung_refusal("RUNG_UNPARSEABLE", str(error)) from error
+    profiles = tier_honouring.PROFILE_WORDS
+    rungs = column.get(tier, ())
+    if profile not in profiles or len(rungs) <= profiles.index(profile):
+        raise _rung_refusal(
+            "RUNG_UNPARSEABLE",
+            f"the advisory Claude column names no {profile!r} rung for tier {tier!r}",
+        )
+    alternatives = rungs[profiles.index(profile)]
+    baseline = [f"{tier}/{profile}"]
+    if operator_pair is not None:
+        model, separator, effort = operator_pair.rpartition(":")
+        if not separator or not model or not effort:
+            raise _rung_refusal(
+                "RUNG_OPERATOR_PAIR", f"expected MODEL:EFFORT, not {operator_pair!r}"
+            )
+        arm: ClaudeArm | None = ClaudeArm(model, (effort,))
+        baseline = _calibrated_rungs(column, profiles, model, effort) or baseline
+    else:
+        index = 1 if alternative else 0
+        if len(alternatives) <= index:
+            raise _rung_refusal(
+                "RUNG_ALTERNATIVE",
+                f"{tier}/{profile} lists no second combination to pick",
+            )
+        arm = alternatives[index]
+    if arm is None:
+        raise _rung_refusal(
+            "RUNG_UNPARSEABLE",
+            f"the {tier}/{profile} combination names neither an effort nor "
+            f"{EFFORTLESS_ARM_MARK!r}",
+        )
+    try:
+        alias = wave_driver.harness_alias(arm.model)
+    except ValueError as error:
+        raise _rung_refusal(
+            "RUNG_OPERATOR_PAIR",
+            f"{arm.model!r} is not a canonical Claude runtime identifier",
+        ) from error
+    carries_effort = selectors == "model,effort"
+    arguments = {"model": alias}
+    if arm.effort is not None and carries_effort:
+        arguments["effort"] = arm.effort
+    record: dict[str, Any] = {
+        "schema": CARDLESS_RUNG_SCHEMA,
+        "task_class": task_class,
+        "authority": authority,
+        "tier": tier,
+        "profile": profile,
+        "runtime": runtime,
+        "selectors": selectors.split(","),
+        "source": "contract" if operator_pair is None else "operator",
+        "resolved": {"model": arm.model, "effort": arm.effort},
+        "arguments": arguments,
+    }
+    if operator_pair is not None or alternative:
+        record["reason"] = reason
+    if alternative:
+        record["alternative"] = True
+    if arm.effort is None or carries_effort:
+        return record
+    if session_effort is None or not session_effort.strip():
+        raise _rung_refusal(
+            "RUNG_EFFORT_UNCARRIED",
+            f"{arm.model} resolves at `{arm.effort}`, but {INTERFACE_LIMITATION}; "
+            "pass the session's live effort as --session-effort (ask the operator "
+            "when it cannot be observed) or launch on a call carrying an effort",
+        )
+    actual = _calibrated_rungs(column, profiles, arm.model, session_effort)
+
+    def strength(label: str) -> tuple[int, int]:
+        rung_tier, _, rung_profile = label.partition("/")
+        if rung_tier not in tier_honouring.TIER_WORDS:
+            raise _rung_refusal(
+                "RUNG_UNPARSEABLE", f"tier {rung_tier!r} is not a plan tier word"
+            )
+        return (
+            tier_honouring.TIER_WORDS.index(rung_tier),
+            profiles.index(rung_profile),
+        )
+
+    floor = max(strength(rung) for rung in baseline)
+    stronger = [label for label in actual if strength(label) > floor]
+    record.update(
+        interface_limitation=INTERFACE_LIMITATION,
+        inherited_effort=session_effort,
+        actual_pair={"model": arm.model, "effort": session_effort},
+        actual_equals=actual,
+    )
+    if stronger:
+        if accept_uplift is None:
+            raise _rung_refusal(
+                "RUNG_UPLIFT",
+                f"{task_class!r} resolves to {', '.join(baseline)} "
+                f"{arm.model}/{arm.effort}, but a model-only call inherits the "
+                f"session effort: actual {arm.model}/{session_effort} equals "
+                f"{', '.join(stronger)}, a stronger calibrated rung; launch on a "
+                "call carrying the effort, or pass --accept-uplift REASON",
+            )
+        record["uplift_accepted"] = accept_uplift
+    elif session_effort == arm.effort or any(
+        strength(label) == floor for label in actual
+    ):
+        pass
+    elif weaker := [label for label in actual if strength(label) < floor]:
+        raise _rung_refusal(
+            "RUNG_EFFORT_BELOW",
+            f"{task_class!r} resolves to {', '.join(baseline)} "
+            f"{arm.model}/{arm.effort}, but a model-only call inherits the session "
+            f"effort: actual {arm.model}/{session_effort} equals {', '.join(weaker)}, "
+            "a weaker calibrated rung; launch on a call carrying the effort",
+        )
+    else:
+        # No calibrated rung places this pair, so the resolver cannot tell an
+        # uplift from a launch below its route. A `final` route never runs below
+        # itself; an evidence-only or advisory launch signs nothing, so its
+        # operator may accept the inherited pair by name.
+        if authority == "final" or accept_uplift is None:
+            remedy = (
+                ", and a `final` route never runs below itself; launch on a call "
+                "carrying the effort"
+                if authority == "final"
+                else "; launch on a call carrying the effort, or pass "
+                "--accept-uplift REASON"
+            )
+            raise _rung_refusal(
+                "RUNG_EFFORT_INHERITED",
+                f"{task_class!r} resolves to {', '.join(baseline)} "
+                f"{arm.model}/{arm.effort}, but a model-only call inherits the "
+                f"session effort: actual {arm.model}/{session_effort} is no "
+                f"calibrated rung, so it may be above or below the route{remedy}",
+            )
+        record["inherited_accepted"] = accept_uplift
+    return record
+
+
+def _rung_main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="launch_preconditions.py rung",
+        description=(
+            "Resolve a cardless agent's Claude launch from its task class before "
+            "launch; prints one cardless-rung-v1 JSON line and writes no file."
+        ),
+    )
+    parser.add_argument(
+        "--task-class",
+        required=True,
+        help="the exact row name of `## Task-class routing policy`",
+    )
+    parser.add_argument(
+        "--runtime", required=True, help=f"the execution runtime; {RUNG_RUNTIME}"
+    )
+    parser.add_argument(
+        "--selectors",
+        required=True,
+        help=(
+            "the per-agent selectors Step 1's live enumeration found on the chosen "
+            f"launch call: {' or '.join(RUNG_SELECTORS)}"
+        ),
+    )
+    parser.add_argument(
+        "--session-effort",
+        help="the orchestrating session's live effort, inherited by a model-only call",
+    )
+    override = parser.add_mutually_exclusive_group()
+    override.add_argument(
+        "--operator-pair",
+        metavar="MODEL:EFFORT",
+        help="record an explicit operator directive instead of the contract's pair",
+    )
+    override.add_argument(
+        "--alternative",
+        action="store_true",
+        help="launch the rung's second-listed combination instead of its first",
+    )
+    parser.add_argument("--reason", help="why --operator-pair or --alternative is used")
+    parser.add_argument(
+        "--accept-uplift",
+        metavar="REASON",
+        help=(
+            "admit an inherited pair that equals a stronger calibrated rung, or on "
+            "a non-final launch one no calibrated rung places"
+        ),
+    )
+    args = parser.parse_args(argv)
+    try:
+        record = resolve_cardless_rung(
+            RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8"),
+            task_class=args.task_class,
+            runtime=args.runtime,
+            selectors=args.selectors,
+            session_effort=args.session_effort,
+            operator_pair=args.operator_pair,
+            alternative=args.alternative,
+            reason=args.reason,
+            accept_uplift=args.accept_uplift,
+        )
+    except OSError as error:
+        print(f"RUNG_UNPARSEABLE: {error}", file=sys.stderr)
+        return 1
+    except ValueError as refusal:
+        print(refusal, file=sys.stderr)
+        return 1
+    print(json.dumps(record, ensure_ascii=False, separators=(",", ":"), sort_keys=True))
+    return 0
+
+
 def _codex_preflight_main(argv: list[str]) -> int:
     from contextlib import closing
 
@@ -1129,7 +1631,12 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "codex-preflight":
         return _codex_preflight_main(argv[1:])
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    if argv and argv[0] == "rung":
+        return _rung_main(argv[1:])
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0],
+        epilog="subcommands: `codex-preflight`, `rung` (each takes --help)",
+    )
     parser.add_argument(
         "--expected-base", required=True, help="the commit every agent must start on"
     )

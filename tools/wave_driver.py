@@ -49,7 +49,11 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import context_packet, inner_redispatch, tier_honouring as tier
-from tools.launch_preconditions import parse_skip_declarations
+from tools.launch_preconditions import (
+    AdvisoryTableError,
+    advisory_claude_column,
+    parse_skip_declarations,
+)
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -107,16 +111,10 @@ LAUNCH_ISOLATION = "worktree"
 #: naming a vendor model, and this driver reads its Claude column rather than
 #: carrying a second matrix that would age separately;
 #: `tools/launch_preconditions.py::resolve_codex_pair` reads the same table's
-#: other column.  A third reader of this table extracts it instead of copying it.
+#: other column.  The Claude column's one parser is
+#: `tools/launch_preconditions.py::advisory_claude_column`, shared with the
+#: cardless `rung` resolver; this driver keeps only its card-wave projection.
 RUNTIME_CONTRACT_RELATIVE = Path("references") / "runtime-execution.md"
-ADVISORY_SECTION = re.compile(
-    r"^## Advisory calibration\b.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL
-)
-CLAUDE_COLUMN = "claude family"
-#: One arm of an advisory cell: a family, its version, and the effort it is read
-#: at.  An arm naming no effort (the `economy` row's Haiku, whose parameter list
-#: carries none) does not match, and the tier resolves to no pair at all.
-MODEL_AT_EFFORT = re.compile(r"^([A-Z][A-Za-z]*)\s+(\d[\d.]*)\s+at\s+`([a-z]+)`")
 LAUNCH_PROFILE_ARMS = {"default": 0, "promoted": 1}
 
 
@@ -372,13 +370,6 @@ def hazards_section(guide: str) -> str:
 # --- the launch pair ------------------------------------------------------------------
 
 
-def _table_cells(line: str) -> tuple[str, ...] | None:
-    stripped = line.strip()
-    if not stripped.startswith("|") or not stripped.endswith("|"):
-        return None
-    return tuple(cell.strip() for cell in stripped[1:-1].split("|"))
-
-
 def advisory_claude_routes(contract: str) -> dict[str, tuple[tuple[str, str], ...]]:
     """Each tier's ordered `(model, effort)` arms, read from the contract itself.
 
@@ -386,56 +377,27 @@ def advisory_claude_routes(contract: str) -> dict[str, tuple[tuple[str, str], ..
     reads — `claude-opus-5-5`, never the `opus` alias the launch tool is handed —
     because `tools/round_evidence.py::launch_pair` refuses an alias outright and
     keeps no translation table.
+
+    This is a card-wave projection of the shared column: each rung's first-listed
+    arm, stopping at the first one that names no effort.  The `economy` row's
+    Haiku takes no effort parameter, and a card-wave pair must carry one, so that
+    tier still resolves to no pair here; a cardless agent resolves it through
+    `tools/launch_preconditions.py rung` instead.
     """
 
-    sections = ADVISORY_SECTION.findall(contract)
-    if len(sections) != 1:
-        raise WaveDriverError(
-            "WAVE_DRIVER_TIER: the runtime contract has no unique advisory "
-            "calibration section"
-        )
-    rows = [cells for line in sections[0].splitlines() if (cells := _table_cells(line))]
-    headers = [
-        (index, cells)
-        for index, cells in enumerate(rows)
-        if cells and cells[0].strip("`*").casefold() == "tier"
-    ]
-    if len(headers) != 1:
-        raise WaveDriverError(
-            "WAVE_DRIVER_TIER: the advisory table has no unique Tier header"
-        )
-    header_index, header = headers[0]
-    columns = [
-        index for index, cell in enumerate(header) if CLAUDE_COLUMN in cell.casefold()
-    ]
-    if len(columns) != 1:
-        raise WaveDriverError(
-            "WAVE_DRIVER_TIER: the advisory table has no unique Claude family column"
-        )
-    column = columns[0]
+    try:
+        column = advisory_claude_column(contract)
+    except AdvisoryTableError as error:
+        raise WaveDriverError(f"WAVE_DRIVER_TIER: {error}") from error
     routes: dict[str, tuple[tuple[str, str], ...]] = {}
-    for cells in rows[header_index + 1 :]:
-        if len(cells) <= column:
-            continue
-        name = cells[0].strip("`*").casefold()
-        if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
-            continue
-        if name in routes:
-            raise WaveDriverError(
-                f"WAVE_DRIVER_TIER: the advisory table names tier {name!r} twice"
-            )
+    for name, rungs in column.items():
         arms: list[tuple[str, str]] = []
-        for arm in cells[column].split("→"):
-            match = MODEL_AT_EFFORT.match(arm.strip())
-            if match is None:
+        for alternatives in rungs:
+            first = alternatives[0]
+            if first is None or first.effort is None:
                 break
-            family, version, effort = match.groups()
-            arms.append(
-                (f"claude-{family.casefold()}-{version.replace('.', '-')}", effort)
-            )
+            arms.append((first.model, first.effort))
         routes[name] = tuple(arms)
-    if not routes:
-        raise WaveDriverError("WAVE_DRIVER_TIER: the advisory table has no tier rows")
     return routes
 
 

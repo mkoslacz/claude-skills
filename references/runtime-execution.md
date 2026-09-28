@@ -802,7 +802,7 @@ Rules:
 - **A rung resolves per launched agent, from that agent's task class, whether or not a card names
   it.** Every rule above resolves the tier of a card; a review, research or evidence fan-out
   carries no card at all, and the orchestrator still owes each agent in it a resolution it
-  performs **before launch** rather than an inherited default. Read the agent's class off
+  performs **before launch** via `tools/launch_preconditions.py rung`. Read the agent's class off
   `## Task-class routing policy` and resolve that row: a read-only enumeration or
   evidence-gathering agent is `mechanical evidence gathering`, so it resolves to `economy`,
   `evidence-only`. The rule keys on the task class and never on whether the agent mutates
@@ -811,8 +811,8 @@ Rules:
   nothing, and a cardless agent of any other class resolves from its own row rather than falling
   to `economy` because it happens to be read-only. Where the chosen launch call cannot carry a
   per-agent rung, the rung every such agent inherits is **recorded as a resolution** in the
-  implementation report, exactly as the inherited effort one coordinate over already is; a
-  silence there is the same defect. A protected verdict owner inherits neither coordinate.
+  implementation report, exactly as the inherited effort one coordinate over already is;
+  silence is the same defect. A protected verdict owner inherits neither coordinate.
 - **One session-wide effort is a constraint to check, not a default to accept.** Before launching,
   confirm its single value can express every tier in the guide execution wave; a single-tier guide
   execution wave needs no check.

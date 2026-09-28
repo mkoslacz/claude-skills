@@ -13,6 +13,7 @@ import unittest
 import tomllib
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import tools.launch_preconditions as launch_preconditions
@@ -239,6 +240,892 @@ class CodexPairResolverTests(unittest.TestCase):
                     ),
                     ("gpt-6-luna", "max"),
                 )
+
+
+# --- the cardless rung ---------------------------------------------------------------
+#
+# Defect C (2026-09-28): three read-only Asystent evidence helpers were launched as
+# `Agent(model: "sonnet")` from an xhigh session and ran claude-sonnet-5/xhigh — the
+# calibrated standard/default pair, one tier above the `economy` their class resolves
+# to — and nothing disclosed it. The expectations below are read from the live
+# contract by this module's own small reader, never typed as a model table.
+
+EVIDENCE_CLASS = "mechanical evidence gathering"
+#: Measured: every parent and helper assistant record of that session carried xhigh.
+ASYSTENT_SESSION_EFFORT = "xhigh"
+#: The DIX operator directive, recorded at its guide's header.
+DIX_DIRECTIVE = "Każde agent() w workflow: model 'claude-opus-5-5', effort 'max'."
+EFFORTLESS_MARK = "**no `effort` parameter; sending one errors**"
+
+
+def _live_contract() -> str:
+    return launch_preconditions.RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
+
+
+def _routing_cell(contract: str, task_class: str) -> str:
+    section = contract.split("## Task-class routing policy", 1)[1].split("\n## ", 1)[0]
+    return next(
+        line.split("|")[2].strip()
+        for line in section.splitlines()
+        if line.startswith(f"| {task_class} |")
+    )
+
+
+def _routing_row(contract: str, task_class: str) -> tuple[str, str, str]:
+    """`(tier, profile, authority)` exactly as the class's routing cell spells them."""
+
+    route, authority = re.findall(r"`([^`]+)`", _routing_cell(contract, task_class))[:2]
+    tier, _, profile = route.partition("/")
+    return tier, profile or "default", authority
+
+
+def _claude_cell(contract: str, tier: str) -> str:
+    """The advisory Claude cell of one tier row, as written."""
+
+    lines = contract.splitlines()
+    header = next(line for line in lines if line.startswith("| Tier |")).split("|")
+    column = next(index for index, cell in enumerate(header) if "Claude family" in cell)
+    row = next(line for line in lines if line.startswith(f"| `{tier}` |"))
+    return row.split("|")[column].strip()
+
+
+def _claude_combination(
+    contract: str, tier: str, rung: int = 0, alternative: int = 0
+) -> tuple[str, str | None]:
+    """One listed Claude combination as the advisory cell spells it."""
+
+    cell = _claude_cell(contract, tier)
+    text = re.split(r" (?:— )?or (?=[A-Z])", cell.split("→")[rung].strip())[alternative]
+    head = re.match(r"([A-Z][a-z]+) ([\d.]+)( at `([a-z]+)`)?", text)
+    assert head is not None, text
+    family, version, _, effort = head.groups()
+    return f"claude-{family.lower()}-{version.replace('.', '-')}", effort
+
+
+def _with_claude_cell(contract: str, tier: str, cell: str) -> str:
+    """*contract* with one tier's Claude cell rewritten, every other byte kept."""
+
+    old = _claude_cell(contract, tier)
+    row = next(
+        line for line in contract.splitlines() if line.startswith(f"| `{tier}` |")
+    )
+    return contract.replace(row, row.replace(f" {old} ", f" {cell} ", 1), 1)
+
+
+def _alias(model: str) -> str:
+    return model.split("-")[1]
+
+
+class CardlessRungTests(unittest.TestCase):
+    """`rung`: a cardless agent's Claude launch, resolved before launch from the table."""
+
+    def rung(self, *arguments: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["rung", *arguments])
+        return code, out.getvalue(), err.getvalue()
+
+    def claude(
+        self, task_class: str, selectors: str, *extra: str
+    ) -> tuple[int, str, str]:
+        return self.rung(
+            "--task-class",
+            task_class,
+            "--runtime",
+            "claude-code",
+            "--selectors",
+            selectors,
+            *extra,
+        )
+
+    def resolve(self, task_class: str, selectors: str, *extra: str) -> dict[str, Any]:
+        code, out, err = self.claude(task_class, selectors, *extra)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.count("\n"), 1, "one canonical line")
+        record = json.loads(out)
+        self.assertEqual(
+            out,
+            json.dumps(
+                record, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+            )
+            + "\n",
+        )
+        return record
+
+    def refuse(self, task_class: str, selectors: str, *extra: str) -> str:
+        code, out, err = self.claude(task_class, selectors, *extra)
+        self.assertEqual((code, out), (1, ""), "a refusal prints nothing on stdout")
+        return err.removesuffix("\n")
+
+    def test_an_evidence_helper_resolves_to_the_first_listed_economy_arm(self) -> None:
+        contract = _live_contract()
+        tier, profile, authority = _routing_row(contract, EVIDENCE_CLASS)
+        model, effort = _claude_combination(contract, tier)
+        self.assertEqual(
+            (tier, profile, authority, effort),
+            ("economy", "default", "evidence-only", None),
+        )
+        expected = {
+            "schema": "cardless-rung-v1",
+            "task_class": EVIDENCE_CLASS,
+            "authority": authority,
+            "tier": tier,
+            "profile": profile,
+            "runtime": "claude-code",
+            "selectors": ["model"],
+            "source": "contract",
+            "resolved": {"model": model, "effort": None},
+            "arguments": {"model": _alias(model)},
+        }
+        self.assertEqual(self.resolve(EVIDENCE_CLASS, "model"), expected)
+        # The effort-less model inherits no effort, so the live session value is moot.
+        self.assertEqual(
+            self.resolve(
+                EVIDENCE_CLASS, "model", "--session-effort", ASYSTENT_SESSION_EFFORT
+            ),
+            expected,
+        )
+
+    def test_an_effort_carrying_call_still_sends_no_effort_to_an_effortless_arm(
+        self,
+    ) -> None:
+        contract = _live_contract()
+        model, _ = _claude_combination(contract, "economy")
+        record = self.resolve(EVIDENCE_CLASS, "model,effort")
+        self.assertEqual(
+            (record["selectors"], record["arguments"], record["resolved"]),
+            (
+                ["model", "effort"],
+                {"model": _alias(model)},
+                {"model": model, "effort": None},
+            ),
+        )
+
+    def test_the_asystent_helper_launch_refuses_as_an_uplift(self) -> None:
+        contract = _live_contract()
+        model, effort = _claude_combination(contract, "economy", 0, 1)
+        # The regression's premise, read from the table: the pair the helpers ran is
+        # the calibrated standard/default pair.
+        self.assertEqual(
+            _claude_combination(contract, "standard"), (model, ASYSTENT_SESSION_EFFORT)
+        )
+        launch = (
+            "--alternative",
+            "--reason",
+            "cheaper than the session model",
+            "--session-effort",
+            ASYSTENT_SESSION_EFFORT,
+        )
+        self.assertEqual(
+            self.refuse(EVIDENCE_CLASS, "model", *launch),
+            f"RUNG_UPLIFT: {EVIDENCE_CLASS!r} resolves to economy/default "
+            f"{model}/{effort}, but a model-only call inherits the session effort: "
+            f"actual {model}/{ASYSTENT_SESSION_EFFORT} equals standard/default, a "
+            "stronger calibrated rung; launch on a call carrying the effort, or pass "
+            "--accept-uplift REASON",
+        )
+        record = self.resolve(
+            EVIDENCE_CLASS, "model", *launch, "--accept-uplift", "spent work, disclosed"
+        )
+        self.assertEqual(
+            {
+                key: record[key]
+                for key in sorted(record)
+                if key
+                not in {
+                    "schema",
+                    "task_class",
+                    "authority",
+                    "tier",
+                    "profile",
+                    "runtime",
+                    "selectors",
+                    "source",
+                }
+            },
+            {
+                "actual_equals": ["standard/default"],
+                "actual_pair": {"model": model, "effort": ASYSTENT_SESSION_EFFORT},
+                "alternative": True,
+                "arguments": {"model": _alias(model)},
+                "inherited_effort": ASYSTENT_SESSION_EFFORT,
+                "interface_limitation": "the launch call carries no effort selector",
+                "reason": "cheaper than the session model",
+                "resolved": {"model": model, "effort": effort},
+                "uplift_accepted": "spent work, disclosed",
+            },
+        )
+
+    def test_an_effort_bearing_arm_on_a_model_only_call_needs_the_live_effort(
+        self,
+    ) -> None:
+        contract = _live_contract()
+        model, effort = _claude_combination(contract, "economy", 0, 1)
+        self.assertEqual(
+            self.refuse(EVIDENCE_CLASS, "model", "--alternative", "--reason", "named"),
+            f"RUNG_EFFORT_UNCARRIED: {model} resolves at `{effort}`, but the launch "
+            "call carries no effort selector; pass the session's live effort as "
+            "--session-effort (ask the operator when it cannot be observed) or launch "
+            "on a call carrying an effort",
+        )
+
+    def test_an_effort_carrying_call_launches_the_alternative_exactly(self) -> None:
+        contract = _live_contract()
+        model, effort = _claude_combination(contract, "economy", 0, 1)
+        record = self.resolve(
+            EVIDENCE_CLASS, "model,effort", "--alternative", "--reason", "named"
+        )
+        self.assertEqual(
+            record["arguments"], {"model": _alias(model), "effort": effort}
+        )
+        self.assertEqual(record.get("interface_limitation"), None)
+
+    def test_semantic_review_keeps_its_promoted_opus_rung(self) -> None:
+        contract = _live_contract()
+        tier, profile, authority = _routing_row(contract, "semantic review")
+        model, effort = _claude_combination(
+            contract, tier, 1 if profile == "promoted" else 0
+        )
+        self.assertEqual((tier, profile), ("standard", "promoted"))
+        record = self.resolve("semantic review", "model,effort")
+        self.assertEqual(
+            (record["authority"], record["resolved"], record["arguments"]),
+            (
+                authority,
+                {"model": model, "effort": effort},
+                {"model": _alias(model), "effort": effort},
+            ),
+        )
+        # A model-only call at the session's own effort lands on the same rung: no uplift.
+        inherited = self.resolve(
+            "semantic review", "model", "--session-effort", str(effort)
+        )
+        self.assertEqual(
+            (inherited["actual_equals"], inherited.get("uplift_accepted")),
+            ([f"{tier}/{profile}"], None),
+        )
+        # One effort higher is the high/default pair, which is an uplift.
+        high_model, high_effort = _claude_combination(contract, "high")
+        self.assertEqual(high_model, model)
+        self.assertEqual(
+            self.refuse(
+                "semantic review", "model", "--session-effort", str(high_effort)
+            ),
+            f"RUNG_UPLIFT: 'semantic review' resolves to {tier}/{profile} "
+            f"{model}/{effort}, but a model-only call inherits the session effort: "
+            f"actual {model}/{high_effort} equals high/default, a stronger calibrated "
+            "rung; launch on a call carrying the effort, or pass --accept-uplift REASON",
+        )
+
+    def test_protected_and_card_classes_refuse_naming_their_owners(self) -> None:
+        contract = _live_contract()
+        for task_class in ("independent verification", "outcome measurement"):
+            route, authority = re.findall(
+                r"`([^`]+)`", _routing_cell(contract, task_class)
+            )[:2]
+            expected = (
+                f"RUNG_CLASS_PROTECTED: {task_class!r} routes `{route}`, `{authority}`, "
+                "relative to a rung this resolver cannot see; its launch is admitted "
+                "by `tools/protected_runtime_record.py --preflight`"
+            )
+            with self.subTest(task_class=task_class):
+                self.assertEqual(self.refuse(task_class, "model,effort"), expected)
+                self.assertEqual(
+                    self.refuse(
+                        task_class,
+                        "model,effort",
+                        "--operator-pair",
+                        "claude-opus-5-5:max",
+                        "--reason",
+                        "no override reaches a protected route",
+                    ),
+                    expected,
+                )
+        self.assertEqual(
+            self.refuse("implementation", "model,effort"),
+            "RUNG_CLASS_CARD: 'implementation' follows its card's route; "
+            "`tools/wave_driver.py prepare` resolves it from the plan's tier and start "
+            "profile",
+        )
+
+    def test_every_routing_row_resolves_its_own_route_or_names_its_owner(self) -> None:
+        contract = _live_contract()
+        section = contract.split("## Task-class routing policy", 1)[1].split(
+            "\n## ", 1
+        )[0]
+        classes = [
+            line.split("|")[1].strip()
+            for line in section.splitlines()[1:]
+            if line.startswith("| ") and not line.startswith("| Task class |")
+        ]
+        refused = set()
+        for task_class in classes:
+            with self.subTest(task_class=task_class):
+                code, out, err = self.claude(task_class, "model,effort")
+                if code:
+                    refused.add((task_class, err.split(":", 1)[0]))
+                    continue
+                record = json.loads(out)
+                self.assertEqual(
+                    (record["tier"], record["profile"], record["authority"]),
+                    _routing_row(contract, task_class),
+                )
+        # Read off the table by hand, not by the parser under test: `gates` names
+        # a runner and an owner route, `planning` a default and a conditional one.
+        self.assertEqual(
+            refused,
+            {
+                ("implementation", "RUNG_CLASS_CARD"),
+                ("independent verification", "RUNG_CLASS_PROTECTED"),
+                ("outcome measurement", "RUNG_CLASS_PROTECTED"),
+                ("gates", "RUNG_CLASS_CONDITIONAL"),
+                ("planning", "RUNG_CLASS_CONDITIONAL"),
+            },
+        )
+
+    def test_a_conditional_routing_row_never_picks_one_of_its_routes(self) -> None:
+        contract = _live_contract()
+        for task_class in ("gates", "planning"):
+            cell = _routing_cell(contract, task_class)
+            with self.subTest(task_class=task_class):
+                self.assertEqual(
+                    self.refuse(task_class, "model,effort"),
+                    f"RUNG_CLASS_CONDITIONAL: {task_class!r} routes by role or "
+                    f"condition ({cell}); this resolver never picks one of its "
+                    "routes: resolve the agent under the task class its role or "
+                    "condition names",
+                )
+        # Negative control: the same rows without their role or condition resolve.
+        planning = _routing_cell(contract, "planning")
+        gates = _routing_cell(contract, "gates")
+        plain = contract.replace(
+            planning, planning.split("; `high`", 1)[0] + ".", 1
+        ).replace(gates, gates.replace("economy runner; ", "", 1), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "runtime-execution.md"
+            copy.write_text(plain, encoding="utf-8")
+            with patch.object(launch_preconditions, "RUNTIME_EXECUTION_CONTRACT", copy):
+                for task_class in ("gates", "planning"):
+                    with self.subTest(control=task_class):
+                        record = self.resolve(task_class, "model,effort")
+                        self.assertEqual(
+                            (record["tier"], record["profile"], record["authority"]),
+                            ("standard", "promoted", "final"),
+                        )
+
+    def test_an_inherited_effort_no_rung_places_is_refused_by_authority(
+        self,
+    ) -> None:
+        contract = _live_contract()
+        model, effort = _claude_combination(contract, "economy", 0, 1)
+        # The DIX directive's `max` on the Sonnet arm: `actual_equals` below reads
+        # that no calibrated rung places it.
+        launch = (
+            "--alternative",
+            "--reason",
+            "cheap helper",
+            "--session-effort",
+            "max",
+        )
+        self.assertEqual(
+            self.refuse(EVIDENCE_CLASS, "model", *launch),
+            f"RUNG_EFFORT_INHERITED: {EVIDENCE_CLASS!r} resolves to economy/default "
+            f"{model}/{effort}, but a model-only call inherits the session effort: "
+            f"actual {model}/max is no calibrated rung, so it may be above or below "
+            "the route; launch on a call carrying the effort, or pass "
+            "--accept-uplift REASON",
+        )
+        record = self.resolve(
+            EVIDENCE_CLASS, "model", *launch, "--accept-uplift", "operator directive"
+        )
+        self.assertEqual(
+            (
+                record["actual_pair"],
+                record["actual_equals"],
+                record["inherited_accepted"],
+                record.get("uplift_accepted"),
+            ),
+            ({"model": model, "effort": "max"}, [], "operator directive", None),
+        )
+        # A `final` route is never run below itself, whatever is accepted.
+        review_model, review_effort = _claude_combination(contract, "standard", 1)
+        expected = (
+            "RUNG_EFFORT_INHERITED: 'semantic review' resolves to standard/promoted "
+            f"{review_model}/{review_effort}, but a model-only call inherits the "
+            f"session effort: actual {review_model}/low is no calibrated rung, so it "
+            "may be above or below the route, and a `final` route never runs below "
+            "itself; launch on a call carrying the effort"
+        )
+        for extra in ((), ("--accept-uplift", "cheaper")):
+            with self.subTest(extra=extra):
+                self.assertEqual(
+                    self.refuse(
+                        "semantic review", "model", "--session-effort", "low", *extra
+                    ),
+                    expected,
+                )
+
+    def test_an_inherited_effort_on_a_weaker_rung_is_always_refused(self) -> None:
+        contract = _live_contract()
+        model, effort = _claude_combination(contract, "standard")
+        weak_model, weak_effort = _claude_combination(contract, "economy", 0, 1)
+        self.assertEqual(model, weak_model)
+        evidence = _routing_cell(contract, EVIDENCE_CLASS)
+        # A class routed at standard/default, which no live row is.
+        raised = contract.replace(
+            evidence, evidence.replace("`economy`", "`standard`", 1), 1
+        )
+        expected = (
+            f"RUNG_EFFORT_BELOW: {EVIDENCE_CLASS!r} resolves to standard/default "
+            f"{model}/{effort}, but a model-only call inherits the session effort: "
+            f"actual {model}/{weak_effort} equals economy/default, a weaker "
+            "calibrated rung; launch on a call carrying the effort"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "runtime-execution.md"
+            copy.write_text(raised, encoding="utf-8")
+            with patch.object(launch_preconditions, "RUNTIME_EXECUTION_CONTRACT", copy):
+                for extra in ((), ("--accept-uplift", "cheaper")):
+                    with self.subTest(extra=extra):
+                        self.assertEqual(
+                            self.refuse(
+                                EVIDENCE_CLASS,
+                                "model",
+                                "--session-effort",
+                                str(weak_effort),
+                                *extra,
+                            ),
+                            expected,
+                        )
+
+    def test_an_operator_pair_is_recorded_rather_than_refused(self) -> None:
+        contract = _live_contract()
+        tier, profile, authority = _routing_row(contract, EVIDENCE_CLASS)
+        self.assertEqual(
+            self.resolve(
+                EVIDENCE_CLASS,
+                "model,effort",
+                "--operator-pair",
+                "claude-opus-5-5:max",
+                "--reason",
+                DIX_DIRECTIVE,
+            ),
+            {
+                "schema": "cardless-rung-v1",
+                "task_class": EVIDENCE_CLASS,
+                "authority": authority,
+                "tier": tier,
+                "profile": profile,
+                "runtime": "claude-code",
+                "selectors": ["model", "effort"],
+                "source": "operator",
+                "resolved": {"model": "claude-opus-5-5", "effort": "max"},
+                "arguments": {"model": "opus", "effort": "max"},
+                "reason": DIX_DIRECTIVE,
+            },
+        )
+        cases = (
+            (
+                ("--operator-pair", "claude-opus-5-5:max"),
+                "RUNG_REASON_REQUIRED: --operator-pair needs --reason naming why",
+            ),
+            (
+                ("--operator-pair", "claude-opus-5-5:max", "--reason", "  "),
+                "RUNG_REASON_REQUIRED: --operator-pair needs --reason naming why",
+            ),
+            (
+                ("--alternative",),
+                "RUNG_REASON_REQUIRED: --alternative needs --reason naming why",
+            ),
+            (
+                ("--operator-pair", "claude-opus-5-5", "--reason", "x"),
+                "RUNG_OPERATOR_PAIR: expected MODEL:EFFORT, not 'claude-opus-5-5'",
+            ),
+            (
+                ("--operator-pair", "opus:max", "--reason", "x"),
+                "RUNG_OPERATOR_PAIR: 'opus' is not a canonical Claude runtime identifier",
+            ),
+            (
+                ("--accept-uplift", " "),
+                "RUNG_REASON_REQUIRED: --accept-uplift needs a non-empty reason",
+            ),
+        )
+        for extra, expected in cases:
+            with self.subTest(extra=extra):
+                self.assertEqual(
+                    self.refuse(EVIDENCE_CLASS, "model,effort", *extra), expected
+                )
+
+    def test_the_operator_pair_and_the_alternative_are_one_choice(self) -> None:
+        with self.assertRaises(SystemExit) as usage, redirect_stderr(io.StringIO()):
+            self.claude(
+                EVIDENCE_CLASS,
+                "model",
+                "--alternative",
+                "--operator-pair",
+                "claude-opus-5-5:max",
+                "--reason",
+                "x",
+            )
+        self.assertEqual(usage.exception.code, 2)
+
+    def test_other_runtimes_selectors_and_classes_refuse_by_name(self) -> None:
+        contract = _live_contract()
+        rows = ", ".join(
+            repr(name)
+            for name in (
+                line.split("|")[1].strip()
+                for line in contract.split("## Task-class routing policy", 1)[1]
+                .split("\n## ", 1)[0]
+                .splitlines()
+                if line.startswith("| ")
+                and not line.startswith(("| Task class |", "|---"))
+            )
+        )
+        cases = (
+            (
+                (
+                    "--task-class",
+                    EVIDENCE_CLASS,
+                    "--runtime",
+                    "codex",
+                    "--selectors",
+                    "model",
+                ),
+                "RUNG_RUNTIME: a Codex agent resolves through its live model/list: "
+                "`tools/launch_preconditions.py::resolve_codex_pair`, and "
+                "`--task-class probe` on the `tools/codex` launch route for a probe",
+            ),
+            (
+                (
+                    "--task-class",
+                    EVIDENCE_CLASS,
+                    "--runtime",
+                    "other",
+                    "--selectors",
+                    "model",
+                ),
+                "RUNG_RUNTIME: the advisory table has no column for runtime 'other'; "
+                "Step 2 resolves it to the strongest available option and records the "
+                "degradation",
+            ),
+            (
+                (
+                    "--task-class",
+                    EVIDENCE_CLASS,
+                    "--runtime",
+                    "claude-code",
+                    "--selectors",
+                    "effort",
+                ),
+                "RUNG_SELECTORS: expected one of model, model,effort",
+            ),
+            (
+                (
+                    "--task-class",
+                    "evidence",
+                    "--runtime",
+                    "claude-code",
+                    "--selectors",
+                    "model",
+                ),
+                "RUNG_CLASS_UNKNOWN: 'evidence' is not exactly one row of the task-class "
+                f"routing policy; its rows are {rows}",
+            ),
+            (
+                (
+                    "--task-class",
+                    "Task class",
+                    "--runtime",
+                    "claude-code",
+                    "--selectors",
+                    "model",
+                ),
+                "RUNG_CLASS_UNKNOWN: 'Task class' is not exactly one row of the "
+                f"task-class routing policy; its rows are {rows}",
+            ),
+            (
+                (
+                    "--task-class",
+                    "semantic review",
+                    "--runtime",
+                    "claude-code",
+                    "--selectors",
+                    "model",
+                    "--alternative",
+                    "--reason",
+                    "x",
+                ),
+                "RUNG_ALTERNATIVE: standard/promoted lists no second combination to pick",
+            ),
+        )
+        for arguments, expected in cases:
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.rung(*arguments), (1, "", expected + "\n"))
+
+    def test_the_resolver_reads_the_table_it_is_handed(self) -> None:
+        # Negative control: rewrite the economy cell on a copy of the contract and the
+        # resolution moves with it, so the live answer above is read, not typed.
+        contract = _live_contract()
+        effortless, effortful = _claude_cell(contract, "economy").split(" — or ")
+        swapped = _with_claude_cell(contract, "economy", f"{effortful} or {effortless}")
+        unmarked = _with_claude_cell(
+            contract,
+            "economy",
+            f"{effortless.replace(EFFORTLESS_MARK, '**sending one errors**')} — or {effortful}",
+        )
+        self.assertNotEqual(unmarked, contract)
+        model, effort = _claude_combination(swapped, "economy")
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "runtime-execution.md"
+            with patch.object(launch_preconditions, "RUNTIME_EXECUTION_CONTRACT", copy):
+                copy.write_text(swapped, encoding="utf-8")
+                record = self.resolve(EVIDENCE_CLASS, "model,effort")
+                self.assertEqual(
+                    (record["resolved"], record["arguments"]),
+                    (
+                        {"model": model, "effort": effort},
+                        {"model": _alias(model), "effort": effort},
+                    ),
+                )
+                copy.write_text(unmarked, encoding="utf-8")
+                self.assertEqual(
+                    self.refuse(EVIDENCE_CLASS, "model"),
+                    "RUNG_UNPARSEABLE: the economy/default combination names neither "
+                    "an effort nor 'no `effort` parameter'",
+                )
+                copy.write_text(
+                    contract.replace("## Advisory calibration", "## Advisory notes", 1),
+                    encoding="utf-8",
+                )
+                self.assertEqual(
+                    self.refuse(EVIDENCE_CLASS, "model"),
+                    "RUNG_UNPARSEABLE: the runtime contract has no unique advisory "
+                    "calibration section",
+                )
+            missing = Path(directory) / "absent.md"
+            with patch.object(
+                launch_preconditions, "RUNTIME_EXECUTION_CONTRACT", missing
+            ):
+                self.assertEqual(
+                    self.refuse(EVIDENCE_CLASS, "model"),
+                    f"RUNG_UNPARSEABLE: [Errno 2] No such file or directory: {str(missing)!r}",
+                )
+        # The card-wave projection never read the mark: removing it changes nothing there.
+        self.assertEqual(
+            wave_driver.advisory_claude_routes(unmarked),
+            wave_driver.advisory_claude_routes(contract),
+        )
+
+    def test_an_unreadable_routing_row_refuses_instead_of_guessing(self) -> None:
+        contract = _live_contract()
+        evidence = _routing_cell(contract, EVIDENCE_CLASS)
+        standard = _claude_cell(contract, "standard")
+        cases = (
+            (
+                contract.replace("## Task-class routing policy", "## Task classes", 1),
+                EVIDENCE_CLASS,
+                "RUNG_UNPARSEABLE: the runtime contract has no unique task-class "
+                "routing policy section",
+            ),
+            (
+                contract.replace(evidence, evidence.replace("`", ""), 1),
+                EVIDENCE_CLASS,
+                f"RUNG_UNPARSEABLE: the routing row {EVIDENCE_CLASS!r} names no "
+                "backticked route and authority",
+            ),
+            (
+                contract.replace(
+                    evidence, evidence.replace("`economy`", "`Economy!`"), 1
+                ),
+                EVIDENCE_CLASS,
+                f"RUNG_UNPARSEABLE: the routing row {EVIDENCE_CLASS!r} names no tier in "
+                "`Economy!`",
+            ),
+            (
+                _with_claude_cell(contract, "standard", standard.split(" → ")[0]),
+                "semantic review",
+                "RUNG_UNPARSEABLE: the advisory Claude column names no 'promoted' rung "
+                "for tier 'standard'",
+            ),
+        )
+        for mutated, task_class, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertNotEqual(mutated, contract)
+                with self.assertRaises(ValueError) as refusal:
+                    launch_preconditions.resolve_cardless_rung(
+                        mutated,
+                        task_class=task_class,
+                        runtime="claude-code",
+                        selectors="model,effort",
+                    )
+                self.assertEqual(str(refusal.exception), expected)
+
+    def test_the_shared_column_parser_reads_every_arm_shape_and_names_faults(
+        self,
+    ) -> None:
+        table = (
+            "## Advisory calibration\n\n"
+            "| Tier | Claude family | Other family |\n"
+            "|---|---|---|\n"
+            "| `high` | Opus 5.5 at `max` (`x`) or Fable 5 at `xhigh`/`high` | a |\n"
+            "| `standard` | Sonnet 5 at `xhigh` → Opus 5.5 at `xhigh` | b |\n"
+            "| `economy` | Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one "
+            "errors** — or Sonnet 5 at `low` | c |\n"
+            "| `short` |\n"
+            "| `blank` | to be measured | d |\n"
+        )
+        arm = launch_preconditions.ClaudeArm
+        self.assertEqual(
+            launch_preconditions.advisory_claude_column(table),
+            {
+                "high": (
+                    (
+                        arm("claude-opus-5-5", ("max",)),
+                        arm("claude-fable-5", ("xhigh", "high")),
+                    ),
+                ),
+                "standard": (
+                    (arm("claude-sonnet-5", ("xhigh",)),),
+                    (arm("claude-opus-5-5", ("xhigh",)),),
+                ),
+                "economy": (
+                    (arm("claude-haiku-4-5", ()), arm("claude-sonnet-5", ("low",))),
+                ),
+                "blank": ((None,),),
+            },
+        )
+        # The card-wave projection keeps first-listed arms carrying an effort.
+        self.assertEqual(
+            wave_driver.advisory_claude_routes(table),
+            {
+                "high": (("claude-opus-5-5", "max"),),
+                "standard": (
+                    ("claude-sonnet-5", "xhigh"),
+                    ("claude-opus-5-5", "xhigh"),
+                ),
+                "economy": (),
+                "blank": (),
+            },
+        )
+        header = "| Tier | Claude family | Other family |\n|---|---|---|\n"
+        faults = (
+            (
+                table.replace("## Advisory calibration", "## Advisory notes"),
+                "the runtime contract has no unique advisory calibration section",
+            ),
+            (
+                table.replace("| Tier |", "| Rung |"),
+                "the advisory table has no unique Tier header",
+            ),
+            (
+                table.replace("Claude family", "Other models"),
+                "the advisory table has no unique Claude family column",
+            ),
+            (
+                table + "| `high` | Opus 5.5 at `max` | e |\n",
+                "the advisory table names tier 'high' twice",
+            ),
+            (
+                "## Advisory calibration\n\n" + header,
+                "the advisory table has no tier rows",
+            ),
+        )
+        for text, expected in faults:
+            with self.subTest(expected=expected):
+                with self.assertRaises(
+                    launch_preconditions.AdvisoryTableError
+                ) as fault:
+                    launch_preconditions.advisory_claude_column(text)
+                self.assertEqual(str(fault.exception), expected)
+                with self.assertRaises(wave_driver.WaveDriverError) as card:
+                    wave_driver.advisory_claude_routes(text)
+                self.assertEqual(str(card.exception), f"WAVE_DRIVER_TIER: {expected}")
+
+    def test_a_rung_outside_the_plan_tier_words_is_never_ranked(self) -> None:
+        contract = (
+            "## Task-class routing policy\n\n"
+            "| Task class | Minimum route, authority, capability |\n"
+            "|---|---|\n"
+            "| helper | `turbo`, `evidence-only`; fixture. |\n\n"
+            "## Advisory calibration\n\n"
+            "| Tier | Claude family |\n"
+            "|---|---|\n"
+            "| `turbo` | Sonnet 5 at `low` |\n"
+        )
+        with self.assertRaises(ValueError) as refusal:
+            launch_preconditions.resolve_cardless_rung(
+                contract,
+                task_class="helper",
+                runtime="claude-code",
+                selectors="model",
+                session_effort="low",
+            )
+        self.assertEqual(
+            str(refusal.exception),
+            "RUNG_UNPARSEABLE: tier 'turbo' is not a plan tier word",
+        )
+
+    def test_the_card_wave_projection_is_unchanged(self) -> None:
+        contract = _live_contract()
+        self.assertEqual(
+            wave_driver.advisory_claude_routes(contract),
+            {
+                "high": (_claude_combination(contract, "high"),),
+                "standard": (
+                    _claude_combination(contract, "standard", 0),
+                    _claude_combination(contract, "standard", 1),
+                ),
+                "economy": (),
+            },
+        )
+        with self.assertRaises(wave_driver.WaveDriverError) as economy:
+            wave_driver.resolve_launch_pair("economy", "default", toolkit=ROOT)
+        self.assertEqual(
+            str(economy.exception),
+            "WAVE_DRIVER_TIER: the advisory table names no 'default' arm with an "
+            "effort for tier 'economy'",
+        )
+        with self.assertRaises(wave_driver.WaveDriverError) as missing:
+            wave_driver.advisory_claude_routes(
+                contract.replace("## Advisory calibration", "## Advisory notes", 1)
+            )
+        self.assertEqual(
+            str(missing.exception),
+            "WAVE_DRIVER_TIER: the runtime contract has no unique advisory "
+            "calibration section",
+        )
+
+    def test_the_shipped_entry_point_resolves_and_writes_no_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(TOOL_PATH),
+                    "rung",
+                    "--task-class",
+                    EVIDENCE_CLASS,
+                    "--runtime",
+                    "claude-code",
+                    "--selectors",
+                    "model",
+                ],
+                cwd=directory,
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            self.assertEqual(sorted(os.listdir(directory)), [])
+        record = json.loads(result.stdout)
+        self.assertEqual(
+            (record["schema"], record["arguments"]),
+            (
+                "cardless-rung-v1",
+                {"model": _alias(_claude_combination(_live_contract(), "economy")[0])},
+            ),
+        )
 
 
 def launch_fixture(directory: Path, reasoning: str = "high") -> tuple[Path, Path]:
