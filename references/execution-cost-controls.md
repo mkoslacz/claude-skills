@@ -62,6 +62,37 @@ readiness checks pass. Otherwise return `BLOCKED`, naming the cap and the missin
 condition. A local test failure is evidence for that handoff, not permission for an extra
 whole-scope dispatch. The delivery-round counter remains unchanged by this internal accounting.
 
+#### Hunt dispatch
+
+A hunt is one reservation (`kind: hunt`) under one owner however many agents run inside it —
+owner `whole-scope-hunt` on the protected-hunt path, the batch owner named with `--agent` on the
+manual route above — so the limit bounds how many hunts start, never how large one grows. Its
+dispatch states, before launch:
+
+- **Disjoint responsibility.** Each hunt agent owns one named defect class or area and the exact
+  files, surfaces or inputs it covers; no two agents own the same one. An overlap found after
+  launch is reported, not hunted twice.
+- **Prior evidence reused.** Name the reports, probes and retained readings the hunt builds on,
+  by path and commit, and what each already established. A prior reading is context to
+  re-measure, not evidence, unless it is a block `references/protected-delivery-evidence.md`
+  admits for reuse; semantic judgment never is.
+- **Stopping condition per class.** A defect class is done once it has sufficient reproducible
+  evidence: one minimal failing case with its exact input, command, observed and expected result,
+  and the nearest passing neighbour that bounds it. Further cases of that class are explored only
+  to separate a different root cause; the agent then moves to its next class.
+- **Re-measuring an unchanged case** records its reason with the result: a change since the
+  earlier measurement (name the commit), nondeterminism that reading could not rule out, or
+  evidence the reuse rules refuse. A regression check after a change is required work, not a
+  repeat.
+- **Interrupted and retried work stays accounted.** An interrupted hunt keeps its reservation
+  spent; a relaunch is a new `hunt` reservation against the same limit, never the old dispatch ID.
+  Retries, aborted actions and reruns inside a hunt are counted in the runtime cost receipt's
+  `coordination` dimension (`runtime-execution.md`); no second register is kept.
+
+None of this narrows the required coverage, the regression checks, independent verification, or
+the route a semantic reviewer resolves to: a hunt's cost is bounded by its brief, not by a
+cheaper model.
+
 ## Writer test scope
 
 `wave_driver.py` generates the sole structured `Test scope`: card IDs, owned files,
@@ -81,15 +112,17 @@ repairs; never append a second task/test suffix or author launch prompts by hand
 ## Retained-evidence publication
 
 Publication classifies only flat `docs/cycle-state/evidence/round-N/<name>.json|txt|md`
-files (also under the existing `docs/plumbrule/` root) as retained evidence, with positive,
-un-padded `N`. The staged blob must be a non-executable regular file, at most 256 KiB,
+files (also under the existing `docs/plumbrule/` root) as retained evidence, with un-padded `N`;
+`observe` and `ledger-init` retain the O(0) open-set snapshot under `round-0/`, or under the
+predecessor's spent-round count for a metadata successor. The staged blob must be a non-executable regular file, at most 256 KiB,
 readable UTF-8 without unsafe control bytes; JSON must be an object or array with unique
 keys, finite numbers and at most 64 nesting levels. Executable modes, script shebangs
 (including BOM-prefixed ones), recognizable Python programs and common shell command
 signatures retain the integration gate, even in `.txt` or `.md`. These conservative
 signatures can also select integration for a retained source excerpt; no arbitrary prose
 is evaluated to prove it inert. Invalid or unreadable candidate data refuses publication.
-Unrecognized paths and extensions keep their normal gate class. This data-only class keeps all Markdown,
+A text file named for a program (`probe.swift.txt`, `read.py.txt`) keeps it as well, in
+any directory. Unrecognized paths and extensions keep their normal gate class. This data-only class keeps all Markdown,
 integrity and lifecycle readers without selecting the toolkit's Python/shell/Node integration
 block. A real executable or configuration change in the same staged set still selects that
 block. Retained bytes neither become lifecycle state nor authorize any command inside them.

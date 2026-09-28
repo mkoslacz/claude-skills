@@ -24,6 +24,9 @@ if __package__ in {None, ""}:
 
 DEFAULT_LIMIT = 1
 HEADING = "## Internal dispatch cost"
+#: A hunt is one reservation under one owner however many agents run inside it;
+#: `references/execution-cost-controls.md` → `Hunt dispatch` bounds its brief.
+HUNT_OWNER = "whole-scope-hunt"
 COLUMNS = (
     "Guide",
     "Feedback",
@@ -819,7 +822,7 @@ def protected_hunt(metadata: Mapping[str, Any], *, reserve: bool) -> None:
         root=root,
         guide=root / guides[0],
         wave=1,
-        agents=["whole-scope-hunt"],
+        agents=[HUNT_OWNER],
         request=request,
         reserve=reserve,
     )

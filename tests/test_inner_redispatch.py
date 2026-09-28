@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import inner_redispatch as budget
 from tools import round_evidence, wave_driver, codex_wave
 
@@ -858,3 +859,41 @@ class InnerRedispatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HuntDispatchContractTests(unittest.TestCase):
+    """A hunt's brief bounds its size; the count limit only bounds how many start.
+
+    Measured in Asystent: one reservation spent the 1/1 limit, yet four hunters
+    overlapped and one exercised 633 cases for hours. The contract names the
+    owner the code reserves under and the five things a hunt dispatch states.
+    """
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_hunt_dispatch_states_its_five_bounds(self) -> None:
+        text = (
+            Path(budget.__file__).resolve().parents[1]
+            / "references"
+            / "execution-cost-controls.md"
+        ).read_text(encoding="utf-8")
+        section = text.split("#### Hunt dispatch", 1)[1].split("\n## ", 1)[0]
+        labels = [
+            line.split("**")[1]
+            for line in section.splitlines()
+            if line.startswith("- **")
+        ]
+        self.assertEqual(
+            [
+                "Disjoint responsibility.",
+                "Prior evidence reused.",
+                "Stopping condition per class.",
+                "Re-measuring an unchanged case",
+                "Interrupted and retried work stays accounted.",
+            ],
+            labels,
+        )
+        self.assertIn(
+            f"owner `{budget.HUNT_OWNER}` on the protected-hunt path",
+            " ".join(section.split()),
+        )
+        self.assertIn("no second register is kept", " ".join(section.split()))
