@@ -7286,7 +7286,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         collapsed_body = " ".join(body.split())
         self.assertIn("Claude family", body)
         self.assertIn("GPT-6 family", body)
-        self.assertIn("no `effort` parameter; sending one errors", body)
+        self.assertIn("no `effort` parameter; do not send effort", body)
         header, rows = markdown_table(body, "Tier")
         self.assertEqual(len(rows), 3, rows)
         standard = next(row for row in rows if row[0] == "`standard`")
@@ -7336,7 +7336,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertEqual(
             claude,
             "Haiku 4.5 ($1/$5; `claude-haiku-4-5-20251001`) — **no `effort` parameter; "
-            "sending one errors** — or Sonnet 5 at `low`",
+            "do not send effort** — or Sonnet 5 at `low`",
         )
         self.assertEqual(codex, "Luna at its strongest accepted effort ($0.10/$0.50)")
         self.assertNotRegex(codex, r"`(?:low|medium|high|xhigh|max)`")

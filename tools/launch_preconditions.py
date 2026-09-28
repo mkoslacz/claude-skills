@@ -424,16 +424,26 @@ def codex_grant_models() -> tuple[str, ...]:
 
 
 def resolve_codex_pair(
-    tier: str, profile: str, catalogue: Mapping[str, Any], *, transport: str = "cli"
+    tier: str,
+    profile: str,
+    catalogue: Mapping[str, Any],
+    *,
+    transport: str = "cli",
+    contract: str | None = None,
 ) -> tuple[str, str]:
-    """Resolve one plan tier/profile through the contract and live catalogue."""
+    """Resolve one plan tier/profile through the contract and live catalogue.
 
-    try:
-        contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
-    except OSError as error:
-        raise _delegated_pair_unresolved(
-            f"cannot read {RUNTIME_EXECUTION_CONTRACT}"
-        ) from error
+    ``contract`` is the runtime contract's text when the caller already holds
+    it, so one resolution reads one table; omitted, the shipped file is read.
+    """
+
+    if contract is None:
+        try:
+            contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
+        except OSError as error:
+            raise _delegated_pair_unresolved(
+                f"cannot read {RUNTIME_EXECUTION_CONTRACT}"
+            ) from error
     routes = _advisory_codex_routes(contract)
     arms = routes.get(PROBE_TASK_CLASS_TIER if tier == PROBE_TASK_CLASS else tier)
     if arms is None:
@@ -1589,7 +1599,7 @@ def _codex_rung(
     source = "contract"
     if operator_pair is None:
         model, effort = resolve_codex_pair(
-            route.tier, route.profile, listing, transport=transport
+            route.tier, route.profile, listing, transport=transport, contract=contract
         )
         if transport == "cli":
             # The same availability and minimum-version check a launch runs.
@@ -1616,7 +1626,11 @@ def _codex_rung(
                 tier_honouring.PROFILE_WORDS, models, strict=False
             ):
                 if candidate == model and (model, effort) == resolve_codex_pair(
-                    rung_tier, rung_profile, listing, transport=transport
+                    rung_tier,
+                    rung_profile,
+                    listing,
+                    transport=transport,
+                    contract=contract,
                 ):
                     placed.append(f"{rung_tier}/{rung_profile}")
         meets_route(placed, f"{model}/{effort}")

@@ -675,6 +675,34 @@ class NativeFlowTests(unittest.TestCase):
             [c["arguments"]["model"] for c in self.calls], ["gpt-6-sol", "gpt-6-sol"]
         )
 
+    def test_native_pairs_read_the_contract_of_the_named_toolkit(self) -> None:
+        # `--toolkit` names the table the Claude pairs and the declaring
+        # subprocess read; the native Codex pairs read the running module's file.
+        import shutil
+
+        toolkit = self.directory / "toolkit"
+        source = Path(wave_driver.__file__).resolve().parents[1]
+        for part in ("tools", "references"):
+            shutil.copytree(source / part, toolkit / part, symlinks=True)
+        contract = toolkit / "references" / "runtime-execution.md"
+        text = contract.read_text(encoding="utf-8")
+        luna = "| Luna at its strongest accepted effort ($0.10/$0.50) |"
+        self.assertEqual(1, text.count(luna))
+        contract.write_text(
+            text.replace(luna, "| Sol at its strongest accepted effort ($2/$10) |"),
+            encoding="utf-8",
+        )
+        self.setup_guide(["economy"])
+        self.prepare(extra=("--toolkit", str(toolkit)))
+        declared = json.loads(self.declaration.read_text())["agents"]
+        self.assertEqual(
+            (["gpt-6-sol"], ["gpt-6-sol"]),
+            (
+                [c["arguments"]["model"] for c in self.calls],
+                [entry["declared_model"] for entry in declared],
+            ),
+        )
+
     def test_pending_hunt_then_repair_keeps_cost_and_launch_base(self) -> None:
         from tools import codex_wave
 

@@ -861,7 +861,7 @@ Admission/mismatch rules apply. Explicit table efforts override the API default,
 |---|---|---|
 | `high` | Opus 5.5 at `max` ($4/$20; `claude-opus-5-5`) or Fable 5 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (`default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
 | `standard` | Sonnet 5 at `xhigh` (`default`; $2/$10) → Opus 5.5 at `xhigh` (`promoted`) | Luna at its strongest accepted effort (`default`; $0.10/$0.50) → Sol at its strongest accepted effort (`promoted`; $2/$10) |
-| `economy` | Haiku 4.5 ($1/$5; `claude-haiku-4-5-20251001`) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low` | Luna at its strongest accepted effort ($0.10/$0.50) |
+| `economy` | Haiku 4.5 ($1/$5; `claude-haiku-4-5-20251001`) — **no `effort` parameter; do not send effort** — or Sonnet 5 at `low` | Luna at its strongest accepted effort ($0.10/$0.50) |
 
 ### Delegated Codex CLI calibration (historical catalogue measured 2026-09-05; GPT-6 routing updated 2026-09-24)
 

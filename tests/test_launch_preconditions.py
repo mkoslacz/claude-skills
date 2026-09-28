@@ -255,7 +255,7 @@ EVIDENCE_CLASS = "mechanical evidence gathering"
 ASYSTENT_SESSION_EFFORT = "xhigh"
 #: The DIX operator directive, recorded at its guide's header.
 DIX_DIRECTIVE = "Każde agent() w workflow: model 'claude-opus-5-5', effort 'max'."
-EFFORTLESS_MARK = "**no `effort` parameter; sending one errors**"
+EFFORTLESS_MARK = "**no `effort` parameter; do not send effort**"
 
 
 def _live_contract() -> str:
@@ -790,6 +790,85 @@ class CardlessRungTests(unittest.TestCase):
             encoding="utf-8",
         )
         return path
+
+    def test_a_codex_rung_reads_the_contract_it_is_handed_not_the_file(self) -> None:
+        # The API took `contract` but resolved the pair from the shipped file: a
+        # handed table routing standard/promoted to Astra resolved to Sol.
+        live = _live_contract()
+        sol = "→ Sol at its strongest accepted effort (`promoted`; $2/$10)"
+        handed = live.replace(
+            sol, "→ Astra at its strongest accepted effort (`promoted`; $10/$50)", 1
+        )
+        self.assertNotEqual(handed, live)
+        catalogue_data = model_catalogue_fixture()
+        with tempfile.TemporaryDirectory() as directory:
+            catalogue = self.codex_catalogue(directory)
+            for contract, promoted in ((live, "gpt-6-sol"), (handed, "gpt-6-astra")):
+                with self.subTest(promoted=promoted):
+                    record = launch_preconditions.resolve_cardless_rung(
+                        contract,
+                        task_class="semantic review",
+                        runtime="codex",
+                        selectors="model,effort",
+                        catalogue=catalogue,
+                    )
+                    self.assertEqual(
+                        (
+                            record["tier"],
+                            record["profile"],
+                            record["resolved"]["model"],
+                        ),
+                        ("standard", "promoted", promoted),
+                    )
+                    self.assertEqual(
+                        record["resolved"]["model"],
+                        launch_preconditions.resolve_codex_pair(
+                            "standard", "promoted", catalogue_data, contract=contract
+                        )[0],
+                    )
+            # An operator pair is placed on the handed table too. A table that
+            # promotes standard to Luna makes Luna meet semantic review's
+            # standard/promoted floor; the shipped file places Luna below it.
+            luna = live.replace(
+                sol,
+                "→ Luna at its strongest accepted effort (`promoted`; $0.10/$0.50)",
+                1,
+            )
+            pair = (
+                "gpt-6-luna:"
+                + launch_preconditions.resolve_codex_pair(
+                    "economy", "default", catalogue_data
+                )[1]
+            )
+            for contract, source in ((luna, "operator"), (live, None)):
+                with self.subTest(placement="handed" if source else "file"):
+                    arguments: dict[str, Any] = {
+                        "task_class": "semantic review",
+                        "runtime": "codex",
+                        "selectors": "model,effort",
+                        "catalogue": catalogue,
+                        "operator_pair": pair,
+                        "reason": "named",
+                    }
+                    if source:
+                        self.assertEqual(
+                            source,
+                            launch_preconditions.resolve_cardless_rung(
+                                contract, **arguments
+                            )["source"],
+                        )
+                    else:
+                        with self.assertRaisesRegex(ValueError, "RUNG_OPERATOR_BELOW"):
+                            launch_preconditions.resolve_cardless_rung(
+                                contract, **arguments
+                            )
+        # Omitting the contract still reads the shipped file.
+        self.assertEqual(
+            "gpt-6-sol",
+            launch_preconditions.resolve_codex_pair(
+                "standard", "promoted", catalogue_data
+            )[0],
+        )
 
     def test_a_codex_agent_resolves_its_row_through_the_live_catalogue(self) -> None:
         contract = _live_contract()

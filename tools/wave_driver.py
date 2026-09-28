@@ -627,8 +627,13 @@ def render_brief(
     workspace_mode: str = "isolated",
     native_declaration: Path | None = None,
     verification: Path | None = None,
+    toolkit: Path = TOOLKIT_ROOT,
 ) -> str:
-    """One agent's complete brief: stable prefix first, volatile task tail after."""
+    """One agent's complete brief: stable prefix first, volatile task tail after.
+
+    ``toolkit`` is the checkout whose tools the brief's startup commands name —
+    the one that declares and admits the launch.
+    """
 
     blocks = card_blocks(guide)
     missing = [card for card in agent.plan.cards if card not in blocks]
@@ -644,7 +649,7 @@ def render_brief(
         command = shlex.join(
             [
                 "python3",
-                str(TOOLKIT_ROOT / "tools" / "round_evidence.py"),
+                str(toolkit / "tools" / "round_evidence.py"),
                 "start-native",
                 "--root",
                 ".",
@@ -894,6 +899,8 @@ def prepare(
         codex_native.admit_workspace(
             root, base, {a.plan.name: list(a.files) for a in agents}
         )
+        # The same table the Claude pairs and the declaring toolkit read.
+        contract = (toolkit / RUNTIME_CONTRACT_RELATIVE).read_text(encoding="utf-8")
         for agent in agents:
             assert agent.plan.assigned_tier is not None
             native_pairs[agent.plan.name] = resolve_codex_pair(
@@ -901,6 +908,7 @@ def prepare(
                 agent.plan.start_profile,
                 native,
                 transport="native",
+                contract=contract,
             )
 
     inner_redispatch.admit(
@@ -948,6 +956,7 @@ def prepare(
                 workspace_mode="shared" if native is not None else "isolated",
                 native_declaration=run_dir / tier.RESOLUTION_FILENAME,
                 verification=root / verification if verification is not None else None,
+                toolkit=toolkit,
             ),
             encoding="utf-8",
         )
