@@ -1003,6 +1003,13 @@ def launch(
         if machine.terminal_package_context.start_profile == "promoted"
         else "high"
     )
+    # A cross-family owner is refused before any foreign runtime process starts;
+    # validate_context repeats this admission at the transport boundary.
+    round_evidence.admit_capability(
+        metadata.get("execution_runtime"),
+        "verification",
+        orchestrator_runtime=metadata.get("orchestrator_runtime"),
+    )
     if (
         round_evidence.registered_runtime(metadata["execution_runtime"]).runtime_family
         == "codex"

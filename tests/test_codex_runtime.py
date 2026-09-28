@@ -21,7 +21,8 @@ def codex_runtime_fixture(directory: Path, *, version: str = "0.157.1") -> Path:
 
     TERMINAL_FIXTURE_RESULT optionally names a UTF-8 final-message file. Tests may
     supply CODEX_FIXTURE_PAGES as a JSON file of model/list pages and override the
-    initialize identity with CODEX_FIXTURE_SERVER_VERSION. CODEX_FIXTURE_TOOLS
+    initialize identity with CODEX_FIXTURE_SERVER_VERSION and its userAgent shape with
+    CODEX_FIXTURE_USER_AGENT, where `{version}` names that version. CODEX_FIXTURE_TOOLS
     names JSON item/tool/call parameter objects sent before completion. No model executes.
     """
     directory.mkdir(parents=True, exist_ok=True)
@@ -49,7 +50,7 @@ for line in sys.stdin:
     params = message.get("params", {})
     result = {}
     if method == "initialize":
-        result = {"userAgent":"Codex Desktop/" + os.environ.get("CODEX_FIXTURE_SERVER_VERSION", VERSION) + " (fixture)"}
+        result = {"userAgent":os.environ.get("CODEX_FIXTURE_USER_AGENT", "Codex Desktop/{version} (fixture)").replace("{version}", os.environ.get("CODEX_FIXTURE_SERVER_VERSION", VERSION))}
     elif method == "model/list": result = pages.pop(0)
     elif method == "thread/start":
         thread.update(params)
@@ -163,6 +164,42 @@ class FreshRuntimeTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "CODEX_RUNTIME_CHANGED"),
         ):
             client.initialize()
+
+    def test_a_host_without_an_originator_override_names_this_client(self) -> None:
+        measured = "plumbrule/{version} (Mac OS 15.7.7; x86_64) tmux-256color (plumbrule; 1.0.0)"
+        with (
+            patch.dict(os.environ, {"CODEX_FIXTURE_USER_AGENT": measured}),
+            closing(codex_runtime.FreshAppServer(self.binary, 5)) as client,
+        ):
+            client.initialize()
+            identity = client.runtime_identity()
+        self.assertEqual("codex-cli 0.157.1", identity["server_version"])
+        self.assertEqual(
+            "plumbrule/0.157.1 (Mac OS 15.7.7; x86_64) tmux-256color (plumbrule; 1.0.0)",
+            identity["server_user_agent"],
+        )
+        for environment, refusal in (
+            (
+                {
+                    "CODEX_FIXTURE_USER_AGENT": measured,
+                    "CODEX_FIXTURE_SERVER_VERSION": "0.157.2",
+                },
+                "CODEX_RUNTIME_CHANGED",
+            ),
+            (
+                {
+                    "CODEX_FIXTURE_USER_AGENT": "otherclient/{version} (plumbrule; 1.0.0)"
+                },
+                "CODEX_RUNTIME_IDENTITY_UNAVAILABLE",
+            ),
+        ):
+            with (
+                self.subTest(environment=environment),
+                patch.dict(os.environ, environment),
+                closing(codex_runtime.FreshAppServer(self.binary, 5)) as client,
+                self.assertRaisesRegex(ValueError, refusal),
+            ):
+                client.initialize()
 
     def test_wrong_installation_and_unbound_historical_catalogue_refuse(self) -> None:
         with closing(codex_runtime.FreshAppServer(self.binary, 5)) as client:

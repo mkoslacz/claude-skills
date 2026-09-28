@@ -24,6 +24,16 @@ from tools.launch_preconditions import installed_codex_version, resolved_codex_p
 
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 RUNTIME_SCHEMA = "plumbrule-codex-process-v1"
+CLIENT_INFO = {"name": "plumbrule", "version": "1.0.0"}
+# The server names its own version after an originator: the host's
+# CODEX_INTERNAL_ORIGINATOR_OVERRIDE when set (a Codex Desktop shell sets
+# `Codex Desktop`), otherwise the initializing client's name — measured
+# 2026-09-28 on codex-cli 0.157.1 from a Claude Code shell:
+# `plumbrule/0.157.1 (Mac OS 15.7.7; x86_64) … (plumbrule; 1.0.0)`.
+# Either originator yields only the version, which must still equal the launcher's.
+SERVER_VERSION = re.compile(
+    rf"(?:codex[^/]*|{re.escape(CLIENT_INFO['name'])})/(\d+\.\d+\.\d+)", re.IGNORECASE
+)
 
 
 def _file_identity(path: Path) -> list[int]:
@@ -194,17 +204,13 @@ class FreshAppServer:
         result = self.request(
             "initialize",
             {
-                "clientInfo": {"name": "plumbrule", "version": "1.0.0"},
+                "clientInfo": dict(CLIENT_INFO),
                 "capabilities": {"experimentalApi": True},
             },
         )
         agent = result.get("userAgent")
         self._identity["server_user_agent"] = agent
-        observed = (
-            re.search(r"codex[^/]*/(\d+\.\d+\.\d+)", agent, re.IGNORECASE)
-            if isinstance(agent, str)
-            else None
-        )
+        observed = SERVER_VERSION.search(agent) if isinstance(agent, str) else None
         if observed is None:
             raise ValueError(
                 "CODEX_RUNTIME_IDENTITY_UNAVAILABLE: initialize omitted server version"

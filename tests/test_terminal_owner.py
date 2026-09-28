@@ -18,7 +18,7 @@ from tests.test_codex_runtime import codex_runtime_fixture
 from tests.test_launch_preconditions import launch_fixture
 from tests import test_round_close as round_tests
 from tests.test_round_close import git
-from tools import round_close, round_evidence, terminal_owner as subject
+from tools import codex_runtime, round_close, round_evidence, terminal_owner as subject
 from tools.protected_runtime_record import canonical_json
 from tools.worker_terminal_record import collect_receipts
 
@@ -550,7 +550,16 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         metadata = json.loads(self.context.read_text())
         metadata["orchestrator_runtime"] = "claude"
         self.context.write_text(json.dumps(metadata))
-        with self.assertRaisesRegex(ValueError, "CAPABILITY_NOT_DELEGABLE"):
+        # The refusal precedes any Codex process, so it holds whatever Codex is
+        # installed on the host running this test.
+        with (
+            patch.object(
+                codex_runtime,
+                "FreshAppServer",
+                side_effect=AssertionError("a Codex app-server was started"),
+            ),
+            self.assertRaisesRegex(ValueError, "CAPABILITY_NOT_DELEGABLE"),
+        ):
             subject.launch(self.context)
         self.assertFalse((self.records / "calls.json").exists())
         metadata["execution_runtime"] = "claude"
