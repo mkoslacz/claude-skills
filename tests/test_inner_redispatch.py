@@ -16,7 +16,9 @@ from tools import inner_redispatch as budget
 from tools import round_evidence, wave_driver, codex_wave
 
 
-class InnerRedispatchTests(unittest.TestCase):
+class RedispatchFixture(unittest.TestCase):
+    """One repository with a guide, its cycle plan and an execution ledger."""
+
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -62,6 +64,50 @@ class InnerRedispatchTests(unittest.TestCase):
             **overrides,
         }
 
+    def hunt_brief(self, request: dict[str, object]) -> dict[str, object]:
+        """A structurally complete `hunt-brief-v1` bound to *request*."""
+
+        return {
+            "schema": "hunt-brief-v1",
+            "agents": [
+                {
+                    "agent": "hunter A",
+                    "responsibility": "parser defects",
+                    "surfaces": ["src/parser.py"],
+                },
+                {
+                    "agent": "hunter B",
+                    "responsibility": "evidence identity",
+                    "surfaces": ["src/evidence/"],
+                },
+            ],
+            "prior_evidence": [
+                {
+                    "ref": f"guide.md@{self.git('rev-parse', 'HEAD')}",
+                    "established": "the planned cards and their files",
+                }
+            ],
+            "stop_rule": "stop a class at one minimal repro and its bounding neighbour",
+            "remeasure_rule": "re-measure an unchanged case only with a named reason",
+            "cost": {"record": request["record"], "dispatch": request["dispatch"]},
+        }
+
+    def hunt(
+        self, instruction: str = "/redo-code-review guide.md", cycle: int = 1
+    ) -> dict[str, object]:
+        """Protected hunt metadata whose envelope carries a matching brief."""
+
+        request = self.request("hunt", cycle)
+        return {
+            "protected_dispatch": {
+                "root": str(self.root),
+                "instruction": instruction,
+                "source_paths": ["guide.md"],
+                "envelope": {"hunt_brief": self.hunt_brief(request)},
+            },
+            "execution_budget": request,
+        }
+
     def admit(
         self,
         request: object,
@@ -79,6 +125,8 @@ class InnerRedispatchTests(unittest.TestCase):
             reserve=reserve,
         )
 
+
+class InnerRedispatchTests(RedispatchFixture):
     def test_planned_waves_and_integration_do_not_consume_extra_cycles(self) -> None:
         self.assertEqual(self.admit(self.request())["used"], 0)
         self.assertEqual(
@@ -99,7 +147,10 @@ class InnerRedispatchTests(unittest.TestCase):
         self.assertEqual((accepted["used"], accepted["limit"]), (1, 1))
         self.commit()
         request = self.root / "request.json"
-        request.write_text(json.dumps(self.request("hunt", 2)))
+        cap = self.request("hunt", 2)
+        request.write_text(json.dumps(cap))
+        brief = self.root / "brief.json"
+        brief.write_text(json.dumps(self.hunt_brief(cap)))
         result = subprocess.run(
             [
                 "python3",
@@ -115,6 +166,8 @@ class InnerRedispatchTests(unittest.TestCase):
                 "--request",
                 str(request),
                 "--reserve",
+                "--hunt-brief",
+                str(brief),
             ],
             capture_output=True,
             text=True,
@@ -377,19 +430,10 @@ class InnerRedispatchTests(unittest.TestCase):
         self.assertFalse(budget.requires_budget(self.guide.read_text()))
         self.assertTrue(self.admit(self.request())["reserved"])
         self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
-        metadata = {
-            "protected_dispatch": {
-                "root": str(self.root),
-                "source_paths": ["guide.md"],
-                "instruction": "/redo-code-review guide.md",
-            },
-            "execution_budget": self.request("hunt", 1),
-        }
-        budget.protected_hunt(metadata, reserve=True)
+        budget.protected_hunt(self.hunt(), reserve=True)
         self.admit(self.request("repair", 1))
-        metadata["execution_budget"] = self.request("hunt", 2)
         with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1"):
-            budget.protected_hunt(metadata, reserve=False)
+            budget.protected_hunt(self.hunt(cycle=2), reserve=False)
 
     def test_codex_prepare_refuses_before_provisioning_or_models(self) -> None:
         with (
@@ -466,17 +510,10 @@ class InnerRedispatchTests(unittest.TestCase):
     def test_protected_hunt_checks_same_budget_and_formal_verifier_is_exempt(
         self,
     ) -> None:
-        metadata = {
-            "protected_dispatch": {
-                "root": str(self.root),
-                "instruction": "/redo-code-review guide.md",
-                "source_paths": ["guide.md"],
-            },
-            "execution_budget": self.request("hunt", 1),
-        }
+        metadata = self.hunt()
         budget.protected_hunt(metadata, reserve=False)
         budget.protected_hunt(metadata, reserve=True)
-        metadata["execution_budget"] = self.request("hunt", 2)
+        metadata = self.hunt(cycle=2)
         with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1"):
             budget.protected_hunt(metadata, reserve=False)
         (self.root / "impl.md").write_text(
@@ -491,6 +528,8 @@ class InnerRedispatchTests(unittest.TestCase):
             "impl.md",
             "verify.md",
         ]
+        # Formal verification and outcome carry no hunt brief (it would narrow them).
+        metadata["protected_dispatch"].pop("envelope")
         for invocation in (
             "/impl-verify guide.md impl.md",
             "/outcome-review source.md verify.md",
@@ -669,15 +708,12 @@ class InnerRedispatchTests(unittest.TestCase):
                 }
             ],
             "execution_context": {
-                "protected_dispatch": {
-                    "root": str(self.root),
-                    "expected_base": self.git("rev-parse", "HEAD"),
-                    "source_paths": ["guide.md"],
-                    "instruction": "/redo-code-review guide.md",
-                },
-                "execution_budget": self.request("hunt", 1),
+                **self.hunt(),
             },
         }
+        inventory["execution_context"]["protected_dispatch"]["expected_base"] = (
+            self.git("rev-parse", "HEAD")
+        )
         launched = []
         self.assertEqual(
             preflight_and_launch(inventory, lambda route: launched.append(route))[
@@ -686,7 +722,11 @@ class InnerRedispatchTests(unittest.TestCase):
             "ready",
         )
         self.assertEqual(len(launched), 1)
-        inventory["execution_context"]["execution_budget"] = self.request("hunt", 2)
+        capped = self.hunt(cycle=2)
+        inventory["execution_context"]["execution_budget"] = capped["execution_budget"]
+        inventory["execution_context"]["protected_dispatch"]["envelope"] = capped[
+            "protected_dispatch"
+        ]["envelope"]
         with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1"):
             preflight_and_launch(inventory, lambda route: launched.append(route))
         self.assertEqual(len(launched), 1)
@@ -861,6 +901,302 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class HuntBriefLaunchTests(RedispatchFixture):
+    """A hunt's brief is checked before its paid launch and reaches its agents.
+
+    The code checks structure — named agents, surfaces no two share, evidence
+    bound to commits, stated stop and re-measurement rules, this reservation's
+    cost — and renders the contract's rules with it. Whether a repro suffices
+    stays the agents' semantic obligation.
+    """
+
+    def inventory(self, metadata: dict[str, object]) -> dict[str, object]:
+        from tools.protected_runtime_record import REQUIRED_COORDINATES
+
+        dispatch = metadata["protected_dispatch"]
+        assert isinstance(dispatch, dict)
+        dispatch.update(
+            {
+                "schema": "protected-dispatch-request-v1",
+                "toolkit_root": str(Path(budget.__file__).resolve().parents[1]),
+                "expected_base": self.git("rev-parse", "HEAD"),
+            }
+        )
+        dispatch["envelope"]["role"] = "hunt"
+        return {
+            "launch_calls": [
+                {
+                    "id": "native-hunt",
+                    "selected": True,
+                    "command": ["agent"],
+                    "selectors": {"model": "explicit", "effort": "high"},
+                    "proves": list(REQUIRED_COORDINATES),
+                }
+            ],
+            "execution_context": metadata,
+        }
+
+    def test_a_complete_brief_reaches_the_launch_after_its_reservation(self) -> None:
+        from tools import context_packet
+        from tools.protected_runtime_record import preflight_and_launch
+
+        metadata = self.hunt()
+        inventory = self.inventory(metadata)
+        payload, binding = context_packet.protected_payload(
+            metadata["protected_dispatch"]
+        )
+        # As the launchers do: the bound bytes are validated before admission.
+        context_packet.validate_protected_payload(
+            metadata["protected_dispatch"], payload, binding
+        )
+        brief = metadata["protected_dispatch"]["envelope"]["hunt_brief"]
+        rendered = budget.render_hunt_brief(brief)
+        launched: list[str] = []
+
+        def launch(route: object) -> str:
+            # At launch the reservation is already a row, and the bytes this
+            # transport sends carry the whole rendered brief.
+            self.assertEqual(1, len(budget._rows(self.ledger.read_text())))
+            launched.append(payload.decode("utf-8"))
+            return "sent"
+
+        result = preflight_and_launch(inventory, launch)
+        self.assertEqual(("ready", "sent"), (result["status"], result["launch_result"]))
+        self.assertEqual(1, len(launched))
+        # The transported bytes end with the whole rendered brief.
+        self.assertEqual(rendered, launched[0].split("\n--- hunt brief ---\n", 1)[1])
+        self.assertEqual(
+            [f"- {label}: {text}" for label, text in budget.HUNT_RULES],
+            rendered.splitlines()[1 : 1 + len(budget.HUNT_RULES)],
+        )
+        self.assertEqual(
+            [
+                "Agent hunter A — responsibility: parser defects",
+                "Agent hunter B — responsibility: evidence identity",
+            ],
+            [line for line in rendered.splitlines() if line.startswith("Agent ")],
+        )
+
+    def test_a_missing_or_contradictory_brief_is_refused_before_launch(self) -> None:
+        from tools.protected_runtime_record import preflight_and_launch
+
+        def broken(change: object) -> dict[str, object]:
+            metadata = self.hunt()
+            brief = metadata["protected_dispatch"]["envelope"]["hunt_brief"]
+            change(metadata, brief)  # type: ignore[operator]
+            return metadata
+
+        cases = (
+            (
+                "missing",
+                lambda m, b: m["protected_dispatch"]["envelope"].pop("hunt_brief"),
+                "hunt brief must be exactly",
+            ),
+            (
+                "overlap",
+                lambda m, b: b["agents"][1].update(surfaces=["src/parser.py/"]),
+                "gives hunter A and hunter B the same surface",
+            ),
+            (
+                "contained",
+                lambda m, b: b["agents"][0].update(surfaces=["src"]),
+                "gives hunter A and hunter B the same surface: src / src/evidence",
+            ),
+            (
+                "twice",
+                lambda m, b: b["agents"][1].update(
+                    agent="hunter A", surfaces=["docs/"]
+                ),
+                "names one agent twice",
+            ),
+            (
+                "cost",
+                lambda m, b: b["cost"].update(dispatch="another-dispatch"),
+                "cost must name this reservation's execution_budget",
+            ),
+            (
+                "evidence",
+                lambda m, b: b["prior_evidence"][0].update(ref="guide.md"),
+                "is not a repository path@full-commit",
+            ),
+            (
+                "stop",
+                lambda m, b: b.update(stop_rule=" "),
+                "needs a non-empty stop_rule",
+            ),
+            (
+                "whole repository",
+                lambda m, b: b["agents"][0].update(surfaces=["."]),
+                "gives hunter A and hunter B the same surface: . / src/evidence",
+            ),
+            (
+                "unnormalised",
+                lambda m, b: b["agents"][1].update(surfaces=["./src//parser.py"]),
+                "the same surface: src/parser.py / src/parser.py",
+            ),
+            (
+                "absolute",
+                lambda m, b: b["agents"][0].update(surfaces=["/"]),
+                "surface '/': use a repository-relative path",
+            ),
+            (
+                "glob",
+                lambda m, b: b["agents"][0].update(surfaces=["src/*"]),
+                "surface 'src/\\*': use a repository-relative path",
+            ),
+            (
+                "parent",
+                lambda m, b: b["prior_evidence"][0].update(ref="src/..@" + "0" * 40),
+                "is not a repository path@full-commit",
+            ),
+            (
+                "unknown commit",
+                lambda m, b: b["prior_evidence"][0].update(ref="guide.md@" + "0" * 40),
+                "names no file at that commit",
+            ),
+        )
+        for name, change, message in cases:
+            with self.subTest(case=name):
+                self.git("checkout", "HEAD", "--", "ledger.md")
+                launched: list[object] = []
+                with self.assertRaisesRegex(budget.InnerRedispatchError, message):
+                    preflight_and_launch(
+                        self.inventory(broken(change)), launched.append
+                    )
+                self.assertEqual([], launched)
+                self.assertEqual([], budget._rows(self.ledger.read_text()))
+
+    def test_a_brief_off_the_hunt_path_is_refused_and_never_rendered(self) -> None:
+        from tools import context_packet
+
+        (self.root / "impl.md").write_text(
+            "**Source:** `docs/impl-guides/guide.md`\n\n## Card results\n\n"
+            "| Card | Status |\n|---|---|\n"
+            "| docs/impl-guides/guide.md#IMPL-1 | implemented |\n"
+        )
+        self.commit()
+        for instruction, sources in (
+            ("/impl-verify guide.md impl.md", ["guide.md", "impl.md"]),
+            ("/redo-code-review cycle.md", ["cycle.md"]),
+        ):
+            with self.subTest(instruction=instruction):
+                metadata = self.hunt(instruction)
+                metadata["protected_dispatch"]["source_paths"] = sources
+                with self.assertRaisesRegex(
+                    budget.InnerRedispatchError,
+                    "hunt brief belongs to a budgeted guide hunt only",
+                ):
+                    budget.protected_hunt(metadata, reserve=True)
+                self.assertEqual([], budget._rows(self.ledger.read_text()))
+        # The payload never renders a brief its structure check refuses.
+        metadata = self.hunt()
+        brief = metadata["protected_dispatch"]["envelope"]["hunt_brief"]
+        brief["agents"][1]["surfaces"] = "src"
+        self.inventory(metadata)
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused, "PROTECTED_HUNT_BRIEF_INVALID"
+        ):
+            context_packet.protected_payload(metadata["protected_dispatch"])
+
+    def run_cli(self, request: dict[str, object], *brief: str) -> tuple[int, str, str]:
+        path = self.root / f"request-{request['dispatch']}.json"
+        path.write_text(json.dumps(request))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = budget.main(
+                [
+                    "--root",
+                    str(self.root),
+                    "--guide",
+                    str(self.guide),
+                    "--wave",
+                    "1",
+                    "--agent",
+                    "whole-scope-hunt",
+                    "--request",
+                    str(path),
+                    "--reserve",
+                    *brief,
+                ]
+            )
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_manual_route_needs_the_brief_and_hands_back_each_agents_copy(
+        self,
+    ) -> None:
+        request = self.request("hunt", 1)
+        self.assertEqual(
+            (
+                2,
+                "",
+                "INNER_REDISPATCH: hunt brief is required for kind hunt: pass "
+                "--hunt-brief\n",
+            ),
+            self.run_cli(request),
+        )
+        self.assertEqual([], budget._rows(self.ledger.read_text()))
+        brief = self.hunt_brief(request)
+        path = self.root / "brief.json"
+        path.write_text(json.dumps(brief))
+        code, out, err = self.run_cli(request, "--hunt-brief", str(path))
+        self.assertEqual((0, ""), (code, err))
+        result = json.loads(out)
+        self.assertEqual(1, len(budget._rows(self.ledger.read_text())))
+        self.assertEqual(
+            {
+                agent: budget.render_hunt_brief(brief, agent)
+                for agent in ("hunter A", "hunter B")
+            },
+            result["hunt_briefs"],
+        )
+        self.assertEqual(
+            "Other agents' surfaces (do not hunt): src/evidence/",
+            next(
+                line
+                for line in result["hunt_briefs"]["hunter A"].splitlines()
+                if line.startswith("Other agents")
+            ),
+        )
+        planned = self.request()
+        self.assertEqual(
+            (2, "", "INNER_REDISPATCH: hunt brief belongs to kind hunt only\n"),
+            self.run_cli(planned, "--hunt-brief", str(path)),
+        )
+        # A lost output is rendered again from the same brief, reserving nothing.
+        path_again = self.root / "request-render.json"
+        path_again.write_text(json.dumps(request))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = budget.main(
+                [
+                    "--root",
+                    str(self.root),
+                    "--guide",
+                    str(self.guide),
+                    "--wave",
+                    "1",
+                    "--agent",
+                    "whole-scope-hunt",
+                    "--request",
+                    str(path_again),
+                    "--hunt-brief",
+                    str(path),
+                    "--render-hunt-brief",
+                ]
+            )
+        rendered = json.loads(out.getvalue())
+        self.assertEqual(
+            (0, False, result["hunt_briefs"], result["hunt_brief_sha256"]),
+            (
+                code,
+                rendered["reserved"],
+                rendered["hunt_briefs"],
+                rendered["hunt_brief_sha256"],
+            ),
+        )
+        self.assertEqual(1, len(budget._rows(self.ledger.read_text())))
+
+
 class HuntDispatchContractTests(unittest.TestCase):
     """A hunt's brief bounds its size; the count limit only bounds how many start.
 
@@ -897,3 +1233,8 @@ class HuntDispatchContractTests(unittest.TestCase):
             " ".join(section.split()),
         )
         self.assertIn("no second register is kept", " ".join(section.split()))
+        # The labels the contract states are the ones every rendered brief carries.
+        self.assertEqual(
+            [label.rstrip(".") for label in labels],
+            [label for label, _ in budget.HUNT_RULES],
+        )

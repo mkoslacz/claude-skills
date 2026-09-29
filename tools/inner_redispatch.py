@@ -11,12 +11,13 @@ import argparse
 import fcntl
 import hashlib
 import json
+import posixpath
 import re
 import subprocess
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 if __package__ in {None, ""}:
@@ -766,6 +767,219 @@ def pending_records(root: Path, *, writer_paths: Sequence[str] = ()) -> tuple[st
     return tuple(sorted(accepted))
 
 
+HUNT_BRIEF_SCHEMA = "hunt-brief-v1"
+HUNT_BRIEF_FIELDS = frozenset(
+    {"schema", "agents", "prior_evidence", "stop_rule", "remeasure_rule", "cost"}
+)
+_EVIDENCE_REF = re.compile(r"[^@\s/][^@\s]*@[0-9a-f]{40}")
+#: `references/execution-cost-controls.md` → `Hunt dispatch`, in the words every
+#: hunt agent receives. The code checks a brief's structure; these obligations
+#: are the agents' own, and nothing here judges whether a repro is sufficient.
+HUNT_RULES = (
+    (
+        "Disjoint responsibility",
+        "hunt only the surfaces this brief gives you; report an overlap you find "
+        "instead of hunting another agent's surface.",
+    ),
+    (
+        "Prior evidence reused",
+        "the listed evidence is context to re-measure, not proof, unless it is "
+        "a block references/protected-delivery-evidence.md admits for reuse; "
+        "semantic judgment never is.",
+    ),
+    (
+        "Stopping condition per class",
+        "a defect class is done once you hold one minimal failing case (exact "
+        "input, command, observed and expected result) and the nearest passing "
+        "neighbour that bounds it; explore further cases only to separate a "
+        "different root cause.",
+    ),
+    (
+        "Re-measuring an unchanged case",
+        "record its reason with the result: a change since the earlier "
+        "measurement (name the commit), nondeterminism that reading could not "
+        "rule out, or evidence the reuse rules refuse. A regression check after "
+        "a change is required work, not a repeat.",
+    ),
+    (
+        "Interrupted and retried work stays accounted",
+        "this hunt's reservation stays spent; report retries, aborted actions and "
+        "reruns in the runtime cost receipt's coordination dimension.",
+    ),
+)
+
+
+def _refuse_brief(detail: str) -> InnerRedispatchError:
+    return InnerRedispatchError(f"INNER_REDISPATCH: hunt brief {detail}")
+
+
+def _text_field(value: object, name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise _refuse_brief(f"needs a non-empty {name}")
+    return value.strip()
+
+
+def _surface(value: str, owner: str) -> str:
+    """A repository-relative surface, normalised; `.` is the whole repository."""
+
+    if (
+        value.startswith("/")
+        or any(character in value for character in "*?[]")
+        or ".." in PurePosixPath(value).parts
+    ):
+        raise _refuse_brief(
+            f"gives {owner} the surface {value!r}: use a repository-relative path "
+            "without globs or `..`"
+        )
+    return posixpath.normpath(value)
+
+
+def _overlaps(first: str, second: str) -> bool:
+    if "." in (first, second):
+        return True
+    return (
+        first == second
+        or first.startswith(f"{second}/")
+        or second.startswith(f"{first}/")
+    )
+
+
+def validate_hunt_brief(
+    brief: object,
+    request: Mapping[str, Any] | None,
+    *,
+    root: Path | None = None,
+    check_cost: bool = True,
+) -> dict[str, Any]:
+    """A `hunt-brief-v1`'s structure, checked before any hunt is reserved.
+
+    Structural only: named agents with non-empty responsibilities and declared
+    surfaces no two agents share (equal, or one containing the other), prior
+    evidence bound to exact commits, a stated stopping and re-measurement rule,
+    and the cost record and dispatch of this very reservation. Whether surfaces
+    are semantically disjoint or a repro sufficient stays the agents' obligation.
+    """
+
+    if not isinstance(brief, Mapping) or set(brief) != HUNT_BRIEF_FIELDS:
+        raise _refuse_brief(
+            f"must be exactly {{{', '.join(sorted(HUNT_BRIEF_FIELDS))}}}"
+        )
+    if brief["schema"] != HUNT_BRIEF_SCHEMA:
+        raise _refuse_brief(f"schema is not {HUNT_BRIEF_SCHEMA}")
+    agents = brief["agents"]
+    if not isinstance(agents, list) or not agents:
+        raise _refuse_brief("names no agent")
+    owned: list[tuple[str, str]] = []
+    names: list[str] = []
+    for agent in agents:
+        if not isinstance(agent, Mapping) or set(agent) != {
+            "agent",
+            "responsibility",
+            "surfaces",
+        }:
+            raise _refuse_brief("agents need exactly agent, responsibility, surfaces")
+        name = _text_field(agent["agent"], "agent name")
+        _text_field(agent["responsibility"], f"responsibility for {name}")
+        surfaces = agent["surfaces"]
+        if (
+            not isinstance(surfaces, list)
+            or not surfaces
+            or any(not isinstance(item, str) or not item.strip() for item in surfaces)
+        ):
+            raise _refuse_brief(f"gives {name} no surfaces")
+        names.append(name)
+        for item in surfaces:
+            surface = _surface(item.strip(), name)
+            for other, taken in owned:
+                if _overlaps(surface, taken):
+                    raise _refuse_brief(
+                        f"gives {other} and {name} the same surface: "
+                        f"{taken} / {surface}"
+                    )
+            owned.append((name, surface))
+    if len(set(names)) != len(names):
+        raise _refuse_brief("names one agent twice")
+    evidence = brief["prior_evidence"]
+    if not isinstance(evidence, list):
+        raise _refuse_brief("prior_evidence must be a list (empty when none)")
+    for item in evidence:
+        if not isinstance(item, Mapping) or set(item) != {"ref", "established"}:
+            raise _refuse_brief("prior evidence needs exactly ref and established")
+        ref = _text_field(item["ref"], "evidence ref")
+        path, _, commit = ref.rpartition("@")
+        artifact = path.partition("#")[0]
+        if (
+            _EVIDENCE_REF.fullmatch(ref) is None
+            or not artifact
+            or any(part in {"", ".", ".."} for part in artifact.split("/"))
+        ):
+            raise _refuse_brief(
+                f"evidence ref {ref!r} is not a repository path@full-commit"
+            )
+        if root is not None and (
+            subprocess.run(
+                ["git", "-C", str(root), "cat-file", "-e", f"{commit}:{artifact}"],
+                capture_output=True,
+                check=False,
+            ).returncode
+            != 0
+        ):
+            raise _refuse_brief(f"evidence ref {ref!r} names no file at that commit")
+        _text_field(item["established"], f"statement of what {ref} established")
+    _text_field(brief["stop_rule"], "stop_rule")
+    _text_field(brief["remeasure_rule"], "remeasure_rule")
+    cost = brief["cost"]
+    if not isinstance(cost, Mapping) or set(cost) != {"record", "dispatch"}:
+        raise _refuse_brief("cost must name exactly record and dispatch")
+    if check_cost and (
+        not isinstance(request, Mapping)
+        or cost["record"] != request.get("record")
+        or cost["dispatch"] != request.get("dispatch")
+    ):
+        raise _refuse_brief(
+            "cost must name this reservation's execution_budget record and dispatch"
+        )
+    return dict(brief)
+
+
+def render_hunt_brief(brief: Mapping[str, Any], agent: str | None = None) -> str:
+    """The brief as the agents read it: the rules, then who owns what.
+
+    ``agent`` renders one agent's copy (its own surfaces first, the others as
+    boundaries); omitted, every agent is rendered for a single protected thread.
+    """
+
+    lines = [f"Hunt brief ({HUNT_BRIEF_SCHEMA}) — rules:"]
+    lines += [f"- {label}: {text}" for label, text in HUNT_RULES]
+    for entry in brief["agents"]:
+        if agent is not None and entry["agent"] != agent:
+            continue
+        lines += [
+            f"Agent {entry['agent']} — responsibility: {entry['responsibility']}",
+            "  surfaces: " + ", ".join(entry["surfaces"]),
+        ]
+    if agent is not None:
+        others = [
+            surface
+            for entry in brief["agents"]
+            if entry["agent"] != agent
+            for surface in entry["surfaces"]
+        ]
+        lines.append(
+            "Other agents' surfaces (do not hunt): " + (", ".join(others) or "none")
+        )
+    lines.append("Prior evidence:")
+    lines += [
+        f"- {item['ref']}: {item['established']}" for item in brief["prior_evidence"]
+    ] or ["- none"]
+    lines += [
+        f"Stop rule: {brief['stop_rule']}",
+        f"Re-measurement rule: {brief['remeasure_rule']}",
+        f"Cost: reservation {brief['cost']['dispatch']} in {brief['cost']['record']}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def protected_hunt(metadata: Mapping[str, Any], *, reserve: bool) -> None:
     """Keep a guide-based whole-scope review on the same inner budget.
 
@@ -775,8 +989,17 @@ def protected_hunt(metadata: Mapping[str, Any], *, reserve: bool) -> None:
     dispatch = metadata.get("protected_dispatch")
     if not isinstance(dispatch, Mapping):
         return
+    envelope = dispatch.get("envelope")
+    brief = envelope.get("hunt_brief") if isinstance(envelope, Mapping) else None
     instruction = str(dispatch.get("instruction", "")).strip()
     root = Path(str(dispatch["root"]))
+
+    def not_a_hunt() -> None:
+        # A brief narrows its agents to surfaces; formal verification, outcome
+        # measurement and any other protected read are never so narrowed.
+        if brief is not None:
+            raise _refuse_brief("belongs to a budgeted guide hunt only")
+
     from tools.report_preflight import _guard
 
     guides = []
@@ -800,15 +1023,15 @@ def protected_hunt(metadata: Mapping[str, Any], *, reserve: bool) -> None:
         and tokens[1] in guides
         and tokens[2] in implementations
     ):
-        return
+        return not_a_hunt()
     if (
         len(tokens) == 3
         and tokens[0] == "/outcome-review"
         and tokens[2] in verifications
     ):
-        return
+        return not_a_hunt()
     if not guides:
-        return
+        return not_a_hunt()
     if len(guides) != 1:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: protected hunt needs one exact current guide"
@@ -818,6 +1041,10 @@ def protected_hunt(metadata: Mapping[str, Any], *, reserve: bool) -> None:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: protected whole-scope review must use hunt scope"
         )
+    if isinstance(request, Mapping):
+        # The brief travels in the dispatch envelope, which the generated
+        # protected payload carries verbatim, and is checked before reserving.
+        validate_hunt_brief(brief, request, root=root)
     admit(
         root=root,
         guide=root / guides[0],
@@ -836,21 +1063,66 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--agent", action="append", required=True)
     parser.add_argument("--request", type=Path, required=True)
     parser.add_argument("--reserve", action="store_true")
+    parser.add_argument(
+        "--hunt-brief",
+        type=Path,
+        help="a hunt's hunt-brief-v1 JSON, required for kind hunt and checked first",
+    )
+    parser.add_argument(
+        "--render-hunt-brief",
+        action="store_true",
+        help="check the brief and print each agent's copy again; reserves nothing",
+    )
     args = parser.parse_args(argv)
     try:
+        request = json.loads(args.request.read_text())
+        brief: dict[str, Any] | None = None
+        is_hunt = isinstance(request, Mapping) and request.get("kind") == "hunt"
+        if is_hunt:
+            if args.hunt_brief is None:
+                raise _refuse_brief("is required for kind hunt: pass --hunt-brief")
+            brief = validate_hunt_brief(
+                json.loads(args.hunt_brief.read_text()), request, root=args.root
+            )
+        elif args.hunt_brief is not None:
+            raise _refuse_brief("belongs to kind hunt only")
+        if args.render_hunt_brief:
+            if brief is None or args.reserve:
+                raise _refuse_brief(
+                    "rendering needs kind hunt with --hunt-brief and no --reserve"
+                )
+            print(json.dumps(_brief_output(brief, {"reserved": False}), sort_keys=True))
+            return 0
         result = admit(
             root=args.root,
             guide=args.guide,
             wave=args.wave,
             agents=args.agent,
-            request=json.loads(args.request.read_text()),
+            request=request,
             reserve=args.reserve,
         )
     except (ValueError, OSError) as error:
         print(str(error), file=sys.stderr)
         return 2
+    if brief is not None:
+        result = _brief_output(brief, result)
     print(json.dumps(result, sort_keys=True))
     return 0
+
+
+def _brief_output(brief: Mapping[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """Each hunt agent's rendered copy, which its prompt carries verbatim."""
+
+    return {
+        **result,
+        "hunt_briefs": {
+            entry["agent"]: render_hunt_brief(brief, entry["agent"])
+            for entry in brief["agents"]
+        },
+        "hunt_brief_sha256": hashlib.sha256(
+            json.dumps(brief, sort_keys=True).encode("utf-8")
+        ).hexdigest(),
+    }
 
 
 if __name__ == "__main__":

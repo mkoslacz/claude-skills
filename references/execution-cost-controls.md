@@ -53,7 +53,8 @@ and validated terminal/historical-reader roles retain their existing admission.
 Native protected launch inventories carry the same metadata as `execution_context`;
 `protected_runtime_record.preflight_and_launch` checks and reserves before invoking the transport.
 For a native protected batch launched outside that callback, call `tools/inner_redispatch.py --root . --guide <guide> --wave <N>
---agent <whole-scope-batch-owner> --request <existing-launch-request> --reserve` before launching.
+--agent <whole-scope-batch-owner> --request <existing-launch-request> --reserve` before launching,
+adding `--hunt-brief <brief.json>` when the request's kind is `hunt`.
 Never relaunch a reserved dispatch; report an aborted batch as spent.
 
 At the cap, do not start another batch, raise the limit, or mint a package. Complete the
@@ -88,6 +89,22 @@ dispatch states, before launch:
   spent; a relaunch is a new `hunt` reservation against the same limit, never the old dispatch ID.
   Retries, aborted actions and reruns inside a hunt are counted in the runtime cost receipt's
   `coordination` dimension (`runtime-execution.md`); no second register is kept.
+
+The brief is a `hunt-brief-v1` JSON — `agents` (each `agent`, `responsibility`, `surfaces`),
+`prior_evidence` (each `ref` as `path@<full commit>` and what it `established`; empty when none),
+`stop_rule`, `remeasure_rule`, and `cost` naming this reservation's `record` and `dispatch`. It
+travels as `hunt_brief` in the protected dispatch's `envelope`, and the generated payload renders
+it with these rules; on the manual route it is `--hunt-brief <file>`, each agent's prompt carries
+its copy from the returned `hunt_briefs` verbatim, and `--render-hunt-brief` returns those copies
+again without reserving. `tools/inner_redispatch.py` refuses, before anything is reserved or
+launched: a missing brief; a brief on any protected dispatch that is not a budgeted guide hunt
+(formal verification and outcome are never narrowed by one); surfaces two agents share once
+normalised (equal, one containing the other, or `.`), absolute, globbed or `..` surfaces; an
+evidence ref naming no file at its commit; an empty rule; another reservation's cost. That check
+is structural only: whether surfaces are semantically disjoint, a repro sufficient or a
+re-measurement justified stays each agent's obligation, never a verdict of the code. On the
+manual route nothing records which prompts carried the copies; the protected route binds them in
+its payload digest.
 
 None of this narrows the required coverage, the regression checks, independent verification, or
 the route a semantic reviewer resolves to: a hunt's cost is bounded by its brief, not by a
