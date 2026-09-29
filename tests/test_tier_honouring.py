@@ -585,6 +585,32 @@ class OperatorDirectiveTests(TierHonouringFixture):
                     ),
                 )
 
+    def test_an_unreadable_launch_call_file_grants_nothing(self) -> None:
+        guide = self.collapsed_round()
+        calls = self.records / TIER.LAUNCH_CALLS_FILENAME
+        for name, data in (
+            ("not UTF-8", b"\xff"),
+            ("nested too deeply", b"[" * 200000 + b"]" * 200000),
+        ):
+            with self.subTest(name):
+                calls.write_bytes(data)
+                self.assertEqual(
+                    self.reading(guide),
+                    (
+                        TIER.EXIT_MISMATCH,
+                        [
+                            (
+                                TIER.MISMATCH,
+                                [
+                                    "operator pair not honoured: no readable "
+                                    "calls.json beside the declaration"
+                                ],
+                            )
+                        ]
+                        * 2,
+                    ),
+                )
+
     def test_a_runtime_with_no_operator_pair_route_is_never_directed(self) -> None:
         # No Codex launcher carries a whole-wave operator pair, so even a launch
         # call stating the identical reason and pair exempts nothing.
@@ -768,6 +794,15 @@ class DeclaredResolutionTests(TierHonouringFixture):
         with self.assertRaises(TIER.TierHonouringError) as raised:
             TIER.read_declaration(path)
         self.assertIn("not valid JSON", str(raised.exception))
+
+    def test_the_declaration_refuses_json_nested_too_deeply(self) -> None:
+        path = self.records / TIER.RESOLUTION_FILENAME
+        path.write_bytes(b"[" * 200000 + b"]" * 200000)
+        with self.assertRaises(TIER.TierHonouringError) as raised:
+            TIER.read_declaration(path)
+        self.assertEqual(
+            str(raised.exception), f"declared resolution is not valid JSON: {path}"
+        )
 
     def test_the_declaration_refuses_an_empty_roster(self) -> None:
         self.write_declaration([])

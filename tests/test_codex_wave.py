@@ -3288,6 +3288,37 @@ class CodexWaveTierCalibrationTests(unittest.TestCase):
                 ],
             ),
             (
+                "catalogue-deep",
+                "the catalogue is JSON nested too deeply to read",
+                write("model-list.json", b"[" * 200000 + b"]" * 200000),
+                lambda target: (
+                    [
+                        refused(
+                            f"cannot read the catalogue {target}/model-list.json: "
+                            "JSON nested too deeply"
+                        )
+                    ]
+                    * 2
+                ),
+            ),
+            (
+                "calls-deep",
+                "calls.json is JSON nested too deeply to read",
+                write(
+                    launch_preconditions.LAUNCH_CALLS_NAME,
+                    b"[" * 200000 + b"]" * 200000,
+                ),
+                lambda _target: (
+                    [
+                        refused(
+                            "cannot read calls.json beside the declaration: "
+                            "JSON nested too deeply"
+                        )
+                    ]
+                    * 2
+                ),
+            ),
+            (
                 "manifest-turn",
                 "the manifest's turn id is a list",
                 listed_manifest_turn,

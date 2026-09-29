@@ -1004,6 +1004,11 @@ def _launch_call(
     path = request.declaration.parent / LAUNCH_CALLS_NAME
     try:
         calls = json.loads(path.read_bytes().decode("utf-8"))
+    except RecursionError as error:
+        raise _CalibrationRefused(
+            f"cannot read {LAUNCH_CALLS_NAME} beside the declaration: "
+            "JSON nested too deeply"
+        ) from error
     except (OSError, ValueError) as error:
         # ValueError: malformed JSON, and bytes that are not UTF-8.
         raise _CalibrationRefused(
@@ -1330,6 +1335,10 @@ def _codex_launch_proof(request: LaunchCalibrationRequest, toolkit_root: Path) -
     try:
         catalogue_bytes = catalogue_path.read_bytes()
         catalogue = json.loads(catalogue_bytes.decode("utf-8"))
+    except RecursionError as error:
+        raise _CalibrationRefused(
+            f"cannot read the catalogue {catalogue_path}: JSON nested too deeply"
+        ) from error
     except (OSError, ValueError) as error:
         # ValueError: malformed JSON, and bytes that are not UTF-8.
         raise _CalibrationRefused(
@@ -1480,7 +1489,14 @@ def verify_codex_launch_calibration(
         note = _codex_launch_proof(request, root)
     except _CalibrationRefused as error:
         return None, f"calibration refused: {error}"
-    except (AttributeError, LookupError, OSError, TypeError, ValueError) as error:
+    except (
+        AttributeError,
+        LookupError,
+        OSError,
+        RecursionError,
+        TypeError,
+        ValueError,
+    ) as error:
         # A shape no named check anticipated still refuses, and says what it was.
         return None, (
             f"calibration refused: unreadable launch evidence: "

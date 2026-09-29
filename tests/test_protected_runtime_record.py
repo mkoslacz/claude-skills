@@ -2349,5 +2349,19 @@ class LaunchCoordinateReadingTests(unittest.TestCase):
         self.assertEqual(native_runtimes(), tuple(sorted(ADAPTERS)))
 
 
+class NativeEvidenceShapeTests(unittest.TestCase):
+    def test_native_evidence_nested_too_deeply_is_malformed_not_a_crash(self) -> None:
+        from tools.protected_runtime_record import ProtectedAdmissionError, _records
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "record.jsonl"
+            path.write_bytes(b"[" * 200000 + b"]" * 200000 + b"\n")
+            with self.assertRaises(ProtectedAdmissionError) as raised:
+                _records(path)
+        self.assertEqual(
+            str(raised.exception), "native evidence contains malformed JSON"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

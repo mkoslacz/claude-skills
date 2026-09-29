@@ -594,6 +594,39 @@ class CommittedReportIdentityTests(unittest.TestCase):
             [copied_at],
         )
 
+    def test_a_copy_of_a_blob_a_merge_itself_created_is_refused(self) -> None:
+        history = self.history
+        history.git("checkout", "-q", "-b", "evil")
+        (history.root / "side.txt").write_text("side work\n")
+        history.commit("side work")
+        history.git("checkout", "-q", "main")
+        history.git("merge", "-q", "--no-ff", "--no-commit", "evil")
+        data = b"# a report no parent of the merge carries\n"
+        original = "docs/audits/merge-created-verify-report-20260101-0300.md"
+        (history.root / original).parent.mkdir(parents=True, exist_ok=True)
+        (history.root / original).write_bytes(data)
+        merge = history.commit("merge evil, creating a report in the merge itself")
+        self.assertEqual(len(history.git("rev-parse", f"{merge}^@").split()), 2)
+        copy = "docs/audits/merge-copy-verify-report-20260101-0400.md"
+        (history.root / copy).write_bytes(data)
+        copied_at = history.commit("copy the merge-created report")
+        blob = history.git("rev-parse", f"HEAD:{copy}")
+        # Without merge diffs Git sees only the copy's own commit.
+        self.assertEqual(
+            history.git("log", "--format=%H", f"--find-object={blob}").split(),
+            [copied_at],
+        )
+        self.assertEqual(
+            self.refusal(CommittedReport(copy, data)),
+            (
+                None,
+                [
+                    f"{copy}: its blob occurs outside the commit that added "
+                    "it (a rewrite, copy or move)"
+                ],
+            ),
+        )
+
     def rewritten_in_place(self) -> tuple[CommittedReport, str]:
         """A report rewritten at its own path, then one later commit."""
         history = self.history

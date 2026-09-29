@@ -1011,7 +1011,7 @@ def _records(path: Path) -> list[Mapping[str, Any]]:
             continue
         try:
             value = json.loads(line)
-        except json.JSONDecodeError as error:
+        except (json.JSONDecodeError, RecursionError) as error:
             raise ProtectedAdmissionError(
                 "native evidence contains malformed JSON"
             ) from error

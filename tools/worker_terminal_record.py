@@ -682,7 +682,18 @@ def committed_report_errors(
         return None, [f"{path} was not added exactly once in the history of {commit}"]
     if _regular_blob(root, added[0], path) != blob:
         return None, [f"{path} changed after the commit that added it"]
-    if _commit_list(root, f"--find-object={blob}", commit) != added:
+    # ``remerge`` shows what a merge itself introduced beyond its automatic
+    # result, so a blob first created by a merge commit is seen there too.
+    if (
+        _commit_list(
+            root,
+            "--diff-merges=remerge",
+            "--no-patch",
+            f"--find-object={blob}",
+            commit,
+        )
+        != added
+    ):
         return None, [
             f"{path}: its blob occurs outside the commit that added it "
             "(a rewrite, copy or move)"

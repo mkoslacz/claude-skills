@@ -430,7 +430,7 @@ def _sidecar_description(path: Path) -> str | None:
         return None
     try:
         payload = json.loads(sidecar.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, RecursionError, ValueError) as error:
         raise TierHonouringError(f"cannot read record label: {sidecar}") from error
     if not isinstance(payload, Mapping):
         raise TierHonouringError(f"record label is not an object: {sidecar}")
@@ -608,7 +608,8 @@ def read_declaration(path: Path) -> Declaration:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except OSError as error:
         raise TierHonouringError(f"cannot read declared resolution: {path}") from error
-    except ValueError as error:  # malformed JSON, or bytes that are not UTF-8
+    except (RecursionError, ValueError) as error:
+        # Malformed or too deeply nested JSON, or bytes that are not UTF-8.
         raise TierHonouringError(
             f"declared resolution is not valid JSON: {path}"
         ) from error
@@ -783,7 +784,7 @@ def _operator_directive(
     calls_path = declaration.path.parent / LAUNCH_CALLS_FILENAME
     try:
         calls = json.loads(calls_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, RecursionError, ValueError):
         return prefix + f"no readable {LAUNCH_CALLS_FILENAME} beside the declaration"
     named = [
         call

@@ -34,8 +34,8 @@ What the claim requires:
 - The parsed bytes are the one `100644` blob at that path in the commit `at` resolves to.
 - The path was added exactly once (`--full-history --no-renames --diff-filter=A`) with those bytes,
   and they have not changed since.
-- The blob occurs in no other commit (`--find-object`, `--root`), so the report was not rewritten,
-  copied or moved.
+- The blob occurs in no other commit (`--find-object`, `--root`, `--diff-merges=remerge`, so also
+  not in a merge commit that created it itself), so the report was not rewritten, copied or moved.
 - The report carries the record's canonical JSON.
 - The repository has no shallow boundary and no grafts file. That is local history-shaping state
   that no clone of the commit carries. Replace objects are already excluded by
@@ -89,7 +89,8 @@ exits 1 with two mismatches: "the plan's tiers collapse". Its only exemptions we
 Launch identity, all checked against the rollout the manifest binds:
 - `cwd` equals `--cd`;
 - the prompt is byte-equal to `--prompt`;
-- there is one turn, equal to the manifest `turnId`;
+- there is exactly one turn, equal to the manifest's `turnId` when the manifest records one
+  (`codex_wave`'s does; a direct `codex_thread` record does not);
 - every `turn_context` carries the declared pair;
 - the first event is after `declared_at`;
 - `git.commit_hash` equals the calls base.
@@ -112,7 +113,8 @@ The re-resolved pair must equal both the declared pair and the launched pair.
 
 Refusals:
 - Every failure is a named `calibration refused: …` note.
-- Malformed evidence is a named refusal, never a traceback.
+- Malformed, undecodable or too deeply nested evidence is a named refusal in the calibration and
+  operator-pair readers and in the declaration, label and native-record readers they share.
 - An `operator pair:` reason never exempts a Codex row. On a Claude row it exempts only when the
   launch call in `calls.json` carries the same reason and pair.
 
@@ -144,9 +146,10 @@ first.
 ## Independent review
 
 A bounded three-lens review ran over the combined patch, with each finding verified by a separate
-skeptic. It confirmed nine findings, and all nine are fixed with regressions:
+skeptic. It confirmed nine findings. All nine are fixed; eight have a regression that fails with its
+fix reverted, and the docstring correction has none:
 
-| Area | Finding | Fix |
+| Lens | Finding | Fix |
 |---|---|---|
 | Provenance | A report re-added through a merge bypassed rule (e) | `--full-history` |
 | Provenance | A shallow clone or a grafts file established a rewritten report | Refused |
@@ -154,12 +157,32 @@ skeptic. It confirmed nine findings, and all nine are fixed with regressions:
 | Tier | The declaration's editable `contract_blob` chose the contract | Prompt binding |
 | Tier | A catalogue digest recomputed after the fact passed | Prompt binding |
 | Tier | Candidates were not bounded in time | Rollout first event |
-| Tier | A missing record directory reported a paid turn as blocked | Directory created before dispatch |
-| Tier | Malformed evidence produced a traceback | Named refusal |
-| Tier | The `tier_honouring` docstring disagreed with the code | Docstring corrected |
+| Integration | A missing record directory reported a paid turn as blocked | Directory created before dispatch |
+| Integration | Malformed evidence produced a traceback | Named refusal |
+| Integration | The `tier_honouring` docstring disagreed with the code | Docstring corrected |
 
 One further claim was refuted: that refusing a pre-existing record before dispatch broke a
 documented redirect pattern.
+
+A confirmatory re-run of the original reproductions against the fixed tree closed all nine and found
+two more fail-closed defects, both fixed with revert-checked regressions:
+- a copy of a report whose original a merge commit itself created was accepted (now
+  `--diff-merges=remerge --no-patch`);
+- JSON nested too deeply in a catalogue, `calls.json`, a declaration or a record raised
+  `RecursionError`, and a non-UTF-8 `calls.json` crashed the operator-pair reader.
+
+## Trust boundaries that remain
+
+- The committed-report context trusts that the report passed the strict check when it was
+  published. A report committed around the staged gate with invented, unreachable writer heads
+  would have those heads recorded, not re-read. Its claimed paths are still bound to the real
+  base→admitted diff.
+- The rollout is the runtime-written anchor, but it is an unsigned local file the reader opens at
+  the path the manifest names. Rewriting the rollout, the record, the declaration and `calls.json`
+  together can still forge a calibration. The native route shares this trust.
+- The candidate time bound compares with toolkit committer dates, which a commit's author sets. A
+  rebase that pushed a disagreeing pre-launch commit past the launch could admit wrongly. The toolkit
+  history shows none today.
 
 ## Not measured live
 
