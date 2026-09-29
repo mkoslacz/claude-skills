@@ -979,6 +979,7 @@ class NativeFlowTests(unittest.TestCase):
                     prefix=context_packet.full_worker_prefix(
                         wave_driver.TOOLKIT_ROOT
                     ).decode(),
+                    brief=path,
                 )
             )
             briefs.append(path)

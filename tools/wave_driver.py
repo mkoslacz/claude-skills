@@ -49,6 +49,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import context_packet, inner_redispatch, tier_honouring as tier
+from tools import writer_checks
 from tools.launch_preconditions import (
     AdvisoryTableError,
     advisory_claude_column,
@@ -480,8 +481,12 @@ def _agent_slug(index: int, agent: WaveAgent) -> str:
     return f"agent{index}-workstream-{agent.workstream}"
 
 
-def writer_test_scope(agent: WaveAgent) -> dict[str, Any]:
-    """The single role-bound test selection; missing lanes never widen it."""
+def writer_test_scope(agent: WaveAgent, brief: Path) -> dict[str, Any]:
+    """The single role-bound test selection; missing lanes never widen it.
+
+    A check the writer's own environment cannot run keeps its obligation: the
+    writer's `tools/writer_checks.py` ledger names it for ``pending_owner``.
+    """
 
     return {
         "role": "card-writer",
@@ -489,6 +494,10 @@ def writer_test_scope(agent: WaveAgent) -> dict[str, Any]:
         "owned_files": list(agent.files),
         "selection": "affected-modules-and-targeted-reproductions",
         "whole_tree_owner": "final-integration",
+        "checks_ledger": str(
+            writer_checks.ledger_path(brief.resolve(), agent.plan.name)
+        ),
+        "pending_owner": writer_checks.PENDING_OWNER,
     }
 
 
@@ -496,7 +505,7 @@ def writer_dispatch(agent: WaveAgent, brief: Path, base: str) -> dict[str, Any]:
     return {
         "base": base,
         "brief": str(brief.resolve()),
-        "test_scope": writer_test_scope(agent),
+        "test_scope": writer_test_scope(agent, brief),
     }
 
 
@@ -544,7 +553,7 @@ def validate_writer_call(
         ),
         None,
     )
-    if agent is None or dispatch["test_scope"] != writer_test_scope(agent):
+    if agent is None or dispatch["test_scope"] != writer_test_scope(agent, Path(brief)):
         raise WaveDriverError(
             "WRITER_TEST_SCOPE: conflicting role, cards, files or test selection"
         )
@@ -555,6 +564,7 @@ def validate_writer_call(
         base=base,
         agent=agent,
         prefix=context_packet.full_worker_prefix(TOOLKIT_ROOT).decode("utf-8"),
+        brief=Path(brief),
         workspace_mode="shared" if call.get("transport") == "native" else "isolated",
         native_declaration=Path(brief).parent.parent / tier.RESOLUTION_FILENAME,
         verification=verification,
@@ -624,6 +634,7 @@ def render_brief(
     base: str,
     agent: WaveAgent,
     prefix: str,
+    brief: Path,
     workspace_mode: str = "isolated",
     native_declaration: Path | None = None,
     verification: Path | None = None,
@@ -632,7 +643,8 @@ def render_brief(
     """One agent's complete brief: stable prefix first, volatile task tail after.
 
     ``toolkit`` is the checkout whose tools the brief's startup commands name —
-    the one that declares and admits the launch.
+    the one that declares and admits the launch. ``brief`` is where this brief
+    is written; it names the launch's own writer-checks ledger.
     """
 
     blocks = card_blocks(guide)
@@ -709,6 +721,15 @@ def render_brief(
         "A new file is admissible only where a card's `#### Scope` lists it under "
         "`New files`.\n"
     )
+    scope = writer_test_scope(agent, brief)
+    checks = shlex.join(
+        [
+            "python3",
+            str(toolkit / "tools" / "writer_checks.py"),
+            "--ledger",
+            scope["checks_ledger"],
+        ]
+    )
     parts.append(
         "## Measured claims — re-run within your Test scope\n"
         + "".join(
@@ -731,22 +752,34 @@ def render_brief(
             for card in agent.plan.cards
         )
         + "Changed paths: {exact list}\n"
+        "Pending integration checks: {none, or the verbatim stdout of "
+        f"`{checks} pending`}}\n"
         "Terminal state: complete | blocked\n"
         "Workspace closeout: {git status --porcelain, verbatim}\n"
         "Deviations: {none, or each with its reason}\n"
     )
     parts.append(
         "## Test scope\n```json\n"
-        + json.dumps(writer_test_scope(agent), sort_keys=True, indent=2)
+        + json.dumps(scope, sort_keys=True, indent=2)
         + "\n```\n"
         "This is the sole test assignment. Run targeted reproductions and tests reached by "
         "your cards and owned modules, including affected callers. Select those tests from "
         "the repository; report their exact commands and results. A missing fast/wave lane "
-        "does not authorize the whole suite. If targeted execution is unavailable, report "
-        "that limitation for integration. Whole-tree baselines, full quality gates and "
-        "acceptance sweeps quoted in cards, hazards or project instructions are assigned "
-        "to their integration/verifier checkpoint, never to this writer. Independent "
-        "verification and its existing evidence-reuse rules remain unchanged.\n"
+        "does not authorize the whole suite. Run each targeted check as "
+        f"`{checks} run --family <fixture or bootstrap it depends on> "
+        "[--requires loopback-listen] [--requires process-inspection] [--repeat <n>] -- "
+        "<argv>`, declaring every listed capability its setup needs. The runner measures "
+        "them in your own sandbox and never starts a check needing one the sandbox denies; "
+        "after a family's first environment refusal it starts none of that family's "
+        "checks or repetitions, while other families still run. Record a refusal it "
+        f"cannot see with `{checks} refused --family <family> --command '<exact command>' "
+        "--refusal '<exact refusal line>' --cause '<cause>'`. A check it did not run is "
+        "pending for final-integration: never report it as passed or as a product "
+        "defect, and never widen your sandbox to run it. Whole-tree baselines, full "
+        "quality gates and acceptance sweeps quoted in cards, hazards or project "
+        "instructions are assigned to their integration/verifier checkpoint, never to "
+        "this writer. Independent verification and its existing evidence-reuse rules "
+        "remain unchanged.\n"
     )
     return "\n".join(part.rstrip("\n") + "\n" for part in parts)
 
@@ -945,6 +978,11 @@ def prepare(
     for index, agent in enumerate(agents, start=1):
         slug = _agent_slug(index, agent)
         brief_path = briefs / f"{slug}.brief.txt"
+        # Preparing a brief starts a launch: an earlier ledger at this path,
+        # left by a prepare retried under the same run id, is not this one's.
+        writer_checks.ledger_path(brief_path.resolve(), agent.plan.name).unlink(
+            missing_ok=True
+        )
         brief_path.write_text(
             render_brief(
                 guide_path=guide_path.resolve(),
@@ -953,6 +991,7 @@ def prepare(
                 base=base,
                 agent=agent,
                 prefix=prefix,
+                brief=brief_path,
                 workspace_mode="shared" if native is not None else "isolated",
                 native_declaration=run_dir / tier.RESOLUTION_FILENAME,
                 verification=root / verification if verification is not None else None,

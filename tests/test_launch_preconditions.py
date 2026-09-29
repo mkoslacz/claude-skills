@@ -1521,6 +1521,7 @@ def launch_fixture(directory: Path, reasoning: str = "high") -> tuple[Path, Path
             base="a" * 40,
             agent=agent,
             prefix=context_packet.full_worker_prefix().decode(),
+            brief=brief,
         )
     )
     catalogue = directory / "models.json"

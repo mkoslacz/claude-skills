@@ -26,6 +26,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1614,6 +1615,85 @@ class WriterTestScopeAdmissionTests(GitFixture):
         script = Path(record["launch_script"]).read_text()
         self.assertIn("agent(entry.prompt, {", script)
         self.assertNotIn("once at the end", script)
+
+    def test_every_writer_is_handed_its_own_checks_ledger_and_pending_owner(
+        self,
+    ) -> None:
+        from tools import writer_checks
+
+        record = self.prepare()
+        calls = json.loads(Path(record["calls"]).read_text())
+        ledgers = []
+        for call in calls:
+            scope = call["writer_dispatch"]["test_scope"]
+            ledger = writer_checks.ledger_path(
+                Path(call["writer_dispatch"]["brief"]), call["agent"]
+            )
+            self.addCleanup(ledger.unlink, missing_ok=True)
+            self.assertEqual(scope["checks_ledger"], str(ledger))
+            self.assertEqual(scope["pending_owner"], "final-integration")
+            runner = [
+                "python3",
+                str(ROOT / "tools" / "writer_checks.py"),
+                "--ledger",
+                str(ledger),
+            ]
+            brief = Path(call["writer_dispatch"]["brief"]).read_text()
+            self.assertEqual(
+                sorted(
+                    set(
+                        re.findall(
+                            r"`(python3 \S+/writer_checks\.py --ledger \S+)", brief
+                        )
+                    )
+                ),
+                [shlex.join(runner)],
+            )
+            # The command the brief hands the writer runs; nothing is pending yet.
+            listed = subprocess.run(
+                [sys.executable, *runner[1:], "pending"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual((listed.returncode, listed.stdout), (0, "none\n"))
+            ledgers.append(ledger)
+        self.assertEqual(len(set(ledgers)), len(calls))
+        calls[0]["writer_dispatch"]["test_scope"]["checks_ledger"] = str(ledgers[-1])
+        with self.assertRaisesRegex(subject.WaveDriverError, "conflicting role"):
+            subject.validate_writer_call(
+                self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, calls[0]
+            )
+
+    def test_a_re_prepared_brief_starts_with_no_earlier_ledger(self) -> None:
+        from tools import writer_checks
+
+        record = self.prepare()
+        call = json.loads(Path(record["calls"]).read_text())[0]
+        ledger = writer_checks.ledger_path(
+            Path(call["writer_dispatch"]["brief"]), call["agent"]
+        )
+        self.addCleanup(ledger.unlink, missing_ok=True)
+        ledger.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        ledger.write_text('{"event": "refusal", "family": "api"}\n')
+        # A retry under the same run id — here past the reservation that would
+        # refuse the very same dispatch — must not inherit that refusal.
+        from tools import inner_redispatch
+
+        with (
+            patch.object(inner_redispatch, "admit"),
+            patch.object(subject, "_run", return_value=(0, "declared")),
+        ):
+            subject.prepare(
+                root=self.root,
+                guide=Path(GUIDE_PATH),
+                wave=1,
+                base=self.base,
+                records_root=self.records_root,
+                run_id="run-1",
+                execution_budget=self.budget,
+            )
+        self.assertFalse(ledger.exists())
 
     def test_selective_repair_generates_only_the_admitted_writer(self) -> None:
         from tools import round_evidence

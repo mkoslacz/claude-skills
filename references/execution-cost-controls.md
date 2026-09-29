@@ -119,6 +119,18 @@ checkpoint, not permission for each writer to run them. Missing fast/wave lanes 
 writer scoped; unavailable targeted execution is reported to integration. Full gates and
 independent verification retain their existing rules, including safe evidence reuse.
 
+The writer runs each targeted check through `<resolved-toolkit>/tools/writer_checks.py`, whose ledger the scope
+names (`checks_ledger`). A capability counts as unavailable only when that runner measured it
+in the writer's own sandbox or a check met the refusal, never from a setting such as
+`network_access`. The runner starts no check needing a denied capability. After a family's
+first environment refusal it starts none of that family's checks or repetitions, while other
+families keep running. What it did not run stays pending for `pending_owner`, never a pass
+and never a product defect. The writer pastes the `pending` output into its report. Final
+integration treats each pending command as a claim: it runs the admitted ones on the
+integrated tree, outside the writer's sandbox, and records their exit status in the
+implementation report. That status is integration evidence, never a verification verdict.
+The runner never widens a sandbox and never executes a pending check itself.
+
 Transported writer calls carry `writer_dispatch` (base, brief path, test scope). The public
 `round_evidence.py declare` path and Codex wave preflight regenerate the entire brief and
 compare the actual launch prompt, so an appended override, altered scope, stale prefix or

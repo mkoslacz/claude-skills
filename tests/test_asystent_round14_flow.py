@@ -56,6 +56,7 @@ def synthetic_writer_call(
             base=base,
             agent=agent,
             prefix=context_packet.full_worker_prefix(TOOLKIT).decode(),
+            brief=brief,
             verification=root / feedback,
         )
     )

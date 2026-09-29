@@ -7331,6 +7331,7 @@ class AgentRecoveryBriefTests(unittest.TestCase):
             base="a" * 40,
             agent=agent,
             prefix="stable-prefix\n",
+            brief=Path("brief.txt"),
         )
         head_rule = brief.split("## Mandatory HEAD precondition\n", 1)[1].split(
             "## You do not commit\n", 1
