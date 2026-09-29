@@ -98,3 +98,42 @@ def install_developer_git_on_path() -> str | None:
 
 #: The directory this process prepended, or ``None`` when the ambient ``git`` was kept.
 GIT_SHIM_DIRECTORY = install_developer_git_on_path()
+
+
+def isolate_host_gate_lock() -> str | None:
+    """Give a suite run that no real gate started a host-gate lock of its own.
+
+    Several modules drive gate launchers in this process — the runner, `gate-run`,
+    the dispatcher's integration gates — and each takes `tools/host_gate_lock.py`'s
+    host-wide lock. Run alone, as a writer's targeted check or any light run, such
+    a module must neither wait behind another session's full gate nor delay one,
+    nor fail where the host's state directory is not writable. A process a live
+    holder started inherits the holder's token and keeps the real lock, so the
+    whole-tree gate still nests into its own hold; a token no live holder issued
+    is dropped. Fails soft: with no writable temporary directory the ambient
+    lock stays.
+    """
+
+    token = os.environ.get("PLUMBRULE_HOST_GATE_HOLDER")
+    if token:
+        try:
+            from tools.host_gate_lock import _held_by_ancestor, lock_path
+
+            if _held_by_ancestor(lock_path(), token):
+                return None
+        except Exception:
+            return None
+        # A token no live holder issued: the gate that exported it is gone.
+        del os.environ["PLUMBRULE_HOST_GATE_HOLDER"]
+    try:
+        directory = tempfile.mkdtemp(prefix="plumbrule-suite-gate-lock-")
+    except OSError:
+        return None
+    atexit.register(shutil.rmtree, directory, True)
+    path = os.path.join(directory, "host-gate.lock")
+    os.environ["PLUMBRULE_HOST_GATE_LOCK"] = path
+    return path
+
+
+#: The lock this process uses instead of the host's, or ``None`` under a real holder.
+HOST_GATE_LOCK = isolate_host_gate_lock()

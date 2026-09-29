@@ -433,7 +433,7 @@ finding responsible for its gap. Each new step needs a row; every shipped tool b
 | check the tier launched against the tier the plan assigned | `<resolved-toolkit>/tools/tier_honouring.py` |
 | normalize one terminal receipt per worker | `<resolved-toolkit>/tools/worker_terminal_record.py` |
 | close the wave and record its own gate exit status | `<resolved-toolkit>/tools/wave_driver.py close` and `<resolved-toolkit>/tools/codex_wave.py close` |
-| run the suite at the declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth read by `<resolved-toolkit>/tools/gate_depth.py` |
+| run the suite at the declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth read by `<resolved-toolkit>/tools/gate_depth.py`, host lock `<resolved-toolkit>/tools/host_gate_lock.py` |
 | run the staged-role gate over the round's own report | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py` |
 | measure a card's revert probe | `<resolved-toolkit>/tools/probe_runner.py` |
 | count module Git processes for a card reading | `<resolved-toolkit>/tools/git_spawn_census.py` |

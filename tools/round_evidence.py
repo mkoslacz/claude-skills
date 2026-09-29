@@ -13,6 +13,7 @@ commits, launches an agent, changes a gate verdict or maintains lifecycle state.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -23,7 +24,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -34,6 +35,7 @@ from markdown_it import MarkdownIt
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools import host_gate_lock
 from tools import tier_honouring as tier
 from tools.launch_preconditions import (
     codex_launch_calibration,
@@ -561,6 +563,31 @@ def _inside(root: Path, directory: Path) -> bool:
     return False
 
 
+class HostGateRefusal(RoundEvidenceError):
+    """The host gate lock refused, so the gate never ran and nothing was recorded."""
+
+    def __init__(self, label: str, status: int, message: str) -> None:
+        self.label, self.status = label, status
+        super().__init__(f"{message}; gate-run recorded nothing")
+
+
+@contextlib.contextmanager
+def _host_gate(purpose: str) -> Iterator[None]:
+    try:
+        with host_gate_lock.hold(purpose):
+            yield
+    except host_gate_lock.HostGateInterrupted as error:
+        raise HostGateRefusal("HOST_GATE_INTERRUPTED", 130, str(error)) from error
+    except host_gate_lock.HostGateBusy as error:
+        raise HostGateRefusal(
+            "HOST_GATE_BUSY", host_gate_lock.BUSY_EXIT, str(error)
+        ) from error
+    except host_gate_lock.HostGateUnavailable as error:
+        raise HostGateRefusal(
+            "HOST_GATE_UNAVAILABLE", host_gate_lock.UNAVAILABLE_EXIT, str(error)
+        ) from error
+
+
 def full_gate_run(
     root: Path,
     gates: Sequence[str],
@@ -604,67 +631,71 @@ def full_gate_run(
         # A gate started by an interpreter records that interpreter's
         # distributions too, or a changed virtual environment would pass.
         interpreters.append(command[0])
-    measured = _clean_head(root)
-    log = Path(log)
-    real_root = Path(os.path.realpath(root))
-    if log.exists() or log.is_symlink():
-        raise RoundEvidenceError(f"log {log} already exists")
-    if not log.parent.is_dir():
-        raise RoundEvidenceError(f"log directory {log.parent} does not exist")
-    log = Path(os.path.realpath(log.parent)) / log.name
-    if _inside(real_root, log.parent):
-        raise RoundEvidenceError(
-            f"log {log} lies inside the repository and would dirty the measured tree"
-        )
-    identity = full_gate_identity(
-        root,
-        list(dict.fromkeys([command[0], *executables])),
-        interpreters,
-        environment,
-    )
-    started_at = _utc_instant()
-    try:
-        with log.open("xb") as stream:
-            process = subprocess.run(
-                command,
-                cwd=root,
-                stdout=stream,
-                stderr=subprocess.STDOUT,
-                env=os.environ.copy(),
-                check=False,
+    # Held from the clean-tree reading through the post-run one: another whole
+    # block on this host waits for this one (`tools/host_gate_lock.py`).
+    with _host_gate(
+        f"round_evidence.py gate-run {' '.join(sorted(gate_names))} in {root}"
+    ):
+        measured = _clean_head(root)
+        log = Path(log)
+        real_root = Path(os.path.realpath(root))
+        if log.exists() or log.is_symlink():
+            raise RoundEvidenceError(f"log {log} already exists")
+        if not log.parent.is_dir():
+            raise RoundEvidenceError(f"log directory {log.parent} does not exist")
+        log = Path(os.path.realpath(log.parent)) / log.name
+        if _inside(real_root, log.parent):
+            raise RoundEvidenceError(
+                f"log {log} lies inside the repository and would dirty the measured tree"
             )
-    except (FileNotFoundError, PermissionError) as error:
-        log.unlink(missing_ok=True)
-        raise RoundEvidenceError(
-            f"gate {command[0]!r} did not start: {error}"
-        ) from error
-    ended_at = _utc_instant()
-    changed = f"the gate (exit {process.returncode}) changed the checkout; its run does not measure {measured}"
-    try:
-        after = _clean_head(root)
-    except RoundEvidenceError as error:
-        raise RoundEvidenceError(f"{changed}: {error}") from error
-    if after != measured:
-        raise RoundEvidenceError(f"{changed}: HEAD is now {after}")
-    output = log.read_bytes()
-    lines = [
-        line.strip()
-        for line in output.decode("utf-8", "replace").splitlines()
-        if line.strip()
-    ]
-    return {
-        "schema": FULL_GATE_RUN_SCHEMA,
-        "gates": sorted(gate_names),
-        "argv": command,
-        "measured": measured,
-        "exit": process.returncode,
-        "started_at": started_at,
-        "ended_at": ended_at,
-        "log_sha256": hashlib.sha256(output).hexdigest(),
-        "log_bytes": len(output),
-        "last_line": lines[-1][:FULL_GATE_LAST_LINE].rstrip() if lines else "",
-        **identity,
-    }
+        identity = full_gate_identity(
+            root,
+            list(dict.fromkeys([command[0], *executables])),
+            interpreters,
+            environment,
+        )
+        started_at = _utc_instant()
+        try:
+            with log.open("xb") as stream:
+                returncode = host_gate_lock.spawn(
+                    command,
+                    cwd=root,
+                    stdout=stream,
+                    stderr=subprocess.STDOUT,
+                    env=os.environ.copy(),
+                )
+        except (FileNotFoundError, PermissionError) as error:
+            log.unlink(missing_ok=True)
+            raise RoundEvidenceError(
+                f"gate {command[0]!r} did not start: {error}"
+            ) from error
+        ended_at = _utc_instant()
+        changed = f"the gate (exit {returncode}) changed the checkout; its run does not measure {measured}"
+        try:
+            after = _clean_head(root)
+        except RoundEvidenceError as error:
+            raise RoundEvidenceError(f"{changed}: {error}") from error
+        if after != measured:
+            raise RoundEvidenceError(f"{changed}: HEAD is now {after}")
+        output = log.read_bytes()
+        lines = [
+            line.strip()
+            for line in output.decode("utf-8", "replace").splitlines()
+            if line.strip()
+        ]
+        return {
+            "schema": FULL_GATE_RUN_SCHEMA,
+            "gates": sorted(gate_names),
+            "argv": command,
+            "measured": measured,
+            "exit": returncode,
+            "started_at": started_at,
+            "ended_at": ended_at,
+            "log_sha256": hashlib.sha256(output).hexdigest(),
+            "log_bytes": len(output),
+            "last_line": lines[-1][:FULL_GATE_LAST_LINE].rstrip() if lines else "",
+            **identity,
+        }
 
 
 def _nonnegative_int(value: object) -> bool:
@@ -4019,15 +4050,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             gate_argv = list(args.gate_argv)
             if gate_argv[:1] == ["--"]:
                 gate_argv = gate_argv[1:]
-            result = full_gate_run(
-                args.root,
-                args.gate,
-                gate_argv,
-                executables=args.executable,
-                pythons=args.python,
-                environment=args.env,
-                log=args.log,
-            )
+            try:
+                result = full_gate_run(
+                    args.root,
+                    args.gate,
+                    gate_argv,
+                    executables=args.executable,
+                    pythons=args.python,
+                    environment=args.env,
+                    log=args.log,
+                )
+            except HostGateRefusal as refusal:
+                print(f"{refusal.label}: {refusal}", file=sys.stderr)
+                return refusal.status
             if result["exit"] != 0:
                 print(canonical_json(result), end="")
                 return 1

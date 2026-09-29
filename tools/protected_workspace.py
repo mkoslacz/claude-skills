@@ -8,6 +8,7 @@ the trusted helper; probe children retain its narrower native write boundary.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib
 import json
@@ -418,6 +419,7 @@ class ProtectedWorkspace:
         return {"exit_code": status, "evidence": evidence, **saved}
 
     def _measure(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        from tools import host_gate_lock
         from tools.managed_measurement import InterruptedMeasurement, run_measurement
 
         kind, command = arguments.get("kind"), arguments.get("command")
@@ -468,21 +470,42 @@ class ProtectedWorkspace:
                 "measurement max_output_bytes must be explicit, positive and at most 64 MiB"
             )
         interruption: InterruptedMeasurement | None = None
-        try:
-            evidence = run_measurement(
-                root=self.root,
-                expected_base=self.expected_base,
-                owner=self.owner,
-                measurement_owner=self.measurement_owner,
-                kind=kind,
-                command=command,
-                limits=limits,
-                timeout=timeout,
-                max_output_bytes=output_limit,
+        # A gate or acceptance measurement is a whole block on this host
+        # (`tools/host_gate_lock.py`); its own timeout also bounds the wait.
+        serialized: contextlib.AbstractContextManager[object] = (
+            host_gate_lock.hold(
+                f"protected {kind} measurement for {self.owner}",
+                wait_seconds=float(timeout),
             )
+            if kind in ("acceptance", "gate")
+            else contextlib.nullcontext()
+        )
+        try:
+            with serialized:
+                evidence = run_measurement(
+                    root=self.root,
+                    expected_base=self.expected_base,
+                    owner=self.owner,
+                    measurement_owner=self.measurement_owner,
+                    kind=kind,
+                    command=command,
+                    limits=limits,
+                    timeout=timeout,
+                    max_output_bytes=output_limit,
+                )
         except InterruptedMeasurement as interrupted:
             interruption = interrupted
             evidence = interrupted.evidence
+        except host_gate_lock.HostGateInterrupted as interrupted:
+            # A Ctrl-C while waiting cancels the broker as it does mid-measurement.
+            raise KeyboardInterrupt(str(interrupted)) from interrupted
+        except (
+            host_gate_lock.HostGateBusy,
+            host_gate_lock.HostGateUnavailable,
+        ) as error:
+            raise ProtectedWorkspaceError(
+                f"{error}; the {kind} measurement did not run"
+            ) from error
         self._assert_source()
         evidence["source_unchanged"] = True
         self._sequence += 1

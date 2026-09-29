@@ -98,6 +98,21 @@ report records each command, its exit status and the result it read, and the nat
 agent record is their provenance. This route produces no `protected-measurement-v1`
 evidence, and a report from it is not deficient for lacking that schema.
 
+**One gate block per host.** `references/runtime-execution.md` → `## Cross-invocation
+concurrency` serializes whole gate blocks across checkouts; `tools/host_gate_lock.py` executes
+it. `gate-run`, the dispatcher's integration gates, the toolkit's runner at `--depth full` and
+the `plumbrule_workspace` `acceptance`/`gate` measurements take its lock themselves; a shallower
+runner depth, a single module and a targeted reading do not. A whole-tree gate or whole-set
+sweep started from a shell, as on the native route above, runs as
+`python3 <resolved-toolkit>/tools/host_gate_lock.py run -- <exact argv>`; nothing enforces
+that wrap on this route, so a gate started from a shell without it is not serialized. A gate
+started under a holder passes through instead of waiting for it. A `HOST_GATE_BUSY` (exit
+75), `HOST_GATE_UNAVAILABLE` (exit 78) or `HOST_GATE_INTERRUPTED` (exit 130) line means the
+gate did not run: record `blocked — {that line}`, never a result. A stopped holder ends the
+gate it started within 10 s (5 s to stop by itself, then SIGTERM, then SIGKILL), and the stop
+then ends the holder, so it records and commits nothing. Processes that gate started itself,
+and a gate whose holder got `kill -9`, can outlive the lock.
+
 **Claude CLI terminal owner** — `round_close.py terminal` on the `claude-print` route
 runs no measurement: its tools are `Read`, `Glob`, `Grep` and its read-only bootstrap
 commands, so it reads committed measurement evidence and never produces any.

@@ -31,7 +31,7 @@ from typing import Any, Protocol
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import round_evidence
+from tools import host_gate_lock, round_evidence
 from tools.worker_terminal_record import FULL_SHA, canonical_json
 
 
@@ -638,6 +638,38 @@ def split_executed_gate_observer_output(
     return "".join(retained), transcripts[0]
 
 
+def _held_run(argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+    """`subprocess.run`'s shape, through `host_gate_lock.spawn`, for a holder's gate.
+
+    `subprocess.run` answers a stop by killing its child at once; a holder must
+    end its gate first, within `host_gate_lock.STOP_GRACE_SECONDS`.
+    """
+
+    options.pop("check", None)
+    options.pop("shell", None)
+    return subprocess.CompletedProcess(
+        list(argv), host_gate_lock.spawn(argv, **options)
+    )
+
+
+def _plan_run(argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+    """`_held_run` for a plan command, which may itself be a holder.
+
+    `subprocess.run` would kill an integration holder 0.25 s after a Ctrl-C,
+    releasing its lock while its gate still stops; the longer launcher grace
+    lets that holder end its gate first.
+    """
+
+    options.pop("check", None)
+    options.pop("shell", None)
+    return subprocess.CompletedProcess(
+        list(argv),
+        host_gate_lock.spawn(
+            argv, grace=host_gate_lock.LAUNCHER_GRACE_SECONDS, **options
+        ),
+    )
+
+
 def _run_fixed(
     commands: Sequence[GateCommand], root: Path, runner: Run = subprocess.run
 ) -> tuple[Any, ...]:
@@ -689,7 +721,7 @@ def mixed_lifecycle_roles(plan: GatePlan) -> tuple[tuple[str, str], ...]:
 
 
 def dispatch_plan(
-    root: Path, plan: GatePlan, runner: Run = subprocess.run
+    root: Path, plan: GatePlan, runner: Run = _plan_run
 ) -> tuple[Any, ...]:
     """Run a directly derived plan; refused evidence starts no subprocess."""
 
@@ -795,9 +827,26 @@ def _internal_python(root: Path) -> int:
     # PASS — measured at ~20 minutes for Asystent's a714ccd, which then committed
     # past the cancelled run. Ownership is decided by resolved path alone.
     if root.resolve() == ROOT:
-        results = _run_fixed(_PYTHON_BLOCK, root)
-        return int(results[-1].returncode) if results else 1
+        return host_gate_lock.call(
+            f"the toolkit's Python integration block in {ROOT}",
+            lambda: _python_block_status(root),
+        )
     return _consumer_python(root)
+
+
+def _python_block_status(root: Path) -> int:
+    results = _run_fixed(_PYTHON_BLOCK, root, _held_run)
+    if not results:
+        return 1
+    status = int(results[-1].returncode)
+    if status < 0:
+        print(
+            f"python integration stopped: {' '.join(results[-1].args)} was "
+            f"terminated by signal {-status}",
+            file=sys.stderr,
+        )
+        return 128 - status
+    return status
 
 
 def _consumer_python(root: Path) -> int:
@@ -1068,8 +1117,15 @@ def _run_declared_gate(root: Path, paths: Sequence[str]) -> int:
         f"for {subject}",
         flush=True,
     )
+    return host_gate_lock.call(
+        f"the declared gate {declared} in {root}",
+        lambda: _declared_gate_status(root, argv, declared),
+    )
+
+
+def _declared_gate_status(root: Path, argv: Sequence[str], declared: str) -> int:
     try:
-        result = subprocess.run(argv, cwd=root, shell=False, check=False)
+        result = _held_run(argv, cwd=root)
     except (OSError, ValueError) as error:
         print(
             f"python integration refused: the declared gate {declared} could not "
@@ -1225,10 +1281,17 @@ def _internal_node(root: Path) -> int:
         f"scripts in {root} ({consent})",
         flush=True,
     )
+    return host_gate_lock.call(
+        f"the Node integration block in {node_project}",
+        lambda: _node_block_status(node_project),
+    )
+
+
+def _node_block_status(node_project: Path) -> int:
     node_root = "."
     try:
         setup = _run_fixed(
-            (GateCommand(("npm", "ci"), "target", node_root),), node_project
+            (GateCommand(("npm", "ci"), "target", node_root),), node_project, _held_run
         )
         if not setup:
             return _node_outcome("npm ci", 1)
@@ -1241,7 +1304,7 @@ def _internal_node(root: Path) -> int:
             GateCommand(("npm", "run", script), "target", node_root)
             for script in ("test", "test:coverage", "format:check", "lint")
         )
-        results = _run_fixed(commands, node_project)
+        results = _run_fixed(commands, node_project, _held_run)
     except OSError as error:
         print(
             f"node integration refused: a step could not start: {error}",

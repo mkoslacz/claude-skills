@@ -26,6 +26,7 @@ and nothing else.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib
 import json
 import os
@@ -46,6 +47,7 @@ from typing import Any
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools import host_gate_lock
 from tools.gate_depth import GateDepthRefused, modules_for_depth
 from tools.lifecycle_gate_dispatch import GATE_SCOPE_ENVIRONMENT
 
@@ -91,6 +93,10 @@ _RECORD_LINE = re.compile(r"^(?:FAIL|ERROR): .+$", re.MULTILINE)
 #: record how many siblings it started alongside.
 _INFLIGHT_LOCK = threading.Lock()
 _INFLIGHT_COUNT = 0
+#: Module children still running, so a stop can end them before the hold ends.
+_LIVE_CHILDREN: set[subprocess.Popen[str]] = set()
+#: Set once a run is stopping: a worker starts no child, and ends one it just started.
+_STOPPING = threading.Event()
 
 
 def _load_average() -> float | None:
@@ -229,6 +235,8 @@ def _run_child(
     matching this module's other platform-specific read (`_load_average`).
     """
 
+    if _STOPPING.is_set():
+        return -1, "STOPPED: the run was stopped before this module started", 0.0, False
     process = subprocess.Popen(
         command,
         cwd=cwd,
@@ -237,6 +245,20 @@ def _run_child(
         stderr=subprocess.STDOUT,
         text=True,
     )
+    with _INFLIGHT_LOCK:
+        _LIVE_CHILDREN.add(process)
+        if _STOPPING.is_set():
+            process.terminate()
+    try:
+        return _collect_child(process, timeout)
+    finally:
+        with _INFLIGHT_LOCK:
+            _LIVE_CHILDREN.discard(process)
+
+
+def _collect_child(
+    process: subprocess.Popen[str], timeout: float
+) -> tuple[int, str, float, bool]:
     stream = process.stdout
     assert stream is not None  # always set: stdout=PIPE above
 
@@ -383,10 +405,24 @@ def run_modules(
 ) -> list[ModuleResult]:
     """Run every module, at most `jobs` at a time, and return results in order."""
 
+    _STOPPING.clear()
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        return list(
-            pool.map(lambda module: run_module(root, module, timeout=timeout), modules)
-        )
+        futures = [
+            pool.submit(run_module, root, module, timeout=timeout) for module in modules
+        ]
+        try:
+            return [future.result() for future in futures]
+        except BaseException:
+            # A stop starts no further module and ends the running ones, so the
+            # host gate lock is released only after every module child is gone.
+            pool.shutdown(wait=False, cancel_futures=True)
+            with _INFLIGHT_LOCK:
+                _STOPPING.set()
+                running = list(_LIVE_CHILDREN)
+            for process in running:
+                with contextlib.suppress(ProcessLookupError):
+                    process.terminate()
+            raise
 
 
 def missing_shards(root: Path, modules: list[str]) -> list[str]:
@@ -555,6 +591,20 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+
+    # The whole block is one host-gate holder: another full gate block on this
+    # host waits for it, and a gate it starts inherits the hold instead.
+    if args.depth != "full":
+        # A declared shallow lane is not a full gate block; it runs beside one.
+        return run_gate(root, modules, args)
+    return host_gate_lock.call(
+        f"tools/concurrent_test_run.py --depth {args.depth} in {root}",
+        lambda: run_gate(root, modules, args),
+    )
+
+
+def run_gate(root: Path, modules: list[str], args: argparse.Namespace) -> int:
+    """Run every module into one dataset and report it; the caller holds the host lock."""
 
     clear_shards(root)
     run_coverage(root, "erase")
