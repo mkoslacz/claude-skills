@@ -1196,6 +1196,53 @@ class HuntBriefLaunchTests(RedispatchFixture):
         )
         self.assertEqual(1, len(budget._rows(self.ledger.read_text())))
 
+    def test_one_agents_nested_surfaces_are_redundant_not_shared(self) -> None:
+        request = self.request("hunt", 1)
+        path = self.root / "brief.json"
+
+        def brief_with(*agents: tuple[str, list[str]]) -> dict[str, object]:
+            brief = self.hunt_brief(request)
+            brief["agents"] = [
+                {"agent": name, "responsibility": "defects", "surfaces": surfaces}
+                for name, surfaces in agents
+            ]
+            return brief
+
+        refusals = (
+            (
+                brief_with(("hunter A", ["src"]), ("hunter A", ["src/parser.py"])),
+                "names one agent twice",
+            ),
+            (
+                brief_with(
+                    ("hunter A", ["src", "src/parser.py"]),
+                    ("hunter B", ["src/lexer.py"]),
+                ),
+                "gives hunter A and hunter B the same surface: src / src/lexer.py",
+            ),
+        )
+        for brief, message in refusals:
+            with self.subTest(message=message):
+                path.write_text(json.dumps(brief))
+                self.assertEqual(
+                    (2, "", f"INNER_REDISPATCH: hunt brief {message}\n"),
+                    self.run_cli(request, "--hunt-brief", str(path)),
+                )
+                self.assertEqual([], budget._rows(self.ledger.read_text()))
+        brief = brief_with(("hunter A", ["src", "src/parser.py"]), ("hunter B", ["docs"]))
+        path.write_text(json.dumps(brief))
+        code, out, err = self.run_cli(request, "--hunt-brief", str(path))
+        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(1, len(budget._rows(self.ledger.read_text())))
+        self.assertEqual(
+            "Other agents' surfaces (do not hunt): src, src/parser.py",
+            next(
+                line
+                for line in json.loads(out)["hunt_briefs"]["hunter B"].splitlines()
+                if line.startswith("Other agents")
+            ),
+        )
+
 
 class HuntDispatchContractTests(unittest.TestCase):
     """A hunt's brief bounds its size; the count limit only bounds how many start.

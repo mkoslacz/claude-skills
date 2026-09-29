@@ -887,18 +887,20 @@ def validate_hunt_brief(
             or any(not isinstance(item, str) or not item.strip() for item in surfaces)
         ):
             raise _refuse_brief(f"gives {name} no surfaces")
+        if name in names:
+            raise _refuse_brief("names one agent twice")
         names.append(name)
         for item in surfaces:
             surface = _surface(item.strip(), name)
+            # Only two agents can share a surface; one agent's nested or
+            # repeated entries are redundant, not a conflict.
             for other, taken in owned:
-                if _overlaps(surface, taken):
+                if other != name and _overlaps(surface, taken):
                     raise _refuse_brief(
                         f"gives {other} and {name} the same surface: "
                         f"{taken} / {surface}"
                     )
             owned.append((name, surface))
-    if len(set(names)) != len(names):
-        raise _refuse_brief("names one agent twice")
     evidence = brief["prior_evidence"]
     if not isinstance(evidence, list):
         raise _refuse_brief("prior_evidence must be a list (empty when none)")
