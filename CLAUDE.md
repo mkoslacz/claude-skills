@@ -461,6 +461,14 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 ## Current state
 
 - Version: `15.3.0`.
+- Two full gate blocks never overlap on one host: `tools/host_gate_lock.py` holds one `flock`
+  around the runner at `--depth full`, the dispatcher's integration gates, `gate-run` and
+  protected `gate`/`acceptance` measurements; a shell-started gate runs under its `run --`. A
+  gate a holder starts passes through; exit 75/78/130 with a `HOST_GATE_*` line means it did not
+  run. The suite outside a real gate uses its own temporary lock. Writers run targeted checks
+  through `tools/writer_checks.py`, which measures capabilities in the writer's own sandbox and
+  leaves unrunnable checks pending for `final-integration`. See the
+  [repair record](docs/diagnostics/20260929-1500-writer-environment-checks-and-host-gate-lock.md).
 - A stop the ledger replay itself returns (a stall) is terminal truth: `resume` keeps the machine
   BLOCKED with that reason (`stop_reason`, `next_attempt: null`), refuses any observation, round,
   replan or implementation report after it, and `round_close.py terminal` attests it as that stop —
