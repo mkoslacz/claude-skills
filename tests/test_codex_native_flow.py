@@ -7,6 +7,7 @@ import copy
 import io
 import hashlib
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -1090,6 +1091,143 @@ class NativeFlowTests(unittest.TestCase):
                 write_rows(child, records)
                 self.capture(call, 1)
         self.assertEqual(len(inner_redispatch._rows(self.ledger.read_text())), 1)
+
+    def test_an_equal_native_pair_for_two_tiers_agrees_only_through_its_binding(
+        self,
+    ) -> None:
+        # `economy/default` and `standard/default` both resolve to Luna at its
+        # strongest effort. The public tier check exempts that collapse only for
+        # rows whose `codex-native-binding-v1` re-proves declaration, actual spawn
+        # call, child rollout and live resolution.
+        self.setup_guide(["economy", "standard"])
+        self.prepare()
+        self.assertEqual(
+            [
+                (c["arguments"]["model"], c["arguments"]["reasoning_effort"])
+                for c in self.calls
+            ],
+            [("gpt-6-luna", "max"), ("gpt-6-luna", "max")],
+        )
+        for call in self.calls:
+            self.bind(call, self.fake_spawn(call))
+        records = [Path(call["record"]) for call in self.calls]
+
+        def check() -> tuple[int, str, str]:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = tier_honouring.main(
+                    [
+                        "report",
+                        "--guide",
+                        str(self.guide),
+                        "--resolution",
+                        str(self.declaration),
+                        *(
+                            argument
+                            for record in records
+                            for argument in ("--record", str(record))
+                        ),
+                        "--wave",
+                        "1",
+                        "--json",
+                    ]
+                )
+            return code, out.getvalue(), err.getvalue()
+
+        code, out, err = check()
+        self.assertEqual(
+            (
+                code,
+                err,
+                [
+                    (row["agent"], row["assigned_tier"], row["verdict"])
+                    for row in json.loads(out)["rows"]
+                ],
+            ),
+            (
+                tier_honouring.EXIT_OK,
+                "",
+                [("Agent 1", "economy", "agree"), ("Agent 2", "standard", "agree")],
+            ),
+        )
+
+        original = self.declaration.read_bytes()
+        stamp = self.declaration.stat()
+
+        def restore() -> None:
+            self.declaration.write_bytes(original)
+            os.utime(self.declaration, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+
+        def forge(tier: str) -> None:
+            payload = json.loads(original)
+            payload["agents"][0]["assigned_tier"] = tier
+            self.declaration.write_text(json.dumps(payload))
+
+        with self.subTest("the declaration's tier is forged after the launch"):
+            forge("standard")
+            code, out, err = check()
+            self.assertEqual(
+                (code, out, err),
+                (
+                    tier_honouring.EXIT_REFUSED,
+                    "",
+                    f"tier honouring: cannot read launch record {records[0].name}: "
+                    "CODEX_NATIVE_EVIDENCE: declaration was not written before "
+                    "native launch; retry with explicit --record <path> arguments to "
+                    "select readable records\n",
+                ),
+            )
+            restore()
+
+        with self.subTest("the declaration's tier is forged at its original instant"):
+            # Both entries now claim `standard`, which does resolve to the launched
+            # pair, so the binding still proves itself; the plan still says
+            # `economy`, and the binding carries the forged tier to the reader.
+            forge("standard")
+            os.utime(self.declaration, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            code, out, err = check()
+            self.assertEqual(
+                (
+                    code,
+                    err,
+                    [
+                        (row["agent"], row["verdict"], row["notes"])
+                        for row in json.loads(out)["rows"]
+                    ],
+                ),
+                (
+                    tier_honouring.EXIT_MISMATCH,
+                    "tier honouring: Agent 1 (economy) and Agent 2 (standard) both "
+                    "launched at model=gpt-6-luna effort=max\n"
+                    "tier honouring: the plan names 2 distinct tiers across these "
+                    "agents and their launch records carry 1 distinct model/effort "
+                    "pair\n",
+                    [
+                        (
+                            "Agent 1",
+                            "mismatch",
+                            [
+                                "declared tier standard is not the plan's economy",
+                                "resolution reason: resolved native: gpt-6-luna/max "
+                                "from economy/default",
+                                "the plan's tiers collapse to fewer distinct "
+                                "model/effort pairs",
+                            ],
+                        ),
+                        (
+                            "Agent 2",
+                            "mismatch",
+                            [
+                                "resolution reason: resolved native: gpt-6-luna/max "
+                                "from standard/default",
+                                "the plan's tiers collapse to fewer distinct "
+                                "model/effort pairs",
+                            ],
+                        ),
+                    ],
+                ),
+            )
+            restore()
 
 
 if __name__ == "__main__":

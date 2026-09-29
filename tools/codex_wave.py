@@ -44,10 +44,13 @@ from tools.launch_preconditions import (
     ADMISSION_MISSING,
     ADMISSION_STEP,
     admission_breaches,
+    bind_launch_calibration,
+    codex_launch_calibration,
     codex_preflight,
     installed_codex_version,
     installed_cli_observation,
     parse_skip_declarations,
+    read_runtime_contract,
     resolve_codex_pair,
     resolved_codex_path,
 )
@@ -421,18 +424,43 @@ def prepare_wave(
 
     binary = resolved_codex_path()
     version = installed_codex_version(binary)
+    # One read of the contract: the same text resolves every agent here and is
+    # the text `declare` resolves again and records by Git blob id.
+    contract = read_runtime_contract(TOOLKIT_ROOT)
+    catalogue_bytes = catalogue_path.read_bytes()
     resolved: list[tuple[str, str]] = []
-    for agent in wave_agents:
+    launched: list[str] = []
+    for agent, brief in zip(wave_agents, prompts, strict=True):
         assert agent.plan.assigned_tier is not None
         model, effort = resolve_codex_pair(
-            agent.plan.assigned_tier, agent.plan.start_profile, catalogue
+            agent.plan.assigned_tier,
+            agent.plan.start_profile,
+            catalogue,
+            contract=contract,
         )
         codex_preflight(version, catalogue, model, effort)
         resolved.append((model, effort))
+        # The launched prompt ends with this agent's calibration digest, so the
+        # rollout Codex writes binds the contract and catalogue `declare` records
+        # below; the declaration alone, being editable, selects neither.
+        launched.append(
+            bind_launch_calibration(
+                brief,
+                codex_launch_calibration(
+                    tier=agent.plan.assigned_tier,
+                    profile=agent.plan.start_profile,
+                    model=model,
+                    effort=effort,
+                    contract=contract,
+                    catalogue=catalogue_bytes,
+                    toolkit_root=TOOLKIT_ROOT,
+                ),
+            )
+        )
 
     prepared: list[PreparedAgent] = []
     calls: list[dict[str, Any]] = []
-    for agent, pair, prompt in zip(wave_agents, resolved, prompts, strict=True):
+    for agent, pair, prompt in zip(wave_agents, resolved, launched, strict=True):
         label = _agent_label(agent.position)
         worktree = worktrees / label
         _cut_worktree(root, worktree, base)
@@ -536,6 +564,7 @@ def prepare_wave(
         verification=verification,
         measurement_repairs=measurement_repairs,
         attempt_context=attempt_context,
+        contract=contract,
     )
     return PreparedWave(
         guide=guide,

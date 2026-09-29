@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 
 from tools.report_preflight import _guard, _section, _visible
+from tools.worker_terminal_record import CommittedReport
 
 
 HEADER = ["Adjudication", "Required by", "Source", "Evidence"]
@@ -476,6 +477,22 @@ def current_reader_repairs(
     return frozenset(reused)
 
 
+def _committed_report(root: Path, report: str, text: str) -> CommittedReport | None:
+    """Claim that ``text`` is ``report`` committed unchanged; Git decides.
+
+    Reuse reads an earlier independent reading, so its admission is committed
+    history. The identity is resolved to its physical path; an unresolvable one
+    makes no claim and the admission is validated strictly.
+    """
+    from tools.round_close import RoundCloseError, artifact_file
+
+    try:
+        physical = artifact_file(root, report).relative_to(root.resolve())
+    except (RoundCloseError, ValueError):
+        return None
+    return CommittedReport(path=physical.as_posix(), data=text.encode("utf-8"))
+
+
 def _reader_repairs_at(
     root: Path,
     text: str,
@@ -503,7 +520,12 @@ def _reader_repairs_at(
     payload, defects = admission_payload(text, allow_legacy_prose=True)
     if commit is None or payload is None or defects:
         return frozenset()
-    if validate_record_bytes(payload, admitted_head=commit[1], root=root):
+    if validate_record_bytes(
+        payload,
+        admitted_head=commit[1],
+        root=root,
+        committed=_committed_report(root, report, text),
+    ):
         return frozenset()
 
     def git(*args: str) -> bytes:

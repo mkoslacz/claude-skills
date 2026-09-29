@@ -28,6 +28,8 @@ from unittest.mock import patch
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import round_close as subject
 from tools import report_preflight
+from tools.protected_runtime_record import canonical_json
+from tools.worker_terminal_record import collect_receipts
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -3117,6 +3119,181 @@ Independent walk: IMPL-1's observable regressed and IMPL-2's gap remains.
     )
     helper.commit()
     return {"g0": g0, "v4": v4, "i5": i5, "v5": v5}
+
+
+class PrunedWriterResumeTests(unittest.TestCase):
+    """Resume reads a committed chain whose writer commits no clone carries.
+
+    ``RoundCloseResumeTests`` publishes its verification report in one commit.
+    Here that report carries a real admission of two writers integrated by
+    cherry-pick, whose own commits are then pruned from this fixture repository
+    only: the state of every fresh clone of the chain.
+    """
+
+    PLACEHOLDER = (
+        b'{"fixture": "independence validation is isolated in these chain tests"}'
+    )
+    WRITERS = (("writer-a", "src/a.py"), ("writer-b", "src/b.py"))
+
+    def setUp(self) -> None:
+        helper = RoundCloseResumeTests()
+        publish = helper.commit
+
+        def admit_then_publish() -> None:
+            helper.commit = publish  # type: ignore[method-assign]
+            self.admit(helper.root, helper.root / helper.verification)
+            publish()
+
+        helper.commit = admit_then_publish  # type: ignore[method-assign]
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        self.helper, self.root = helper, helper.root
+
+    @staticmethod
+    def receipt(
+        root: Path, owner: str, paths: list[str], base: str, head: str, status: str
+    ) -> dict[str, object]:
+        return collect_receipts(
+            [{"owner": owner, "cards": [], "owned_paths": paths}],
+            base,
+            "isolated",
+            [
+                {
+                    "owner": owner,
+                    "final_head": head,
+                    "actual_changed_paths": paths,
+                    "terminal_state": "complete",
+                    "workspace_closeout": "clean",
+                    "collector_status": status,
+                }
+            ],
+            paths,
+            root=root,
+        )[0]
+
+    def admit(self, root: Path, verification: Path) -> None:
+        """Two isolated writers, their cherry-picks, and the report's admission."""
+        base = git(root, "rev-parse", "HEAD")
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.writers: dict[str, tuple[str, Path]] = {}
+        receipts = []
+        for owner, path in self.WRITERS:
+            worktree = Path(scratch.name) / owner
+            git(
+                root,
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                f"throwaway/{owner}",
+                str(worktree),
+                base,
+            )
+            (worktree / path).parent.mkdir(parents=True, exist_ok=True)
+            (worktree / path).write_text(f"{owner.replace('-', '_')} = 1\n")
+            git(worktree, "add", path)
+            git(worktree, "commit", "-qm", owner)
+            head = git(worktree, "rev-parse", "HEAD")
+            self.writers[owner] = (head, worktree)
+            receipts.append(self.receipt(root, owner, [path], base, head, "normal"))
+        for head, _ in self.writers.values():
+            # A distinct committer keeps the integrated commit distinct from the
+            # writer's, even when both land in the same second on the same parent.
+            git(root, "-c", "user.name=Integrator", "cherry-pick", head)
+        admitted = git(root, "rev-parse", "HEAD")
+        owner = "orchestrator:integration"
+        receipts.append(self.receipt(root, owner, [], admitted, admitted, "no-op"))
+        rows = sorted(receipts, key=lambda receipt: str(receipt["owner"]))
+        record = {
+            "schema": "direct-protected-admission-v1",
+            "admission_started_at": "2026-01-01T02:00:00Z",
+            "verifier_resolved_model": "fixture",
+            "verifier_resolved_effort": "high",
+            "direct_launch_receipt": {
+                "accepted_model": "fixture",
+                "accepted_effort": "high",
+                "admitted_writer_owners": [str(row["owner"]) for row in rows],
+                "execution_owner": "prior-independent",
+                "verdict_owner": "prior-independent",
+                "expected_base": admitted,
+                "issued_at": "2026-01-01T02:00:00Z",
+                "no_history_run_id": "prior-independent",
+            },
+            "admitted_writer_rows": [
+                {
+                    "owner": row["owner"],
+                    "final_head": row["final_head"],
+                    "joined_at": "2026-01-01T01:00:00Z",
+                    "terminal_state": "complete",
+                    "workspace_closeout": "clean",
+                    "terminal_receipt": row,
+                }
+                for row in rows
+            ],
+        }
+        self.payload = canonical_json(record) + "\n"
+        verification.write_bytes(
+            verification.read_bytes().replace(
+                self.PLACEHOLDER, canonical_json(record).encode("utf-8")
+            )
+        )
+
+    def present(self, commit: str) -> bool:
+        return (
+            subprocess.run(
+                ["git", "-C", str(self.root), "cat-file", "-e", f"{commit}^{{commit}}"],
+                capture_output=True,
+                check=False,
+            ).returncode
+            == 0
+        )
+
+    def prune(self) -> None:
+        """Drop the writers' worktrees, branches and reflogs, then collect them."""
+        for owner, (_, worktree) in self.writers.items():
+            git(self.root, "worktree", "remove", "--force", str(worktree))
+            git(self.root, "branch", "-D", f"throwaway/{owner}")
+        git(self.root, "reflog", "expire", "--expire=now", "--all")
+        git(self.root, "gc", "-q", "--prune=now")
+        self.assertEqual(
+            [self.present(head) for head, _ in self.writers.values()], [False, False]
+        )
+
+    def resume(self) -> tuple[Any, dict[str, Any]]:
+        return subject.resume_machine(
+            root=self.root,
+            guide=self.helper.guide,
+            verification=self.helper.verification,
+            ledger=self.helper.ledger,
+        )
+
+    def test_resume_reads_a_committed_admission_whose_writers_are_pruned(
+        self,
+    ) -> None:
+        _, before = self.resume()
+        self.prune()
+        self.assertEqual(
+            subject.validate_record_bytes(self.payload, root=self.root),
+            ["writer 'writer-a' provenance commit is unreadable"],
+        )
+        _, after = self.resume()
+        self.assertEqual(after, before)
+        self.assertEqual(after["dirty"], [f"{self.helper.guide}#IMPL-2"])
+
+    def test_a_link_rewritten_at_its_own_path_is_read_strictly(self) -> None:
+        self.prune()
+        report = self.root / self.helper.verification
+        report.write_bytes(report.read_bytes() + b"\n")
+        self.helper.commit()
+        with self.assertRaises(subject.RoundCloseError) as caught:
+            self.resume()
+        self.assertEqual(
+            str(caught.exception),
+            "resume: writer 'writer-a' provenance commit is unreadable; "
+            "committed-report context not established: "
+            f"{self.helper.verification} changed after the commit that added it",
+        )
 
 
 class RoundCloseReplanResumeTests(unittest.TestCase):

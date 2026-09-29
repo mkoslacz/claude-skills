@@ -28,9 +28,15 @@ table:
    across a set of agents whose launch records collapse to fewer than *k*
    distinct pairs cannot be honouring them all, and any two agents carrying
    different assigned tiers and one identical pair require a runtime adapter's
-   independent proof that its current resolver intentionally maps both tiers
-   to that pair. Without that proof they contradict each other. No calibration
-   matrix is kept here; a typed declaration alone is never that proof.
+   independent proof that both tiers resolve to that pair. There are two such
+   proofs, and each re-resolves rather than trusts. A native binding is
+   re-resolved under the running toolkit's contract. An app-server launch is
+   re-resolved under the toolkit contract its launched prompt binds, or, when
+   the prompt binds none, under every toolkit contract carrying that launch's
+   worker-protocol digest, which must all agree; either way only toolkit commits
+   no later than the launch's first runtime event count. Without that proof they
+   contradict each other. No calibration matrix is kept here; a typed
+   declaration alone is never that proof.
 
 Absent evidence never reads as agreement. Workflow runtime records can expose
 only half the pair: a model and no effort. This is the named ``half-pair``
@@ -50,7 +56,7 @@ import json
 import re
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -63,10 +69,13 @@ if __package__ in {None, ""}:  # pragma: no cover - exercised by the CLI route
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.protected_runtime_record import (  # noqa: E402
+    LaunchCalibrationRequest,
     ProtectedAdmissionError,
     native_runtimes,
+    operator_pair_route,
     read_launch_coordinates,
     read_launch_calibration,
+    verify_launch_calibration,
 )
 
 
@@ -130,8 +139,12 @@ UNASSIGNED = "unassigned"
 UNMATCHED = "unmatched"
 REFUSED = "refused"
 HALF_PAIR = "half-pair"
-#: The resolution reason `wave_driver.py prepare --operator-pair` declares.
+#: The resolution reason `wave_driver.py prepare --operator-pair` declares.  The
+#: text alone grants nothing: :func:`_operator_directive` binds it to the launch
+#: call that carried it.
 OPERATOR_PAIR_REASON = "operator pair: "
+#: The launch calls a declaring launcher writes beside its declaration.
+LAUNCH_CALLS_FILENAME = "calls.json"
 
 EXIT_OK = 0
 EXIT_MISMATCH = 1
@@ -431,7 +444,9 @@ def read_record(path: Path, runtime: str) -> LaunchRecord:
     try:
         launch = read_launch_coordinates(runtime, path)
         native_calibration = read_launch_calibration(runtime, path)
-    except ProtectedAdmissionError as error:
+    except (ProtectedAdmissionError, UnicodeDecodeError) as error:
+        # A record or rollout that is not UTF-8 is unreadable input, as a
+        # malformed one is: a refusal, never a traceback.
         raise TierHonouringError(
             f"cannot read launch record {path.name}: {error}; retry with explicit --record <path> arguments to select readable records"
         ) from error
@@ -504,6 +519,10 @@ class DeclaredResolution:
     model: str
     effort: str | None
     reason: str | None
+    entry: Mapping[str, Any] = field(
+        default_factory=dict, compare=False, hash=False, repr=False
+    )
+    """The entry exactly as written, for a runtime adapter's launch evidence."""
 
 
 @dataclass(frozen=True)
@@ -529,6 +548,9 @@ class Declaration:
             if Path(entry.record).name == name:
                 return entry
         return None
+
+    path: Path | None = None
+    """Where the declaration was read from; its launch calls sit beside it."""
 
 
 def _instant(value: object, field: str) -> datetime:
@@ -586,7 +608,7 @@ def read_declaration(path: Path) -> Declaration:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except OSError as error:
         raise TierHonouringError(f"cannot read declared resolution: {path}") from error
-    except json.JSONDecodeError as error:
+    except ValueError as error:  # malformed JSON, or bytes that are not UTF-8
         raise TierHonouringError(
             f"declared resolution is not valid JSON: {path}"
         ) from error
@@ -627,6 +649,7 @@ def read_declaration(path: Path) -> Declaration:
                 model=(model := _required_text(entry, "declared_model", agent)),
                 effort=_declared_effort(entry, model, agent),
                 reason=reason.strip() if isinstance(reason, str) else None,
+                entry=dict(entry),
             )
         )
     if not resolutions:
@@ -645,6 +668,7 @@ def read_declaration(path: Path) -> Declaration:
         declared_at=_instant(payload.get("declared_at"), "declared_at"),
         agents=tuple(resolutions),
         runtime=default_runtime.strip() if isinstance(default_runtime, str) else None,
+        path=path,
     )
 
 
@@ -709,6 +733,85 @@ def _bind(
     )
 
 
+def _comparable(rows: Sequence[Row]) -> list[tuple[int, Row]]:
+    """Rows carrying an assigned tier and a complete launched pair."""
+
+    return [
+        (index, row)
+        for index, row in enumerate(rows)
+        if row.assigned_tier is not None
+        and row.model
+        and (row.effort or _effortless(row.model))
+    ]
+
+
+def _colliding(rows: Sequence[Row]) -> set[int]:
+    """Every row sharing its launched pair with a row of a different tier."""
+
+    comparable = _comparable(rows)
+    return {
+        index
+        for index, row in comparable
+        for other_index, other in comparable
+        if other_index != index
+        and other.assigned_tier != row.assigned_tier
+        and (other.model, other.effort) == (row.model, row.effort)
+    }
+
+
+def _operator_directive(
+    record: LaunchRecord,
+    declared: DeclaredResolution,
+    declaration: Declaration,
+) -> str | None:
+    """Why a declared operator pair is not honoured, or ``None`` when it is.
+
+    The directive is bound to the launch: the runtime's launcher must be one that
+    carries a whole-wave operator pair, and the launch call the declaration's
+    record names must itself state the identical reason at the declared pair.
+    A reason present only in the declaration is text, and text grants nothing.
+    """
+
+    prefix = "operator pair not honoured: "
+    if not operator_pair_route(record.runtime):
+        return (
+            prefix + f"runtime {record.runtime} has no operator-pair launch route, "
+            "so the declared reason grants nothing"
+        )
+    if declaration.path is None:
+        return prefix + "the declaration was not read from a file"
+    calls_path = declaration.path.parent / LAUNCH_CALLS_FILENAME
+    try:
+        calls = json.loads(calls_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return prefix + f"no readable {LAUNCH_CALLS_FILENAME} beside the declaration"
+    named = [
+        call
+        for call in (calls if isinstance(calls, list) else [])
+        if isinstance(call, Mapping)
+        and call.get("agent") == declared.agent
+        and Path(str(call.get("record"))).name == Path(declared.record).name
+    ]
+    if len(named) != 1:
+        return prefix + (
+            f"{LAUNCH_CALLS_FILENAME} names {declared.agent}'s record "
+            f"{len(named)} times, not once"
+        )
+    call = named[0]
+    stated = call.get("resolution_reason")
+    if not isinstance(stated, str) or stated.strip() != declared.reason:
+        return prefix + "the launch call does not carry the declared reason"
+    arguments = call.get("arguments")
+    launched = (
+        (arguments.get("model"), arguments.get("effort"))
+        if isinstance(arguments, Mapping)
+        else None
+    )
+    if launched != (declared.model, declared.effort):
+        return prefix + "the launch call's pair is not the declared pair"
+    return None
+
+
 def _collapse_mismatches(
     rows: Sequence[Row],
     calibrated: frozenset[int] = frozenset(),
@@ -722,13 +825,7 @@ def _collapse_mismatches(
     that takes no effort compares on its model with ``None`` as the effort.
     """
 
-    comparable = [
-        (index, row)
-        for index, row in enumerate(rows)
-        if row.assigned_tier is not None
-        and row.model
-        and (row.effort or _effortless(row.model))
-    ]
+    comparable = _comparable(rows)
     tiers = {row.assigned_tier for _, row in comparable}
     if len(tiers) < 2:
         return set(), []
@@ -743,12 +840,13 @@ def _collapse_mismatches(
                 continue
             if index in calibrated and other_index in calibrated:
                 # The live resolver can intentionally map economy and
-                # standard/default to one pair. Both native executions must
-                # prove that resolution; equal typed declarations do not do so.
+                # standard/default to one pair. Both launches must prove that
+                # resolution through their runtime adapter; equal typed
+                # declarations, and any reason text, do not do so.
                 continue
             if index in directed and other_index in directed:
                 # An operator directive collapses tiers on purpose, and both
-                # declarations named it before launch; its reason is a note.
+                # launch calls carried it before launch.
                 continue
             flagged.update({index, other_index})
             findings.append(
@@ -773,14 +871,20 @@ def compare(
     *,
     wave: int | None = None,
     cards: frozenset[str] | None = None,
+    guide: Path | None = None,
+    toolkit_root: Path | None = None,
 ) -> Comparison:
     """Compare one round's plan against its launch records, both ways.
 
     *cards* restricts the comparison to the agents owning any of them — a dirty
-    repair's launch set, named by the same ids its admission used.
+    repair's launch set, named by the same ids its admission used.  *guide* is
+    the guide path being checked, which a launch calibration binds the
+    declaration's own guide to; *toolkit_root* names a fixture toolkit whose
+    history anchors that calibration, and defaults to the running toolkit.
     """
 
     rows: list[Row] = []
+    bound: list[tuple[LaunchRecord, DeclaredResolution | None, PlanAgent | None]] = []
     refusals: list[str] = []
     calibrated: set[int] = set()
     directed: set[int] = set()
@@ -816,6 +920,7 @@ def compare(
             refusals.append(f"{record.label}: {binding_error}")
             row.notes = tuple(notes)
             rows.append(row)
+            bound.append((record, declared, agent))
             continue
 
         if record.missing:
@@ -829,6 +934,7 @@ def compare(
             refusals.append(f"{record.label}: launch record states no {absent}")
             row.notes = tuple(notes)
             rows.append(row)
+            bound.append((record, declared, agent))
             continue
 
         if declared is not None:
@@ -877,10 +983,54 @@ def compare(
         if (
             row.verdict == AGREE
             and declared is not None
+            and declaration is not None
             and (declared.reason or "").startswith(OPERATOR_PAIR_REASON)
         ):
-            directed.add(len(rows))
+            refused = _operator_directive(record, declared, declaration)
+            if refused is None:
+                directed.add(len(rows))
+            else:
+                row.notes = (*row.notes, refused)
         rows.append(row)
+        bound.append((record, declared, agent))
+
+    for index in sorted(_colliding(rows) - calibrated - directed):
+        record, declared, agent = bound[index]
+        row = rows[index]
+        if (
+            row.verdict != AGREE
+            or declared is None
+            or declaration is None
+            or agent is None
+            or agent.assigned_tier is None
+        ):
+            continue
+        if declaration.path is None:
+            row.notes = (
+                *row.notes,
+                "calibration refused: the declaration was not read from a file",
+            )
+            continue
+        request = LaunchCalibrationRequest(
+            record=record.path,
+            entry=declared.entry,
+            declaration=declaration.path,
+            declared_at=declaration.declared_at,
+            declared_guide=declaration.guide,
+            guide=guide,
+            tier=agent.assigned_tier,
+            profile=agent.start_profile,
+            cards=tuple(
+                card
+                for card in (normalise_card(card) for card in agent.cards)
+                if cards is None or card in cards
+            ),
+        )
+        proven, note = verify_launch_calibration(record.runtime, request, toolkit_root)
+        if note is not None:
+            row.notes = (*row.notes, note)
+        if proven == (row.assigned_tier, row.start_profile):
+            calibrated.add(index)
 
     flagged, findings = _collapse_mismatches(
         rows, frozenset(calibrated), frozenset(directed)
@@ -1086,7 +1236,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.cards
         else None
     )
-    comparison = compare(plan, records, declaration, wave=args.wave, cards=cards)
+    comparison = compare(
+        plan, records, declaration, wave=args.wave, cards=cards, guide=args.guide
+    )
     _emit(comparison, as_json=args.json, quiet=args.mode == "check")
     return comparison.exit_code
 

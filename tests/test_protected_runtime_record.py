@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from tests.test_worker_terminal_record import WriterHistory
+from tests.test_worker_terminal_record import PrunedWriterHistory, WriterHistory
 from tools import context_packet
 from tools.protected_runtime_record import (
     ADAPTERS,
@@ -52,6 +52,7 @@ from tools.protected_runtime_record import (
     validate_record,
     validate_record_bytes,
 )
+from tools.worker_terminal_record import CommittedReport, committed_report_errors
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -1724,6 +1725,202 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                             full_envelope=self.envelope(run_id),
                         )
                     )
+
+
+class CommittedReportAdmissionTests(unittest.TestCase):
+    """A persisted admission stays readable where its writer heads never travel.
+
+    ``PrunedWriterHistory`` commits a valid admission in a report, then drops
+    the writer commits exactly as a fresh clone lacks them. The committed-report
+    context — established by Git, never asserted — reads those writers as
+    recorded; every other check still runs, and an unestablished claim is the
+    strict default.
+    """
+
+    UNREADABLE = "writer 'writer-a' provenance commit is unreadable"
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.history = PrunedWriterHistory(Path(temporary.name))
+
+    def validate(
+        self, record: object, committed: CommittedReport | None = None
+    ) -> list[str]:
+        return validate_record(
+            record,
+            admitted_head=self.history.admitted_head,
+            root=self.history.root,
+            committed=committed,
+        )
+
+    def test_before_pruning_the_fresh_strict_path_still_admits(self) -> None:
+        history = self.history
+        self.assertTrue(all(map(history.reachable, history.writer_heads.values())))
+        self.assertEqual(self.validate(history.record), [])
+        self.assertEqual(self.validate(history.record, history.report), [])
+
+    def test_a_pruned_writer_is_unreadable_strictly_and_recorded_when_committed(
+        self,
+    ) -> None:
+        history = self.history
+        history.prune()
+        self.assertEqual(
+            [history.reachable(head) for head in history.writer_heads.values()],
+            [False, False],
+        )
+        self.assertEqual(self.validate(history.record), [self.UNREADABLE])
+        self.assertEqual(self.validate(history.record, history.report), [])
+        payload = canonical_json(history.record) + "\n"
+        self.assertEqual(
+            validate_record_bytes(
+                payload,
+                admitted_head=history.admitted_head,
+                root=history.root,
+                committed=history.report,
+            ),
+            [],
+        )
+
+    def test_an_unestablished_claim_is_validated_strictly_and_says_why(self) -> None:
+        history = self.history
+        history.prune()
+        record, data = history.record, history.report.data
+        rewritten = history.commit_report(
+            "docs/impl-guides/rewritten-verify-report-20260101-0300.md", record
+        )
+        (history.root / rewritten.path).write_bytes(rewritten.data + b"\nedit\n")
+        history.commit("rewrite at the same path")
+        copied = history.commit_report(
+            "docs/impl-guides/copied-verify-report-20260101-0400.md", record
+        )
+        copy = "docs/audits/copy-verify-report-20260101-0400.md"
+        (history.root / copy).parent.mkdir(parents=True, exist_ok=True)
+        (history.root / copy).write_bytes(copied.data)
+        history.commit("copy")
+        moved = history.commit_report(
+            "docs/impl-guides/moved-verify-report-20260101-0500.md", record
+        )
+        destination = "docs/impl-guides/renamed-verify-report-20260101-0500.md"
+        history.git("mv", moved.path, destination)
+        history.commit("move")
+        other = history.commit_report(
+            "docs/impl-guides/other-verify-report-20260101-0600.md",
+            history.variant("writer-a", cards=["IMPL-9"]),
+        )
+        head = history.git("rev-parse", "HEAD")
+        copied_twice = (
+            "its blob occurs outside the commit that added it (a rewrite, copy or move)"
+        )
+        for label, claim, reason in (
+            (
+                "bytes edited but not committed",
+                CommittedReport(history.REPORT, data + b"\nedit\n"),
+                f"{history.REPORT}: the parsed bytes are not the blob committed at {head}",
+            ),
+            (
+                "rewritten and committed at the same path",
+                CommittedReport(rewritten.path, rewritten.data + b"\nedit\n"),
+                f"{rewritten.path} changed after the commit that added it",
+            ),
+            (
+                "copied to a new path",
+                CommittedReport(copy, copied.data),
+                f"{copy}: {copied_twice}",
+            ),
+            (
+                "moved to a new path",
+                CommittedReport(destination, moved.data),
+                f"{destination}: {copied_twice}",
+            ),
+            (
+                "another report's bytes",
+                other,
+                f"{other.path} does not carry this record's canonical JSON",
+            ),
+            (
+                "the wrong commit",
+                CommittedReport(history.REPORT, data, at=history.admitted_head),
+                f"{history.REPORT} is not one regular blob at {history.admitted_head}",
+            ),
+            (
+                "the wrong path",
+                CommittedReport("docs/impl-guides/absent-verify-report.md", data),
+                f"docs/impl-guides/absent-verify-report.md is not one regular blob at {head}",
+            ),
+        ):
+            with self.subTest(label):
+                self.assertEqual(
+                    self.validate(record, claim),
+                    [
+                        f"{self.UNREADABLE}; committed-report context not "
+                        f"established: {reason}"
+                    ],
+                )
+
+    def test_every_other_defect_survives_the_committed_context(self) -> None:
+        history = self.history
+        history.prune()
+        integration = history.INTEGRATION
+        for label, record, expected in (
+            (
+                "expected base not an ancestor of the admitted head",
+                history.variant("writer-a", expected_base=history.report_commit),
+                ["writer 'writer-a' provenance HEAD is unreachable from expected base"],
+            ),
+            (
+                "path list edited away from the admitted union",
+                history.variant(
+                    "writer-a", actual_changed_paths=["a.txt", "extra.txt"]
+                ),
+                ["admitted tree changed paths differ from terminal writer union"],
+            ),
+            (
+                "a reachable writer head is re-read",
+                history.variant(
+                    integration, actual_changed_paths=["a.txt", "integration.txt"]
+                ),
+                [
+                    f"writer {integration!r} provenance changed paths differ from "
+                    "terminal commit"
+                ],
+            ),
+            (
+                "bad schema",
+                history.variant("writer-a", schema="worker-terminal-receipt-v0"),
+                ["writer 'writer-a' terminal receipt schema is missing"],
+            ),
+            (
+                "bad terminal state",
+                history.variant("writer-a", terminal_state="running"),
+                [
+                    "admitted writer is not terminal",
+                    "writer 'writer-a' terminal receipt is not closed cleanly; "
+                    "writer 'writer-a' terminal receipt collector status is "
+                    "inconsistent",
+                ],
+            ),
+            (
+                "inconsistent collector status",
+                history.variant("writer-a", collector_status="bounded-shutdown"),
+                ["writer 'writer-a' terminal receipt collector status is inconsistent"],
+            ),
+            (
+                "cards not a list",
+                history.variant("writer-a", cards="IMPL-1"),
+                ["writer 'writer-a' cards must be a list of non-empty strings"],
+            ),
+        ):
+            with self.subTest(label):
+                slug = label.replace(" ", "-")
+                claim = history.commit_report(
+                    f"docs/impl-guides/{slug}-verify-report-20260101-0700.md", record
+                )
+                self.assertEqual(
+                    committed_report_errors(history.root, claim),
+                    (history.git("rev-parse", "HEAD"), []),
+                )
+                self.assertEqual(self.validate(record, claim), expected)
 
 
 class CapturedNativeRecordTests(unittest.TestCase):

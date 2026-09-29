@@ -854,6 +854,86 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.assertEqual((0, targets["count"]), (targets["open"], targets["closed"]))
         self.assertEqual(result, subject.collect(self.context))
 
+    def test_a_committed_ledger_still_projects_after_its_writer_is_pruned(self):
+        # An isolated writer's own commit reaches no ref once it is cherry-picked,
+        # so a fresh clone never carries it. The committed ledger's admission is
+        # history: it must project there exactly as it did where it was produced.
+        base = git(self.root, "rev-parse", "HEAD")
+        worktree = self.records / "writer-a"
+        git(
+            self.root,
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "throwaway/writer-a",
+            str(worktree),
+            base,
+        )
+        (worktree / "src").mkdir(exist_ok=True)
+        (worktree / "src" / "writer.py").write_text("writer = 1\n")
+        git(worktree, "add", "src/writer.py")
+        git(worktree, "commit", "-qm", "isolated writer")
+        writer = git(worktree, "rev-parse", "HEAD")
+        git(self.root, "-c", "user.name=Integrator", "cherry-pick", writer)
+        admitted = git(self.root, "rev-parse", "HEAD")
+        self.refresh_head()
+        receipt = collect_receipts(
+            [{"owner": "writer-a", "cards": [], "owned_paths": ["src/writer.py"]}],
+            base,
+            "isolated",
+            [
+                {
+                    "owner": "writer-a",
+                    "final_head": writer,
+                    "actual_changed_paths": ["src/writer.py"],
+                    "terminal_state": "complete",
+                    "workspace_closeout": "clean",
+                    "collector_status": "normal",
+                }
+            ],
+            ["src/writer.py"],
+            root=self.root,
+        )[0]
+        path = self.records / "collected.json"
+        collected = json.loads(path.read_bytes())
+        collected["receipts"].append(receipt)
+        collected["writers"].append(
+            {
+                "owner": "writer-a",
+                "final_head": writer,
+                "joined_at": "2026-01-01T03:00:00Z",
+                "workspace_closeout": "clean",
+                "terminal_receipt": receipt,
+            }
+        )
+        path.write_text(json.dumps(collected))
+        result, _ = self.dispatch()
+        produced = project_artifact(
+            self.root, result["ledger"], result["ledger_commit"]
+        )
+        git(self.root, "worktree", "remove", "--force", str(worktree))
+        git(self.root, "branch", "-D", "throwaway/writer-a")
+        git(self.root, "reflog", "expire", "--expire=now", "--all")
+        git(self.root, "gc", "-q", "--prune=now")
+        missing = subprocess.run(
+            ["git", "-C", str(self.root), "cat-file", "-e", f"{writer}^{{commit}}"],
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(0, missing.returncode)
+        payload, _ = round_close.report_preflight.admission_payload(
+            self.output.read_bytes().decode("utf-8")
+        )
+        self.assertEqual(
+            ["writer 'writer-a' provenance commit is unreadable"],
+            validate_record_bytes(payload, admitted_head=admitted, root=self.root),
+        )
+        self.assertEqual(
+            produced,
+            project_artifact(self.root, result["ledger"], result["ledger_commit"]),
+        )
+
     def test_an_assessment_quoting_ledger_headings_still_projects(self):
         # The owner's free text may repeat any section heading or carry a JSON
         # fence; the committed, attested ledger must still project, because the
@@ -953,6 +1033,18 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.assertEqual(
             "launch receipt expected base differs from the report's admitted HEAD",
             moved_errors[0],
+        )
+        # The tampered ledger is rewritten at its own committed path, so the
+        # projection's committed-report claim is not established: the writer
+        # read stays strict and names why.
+        self.assertEqual(
+            "writer 'orchestrator-fixture' provenance HEAD is unreachable from "
+            "expected base",
+            moved_errors[1],
+        )
+        moved_errors[1] += (
+            "; committed-report context not established: "
+            f"{ledger} changed after the commit that added it"
         )
         assessment = "## Independent terminal assessment\n\nFixture only:"
         cases = (

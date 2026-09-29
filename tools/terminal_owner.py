@@ -33,6 +33,7 @@ from tools.protected_runtime_record import (
     produce_runtime_cost_receipt,
     validate_record_bytes,
 )
+from tools.worker_terminal_record import CommittedReport
 
 ROLE = "review-cycle-terminal-owner-v1"
 RESULT = "review-cycle-terminal-result-v1"
@@ -149,7 +150,13 @@ def _subject(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
                 raise ValueError(
                     "terminal owner: closing outcome has no protected independent admission"
                 )
-            if validate_record_bytes(payload, root=root):
+            # A closing outcome is committed history (``_committed_text``): its
+            # admission is read in the committed-report context.
+            if validate_record_bytes(
+                payload,
+                root=root,
+                committed=CommittedReport(path=physical, data=text.encode("utf-8")),
+            ):
                 raise ValueError("terminal owner: closing outcome admission is invalid")
             outcome_owner = json.loads(payload)["direct_launch_receipt"][
                 "no_history_run_id"

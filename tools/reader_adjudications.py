@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.report_preflight import _field, _guard, _visible
+from tools.worker_terminal_record import CommittedReport
 
 HEADING = "## Reader adjudications"
 HEADER = ["Finding", "Source", "Card", "Reader scope", "Preserved acceptance"]
@@ -439,9 +440,19 @@ HISTORICAL_HEADER = [
 
 
 def validate_historical_attestation(
-    root: Path, text: str, subject: dict[str, str], *, recheck_readers: bool = True
+    root: Path,
+    text: str,
+    subject: dict[str, str],
+    *,
+    recheck_readers: bool = True,
+    committed_report: CommittedReport | None = None,
 ) -> None:
-    """Authenticate today's bounded adjudication; never backfill yesterday's receipt."""
+    """Authenticate today's bounded adjudication; never backfill yesterday's receipt.
+
+    A draft is validated strictly. Only a reader of the committed attestation
+    passes ``committed_report``, so its persisted admission is read as committed
+    history; that context never makes it fresh.
+    """
     from tools.report_preflight import admission_payload
     from tools.protected_runtime_record import validate_record_bytes
     from tools.round_evidence import git
@@ -492,7 +503,9 @@ def validate_historical_attestation(
             "fresh historical attestation needs current protected admission"
         )
     head = matched[1]
-    defects = validate_record_bytes(payload, admitted_head=head, root=root)
+    defects = validate_record_bytes(
+        payload, admitted_head=head, root=root, committed=committed_report
+    )
     if defects:
         raise ReaderAdjudicationError(
             "fresh historical attestation admission is invalid: " + "; ".join(defects)

@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 # The shipped CLI is invoked both as ``python -m tools.worker_terminal_record``
@@ -557,6 +558,147 @@ def _tree_paths(before: Mapping[str, bytes], after: Mapping[str, bytes]) -> set[
     }
 
 
+@dataclass(frozen=True)
+class CommittedReport:
+    """A reader's claim that ``data`` is the unchanged report committed at ``path``."""
+
+    path: str  # repository-relative POSIX path
+    data: bytes  # the exact bytes the reader parsed
+    at: str = "HEAD"  # the commit the reader read it at
+
+
+def _identity_git(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
+    # Replacement objects are local configuration no clone carries, and a report
+    # path is a literal path, never a pattern.
+    return _git_bytes(root, "--no-replace-objects", "--literal-pathspecs", *arguments)
+
+
+def _regular_blob(root: Path, commit: str, path: str) -> str | None:
+    """The object ID of ``path`` at ``commit`` when it is exactly one 100644 blob."""
+    result = _identity_git(root, "ls-tree", "-z", commit, "--", path)
+    entries = [token for token in result.stdout.split(b"\0") if token]
+    if result.returncode or len(entries) != 1:
+        return None
+    meta, _, name = entries[0].partition(b"\t")
+    fields = meta.split(b" ")
+    if name != path.encode("utf-8") or fields[:2] != [b"100644", b"blob"]:
+        return None
+    return fields[2].decode("ascii") if len(fields) == 3 else None
+
+
+def _commit_list(root: Path, *arguments: str) -> list[str] | None:
+    # ``--root`` shows the root commit's diff whatever ``log.showRoot`` says, so
+    # a path or blob the root commit adds is never hidden by host configuration.
+    result = _identity_git(
+        root, "log", "--root", "--no-show-signature", "--format=%H", *arguments
+    )
+    if result.returncode:
+        return None
+    return result.stdout.decode("ascii", errors="replace").split()
+
+
+def _local_history_state(root: Path) -> str | None:
+    """Name the local, history-shaping state in ``root`` that no clone carries.
+
+    A shallow boundary or a graft cuts a commit's parents in this repository
+    only, so a commit that rewrote a path reads as the one that added it.
+    Replacement objects are the same class and are ignored by
+    :func:`_identity_git` instead; these two cannot be switched off per call.
+    """
+    shallow = _identity_git(root, "rev-parse", "--is-shallow-repository")
+    if shallow.returncode or shallow.stdout.strip() != b"false":
+        return "a shallow boundary"
+    # ``--git-path`` honours GIT_GRAFT_FILE and a linked worktree's common dir,
+    # and prints a path relative to ``root`` unless it is absolute.
+    grafts = _identity_git(root, "rev-parse", "--git-path", "info/grafts")
+    location = grafts.stdout.rstrip(b"\n").decode("utf-8", errors="surrogateescape")
+    graft_file = root / location
+    if grafts.returncode or not location or graft_file.is_symlink():
+        return "a grafts file"
+    return "a grafts file" if graft_file.exists() else None
+
+
+def committed_report_errors(
+    root: Path, report: CommittedReport
+) -> tuple[str | None, list[str]]:
+    """Return (resolved commit, []) when Git proves the claim, else (None, reasons).
+
+    The claim holds only when ``report.data`` is, byte for byte, the one regular
+    blob at ``report.path`` in commit ``C`` that ``report.at`` resolves to; that
+    path was added exactly once in ``C``'s full history, merged branches
+    included, with those bytes, which have not changed since; and the blob first
+    appears in that adding commit and nowhere else in the history of ``C`` — no
+    rewrite, copy or move. Every fact is derived from Git in ``root``; no caller
+    flag, filename or path presence can stand in for one, and a repository whose
+    history local state reshapes (a shallow boundary, grafts) proves nothing.
+    """
+    path, at = report.path, report.at
+    if _path_error(path):
+        return None, [f"{path!r} is not a normalised repository-relative POSIX path"]
+    if not isinstance(at, str) or not at or at.startswith("-") or "\0" in at:
+        return None, [f"{at!r} is not a revision"]
+    if not isinstance(report.data, bytes):
+        return None, [f"{path}: the parsed report is not bytes"]
+    resolved = _identity_git(
+        root, "rev-parse", "--verify", "--quiet", f"{at}^{{commit}}"
+    )
+    commit = resolved.stdout.decode("ascii", errors="replace").strip()
+    if resolved.returncode or not commit:
+        return None, [f"{at!r} does not resolve to a commit"]
+    blob = _regular_blob(root, commit, path)
+    if blob is None:
+        return None, [f"{path} is not one regular blob at {commit}"]
+    hashed = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "hash-object",
+            "-t",
+            "blob",
+            "--no-filters",
+            "--stdin",
+        ],
+        input=report.data,
+        capture_output=True,
+        check=False,
+    )
+    if hashed.returncode or hashed.stdout.decode("ascii", "replace").strip() != blob:
+        return None, [
+            f"{path}: the parsed bytes are not the blob committed at {commit}"
+        ]
+    state = _local_history_state(root)
+    if state is not None:
+        return None, [
+            f"{path}: the history of {commit} is shaped here by {state}, "
+            "local state no clone of it carries"
+        ]
+    # Every addition on every merged branch: default simplification would follow
+    # only a merge's TREESAME side and hide an earlier addition of the same path.
+    added = _commit_list(
+        root, "--full-history", "--no-renames", "--diff-filter=A", commit, "--", path
+    )
+    if added is None or len(added) != 1:
+        return None, [f"{path} was not added exactly once in the history of {commit}"]
+    if _regular_blob(root, added[0], path) != blob:
+        return None, [f"{path} changed after the commit that added it"]
+    if _commit_list(root, f"--find-object={blob}", commit) != added:
+        return None, [
+            f"{path}: its blob occurs outside the commit that added it "
+            "(a rewrite, copy or move)"
+        ]
+    return commit, []
+
+
+def _recorded_only(root: Path, head: object, recorded_from: str, owner: str) -> bool:
+    """Whether a persisted writer head is recorded but not re-readable from ``C``."""
+    if not isinstance(head, str) or FULL_SHA.fullmatch(head) is None:
+        raise WorkerReceiptError([f"writer {owner!r} provenance commit is malformed"])
+    return bool(
+        _git_bytes(root, "merge-base", "--is-ancestor", head, recorded_from).returncode
+    )
+
+
 def validate_writer_provenance(
     root: Path,
     receipts: Sequence[Mapping[str, object]],
@@ -568,7 +710,33 @@ def validate_writer_provenance(
     commit identity, never the bytes attributed to its writer. Report commits
     need their own terminal writer receipt; documentation is no exception.
     """
+    _writer_provenance(root, receipts, admitted_head, recorded_from=None)
+
+
+def _writer_provenance(
+    root: Path,
+    receipts: Sequence[Mapping[str, object]],
+    admitted_head: str | None,
+    *,
+    recorded_from: str | None,
+) -> None:
+    """The writer provenance check, optionally read in a committed-report context.
+
+    ``recorded_from=None`` is the strict check every live admission, collection
+    and readiness path runs. ``recorded_from=C`` is only for a reader of an
+    admission persisted in a report Git proved unchanged at commit ``C``
+    (:func:`committed_report_errors`). It verifies the persisted admission's
+    integrity and its binding to history reachable from ``C``; it is not a fresh
+    measurement and never makes the admission fresh. Every per-receipt check,
+    each base tree, base→admitted ancestry, the common origin and the exact
+    base→admitted union stay. A writer head is re-read — its tree, base→head
+    ancestry, exact paths and produced blobs — only when it is reachable from
+    ``C``, which holds for every clone of ``C``. An unreachable head is recorded,
+    not re-read: its paths join the union with an unknown blob, and blob
+    attribution is checked only for paths whose every producer was re-read.
+    """
     produced: dict[str, set[bytes | None]] = {}
+    unread: set[str] = set()
     bases: list[str] = []
     for receipt in receipts:
         owner = str(receipt.get("owner"))
@@ -600,6 +768,17 @@ def validate_writer_provenance(
         base = receipt.get("expected_base")
         head = receipt.get("final_head")
         before = _commit_tree(root, base, owner)  # type: ignore[arg-type]
+        if recorded_from is not None and _recorded_only(
+            root, head, recorded_from, owner
+        ):
+            assert isinstance(base, str)
+            bases.append(base)
+            unread.update(paths)
+            for path in paths:
+                produced.setdefault(path, set())
+            if admitted_head is not None:
+                _ancestor(root, base, admitted_head, owner)
+            continue
         after = _commit_tree(root, head, owner)  # type: ignore[arg-type]
         assert isinstance(base, str) and isinstance(head, str)
         _ancestor(root, base, head, owner)
@@ -643,7 +822,7 @@ def validate_writer_provenance(
             ["admitted tree changed paths differ from terminal writer union"]
         )
     for path, entries in produced.items():
-        if after.get(path) not in entries:
+        if path not in unread and after.get(path) not in entries:
             raise WorkerReceiptError(
                 [f"admitted tree at {path!r} was not produced by any admitted writer"]
             )

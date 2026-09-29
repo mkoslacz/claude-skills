@@ -17,9 +17,12 @@ from tests.test_runtime_execution_contract import (
 )
 from tools.worker_terminal_record import (
     SCHEMA,
+    CommittedReport,
     WorkerReceiptError,
+    _writer_provenance,
     canonical_json,
     collect_receipts,
+    committed_report_errors,
     normalize_ownership,
     parse_changed_paths,
     validate_writer_provenance,
@@ -188,6 +191,504 @@ class CommittedWriterTests(unittest.TestCase):
             WorkerReceiptError, "writer-a.*changed paths differ"
         ):
             validate_writer_provenance(history.root, [receipt])
+
+
+class PrunedWriterHistory:
+    """Two writers on throw-away branches, cherry-picked, admitted, then reported.
+
+    The integration writer's head is the admitted head, so it stays reachable;
+    the two writer heads are reachable from no ref once ``prune`` has run — the
+    state every fresh clone of the report commit is in, produced here in this
+    fixture repository only.
+    """
+
+    START = "2026-01-01T02:00:00Z"
+    JOIN = "2026-01-01T01:00:00Z"
+    INTEGRATION = "orchestrator:integration"
+    WRITERS = (("writer-a", "a.txt"), ("writer-b", "b.txt"))
+    REPORT = "docs/impl-guides/fixture-impl-guide-20260101-0000-verify-report-20260101-0200.md"
+
+    def __init__(self, directory: Path) -> None:
+        self.root = directory / "repo"
+        self.root.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "user.name", "Worker")
+        (self.root / "shared.txt").write_text("base\n")
+        self.base = self.commit("base")
+        self.writer_heads: dict[str, str] = {}
+        for owner, path in self.WRITERS:
+            self.git("checkout", "-q", "-b", f"throwaway/{owner}", self.base)
+            (self.root / path).write_text(f"{owner} output\n")
+            self.writer_heads[owner] = self.commit(owner)
+            self.git("checkout", "-q", "main")
+        for head in self.writer_heads.values():
+            self.git("-c", "user.name=Integrator", "cherry-pick", head)
+        integrated = self.git("rev-parse", "HEAD")
+        (self.root / "integration.txt").write_text("integration output\n")
+        self.admitted_head = self.commit("integration")
+        self.receipts = [
+            self.receipt(
+                self.INTEGRATION, ["integration.txt"], integrated, self.admitted_head
+            ),
+            *(
+                self.receipt(owner, [path], self.base, self.writer_heads[owner])
+                for owner, path in self.WRITERS
+            ),
+        ]
+        self.record = self.admission(self.receipts)
+        self.report = self.commit_report(self.REPORT, self.record)
+        self.report_commit = self.git("rev-parse", "HEAD")
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(self.root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def commit(self, message: str) -> str:
+        self.git("add", "--all")
+        self.git("commit", "-qm", message)
+        return self.git("rev-parse", "HEAD")
+
+    def receipt(
+        self, owner: str, paths: list[str], base: str, head: str
+    ) -> dict[str, object]:
+        return collect_receipts(
+            {"workers": [{"owner": owner, "cards": [], "owned_paths": paths}]},
+            base,
+            "isolated",
+            [
+                {
+                    "owner": owner,
+                    "actual_changed_paths": paths,
+                    "final_head": head,
+                    "collector_status": "normal",
+                    "terminal_state": "complete",
+                    "workspace_closeout": "clean",
+                }
+            ],
+            paths,
+            root=self.root,
+        )[0]
+
+    def admission(self, receipts: list[dict[str, object]]) -> dict[str, object]:
+        """One direct-protected-admission-v1 record binding every receipt."""
+        rows = sorted(receipts, key=lambda receipt: str(receipt["owner"]))
+        return {
+            "schema": "direct-protected-admission-v1",
+            "admission_started_at": self.START,
+            "verifier_resolved_model": "fixture-model",
+            "verifier_resolved_effort": "high",
+            "direct_launch_receipt": {
+                "accepted_model": "fixture-model",
+                "accepted_effort": "high",
+                "admitted_writer_owners": [str(row["owner"]) for row in rows],
+                "execution_owner": "execution:fixture-verifier",
+                "verdict_owner": "verdict:fixture-verifier",
+                "expected_base": self.admitted_head,
+                "issued_at": self.START,
+                "no_history_run_id": "fixture-run",
+            },
+            "admitted_writer_rows": [
+                {
+                    "owner": row["owner"],
+                    "final_head": row["final_head"],
+                    "joined_at": self.JOIN,
+                    "terminal_state": row["terminal_state"],
+                    "workspace_closeout": row["workspace_closeout"],
+                    "terminal_receipt": row,
+                }
+                for row in rows
+            ],
+        }
+
+    def variant(self, owner: str, **changes: object) -> dict[str, object]:
+        """The admission with one writer's receipt (and row) edited."""
+        record = json.loads(json.dumps(self.record))
+        for row in record["admitted_writer_rows"]:
+            if row["owner"] == owner:
+                row["terminal_receipt"].update(changes)
+                row.update({key: value for key, value in changes.items() if key in row})
+        return record
+
+    def report_bytes(self, path: str, record: object) -> bytes:
+        """A report embedding the record's canonical JSON the way reports do."""
+        return (
+            f"# Implementation Verification Report — {path}\n\n"
+            f"- **Commit:** `{self.admitted_head}`\n\n"
+            "## Protected independent admission\n\n"
+            f"```json\n{canonical_json(record)}```\n"
+        ).encode()
+
+    def commit_report(self, path: str, record: object) -> CommittedReport:
+        data = self.report_bytes(path, record)
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        self.commit(f"report {path}")
+        return CommittedReport(path=path, data=data)
+
+    def reachable(self, commit: str) -> bool:
+        return (
+            subprocess.run(
+                ["git", "-C", str(self.root), "cat-file", "-e", f"{commit}^{{commit}}"],
+                capture_output=True,
+                check=False,
+            ).returncode
+            == 0
+        )
+
+    def prune(self) -> None:
+        """Drop every ref and reflog keeping a writer head, then collect it."""
+        for owner, _ in self.WRITERS:
+            self.git("branch", "-D", f"throwaway/{owner}")
+        self.git("reflog", "expire", "--expire=now", "--all")
+        self.git("gc", "-q", "--prune=now")
+
+
+class CommittedReportIdentityTests(unittest.TestCase):
+    """The committed-report claim is Git's to prove, never the caller's to assert."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.history = PrunedWriterHistory(Path(temporary.name))
+
+    def refusal(self, report: CommittedReport) -> tuple[str | None, list[str]]:
+        return committed_report_errors(self.history.root, report)
+
+    def test_an_unchanged_committed_report_resolves_to_its_commit(self) -> None:
+        history = self.history
+        self.assertEqual(self.refusal(history.report), (history.report_commit, []))
+        # The claim is read at an explicit commit too, and survives later history.
+        history.commit_report("docs/audits/later-report-20260101-0300.md", {})
+        self.assertEqual(
+            self.refusal(
+                CommittedReport(
+                    history.REPORT, history.report.data, at=history.report_commit
+                )
+            ),
+            (history.report_commit, []),
+        )
+        self.assertEqual(
+            self.refusal(history.report), (history.git("rev-parse", "HEAD"), [])
+        )
+
+    def test_a_claim_git_cannot_prove_is_refused_with_its_reason(self) -> None:
+        history = self.history
+        head = history.report_commit
+        path = history.REPORT
+        self.assertEqual(
+            self.refusal(CommittedReport(path, history.report.data + b"edit\n")),
+            (None, [f"{path}: the parsed bytes are not the blob committed at {head}"]),
+        )
+        self.assertEqual(
+            self.refusal(CommittedReport(path, history.report.data, at="missing")),
+            (None, ["'missing' does not resolve to a commit"]),
+        )
+        self.assertEqual(
+            self.refusal(
+                CommittedReport(path, history.report.data, at=history.admitted_head)
+            ),
+            (None, [f"{path} is not one regular blob at {history.admitted_head}"]),
+        )
+        for malformed in ("/" + path, "docs/../" + path, "./" + path, ""):
+            with self.subTest(path=malformed):
+                self.assertEqual(
+                    self.refusal(CommittedReport(malformed, history.report.data)),
+                    (
+                        None,
+                        [
+                            f"{malformed!r} is not a normalised repository-relative "
+                            "POSIX path"
+                        ],
+                    ),
+                )
+        self.assertEqual(
+            self.refusal(CommittedReport("docs", history.report.data)),
+            (None, [f"docs is not one regular blob at {head}"]),
+        )
+
+    def test_a_rewrite_copy_or_move_is_not_the_report_that_was_added(self) -> None:
+        history = self.history
+        rewritten = history.commit_report(
+            "docs/impl-guides/rewritten-verify-report-20260101-0300.md", history.record
+        )
+        (history.root / rewritten.path).write_bytes(rewritten.data + b"\nrewritten\n")
+        history.commit("rewrite at the same path")
+        self.assertEqual(
+            self.refusal(
+                CommittedReport(rewritten.path, rewritten.data + b"\nrewritten\n")
+            ),
+            (None, [f"{rewritten.path} changed after the commit that added it"]),
+        )
+
+        copied = history.commit_report(
+            "docs/impl-guides/source-verify-report-20260101-0400.md", history.record
+        )
+        added = history.git("rev-parse", "HEAD")
+        copy = "docs/audits/copied-verify-report-20260101-0500.md"
+        (history.root / copy).parent.mkdir(parents=True, exist_ok=True)
+        (history.root / copy).write_bytes(copied.data)
+        copied_at = history.commit("copy")
+        blob = history.git("rev-parse", f"HEAD:{copy}")
+        # Both ends lose the context: the blob now occurs in two additions.
+        for claimed in (CommittedReport(copy, copied.data), copied):
+            with self.subTest(copy=claimed.path):
+                self.assertEqual(
+                    self.refusal(claimed),
+                    (
+                        None,
+                        [
+                            f"{claimed.path}: its blob occurs outside the commit that "
+                            "added it (a rewrite, copy or move)"
+                        ],
+                    ),
+                )
+        self.assertEqual(
+            history.git("log", "--format=%H", f"--find-object={blob}").split(),
+            [copied_at, added],
+        )
+
+        moved = history.commit_report(
+            "docs/impl-guides/moved-verify-report-20260101-0600.md", history.record
+        )
+        destination = "docs/impl-guides/renamed-verify-report-20260101-0600.md"
+        history.git("mv", moved.path, destination)
+        history.commit("move")
+        self.assertEqual(
+            self.refusal(CommittedReport(destination, moved.data)),
+            (
+                None,
+                [
+                    f"{destination}: its blob occurs outside the commit that added it "
+                    "(a rewrite, copy or move)"
+                ],
+            ),
+        )
+
+    def merge_side(self, fork: str, data: bytes, *, conflict: bool) -> str:
+        """Add ``data`` at the report path on a branch from ``fork``; merge it.
+
+        The merge result for the report path is the side's bytes, so the merge
+        is TREESAME to the side and Git's default simplification walks only it.
+        """
+        history = self.history
+        history.git("checkout", "-q", "-b", "side", fork)
+        (history.root / history.REPORT).parent.mkdir(parents=True, exist_ok=True)
+        (history.root / history.REPORT).write_bytes(data)
+        side = history.commit("side adds the report path")
+        history.git("checkout", "-q", "main")
+        merged = subprocess.run(
+            ["git", "-C", str(history.root), "merge", "-q", "--no-edit", "side"],
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(bool(merged.returncode), conflict)
+        if merged.returncode:
+            # An add/add conflict: the resolution takes the side's bytes.
+            (history.root / history.REPORT).write_bytes(data)
+            history.commit("merge side")
+        merge = history.git("rev-parse", "HEAD")
+        self.assertEqual((history.root / history.REPORT).read_bytes(), data)
+        self.assertEqual(
+            history.git("rev-parse", "HEAD^1", "HEAD^2").split()[1:], [side]
+        )
+        # Default simplification would see the side's addition alone.
+        self.assertEqual(
+            history.git(
+                "log",
+                "--format=%H",
+                "--no-renames",
+                "--diff-filter=A",
+                merge,
+                "--",
+                history.REPORT,
+            ).split(),
+            [side],
+        )
+        return merge
+
+    def test_a_report_added_on_a_merged_branch_is_the_report_that_was_added(
+        self,
+    ) -> None:
+        history = self.history
+        path = "docs/impl-guides/branch-verify-report-20260101-0300.md"
+        history.git("checkout", "-q", "-b", "branch")
+        branch = history.commit_report(path, history.record)
+        history.git("checkout", "-q", "main")
+        (history.root / "main.txt").write_text("main moves on\n")
+        history.commit("main moves on")
+        history.git("merge", "-q", "--no-ff", "--no-edit", "branch")
+        merge = history.git("rev-parse", "HEAD")
+        self.assertEqual(self.refusal(branch), (merge, []))
+
+    def test_a_merge_re_adding_the_report_path_is_not_the_report_that_was_added(
+        self,
+    ) -> None:
+        history = self.history
+        forged = history.report_bytes(
+            history.REPORT, history.variant("writer-a", final_head="f" * 40)
+        )
+        # The side forks before the report commit, so the two additions conflict.
+        merge = self.merge_side(history.admitted_head, forged, conflict=True)
+        self.assertEqual(
+            self.refusal(CommittedReport(history.REPORT, forged)),
+            (
+                None,
+                [
+                    f"{history.REPORT} was not added exactly once in the history of {merge}"
+                ],
+            ),
+        )
+
+    def test_a_clean_merge_re_adding_a_deleted_report_is_not_the_report_added(
+        self,
+    ) -> None:
+        history = self.history
+        history.git("rm", "-q", history.REPORT)
+        history.commit("delete the report on main")
+        forged = history.report_bytes(
+            history.REPORT, history.variant("writer-a", final_head="f" * 40)
+        )
+        merge = self.merge_side(history.admitted_head, forged, conflict=False)
+        self.assertEqual(
+            self.refusal(CommittedReport(history.REPORT, forged)),
+            (
+                None,
+                [
+                    f"{history.REPORT} was not added exactly once in the history of {merge}"
+                ],
+            ),
+        )
+
+    def test_a_copy_of_a_root_commit_blob_is_refused_whatever_log_show_root_says(
+        self,
+    ) -> None:
+        history = self.history
+        data = (history.root / "shared.txt").read_bytes()
+        copy = "docs/audits/root-copy-verify-report-20260101-0300.md"
+        (history.root / copy).parent.mkdir(parents=True, exist_ok=True)
+        (history.root / copy).write_bytes(data)
+        copied_at = history.commit("copy a file the root commit added")
+        blob = history.git("rev-parse", f"HEAD:{copy}")
+        for show_root in ("true", "false"):
+            with self.subTest(show_root=show_root):
+                history.git("config", "log.showRoot", show_root)
+                self.assertEqual(
+                    self.refusal(CommittedReport(copy, data)),
+                    (
+                        None,
+                        [
+                            f"{copy}: its blob occurs outside the commit that added "
+                            "it (a rewrite, copy or move)"
+                        ],
+                    ),
+                )
+        # The host setting really hides the root commit's addition from a plain log.
+        self.assertEqual(
+            history.git("log", "--format=%H", f"--find-object={blob}").split(),
+            [copied_at],
+        )
+
+    def rewritten_in_place(self) -> tuple[CommittedReport, str]:
+        """A report rewritten at its own path, then one later commit."""
+        history = self.history
+        added = history.commit_report(
+            "docs/impl-guides/rewritten-verify-report-20260101-0300.md", history.record
+        )
+        claim = CommittedReport(added.path, added.data + b"\nrewritten\n")
+        (history.root / claim.path).write_bytes(claim.data)
+        rewrite = history.commit("rewrite at the same path")
+        (history.root / "later.txt").write_text("later\n")
+        history.commit("later")
+        self.assertEqual(
+            self.refusal(claim),
+            (None, [f"{claim.path} changed after the commit that added it"]),
+        )
+        return claim, rewrite
+
+    def test_a_shallow_clone_of_a_rewritten_report_proves_nothing(self) -> None:
+        claim, _ = self.rewritten_in_place()
+        shallow = self.history.root.parent / "shallow"
+        # The boundary is the rewrite, which then reads as the path's addition.
+        subprocess.run(
+            [
+                "git",
+                "clone",
+                "-q",
+                "--depth",
+                "2",
+                self.history.root.as_uri(),
+                str(shallow),
+            ],
+            capture_output=True,
+            check=True,
+        )
+        head = self.history.git("rev-parse", "HEAD")
+        self.assertEqual(
+            committed_report_errors(shallow, claim),
+            (
+                None,
+                [
+                    f"{claim.path}: the history of {head} is shaped here by a shallow "
+                    "boundary, local state no clone of it carries"
+                ],
+            ),
+        )
+
+    def test_a_grafted_history_of_a_rewritten_report_proves_nothing(self) -> None:
+        history = self.history
+        claim, rewrite = self.rewritten_in_place()
+        grafts = history.root / history.git("rev-parse", "--git-path", "info/grafts")
+        grafts.parent.mkdir(parents=True, exist_ok=True)
+        # The rewrite loses its parents here, so it reads as the path's addition.
+        grafts.write_text(f"{rewrite}\n")
+        self.assertEqual(
+            self.refusal(claim),
+            (
+                None,
+                [
+                    f"{claim.path}: the history of {history.git('rev-parse', 'HEAD')} "
+                    "is shaped here by a grafts file, local state no clone of it "
+                    "carries"
+                ],
+            ),
+        )
+
+    def test_recorded_heads_join_the_union_and_reachable_heads_are_re_read(
+        self,
+    ) -> None:
+        history = self.history
+        history.prune()
+        receipts = history.receipts
+        self.assertFalse(any(map(history.reachable, history.writer_heads.values())))
+        with self.assertRaisesRegex(
+            WorkerReceiptError, "provenance commit is unreadable"
+        ):
+            validate_writer_provenance(history.root, receipts, history.admitted_head)
+        _writer_provenance(
+            history.root,
+            receipts,
+            history.admitted_head,
+            recorded_from=history.report_commit,
+        )
+        integration = dict(
+            receipts[0], actual_changed_paths=["a.txt", "integration.txt"]
+        )
+        with self.assertRaisesRegex(
+            WorkerReceiptError,
+            "'orchestrator:integration' provenance changed paths differ",
+        ):
+            _writer_provenance(
+                history.root,
+                [integration, *receipts[1:]],
+                history.admitted_head,
+                recorded_from=history.report_commit,
+            )
 
 
 def manifest() -> dict[str, object]:

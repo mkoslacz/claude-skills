@@ -1229,7 +1229,9 @@ class HuntBriefLaunchTests(RedispatchFixture):
                     self.run_cli(request, "--hunt-brief", str(path)),
                 )
                 self.assertEqual([], budget._rows(self.ledger.read_text()))
-        brief = brief_with(("hunter A", ["src", "src/parser.py"]), ("hunter B", ["docs"]))
+        brief = brief_with(
+            ("hunter A", ["src", "src/parser.py"]), ("hunter B", ["docs"])
+        )
         path.write_text(json.dumps(brief))
         code, out, err = self.run_cli(request, "--hunt-brief", str(path))
         self.assertEqual((0, ""), (code, err))

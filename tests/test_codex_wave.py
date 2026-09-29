@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -16,7 +17,7 @@ import threading
 import unittest
 from collections.abc import Mapping, Sequence
 from contextlib import redirect_stderr, redirect_stdout, suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -34,6 +35,7 @@ from tests.test_round_evidence import (
 from tools import (
     codex_wave as subject,
     context_packet,
+    launch_preconditions,
     round_evidence,
     tier_honouring,
     wave_driver,
@@ -246,10 +248,19 @@ class WaveServer:
         *,
         agents: int,
         withhold_completion: int | None = None,
+        faithful: bool = False,
+        catalogue: bool = True,
     ) -> None:
         self.path = Path(SOCKET_NAME)
         self.agents = agents
+        # `codex_wave` opens one catalogue connection before its N agents; a writer
+        # launched directly through `codex_thread.py` opens only its own.
+        self.connections = agents + 1 if catalogue else agents
         self.withhold_completion = withhold_completion
+        # A faithful rollout carries what the Codex runtime itself records for one
+        # launch: the thread's cwd and starting commit, the prompt it received, one
+        # turn and its accepted pair, each timestamped when it happens.
+        self.faithful = faithful
         self.events: list[str] = []
         self.messages: list[dict[str, Any]] = []
         self.errors: list[BaseException] = []
@@ -263,7 +274,7 @@ class WaveServer:
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             self.listener.bind(str(self.path))
-            self.listener.listen(agents + 1)
+            self.listener.listen(self.connections)
         except OSError:
             self.listener.close()
             raise
@@ -346,6 +357,81 @@ class WaveServer:
             number = self._next_thread
         return number, f"thread-{number}"
 
+    def _write_faithful_rollout(
+        self,
+        thread_id: str,
+        turn_id: str,
+        start: Mapping[str, Any],
+        turn: Mapping[str, Any],
+    ) -> Path:
+        path = self.path.resolve().parent / f"{thread_id}.jsonl"
+        cwd = str(start["cwd"])
+        prompt = "".join(str(part["text"]) for part in turn["input"])
+
+        def now() -> str:
+            return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+        rows = (
+            {
+                "type": "session_meta",
+                "timestamp": now(),
+                "payload": {
+                    "id": thread_id,
+                    "session_id": thread_id,
+                    "cwd": cwd,
+                    "originator": "plumbrule",
+                    "git": {"commit_hash": git(Path(cwd), "rev-parse", "HEAD")},
+                },
+            },
+            {
+                "type": "event_msg",
+                "timestamp": now(),
+                "payload": {"type": "task_started", "turn_id": turn_id},
+            },
+            {
+                "type": "turn_context",
+                "timestamp": now(),
+                "payload": {
+                    "turn_id": turn_id,
+                    "cwd": cwd,
+                    "approval_policy": "never",
+                    "sandbox_policy": {"type": start["sandbox"]},
+                    "model": turn["model"],
+                    "effort": turn["effort"],
+                    "collaboration_mode": {
+                        "settings": {
+                            "model": turn["model"],
+                            "reasoning_effort": turn["effort"],
+                        }
+                    },
+                },
+            },
+            {
+                "type": "event_msg",
+                "timestamp": now(),
+                "payload": {
+                    "type": "item_completed",
+                    "thread_id": thread_id,
+                    "turn_id": turn_id,
+                    "item": {
+                        "type": "UserMessage",
+                        "content": [{"type": "text", "text": prompt}],
+                    },
+                },
+            },
+            {
+                "type": "event_msg",
+                "timestamp": now(),
+                "payload": {"type": "task_complete", "turn_id": turn_id},
+            },
+        )
+        path.write_text(
+            "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+        )
+        with self._lock:
+            self.rollouts[thread_id] = path
+        return path
+
     def _write_rollout(self, thread_id: str, model: str, effort: str) -> Path:
         path = self.path.parent / f"{thread_id}.jsonl"
         rows = (
@@ -371,6 +457,7 @@ class WaveServer:
     def _serve_connection(self, connection: socket.socket) -> None:
         thread_number: int | None = None
         thread_id: str | None = None
+        start: Mapping[str, Any] = {}
         try:
             connection.settimeout(10)
             with connection.makefile("rb") as stream:
@@ -387,6 +474,7 @@ class WaveServer:
                         result = model_catalogue_fixture()
                     elif method == "thread/start":
                         thread_number, thread_id = self._thread_identity()
+                        start = message["params"]
                         with self._lock:
                             self.events.append(f"thread/start:{thread_id}")
                         result = {"thread": {"id": thread_id}}
@@ -395,9 +483,14 @@ class WaveServer:
                             raise AssertionError("turn started before thread")
                         params = message["params"]
                         turn_id = f"turn-{thread_number}"
-                        self._write_rollout(
-                            thread_id, str(params["model"]), str(params["effort"])
-                        )
+                        if self.faithful:
+                            self._write_faithful_rollout(
+                                thread_id, turn_id, start, params
+                            )
+                        else:
+                            self._write_rollout(
+                                thread_id, str(params["model"]), str(params["effort"])
+                            )
                         with self._lock:
                             self.events.append(f"turn/start:{thread_id}")
                             starts = sum(
@@ -446,7 +539,7 @@ class WaveServer:
 
     def _serve(self) -> None:
         try:
-            for index in range(self.agents + 1):
+            for index in range(self.connections):
                 connection, _address = self.listener.accept()
                 self._connections.append(connection)
                 handler = threading.Thread(
@@ -1914,6 +2007,1397 @@ class CodexWavePruneTests(unittest.TestCase):
         ).splitlines()
         self.assertNotIn("worktree-wf_equivalent", remaining_branches)
         self.assertIn("worktree-wf_unique", remaining_branches)
+
+
+TOOLKIT_REFERENCES = (
+    launch_preconditions.WORKER_PROTOCOL_PATH,
+    launch_preconditions.RUNTIME_CONTRACT_PATH,
+)
+#: The GPT-6 cell of the contract's `economy` row. Replacing it routes economy to Sol,
+#: so a contract carrying the replacement does not authorise the Luna collapse.
+ECONOMY_AT_LUNA = "| Luna at its strongest accepted effort ($0.10/$0.50) |"
+ECONOMY_AT_SOL = "| Sol at its strongest accepted effort ($2/$10) |"
+
+
+def shipped_reference(relative: str) -> str:
+    return (subject.TOOLKIT_ROOT / relative).read_bytes().decode("utf-8")
+
+
+def economy_at_sol() -> str:
+    contract = shipped_reference(launch_preconditions.RUNTIME_CONTRACT_PATH)
+    if contract.count(ECONOMY_AT_LUNA) != 1:
+        raise AssertionError("the shipped contract no longer carries its economy cell")
+    return contract.replace(ECONOMY_AT_LUNA, ECONOMY_AT_SOL)
+
+
+#: When a fixture toolkit's commits are dated: before any launch a test makes, since
+#: only a toolkit commit no later than the launch can be its contract's source.
+TOOLKIT_EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def _dated_commit(root: Path, message: str, instant: datetime) -> None:
+    stamp = instant.isoformat()
+    subprocess.run(
+        ["git", "commit", "--quiet", "-m", message],
+        cwd=root,
+        env={**os.environ, "GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp},
+        capture_output=True,
+        check=True,
+    )
+
+
+def toolkit_fixture(
+    directory: Path,
+    *revisions: Mapping[str, str],
+    first: Mapping[str, str] | None = None,
+    later: Sequence[Mapping[str, str]] = (),
+) -> Path:
+    """A toolkit repository of real commits, independent of this checkout's history.
+
+    Its first commit carries this toolkit's two reference files (the worker protocol
+    whose digest every rendered brief embeds, and the runtime contract), with any
+    *first* replacement; each revision is one further commit of replaced text. All
+    of those are dated before any launch; each of *later* is committed an hour
+    after now, so strictly after every launch the test already made.
+    """
+
+    root = directory / "toolkit"
+    root.mkdir()
+    git(root, "init", "--quiet")
+    git(root, "config", "user.email", "fixture@example.com")
+    git(root, "config", "user.name", "Fixture")
+    for relative in TOOLKIT_REFERENCES:
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(
+            (first or {}).get(relative, shipped_reference(relative)).encode("utf-8")
+        )
+    git(root, "add", ".")
+    _dated_commit(root, "toolkit", TOOLKIT_EPOCH)
+    after = datetime.now(UTC) + timedelta(hours=1)
+    dated = [
+        *(
+            (revision, TOOLKIT_EPOCH + timedelta(minutes=n))
+            for n, revision in enumerate(revisions, 1)
+        ),
+        *(
+            (revision, after + timedelta(minutes=n))
+            for n, revision in enumerate(later, 1)
+        ),
+    ]
+    for number, (revision, instant) in enumerate(dated, 1):
+        for relative, text in revision.items():
+            (root / relative).write_bytes(text.encode("utf-8"))
+        git(root, "add", ".")
+        _dated_commit(root, f"revision {number}", instant)
+    return root
+
+
+def blob(text: str) -> str:
+    return launch_preconditions.git_blob_oid(text.encode("utf-8"))
+
+
+class MixedTierWave:
+    """One launched wave whose `standard` and `economy` agents share one pair.
+
+    The plan is the wave fixture's own, with Agent 1 assigned `standard`; the
+    catalogue lists `gpt-6-luna` up to `max`, so the contract resolves both agents
+    to Luna at its strongest effort. The launch goes through the public
+    `execute_wave` against a fake app server writing faithful rollouts.
+    """
+
+    def __init__(self, case: unittest.TestCase) -> None:
+        self.case = case
+        self.fixture = WaveFixture(case)
+        guide = self.fixture.guide.read_text(encoding="utf-8")
+        planned = "complexity: L — reasoning: high"
+        if guide.count(planned) != 1:
+            raise AssertionError("the wave fixture no longer assigns Agent 1 high")
+        self.fixture.guide.write_text(
+            guide.replace(planned, "complexity: L — reasoning: standard"),
+            encoding="utf-8",
+        )
+        git(self.fixture.root, "commit", "--quiet", "--all", "-m", "mixed tiers")
+        self.fixture.base = git(self.fixture.root, "rev-parse", "HEAD")
+        self.fixture.refresh_prompts()
+        server = WaveServer(agents=2, faithful=True)
+        case.addCleanup(server.close)
+        with redirect_stdout(io.StringIO()):
+            self.result = subject.execute_wave(
+                execution_budget=self.fixture.budget(),
+                root=self.fixture.root,
+                guide=self.fixture.guide,
+                wave=1,
+                base=self.fixture.base,
+                records=self.fixture.records,
+                worktrees=self.fixture.worktrees,
+                socket_path=server.path,
+                timeout=10,
+                prompt_files=self.fixture.prompts[:2],
+                skip_declarations=["admission=calibration fixture has no prior round"],
+            )
+        self.serial = 0
+
+    @property
+    def directory(self) -> Path:
+        return self.fixture.directory
+
+    def toolkit(
+        self,
+        *revisions: Mapping[str, str],
+        later: Sequence[Mapping[str, str]] = (),
+        **first: str,
+    ) -> Path:
+        self.serial += 1
+        directory = self.directory / f"toolkit-{self.serial}"
+        directory.mkdir()
+        return toolkit_fixture(
+            directory,
+            *revisions,
+            first={launch_preconditions.RUNTIME_CONTRACT_PATH: first["contract"]}
+            if "contract" in first
+            else None,
+            later=later,
+        )
+
+    def variant(self, name: str) -> Path:
+        """A copy of the records whose calls name the copied catalogue."""
+
+        target = self.directory / f"records-{name}"
+        shutil.copytree(self.fixture.records, target)
+        calls_path = target / launch_preconditions.LAUNCH_CALLS_NAME
+        calls = json.loads(calls_path.read_text(encoding="utf-8"))
+        for call in calls:
+            call["catalogue"] = str(target / "model-list.json")
+        calls_path.write_text(json.dumps(calls), encoding="utf-8")
+        return target
+
+    def edit_declaration(self, records: Path, edit: Any) -> None:
+        path = records / tier_honouring.RESOLUTION_FILENAME
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        edit(payload)
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+    def legacy(self, records: Path) -> None:
+        """The shape `3f886a5` launched: no prompt binding and no typed calibration."""
+
+        self.unbind(records)
+
+        def strip(payload: dict[str, Any]) -> None:
+            for entry in payload["agents"]:
+                del entry["calibration"]
+
+        self.edit_declaration(records, strip)
+
+    def unbind(self, records: Path) -> None:
+        """Remove the prompt binding everywhere the launch records its prompt.
+
+        What remains is a launch no `codex_wave` binding reached, such as a writer
+        launched directly through `codex_thread.py`: calls.json, the declaration
+        and the rollout Codex wrote all carry the generated brief alone.
+        """
+
+        def brief(prompt: str) -> str:
+            return prompt[: prompt.rindex("\n" + BINDING_HEAD)]
+
+        def strip(argv: list[str]) -> list[str]:
+            index = argv.index("--prompt") + 1
+            return [*argv[:index], brief(argv[index]), *argv[index + 1 :]]
+
+        calls_path = records / launch_preconditions.LAUNCH_CALLS_NAME
+        calls = json.loads(calls_path.read_text(encoding="utf-8"))
+        for call in calls:
+            call["argv"] = strip(call["argv"])
+            call["launcher"]["argv"] = strip(call["launcher"]["argv"])
+        calls_path.write_text(json.dumps(calls), encoding="utf-8")
+
+        def declaration(payload: dict[str, Any]) -> None:
+            for entry in payload["agents"]:
+                entry["launcher"]["argv"] = strip(entry["launcher"]["argv"])
+
+        self.edit_declaration(records, declaration)
+        for record in ("agent-1-native.jsonl", "agent-2-native.jsonl"):
+            rows = self.rollout_rows(records, record)
+            for row in rows:
+                item = row["payload"].get("item")
+                if isinstance(item, dict) and item.get("type") == "UserMessage":
+                    for part in item["content"]:
+                        part["text"] = brief(part["text"])
+            self.replace_rollout(records, record, rows)
+
+    def rollout_rows(self, records: Path, record: str) -> list[dict[str, Any]]:
+        manifest = json.loads((records / record).read_text(encoding="utf-8"))
+        return [
+            json.loads(line)
+            for line in Path(manifest["path"]).read_text(encoding="utf-8").splitlines()
+        ]
+
+    def replace_rollout(
+        self, records: Path, record: str, rows: Sequence[Mapping[str, Any]]
+    ) -> None:
+        manifest_path = records / record
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        rollout_path = records.parent / f"{records.name}-{record}-rollout.jsonl"
+        rollout_path.write_text(
+            "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+        )
+        manifest["path"] = str(rollout_path)
+        manifest_path.write_text(json.dumps(manifest) + "\n", encoding="utf-8")
+
+    def reading(
+        self, records: Path, toolkit: Path, guide: Path | None = None
+    ) -> tuple[int, list[tuple[str, str, str | None]]]:
+        """Run the public tier check; return its exit and each row's calibration line."""
+
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            patch.object(launch_preconditions, "TOOLKIT_ROOT", toolkit),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            code = tier_honouring.main(
+                [
+                    "report",
+                    "--guide",
+                    str(guide or self.fixture.guide),
+                    "--records",
+                    str(records),
+                    "--wave",
+                    "1",
+                    "--json",
+                ]
+            )
+        payload = json.loads(out.getvalue())
+        return code, [
+            (
+                row["agent"],
+                row["verdict"],
+                next(
+                    (note for note in row["notes"] if note.startswith("calibrat")),
+                    None,
+                ),
+            )
+            for row in payload["rows"]
+        ]
+
+
+def refused(reason: str) -> str:
+    return f"calibration refused: {reason}"
+
+
+#: The binding line's fixed text, spelled out here rather than read from the tool,
+#: so a change to what a launched prompt carries is a visible change to this test.
+BINDING_HEAD = "Launch calibration SHA256: sha256:"
+BINDING_TAIL = (
+    " (launch evidence the orchestrator's tier check re-reads; it asks nothing of "
+    "you)\n"
+)
+
+
+def calibration_digest(calibration: Mapping[str, str]) -> str:
+    """SHA-256 of the object's canonical JSON, computed without the tool."""
+
+    return hashlib.sha256(
+        json.dumps(calibration, sort_keys=True, separators=(",", ":")).encode("ascii")
+    ).hexdigest()
+
+
+def launched_prompt(rows: Sequence[Mapping[str, Any]]) -> str:
+    """The one user prompt a faithful rollout records the runtime received."""
+
+    (prompt,) = [
+        "".join(part["text"] for part in row["payload"]["item"]["content"])
+        for row in rows
+        if row["type"] == "event_msg"
+        and row["payload"]["type"] == "item_completed"
+        and row["payload"]["item"]["type"] == "UserMessage"
+    ]
+    return prompt
+
+
+def prompt_argument(argv: Sequence[str]) -> str:
+    return argv[list(argv).index("--prompt") + 1]
+
+
+class CodexWaveTierCalibrationTests(unittest.TestCase):
+    """A contract-derived tier collapse passes tier honouring only with evidence.
+
+    Regression for the Asystent wave-2 launch: `standard/default` and
+    `economy/default` both resolve to `gpt-6-luna/max`, `tools/codex_wave.py`
+    launched them correctly, and `tools/tier_honouring.py` still reported the
+    collapse because nothing it recognised proved the pair was the contract's.
+    """
+
+    LUNA = ("gpt-6-luna", "max")
+
+    def test_the_public_wave_generator_declares_evidence_the_tier_check_verifies(
+        self,
+    ) -> None:
+        wave = MixedTierWave(self)
+        declaration = json.loads(
+            Path(wave.result["declaration"]).read_text(encoding="utf-8")
+        )
+        catalogue = Path(wave.result["catalogue"]).read_bytes()
+        contract = shipped_reference(launch_preconditions.RUNTIME_CONTRACT_PATH)
+        calibrations = [
+            {
+                "schema": launch_preconditions.CODEX_LAUNCH_CALIBRATION_SCHEMA,
+                "tier": tier,
+                "profile": "default",
+                "model": "gpt-6-luna",
+                "effort": "max",
+                "contract_blob": blob(contract),
+                "catalogue_sha256": hashlib.sha256(catalogue).hexdigest(),
+            }
+            for tier in ("standard", "economy")
+        ]
+        self.assertEqual(
+            [entry["calibration"] for entry in declaration["agents"]], calibrations
+        )
+        self.assertEqual(
+            [(row["model"], row["effort"]) for row in wave.result["agents"]],
+            [self.LUNA, self.LUNA],
+        )
+        # The launched prompt is the generated brief, one blank line and the line
+        # binding that agent's calibration; calls.json, the declaration and the
+        # rollout the runtime wrote all carry exactly those bytes.
+        calls = json.loads(Path(wave.result["calls"]).read_text(encoding="utf-8"))
+        bound = [
+            brief.read_text(encoding="utf-8")
+            + "\n"
+            + BINDING_HEAD
+            + calibration_digest(calibration)
+            + BINDING_TAIL
+            for brief, calibration in zip(
+                wave.fixture.prompts[:2], calibrations, strict=True
+            )
+        ]
+        self.assertEqual(
+            [
+                (
+                    prompt_argument(call["argv"]),
+                    prompt_argument(entry["launcher"]["argv"]),
+                    launched_prompt(
+                        wave.rollout_rows(wave.fixture.records, entry["record"])
+                    ),
+                )
+                for call, entry in zip(calls, declaration["agents"], strict=True)
+            ],
+            [(prompt, prompt, prompt) for prompt in bound],
+        )
+        toolkit = wave.toolkit()
+        code, rows = wave.reading(wave.fixture.records, toolkit)
+        self.assertEqual(code, tier_honouring.EXIT_OK, rows)
+        self.assertEqual(
+            [(agent, verdict) for agent, verdict, _ in rows],
+            [("Agent 1", "agree"), ("Agent 2", "agree")],
+        )
+        digest = hashlib.sha256(
+            shipped_reference(launch_preconditions.WORKER_PROTOCOL_PATH).encode()
+        ).hexdigest()
+        self.assertEqual(
+            [note for _, _, note in rows],
+            [
+                f"calibrated: {tier}/default -> gpt-6-luna/max under contract "
+                f"{blob(contract)[:12]} (one of 1 at 1 commits up to the launch "
+                f"carrying worker protocol sha256:{digest[:12]}); contract and "
+                f"catalogue sha256:{hashlib.sha256(catalogue).hexdigest()[:12]} "
+                "bound in the launched prompt"
+                for tier in ("standard", "economy")
+            ],
+        )
+
+    def test_every_altered_or_foreign_fact_refuses_the_collapse(self) -> None:
+        wave = MixedTierWave(self)
+        toolkit = wave.toolkit(
+            {
+                launch_preconditions.WORKER_PROTOCOL_PATH: shipped_reference(
+                    launch_preconditions.WORKER_PROTOCOL_PATH
+                )
+                + "\nA later protocol revision.\n",
+                launch_preconditions.RUNTIME_CONTRACT_PATH: economy_at_sol(),
+            }
+        )
+        worktrees = [row["worktree"] for row in wave.result["agents"]]
+        mismatch = tier_honouring.EXIT_MISMATCH
+        rebound = [
+            refused(
+                "the declaration's calibration is not the one its launched prompt "
+                f"binds (sha256:{calibration_digest(entry['calibration'])[:12]})"
+            )
+            for entry in json.loads(
+                Path(wave.result["declaration"]).read_text(encoding="utf-8")
+            )["agents"]
+        ]
+
+        def calibration(field: str, value: str) -> Any:
+            def edit(payload: dict[str, Any]) -> None:
+                payload["agents"][0]["calibration"][field] = value
+
+            return edit
+
+        def both_blobs(value: str) -> Any:
+            def edit(payload: dict[str, Any]) -> None:
+                for entry in payload["agents"]:
+                    entry["calibration"]["contract_blob"] = value
+
+            return edit
+
+        def exec_route(payload: dict[str, Any]) -> None:
+            payload["agents"][0]["launcher"]["route"] = "exec"
+
+        def other_effort(target: Path) -> None:
+            rows = wave.rollout_rows(target, "agent-1-native.jsonl")
+            (turn,) = {
+                row["payload"]["turn_id"]
+                for row in rows
+                if row["type"] == "event_msg"
+                and row["payload"]["type"] == "task_started"
+            }
+            wave.replace_rollout(
+                target,
+                "agent-1-native.jsonl",
+                [
+                    *rows,
+                    {
+                        "type": "turn_context",
+                        "timestamp": datetime.now(UTC).isoformat(),
+                        "payload": {
+                            "turn_id": turn,
+                            "model": "gpt-6-luna",
+                            "effort": "high",
+                        },
+                    },
+                ],
+            )
+
+        cases: list[tuple[str, str, Any, list[tuple[str, str, str | None]]]] = [
+            (
+                "tier",
+                "the declared calibration tier is altered",
+                lambda target: wave.edit_declaration(
+                    target, calibration("tier", "high")
+                ),
+                [
+                    (
+                        "Agent 1",
+                        "mismatch",
+                        refused("the calibration's tier 'high' is not 'standard'"),
+                    ),
+                    ("Agent 2", "mismatch", None),
+                ],
+            ),
+            (
+                "foreign-contract",
+                "contract_blob is edited to a contract whose protocol digest differs",
+                lambda target: wave.edit_declaration(
+                    target, both_blobs(blob(economy_at_sol()))
+                ),
+                [
+                    (agent, "mismatch", reason)
+                    for agent, reason in zip(
+                        ("Agent 1", "Agent 2"), rebound, strict=True
+                    )
+                ],
+            ),
+            (
+                "unknown-contract",
+                "contract_blob is edited to an unknown blob",
+                lambda target: wave.edit_declaration(target, both_blobs("0" * 40)),
+                [
+                    (agent, "mismatch", reason)
+                    for agent, reason in zip(
+                        ("Agent 1", "Agent 2"), rebound, strict=True
+                    )
+                ],
+            ),
+            (
+                "catalogue",
+                "the catalogue changed after the launch",
+                lambda target: (target / "model-list.json").write_text(
+                    json.dumps(model_catalogue_fixture(), indent=4), encoding="utf-8"
+                ),
+                [
+                    (
+                        agent,
+                        "mismatch",
+                        refused(
+                            f"the catalogue {wave.directory}/records-catalogue/"
+                            "model-list.json no longer hashes to the prompt-bound "
+                            "catalogue_sha256"
+                        ),
+                    )
+                    for agent in ("Agent 1", "Agent 2")
+                ],
+            ),
+            (
+                "cards",
+                "the plan's cards differ from the launch call's",
+                lambda target: _edit_call(target, 0, cards=["IMPL-3"]),
+                [
+                    (
+                        "Agent 1",
+                        "mismatch",
+                        refused(
+                            "the plan assigns Agent 1 IMPL-1, but calls.json "
+                            "records IMPL-3"
+                        ),
+                    ),
+                    ("Agent 2", "mismatch", None),
+                ],
+            ),
+            (
+                "swapped",
+                "the two agents' launch evidence is swapped",
+                _swap_manifests,
+                [
+                    (
+                        "Agent 1",
+                        "mismatch",
+                        refused(
+                            f"the rollout ran in {worktrees[1]!r}, not the declared "
+                            f"--cd {worktrees[0]!r}"
+                        ),
+                    ),
+                    (
+                        "Agent 2",
+                        "mismatch",
+                        refused(
+                            f"the rollout ran in {worktrees[0]!r}, not the declared "
+                            f"--cd {worktrees[1]!r}"
+                        ),
+                    ),
+                ],
+            ),
+            (
+                "second-context",
+                "one turn_context launched another effort",
+                other_effort,
+                [
+                    (
+                        "Agent 1",
+                        "mismatch",
+                        refused(
+                            "a turn_context launched effort=high, model=gpt-6-luna, "
+                            "not the declared model=gpt-6-luna effort=max"
+                        ),
+                    ),
+                    ("Agent 2", "mismatch", None),
+                ],
+            ),
+            (
+                "exec",
+                "the declaration names the exec route",
+                lambda target: wave.edit_declaration(target, exec_route),
+                [
+                    (
+                        "Agent 1",
+                        "mismatch",
+                        refused(launch_preconditions.EXEC_ROUTE_REFUSAL),
+                    ),
+                    ("Agent 2", "mismatch", None),
+                ],
+            ),
+        ]
+        for slug, name, mutate, expected in cases:
+            with self.subTest(name):
+                target = wave.variant(slug)
+                mutate(target)
+                code, rows = wave.reading(target, toolkit)
+                self.assertEqual(
+                    (code, _without_calibrated(rows)), (mismatch, expected)
+                )
+
+    def test_the_launch_itself_must_agree_with_its_declaration(self) -> None:
+        wave = MixedTierWave(self)
+        toolkit = wave.toolkit()
+        guide_copy = wave.directory / "guide-copy.md"
+        guide_copy.write_bytes(wave.fixture.guide.read_bytes())
+
+        with self.subTest("the checked guide is not the declaration's guide"):
+            code, rows = wave.reading(wave.fixture.records, toolkit, guide_copy)
+            self.assertEqual(
+                (code, rows),
+                (
+                    tier_honouring.EXIT_MISMATCH,
+                    [
+                        (
+                            agent,
+                            "mismatch",
+                            refused(
+                                f"the declaration's guide {str(wave.fixture.guide)!r} "
+                                "does not resolve to the checked guide "
+                                f"{str(guide_copy)!r}"
+                            ),
+                        )
+                        for agent in ("Agent 1", "Agent 2")
+                    ],
+                ),
+            )
+
+        with self.subTest("the declared tier is altered"):
+            target = wave.variant("tier")
+
+            def altered(payload: dict[str, Any]) -> None:
+                payload["agents"][0]["assigned_tier"] = "high"
+
+            wave.edit_declaration(target, altered)
+            code, rows = wave.reading(target, toolkit)
+            # The altered row mismatches outright; the pair it still shares with
+            # the other tier is then an uncalibrated collapse for both.
+            self.assertEqual(
+                (code, [verdict for _, verdict, _ in rows]),
+                (tier_honouring.EXIT_MISMATCH, ["mismatch", "mismatch"]),
+            )
+
+        with self.subTest("the declared pair is altered"):
+            target = wave.variant("pair")
+
+            def repaired(payload: dict[str, Any]) -> None:
+                payload["agents"][1]["declared_effort"] = "high"
+
+            wave.edit_declaration(target, repaired)
+            code, rows = wave.reading(target, toolkit)
+            self.assertEqual(
+                (code, [verdict for _, verdict, _ in rows]),
+                (tier_honouring.EXIT_MISMATCH, ["mismatch", "mismatch"]),
+            )
+
+        with self.subTest("the rollout launched a different effort"):
+            target = wave.variant("effort")
+            rows_before = wave.rollout_rows(target, "agent-2-native.jsonl")
+            for row in rows_before:
+                if row["type"] == "turn_context":
+                    row["payload"]["effort"] = "high"
+                    row["payload"]["collaboration_mode"]["settings"][
+                        "reasoning_effort"
+                    ] = "high"
+            wave.replace_rollout(target, "agent-2-native.jsonl", rows_before)
+            code, rows = wave.reading(target, toolkit)
+            self.assertEqual(
+                (code, [verdict for _, verdict, _ in rows]),
+                (tier_honouring.EXIT_MISMATCH, ["agree", "mismatch"]),
+            )
+
+    def test_a_legacy_declaration_is_accepted_only_by_unanimous_contracts(
+        self,
+    ) -> None:
+        wave = MixedTierWave(self)
+        contract = shipped_reference(launch_preconditions.RUNTIME_CONTRACT_PATH)
+        prose = contract + "\nA prose revision that routes nothing differently.\n"
+        target = wave.variant("legacy")
+        wave.legacy(target)
+
+        with self.subTest("every candidate contract agrees"):
+            toolkit = wave.toolkit({launch_preconditions.RUNTIME_CONTRACT_PATH: prose})
+            code, rows = wave.reading(target, toolkit)
+            self.assertEqual(
+                (code, rows),
+                (
+                    tier_honouring.EXIT_OK,
+                    [
+                        (
+                            agent,
+                            "agree",
+                            "calibrated (legacy: catalogue not digest-bound; contract "
+                            "by protocol-digest unanimity over 2 commits/2 "
+                            f"contracts up to the launch): {tier}/default -> "
+                            "gpt-6-luna/max",
+                        )
+                        for agent, tier in (
+                            ("Agent 1", "standard"),
+                            ("Agent 2", "economy"),
+                        )
+                    ],
+                ),
+            )
+
+        with self.subTest("a toolkit commit after the launch neither grants nor flips"):
+            # TIER-CAL-03: the launch's own contract is committed before it; a
+            # later commit keeps the protocol and routes economy to Sol. It cannot
+            # have produced this launch, so the honest acceptance stands.
+            toolkit = wave.toolkit(
+                later=[{launch_preconditions.RUNTIME_CONTRACT_PATH: economy_at_sol()}]
+            )
+            code, rows = wave.reading(target, toolkit)
+            self.assertEqual(
+                (code, rows),
+                (
+                    tier_honouring.EXIT_OK,
+                    [
+                        (
+                            agent,
+                            "agree",
+                            "calibrated (legacy: catalogue not digest-bound; contract "
+                            "by protocol-digest unanimity over 1 commits/1 "
+                            f"contracts up to the launch): {tier}/default -> "
+                            "gpt-6-luna/max",
+                        )
+                        for agent, tier in (
+                            ("Agent 1", "standard"),
+                            ("Agent 2", "economy"),
+                        )
+                    ],
+                ),
+            )
+
+        with self.subTest("two candidate contracts disagree"):
+            toolkit = wave.toolkit(
+                {launch_preconditions.RUNTIME_CONTRACT_PATH: economy_at_sol()}
+            )
+            code, rows = wave.reading(target, toolkit)
+            self.assertEqual(
+                (code, _without_calibrated(rows)),
+                (
+                    tier_honouring.EXIT_MISMATCH,
+                    [
+                        ("Agent 1", "mismatch", None),
+                        (
+                            "Agent 2",
+                            "mismatch",
+                            refused(
+                                "the 2 candidate contracts disagree on economy/default: "
+                                f"{blob(economy_at_sol())[:12]}->gpt-6-sol/ultra, "
+                                f"{blob(contract)[:12]}->gpt-6-luna/max"
+                            ),
+                        ),
+                    ],
+                ),
+            )
+
+        with self.subTest("a resolved reason without evidence grants nothing"):
+            stale = wave.variant("stale")
+            wave.legacy(stale)
+            later = datetime.now(UTC).timestamp() + 3600
+            os.utime(stale / "model-list.json", (later, later))
+            toolkit = wave.toolkit()
+            code, rows = wave.reading(stale, toolkit)
+            self.assertEqual(
+                (code, rows),
+                (
+                    tier_honouring.EXIT_MISMATCH,
+                    [
+                        (
+                            agent,
+                            "mismatch",
+                            refused(
+                                f"the catalogue {stale}/model-list.json was modified "
+                                "after declared_at"
+                            ),
+                        )
+                        for agent in ("Agent 1", "Agent 2")
+                    ],
+                ),
+            )
+
+        with self.subTest("an operator pair on rows the contract does not collapse"):
+            directed = wave.variant("directed")
+            wave.legacy(directed)
+
+            def operator_pair(payload: dict[str, Any]) -> None:
+                for entry in payload["agents"]:
+                    entry["resolution_reason"] = "operator pair: hand-added"
+
+            wave.edit_declaration(directed, operator_pair)
+            toolkit = wave.toolkit(contract=economy_at_sol())
+            out, err = io.StringIO(), io.StringIO()
+            with (
+                patch.object(launch_preconditions, "TOOLKIT_ROOT", toolkit),
+                redirect_stdout(out),
+                redirect_stderr(err),
+            ):
+                code = tier_honouring.main(
+                    [
+                        "report",
+                        "--guide",
+                        str(wave.fixture.guide),
+                        "--records",
+                        str(directed),
+                        "--json",
+                    ]
+                )
+            payload = json.loads(out.getvalue())
+            self.assertEqual(
+                (
+                    code,
+                    [
+                        (row["verdict"], [n for n in row["notes"] if "operator" in n])
+                        for row in payload["rows"]
+                    ],
+                ),
+                (
+                    tier_honouring.EXIT_MISMATCH,
+                    [
+                        (
+                            "mismatch",
+                            [
+                                "resolution reason: operator pair: hand-added",
+                                "operator pair not honoured: runtime codex has no "
+                                "operator-pair launch route, so the declared reason "
+                                "grants nothing",
+                            ],
+                        )
+                    ]
+                    * 2,
+                ),
+            )
+            self.assertEqual(
+                [
+                    next(n for n in row["notes"] if n.startswith("calibrat"))
+                    for row in payload["rows"]
+                ][1],
+                refused(
+                    "the contract resolves economy/default to gpt-6-sol/ultra, not "
+                    "the declared and launched gpt-6-luna/max"
+                ),
+            )
+
+    def test_declare_admits_only_the_binding_of_the_calibration_it_records(
+        self,
+    ) -> None:
+        """The declaring gate strips a binding only when it binds its own object.
+
+        `declare` recomputes each agent's calibration from the contract and the
+        catalogue file; a launched prompt binding any other object is refused
+        before dispatch, so a declaration never records a calibration its launch
+        does not carry.
+        """
+
+        fixture = WaveFixture(self)
+        bound: list[dict[str, str]] = []
+
+        def foreign(prompt: str, calibration: Mapping[str, str]) -> str:
+            bound.append({**calibration, "tier": "high"})
+            return launch_preconditions.bind_launch_calibration(prompt, bound[-1])
+
+        with (
+            patch.object(subject, "bind_launch_calibration", foreign),
+            self.assertRaises(round_evidence.RoundEvidenceError) as raised,
+        ):
+            subject.prepare_wave(
+                execution_budget=fixture.budget(),
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=2,
+                base=fixture.base,
+                catalogue=model_catalogue_fixture(),
+                records=fixture.records,
+                worktrees=fixture.worktrees,
+                prompt_files=fixture.prompts[2:],
+            )
+        (calibration,) = bound
+        self.assertEqual(
+            (
+                str(raised.exception),
+                (fixture.records / tier_honouring.RESOLUTION_FILENAME).exists(),
+            ),
+            (
+                "LAUNCH_CALIBRATION_UNBOUND: the launched prompt binds calibration "
+                f"sha256:{calibration_digest(calibration)[:12]}, not the calibration "
+                "this declaration records",
+                False,
+            ),
+        )
+
+    def test_an_edited_declaration_cannot_choose_the_contract_or_catalogue(
+        self,
+    ) -> None:
+        """TIER-CAL-01/02: the declaration is editable; the launched prompt is not.
+
+        Every declaration fact a reviewer rebuilt from public data (a contract's
+        blob id, a catalogue's digest) is bound by the digest the runtime-written
+        prompt carries, so a rebuilt object no longer matches it.
+        """
+
+        wave = MixedTierWave(self)
+        contract = shipped_reference(launch_preconditions.RUNTIME_CONTRACT_PATH)
+        protocol = hashlib.sha256(
+            shipped_reference(launch_preconditions.WORKER_PROTOCOL_PATH).encode()
+        ).hexdigest()[:12]
+        prose = contract + "\nA prose revision that routes nothing differently.\n"
+        agents = ("Agent 1", "Agent 2")
+        rebound = [
+            refused(
+                "the declaration's calibration is not the one its launched prompt "
+                f"binds (sha256:{calibration_digest(entry['calibration'])[:12]})"
+            )
+            for entry in json.loads(
+                Path(wave.result["declaration"]).read_text(encoding="utf-8")
+            )["agents"]
+        ]
+
+        def every_calibration(field: str, value: str) -> Any:
+            def edit(payload: dict[str, Any]) -> None:
+                for entry in payload["agents"]:
+                    entry["calibration"][field] = value
+
+            return edit
+
+        with self.subTest("an edited contract_blob cannot turn a refusal into agree"):
+            # Both toolkit contracts carry the launch's worker protocol: the first
+            # routes economy to Sol, the later prose revision authorises the
+            # collapse. The contract this launch was resolved under is neither.
+            toolkit = wave.toolkit(
+                {launch_preconditions.RUNTIME_CONTRACT_PATH: prose},
+                contract=economy_at_sol(),
+            )
+            honest = refused(
+                f"contract_blob {blob(contract)!r} is not the runtime contract at "
+                f"any toolkit commit up to the launch whose worker protocol hashes "
+                f"to sha256:{protocol}"
+            )
+            self.assertEqual(
+                wave.reading(wave.fixture.records, toolkit),
+                (
+                    tier_honouring.EXIT_MISMATCH,
+                    [(agent, "mismatch", honest) for agent in agents],
+                ),
+            )
+            target = wave.variant("contract-blob")
+            wave.edit_declaration(
+                target, every_calibration("contract_blob", blob(prose))
+            )
+            self.assertEqual(
+                wave.reading(target, toolkit),
+                (
+                    tier_honouring.EXIT_MISMATCH,
+                    [
+                        (agent, "mismatch", reason)
+                        for agent, reason in zip(agents, rebound, strict=True)
+                    ],
+                ),
+            )
+
+        with self.subTest("a rewritten catalogue with a resealed digest refuses"):
+            toolkit = wave.toolkit()
+            target = wave.variant("resealed")
+            catalogue = target / "model-list.json"
+            forged = json.dumps(
+                json.loads(catalogue.read_text(encoding="utf-8")), indent=4
+            ).encode("utf-8")
+            catalogue.write_bytes(forged)
+            wave.edit_declaration(
+                target,
+                every_calibration(
+                    "catalogue_sha256", hashlib.sha256(forged).hexdigest()
+                ),
+            )
+            self.assertEqual(
+                wave.reading(target, toolkit),
+                (
+                    tier_honouring.EXIT_MISMATCH,
+                    [
+                        (agent, "mismatch", reason)
+                        for agent, reason in zip(agents, rebound, strict=True)
+                    ],
+                ),
+            )
+
+        with self.subTest("a bound prompt whose declaration lost its calibration"):
+            target = wave.variant("stripped")
+
+            def strip(payload: dict[str, Any]) -> None:
+                for entry in payload["agents"]:
+                    del entry["calibration"]
+
+            wave.edit_declaration(target, strip)
+            digests = [reason.split("sha256:")[1][:12] for reason in rebound]
+            self.assertEqual(
+                wave.reading(target, wave.toolkit()),
+                (
+                    tier_honouring.EXIT_MISMATCH,
+                    [
+                        (
+                            agent,
+                            "mismatch",
+                            refused(
+                                f"the launched prompt binds calibration "
+                                f"sha256:{digest}, but the declaration entry "
+                                "carries none"
+                            ),
+                        )
+                        for agent, digest in zip(agents, digests, strict=True)
+                    ],
+                ),
+            )
+
+    def test_a_contract_committed_only_after_the_launch_is_no_candidate(
+        self,
+    ) -> None:
+        """TIER-CAL-03 on the bound route: the launch bound is the rollout's start."""
+
+        wave = MixedTierWave(self)
+        contract = shipped_reference(launch_preconditions.RUNTIME_CONTRACT_PATH)
+        protocol = hashlib.sha256(
+            shipped_reference(launch_preconditions.WORKER_PROTOCOL_PATH).encode()
+        ).hexdigest()[:12]
+        toolkit = wave.toolkit(
+            contract=economy_at_sol(),
+            later=[{launch_preconditions.RUNTIME_CONTRACT_PATH: contract}],
+        )
+        self.assertEqual(
+            wave.reading(wave.fixture.records, toolkit),
+            (
+                tier_honouring.EXIT_MISMATCH,
+                [
+                    (
+                        agent,
+                        "mismatch",
+                        refused(
+                            f"contract_blob {blob(contract)!r} is not the runtime "
+                            "contract at any toolkit commit up to the launch whose "
+                            f"worker protocol hashes to sha256:{protocol}"
+                        ),
+                    )
+                    for agent in ("Agent 1", "Agent 2")
+                ],
+            ),
+        )
+
+    def test_a_typed_calibration_the_prompt_does_not_bind_is_read_by_unanimity(
+        self,
+    ) -> None:
+        """A typed object with no prompt binding selects no contract on its own.
+
+        This is the shape of a writer launched directly through `codex_thread.py`,
+        or of an object added to a declaration by hand: its fields are consistency
+        checks, and every candidate contract must still agree.
+        """
+
+        wave = MixedTierWave(self)
+        contract = shipped_reference(launch_preconditions.RUNTIME_CONTRACT_PATH)
+        protocol = hashlib.sha256(
+            shipped_reference(launch_preconditions.WORKER_PROTOCOL_PATH).encode()
+        ).hexdigest()[:12]
+        target = wave.variant("unbound")
+        wave.unbind(target)
+        tiers = (("Agent 1", "standard"), ("Agent 2", "economy"))
+
+        with self.subTest("one candidate contract"):
+            self.assertEqual(
+                wave.reading(target, wave.toolkit()),
+                (
+                    tier_honouring.EXIT_OK,
+                    [
+                        (
+                            agent,
+                            "agree",
+                            "calibrated (typed calibration not bound in the launched "
+                            "prompt, read as legacy: catalogue not digest-bound; "
+                            "contract by protocol-digest unanimity over 1 commits/1 "
+                            f"contracts up to the launch): {tier}/default -> "
+                            "gpt-6-luna/max",
+                        )
+                        for agent, tier in tiers
+                    ],
+                ),
+            )
+
+        with self.subTest("the typed contract agrees but another candidate does not"):
+            toolkit = wave.toolkit(
+                {launch_preconditions.RUNTIME_CONTRACT_PATH: economy_at_sol()}
+            )
+            code, rows = wave.reading(target, toolkit)
+            self.assertEqual(
+                (code, _without_calibrated(rows)),
+                (
+                    tier_honouring.EXIT_MISMATCH,
+                    [
+                        ("Agent 1", "mismatch", None),
+                        (
+                            "Agent 2",
+                            "mismatch",
+                            refused(
+                                "the 2 candidate contracts disagree on economy/default: "
+                                f"{blob(economy_at_sol())[:12]}->gpt-6-sol/ultra, "
+                                f"{blob(contract)[:12]}->gpt-6-luna/max"
+                            ),
+                        ),
+                    ],
+                ),
+            )
+
+        with self.subTest("an inconsistent typed object is refused by name"):
+            inconsistent = wave.variant("unbound-inconsistent")
+            wave.unbind(inconsistent)
+
+            def unknown(payload: dict[str, Any]) -> None:
+                for entry in payload["agents"]:
+                    entry["calibration"]["contract_blob"] = "0" * 40
+
+            wave.edit_declaration(inconsistent, unknown)
+            self.assertEqual(
+                wave.reading(inconsistent, wave.toolkit()),
+                (
+                    tier_honouring.EXIT_MISMATCH,
+                    [
+                        (
+                            agent,
+                            "mismatch",
+                            refused(
+                                f"contract_blob {'0' * 40!r} is not the runtime "
+                                "contract at any toolkit commit up to the launch "
+                                f"whose worker protocol hashes to sha256:{protocol}"
+                            ),
+                        )
+                        for agent, _ in tiers
+                    ],
+                ),
+            )
+
+    def test_malformed_launch_evidence_is_a_named_refusal_never_a_traceback(
+        self,
+    ) -> None:
+        """INT-02: every malformed-evidence shape reads as one named refusal."""
+
+        wave = MixedTierWave(self)
+        toolkit = wave.toolkit()
+        agents = ("Agent 1", "Agent 2")
+
+        def calibration(field: str, value: object) -> Any:
+            def edit(target: Path) -> None:
+                def change(payload: dict[str, Any]) -> None:
+                    for entry in payload["agents"]:
+                        if field:
+                            entry["calibration"][field] = value
+                        else:
+                            entry["calibration"] = value
+
+                wave.edit_declaration(target, change)
+
+            return edit
+
+        def write(name: str, data: bytes) -> Any:
+            return lambda target: (target / name).write_bytes(data)
+
+        def first_rollout(change: Any) -> Any:
+            def edit(target: Path) -> None:
+                rows = wave.rollout_rows(target, "agent-1-native.jsonl")
+                change(rows)
+                wave.replace_rollout(target, "agent-1-native.jsonl", rows)
+
+            return edit
+
+        def turn_of(rows: Sequence[Mapping[str, Any]]) -> str:
+            (turn,) = {
+                row["payload"]["turn_id"]
+                for row in rows
+                if row["type"] == "event_msg"
+                and row["payload"]["type"] == "task_started"
+            }
+            return str(turn)
+
+        def listed_manifest_turn(target: Path) -> None:
+            path = target / "agent-1-native.jsonl"
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest["turnId"] = [manifest["turnId"]]
+            path.write_text(json.dumps(manifest) + "\n", encoding="utf-8")
+
+        def listed_context_turn(rows: list[dict[str, Any]]) -> None:
+            for row in rows:
+                if row["type"] == "turn_context":
+                    row["payload"]["turn_id"] = [row["payload"]["turn_id"]]
+
+        def listed_started_turn(rows: list[dict[str, Any]]) -> None:
+            for row in rows:
+                if row["type"] == "event_msg" and row["payload"]["type"] == (
+                    "task_started"
+                ):
+                    row["payload"]["turn_id"] = [row["payload"]["turn_id"]]
+
+        undecodable = (
+            "'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"
+        )
+        first_turn = turn_of(
+            wave.rollout_rows(wave.fixture.records, "agent-1-native.jsonl")
+        )
+        cases: list[tuple[str, str, Any, Any]] = [
+            (
+                "unhashable",
+                "a calibration field is a list",
+                calibration("contract_blob", ["not", "text"]),
+                lambda _target: (
+                    [refused("the declaration's calibration contract_blob is not text")]
+                    * 2
+                ),
+            ),
+            (
+                "wrong-type",
+                "a calibration field is a number",
+                calibration("tier", 5),
+                lambda _target: (
+                    [refused("the declaration's calibration tier is not text")] * 2
+                ),
+            ),
+            (
+                "not-an-object",
+                "the calibration is a list",
+                calibration("", ["schema"]),
+                lambda _target: (
+                    [refused("the declaration's calibration is not an object")] * 2
+                ),
+            ),
+            (
+                "catalogue-bytes",
+                "the catalogue is not UTF-8",
+                write("model-list.json", b"\xff"),
+                lambda target: (
+                    [
+                        refused(
+                            f"cannot read the catalogue {target}/model-list.json: "
+                            + undecodable
+                        )
+                    ]
+                    * 2
+                ),
+            ),
+            (
+                "catalogue-array",
+                "the catalogue is JSON but not an object",
+                write("model-list.json", b"[]"),
+                lambda target: (
+                    [
+                        refused(
+                            f"the catalogue {target}/model-list.json is not an object"
+                        )
+                    ]
+                    * 2
+                ),
+            ),
+            (
+                "calls-bytes",
+                "calls.json is not UTF-8",
+                write(launch_preconditions.LAUNCH_CALLS_NAME, b"\xff"),
+                lambda _target: (
+                    [
+                        refused(
+                            "cannot read calls.json beside the declaration: "
+                            + undecodable
+                        )
+                    ]
+                    * 2
+                ),
+            ),
+            (
+                "calls-object",
+                "calls.json is JSON but not an array",
+                write(launch_preconditions.LAUNCH_CALLS_NAME, b"{}"),
+                lambda _target: [
+                    refused(f"calls.json names {agent} 0 times, not once")
+                    for agent in agents
+                ],
+            ),
+            (
+                "manifest-turn",
+                "the manifest's turn id is a list",
+                listed_manifest_turn,
+                lambda _target: [
+                    refused(
+                        f"the manifest names turn [{first_turn!r}], the rollout "
+                        f"{first_turn!r}"
+                    ),
+                    None,
+                ],
+            ),
+            (
+                "context-turn",
+                "a turn_context's turn id is a list",
+                first_rollout(listed_context_turn),
+                lambda _target: [
+                    refused("a turn_context belongs to another turn"),
+                    None,
+                ],
+            ),
+            (
+                "started-turn",
+                "a task_started turn id is a list",
+                first_rollout(listed_started_turn),
+                lambda _target: [
+                    refused("a task_started event names no text turn id"),
+                    None,
+                ],
+            ),
+        ]
+        for slug, name, mutate, expected in cases:
+            with self.subTest(name):
+                target = wave.variant(slug)
+                mutate(target)
+                code, rows = wave.reading(target, toolkit)
+                self.assertEqual(
+                    (code, _without_calibrated(rows)),
+                    (
+                        tier_honouring.EXIT_MISMATCH,
+                        [
+                            (agent, "mismatch", reason)
+                            for agent, reason in zip(
+                                agents, expected(target), strict=True
+                            )
+                        ],
+                    ),
+                )
+
+        with self.subTest("the rollout is not UTF-8"):
+            target = wave.variant("rollout-bytes")
+            manifest = json.loads(
+                (target / "agent-1-native.jsonl").read_text(encoding="utf-8")
+            )
+            rollout = target.parent / "rollout-bytes-undecodable.jsonl"
+            rollout.write_bytes(b"\xff\n")
+            manifest["path"] = str(rollout)
+            (target / "agent-1-native.jsonl").write_text(
+                json.dumps(manifest) + "\n", encoding="utf-8"
+            )
+            err = io.StringIO()
+            with (
+                patch.object(launch_preconditions, "TOOLKIT_ROOT", toolkit),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(err),
+            ):
+                code = tier_honouring.main(
+                    [
+                        "check",
+                        "--guide",
+                        str(wave.fixture.guide),
+                        "--records",
+                        str(target),
+                        "--wave",
+                        "1",
+                    ]
+                )
+            self.assertEqual(
+                (code, err.getvalue()),
+                (
+                    tier_honouring.EXIT_REFUSED,
+                    "tier honouring: cannot read launch record agent-1-native.jsonl: "
+                    f"{undecodable}; retry with explicit --record <path> arguments "
+                    "to select readable records\n",
+                ),
+            )
+
+
+def _without_calibrated(
+    rows: Sequence[tuple[str, str, str | None]],
+) -> list[tuple[str, str, str | None]]:
+    """Keep refusals; a row the evidence did calibrate reads as no reason."""
+
+    return [
+        (agent, verdict, note if note and not note.startswith("calibrated") else None)
+        for agent, verdict, note in rows
+    ]
+
+
+def _edit_call(records: Path, index: int, *, cards: list[str]) -> None:
+    path = records / launch_preconditions.LAUNCH_CALLS_NAME
+    calls = json.loads(path.read_text(encoding="utf-8"))
+    calls[index]["writer_dispatch"]["test_scope"]["cards"] = cards
+    path.write_text(json.dumps(calls), encoding="utf-8")
+
+
+def _swap_manifests(records: Path) -> None:
+    first, second = records / "agent-1-native.jsonl", records / "agent-2-native.jsonl"
+    one, two = first.read_bytes(), second.read_bytes()
+    first.write_bytes(two)
+    second.write_bytes(one)
 
 
 class CodexWaveCardSubsetTests(unittest.TestCase):

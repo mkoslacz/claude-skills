@@ -146,3 +146,18 @@ and the complete admission provenance. A pre-admission-blocked report uses the e
 the card's unchanged requirements; only its verdict can close the card. If no card is dirty and
 only an independent remeasurement is needed, use the existing remeasurement route instead of
 claiming another implementation. Never infer repair scope from an open OP count or green probes.
+
+## Committed admissions read as history
+
+Preflight, publication, the producer, collection and verifier readiness validate an admission
+strictly: every writer `final_head` tree is re-read. A reader of committed history (resume,
+repair-preflight and terminal chain links, reader-evidence reuse, measurement corrections, a
+committed historical attestation or closing outcome, a terminal ledger projection) passes
+`CommittedReport` from `tools/worker_terminal_record.py`, and Git must prove it: the parsed bytes
+are the one regular blob at that path in the resolved commit, the path was added once with those
+bytes, the blob occurs in no other commit (no rewrite, copy or move), and the report carries the
+record's canonical JSON. Every receipt field, base tree, base-to-admitted ancestry and the exact
+admitted union are still checked; a writer head is re-read only when reachable from that commit.
+An isolated writer's own commit, which no clone carries, is recorded, not re-read, and blob
+attribution skips its paths. An unproven claim is the strict check, naming why. This context
+never makes an admission fresh.

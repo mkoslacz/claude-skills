@@ -612,6 +612,33 @@ def bind_verifier_native(context: Path, result: Mapping[str, Any]) -> Path | Non
     return record
 
 
+def writer_record(context: Path) -> Path | None:
+    """The record a guide-wave writer launched through this client retains.
+
+    `tools/codex_wave.py` retains each agent's result wrapper itself. A writer
+    launched directly has no wave launcher, so this client retains the same
+    wrapper at the record its launch context names: the record `record_launch`
+    declares and `tier_honouring` binds by name. Probe and verification contexts
+    name no guide, and keep their own routes.
+    """
+
+    metadata = json.loads(context.read_text(encoding="utf-8"))
+    if not isinstance(metadata, Mapping):
+        raise TypeError("launch context must be an object")
+    if metadata.get("guide") is None:
+        return None
+    return Path(metadata["record"])
+
+
+def retain_writer_record(record: Path, result: Mapping[str, Any]) -> None:
+    """Write the returned thread and rollout as one result manifest, exclusively."""
+
+    payload = dict(result)
+    payload.setdefault("children", [])
+    with record.open("x", encoding="utf-8") as stream:
+        stream.write(json.dumps(payload, sort_keys=True) + "\n")
+
+
 def _retained_verification_call(
     metadata: Mapping[str, Any], context: Path, log: Path
 ) -> tuple[str, str]:
@@ -1066,6 +1093,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.log.exists():
             raise FileExistsError(f"launch log already exists at {args.log}")
+        record = writer_record(args.launch_context)
+        if record is not None:
+            if record.exists():
+                raise FileExistsError(f"writer record already exists at {record}")
+            # Its directory exists before any paid turn, as `codex_wave` makes it:
+            # a completed thread is never reported blocked for want of a folder.
+            record.parent.mkdir(parents=True, exist_ok=True)
         prompt = args.prompt
         if args.payload_binding is not None:
             raise ValueError("PROTECTED_PAYLOAD_BINDING_WITHOUT_VERIFICATION")
@@ -1099,6 +1133,8 @@ def main(argv: list[str] | None = None) -> int:
                 prompt=prompt,
                 multi_agent=multi_agent,
             )
+            if record is not None:
+                retain_writer_record(record, result)
             print(json.dumps(result), flush=True)
             return code
     except (OSError, ValueError, KeyError, TypeError) as error:

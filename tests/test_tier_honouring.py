@@ -483,6 +483,160 @@ class CollapseRuleTests(TierHonouringFixture):
         self.assertIn("mixed bundle resolved upward", out)
 
 
+class OperatorDirectiveTests(TierHonouringFixture):
+    """An operator pair exempts a collapse only when the launch call carried it.
+
+    The reason prefix alone once exempted any two rows: measured by replacing
+    both reasons of a real declaration in memory, which turned a collapse into
+    two agreeing rows. The directive now has to be the launch call's own.
+    """
+
+    REASON = "operator pair: every agent at one pair"
+
+    def collapsed_round(self, runtime: str | None = None) -> Path:
+        guide = self.write_guide(
+            wave(
+                1,
+                agent_line("Agent 1", "IMPL-1", "standard"),
+                agent_line("Agent 2", "IMPL-2", "economy"),
+            )
+        )
+        for stem in ("one", "two"):
+            self.write_record(stem)
+        entries = [
+            self.declared(agent, stem, tier, "model-a", "effort-1", reason=self.REASON)
+            for agent, stem, tier in (
+                ("Agent 1", "one", "standard"),
+                ("Agent 2", "two", "economy"),
+            )
+        ]
+        if runtime is not None:
+            for entry in entries:
+                entry["runtime"] = runtime
+        self.write_declaration(entries)
+        return guide
+
+    def write_calls(self, **changes: Any) -> None:
+        calls = [
+            {
+                "agent": agent,
+                "record": str(self.records / f"{stem}.jsonl"),
+                "resolution_reason": changes.get("reason", self.REASON),
+                "arguments": {
+                    "model": "model-a",
+                    "effort": changes.get("effort", "effort-1"),
+                },
+            }
+            for agent, stem in (("Agent 1", "one"), ("Agent 2", "two"))
+        ]
+        (self.records / TIER.LAUNCH_CALLS_FILENAME).write_text(
+            json.dumps(calls), encoding="utf-8"
+        )
+
+    def reading(self, guide: Path) -> tuple[int, list[tuple[str, list[str]]]]:
+        status, out, _ = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records), "--json"
+        )
+        return status, [
+            (
+                row["verdict"],
+                [note for note in row["notes"] if note.startswith("operator pair")],
+            )
+            for row in json.loads(out)["rows"]
+        ]
+
+    def test_the_directive_the_launch_call_carried_exempts_the_collapse(
+        self,
+    ) -> None:
+        guide = self.collapsed_round()
+        self.write_calls()
+        self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])] * 2))
+
+    def test_a_directive_only_the_declaration_states_grants_nothing(self) -> None:
+        guide = self.collapsed_round()
+        for name, changes, reason in (
+            (
+                "no launch calls",
+                None,
+                "no readable calls.json beside the declaration",
+            ),
+            (
+                "another reason",
+                {"reason": "operator pair: something else"},
+                "the launch call does not carry the declared reason",
+            ),
+            (
+                "another pair",
+                {"effort": "effort-2"},
+                "the launch call's pair is not the declared pair",
+            ),
+        ):
+            with self.subTest(name):
+                calls = self.records / TIER.LAUNCH_CALLS_FILENAME
+                calls.unlink(missing_ok=True)
+                if changes is not None:
+                    self.write_calls(**changes)
+                self.assertEqual(
+                    self.reading(guide),
+                    (
+                        TIER.EXIT_MISMATCH,
+                        [(TIER.MISMATCH, [f"operator pair not honoured: {reason}"])]
+                        * 2,
+                    ),
+                )
+
+    def test_a_runtime_with_no_operator_pair_route_is_never_directed(self) -> None:
+        # No Codex launcher carries a whole-wave operator pair, so even a launch
+        # call stating the identical reason and pair exempts nothing.
+        runtime = "codex"
+        guide = self.collapsed_round(runtime)
+        for stem in ("one", "two"):
+            (self.records / f"{stem}.jsonl").write_text(
+                "".join(
+                    json.dumps(row) + "\n"
+                    for row in (
+                        {
+                            "type": "session_meta",
+                            "timestamp": "2026-09-04T10:00:00Z",
+                            "payload": {"id": f"thread-{stem}"},
+                        },
+                        {
+                            "type": "turn_context",
+                            "timestamp": "2026-09-04T10:00:01Z",
+                            "payload": {"model": "model-a", "effort": "effort-1"},
+                        },
+                    )
+                ),
+                encoding="utf-8",
+            )
+        self.write_calls()
+        status, out, _ = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records), "--json"
+        )
+        rows = json.loads(out)["rows"]
+        self.assertEqual(
+            (status, [(row["verdict"], row["notes"][1:]) for row in rows]),
+            (
+                TIER.EXIT_MISMATCH,
+                [
+                    (
+                        TIER.MISMATCH,
+                        [
+                            f"operator pair not honoured: runtime {runtime} has no "
+                            "operator-pair launch route, so the declared reason "
+                            "grants nothing",
+                            "calibration refused: the declaration entry carries no "
+                            "launcher",
+                            "the plan's tiers collapse to fewer distinct model/effort "
+                            "pairs",
+                        ],
+                    )
+                ]
+                * 2,
+            ),
+        )
+
+
 class DeclaredResolutionTests(TierHonouringFixture):
     def test_a_declared_pair_that_differs_from_the_launch_fails_and_names_both(
         self,

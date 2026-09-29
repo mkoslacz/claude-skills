@@ -40,6 +40,7 @@ from tools.protected_runtime_record import (
     validate_record_bytes,
     validate_runtime_cost_receipt,
 )
+from tools.worker_terminal_record import CommittedReport
 
 
 PROJECTION_FIELDS = (
@@ -394,11 +395,14 @@ def _terminal_projection(
     text: str,
     header: re.Match[str],
     receipt: Mapping[str, Any],
+    committed: CommittedReport,
 ) -> dict[str, Any]:
     """The target, gate, cost and next action of one code-rendered terminal ledger.
 
     Only code-owned sections are read: the model-authored assessment and native
     result are checked against each other and the admission, never projected.
+    The ledger is committed history read at an explicit commit, so its own
+    admission is validated in the committed-report context.
     """
 
     state, head = header.group("state"), header.group("head")
@@ -439,7 +443,9 @@ def _terminal_projection(
             "terminal ledger assessment differs from its native result"
         )
     payload, admission = _terminal_json(sections, "## Protected independent admission")
-    errors = validate_record_bytes(payload, admitted_head=head, root=root)
+    errors = validate_record_bytes(
+        payload, admitted_head=head, root=root, committed=committed
+    )
     launch = admission.get("direct_launch_receipt")
     binding = admission.get("dispatch_payload_binding")
     if (
@@ -602,7 +608,13 @@ def project_artifact(root: Path, artifact_path: str, commit: str) -> dict[str, A
     if terminal is not None:
         projection: dict[str, Any] = {
             **identity,
-            **_terminal_projection(root, text, terminal, receipt),
+            **_terminal_projection(
+                root,
+                text,
+                terminal,
+                receipt,
+                CommittedReport(path=path, data=artifact, at=commit),
+            ),
         }
     else:
         # The template's human-readable Cost vector bullet may accompany this

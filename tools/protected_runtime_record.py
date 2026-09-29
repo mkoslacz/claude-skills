@@ -27,9 +27,11 @@ if __package__ in {None, ""}:
 
 from tools.worker_terminal_record import (  # noqa: E402
     SCHEMA as TERMINAL_RECEIPT_SCHEMA,
+    CommittedReport,
     WorkerReceiptError,
     _ancestor,
-    validate_writer_provenance,
+    _writer_provenance,
+    committed_report_errors,
 )
 
 
@@ -302,6 +304,22 @@ def _dispatch_binding_errors(
     return errors
 
 
+def _committed_context(
+    root: Path, record: Mapping[str, Any], committed: CommittedReport | None
+) -> tuple[str | None, str | None]:
+    """The commit a committed-report claim is established at, else why it is not."""
+    if committed is None:
+        return None, None
+    try:
+        serialised = canonical_json(record).encode("utf-8")
+    except (TypeError, ValueError):
+        return None, "the record has no canonical JSON form"
+    if not isinstance(committed.data, bytes) or serialised not in committed.data:
+        return None, f"{committed.path} does not carry this record's canonical JSON"
+    commit, reasons = committed_report_errors(root, committed)
+    return commit, "; ".join(reasons) or None
+
+
 def validate_record(
     record: object,
     *,
@@ -309,6 +327,7 @@ def validate_record(
     full_envelope: Mapping[str, str] | None = None,
     require_envelope: bool = False,
     root: Path | None = None,
+    committed: CommittedReport | None = None,
 ) -> list[str]:
     """Return semantic defects in one direct protected-admission object.
 
@@ -316,6 +335,14 @@ def validate_record(
     for callers validating a freshly produced object, but when supplied every
     identity is bound to it.  No implementation rung or caller-provided receipt
     can fill a missing value.
+
+    ``committed`` is only for a reader of committed history: the claim that the
+    record was parsed from a report Git proves unchanged since it was added.
+    When Git establishes it and the report carries this record's canonical JSON,
+    writer heads unreachable from that commit are recorded, not re-read
+    (``worker_terminal_record._writer_provenance``). Otherwise validation is
+    exactly the strict default, and a writer-provenance error names why the
+    context was not established. It never makes an admission fresh.
     """
 
     if not isinstance(record, Mapping):
@@ -469,12 +496,23 @@ def validate_record(
                 "writer provenance requires a terminal receipt for every admitted writer"
             )
         elif expected_base is not None:
+            repository = root or Path.cwd()
+            recorded_from, unestablished = _committed_context(
+                repository, record, committed
+            )
             try:
-                validate_writer_provenance(
-                    root or Path.cwd(), provenance, expected_base
+                _writer_provenance(
+                    repository,
+                    provenance,
+                    expected_base,
+                    recorded_from=recorded_from,
                 )
             except (WorkerReceiptError, UnicodeDecodeError) as error:
-                errors.append(str(error))
+                errors.append(
+                    f"{error}; committed-report context not established: {unestablished}"
+                    if unestablished
+                    else str(error)
+                )
     if owners is not None and isinstance(receipt, Mapping):
         protected = {
             value
@@ -501,6 +539,7 @@ def validate_record_bytes(
     full_envelope: Mapping[str, str] | None = None,
     require_envelope: bool = False,
     root: Path | None = None,
+    committed: CommittedReport | None = None,
 ) -> list[str]:
     """Validate canonical bytes and then their semantic bindings."""
 
@@ -514,6 +553,7 @@ def validate_record_bytes(
         full_envelope=full_envelope,
         require_envelope=require_envelope,
         root=root,
+        committed=committed,
     )
 
 
@@ -912,10 +952,36 @@ def blocked_handoff(missing_coordinate: str, launch_call: str) -> dict[str, Any]
     }
 
 
+@dataclass(frozen=True, eq=False)
+class LaunchCalibrationRequest:
+    """One tier-honouring row whose launch evidence a runtime adapter re-derives.
+
+    ``entry`` is the declaration's own entry for the row, exactly as written;
+    ``tier``, ``profile`` and ``cards`` come from the guide's plan (narrowed to a
+    repair's card subset), never from the declaration; ``guide`` is the guide the
+    reader was asked to check.
+    """
+
+    record: Path
+    entry: Mapping[str, Any]
+    declaration: Path
+    declared_at: datetime
+    declared_guide: str | None
+    guide: Path | None
+    tier: str
+    profile: str
+    cards: tuple[str, ...]
+
+
+#: A verified tier/profile, or ``None``, and the one line saying why.
+LaunchCalibration = tuple[tuple[str, str] | None, str | None]
+
+
 class NativeAdapter(Protocol):
     """Adapter for one runtime's native launch/writer record format."""
 
     runtime: str
+    operator_pair_launches: bool
 
     def read(self, path: Path) -> Mapping[str, Any]: ...
 
@@ -926,6 +992,10 @@ class NativeAdapter(Protocol):
     def launch_coordinates(self, path: Path) -> dict[str, str | None]: ...
 
     def calibrated_tier(self, path: Path) -> tuple[str, str] | None: ...
+
+    def launch_calibration(
+        self, request: LaunchCalibrationRequest, toolkit_root: Path | None = None
+    ) -> LaunchCalibration: ...
 
 
 def _records(path: Path) -> list[Mapping[str, Any]]:
@@ -1513,9 +1583,18 @@ class _NativeRecordAdapter:
 
     runtime = ""
     label = ""
+    #: Whether this runtime's launcher can carry a whole-wave operator pair.
+    operator_pair_launches = False
 
     def calibrated_tier(self, path: Path) -> tuple[str, str] | None:
         return None
+
+    def launch_calibration(
+        self, request: LaunchCalibrationRequest, toolkit_root: Path | None = None
+    ) -> LaunchCalibration:
+        """No launch-calibration route: the row stays uncalibrated, silently."""
+
+        return None, None
 
     def _launch(self, records: Sequence[Mapping[str, Any]]) -> dict[str, str | None]:
         raise NotImplementedError
@@ -1596,6 +1675,8 @@ class _NativeRecordAdapter:
 class ClaudeNativeRecordAdapter(_NativeRecordAdapter):
     runtime = "claude"
     label = "Claude"
+    # `wave_driver.py prepare --operator-pair` launches a Claude wave at one pair.
+    operator_pair_launches = True
 
     def _launch(self, records: Sequence[Mapping[str, Any]]) -> dict[str, str | None]:
         model, issued_at = _issued(
@@ -1636,6 +1717,26 @@ class CodexNativeRecordAdapter(_NativeRecordAdapter):
         declaration = json.loads(Path(binding["declaration"]).read_text())
         entry = next(a for a in declaration["agents"] if a["agent"] == binding["agent"])
         return str(entry["assigned_tier"]), str(entry["start_profile"])
+
+    def launch_calibration(
+        self, request: LaunchCalibrationRequest, toolkit_root: Path | None = None
+    ) -> LaunchCalibration:
+        """Re-derive a CLI/app-server launch's tier; the native binding is not this.
+
+        A ``codex-native-binding-v1`` record proves itself through
+        :meth:`calibrated_tier`, so it takes no second route here.
+        """
+
+        from tools import codex_native
+        from tools.launch_preconditions import verify_codex_launch_calibration
+
+        try:
+            records = _records(request.record)
+        except ProtectedAdmissionError as error:
+            return None, f"calibration refused: {error}"
+        if len(records) == 1 and records[0].get("schema") == codex_native.BINDING:
+            return None, None
+        return verify_codex_launch_calibration(request, toolkit_root=toolkit_root)
 
     def _record_groups(self, path: Path) -> list[list[Mapping[str, Any]]]:
         return _codex_bound_rollouts(_records(path))
@@ -1789,6 +1890,27 @@ def read_launch_coordinates(runtime: str, native_path: Path) -> dict[str, str | 
 def read_launch_calibration(runtime: str, native_path: Path) -> tuple[str, str] | None:
     """A tier/profile proven by the runtime adapter, never a typed declaration."""
     return _adapter(runtime).calibrated_tier(native_path)
+
+
+def verify_launch_calibration(
+    runtime: str,
+    request: LaunchCalibrationRequest,
+    toolkit_root: Path | None = None,
+) -> LaunchCalibration:
+    """Re-derive one row's tier from its launch evidence, or say why not.
+
+    ``(None, None)`` means the runtime has no such route at all; a refusal is
+    ``(None, reason)``. No text field of the declaration grants anything here.
+    """
+
+    return _adapter(runtime).launch_calibration(request, toolkit_root)
+
+
+def operator_pair_route(runtime: str) -> bool:
+    """Whether *runtime*'s launcher can carry a whole-wave operator pair."""
+
+    adapter = ADAPTERS.get(runtime)
+    return bool(adapter is not None and adapter.operator_pair_launches)
 
 
 def _captured_writer(row: object) -> dict[str, Any] | None:

@@ -35,7 +35,10 @@ names the effort a model-only launch call inherits instead of passing it silentl
 from __future__ import annotations
 
 import argparse
+import functools
+import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -44,12 +47,19 @@ import tempfile
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 
 if __package__ in {None, ""}:  # `python3 tools/launch_preconditions.py`
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+if TYPE_CHECKING:  # pragma: no cover - annotations only
+    from tools.protected_runtime_record import (
+        LaunchCalibration,
+        LaunchCalibrationRequest,
+    )
 
 _OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]*$")
 _ADVISORY_SECTION = re.compile(
@@ -633,6 +643,850 @@ def codex_preflight(
         row.get("reasoningEffort") for row in efforts if isinstance(row, Mapping)
     }:
         raise ValueError(f"{label}: resolved effort {effort!r} is unavailable")
+
+
+# --- Codex CLI/app-server launch calibration -------------------------------------------
+#
+# Two plan tiers may resolve to one pair (`standard/default` and `economy/default` both
+# name Luna at its strongest effort). `tier_honouring` accepts that collapse only for a
+# row whose tier this section re-derives from launch evidence: the rollout Codex wrote
+# for that exact launch, the catalogue the launch call named, and the contract. The
+# declaration is orchestrator-written and editable, so its typed `calibration` selects
+# nothing by itself: it is honoured only when the launched prompt the rollout records
+# ends with that object's digest (`bind_launch_calibration`, written by `codex_wave`).
+# Otherwise every toolkit contract the prompt's protocol digest admits must agree. Only
+# toolkit commits made no later than the rollout's first event are candidates. No text
+# field grants anything.
+
+#: The toolkit whose history anchors a launch's contract; a reader passes another root
+#: only to read a fixture toolkit.
+TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
+WORKER_PROTOCOL_PATH = "references/worker-execution-protocol.md"
+RUNTIME_CONTRACT_PATH = "references/runtime-execution.md"
+CODEX_LAUNCH_CALIBRATION_SCHEMA = "codex-launch-calibration-v1"
+#: The launch calls every declaring launcher writes beside its declaration.
+LAUNCH_CALLS_NAME = "calls.json"
+_PROMPT_PROTOCOL_DIGEST = re.compile(
+    r"\AWorker protocol: references/worker-execution-protocol\.md\n"
+    r"Resolved toolkit: [^\n]*\n"
+    r"Worker protocol SHA256: sha256:([0-9a-f]{64})\n"
+)
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_THREAD_CLIENT = "codex_thread.py"
+_APP_SERVER_FLAGS = ("--cd", "--model", "--effort", "--prompt")
+EXEC_ROUTE_REFUSAL = (
+    "exec route: `tools/codex exec` replaces itself with `codex exec` and writes no "
+    "result manifest, and `codex exec` takes its prompt positionally or from stdin, so "
+    "no runtime-written rollout is bound to this declaration's argv"
+)
+#: The typed calibration object's fields, exactly; every value is text.
+CALIBRATION_FIELDS = (
+    "schema",
+    "tier",
+    "profile",
+    "model",
+    "effort",
+    "contract_blob",
+    "catalogue_sha256",
+)
+#: The one line `codex_wave` appends to each agent's launched prompt, after the
+#: generated brief and one blank line: the SHA-256 of that agent's canonical
+#: calibration object. Codex records the prompt it received in the rollout, so the
+#: digest is runtime-written bytes that an edit of the declaration cannot follow.
+LAUNCH_CALIBRATION_LINE = (
+    "Launch calibration SHA256: sha256:{digest} (launch evidence the orchestrator's "
+    "tier check re-reads; it asks nothing of you)\n"
+)
+_LINE_HEAD, _LINE_TAIL = LAUNCH_CALIBRATION_LINE.split("{digest}")
+_BOUND_CALIBRATION = re.compile(
+    "\n\n" + re.escape(_LINE_HEAD) + "([0-9a-f]{64})" + re.escape(_LINE_TAIL) + r"\Z"
+)
+
+
+class _CalibrationRefused(ValueError):
+    """One launch-evidence fact is missing or disagrees; the row stays uncalibrated."""
+
+
+def launch_calibration_digest(calibration: Mapping[str, str]) -> str:
+    """SHA-256 of the calibration object's canonical JSON (sorted, compact, ASCII)."""
+
+    canonical = json.dumps(
+        dict(calibration), sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    )
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
+def bind_launch_calibration(prompt: str, calibration: Mapping[str, str]) -> str:
+    """The launched prompt: the generated brief, a blank line, the binding line."""
+
+    if not prompt.endswith("\n"):
+        raise ValueError("a generated brief ends with a newline before its binding")
+    return (
+        prompt
+        + "\n"
+        + LAUNCH_CALIBRATION_LINE.format(digest=launch_calibration_digest(calibration))
+    )
+
+
+def split_launch_calibration(prompt: object) -> tuple[str, str] | None:
+    """The brief and the bound calibration digest, or ``None`` for an unbound prompt."""
+
+    if not isinstance(prompt, str):
+        return None
+    match = _BOUND_CALIBRATION.search(prompt)
+    if match is None:
+        return None
+    return prompt[: match.start() + 1], match.group(1)
+
+
+def unbind_launch_calibration(
+    argv: Sequence[object], calibration: object
+) -> list[object]:
+    """*argv* with its ``--prompt`` binding removed, once it binds *calibration*.
+
+    A declaring reader admits the generated brief, never a suffix: a prompt that
+    ends with a binding line must bind exactly the calibration object the
+    declaration itself records for that launch, and the brief before it is what
+    the caller then validates. An unbound prompt is returned unchanged.
+    """
+
+    arguments = list(argv)
+    if "--prompt" not in arguments:
+        return arguments
+    index = arguments.index("--prompt") + 1
+    split = split_launch_calibration(
+        arguments[index] if index < len(arguments) else None
+    )
+    if split is None:
+        return arguments
+    brief, digest = split
+    if (
+        not isinstance(calibration, Mapping)
+        or launch_calibration_digest(calibration) != digest
+    ):
+        raise ValueError(
+            f"LAUNCH_CALIBRATION_UNBOUND: the launched prompt binds calibration "
+            f"sha256:{digest[:12]}, not the calibration this declaration records"
+        )
+    arguments[index] = brief
+    return arguments
+
+
+def read_runtime_contract(toolkit_root: Path | None = None) -> str:
+    """Read the runtime contract's exact bytes once, as the text every reader shares."""
+
+    path = (
+        RUNTIME_EXECUTION_CONTRACT
+        if toolkit_root is None
+        else toolkit_root / RUNTIME_CONTRACT_PATH
+    )
+    try:
+        return path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise _delegated_pair_unresolved(f"cannot read {path}") from error
+
+
+def git_blob_oid(data: bytes, toolkit_root: Path | None = None) -> str:
+    """The Git blob id of *data*, as `git hash-object` computes it in the toolkit."""
+
+    result = subprocess.run(
+        ["git", "hash-object", "--stdin"],
+        cwd=toolkit_root or TOOLKIT_ROOT,
+        input=data,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    oid = result.stdout.decode("ascii", "replace").strip()
+    if result.returncode or not _OBJECT_ID.fullmatch(oid):
+        raise _delegated_pair_unresolved("git hash-object cannot name the contract")
+    return oid
+
+
+def codex_launch_calibration(
+    *,
+    tier: str,
+    profile: str,
+    model: str,
+    effort: str,
+    contract: str,
+    catalogue: bytes,
+    toolkit_root: Path | None = None,
+) -> dict[str, str]:
+    """The typed evidence a declaration records for one contract-derived pair."""
+
+    return {
+        "schema": CODEX_LAUNCH_CALIBRATION_SCHEMA,
+        "tier": tier,
+        "profile": profile,
+        "model": model,
+        "effort": effort,
+        "contract_blob": git_blob_oid(contract.encode("utf-8"), toolkit_root),
+        "catalogue_sha256": hashlib.sha256(catalogue).hexdigest(),
+    }
+
+
+def _toolkit_git(root: Path, *arguments: str, stdin: bytes = b"") -> bytes:
+    try:
+        result = subprocess.run(
+            ["git", *arguments],
+            cwd=root,
+            input=stdin,
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise _CalibrationRefused(
+            f"cannot read the toolkit history at {root}: git {arguments[0]}: {error}"
+        ) from error
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", "replace").strip()
+        raise _CalibrationRefused(
+            f"cannot read the toolkit history at {root}: git {arguments[0]}: {detail}"
+        )
+    return result.stdout
+
+
+@functools.lru_cache(maxsize=32)
+def _contract_candidates_at(
+    root: str, head: str, digest: str
+) -> tuple[tuple[tuple[str, int, str], ...], tuple[tuple[str, str], ...]]:
+    """Commits whose worker protocol hashes to *digest*, and their contracts.
+
+    Each matching commit comes with its committer timestamp and contract blob, so a
+    reader bounds the set by a launch instant without a second history read. One
+    `rev-list --timestamp`, one `--batch-check` over both paths at every commit,
+    and one `--batch` read of each distinct protocol blob (hashed once) and each
+    candidate contract blob. Keyed by *head*, so a new commit is a new key, never a
+    stale hit; the launch bound is applied outside the cache.
+    """
+
+    toolkit = Path(root)
+    listed = _toolkit_git(toolkit, "rev-list", "--timestamp", head)
+    stamped: list[tuple[str, int]] = []
+    try:
+        for line in listed.splitlines():
+            stamp, commit = line.decode("ascii").split()
+            stamped.append((commit, int(stamp)))
+    except ValueError as error:
+        raise _CalibrationRefused(
+            f"git rev-list --timestamp output is unreadable: {error}"
+        ) from error
+    stamps = dict(stamped)
+    commits = [commit for commit, _ in stamped]
+    listing = "".join(
+        f"{commit}:{WORKER_PROTOCOL_PATH}\n{commit}:{RUNTIME_CONTRACT_PATH}\n"
+        for commit in commits
+    )
+    lines = (
+        _toolkit_git(toolkit, "cat-file", "--batch-check", stdin=listing.encode())
+        .decode()
+        .splitlines()
+    )
+    if len(lines) != 2 * len(commits):
+        raise _CalibrationRefused("git cat-file listed a different number of objects")
+
+    def blob(line: str) -> str | None:
+        fields = line.split()
+        return fields[0] if len(fields) == 3 and fields[1] == "blob" else None
+
+    protocols = {commit: blob(lines[2 * i]) for i, commit in enumerate(commits)}
+    contracts = {commit: blob(lines[2 * i + 1]) for i, commit in enumerate(commits)}
+    protocol_blobs = sorted({oid for oid in protocols.values() if oid})
+    digests = {
+        oid: hashlib.sha256(body).hexdigest()
+        for oid, body in _blob_bodies(toolkit, protocol_blobs).items()
+    }
+    matching = tuple(
+        (commit, stamps[commit], str(contracts[commit]))
+        for commit in commits
+        if (oid := protocols[commit]) is not None
+        and digests.get(oid) == digest
+        and contracts[commit] is not None
+    )
+    wanted = list(dict.fromkeys(contract for _, _, contract in matching))
+    bodies = _blob_bodies(toolkit, wanted)
+    try:
+        texts = tuple((oid, bodies[oid].decode("utf-8")) for oid in wanted)
+    except (KeyError, UnicodeDecodeError) as error:
+        raise _CalibrationRefused(
+            f"a toolkit contract is unreadable or not UTF-8: {error}"
+        ) from error
+    return matching, texts
+
+
+def _blob_bodies(root: Path, oids: Sequence[str]) -> dict[str, bytes]:
+    if not oids:
+        return {}
+    data = _toolkit_git(
+        root, "cat-file", "--batch", stdin="".join(f"{oid}\n" for oid in oids).encode()
+    )
+    bodies: dict[str, bytes] = {}
+    position = 0
+    try:
+        for _ in oids:
+            end = data.index(b"\n", position)
+            oid, kind, size = data[position:end].decode().split()
+            if kind != "blob":
+                raise _CalibrationRefused(f"toolkit object {oid} is not a blob")
+            start = end + 1
+            bodies[oid] = data[start : start + int(size)]
+            position = start + int(size) + 1
+    except (ValueError, UnicodeDecodeError) as error:
+        if isinstance(error, _CalibrationRefused):
+            raise
+        raise _CalibrationRefused(
+            f"git cat-file output is unreadable: {error}"
+        ) from error
+    return bodies
+
+
+def contract_candidates(
+    toolkit_root: Path, digest: str, launched_at: datetime
+) -> tuple[tuple[str, ...], dict[str, str]]:
+    """Toolkit commits carrying worker protocol *digest* made by *launched_at*.
+
+    A commit whose committer date is later than the launch cannot have produced
+    it, so it is no candidate: a later routing edit that keeps the protocol can
+    neither grant nor revoke an earlier launch's calibration. Committer dates are
+    whole seconds, so ``date <= floor(launched_at)`` is exactly "not later than".
+    Returns the kept commits and their distinct contracts, blob id to text.
+    """
+
+    head = _toolkit_git(toolkit_root, "rev-parse", "--verify", "HEAD").decode().strip()
+    matching, texts = _contract_candidates_at(str(toolkit_root.resolve()), head, digest)
+    bound = math.floor(launched_at.timestamp())
+    kept = [
+        (commit, contract) for commit, stamp, contract in matching if stamp <= bound
+    ]
+    wanted = {contract for _, contract in kept}
+    return (
+        tuple(commit for commit, _ in kept),
+        {oid: text for oid, text in texts if oid in wanted},
+    )
+
+
+def _thread_client_flags(argv: object) -> dict[str, str]:
+    """The declared thread-client argv as flag/value pairs, refusing any other shape."""
+
+    if (
+        not isinstance(argv, list)
+        or len(argv) < 2
+        or not all(isinstance(argument, str) for argument in argv)
+    ):
+        raise _CalibrationRefused("the declaration's launcher argv is not a list")
+    if Path(argv[1]).name != _THREAD_CLIENT:
+        raise _CalibrationRefused(f"the launcher argv does not run {_THREAD_CLIENT}")
+    pairs = argv[2:]
+    if len(pairs) % 2:
+        raise _CalibrationRefused("the launcher argv is not flag/value pairs")
+    flags: dict[str, str] = {}
+    for flag, value in zip(pairs[::2], pairs[1::2], strict=True):
+        if not flag.startswith("-") or flag in flags:
+            raise _CalibrationRefused(
+                f"the launcher argv repeats or misplaces {flag!r}"
+            )
+        flags[flag] = value
+    for flag in _APP_SERVER_FLAGS:
+        if flag not in flags:
+            raise _CalibrationRefused(f"the launcher argv names no {flag}")
+    return flags
+
+
+def _launch_call(
+    request: LaunchCalibrationRequest, agent: object, argv: object
+) -> tuple[str, Path]:
+    """The calls.json entry this declaration entry launched: base and catalogue."""
+
+    from tools.tier_honouring import normalise_card
+
+    path = request.declaration.parent / LAUNCH_CALLS_NAME
+    try:
+        calls = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError) as error:
+        # ValueError: malformed JSON, and bytes that are not UTF-8.
+        raise _CalibrationRefused(
+            f"cannot read {LAUNCH_CALLS_NAME} beside the declaration: {error}"
+        ) from error
+    named = (
+        [
+            call
+            for call in calls
+            if isinstance(call, Mapping) and call.get("agent") == agent
+        ]
+        if isinstance(calls, list)
+        else []
+    )
+    if len(named) != 1:
+        raise _CalibrationRefused(
+            f"{LAUNCH_CALLS_NAME} names {agent} {len(named)} times, not once"
+        )
+    call = named[0]
+    launcher = call.get("launcher")
+    if (
+        call.get("argv") != argv
+        or not isinstance(launcher, Mapping)
+        or launcher.get("argv") != argv
+    ):
+        raise _CalibrationRefused(
+            f"{LAUNCH_CALLS_NAME} argv for {agent} is not the declaration's launcher argv"
+        )
+    if Path(str(call.get("record"))).name != request.record.name:
+        raise _CalibrationRefused(
+            f"{LAUNCH_CALLS_NAME} names record {call.get('record')!r} for {agent}, "
+            f"not {request.record.name}"
+        )
+    dispatch = call.get("writer_dispatch")
+    scope = dispatch.get("test_scope") if isinstance(dispatch, Mapping) else None
+    cards = scope.get("cards") if isinstance(scope, Mapping) else None
+    if not isinstance(cards, list) or not all(isinstance(card, str) for card in cards):
+        raise _CalibrationRefused(f"{LAUNCH_CALLS_NAME} records no cards for {agent}")
+    recorded = sorted(normalise_card(card) for card in cards)
+    if recorded != sorted(request.cards):
+        raise _CalibrationRefused(
+            f"the plan assigns {agent} {', '.join(sorted(request.cards)) or 'no card'}, "
+            f"but {LAUNCH_CALLS_NAME} records {', '.join(recorded) or 'no card'}"
+        )
+    assert isinstance(dispatch, Mapping)
+    base = dispatch.get("base")
+    catalogue = call.get("catalogue")
+    if not isinstance(base, str) or not _OBJECT_ID.fullmatch(base):
+        raise _CalibrationRefused(
+            f"{LAUNCH_CALLS_NAME} names no writer base for {agent}"
+        )
+    if not isinstance(catalogue, str) or not catalogue:
+        raise _CalibrationRefused(f"{LAUNCH_CALLS_NAME} names no catalogue for {agent}")
+    return base, Path(catalogue)
+
+
+def _bound_rollout(
+    record: Path,
+) -> tuple[Mapping[str, Any], list[Mapping[str, Any]]]:
+    """The launcher's result manifest and the one rollout Codex wrote for it."""
+
+    from tools import protected_runtime_record as native
+
+    try:
+        rows = native._records(record)
+        manifest = native._codex_result_manifest(rows)
+    except native.ProtectedAdmissionError as error:
+        raise _CalibrationRefused(str(error)) from error
+    except UnicodeDecodeError as error:
+        raise _CalibrationRefused(f"the launch record is not UTF-8: {error}") from error
+    if len(rows) != 1 or manifest is None:
+        raise _CalibrationRefused(
+            "the record is not a launcher result manifest (threadId, path, "
+            "children) binding a runtime-written rollout"
+        )
+    if manifest.get("children") != []:
+        raise _CalibrationRefused(
+            "the result manifest names child threads; a writer launch is one thread"
+        )
+    try:
+        groups = native._codex_bound_rollouts(rows)
+    except native.ProtectedAdmissionError as error:
+        raise _CalibrationRefused(str(error)) from error
+    except UnicodeDecodeError as error:
+        raise _CalibrationRefused(f"the rollout is not UTF-8: {error}") from error
+    return manifest, groups[0]
+
+
+def _launched_prompts(rollout: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The user prompts the runtime says it received, in its own event shapes."""
+
+    prompts: list[str] = []
+    for row in rollout:
+        payload = row.get("payload")
+        if row.get("type") != "event_msg" or not isinstance(payload, Mapping):
+            continue
+        item = payload.get("item")
+        if (
+            payload.get("type") == "item_completed"
+            and isinstance(item, Mapping)
+            and item.get("type") == "UserMessage"
+            and isinstance(item.get("content"), list)
+        ):
+            prompts.append(
+                "".join(
+                    str(part.get("text", ""))
+                    for part in item["content"]
+                    if isinstance(part, Mapping) and part.get("type") == "text"
+                )
+            )
+    if prompts:
+        return prompts
+    return [
+        str(row["payload"]["message"])
+        for row in rollout
+        if row.get("type") == "event_msg"
+        and isinstance(row.get("payload"), Mapping)
+        and row["payload"].get("type") == "user_message"
+        and isinstance(row["payload"].get("message"), str)
+    ]
+
+
+def _context_pairs(payload: Mapping[str, Any]) -> set[tuple[str, str]]:
+    """Every model and effort one turn_context states, in each place it states one."""
+
+    settings = payload.get("collaboration_mode")
+    settings = settings.get("settings") if isinstance(settings, Mapping) else None
+    stated: set[tuple[str, str]] = set()
+    for key, value in (
+        ("model", payload.get("model")),
+        ("effort", payload.get("effort")),
+        ("model", settings.get("model") if isinstance(settings, Mapping) else None),
+        (
+            "effort",
+            settings.get("reasoning_effort") if isinstance(settings, Mapping) else None,
+        ),
+    ):
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise _CalibrationRefused(f"a turn_context states a non-text {key}")
+        stated.add((key, value))
+    return stated
+
+
+def _rollout_launch(
+    manifest: Mapping[str, Any],
+    rollout: Sequence[Mapping[str, Any]],
+    *,
+    flags: Mapping[str, str],
+    base: str,
+    declared_at: datetime,
+    declared: tuple[str, str],
+) -> tuple[str, datetime]:
+    """Bind the rollout to the declared argv; return its prompt and first instant.
+
+    The first event is Codex's own session start: the launch instant a toolkit
+    commit must not postdate to be a candidate for the launch's contract.
+    """
+
+    from tools import protected_runtime_record as native
+
+    metas = [row for row in rollout if row.get("type") == "session_meta"]
+    meta = metas[0].get("payload") if len(metas) == 1 else None
+    if not isinstance(meta, Mapping):
+        raise _CalibrationRefused("the rollout carries no single session_meta")
+    if meta.get("cwd") != flags["--cd"]:
+        raise _CalibrationRefused(
+            f"the rollout ran in {meta.get('cwd')!r}, not the declared --cd "
+            f"{flags['--cd']!r}"
+        )
+    git = meta.get("git")
+    commit = git.get("commit_hash") if isinstance(git, Mapping) else None
+    if commit != base:
+        raise _CalibrationRefused(
+            f"the rollout started at commit {commit!r}, not the writer base {base} "
+            f"{LAUNCH_CALLS_NAME} names"
+        )
+    first = native._instant(rollout[0].get("timestamp"))
+    if first is None or first <= declared_at:
+        raise _CalibrationRefused(
+            "the rollout's first event is not later than the declaration's declared_at"
+        )
+    prompts = _launched_prompts(rollout)
+    if len(prompts) != 1:
+        raise _CalibrationRefused(
+            f"the rollout carries {len(prompts)} launched user prompts, not one"
+        )
+    if prompts[0] != flags["--prompt"]:
+        raise _CalibrationRefused(
+            "the rollout's launched prompt is not byte-equal to the declared --prompt"
+        )
+    started = [
+        row["payload"].get("turn_id")
+        for row in rollout
+        if row.get("type") == "event_msg"
+        and isinstance(row.get("payload"), Mapping)
+        and row["payload"].get("type") == "task_started"
+    ]
+    if not all(isinstance(turn, str) for turn in started):
+        raise _CalibrationRefused("a task_started event names no text turn id")
+    turns = set(started)
+    if len(turns) != 1:
+        raise _CalibrationRefused(f"the rollout ran {len(turns)} turns, not one")
+    (turn,) = turns
+    named = manifest.get("turnId")
+    if named is not None and named != turn:
+        raise _CalibrationRefused(
+            f"the manifest names turn {named!r}, the rollout {turn!r}"
+        )
+    contexts = [row for row in rollout if row.get("type") == "turn_context"]
+    if not contexts:
+        raise _CalibrationRefused("the rollout carries no turn_context")
+    expected = {("model", declared[0]), ("effort", declared[1])}
+    for row in contexts:
+        payload = row.get("payload")
+        context_turn = payload.get("turn_id") if isinstance(payload, Mapping) else None
+        if not isinstance(payload, Mapping) or (
+            context_turn is not None and context_turn != turn
+        ):
+            raise _CalibrationRefused("a turn_context belongs to another turn")
+        stated = _context_pairs(payload)
+        if stated != expected:
+            launched = ", ".join(f"{key}={value}" for key, value in sorted(stated))
+            raise _CalibrationRefused(
+                f"a turn_context launched {launched or 'no pair'}, not the declared "
+                f"model={declared[0]} effort={declared[1]}"
+            )
+    return prompts[0], first
+
+
+def _codex_launch_proof(request: LaunchCalibrationRequest, toolkit_root: Path) -> str:
+    entry = request.entry
+    agent = entry.get("agent")
+    launcher = entry.get("launcher")
+    if not isinstance(launcher, Mapping):
+        raise _CalibrationRefused("the declaration entry carries no launcher")
+    if launcher.get("route") == "exec":
+        raise _CalibrationRefused(EXEC_ROUTE_REFUSAL)
+    if launcher.get("route") != "app-server":
+        raise _CalibrationRefused(
+            f"launcher route {launcher.get('route')!r} is not the app-server route"
+        )
+    argv = launcher.get("argv")
+    flags = _thread_client_flags(argv)
+
+    stated = (entry.get("assigned_tier"), entry.get("start_profile"))
+    if stated != (request.tier, request.profile):
+        raise _CalibrationRefused(
+            f"the declaration states {stated[0]}/{stated[1]}, the plan assigns "
+            f"{request.tier}/{request.profile}"
+        )
+    model, effort = entry.get("declared_model"), entry.get("declared_effort")
+    if not isinstance(model, str) or not isinstance(effort, str):
+        raise _CalibrationRefused("the declaration states no model/effort pair")
+    declared = (model, effort)
+    if declared != (flags["--model"], flags["--effort"]):
+        raise _CalibrationRefused(
+            f"the declared {model}/{effort} is not the launcher argv's "
+            f"{flags['--model']}/{flags['--effort']}"
+        )
+    guide = request.declared_guide
+    if (
+        request.guide is None
+        or not isinstance(guide, str)
+        or not Path(guide).is_absolute()
+        or Path(guide).resolve() != request.guide.resolve()
+    ):
+        raise _CalibrationRefused(
+            f"the declaration's guide {guide!r} does not resolve to the checked "
+            f"guide {str(request.guide) if request.guide else None!r}"
+        )
+
+    base, catalogue_path = _launch_call(request, agent, argv)
+    manifest, rollout = _bound_rollout(request.record)
+    prompt, launched_at = _rollout_launch(
+        manifest,
+        rollout,
+        flags=flags,
+        base=base,
+        declared_at=request.declared_at,
+        declared=declared,
+    )
+
+    anchor = _PROMPT_PROTOCOL_DIGEST.match(prompt)
+    if anchor is None:
+        raise _CalibrationRefused(
+            "the launched prompt carries no leading worker-protocol digest"
+        )
+    digest = anchor.group(1)
+    split = split_launch_calibration(prompt)
+    bound = split[1] if split is not None else None
+    calibration = _typed_calibration(entry.get("calibration"))
+    if calibration is not None:
+        for key, value in (
+            ("schema", CODEX_LAUNCH_CALIBRATION_SCHEMA),
+            ("tier", request.tier),
+            ("profile", request.profile),
+            ("model", model),
+            ("effort", effort),
+        ):
+            if calibration[key] != value:
+                raise _CalibrationRefused(
+                    f"the calibration's {key} {calibration[key]!r} is not {value!r}"
+                )
+        if bound is not None and launch_calibration_digest(calibration) != bound:
+            raise _CalibrationRefused(
+                "the declaration's calibration is not the one its launched prompt "
+                f"binds (sha256:{bound[:12]})"
+            )
+    elif bound is not None:
+        raise _CalibrationRefused(
+            f"the launched prompt binds calibration sha256:{bound[:12]}, but the "
+            "declaration entry carries none"
+        )
+
+    commits, contracts = contract_candidates(toolkit_root, digest, launched_at)
+    if not contracts:
+        raise _CalibrationRefused(
+            f"no toolkit commit up to the launch carries worker protocol "
+            f"sha256:{digest[:12]}"
+        )
+
+    try:
+        catalogue_bytes = catalogue_path.read_bytes()
+        catalogue = json.loads(catalogue_bytes.decode("utf-8"))
+    except (OSError, ValueError) as error:
+        # ValueError: malformed JSON, and bytes that are not UTF-8.
+        raise _CalibrationRefused(
+            f"cannot read the catalogue {catalogue_path}: {error}"
+        ) from error
+    if not isinstance(catalogue, Mapping):
+        raise _CalibrationRefused(f"the catalogue {catalogue_path} is not an object")
+    catalogue_digest = hashlib.sha256(catalogue_bytes).hexdigest()
+    if calibration is not None:
+        # Bound, these are the launch's own facts; unbound, a typed object is only
+        # a consistency check, and an inconsistent one is refused by name.
+        if calibration["contract_blob"] not in contracts:
+            raise _CalibrationRefused(
+                f"contract_blob {calibration['contract_blob']!r} is not the runtime "
+                "contract at any toolkit commit up to the launch whose worker "
+                f"protocol hashes to sha256:{digest[:12]}"
+            )
+        if calibration["catalogue_sha256"] != catalogue_digest:
+            raise _CalibrationRefused(
+                f"the catalogue {catalogue_path} no longer hashes to the "
+                f"{'prompt-bound' if bound is not None else 'declared'} "
+                "catalogue_sha256"
+            )
+    if calibration is not None and bound is not None:
+        readings = {
+            calibration["contract_blob"]: contracts[calibration["contract_blob"]]
+        }
+    else:
+        result = catalogue.get("result", catalogue)
+        if not isinstance(result, Mapping) or result.get("nextCursor") is not None:
+            raise _CalibrationRefused(f"the catalogue {catalogue_path} is incomplete")
+        try:
+            modified = datetime.fromtimestamp(catalogue_path.stat().st_mtime, UTC)
+        except OSError as error:
+            raise _CalibrationRefused(
+                f"cannot read the catalogue {catalogue_path}: {error}"
+            ) from error
+        if modified > request.declared_at:
+            raise _CalibrationRefused(
+                f"the catalogue {catalogue_path} was modified after declared_at"
+            )
+        readings = contracts
+
+    resolved: dict[str, tuple[str, str]] = {}
+    for blob, text in readings.items():
+        try:
+            resolved[blob] = resolve_codex_pair(
+                request.tier, request.profile, catalogue, transport="cli", contract=text
+            )
+        except ValueError as error:
+            raise _CalibrationRefused(
+                f"contract {blob[:12]} cannot resolve {request.tier}/{request.profile}: "
+                f"{error}"
+            ) from error
+    pairs = set(resolved.values())
+    if len(pairs) != 1:
+        raise _CalibrationRefused(
+            f"the {len(resolved)} candidate contracts disagree on "
+            f"{request.tier}/{request.profile}: "
+            + ", ".join(f"{blob[:12]}->{m}/{e}" for blob, (m, e) in resolved.items())
+        )
+    (pair,) = pairs
+    if pair != declared:
+        raise _CalibrationRefused(
+            f"the contract resolves {request.tier}/{request.profile} to "
+            f"{pair[0]}/{pair[1]}, not the declared and launched {model}/{effort}"
+        )
+    if calibration is not None and bound is not None:
+        return (
+            f"calibrated: {request.tier}/{request.profile} -> {model}/{effort} under "
+            f"contract {next(iter(readings))[:12]} (one of {len(contracts)} at "
+            f"{len(commits)} commits up to the launch carrying worker protocol "
+            f"sha256:{digest[:12]}); contract and catalogue "
+            f"sha256:{catalogue_digest[:12]} bound in the launched prompt"
+        )
+    gap = (
+        "legacy"
+        if calibration is None
+        else "typed calibration not bound in the launched prompt, read as legacy"
+    )
+    return (
+        f"calibrated ({gap}: catalogue not digest-bound; contract by "
+        f"protocol-digest unanimity over {len(commits)} commits/"
+        f"{len(readings)} contracts up to the launch): "
+        f"{request.tier}/{request.profile} -> {model}/{effort}"
+    )
+
+
+def _typed_calibration(value: object) -> dict[str, str] | None:
+    """The declaration's typed calibration object, or ``None`` when it has none."""
+
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise _CalibrationRefused("the declaration's calibration is not an object")
+    fields = sorted(str(key) for key in value)
+    if fields != sorted(CALIBRATION_FIELDS):
+        raise _CalibrationRefused(
+            f"the declaration's calibration carries {', '.join(fields) or 'no field'}, "
+            f"not exactly {', '.join(CALIBRATION_FIELDS)}"
+        )
+    for key in CALIBRATION_FIELDS:
+        if not isinstance(value[key], str):
+            raise _CalibrationRefused(
+                f"the declaration's calibration {key} is not text"
+            )
+    return {key: value[key] for key in CALIBRATION_FIELDS}
+
+
+def verify_codex_launch_calibration(
+    request: LaunchCalibrationRequest, *, toolkit_root: Path | None = None
+) -> LaunchCalibration:
+    """Return the plan's tier/profile only when the launch evidence re-derives it.
+
+    The rule, for one CLI/app-server Codex row:
+
+    1. **Launch identity** from the rollout the launcher's result manifest binds
+       (its ``session_meta.id`` is the manifest ``threadId``): the rollout ``cwd`` is
+       the argv ``--cd``; its one launched user prompt is byte-equal to the argv
+       ``--prompt``; it ran exactly one turn, and every ``turn_context`` states the
+       declared model and effort, which are the argv ``--model``/``--effort``; its
+       first event is later than ``declared_at``; it started at the writer base the
+       ``calls.json`` entry names.
+    2. **Guide and cards**: the declaration's guide resolves to the checked guide;
+       the ``calls.json`` entry beside the declaration carries the same argv as the
+       declaration entry, the same record, and exactly the plan agent's cards; the
+       declaration's tier and profile are the plan's.
+    3. **Contract anchor**: the worker-protocol digest leading the launched prompt
+       selects every toolkit commit up to the launch (committer date not later than
+       the rollout's first event) whose protocol hashes to it; their runtime
+       contracts are the candidates.
+    4. **Binding**: a typed ``calibration`` is honoured only when the launched
+       prompt ends with its digest (:func:`bind_launch_calibration`): then its
+       contract must be a candidate, the catalogue must hash to its digest, and
+       that one contract resolves. Otherwise the entry is read as legacy: every
+       candidate must resolve identically, from a complete catalogue not modified
+       after ``declared_at``; a typed object present without the binding must
+       still agree with every checkable fact, or it is refused by name.
+    5. **Re-resolution**: ``resolve_codex_pair`` under that contract (those
+       contracts) and that catalogue gives the declared, launched pair.
+
+    Malformed evidence of any shape is a named refusal, never an exception.
+    *toolkit_root* defaults to the running toolkit and names a fixture toolkit only.
+    """
+
+    root = toolkit_root if toolkit_root is not None else TOOLKIT_ROOT
+    try:
+        note = _codex_launch_proof(request, root)
+    except _CalibrationRefused as error:
+        return None, f"calibration refused: {error}"
+    except (AttributeError, LookupError, OSError, TypeError, ValueError) as error:
+        # A shape no named check anticipated still refuses, and says what it was.
+        return None, (
+            f"calibration refused: unreadable launch evidence: "
+            f"{type(error).__name__}: {error}"
+        )
+    return (request.tier, request.profile), note
 
 
 def codex_home() -> Path:

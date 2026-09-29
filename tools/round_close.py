@@ -45,6 +45,7 @@ if __package__ in {None, ""}:
 from tools import context_packet, report_preflight
 from tools.protected_runtime_record import validate_record_bytes
 from tools.reader_dependencies import checked_dependencies
+from tools.worker_terminal_record import CommittedReport
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -2434,9 +2435,16 @@ def _guide_links(
             admitted = re.match(
                 r"`?([0-9a-f]{40})(?:`|\s|$)", _field(verify_text, "Commit") or ""
             )
+            # A chain link is committed history: its persisted admission is read
+            # in the committed-report context, never re-admitted as fresh.
             defects.extend(
                 validate_record_bytes(
-                    payload, admitted_head=admitted[1] if admitted else None, root=root
+                    payload,
+                    admitted_head=admitted[1] if admitted else None,
+                    root=root,
+                    committed=CommittedReport(
+                        path=current, data=verify_text.encode("utf-8")
+                    ),
                 )
             )
         if defects:

@@ -36,9 +36,12 @@ if __package__ in {None, ""}:
 
 from tools import tier_honouring as tier
 from tools.launch_preconditions import (
+    codex_launch_calibration,
     codex_preflight,
     installed_codex_version,
+    read_runtime_contract,
     resolve_codex_pair,
+    unbind_launch_calibration,
 )
 from tools.protected_runtime_record import (
     ADAPTERS,
@@ -48,6 +51,7 @@ from tools.protected_runtime_record import (
 )
 from tools.worker_terminal_record import (
     FULL_SHA,
+    CommittedReport,
     WorkerReceiptError,
     canonical_json,
     collect_receipts,
@@ -1440,7 +1444,10 @@ def measurement_correction_errors(root: Path, guide_path: str, guide: str) -> li
                 raise RoundEvidenceError(
                     f"correction lacks an independent verified outcome: {correction}"
                 )
-            for independent_text in (adjudication_text, report_text):
+            for independent_path, independent_text in (
+                (adjudication_path, adjudication_text),
+                (verification, report_text),
+            ):
                 payload, defects = admission_payload(
                     independent_text, allow_legacy_prose=True
                 )
@@ -1454,11 +1461,17 @@ def measurement_correction_errors(root: Path, guide_path: str, guide: str) -> li
                         "independent correction has no exact verification Commit"
                     )
                 if payload is not None:
+                    # Both are committed unchanged at HEAD (``artifact``): an
+                    # earlier independent admission, read as committed history.
                     defects.extend(
                         validate_record_bytes(
                             payload,
                             admitted_head=matched[1] if matched else None,
                             root=root,
+                            committed=CommittedReport(
+                                path=independent_path,
+                                data=independent_text.encode("utf-8"),
+                            ),
                         )
                     )
                 if defects:
@@ -1505,6 +1518,7 @@ def repair_measurement_corrections(
     guard = _guard()
     canonical = guard._canonical_artifact_path
     loaded: dict[str, tuple[Any, str]] = {}
+    physical_paths: dict[str, str] = {}
 
     def artifact(path: str) -> tuple[Any, str]:
         if (
@@ -1552,7 +1566,16 @@ def repair_measurement_corrections(
             if defects or parsed.errors:
                 raise RoundEvidenceError("; ".join(defects + parsed.errors))
             loaded[path] = parsed, content
+            physical_paths[content] = actual
         return loaded[path]
+
+    def committed(text: str) -> CommittedReport | None:
+        # Every text here was read through ``artifact``: an earlier independent
+        # admission is committed history, and Git re-derives that identity.
+        physical = physical_paths.get(text)
+        if physical is None:
+            return None
+        return CommittedReport(path=physical, data=text.encode("utf-8"))
 
     guide, _ = artifact(guide_path)
     report, report_text = artifact(verification_path)
@@ -1584,7 +1607,10 @@ def repair_measurement_corrections(
         if payload is not None:
             defects.extend(
                 validate_record_bytes(
-                    payload, admitted_head=matched[1] if matched else None, root=root
+                    payload,
+                    admitted_head=matched[1] if matched else None,
+                    root=root,
+                    committed=committed(text),
                 )
             )
         if defects:
@@ -1754,7 +1780,11 @@ def repair_measurement_corrections(
             independent=independent,
             goal_text_loader=lambda path: _committed_text(root.resolve(), path)[1],
             fresh_attestation=lambda text, subject: validate_historical_attestation(
-                root, text, subject, recheck_readers=recheck_readers
+                root,
+                text,
+                subject,
+                recheck_readers=recheck_readers,
+                committed_report=committed(text),
             ),
         )
         return (
@@ -2172,9 +2202,7 @@ class RuntimeEntry:
     pair_source: str
     binary_name: str | None = None
     thread_client: str | None = None
-    pair_resolver: Callable[[str, str, Mapping[str, Any]], tuple[str, str]] | None = (
-        None
-    )
+    pair_resolver: Callable[..., tuple[str, str]] | None = None
 
 
 def _claude_entry(name: str) -> RuntimeEntry:
@@ -2236,7 +2264,12 @@ def registered_runtime(name: object) -> RuntimeEntry:
 
 
 def resolve_delegated_pair(
-    runtime: str, tier: str, profile: str, catalogue: Mapping[str, Any]
+    runtime: str,
+    tier: str,
+    profile: str,
+    catalogue: Mapping[str, Any],
+    *,
+    contract: str | None = None,
 ) -> tuple[str, str]:
     """Resolve one plan tier and start profile on *runtime*'s own advisory section.
 
@@ -2248,6 +2281,8 @@ def resolve_delegated_pair(
 
     ``tier`` is this parameter's name in the card specifying the signature; the
     module-level ``tier_honouring`` import is not reached from this body.
+    ``contract`` is the runtime contract text the caller already read; it is
+    forwarded so one declaration resolves and records one contract.
     """
 
     entry = registered_runtime(runtime)
@@ -2256,7 +2291,7 @@ def resolve_delegated_pair(
             f"UNRESOLVED_DELEGATED_PAIR: {entry.name!r} resolves its pair from the "
             "launch call's own selectors, not from a catalogue"
         )
-    return entry.pair_resolver(tier, profile, catalogue)
+    return entry.pair_resolver(tier, profile, catalogue, contract=contract)
 
 
 def admit_capability(
@@ -2648,7 +2683,17 @@ def declare(
     measurement_repairs: str | None = None,
     verification: str | None = None,
     attempt_context: Path | None = None,
+    contract: str | None = None,
 ) -> dict[str, Any]:
+    """Write one wave's pre-launch resolution record.
+
+    ``contract`` is the runtime contract text the launcher already resolved
+    with; omitted, this toolkit's shipped contract is read once. A Codex
+    CLI/app-server entry whose pair is that contract's resolution carries a
+    typed ``calibration`` naming the contract's Git blob and the catalogue's
+    digest, which ``tier_honouring`` re-derives; ``resolution_reason`` stays
+    human text and grants nothing.
+    """
     guide_text = guide.read_text()
     if attempt_context is not None and verification is None:
         raise RoundEvidenceError("attempt context requires exact repair verification")
@@ -2711,10 +2756,12 @@ def declare(
             },
         )
     agents = []
+    contract_text: str | None = contract
     for agent in plan:
         call = next(call for call in calls if call["agent"] == agent.name)
         if agent.assigned_tier is None or not agent.cards:
             raise RoundEvidenceError("agent has no single assigned tier or cards")
+        calibration: dict[str, str] | None = None
         # A declaration is an implementation launch, so the capability floor is
         # read here: the entry it returns is what routes every branch below.
         entry = admit_capability(call.get("runtime"), "implementation")
@@ -2740,9 +2787,16 @@ def declare(
                 raise RoundEvidenceError(
                     "launch call has no explicit model/effort pair"
                 )
-            catalogue = json.loads(Path(call["catalogue"]).read_text())
+            catalogue_bytes = Path(call["catalogue"]).read_bytes()
+            catalogue = json.loads(catalogue_bytes)
+            if contract_text is None:
+                contract_text = read_runtime_contract()
             resolved_model, resolved_effort = resolve_delegated_pair(
-                entry.name, agent.assigned_tier, agent.start_profile, catalogue
+                entry.name,
+                agent.assigned_tier,
+                agent.start_profile,
+                catalogue,
+                contract=contract_text,
             )
             recorded = call.get("launcher")
             version = (
@@ -2760,6 +2814,14 @@ def declare(
                 resolution_reason = (
                     f"resolved: {model}/{effort} from "
                     f"{agent.assigned_tier}/{agent.start_profile}"
+                )
+                calibration = codex_launch_calibration(
+                    tier=agent.assigned_tier,
+                    profile=agent.start_profile,
+                    model=model,
+                    effort=effort,
+                    contract=contract_text,
+                    catalogue=catalogue_bytes,
                 )
             elif reason is None:
                 raise RoundEvidenceError(
@@ -2795,6 +2857,7 @@ def declare(
                     else {}
                 ),
                 **({"launcher": call["launcher"]} if "launcher" in call else {}),
+                **({"calibration": calibration} if calibration is not None else {}),
                 **(
                     {"native_call": dict(call)}
                     if call.get("transport") == "native"
@@ -2804,14 +2867,29 @@ def declare(
         )
     from tools import wave_driver
 
+    # A launched prompt may end with its calibration binding; only the binding of
+    # the calibration this declaration records is admitted, and the brief before
+    # it is what the writer-call validation then compares with generated bytes.
+    calibrations = {entry["agent"]: entry.get("calibration") for entry in agents}
     for call in calls:
         if "writer_dispatch" in call:
+            admitted = call
+            if isinstance(call.get("argv"), list):
+                try:
+                    admitted = {
+                        **call,
+                        "argv": unbind_launch_calibration(
+                            call["argv"], calibrations.get(call.get("agent"))
+                        ),
+                    }
+                except ValueError as error:
+                    raise RoundEvidenceError(str(error)) from error
             try:
                 wave_driver.validate_writer_call(
                     guide,
                     guide_text,
                     wave,
-                    call,
+                    admitted,
                     cards=cards,
                     verification=root / verification
                     if verification is not None

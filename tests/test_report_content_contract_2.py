@@ -42,6 +42,7 @@ from tools.probe_runner import Probe as RunnerProbe
 from tools.probe_runner import validate as runner_validate
 from tools.probe_runner import validate_probe_content as runner_validate_probe_content
 from tools import durable_projection, protected_runtime_record
+from tools.worker_terminal_record import CommittedReport
 
 from tests.test_report_content_contract import (
     BOUNDARY_HEADING,
@@ -1757,6 +1758,7 @@ def direct_protected_admission_record_errors(
     admitted_head: str | None,
     full_envelope: Mapping[str, str] | None,
     root: Path | None = None,
+    committed: CommittedReport | None = None,
 ) -> list[str]:
     """Delegate direct-record semantics to the production validator."""
     return protected_runtime_record.validate_record(
@@ -1765,6 +1767,7 @@ def direct_protected_admission_record_errors(
         full_envelope=full_envelope,
         require_envelope=True,
         root=root,
+        committed=committed,
     )
 
     """Legacy implementation retained below only as a source-shape sentinel."""
@@ -1916,7 +1919,7 @@ def direct_protected_admission_record_errors(
 
 
 def direct_protected_admission_report_errors(
-    text: str, *, root: Path | None = None
+    text: str, *, root: Path | None = None, committed: CommittedReport | None = None
 ) -> list[str]:
     """All prospective direct-admission report defects, without reading legacy reports."""
     payload, errors = _direct_protected_admission_payload(text)
@@ -1956,6 +1959,7 @@ def direct_protected_admission_report_errors(
             admitted_head=admitted_head,
             full_envelope=_parse_current_protected_envelope(text),
             root=root,
+            committed=committed,
         )
     )
     return errors
@@ -2001,6 +2005,7 @@ def verification_admission_report_errors(
     require_receipt_call: bool = True,
     expected_card_outcome: str = "not checked",
     root: Path | None = None,
+    committed: CommittedReport | None = None,
 ) -> list[str]:
     """Strict direct admission unless the report explicitly selects the blocked form."""
     if selects_pre_admission_blocked_form(text):
@@ -2010,7 +2015,9 @@ def verification_admission_report_errors(
             require_receipt_call=require_receipt_call,
             expected_card_outcome=expected_card_outcome,
         )
-    return direct_protected_admission_report_errors(text, root=root)
+    return direct_protected_admission_report_errors(
+        text, root=root, committed=committed
+    )
 
 
 def _is_verification_report_document(text: str) -> bool:
@@ -2084,7 +2091,11 @@ def pre_admission_coordinate_report_corpus(
 
 
 def pre_admission_coordinate_report_errors(
-    record: str, text: str, *, root: Path = ROOT
+    record: str,
+    text: str,
+    *,
+    root: Path = ROOT,
+    committed: CommittedReport | None = None,
 ) -> list[str]:
     """Apply the new field only to reports added at or after its Git boundary."""
     corpus = pre_admission_coordinate_report_corpus(root=root)
@@ -2097,6 +2108,7 @@ def pre_admission_coordinate_report_errors(
         require_receipt_call=record not in legacy,
         expected_card_outcome="blocked" if record in legacy else "not checked",
         root=root,
+        committed=committed,
     )
 
 
@@ -2106,8 +2118,18 @@ def direct_protected_admission_corpus_errors(
     *,
     root: Path = ROOT,
 ) -> list[str]:
-    """Admission-form errors plus the real Git identity of its staged report HEAD."""
-    errors = pre_admission_coordinate_report_errors(record, text, root=root)
+    """Admission-form errors plus the real Git identity of its staged report HEAD.
+
+    The corpus is the HEAD/index union, so each subject claims to be the report
+    committed unchanged at HEAD; Git decides whether it is. A staged-new or
+    staged-modified report fails that claim and is validated strictly.
+    """
+    errors = pre_admission_coordinate_report_errors(
+        record,
+        text,
+        root=root,
+        committed=CommittedReport(path=record, data=text.encode("utf-8")),
+    )
     admitted_head = _verification_report_admitted_head(text)
     if admitted_head is not None and (
         commit_error := report_commit_error(record, admitted_head, root=root)
@@ -2361,6 +2383,62 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                 assert_finding_identified_uniquely(
                     self, record, finding_path, finding_id
                 )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_committed_report_reads_its_pruned_writers_as_recorded_history(
+        self,
+    ) -> None:
+        # A fresh clone carries no isolated writer commit; the committed report
+        # still reads, while a staged edit or a staged copy of the same bytes
+        # does not inherit that context and is validated strictly.
+        from tests.test_worker_terminal_record import PrunedWriterHistory
+
+        with tempfile.TemporaryDirectory() as directory:
+            history = PrunedWriterHistory(Path(directory))
+            head = history.admitted_head
+            record = self.record(head)
+            record["admitted_writer_rows"] = history.record["admitted_writer_rows"]
+            record["direct_launch_receipt"]["admitted_writer_owners"] = history.record[
+                "direct_launch_receipt"
+            ]["admitted_writer_owners"]
+            text = self.report(record=record, head=head)
+            path = "docs/impl-guides/pruned-impl-guide-20260101-0000-verify-report-20260101-0800.md"
+            (history.root / path).write_bytes(text.encode("utf-8"))
+            commit = history.commit("committed verification report")
+            history.prune()
+            unreadable = "writer 'writer-a' provenance commit is unreadable"
+            self.assertEqual(
+                direct_protected_admission_report_errors(text, root=history.root),
+                [unreadable],
+            )
+            self.assertEqual(
+                direct_protected_admission_corpus_errors(path, text, root=history.root),
+                [],
+            )
+            edited = text + "\n"
+            (history.root / path).write_bytes(edited.encode("utf-8"))
+            history.git("add", path)
+            self.assertEqual(
+                direct_protected_admission_corpus_errors(
+                    path, edited, root=history.root
+                ),
+                [
+                    f"{unreadable}; committed-report context not established: "
+                    f"{path}: the parsed bytes are not the blob committed at {commit}"
+                ],
+            )
+            copy = path.replace("-0800.md", "-0900.md")
+            (history.root / copy).write_bytes(text.encode("utf-8"))
+            history.git("add", copy)
+            self.assertEqual(
+                direct_protected_admission_corpus_errors(copy, text, root=history.root),
+                [
+                    f"{unreadable}; committed-report context not established: "
+                    f"{copy} is not one regular blob at {commit}",
+                    "direct-admission Commit is not legitimate: a staged report must "
+                    "name its clean HEAD as the result commit",
+                ],
+            )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_valid_canonical_record_binds_the_parseable_existing_envelope(self) -> None:

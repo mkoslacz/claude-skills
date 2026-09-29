@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import io
 import json
 import os
@@ -2252,6 +2253,25 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             declaration["agents"][0]["resolution_reason"],
             "resolved: gpt-6-sol/ultra from high/default",
         )
+        # The exec route declares the same typed evidence the app-server route
+        # does: `declare` owns it, whichever launcher called it. The prompt here is
+        # the positional last argument, which is why a reader cannot bind an exec
+        # rollout to this argv the way it binds an app-server `--prompt`.
+        catalogue = Path(json.loads(self.context.read_text())["catalogue"])
+        self.assertEqual(
+            declaration["agents"][0]["calibration"],
+            {
+                "schema": launch_preconditions.CODEX_LAUNCH_CALIBRATION_SCHEMA,
+                "tier": "high",
+                "profile": "default",
+                "model": "gpt-6-sol",
+                "effort": "ultra",
+                "contract_blob": launch_preconditions.git_blob_oid(
+                    launch_preconditions.RUNTIME_EXECUTION_CONTRACT.read_bytes()
+                ),
+                "catalogue_sha256": hashlib.sha256(catalogue.read_bytes()).hexdigest(),
+            },
+        )
 
     def test_exec_consumes_and_records_a_degradation_reason_verbatim(self) -> None:
         from tools import round_evidence
@@ -2297,6 +2317,9 @@ class ManagedCodexLauncherTests(unittest.TestCase):
 
         log = self.directory / "thread.log"
         context = self.directory / "thread-context.json"
+        # `record_launch` is patched; a context naming no guide retains no writer
+        # record, so the client's own reading of it changes nothing here.
+        context.write_text("{}")
         client = MagicMock()
         argv = [
             "--cd",
@@ -2340,6 +2363,8 @@ class ManagedCodexLauncherTests(unittest.TestCase):
     def test_thread_client_binds_both_multi_agent_argv_shapes(self) -> None:
         from tools import codex_thread
 
+        # A guide-less context: `record_launch` is patched, so no writer record.
+        (self.directory / "thread-context.json").write_text("{}")
         for index, feature in enumerate(
             (
                 ["--enable", "multi_agent"],

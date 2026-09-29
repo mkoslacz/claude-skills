@@ -18,16 +18,37 @@ from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from tests.test_codex_wave import (
+    SOCKET_NAME as WAVE_SOCKET,
+    WaveFixture,
+    WaveServer,
+    blob,
+    git,
+    refused,
+    shipped_reference,
+    toolkit_fixture,
+)
 from tests.test_launch_preconditions import (
     launch_fixture,
+    model_catalogue_fixture,
     probe_launch_fixture,
     verifier_launch_fixture,
 )
 from tools import codex_thread as subject
-from tools import context_packet, protected_codex
+from tools import (
+    context_packet,
+    launch_preconditions,
+    protected_codex,
+    tier_honouring,
+    wave_driver,
+)
 from tools.protected_workspace import ProtectedWorkspace
 from tests.test_codex_runtime import codex_runtime_fixture
-from tools.protected_runtime_record import ADAPTERS
+from tools.protected_runtime_record import (
+    ADAPTERS,
+    LaunchCalibrationRequest,
+    verify_launch_calibration,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 # The kernel copies the bytes handed to bind()/connect() into `sun_path` (104 bytes on
@@ -1768,6 +1789,391 @@ class BufferedWireTests(unittest.TestCase):
             ]
         )
         self.assertEqual(client.wait_turn("thread-fixture", "turn-fixture"), "failed")
+
+
+class DirectWriterLaunchTests(unittest.TestCase):
+    """A writer launched through this client retains the record it declares.
+
+    `tools/codex_wave.py` retains each agent's result manifest itself; a writer
+    launched directly through `codex_thread.py` retained nothing at the record its
+    declaration names. The plan's `standard` and `economy` agents both resolve to
+    `gpt-6-luna/max`, the collapse `tier_honouring` exempts only for a row whose
+    launch evidence the calibration reader re-derives. Each direct launch declares
+    only its own agent (`record_launch` declares the one call it records), so the
+    reader is exercised per launch, exactly as `tier_honouring.compare` calls it.
+    """
+
+    LUNA = ("gpt-6-luna", "max")
+
+    def setUp(self):
+        self.fixture = WaveFixture(self)
+        guide = self.fixture.guide.read_text(encoding="utf-8")
+        planned = "complexity: L — reasoning: high"
+        self.assertEqual(guide.count(planned), 1)
+        self.fixture.guide.write_text(
+            guide.replace(planned, "complexity: L — reasoning: standard"),
+            encoding="utf-8",
+        )
+        git(self.fixture.root, "commit", "--quiet", "--all", "-m", "mixed tiers")
+        self.fixture.base = git(self.fixture.root, "rev-parse", "HEAD")
+        self.fixture.refresh_prompts()
+        self.agents = wave_driver.read_wave_agents(
+            self.fixture.guide.read_text(encoding="utf-8"), 1
+        )
+        self.worktrees: list[Path] = []
+        self.records = self.launch()
+
+    def launch_argv(self, index: int, agent) -> tuple[list[str], Path]:
+        number = index + 1
+        records = self.fixture.directory / f"direct-{number}"
+        records.mkdir()
+        worktree = self.fixture.directory / f"direct-worktree-{number}"
+        git(
+            self.fixture.root,
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            str(worktree),
+            self.fixture.base,
+        )
+        self.worktrees.append(worktree)
+        catalogue = records / "model-list.json"
+        catalogue.write_text(json.dumps(model_catalogue_fixture()), encoding="utf-8")
+        brief = self.fixture.prompts[index]
+        context = records / f"agent-{number}-launch-context.json"
+        context.write_text(
+            json.dumps(
+                {
+                    "agent": agent.plan.name,
+                    "cards": list(agent.plan.cards),
+                    "writer_dispatch": wave_driver.writer_dispatch(
+                        agent, brief, self.fixture.base
+                    ),
+                    "guide": str(self.fixture.guide),
+                    "wave": 1,
+                    "record": str(records / f"agent-{number}-native.jsonl"),
+                    "catalogue": str(catalogue),
+                    "calls": str(records / "calls.json"),
+                    "output": str(records / tier_honouring.RESOLUTION_FILENAME),
+                }
+            ),
+            encoding="utf-8",
+        )
+        model, effort = launch_preconditions.resolve_codex_pair(
+            agent.plan.assigned_tier,
+            agent.plan.start_profile,
+            model_catalogue_fixture(),
+        )
+        self.assertEqual((model, effort), self.LUNA)
+        return [
+            "--cd",
+            str(worktree),
+            "--model",
+            model,
+            "--sandbox",
+            "workspace-write",
+            "--effort",
+            effort,
+            "--prompt",
+            brief.read_text(encoding="utf-8"),
+            "--log",
+            str(records / f"agent-{number}-events.jsonl"),
+            "--launch-context",
+            str(context),
+            "--socket",
+            WAVE_SOCKET,
+            "--timeout",
+            "10",
+        ], records
+
+    def launch(self) -> list[Path]:
+        """Both writers through the public client, concurrently, on one fake daemon."""
+
+        server = WaveServer(agents=2, faithful=True, catalogue=False)
+        self.addCleanup(server.close)
+        launches = [
+            self.launch_argv(index, agent) for index, agent in enumerate(self.agents)
+        ]
+        codes: list[int | None] = [None] * len(launches)
+
+        def run(index: int, argv: list[str]) -> None:
+            codes[index] = subject.main(argv)
+
+        workers = [
+            threading.Thread(target=run, args=(index, argv))
+            for index, (argv, _records) in enumerate(launches)
+        ]
+        errors = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(errors):
+            for worker in workers:
+                worker.start()
+            for worker in workers:
+                worker.join(60)
+        server.close()
+        self.assertEqual(codes, [0, 0], errors.getvalue())
+        return [records for _argv, records in launches]
+
+    def declaration(self, records: Path) -> dict:
+        return json.loads(
+            (records / tier_honouring.RESOLUTION_FILENAME).read_text(encoding="utf-8")
+        )
+
+    def request(self, index: int) -> LaunchCalibrationRequest:
+        """The request `tier_honouring.compare` builds for this row."""
+
+        records, agent = self.records[index], self.agents[index]
+        declaration = tier_honouring.read_declaration(
+            records / tier_honouring.RESOLUTION_FILENAME
+        )
+        (declared,) = declaration.agents
+        assert declaration.path is not None and agent.plan.assigned_tier is not None
+        return LaunchCalibrationRequest(
+            record=records / declared.record,
+            entry=declared.entry,
+            declaration=declaration.path,
+            declared_at=declaration.declared_at,
+            declared_guide=declaration.guide,
+            guide=self.fixture.guide,
+            tier=agent.plan.assigned_tier,
+            profile=agent.plan.start_profile,
+            cards=tuple(agent.plan.cards),
+        )
+
+    def test_the_launch_declares_itself_and_retains_the_record_it_names(self):
+        catalogue = json.dumps(model_catalogue_fixture()).encode("utf-8")
+        contract = shipped_reference(launch_preconditions.RUNTIME_CONTRACT_PATH)
+        for index, (records, agent) in enumerate(
+            zip(self.records, self.agents, strict=True)
+        ):
+            with self.subTest(agent.plan.name):
+                (entry,) = self.declaration(records)["agents"]
+                self.assertEqual(
+                    (entry["agent"], entry["record"], entry["calibration"]),
+                    (
+                        agent.plan.name,
+                        f"agent-{index + 1}-native.jsonl",
+                        {
+                            "schema": launch_preconditions.CODEX_LAUNCH_CALIBRATION_SCHEMA,
+                            "tier": agent.plan.assigned_tier,
+                            "profile": "default",
+                            "model": "gpt-6-luna",
+                            "effort": "max",
+                            "contract_blob": blob(contract),
+                            "catalogue_sha256": hashlib.sha256(catalogue).hexdigest(),
+                        },
+                    ),
+                )
+                (manifest,) = [
+                    json.loads(line)
+                    for line in (records / entry["record"])
+                    .read_text(encoding="utf-8")
+                    .splitlines()
+                ]
+                self.assertEqual(
+                    (sorted(manifest), manifest["status"], manifest["children"]),
+                    (["children", "path", "status", "threadId"], "completed", []),
+                )
+                self.assertEqual(
+                    ADAPTERS["codex"].launch_coordinates(records / entry["record"])[
+                        "accepted_model"
+                    ],
+                    "gpt-6-luna",
+                )
+                out = io.StringIO()
+                with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                    code = tier_honouring.main(
+                        [
+                            "report",
+                            "--guide",
+                            str(self.fixture.guide),
+                            "--records",
+                            str(records),
+                            "--wave",
+                            "1",
+                            "--json",
+                        ]
+                    )
+                self.assertEqual(
+                    (
+                        code,
+                        [
+                            (row["agent"], row["verdict"])
+                            for row in json.loads(out.getvalue())["rows"]
+                        ],
+                    ),
+                    (tier_honouring.EXIT_OK, [(agent.plan.name, "agree")]),
+                )
+
+    def test_the_tier_reader_verifies_each_retained_record_and_refuses_a_swap(self):
+        toolkit_root = self.fixture.directory / "toolkit-root"
+        toolkit_root.mkdir()
+        toolkit = toolkit_fixture(toolkit_root)
+        # A direct launch's prompt is the brief alone: nothing binds the typed
+        # calibration at runtime, so it is read as legacy, by unanimity.
+        self.assertEqual(
+            [
+                verify_launch_calibration("codex", self.request(index), toolkit)
+                for index in range(len(self.agents))
+            ],
+            [
+                (
+                    (tier, "default"),
+                    "calibrated (typed calibration not bound in the launched prompt, "
+                    "read as legacy: catalogue not digest-bound; contract by "
+                    "protocol-digest unanimity over 1 commits/1 contracts up to the "
+                    f"launch): {tier}/default -> gpt-6-luna/max",
+                )
+                for tier in ("standard", "economy")
+            ],
+        )
+
+        first = self.records[0] / "agent-1-native.jsonl"
+        second = self.records[1] / "agent-2-native.jsonl"
+        one, two = first.read_bytes(), second.read_bytes()
+        first.write_bytes(two)
+        second.write_bytes(one)
+        self.assertEqual(
+            [
+                verify_launch_calibration("codex", self.request(index), toolkit)
+                for index in range(len(self.agents))
+            ],
+            [
+                (
+                    None,
+                    refused(
+                        f"the rollout ran in {str(self.worktrees[1 - index])!r}, "
+                        f"not the declared --cd {str(self.worktrees[index])!r}"
+                    ),
+                )
+                for index in range(len(self.agents))
+            ],
+        )
+
+    def test_an_existing_record_refuses_before_any_declaration_or_dispatch(self):
+        records = self.fixture.directory / "direct-occupied"
+        records.mkdir()
+        context = json.loads(
+            (self.records[0] / "agent-1-launch-context.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        record = records / "agent-1-native.jsonl"
+        record.write_text("occupied\n", encoding="utf-8")
+        context.update(
+            record=str(record),
+            calls=str(records / "calls.json"),
+            output=str(records / tier_honouring.RESOLUTION_FILENAME),
+        )
+        path = records / "agent-1-launch-context.json"
+        path.write_text(json.dumps(context), encoding="utf-8")
+        errors = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(errors):
+            code = subject.main(
+                [
+                    "--cd",
+                    str(self.worktrees[0]),
+                    "--model",
+                    "gpt-6-luna",
+                    "--sandbox",
+                    "workspace-write",
+                    "--effort",
+                    "max",
+                    "--prompt",
+                    "unused",
+                    "--log",
+                    str(records / "agent-1-events.jsonl"),
+                    "--launch-context",
+                    str(path),
+                    "--socket",
+                    WAVE_SOCKET,
+                ]
+            )
+        self.assertEqual(
+            (code, errors.getvalue(), sorted(item.name for item in records.iterdir())),
+            (
+                1,
+                f"delegated thread blocked: writer record already exists at {record}\n",
+                ["agent-1-launch-context.json", "agent-1-native.jsonl"],
+            ),
+        )
+
+    def test_a_record_in_a_directory_not_yet_made_is_retained_after_the_turn(self):
+        """INT-01: the record's directory exists before the paid turn, not after.
+
+        The launch context names its record in a directory nothing has created. The
+        client creates it before dispatch, as `codex_wave` does, so the completed
+        thread is retained and printed rather than reported blocked.
+        """
+
+        records = self.fixture.directory / "direct-unmade"
+        records.mkdir()
+        context = json.loads(
+            (self.records[0] / "agent-1-launch-context.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        record = records / "not" / "yet" / "made" / "agent-1-native.jsonl"
+        context.update(
+            record=str(record),
+            calls=str(records / "calls.json"),
+            output=str(records / tier_honouring.RESOLUTION_FILENAME),
+        )
+        path = records / "agent-1-launch-context.json"
+        path.write_text(json.dumps(context), encoding="utf-8")
+        worktree = self.fixture.directory / "direct-worktree-unmade"
+        git(
+            self.fixture.root,
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            str(worktree),
+            self.fixture.base,
+        )
+        # setUp's daemon is closed; its socket file is not, so bind a fresh one.
+        Path(WAVE_SOCKET).unlink()
+        server = WaveServer(agents=1, faithful=True, catalogue=False)
+        self.addCleanup(server.close)
+        out, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(errors):
+            code = subject.main(
+                [
+                    "--cd",
+                    str(worktree),
+                    "--model",
+                    "gpt-6-luna",
+                    "--sandbox",
+                    "workspace-write",
+                    "--effort",
+                    "max",
+                    "--prompt",
+                    self.fixture.prompts[0].read_text(encoding="utf-8"),
+                    "--log",
+                    str(records / "agent-1-events.jsonl"),
+                    "--launch-context",
+                    str(path),
+                    "--socket",
+                    WAVE_SOCKET,
+                    "--timeout",
+                    "10",
+                ]
+            )
+        server.close()
+        self.assertEqual((code, errors.getvalue(), record.is_file()), (0, "", True))
+        (retained,) = [
+            json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()
+        ]
+        printed = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual(
+            (code, errors.getvalue(), printed[-1], retained["status"]),
+            (
+                0,
+                "",
+                {key: retained[key] for key in ("threadId", "path", "status")},
+                "completed",
+            ),
+        )
 
 
 if __name__ == "__main__":
