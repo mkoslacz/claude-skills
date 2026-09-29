@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -41,13 +42,56 @@ LEDGER_ROOT = Path("/tmp/plumbrule-writer-checks")
 PENDING_OWNER = "final-integration"
 #: EPERM as the failing process itself reports it — Python's `[Errno 1]`
 #: rendering or libuv's `EPERM: operation not permitted` — which is what a
-#: sandbox's refusal looks like. The bare English phrase is not enough: an
-#: assertion message can quote it. A failure without this form is the check's
-#: own result; a refusal only the writer can recognise is recorded by `refused`.
+#: sandbox's refusal looks like, read in the capability probe's own `ps`
+#: output. The bare English phrase is not enough: an assertion message can
+#: quote it.
 REFUSAL_PATTERN = re.compile(
     r"\[Errno 1\] Operation not permitted|\bEPERM: operation not permitted",
     re.IGNORECASE,
 )
+#: A check's output can quote even the whole signature — an assertion that
+#: expected the refusal, the source line a traceback prints, a doctest's expected
+#: output, a runner's diff — so a check's refusal is read from the structure its
+#: runtime prints an error record in, never from where the words appear:
+#:
+#: - CPython: the record ending a traceback printed from column 0 (inside an
+#:   exception group, behind its `| ` gutter), right after its deeper-indented
+#:   frames, when it is an `OSError` whose errno slot reads `[Errno 1]` and whose
+#:   words are the kernel's `operation not permitted` (asyncio puts its own
+#:   before them); pytest: the line that opens an `E` group, when it is that
+#:   record.
+#: - Node: only the runtime's own print of an error object — the uncaught print
+#:   (its header follows the source excerpt's caret and `Node.js v…` ends it),
+#:   an entry of `node --test`'s failing-tests summary (`test at …` then `✖ …`),
+#:   or a failing TAP point that is neither TODO nor SKIP (`node --test` piped on
+#:   Node 22) — and only an object the runtime raised: no JavaScript stack, or a
+#:   first frame in Node's core. It counts when its own top-level `code` is
+#:   `'EPERM'`, or, printing no `code`, when its message is libuv's (`listen
+#:   EPERM: …`, `EPERM: …, chown …`, `kill EPERM`, `connect EPERM <address>`,
+#:   `spawn <file> EPERM`). Its own `[cause]:` is read the same way.
+#:
+#: Anything else stays the check's own result: a runner that prints the error
+#: its own way (mocha, vitest, jest) cannot be told apart from its diffs, and a
+#: test that throws its own EPERM object is the test's failure. A refusal only
+#: the writer can recognise is recorded by `refused`.
+_TRACEBACK_HEADER = "Traceback (most recent call last):"
+_GROUP_HEADER = "+ Exception Group Traceback (most recent call last):"
+_PYTHON_REFUSAL = re.compile(
+    r"(?:PermissionError|OSError): \[Errno 1\] .*operation not permitted",
+    re.IGNORECASE,
+)
+_GUTTER = re.compile(r"^\s*(?:\| )+")
+_PYTEST_LINE = re.compile(r"E(?:\s|$)")
+_NODE_RECORD = re.compile(r"(?:\[cause\]: )?(\[?)Error: (.*?)(?:\] \{|\])?")
+_NODE_CARET = re.compile(r"\^+")
+_NODE_TRAILER = re.compile(r"Node\.js v\d")
+_NODE_TEST_AT = re.compile(r"test at \S+:\d+:\d+")
+_NODE_TEST_FAILURE = re.compile(r"✖ .* \([\d.]+m?s\)")
+_TAP_DIRECTIVE = re.compile(r"\s#\s*(?:TODO|SKIP)\b", re.IGNORECASE)
+_LIBUV_EPERM = re.compile(r"(?:[a-z]+ (?:\S+ )?)?EPERM(?::|$| \S+$)")
+_NODE_CORE_FRAME = re.compile(r"(?:at )?(?:async )?(?:.* \()?node:")
+_NODE_REFUSAL_CODE = frozenset({"code: 'EPERM'", "code: 'EPERM',"})
+_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 #: `EX_TEMPFAIL`: the check did not run here, so it has no result to give.
 PENDING_EXIT = 75
 PROBE_TIMEOUT_SECONDS = 10.0
@@ -182,6 +226,161 @@ def _capability(
     return probe
 
 
+def _output_lines(output: str) -> list[str]:
+    """Output lines without colour, an exception group's gutter lifted off."""
+
+    lines: list[str] = []
+    grouped = False
+    for raw in output.splitlines():
+        line = _COLOUR.sub("", raw.rstrip())
+        body = line.lstrip()
+        if body == _GROUP_HEADER:
+            grouped = True
+        elif grouped and not body.startswith(("|", "+")):
+            grouped = False
+        lines.append(_GUTTER.sub("", line) if grouped else line)
+    return lines
+
+
+def environment_refusal(output: str) -> str | None:
+    """The first OS refusal a check's output records as an error, or None."""
+
+    lines = _output_lines(output)
+    depths = [len(line) - len(line.lstrip()) for line in lines]
+
+    def block_end(number: int) -> int:
+        """Where the lines indented under ``number`` end, blank lines included."""
+        end = number + 1
+        while end < len(lines) and (not lines[end] or depths[end] > depths[number]):
+            end += 1
+        return end
+
+    def node_refusal(header: int, end: int) -> str | None:
+        """The error object Node printed at ``header`` or its own cause, if EPERM."""
+        node = _NODE_RECORD.fullmatch(lines[header].lstrip())
+        if node is None:
+            return None
+        base = depths[header]
+        frames = [
+            index
+            for index in range(header + 1, end)
+            if depths[index] == base + 4 and lines[index].lstrip().startswith("at ")
+        ]
+        # The object's own properties open after its header (`[Error: …] {`) or
+        # after its last stack frame, and close at its own depth.
+        opener = (
+            header
+            if not frames and lines[header].endswith(" {")
+            else next((i for i in frames if lines[i].endswith(" {")), None)
+        )
+        own: list[int] = []
+        if opener is not None:
+            for index in range(opener + 1, end):
+                if lines[index] and depths[index] <= base:
+                    break
+                if depths[index] == base + 2:
+                    own.append(index)
+        for index in own:
+            if lines[index].lstrip().startswith("[cause]: "):
+                cause = node_refusal(index, block_end(index))
+                if cause:
+                    return cause
+        first = lines[frames[0]].strip() if frames else ""
+        if not ((node[1] and not frames) or _NODE_CORE_FRAME.match(first)):
+            return None
+        codes = {
+            lines[i].strip() for i in own if lines[i].lstrip().startswith("code: ")
+        }
+        # Its own `code`, when printed, decides; its message only when absent.
+        refused = _NODE_REFUSAL_CODE & codes if codes else _LIBUV_EPERM.match(node[2])
+        return lines[header].strip() if refused else None
+
+    number, printed_from = 0, 0
+    while number < len(lines):
+        line = lines[number]
+        record = line.lstrip()
+        if line == _TRACEBACK_HEADER:
+            # The record is the first line back at column 0 after the frames.
+            end = block_end(number)
+            if end < len(lines) and _PYTHON_REFUSAL.match(lines[end]):
+                return lines[end]
+        elif _PYTEST_LINE.match(line):
+            # Only the line opening an `E` group is pytest's exception line; the
+            # rest of the group is its message, where an assertion can quote it.
+            opens_group = not (number and _PYTEST_LINE.match(lines[number - 1]))
+            if opens_group and _PYTHON_REFUSAL.match(line[1:].lstrip()):
+                return line[1:].strip()
+        elif _NODE_TRAILER.match(line):
+            # Node's uncaught print: the error follows the source excerpt's caret.
+            caret = next(
+                (
+                    index
+                    for index in range(number - 1, printed_from - 1, -1)
+                    if _NODE_CARET.fullmatch(lines[index].strip())
+                ),
+                None,
+            )
+            printed_from = number + 1
+            header = next(
+                (i for i in range((caret or 0) + 1, number) if lines[i]), None
+            )
+            if caret is not None and header is not None and not depths[header]:
+                found = node_refusal(header, number)
+                if found:
+                    return found
+        elif _NODE_TEST_AT.fullmatch(line) and number + 1 < len(lines):
+            entry = lines[number + 1]
+            below = block_end(number + 1)
+            header = next((i for i in range(number + 2, below) if lines[i]), None)
+            if (
+                _NODE_TEST_FAILURE.fullmatch(entry)
+                and header is not None
+                and depths[header] == 2
+            ):
+                found = node_refusal(header, below)
+                if found:
+                    return found
+        elif record.startswith("not ok ") and not depths[number] % 4:
+            end = block_end(number)
+            body = [i for i in range(number + 1, end) if lines[i]]
+            if body and lines[body[0]].strip() == "---":
+                keys = depths[body[0]]
+                top = {
+                    lines[i].split(":", 1)[0].strip(): lines[i].strip()
+                    for i in body
+                    if depths[i] == keys
+                }
+                stack = next(
+                    (
+                        i
+                        for i in body
+                        if depths[i] == keys and lines[i].strip() == "stack: |-"
+                    ),
+                    None,
+                )
+                frame = next(
+                    (lines[i].strip() for i in body if stack and i > stack), ""
+                )
+                error = top.get("error", "error: ").split(": ", 1)[1].strip("'\"")
+                raised = (
+                    _NODE_CORE_FRAME.match(frame)
+                    if stack is not None
+                    else _LIBUV_EPERM.match(error)
+                )
+                if (
+                    not _TAP_DIRECTIVE.search(record)
+                    and raised
+                    and top.get("code") in _NODE_REFUSAL_CODE
+                ):
+                    # A TAP point names only its test; its `error:` key is the record.
+                    return top.get("error", record)
+            # Its diagnostics are this point's own; no quote inside them is read.
+            number = end
+            continue
+        number += 1
+    return None
+
+
 def _pending(
     descriptor: int, check: dict[str, Any], reason: str, not_started: int
 ) -> int:
@@ -252,19 +451,14 @@ def run_check(
             )
         except OSError as error:
             output, returncode = f"{type(error).__name__}: {error}\n", 127
+            # Starting the check was refused: the error itself is the record.
+            refusal = output.strip() if error.errno == errno.EPERM else None
         else:
             output, returncode = completed.stdout, completed.returncode
+            refusal = environment_refusal(output) if returncode else None
         sys.stdout.write(output)
         if returncode == 0:
             continue
-        refusal = next(
-            (
-                line.strip()
-                for line in output.splitlines()
-                if REFUSAL_PATTERN.search(line)
-            ),
-            None,
-        )
         with _locked(ledger) as descriptor:
             if refusal is None:
                 _append(

@@ -21,6 +21,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -157,6 +158,28 @@ class WriterChecksCase(unittest.TestCase):
             return []
         return [json.loads(line) for line in listed.stdout.splitlines()]
 
+    def assert_failed_and_family_open(
+        self, failed: subprocess.CompletedProcess[str], family: str
+    ) -> None:
+        """A check's own failure: its exit, no refusal, and its family still runs."""
+
+        self.assertEqual(failed.returncode, 1, failed.stdout)
+        (status,) = [
+            line
+            for line in failed.stdout.splitlines()
+            if line.startswith("writer-check ")
+        ]
+        self.assertEqual(status[:21], "writer-check failed: ")
+        with subject._locked(self.ledger) as descriptor:
+            events = [event["event"] for event in subject._events(descriptor)]
+        self.assertEqual(events, ["ran"])
+        after = self.writer(
+            "run", "--family", family, "--", sys.executable, "-c", "print('ran')"
+        )
+        self.assertEqual(after.returncode, 0, after.stdout)
+        self.assertEqual(after.stdout.splitlines()[0], "ran")
+        self.assertEqual(self.pending(), [])
+
 
 class KnownRefusalTests(WriterChecksCase):
     def test_a_known_denial_never_starts_the_family_that_needs_it(self) -> None:
@@ -288,6 +311,212 @@ class DiscoveredRefusalTests(WriterChecksCase):
         self.assertEqual(quoted.returncode, 1, quoted.stdout)
         self.assertEqual(self.pending(), [])
 
+    def test_a_full_signature_an_assertion_quotes_stays_a_failure(self) -> None:
+        for number, message in enumerate(
+            (
+                "expected '[Errno 1] Operation not permitted' but got 'OK'",
+                "expected 'PermissionError: [Errno 1] Operation not permitted' "
+                "but got 'OK'",
+            )
+        ):
+            with self.subTest(message=message):
+                self.ledger = self.scratch / "ledger" / f"quoted-{number}.jsonl"
+                quoted = self.writer(
+                    "run",
+                    "--family",
+                    "permission-tests",
+                    "--",
+                    sys.executable,
+                    "-c",
+                    f"raise AssertionError({message!r})",
+                )
+                self.assertEqual(
+                    quoted.stdout.splitlines()[:-1][-1], f"AssertionError: {message}"
+                )
+                self.assert_failed_and_family_open(quoted, "permission-tests")
+
+    def test_a_full_signature_on_a_traceback_source_line_stays_a_failure(
+        self,
+    ) -> None:
+        source = self.scratch / "expects_refusal.py"
+        source.write_text(
+            'result = "OK"\n'
+            'assert result == "PermissionError: [Errno 1] Operation not permitted", '
+            '"result differs"\n',
+            encoding="utf-8",
+        )
+        failed = self.writer(
+            "run", "--family", "permission-tests", "--", sys.executable, str(source)
+        )
+        lines = failed.stdout.splitlines()
+        self.assertEqual(
+            (lines[2], lines[-2]),
+            (
+                '    assert result == "PermissionError: [Errno 1] Operation not '
+                'permitted", "result differs"',
+                "AssertionError: result differs",
+            ),
+        )
+        self.assert_failed_and_family_open(failed, "permission-tests")
+
+    @unittest.skipIf(os.geteuid() == 0, "root is never refused signal 0 to pid 1")
+    def test_a_real_eperm_the_kernel_returns_still_cuts_the_family(self) -> None:
+        # Signal 0 to launchd/init is refused to every unprivileged process:
+        # a kernel EPERM, not a simulated one. Under unittest the record ends
+        # a traceback block inside the runner's own report, still a record.
+        kill = "import os\nos.kill(1, 0)\n"
+        under_unittest = textwrap.dedent(
+            """
+            import os, unittest
+            class Signal(unittest.TestCase):
+                def test_pid_one(self):
+                    os.kill(1, 0)
+            unittest.main(argv=["check"])
+            """
+        )
+        for number, program in enumerate((kill, under_unittest)):
+            with self.subTest(program=program):
+                self.ledger = self.scratch / "ledger" / f"kernel-{number}.jsonl"
+                refused = self.writer(
+                    "run",
+                    "--family",
+                    "signals",
+                    "--repeat",
+                    "3",
+                    "--",
+                    sys.executable,
+                    "-c",
+                    program,
+                )
+                self.assertEqual(refused.returncode, subject.PENDING_EXIT)
+                again = self.writer(
+                    "run", "--family", "signals", "--", sys.executable, "-c", "1"
+                )
+                self.assertEqual(again.returncode, subject.PENDING_EXIT)
+                other = self.writer(
+                    "run", "--family", "parser", "--", sys.executable, "-c", "1"
+                )
+                self.assertEqual(other.returncode, 0, other.stdout)
+                record = "PermissionError: [Errno 1] Operation not permitted"
+                first, second = self.pending()
+                self.assertEqual(
+                    (first["family"], first["repeat"], first["reason"]),
+                    ("signals", 3, f"the environment refused it on run 1: {record}"),
+                )
+                self.assertEqual(
+                    (second["family"], second["reason"].partition(": ")[2]),
+                    ("signals", record),
+                )
+
+    def test_a_check_the_sandbox_refuses_to_start_is_pending(self) -> None:
+        started = self.writer(
+            "run", "--family", "process-table", "--", "ps", "-p", str(os.getpid())
+        )
+        self.assertEqual(started.returncode, subject.PENDING_EXIT, started.stdout)
+        self.assertEqual(
+            [item["reason"] for item in self.pending()],
+            [
+                "the environment refused it on run 1: "
+                "PermissionError: [Errno 1] Operation not permitted: 'ps'"
+            ],
+        )
+        # Only EPERM is a refusal: a check that cannot start for another reason
+        # failed, and its family keeps running.
+        missing = self.writer(
+            "run", "--family", "absent", "--", str(self.scratch / "no-such-check")
+        )
+        self.assertEqual(missing.returncode, 127, missing.stdout)
+        self.assertEqual(len(self.pending()), 1)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed here")
+    def test_libuv_quotes_fail_and_libuv_refusals_pend(self) -> None:
+        # Both quotes print an `Error`-shaped record with a stack; neither error
+        # object carries the system error's own `code: 'EPERM'`.
+        for number, program in enumerate(
+            (
+                "require('assert').strictEqual("
+                "'OK', 'listen EPERM: operation not permitted 127.0.0.1')",
+                "throw new Error('expected EPERM but got OK')",
+            )
+        ):
+            with self.subTest(program=program):
+                self.ledger = self.scratch / "ledger" / f"node-quote-{number}.jsonl"
+                quoted = self.writer(
+                    "run", "--family", "listener", "--", "node", "-e", program
+                )
+                self.assert_failed_and_family_open(quoted, "listener")
+        owned = self.scratch / "owned.txt"
+        owned.write_text("", encoding="utf-8")
+        # Kernel refusals under libuv's two renderings: chown by a non-owner's
+        # target uid, and signal 0 to pid 1.
+        for number, (program, record) in enumerate(
+            (
+                (
+                    f"require('fs').chownSync({str(owned)!r}, 0, 0)",
+                    f"Error: EPERM: operation not permitted, chown {str(owned)!r}",
+                ),
+                ("process.kill(1, 0)", "Error: kill EPERM"),
+            )
+        ):
+            with self.subTest(program=program):
+                self.ledger = self.scratch / "ledger" / f"node-refusal-{number}.jsonl"
+                refused = self.writer(
+                    "run", "--family", "ownership", "--", "node", "-e", program
+                )
+                self.assertEqual(
+                    refused.returncode, subject.PENDING_EXIT, refused.stdout
+                )
+                self.assertEqual(
+                    [item["reason"] for item in self.pending()],
+                    [f"the environment refused it on run 1: {record}"],
+                )
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed here")
+    def test_node_test_tap_output_reads_the_error_object_not_its_quotes(self) -> None:
+        # `node --test` writes TAP when piped (Node 22's default): the failing
+        # point's own top-level `code` decides, never an `expected:` value.
+        owned = self.scratch / "owned.txt"
+        owned.write_text("", encoding="utf-8")
+        suite = self.scratch / "ownership.test.mjs"
+        suite.write_text(
+            "import { test } from 'node:test';\n"
+            "import assert from 'node:assert';\n"
+            "import { chownSync } from 'node:fs';\n"
+            "test('quoted', () => assert.deepStrictEqual("
+            "{ code: 'OK' }, { code: 'EPERM' }));\n"
+            f"test('chown', () => chownSync({str(owned)!r}, 0, 0));\n",
+            encoding="utf-8",
+        )
+        argv = ["node", "--test", "--test-reporter=tap"]
+        quoted = self.writer(
+            "run",
+            "--family",
+            "tap",
+            "--",
+            *argv,
+            "--test-name-pattern=quoted",
+            str(suite),
+        )
+        self.assert_failed_and_family_open(quoted, "tap")
+        self.ledger = self.scratch / "ledger" / "tap-refusal.jsonl"
+        refused = self.writer(
+            "run",
+            "--family",
+            "tap",
+            "--",
+            *argv,
+            "--test-name-pattern=chown",
+            str(suite),
+        )
+        self.assertEqual(refused.returncode, subject.PENDING_EXIT, refused.stdout)
+        self.assertEqual(
+            [item["reason"] for item in self.pending()],
+            [
+                'the environment refused it on run 1: error: "EPERM: operation not '
+                f'permitted, chown {str(owned)!r}"'
+            ],
+        )
+
     def test_a_refusal_only_the_writer_can_see_blocks_its_family(self) -> None:
         silent = self.scratch / "bootstrap_check.py"
         silent.write_text(
@@ -326,6 +555,539 @@ class DiscoveredRefusalTests(WriterChecksCase):
         )
 
 
+#: pytest 9.1.1's default report of a kernel refusal (`os.kill(1, 0)`), verbatim.
+PYTEST_REFUSAL = """\
+=================================== FAILURES ===================================
+_________________________________ test_pid_one _________________________________
+
+    def test_pid_one():
+>       os.kill(1, 0)
+E       PermissionError: [Errno 1] Operation not permitted
+
+tests/test_pid.py:3: PermissionError
+=========================== short test summary info ============================
+FAILED tests/test_pid.py::test_pid_one - PermissionError: [Errno 1] Opera...
+============================== 1 failed in 0.04s ===============================
+"""
+
+#: The same pytest reporting an assertion whose expected text is that record.
+PYTEST_QUOTE = """\
+=================================== FAILURES ===================================
+_____________________________ test_refusal_message _____________________________
+
+    def test_refusal_message():
+        got = "OK"
+>       assert got == "PermissionError: [Errno 1] Operation not permitted\\nretry"
+E       AssertionError: assert 'OK' == 'PermissionEr...mitted\\nretry'
+E
+E         + OK
+E         - PermissionError: [Errno 1] Operation not permitted
+E         - retry
+
+tests/test_quote.py:3: AssertionError
+"""
+
+#: Node 26 under a Seatbelt `deny network-bind`: an unhandled `'error'` event,
+#: whose properties follow the emitter's own frames (verbatim).
+NODE_UNHANDLED_LISTEN = """\
+node:events:487
+      throw er; // Unhandled 'error' event
+      ^
+
+Error: listen EPERM: operation not permitted 127.0.0.1
+    at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+    at listenInCluster (node:net:2065:12)
+    at node:net:2274:7
+    at process.processTicksAndRejections (node:internal/process/task_queues:90:21)
+Emitted 'error' event on Server instance at:
+    at emitErrorNT (node:net:2044:8)
+    at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+  code: 'EPERM',
+  errno: -1,
+  syscall: 'listen',
+  address: '127.0.0.1'
+}
+
+Node.js v26.0.0
+"""
+
+#: A doctest whose expected output is the refusal the product did not raise.
+DOCTEST_QUOTE = '''\
+def signal_init(pid):
+    """
+    >>> signal_init(1)
+    Traceback (most recent call last):
+      ...
+    PermissionError: [Errno 1] Operation not permitted
+    """
+    return "OK"
+
+import doctest, sys
+sys.exit(doctest.testmod().failed)
+'''
+
+#: A unittest comparing a tool's expected refusal traceback line by line.
+NDIFF_QUOTE = """\
+import unittest
+EXPECTED = (
+    "Traceback (most recent call last):\\n"
+    '  File "tool.py", line 3, in <module>\\n'
+    "PermissionError: [Errno 1] Operation not permitted\\n"
+    "tool: refused\\n"
+)
+class T(unittest.TestCase):
+    def test_cli(self):
+        self.assertMultiLineEqual(EXPECTED.replace("refused", "ok"), EXPECTED)
+unittest.main(argv=["check"])
+"""
+
+
+class RuntimeRecordTests(WriterChecksCase):
+    """Each runtime's own error record, through the runner's command line."""
+
+    def printed(self, family: str, text: str) -> subprocess.CompletedProcess[str]:
+        """A check whose output is ``text`` and whose exit status is 1."""
+        report = self.scratch / f"{family}.txt"
+        report.write_text(text, encoding="utf-8")
+        program = (
+            f"import sys; sys.stdout.write(open({str(report)!r}).read()); sys.exit(1)"
+        )
+        return self.writer(
+            "run", "--family", family, "--", sys.executable, "-c", program
+        )
+
+    def assert_pending(
+        self, completed: subprocess.CompletedProcess[str], record: str
+    ) -> None:
+        self.assertEqual(completed.returncode, subject.PENDING_EXIT, completed.stdout)
+        (reason,) = [
+            line.split("run 1: ", 1)[1]
+            for line in completed.stdout.splitlines()
+            if line.startswith("writer-check pending for final-integration: ")
+        ]
+        self.assertEqual(reason[: len(record)], record)
+
+    def test_python_refusals_pend_in_every_shape_they_are_printed(self) -> None:
+        eperm = "PermissionError: [Errno 1] Operation not permitted"
+        # asyncio re-raises the sandbox's bind refusal with its own words.
+        server = (
+            "import asyncio\n"
+            "asyncio.run(asyncio.start_server(lambda r, w: None, '127.0.0.1', 0))\n"
+        )
+        # A sub-exception is printed behind the exception group's gutter.
+        group = (
+            "import asyncio, os\n"
+            "async def main():\n"
+            "    async with asyncio.TaskGroup() as tasks:\n"
+            "        tasks.create_task(asyncio.to_thread(os.kill, 1, 0))\n"
+            "asyncio.run(main())\n"
+        )
+        # CPython 3.13+ prints a multi-line statement, blank line included.
+        statement = "import os\nos.kill(\n    1,\n\n    0,\n)\n"
+        cases = [
+            ("asyncio", server, "PermissionError: [Errno 1] error while attempting "),
+            ("group", group, eperm),
+            ("statement", statement, eperm),
+        ]
+        if os.geteuid() == 0:  # pragma: no cover - root is never refused
+            cases = cases[:1]
+        for number, (family, program, record) in enumerate(cases):
+            with self.subTest(family=family):
+                self.ledger = self.scratch / "ledger" / f"python-{number}.jsonl"
+                self.assert_pending(
+                    self.writer(
+                        "run", "--family", family, "--", sys.executable, "-c", program
+                    ),
+                    record,
+                )
+        self.ledger = self.scratch / "ledger" / "pytest.jsonl"
+        self.assert_pending(self.printed("pytest", PYTEST_REFUSAL), eperm)
+
+    def test_a_refusal_quoted_inside_a_failure_report_stays_a_failure(self) -> None:
+        for number, (family, program) in enumerate(
+            (("doctest", DOCTEST_QUOTE), ("ndiff", NDIFF_QUOTE))
+        ):
+            with self.subTest(family=family):
+                self.ledger = self.scratch / "ledger" / f"quote-{number}.jsonl"
+                quoted = self.writer(
+                    "run", "--family", family, "--", sys.executable, "-c", program
+                )
+                self.assert_failed_and_family_open(quoted, family)
+        self.ledger = self.scratch / "ledger" / "pytest-quote.jsonl"
+        self.assert_failed_and_family_open(
+            self.printed("pytest", PYTEST_QUOTE), "pytest"
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed here")
+    def test_node_refusals_pend_when_the_error_object_is_the_runtimes(self) -> None:
+        owned = self.scratch / "owned.txt"
+        owned.write_text("", encoding="utf-8")
+        chown = f"EPERM: operation not permitted, chown {str(owned)!r}"
+        cases = (
+            (
+                "cause",
+                "try { require('fs').chownSync(%r, 0, 0) } catch (err) {"
+                " throw new Error('could not hand over the socket', { cause: err }) }",
+                f"[cause]: Error: {chown}",
+            ),
+            (
+                "callback",
+                "require('fs').chown(%r, 0, 0, (err) => { if (err) throw err })",
+                f"[Error: {chown}] {{",
+            ),
+        )
+        for number, (family, program, record) in enumerate(cases):
+            with self.subTest(family=family):
+                self.ledger = self.scratch / "ledger" / f"node-{number}.jsonl"
+                self.assert_pending(
+                    self.writer(
+                        "run",
+                        "--family",
+                        family,
+                        "--",
+                        "node",
+                        "-e",
+                        program % str(owned),
+                    ),
+                    record,
+                )
+        self.ledger = self.scratch / "ledger" / "node-listen.jsonl"
+        self.assert_pending(
+            self.printed("listen", NODE_UNHANDLED_LISTEN),
+            "Error: listen EPERM: operation not permitted 127.0.0.1",
+        )
+
+
+class RecordStructureTests(unittest.TestCase):
+    """Each structural condition of a refusal record, on both of its sides."""
+
+    TRACEBACK = (
+        "Traceback (most recent call last):\n"
+        '  File "check.py", line 2, in <module>\n'
+        "    os.kill(1, 0)\n"
+    )
+    EPERM = "PermissionError: [Errno 1] Operation not permitted"
+    LISTEN = "Error: listen EPERM: operation not permitted 127.0.0.1"
+    CORE = "    at Server.setupListenHandle [as _listen2] (node:net:1986:21)\n"
+    OWN = "    at Context.<anonymous> (/srv/node-app/test/listen.test.js:4:9)\n"
+    CHOWN = "EPERM: operation not permitted, chown 'owned.txt'"
+    TAP = (
+        "not ok 1 - listens\n  ---\n  error: 'listen EPERM: operation not"
+        " permitted 127.0.0.1'\n  code: 'EPERM'\n  ...\n"
+    )
+
+    @staticmethod
+    def uncaught(body: str) -> str:
+        """Node's own uncaught print: excerpt, caret, the error, the trailer."""
+        return (
+            "node:events:487\n      throw er;\n      ^\n\n"
+            + body
+            + "\nNode.js v26.0.0\n"
+        )
+
+    @staticmethod
+    def failing_test(body: str) -> str:
+        """An entry of `node --test`'s failing-tests summary."""
+        return "✖ failing tests:\n\ntest at t.js:3:1\n✖ listens (3.1ms)\n" + body
+
+    def python_cases(self) -> tuple[tuple[str, str, str | None], ...]:
+        eperm, traceback = self.EPERM, self.TRACEBACK
+        return (
+            ("a traceback's record", traceback + eperm + "\n", eperm),
+            (
+                "an ANSI-coloured record",
+                traceback
+                + f"\x1b[1;35mPermissionError\x1b[0m: \x1b[35m{eperm[17:]}\x1b[0m\n",
+                eperm,
+            ),
+            (
+                "asyncio's words before the kernel's",
+                traceback + "PermissionError: [Errno 1] error while attempting to bind"
+                " on address ('127.0.0.1', 0): [errno 1] operation not permitted\n",
+                "PermissionError: [Errno 1] error while attempting to bind on address"
+                " ('127.0.0.1', 0): [errno 1] operation not permitted",
+            ),
+            (
+                "another errno, the same words",
+                traceback + "PermissionError: [Errno 13] Operation not permitted\n",
+                None,
+            ),
+            (
+                "a test's own EPERM words",
+                traceback + "PermissionError: [Errno 1] denied by policy\n",
+                None,
+            ),
+            (
+                "the record's own type",
+                traceback + "AssertionError: " + eperm[17:],
+                None,
+            ),
+            (
+                "a later record, not the one ending the frames",
+                traceback + "AssertionError: differs\n" + eperm + "\n",
+                None,
+            ),
+            ("a record without its header", eperm + "\n", None),
+            (
+                "a header off column 0",
+                "".join(f"    {line}\n" for line in (traceback + eperm).splitlines()),
+                None,
+            ),
+            (
+                "a header off column 0 above a record on it",
+                "    Traceback (most recent call last):\n"
+                '      File "t.py", line 1\n' + eperm + "\n",
+                None,
+            ),
+            (
+                "a record inside the frames",
+                traceback + "    " + eperm + "\nRuntimeError: later\n",
+                None,
+            ),
+            (
+                "an exception group's gutter",
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: unhandled errors (1 sub-exception)\n"
+                "  +-+---------------- 1 ----------------\n"
+                "    | Traceback (most recent call last):\n"
+                '    |   File "t.py", line 3, in main\n'
+                f"    | {eperm}\n"
+                "    +------------------------------------\n",
+                eperm,
+            ),
+            (
+                "a gutter after the exception group closed",
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: x (1 sub-exception)\n"
+                "  +------------------------------------\n"
+                + traceback
+                + f"    | {eperm}\nRuntimeError: later\n",
+                None,
+            ),
+            (
+                "pytest's exception line",
+                f"E       {eperm}\n\nt.py:2: PermissionError\n",
+                eperm,
+            ),
+            (
+                "pytest's message lines",
+                f"E       AssertionError: differs\nE\nE           {eperm}\nE         - ok\n",
+                None,
+            ),
+            (
+                "pytest quoting the record on its exception line",
+                f"E       AssertionError: expected '{eperm}' but got 'OK'\n",
+                None,
+            ),
+        )
+
+    def node_cases(self) -> tuple[tuple[str, str, str | None], ...]:
+        listen, core, own, chown = self.LISTEN, self.CORE, self.OWN, self.CHOWN
+        uncaught, failing = self.uncaught, self.failing_test
+        return (
+            ("Node's uncaught libuv error", uncaught(listen + "\n" + core), listen),
+            (
+                "the kernel's kill",
+                uncaught(
+                    "Error: kill EPERM\n"
+                    "    at process.kill (node:internal/process/per_thread:227:13)\n"
+                ),
+                "Error: kill EPERM",
+            ),
+            (
+                "a spawn refused for its file",
+                uncaught(
+                    "Error: spawn /bin/ps EPERM\n"
+                    "    at ChildProcess._handle.onexit (node:internal/child_process:285:19)\n"
+                ),
+                "Error: spawn /bin/ps EPERM",
+            ),
+            (
+                "an emitter's properties after its note",
+                uncaught(
+                    "Error: connect EPERM 10.0.0.1:80\n"
+                    + core
+                    + "Emitted 'error' event on Socket instance at:\n"
+                    "    at emitErrorNT (node:net:2044:8) {\n  code: 'EPERM',\n"
+                    "  syscall: 'connect'\n}"
+                ),
+                "Error: connect EPERM 10.0.0.1:80",
+            ),
+            (
+                "the trailer off column 0",
+                uncaught(listen + "\n" + core).replace("\nNode", "\n    Node"),
+                None,
+            ),
+            (
+                "the error before its caret",
+                listen + "\n" + core + "\nNode.js v26.0.0\n",
+                None,
+            ),
+            (
+                "a libuv message from a test's frame",
+                uncaught(listen + "\n" + own),
+                None,
+            ),
+            (
+                "a message that only starts like libuv's",
+                uncaught("Error: listen EPERM because of policy\n" + core),
+                None,
+            ),
+            (
+                "a test's own object coded EPERM",
+                uncaught(
+                    "Error: could not serve\n" + own.rstrip() + " {\n  code: 'EPERM'\n}"
+                ),
+                None,
+            ),
+            (
+                "a core error whose message is not libuv's",
+                uncaught(
+                    "Error: Command failed: EPERM x\n"
+                    "    at genericNodeError (node:internal/errors:998:15)\n"
+                ),
+                None,
+            ),
+            (
+                "a code nested below the object's own properties",
+                uncaught(
+                    "Error: could not serve\n" + core.rstrip() + " {\n  details: {\n"
+                    "    code: 'EPERM'\n  }\n}"
+                ),
+                None,
+            ),
+            (
+                "a code quoted in a multi-line message",
+                uncaught(
+                    "Error: rendered wrongly\n  code: 'EPERM',\n"
+                    + core.rstrip()
+                    + " {\n  code: 'ERR_RENDER'\n}"
+                ),
+                None,
+            ),
+            (
+                "a stackless libuv error",
+                uncaught(f"[Error: {chown}] {{\n  errno: -1,\n  code: 'EPERM',\n}}"),
+                f"[Error: {chown}] {{",
+            ),
+            (
+                "a stackless error whose own code is another",
+                uncaught(f"[Error: {chown}] {{\n  code: 'ERR_MOCKED'\n}}"),
+                None,
+            ),
+            (
+                "a libuv error in its own cause",
+                uncaught(
+                    "Error: could not hand over\n" + own.rstrip() + " {\n"
+                    f"  [cause]: Error: {chown}\n"
+                    "      at Object.chownSync (node:fs:2132:11) {\n"
+                    "    code: 'EPERM'\n  }\n}"
+                ),
+                f"[cause]: Error: {chown}",
+            ),
+            (
+                "a libuv error in another property",
+                uncaught(
+                    "Error: could not serve\n" + own.rstrip() + " {\n  errors: [\n"
+                    f"    [Error: {chown}] {{\n      code: 'EPERM'\n    }}\n  ]\n}}"
+                ),
+                None,
+            ),
+            ("Node's error printed by another runner", listen + "\n" + core, None),
+            (
+                "node --test's failing test",
+                failing("  " + listen + "\n  " + core),
+                listen,
+            ),
+            (
+                "a failing test's error off its place",
+                failing("      " + listen + "\n      " + core),
+                None,
+            ),
+            (
+                "an assertion before a quoted error",
+                failing(
+                    "  AssertionError [ERR_ASSERTION]: differs\n  "
+                    + core
+                    + "  "
+                    + listen
+                    + "\n  "
+                    + core
+                ),
+                None,
+            ),
+            (
+                "a failing test relayed without its summary entry",
+                "✖ listens (3.1ms)\n  " + listen + "\n  " + core,
+                None,
+            ),
+        )
+
+    def tap_cases(self) -> tuple[tuple[str, str, str | None], ...]:
+        tap = self.TAP
+        refusal = "error: 'listen EPERM: operation not permitted 127.0.0.1'"
+        return (
+            ("a TAP point's own code", tap, refusal),
+            ("a TAP point without its diagnostics", tap.replace("  ---\n", ""), None),
+            (
+                "a TAP code nested in a value",
+                tap.replace("  code: 'EPERM'", "  expected:\n    code: 'EPERM'"),
+                None,
+            ),
+            (
+                "a TAP point whose stack starts in Node's core",
+                tap.replace(
+                    "  ...\n",
+                    "  stack: |-\n    process.kill (node:internal/process/per_thread:1)\n"
+                    "  ...\n",
+                ),
+                refusal,
+            ),
+            (
+                "a TAP point whose stack starts in the test",
+                tap.replace(
+                    "  ...\n",
+                    "  stack: |-\n    Object.<anonymous> (/srv/app/test/mocked.test.js:7:5)\n"
+                    "    Object.apply (node:internal/test_runner/mock/mock:756:20)\n"
+                    "  ...\n",
+                ),
+                None,
+            ),
+            (
+                "a stackless TAP point holding a plain object",
+                "not ok 1 - chown\n  ---\n  error: \"{ code: 'EPERM', syscall: 'chown' }\"\n"
+                "  code: 'EPERM'\n  ...\n",
+                None,
+            ),
+            (
+                "a TAP point quoted inside another's diagnostics",
+                "not ok 1 - renders\n  ---\n  error: 'differs'\n  code: 'ERR_ASSERTION'\n"
+                "  expected: |-\n    " + tap.replace("\n", "\n    ") + "\n  ...\n",
+                None,
+            ),
+            ("a passing TAP point", tap.replace("not ok", "ok"), None),
+            (
+                "a SKIP TAP point",
+                tap.replace("listens", "listens # SKIP needs root"),
+                None,
+            ),
+            (
+                "a todo TAP point",
+                tap.replace("listens", "listens # todo needs root"),
+                None,
+            ),
+        )
+
+    def test_every_condition_decides_on_its_own(self) -> None:
+        for name, output, record in (
+            *self.python_cases(),
+            *self.node_cases(),
+            *self.tap_cases(),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(subject.environment_refusal(output), record)
+
+
 class CommandLineTests(WriterChecksCase):
     def test_the_command_line_a_brief_hands_out_refuses_in_a_real_process(
         self,
@@ -343,6 +1105,29 @@ class CommandLineTests(WriterChecksCase):
         self.assertEqual(completed.returncode, subject.PENDING_EXIT, completed.stderr)
         self.assertEqual(self.started(), 0)
         self.assertEqual([item["family"] for item in self.pending()], ["api-server"])
+
+    def test_the_reviewed_quoted_refusal_fails_in_a_real_process(self) -> None:
+        # The reviewed reproduction's argv: it exited 75 and cut its family.
+        runner = [sys.executable, str(TOOL), "--ledger", str(self.ledger), "run"]
+        family = ["--family", "permission-tests", "--", sys.executable, "-c"]
+        exits, outputs = [], []
+        for program in (
+            "raise AssertionError(\"expected '[Errno 1] Operation not permitted' "
+            "but got 'OK'\")",
+            "print('CHECK DID RUN')",
+        ):
+            completed = subprocess.run(
+                [*runner, *family, program],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            exits.append(completed.returncode)
+            outputs.append(completed.stdout.splitlines()[0])
+        self.assertEqual(exits, [1, 0])
+        self.assertEqual(outputs[1], "CHECK DID RUN")
+        self.assertEqual(self.pending(), [])
 
 
 class LedgerSafetyTests(WriterChecksCase):

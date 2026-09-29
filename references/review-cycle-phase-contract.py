@@ -8,7 +8,7 @@ has no serializer and writes no files.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 import hashlib
@@ -17,7 +17,7 @@ from pathlib import PurePosixPath
 import re
 import unicodedata
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 
 class ContractViolation(ValueError):
@@ -1200,6 +1200,83 @@ class PriorOpenRecurrenceLink:
                 empty_message="a recurrence link needs a non-empty subject",
             ),
         )
+
+
+_Result = TypeVar("_Result")
+
+#: The closure words of a `## Finding decisions` row; `finding_guard.py`
+#: (`DECISION_WORDS`) owns the vocabulary and validates each row against it.
+TARGET_IV_DECISION_WORDS = frozenset({"rejected", "discharged", "landed"})
+
+
+@dataclass(frozen=True)
+class TargetIVDecisionClosure:
+    """One committed operator decision that closed a held target IV.
+
+    An emitted or carried target IV otherwise leaves the chain only through its
+    replan, so the ledger may omit it only with this evidence. The caller derives
+    it from committed Markdown: a row the canonical finding reader accepts, in a
+    decision report that already held its committed bytes at ``omitting_commit``,
+    the commit that first wrote the observation, verification or replan guide
+    that omits the IV. This oracle opens no path; the transition that consumes a
+    closure checks that its artifact does omit the IV.
+    """
+
+    ref: str
+    decision_report: str
+    decision: str
+    omitting_commit: str
+
+    def __post_init__(self) -> None:
+        _exact_ref(self.ref, prefix="IV-")
+        _exact_markdown_path(self.decision_report, kind="decision report")
+        if _canonical_artifact_ref(self.ref) != self.ref or not (
+            self.decision_report.startswith("docs/audits/")
+        ):
+            raise EvidenceViolation(
+                "a decision closure names one canonical IV and one canonical "
+                "docs/audits/ decision report"
+            )
+        if (
+            type(self.decision) is not str
+            or self.decision not in TARGET_IV_DECISION_WORDS
+        ):
+            raise EvidenceViolation(
+                f"decision closure word must be one of {sorted(TARGET_IV_DECISION_WORDS)}"
+            )
+        if (
+            type(self.omitting_commit) is not str
+            or GIT_COMMIT_HEX.fullmatch(self.omitting_commit) is None
+        ):
+            raise EvidenceViolation(
+                "decision closure omitting commit must be one full lowercase commit SHA"
+            )
+
+
+def _normalise_target_iv_decision_closures(
+    rows: tuple[TargetIVDecisionClosure, ...], *, boundary: str
+) -> tuple[TargetIVDecisionClosure, ...]:
+    """Rebuild exact decision closures before they remove a held target IV."""
+
+    if type(rows) is not tuple:
+        raise EvidenceViolation(f"{boundary} must be a tuple of decision closures")
+    normalised: list[TargetIVDecisionClosure] = []
+    for row in rows:
+        if type(row) is not TargetIVDecisionClosure:
+            raise EvidenceViolation(
+                f"{boundary} must contain exact TargetIVDecisionClosure rows"
+            )
+        normalised.append(
+            TargetIVDecisionClosure(
+                ref=row.ref,
+                decision_report=row.decision_report,
+                decision=row.decision,
+                omitting_commit=row.omitting_commit,
+            )
+        )
+    if len({row.ref for row in normalised}) != len(normalised):
+        raise EvidenceViolation(f"{boundary} closes one target IV at most once")
+    return tuple(normalised)
 
 
 @dataclass(frozen=True)
@@ -3985,6 +4062,11 @@ class DeliveryPhaseMachine:
         self.latest_measured_outcomes: dict[str, CardOutcome] = {}
         self.cumulative_outcomes: dict[str, CardOutcome] = {}
         self.open_target_ivs: dict[str, frozenset[str]] = {}
+        # Held target IVs a committed operator decision closed at the first
+        # observation, verification or replan that omitted them. They stay closed
+        # for this cycle: a carry row still naming one is history written before
+        # the decision, never a reopening.
+        self._decision_closures: dict[str, TargetIVDecisionClosure] = {}
         self._latest_implementation: ImplementationEvidence | None = None
         self._active_measurement_corrections: tuple[
             RepairMeasurementCorrection, ...
@@ -4439,6 +4521,7 @@ class DeliveryPhaseMachine:
         snapshot: IterationSnapshot,
         *,
         enforce_target_lineage: bool = True,
+        decision_closed: frozenset[str] = frozenset(),
     ) -> IterationSnapshot:
         """Bind one canonical ledger observation to the stored O(n-1)."""
 
@@ -4489,9 +4572,13 @@ class DeliveryPhaseMachine:
             # silently drop an already-open target or a fresh dirty-IV.  The
             # prior target projection is therefore a required subset, rather
             # than a closed universe that would reject legal re-carried rows.
+            # A held target IV is required whether or not O(n) still lists it;
+            # its replan or a typed committed decision closure releases it (here,
+            # or earlier at the verification or replan that omitted it), never
+            # its mere absence from O(n).
             required_target_subset = (
                 exact_snapshot.open_set & self.pointers.target_open_refs
-            ) | frozenset(self.open_target_ivs)
+            ) | (frozenset(self.open_target_ivs) - decision_closed)
             if not required_target_subset <= exact_snapshot.target_subset:
                 raise ScopeViolation(
                     "ledger target subset must retain every still-open target ref; "
@@ -4724,6 +4811,76 @@ class DeliveryPhaseMachine:
         self._remember_artifact_path(guide)
         self.phase = Phase.IMPLEMENT
 
+    def _check_decision_closures(
+        self, closures: tuple[TargetIVDecisionClosure, ...]
+    ) -> frozenset[str]:
+        """Bind exact closures to held IVs and to a report of no other role."""
+
+        closed = frozenset(row.ref for row in closures)
+        not_held = closed - frozenset(self.open_target_ivs)
+        if not_held:
+            raise EvidenceViolation(
+                "a decision closure must name a held target IV; not held: "
+                + ", ".join(sorted(not_held))
+            )
+        role_paths = self._active_artifact_role_paths() | (
+            self._used_artifact_paths
+            - {row.decision_report for row in self._decision_closures.values()}
+        )
+        if any(row.decision_report in role_paths for row in closures):
+            raise EvidenceViolation(
+                "a decision report cannot also be a source, guide or delivery report"
+            )
+        return closed
+
+    def _record_decision_closures(
+        self, closures: tuple[TargetIVDecisionClosure, ...]
+    ) -> None:
+        closed = frozenset(row.ref for row in closures)
+        self.open_target_ivs = {
+            ref: cards
+            for ref, cards in self.open_target_ivs.items()
+            if ref not in closed
+        }
+        for row in closures:
+            self._decision_closures[row.ref] = row
+            self._remember_report_path(row.decision_report)
+
+    def _released_before(
+        self,
+        closures: tuple[TargetIVDecisionClosure, ...],
+        transition: Callable[[], _Result],
+    ) -> _Result:
+        """Run ``transition`` with ``closures`` applied, undone if it refuses.
+
+        A verification or replan written after the decision omits the IV, so the
+        release must precede the transition that reads the held set; the
+        transition's own refusal then leaves this machine exactly as it was.
+        """
+
+        saved = (
+            dict(self.open_target_ivs),
+            dict(self._decision_closures),
+            self._pointers,
+            set(self._terminal_report_paths),
+            set(self._used_artifact_paths),
+        )
+        closed = frozenset(row.ref for row in closures)
+        self._record_decision_closures(closures)
+        remaining = self.pointers.target_open_refs - closed
+        self._replace_pointers(target_open_refs=remaining, target_subset=remaining)
+        try:
+            return transition()
+        except BaseException:
+            (
+                self.open_target_ivs,
+                self._decision_closures,
+                self._pointers,
+                self._terminal_report_paths,
+                self._used_artifact_paths,
+            ) = saved
+            raise
+
     def record_iteration(
         self,
         snapshot: IterationSnapshot,
@@ -4731,6 +4888,7 @@ class DeliveryPhaseMachine:
         entering_ref_accounting: tuple[EnteringRefAccounting, ...] = (),
         repair_cards: frozenset[str] = frozenset(),
         recurrence_refs: frozenset[str] = frozenset(),
+        decision_closures: tuple[TargetIVDecisionClosure, ...] = (),
     ) -> BlockedHandover | None:
         """Record one global ledger observation and apply automatic terminators.
 
@@ -4738,6 +4896,11 @@ class DeliveryPhaseMachine:
         deliberately independent from ``delivery_round``: all waves of one
         ``/start-impl`` attempt stay in its round, while a dirty repair → fresh
         verification attempt starts the next one.
+
+        ``decision_closures`` releases held target IVs at the first observation
+        whose O(n) omits them, each through a committed operator decision. The
+        IV stays in the cycle's lineage and leaves only the open target refs; it
+        verifies no card and spends or refunds no round.
         """
 
         if self.phase in {Phase.BLOCKED, Phase.SUCCESS}:
@@ -4761,7 +4924,28 @@ class DeliveryPhaseMachine:
             boundary="record_iteration",
             label="recurrence refs",
         )
-        snapshot = self._require_next_snapshot(snapshot)
+        exact_decision_closures = _normalise_target_iv_decision_closures(
+            decision_closures,
+            boundary="record_iteration decision closures",
+        )
+        decision_closed = self._check_decision_closures(exact_decision_closures)
+        snapshot = self._require_next_snapshot(
+            snapshot, decision_closed=decision_closed
+        )
+        if decision_closed & snapshot.open_set:
+            raise EvidenceViolation(
+                "a decision closure applies only at the observation whose O(n) "
+                "omits its IV; still open: "
+                + ", ".join(sorted(decision_closed & snapshot.open_set))
+            )
+        reentered = (snapshot.entered | snapshot.target_subset) & frozenset(
+            self._decision_closures
+        )
+        if reentered:
+            raise EvidenceViolation(
+                "an IV a committed operator decision closed cannot re-enter the "
+                "target lineage: " + ", ".join(sorted(reentered))
+            )
         accounting_refs = {item.ref for item in exact_entering_ref_accounting}
         if accounting_refs != set(snapshot.entered):
             raise EvidenceViolation(
@@ -4781,6 +4965,7 @@ class DeliveryPhaseMachine:
             entering_ref_accounting=exact_entering_ref_accounting,
         )
         self._last_ledger_iteration = snapshot.iteration
+        self._record_decision_closures(exact_decision_closures)
         # An observed historical adjudication IV is cycle target lineage from the
         # moment it is target-open, so a stop before its replan still hands it over.
         self._cycle_target_lineage = frozenset(
@@ -4958,6 +5143,51 @@ class DeliveryPhaseMachine:
         evidence: TargetIVReplanEvidence,
         target_cards: frozenset[str],
         invocation_interface_cards: frozenset[str],
+        decision_closures: tuple[TargetIVDecisionClosure, ...] = (),
+    ) -> None:
+        """Admit a replan; ``decision_closures`` releases held IVs it leaves uncarded.
+
+        A committed operator decision that closed a held IV before this guide was
+        written is why the guide does not card it; any other uncarded IV refuses.
+        """
+
+        exact_closures = _normalise_target_iv_decision_closures(
+            decision_closures,
+            boundary="accept_target_iv_guide decision closures",
+        )
+        if not exact_closures:
+            return self._accept_target_iv_guide(
+                evidence=evidence,
+                target_cards=target_cards,
+                invocation_interface_cards=invocation_interface_cards,
+            )
+        evidence = _normalise_target_iv_replan_evidence(
+            evidence,
+            boundary="accept_target_iv_guide",
+        )
+        carded = self._check_decision_closures(exact_closures) & frozenset().union(
+            *evidence.card_sources.values()
+        )
+        if carded:
+            raise EvidenceViolation(
+                "a decision closure applies only to a held IV the replan leaves "
+                "uncarded; carded: " + ", ".join(sorted(carded))
+            )
+        return self._released_before(
+            exact_closures,
+            lambda: self._accept_target_iv_guide(
+                evidence=evidence,
+                target_cards=target_cards,
+                invocation_interface_cards=invocation_interface_cards,
+            ),
+        )
+
+    def _accept_target_iv_guide(
+        self,
+        *,
+        evidence: TargetIVReplanEvidence,
+        target_cards: frozenset[str],
+        invocation_interface_cards: frozenset[str],
     ) -> None:
         """Admit a replan for IVs emitted by the current dirty verification.
 
@@ -5073,7 +5303,12 @@ class DeliveryPhaseMachine:
             carried_targets = frozenset(
                 ref for ref in target_ivs if ref.rpartition("#")[0] != chain_head
             )
-            if evidence.carried_target_ivs != carried_targets:
+            # The head's carry table may predate a decision that closed one of
+            # its refs; a decision closure has already released that IV.
+            if (
+                evidence.carried_target_ivs - frozenset(self._decision_closures)
+                != carried_targets
+            ):
                 raise EvidenceViolation(
                     "target IV carry projection must equal the accepted original open IV refs"
                 )
@@ -5474,6 +5709,40 @@ class DeliveryPhaseMachine:
         self._remember_report_path(evidence.report)
 
     def accept_verification(
+        self,
+        evidence: VerificationEvidence,
+        *,
+        decision_closures: tuple[TargetIVDecisionClosure, ...] = (),
+    ) -> BlockedHandover | None:
+        """Accept a fresh verification; ``decision_closures`` covers its omissions.
+
+        A held IV this verification does not carry is admissible only when a
+        committed operator decision closed it before the verification ran.
+        """
+
+        exact_closures = _normalise_target_iv_decision_closures(
+            decision_closures,
+            boundary="accept_verification decision closures",
+        )
+        if not exact_closures:
+            return self._accept_verification(evidence)
+        evidence = _normalise_verification_evidence(
+            evidence,
+            boundary="accept_verification",
+        )
+        carried = self._check_decision_closures(exact_closures) & frozenset(
+            evidence.target_open_ivs
+        )
+        if carried:
+            raise EvidenceViolation(
+                "a decision closure applies only to a held IV the verification "
+                "omits; carried: " + ", ".join(sorted(carried))
+            )
+        return self._released_before(
+            exact_closures, lambda: self._accept_verification(evidence)
+        )
+
+    def _accept_verification(
         self, evidence: VerificationEvidence
     ) -> BlockedHandover | None:
         evidence = _normalise_verification_evidence(
@@ -5547,6 +5816,17 @@ class DeliveryPhaseMachine:
         target_open_ivs = _normalise_iv_cards(
             evidence.target_open_ivs, evidence.holistic_ivs
         )
+        # A carry table written before an operator decision closed one of its
+        # IVs still names it. The committed decision is the closure, so that
+        # row neither reopens the IV nor accounts for a downgrade.
+        decision_closed = frozenset(self._decision_closures)
+        target_open_ivs = MappingProxyType(
+            {
+                ref: cards
+                for ref, cards in target_open_ivs.items()
+                if ref not in decision_closed
+            }
+        )
         if set(outcomes) != set(self.target_cards):
             raise ScopeViolation(
                 "verification rows must cover every target card, using not checked to abstain"
@@ -5594,7 +5874,7 @@ class DeliveryPhaseMachine:
         entry_target_ivs = frozenset(self.open_target_ivs)
         if any(
             ref.rpartition("#")[0] != evidence.report
-            for ref in evidence.holistic_ivs - entry_target_ivs
+            for ref in evidence.holistic_ivs - entry_target_ivs - decision_closed
         ):
             raise ScopeViolation(
                 "new holistic IVs must belong to the exact verification report"

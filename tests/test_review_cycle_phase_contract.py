@@ -13968,5 +13968,728 @@ class HistoricalTargetIVAndRemeasurementTests(unittest.TestCase):
         self.assertIs(subject.phase, CONTRACT.Phase.OUTCOME)
 
 
+DECISION_REPORT = "docs/audits/operator-decisions-20260808-1300.md"
+DECISION_LEDGER_COMMIT = "5" * 40
+
+
+def decision_closure(ref: str, **changes: object) -> object:
+    fields = {
+        "ref": ref,
+        "decision_report": DECISION_REPORT,
+        "decision": "landed",
+        "omitting_commit": DECISION_LEDGER_COMMIT,
+        **changes,
+    }
+    return CONTRACT.TargetIVDecisionClosure(**fields)
+
+
+class TargetIVDecisionClosureTests(unittest.TestCase):
+    """A committed operator decision releases a held target IV at its observation.
+
+    Measured on asystent-2: verification 1142 emitted `IV-01` against the still
+    `partial` IMPL-135, 1620 carried it, and the operator's committed `landed`
+    row closed it before the terminal. O(3) omitted it, and no ledger row could
+    satisfy the oracle: a held IV was required whether or not O(n) listed it.
+    """
+
+    IV_1 = f"{VERIFY_1}#IV-01"
+    IV_2 = f"{VERIFY_1}#IV-02"
+
+    def held(
+        self,
+        outcomes: dict[str, str],
+        ivs: dict[str, frozenset[str]],
+        *,
+        round_bound: int = 5,
+    ) -> object:
+        """VERIFY_DIRTY after round 1, every emitted IV observed at O(1)."""
+
+        subject = machine(round_bound=round_bound)
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes=outcomes,
+                target_ivs=ivs,
+            )
+        )
+        # The source OP leaves O(n) once every card is verified.
+        opened = frozenset(ivs) | (
+            frozenset()
+            if set(outcomes.values()) == {"verified"}
+            else frozenset({SOURCE_OP_01})
+        )
+        self.assertIsNone(
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=1,
+                    previous_open=subject.pointers.global_open_set,
+                    current_open=opened,
+                    target_subset=opened,
+                ),
+                entering_ref_accounting=tuple(
+                    CONTRACT.EnteringRefAccounting(
+                        ref=ref,
+                        subject=f"subject of {ref}",
+                        prior_cycle_count=0,
+                        current_cycle_cost=1,
+                    )
+                    for ref in sorted(ivs)
+                ),
+            )
+        )
+        return subject
+
+    def omit(self, subject: object, *refs: str) -> object:
+        """The next observation, whose O(n) no longer lists ``refs``."""
+
+        remaining = subject.pointers.global_open_set - frozenset(refs)
+        return CONTRACT.IterationSnapshot.derive(
+            iteration=subject._last_ledger_iteration + 1,
+            previous_open=subject.pointers.global_open_set,
+            current_open=remaining,
+            target_subset=remaining,
+        )
+
+    def test_a_committed_decision_releases_only_the_held_iv_it_names(self) -> None:
+        subject = self.held(
+            {CARD_A: "partial", CARD_B: "verified"},
+            {self.IV_1: frozenset({CARD_A}), self.IV_2: frozenset({CARD_A})},
+        )
+        snapshot = self.omit(subject, self.IV_1)
+        before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.ScopeViolation, "retain every"):
+            subject.record_iteration(snapshot)
+        self.assertEqual(subject.__dict__, before)
+
+        self.assertIsNone(
+            subject.record_iteration(
+                snapshot, decision_closures=(decision_closure(self.IV_1),)
+            )
+        )
+        self.assertEqual(subject.open_target_ivs, {self.IV_2: frozenset({CARD_A})})
+        self.assertEqual(
+            subject.pointers.target_open_refs, frozenset({SOURCE_OP_01, self.IV_2})
+        )
+        self.assertEqual(subject.pointers.global_left, frozenset({self.IV_1}))
+        self.assertEqual(
+            subject.terminal_target_lineage,
+            frozenset({SOURCE_OP_01, self.IV_1, self.IV_2}),
+        )
+        self.assertIn(DECISION_REPORT, subject.terminal_report_inventory)
+        # The closure verifies no card and spends or refunds no round.
+        self.assertEqual(
+            subject.cumulative_outcomes,
+            {
+                CARD_A: CONTRACT.CardOutcome.PARTIAL,
+                CARD_B: CONTRACT.CardOutcome.VERIFIED,
+            },
+        )
+        self.assertEqual(subject._spent_delivery_round, 1)
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(subject.required_implementation_cards(), frozenset({CARD_A}))
+
+    def test_a_closure_the_observation_does_not_bear_out_is_refused(self) -> None:
+        subject = self.held(
+            {CARD_A: "partial", CARD_B: "verified"},
+            {self.IV_1: frozenset({CARD_A}), self.IV_2: frozenset({CARD_A})},
+        )
+        left_none = self.omit(subject)
+        left_one = self.omit(subject, self.IV_1)
+        left_both = self.omit(subject, self.IV_1, self.IV_2)
+        cases = (
+            # Another ref's decision never releases the IV that left.
+            (left_one, (decision_closure(self.IV_2),), "retain every"),
+            (left_none, (decision_closure(self.IV_2),), "only at the observation"),
+            (left_one, (decision_closure(f"{VERIFY_1}#IV-09"),), "held target IV"),
+            # One decision leaves every other held IV protected.
+            (left_both, (decision_closure(self.IV_1),), "retain every"),
+            (
+                left_one,
+                (decision_closure(self.IV_1, decision_report=SOURCE),),
+                "also be",
+            ),
+            (
+                left_one,
+                (decision_closure(self.IV_1), decision_closure(self.IV_1)),
+                "once",
+            ),
+            (left_one, [decision_closure(self.IV_1)], "tuple"),
+        )
+        for snapshot, closures, message in cases:
+            with self.subTest(message=message):
+                before = copy.deepcopy(subject.__dict__)
+                with self.assertRaisesRegex(CONTRACT.ContractViolation, message):
+                    subject.record_iteration(snapshot, decision_closures=closures)
+                self.assertEqual(subject.__dict__, before)
+        malformed = (
+            {"decision": "deferred"},
+            {"decision_report": "docs/impl-guides/operator-decisions-1300.md"},
+            {"decision_report": "docs/plumbrule/audits/operator-decisions-1300.md"},
+            {"omitting_commit": "5a11fdc"},
+        )
+        for changes in malformed:
+            with (
+                self.subTest(changes=changes),
+                self.assertRaises(CONTRACT.EvidenceViolation),
+            ):
+                decision_closure(self.IV_1, **changes)
+        with self.assertRaises(CONTRACT.EvidenceViolation):
+            decision_closure(self.IV_1.replace("docs/", "docs/plumbrule/", 1))
+
+    def test_a_carry_row_written_before_the_decision_does_not_reopen_it(self) -> None:
+        subject = self.held(
+            {CARD_A: "partial", CARD_B: "verified"},
+            {self.IV_1: frozenset({CARD_A}), self.IV_2: frozenset({CARD_B})},
+        )
+        subject.record_iteration(
+            self.omit(subject, self.IV_1),
+            decision_closures=(decision_closure(self.IV_1),),
+        )
+        admit_and_accept_implementation(
+            subject, implementation(IMPL_2, 2, frozenset({CARD_A}), VERIFY_1)
+        )
+        stale_carry = {self.IV_1: frozenset({CARD_A}), self.IV_2: frozenset({CARD_B})}
+        subject.accept_verification(
+            verification(
+                report=VERIFY_2,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                previous=VERIFY_1,
+                outcomes={CARD_A: "partial", CARD_B: "not checked"},
+                target_ivs=stale_carry,
+            )
+        )
+        self.assertEqual(subject.open_target_ivs, {self.IV_2: frozenset({CARD_B})})
+        # The next observation needs no second closure for the stale carry.
+        self.assertIsNone(
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=3,
+                    previous_open=subject.pointers.global_open_set,
+                    current_open=subject.pointers.global_open_set,
+                    target_subset=subject.pointers.global_open_set,
+                )
+            )
+        )
+
+    def test_a_holistic_iv_closed_by_decision_may_be_carried_later(self) -> None:
+        subject = machine()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "partial", CARD_B: "verified"},
+                target_ivs={self.IV_1: frozenset()},
+                holistic_ivs=frozenset({self.IV_1}),
+            )
+        )
+        opened = frozenset({SOURCE_OP_01, self.IV_1})
+        subject.record_iteration(
+            CONTRACT.IterationSnapshot.derive(
+                iteration=1,
+                previous_open=subject.pointers.global_open_set,
+                current_open=opened,
+                target_subset=opened,
+            ),
+            entering_ref_accounting=(
+                CONTRACT.EnteringRefAccounting(
+                    ref=self.IV_1,
+                    subject="holistic",
+                    prior_cycle_count=0,
+                    current_cycle_cost=1,
+                ),
+            ),
+        )
+        subject.record_iteration(
+            self.omit(subject, self.IV_1),
+            decision_closures=(decision_closure(self.IV_1),),
+        )
+        self.repaired(subject)
+        subject.accept_verification(
+            verification(
+                report=VERIFY_2,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                previous=VERIFY_1,
+                outcomes={CARD_A: "partial", CARD_B: "not checked"},
+                target_ivs={self.IV_1: frozenset()},
+                holistic_ivs=frozenset({self.IV_1}),
+            )
+        )
+        self.assertEqual(subject.open_target_ivs, {})
+
+    def test_a_closed_iv_cannot_account_for_a_downgrade(self) -> None:
+        subject = self.held(
+            {CARD_A: "partial", CARD_B: "verified"},
+            {self.IV_1: frozenset({CARD_B}), self.IV_2: frozenset({CARD_A})},
+        )
+        subject.record_iteration(
+            self.omit(subject, self.IV_1),
+            decision_closures=(decision_closure(self.IV_1),),
+        )
+        admit_and_accept_implementation(
+            subject, implementation(IMPL_2, 2, frozenset({CARD_A}), VERIFY_1)
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "downgrade"):
+            subject.accept_verification(
+                CONTRACT.VerificationEvidence(
+                    report=VERIFY_2,
+                    guide=GUIDE,
+                    implementation_report=IMPL_2,
+                    implementation_order=2,
+                    previous_verification_report=VERIFY_1,
+                    outcomes={CARD_A: "verified", CARD_B: "partial"},
+                    target_open_ivs={
+                        self.IV_1: frozenset({CARD_B}),
+                        self.IV_2: frozenset({CARD_A}),
+                    },
+                    holistic_ivs=frozenset(),
+                    global_checks=CHECKS,
+                    remeasured_cards=frozenset({CARD_B}),
+                )
+            )
+
+    def test_closing_the_last_iv_of_a_verified_chain_restores_outcome(self) -> None:
+        subject = self.held(
+            {CARD_A: "verified", CARD_B: "verified"}, {self.IV_1: frozenset({CARD_A})}
+        )
+        self.assertTrue(subject._target_iv_replan_due())
+        subject.record_iteration(
+            self.omit(subject, self.IV_1),
+            decision_closures=(decision_closure(self.IV_1, decision="rejected"),),
+        )
+        self.assertFalse(subject._target_iv_replan_due())
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_CLEAN)
+        subject.enter_outcome()
+        self.assertIs(subject.phase, CONTRACT.Phase.OUTCOME)
+
+    def test_a_dirty_chain_at_its_bound_stays_bound_after_the_closure(self) -> None:
+        subject = self.held(
+            {CARD_A: "partial", CARD_B: "verified"},
+            {self.IV_1: frozenset({CARD_A})},
+            round_bound=1,
+        )
+        subject.record_iteration(
+            self.omit(subject, self.IV_1),
+            decision_closures=(decision_closure(self.IV_1),),
+        )
+        stop = subject.begin_implementation_attempt(
+            guide=GUIDE, attempted_cards=frozenset({CARD_A})
+        )
+        self.assertIs(stop.stop_reason, CONTRACT.StopReason.BOUND)
+        self.assertEqual(stop.unresolved_target_refs, frozenset({SOURCE_OP_01}))
+        self.assertEqual(stop.cycle_target_refs, frozenset({SOURCE_OP_01, self.IV_1}))
+        self.assertEqual(subject._spent_delivery_round, 1)
+
+    def repaired(self, subject: object) -> None:
+        """Admit and accept round 2, the repair of the partial CARD_A."""
+        admit_and_accept_implementation(
+            subject, implementation(IMPL_2, 2, frozenset({CARD_A}), VERIFY_1)
+        )
+
+    def test_a_verification_written_after_the_decision_may_omit_its_iv(self) -> None:
+        # The operator closes IV_1 after O(1) listed it; the repair verifier then
+        # carries only what is still open.
+        subject = self.held(
+            {CARD_A: "partial", CARD_B: "verified"},
+            {self.IV_1: frozenset({CARD_A}), self.IV_2: frozenset({CARD_A})},
+        )
+        self.repaired(subject)
+        omitting = verification(
+            report=VERIFY_2,
+            implementation_report=IMPL_2,
+            implementation_order=2,
+            previous=VERIFY_1,
+            outcomes={CARD_A: "partial", CARD_B: "not checked"},
+            target_ivs={self.IV_2: frozenset({CARD_A})},
+        )
+        wrong_head = verification(
+            report=VERIFY_2,
+            implementation_report=IMPL_2,
+            implementation_order=2,
+            previous=None,
+            outcomes={CARD_A: "partial", CARD_B: "not checked"},
+            target_ivs={self.IV_2: frozenset({CARD_A})},
+        )
+        for evidence, closures, error, message in (
+            (omitting, (), CONTRACT.EvidenceViolation, "carry every target IV"),
+            (
+                omitting,
+                (decision_closure(self.IV_2),),
+                CONTRACT.EvidenceViolation,
+                "omits; carried",
+            ),
+            (
+                wrong_head,
+                (decision_closure(self.IV_1),),
+                CONTRACT.EvidenceViolation,
+                "previous verification-chain head",
+            ),
+        ):
+            with self.subTest(message=message):
+                before = copy.deepcopy(subject.__dict__)
+                with self.assertRaisesRegex(error, message):
+                    subject.accept_verification(evidence, decision_closures=closures)
+                self.assertEqual(subject.__dict__, before)
+        self.assertIsNone(
+            subject.accept_verification(
+                omitting, decision_closures=(decision_closure(self.IV_1),)
+            )
+        )
+        self.assertEqual(subject.open_target_ivs, {self.IV_2: frozenset({CARD_A})})
+        self.assertIn(DECISION_REPORT, subject.terminal_report_inventory)
+        self.assertEqual(subject._spent_delivery_round, 2)
+        # The observation that records IV_1 leaving needs no second closure.
+        self.assertIsNone(subject.record_iteration(self.omit(subject, self.IV_1)))
+        self.assertEqual(
+            subject.pointers.target_open_refs, frozenset({SOURCE_OP_01, self.IV_2})
+        )
+
+    def test_a_replan_written_after_the_decision_may_leave_its_iv_uncarded(
+        self,
+    ) -> None:
+        subject = self.held(
+            {CARD_A: "verified", CARD_B: "verified"},
+            {self.IV_1: frozenset({CARD_A}), self.IV_2: frozenset({CARD_B})},
+        )
+        iv_guide = "docs/impl-guides/decided-iv-guide.md"
+        iv_card = f"{iv_guide}#IMPL-01"
+
+        def replan(sources: frozenset[str], closures: tuple[object, ...]) -> None:
+            subject.accept_target_iv_guide(
+                evidence=target_iv_replan_evidence(
+                    CONTRACT,
+                    guide=iv_guide,
+                    source_reports=sources,
+                    card_sources={iv_card: frozenset({self.IV_2})},
+                ),
+                target_cards=frozenset({iv_card}),
+                invocation_interface_cards=frozenset(),
+                decision_closures=closures,
+            )
+
+        for sources, closures, message in (
+            (frozenset({VERIFY_1}), (), "cover every emitted target IV"),
+            (frozenset({VERIFY_1}), (decision_closure(self.IV_2),), "uncarded"),
+            (frozenset({SOURCE}), (decision_closure(self.IV_1),), "provenance reports"),
+        ):
+            with self.subTest(message=message):
+                before = copy.deepcopy(subject.__dict__)
+                with self.assertRaisesRegex(CONTRACT.ContractViolation, message):
+                    replan(sources, closures)
+                self.assertEqual(subject.__dict__, before)
+        replan(frozenset({VERIFY_1}), (decision_closure(self.IV_1),))
+        self.assertEqual(
+            (subject.pointers.current_guide, subject.target_findings),
+            (iv_guide, frozenset({self.IV_2})),
+        )
+        self.assertIn(self.IV_1, subject.terminal_target_lineage)
+
+    def test_a_closed_iv_cannot_reenter_and_the_word_is_exact(self) -> None:
+        subject = self.held(
+            {CARD_A: "partial", CARD_B: "verified"}, {self.IV_1: frozenset({CARD_A})}
+        )
+        subject.record_iteration(
+            self.omit(subject, self.IV_1),
+            decision_closures=(decision_closure(self.IV_1),),
+        )
+        reopened = subject.pointers.global_open_set | {self.IV_1}
+        before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "re-enter"):
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=3,
+                    previous_open=subject.pointers.global_open_set,
+                    current_open=reopened,
+                    target_subset=reopened,
+                ),
+                entering_ref_accounting=(
+                    CONTRACT.EnteringRefAccounting(
+                        ref=self.IV_1,
+                        subject="reopened",
+                        prior_cycle_count=1,
+                        current_cycle_cost=1,
+                    ),
+                ),
+            )
+        self.assertEqual(subject.__dict__, before)
+        for word in (["landed"], "Landed"):
+            with self.subTest(word=word), self.assertRaises(CONTRACT.EvidenceViolation):
+                decision_closure(self.IV_1, decision=word)
+
+    def dirty_two(self) -> object:
+        return self.held(
+            {CARD_A: "partial", CARD_B: "verified"},
+            {self.IV_1: frozenset({CARD_A}), self.IV_2: frozenset({CARD_A})},
+        )
+
+    def omitting_v2(self, carried: dict[str, frozenset[str]]) -> object:
+        return verification(
+            report=VERIFY_2,
+            implementation_report=IMPL_2,
+            implementation_order=2,
+            previous=VERIFY_1,
+            outcomes={CARD_A: "partial", CARD_B: "not checked"},
+            target_ivs=carried,
+        )
+
+    # C04: one decision report closes a second IV at a later transition.
+    def test_one_decision_report_closes_ivs_at_two_transitions(self) -> None:
+        subject = self.dirty_two()
+        self.repaired(subject)
+        # The verifier's carry predates the decision for IV_2 only.
+        subject.accept_verification(
+            self.omitting_v2({self.IV_2: frozenset({CARD_A})}),
+            decision_closures=(decision_closure(self.IV_1),),
+        )
+        self.assertIsNone(
+            subject.record_iteration(
+                self.omit(subject, self.IV_1, self.IV_2),
+                decision_closures=(decision_closure(self.IV_2),),
+            )
+        )
+        self.assertEqual(subject.open_target_ivs, {})
+
+    # C08: a verification-time closure, then an observation still listing it.
+    def test_a_closed_iv_still_in_the_target_subset_refuses(self) -> None:
+        subject = self.dirty_two()
+        self.repaired(subject)
+        subject.accept_verification(
+            self.omitting_v2({self.IV_2: frozenset({CARD_A})}),
+            decision_closures=(decision_closure(self.IV_1),),
+        )
+        kept = subject.pointers.global_open_set
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "re-enter"):
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=2,
+                    previous_open=kept,
+                    current_open=kept,
+                    target_subset=kept,
+                )
+            )
+
+    # C09: re-entering O(n) outside the target subset still refuses.
+    def test_a_closed_iv_reentering_outside_the_target_subset_refuses(self) -> None:
+        subject = self.held(
+            {CARD_A: "partial", CARD_B: "verified"}, {self.IV_1: frozenset({CARD_A})}
+        )
+        subject.record_iteration(
+            self.omit(subject, self.IV_1),
+            decision_closures=(decision_closure(self.IV_1),),
+        )
+        previous = subject.pointers.global_open_set
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "re-enter"):
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=3,
+                    previous_open=previous,
+                    current_open=previous | {self.IV_1},
+                    target_subset=previous,
+                ),
+                entering_ref_accounting=(
+                    CONTRACT.EnteringRefAccounting(
+                        ref=self.IV_1,
+                        subject="reopened",
+                        prior_cycle_count=1,
+                        current_cycle_cost=1,
+                    ),
+                ),
+            )
+
+    # C10 C11
+    def test_a_str_subclass_word_is_not_exact(self) -> None:
+        class Word(str):
+            """A `str` subclass is not the exact word."""
+
+        with self.assertRaises(CONTRACT.EvidenceViolation):
+            decision_closure(self.IV_1, decision=Word("landed"))
+
+    # C47: every vocabulary word constructs.
+    def test_every_decision_word_constructs(self) -> None:
+        for word in ("rejected", "discharged", "landed"):
+            self.assertEqual(decision_closure(self.IV_1, decision=word).decision, word)
+
+    # C19: restore on any exception, not only a contract violation.
+    def test_release_restores_on_a_non_contract_exception(self) -> None:
+        subject = self.dirty_two()
+        self.repaired(subject)
+        before = copy.deepcopy(subject.__dict__)
+        with (
+            patch.object(
+                type(subject), "_accept_verification", side_effect=RuntimeError("boom")
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            subject.accept_verification(
+                self.omitting_v2({self.IV_2: frozenset({CARD_A})}),
+                decision_closures=(decision_closure(self.IV_1),),
+            )
+        self.assertEqual(subject.__dict__, before)
+
+    # C25: held and role checks bind at accept_verification too.
+    def test_verification_closures_are_held_and_role_checked(self) -> None:
+        subject = self.dirty_two()
+        self.repaired(subject)
+        for closure, message in (
+            (decision_closure(f"{VERIFY_1}#IV-09"), "held target IV"),
+            (decision_closure(self.IV_1, decision_report=SOURCE), "also be"),
+        ):
+            with self.subTest(message=message):
+                before = copy.deepcopy(subject.__dict__)
+                with self.assertRaisesRegex(CONTRACT.EvidenceViolation, message):
+                    subject.accept_verification(
+                        self.omitting_v2({self.IV_2: frozenset({CARD_A})}),
+                        decision_closures=(closure,),
+                    )
+                self.assertEqual(subject.__dict__, before)
+
+    # C26: held and role checks bind at accept_target_iv_guide too.
+    def test_replan_closures_are_held_and_role_checked(self) -> None:
+        subject = self.held(
+            {CARD_A: "verified", CARD_B: "verified"},
+            {self.IV_1: frozenset({CARD_A}), self.IV_2: frozenset({CARD_B})},
+        )
+        iv_guide = "docs/impl-guides/decided-iv-guide.md"
+        iv_card = f"{iv_guide}#IMPL-01"
+        for closure, message in (
+            (decision_closure(f"{VERIFY_1}#IV-09"), "held target IV"),
+            (decision_closure(self.IV_1, decision_report=SOURCE), "also be"),
+        ):
+            with self.subTest(message=message):
+                before = copy.deepcopy(subject.__dict__)
+                with self.assertRaisesRegex(CONTRACT.EvidenceViolation, message):
+                    subject.accept_target_iv_guide(
+                        evidence=target_iv_replan_evidence(
+                            CONTRACT,
+                            guide=iv_guide,
+                            source_reports=frozenset({VERIFY_1}),
+                            card_sources={iv_card: frozenset({self.IV_2})},
+                        ),
+                        target_cards=frozenset({iv_card}),
+                        invocation_interface_cards=frozenset(),
+                        decision_closures=(closure,),
+                    )
+                self.assertEqual(subject.__dict__, before)
+
+    # C38 C39: only exact, re-validated closure rows.
+    def test_closure_rows_are_exact_and_revalidated(self) -> None:
+        subject = self.dirty_two()
+        snapshot = self.omit(subject, self.IV_1)
+        tampered = decision_closure(self.IV_1)
+        object.__setattr__(tampered, "decision", "deferred")
+        duck = type(
+            "Row",
+            (),
+            {
+                "ref": self.IV_1,
+                "decision_report": DECISION_REPORT,
+                "decision": "landed",
+                "omitting_commit": "5" * 40,
+            },
+        )()
+        for row in (tampered, duck):
+            with self.subTest(row=row), self.assertRaises(CONTRACT.EvidenceViolation):
+                subject.record_iteration(snapshot, decision_closures=(row,))
+
+    # C43 C44
+    def test_closure_ref_and_report_are_exact(self) -> None:
+        for changes in (
+            {"ref": SOURCE_OP_01},
+            {
+                "decision_report": "docs/audits/../impl-guides/operator-decisions-1300.md"
+            },
+        ):
+            with (
+                self.subTest(changes=changes),
+                self.assertRaises(CONTRACT.EvidenceViolation),
+            ):
+                decision_closure(**{"ref": self.IV_1, **changes})
+
+    def test_the_commit_is_exact_and_a_retired_role_path_stays_taken(self) -> None:
+        class Sha(str):
+            """A `str` subclass is not the exact commit."""
+
+        with self.assertRaises(CONTRACT.EvidenceViolation):
+            decision_closure(self.IV_1, omitting_commit=Sha("5" * 40))
+        subject = self.held(
+            {CARD_A: "partial", CARD_B: "verified"}, {self.IV_1: frozenset({CARD_A})}
+        )
+        retired = "docs/audits/operator-findings-retired.md"
+        subject._used_artifact_paths.add(retired)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "also be"):
+            subject.record_iteration(
+                self.omit(subject, self.IV_1),
+                decision_closures=(
+                    decision_closure(self.IV_1, decision_report=retired),
+                ),
+            )
+
+    def test_a_replan_reads_a_carry_table_the_decision_came_after(self) -> None:
+        subject = self.held(
+            {CARD_A: "partial", CARD_B: "verified"}, {self.IV_1: frozenset({CARD_A})}
+        )
+        admit_and_accept_implementation(
+            subject, implementation(IMPL_2, 2, frozenset({CARD_A}), VERIFY_1)
+        )
+        emitted = f"{VERIFY_2}#IV-02"
+        subject.accept_verification(
+            verification(
+                report=VERIFY_2,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                previous=VERIFY_1,
+                outcomes={CARD_A: "verified", CARD_B: "not checked"},
+                target_ivs={
+                    self.IV_1: frozenset({CARD_A}),
+                    emitted: frozenset({CARD_B}),
+                },
+            )
+        )
+        subject.record_iteration(
+            CONTRACT.IterationSnapshot.derive(
+                iteration=2,
+                previous_open=subject.pointers.global_open_set,
+                current_open=frozenset({self.IV_1, emitted}),
+                target_subset=frozenset({self.IV_1, emitted}),
+            ),
+            entering_ref_accounting=(
+                CONTRACT.EnteringRefAccounting(
+                    ref=emitted,
+                    subject="second subject",
+                    prior_cycle_count=0,
+                    current_cycle_cost=2,
+                ),
+            ),
+        )
+        subject.record_iteration(
+            self.omit(subject, self.IV_1),
+            decision_closures=(decision_closure(self.IV_1),),
+        )
+        iv_guide = "docs/impl-guides/decided-carry-iv-guide.md"
+        iv_card = f"{iv_guide}#IMPL-01"
+        evidence = CONTRACT.TargetIVReplanEvidence(
+            guide=iv_guide,
+            source_reports=frozenset({VERIFY_2}),
+            card_sources={iv_card: frozenset({emitted})},
+            # VERIFY_2's own carry table, written before the decision.
+            carried_target_ivs=frozenset({self.IV_1}),
+        )
+        subject.accept_target_iv_guide(
+            evidence=evidence,
+            target_cards=frozenset({iv_card}),
+            invocation_interface_cards=frozenset(),
+        )
+        self.assertEqual(subject.target_findings, frozenset({emitted}))
+        self.assertEqual(subject.pointers.current_guide, iv_guide)
+
+
 if __name__ == "__main__":
     unittest.main()

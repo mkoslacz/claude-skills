@@ -469,6 +469,25 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   through `tools/writer_checks.py`, which measures capabilities in the writer's own sandbox and
   leaves unrunnable checks pending for `final-integration`. See the
   [repair record](docs/diagnostics/20260929-1500-writer-environment-checks-and-host-gate-lock.md).
+- A held target IV that a committed operator decision closed before the terminal leaves at the
+  first observation, verification or replan guide that omits it. `resume_machine` hands the phase
+  contract a typed `TargetIVDecisionClosure` only for a decision row the canonical reader admitted,
+  read from a lifecycle corpus identical to HEAD, whose report held its bytes at the commit that
+  first wrote that artifact. That commit is read from history
+  (`git log --follow -M100% --diff-merges=first-parent`), never from blame; a shallow clone, a
+  move with an edit and an entry hidden from `git status` refuse. Any other omission still
+  refuses. The IV stays in the lineage, a later stale carry neither reopens it nor excuses a
+  downgrade, and no card is verified or round refunded. A writer check reads an environment refusal
+  only from an error record's structure:
+  - a traceback's final `[Errno 1] … operation not permitted` record, or pytest's first `E` line;
+  - Node's own print of an error Node raised (stackless or a core first frame) — uncaught (after
+    the caret, ended by `Node.js v…`), a `node --test` failing-tests entry (`test at …` + `✖`), or
+    a failing TAP point — whose own `code` is `'EPERM'` or whose message is libuv's;
+  - a check the sandbox refuses to start (`OSError` errno EPERM).
+
+  A quoted signature, a mocked Node EPERM object and mocha/vitest/jest output stay the check's
+  failure. See the
+  [repair record](docs/diagnostics/20260929-2005-quoted-refusals-and-decisions-before-terminal.md).
 - A stop the ledger replay itself returns (a stall) is terminal truth: `resume` keeps the machine
   BLOCKED with that reason (`stop_reason`, `next_attempt: null`), refuses any observation, round,
   replan or implementation report after it, and `round_close.py terminal` attests it as that stop —

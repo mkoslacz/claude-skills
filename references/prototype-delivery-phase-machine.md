@@ -59,23 +59,25 @@ delivery_round: {n}/{N}
 ```
 
 `O(n)` is printed as a bounded stand-in — one SHA-256 digest over the canonically ordered
-(sorted) open refs, plus that set's cardinality — while `left(n)` and `entered(n)` stay full
-literal enumerations: they are the deltas the reconstruction needs and are bounded by the round's
-own work. The equivalence the bounded form owes is exact. The oracle's stored `O(n-1)` minus the
+(sorted) open refs, plus its cardinality — while `left(n)` and `entered(n)` stay full
+literal enumerations: the reconstruction needs the deltas and the round's own work bounds
+them. The oracle's stored `O(n-1)` minus the
 printed `left(n)` plus the printed `entered(n)` re-derives `O(n)` exactly, and the printed digest
 must equal the digest of that reconstruction; a mismatch is an `EvidenceViolation`. Cardinality
-alone never satisfies the check, because two different sets of the same size carry different
-digests, and the digest is order-independent because the ordering is canonical. The stored ledger
-is unchanged: the machine still carries the full open set forward as the next `O(n-1)`. Only the
+alone never satisfies the check, because two distinct same-size sets carry different
+digests. The machine still carries the full open set forward as the next `O(n-1)`. Only the
 printed field is bounded, and no cache, registry, sidecar, or second state store holds the digest.
 
 `O(n)`, `left(n)`, and `entered(n)` are always global. The target subset and repair selection may
-be narrow; the global sets, regression, quality gates, and consistency audit may not. Account for
-every entering ref separately even when two refs share a subject. Legacy refs remain visible in the
+be narrow; global sets, regression, quality gates and consistency audit may not. Account for
+every entering ref separately, even two sharing a subject. Legacy refs remain visible in the
 global sets but never become target cards without an operator-confirmed scope change, which ends the
-current run as blocked. A later snapshot may add a freshly evidenced target, but it must retain every
-still-open target from the preceding projection and every IV emitted by the current dirty verification;
-it may not erase an active OP/IV/EFF by shrinking `target_subset`. Every supplied snapshot is an exact
+current run as blocked. A later snapshot may add a freshly evidenced target but must retain every
+still-open target from the preceding projection and every IV emitted by the current dirty verification
+unless an admitted `## Finding decisions` row committed no later than the first ledger row,
+verification or guide omitting it closed it (the IV stays closed, verifies no card, refunds no
+round); it may not erase an active
+OP/IV/EFF by shrinking `target_subset`. Every supplied snapshot is an exact
 `IterationSnapshot`; each public ledger
 boundary validates and copies its integer and frozen-set fields before any repeated read, gate, counter,
 or pointer mutation. Attribute-compatible or stateful objects therefore cannot change `O(n)` after its

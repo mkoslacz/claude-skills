@@ -339,14 +339,16 @@ def _wait(
     out: TextIO,
 ) -> None:
     started = time.monotonic()
-    print(
-        f"host gate lock {path} is held by {describe(holder)}; {purpose} waits "
-        f"up to {bound:g}s",
-        file=out,
-        flush=True,
-    )
     reported = started
     try:
+        # Announced inside the `try`: a stop that lands while the line is still
+        # being written, just after a watcher read it, is this wait's interrupt.
+        print(
+            f"host gate lock {path} is held by {describe(holder)}; {purpose} waits "
+            f"up to {bound:g}s",
+            file=out,
+            flush=True,
+        )
         while True:
             waited = time.monotonic() - started
             if waited >= bound:

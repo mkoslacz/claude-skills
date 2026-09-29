@@ -3121,6 +3121,880 @@ Independent walk: IMPL-1's observable regressed and IMPL-2's gap remains.
     return {"g0": g0, "v4": v4, "i5": i5, "v5": v5}
 
 
+def decision_report(ref: str, commit: str, *, word: str = "landed") -> str:
+    """One operator decision report closing ``ref`` with a committed row."""
+
+    tail = (
+        f' `{commit}` | `python3 -c "print(1)"` | at target |'
+        if word == "landed"
+        else ""
+    )
+    head = (
+        " Delivery commit | Read how | Value at decision |" if word == "landed" else ""
+    )
+    rule = "---|---|---|" if word == "landed" else ""
+    return f"""# Operator decision — {word}
+
+## Finding decisions
+
+| Finding | Decision | Confirmed by | Reason | Revisit when |{head}
+|---|---|---|---|---|{rule}
+| `{ref}` | {word} | operator, fixture session | the IV's fix landed as a direct commit | the reading turns again |{tail}
+
+## Handoff
+- Source: `{ref.rpartition("#")[0]}`
+- Scope: `{ref}`
+- State: `decided`
+- Evidence: `{commit}`
+- Next: `ledger observation of the closure`
+"""
+
+
+class LandedTargetIVResumeTests(unittest.TestCase):
+    """A committed decision closing a carried target IV before the terminal.
+
+    Measured on asystent-2 at `972aaaa`: the operator's `landed` row for
+    verification 1142's `IV-01` and O(3) recording it leaving were committed, the
+    canonical reader agreed, and public resume still refused every ledger row.
+    Here the same shape is built on the reduced round-12 history and driven
+    through the public `observe` and `resume` commands.
+    """
+
+    DECISION = "docs/audits/operator-decisions-20260101-1200.md"
+
+    def setUp(self) -> None:
+        helper = RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        self.helper, self.root = helper, helper.root
+        self.iv = f"{helper.verification}#IV-01"
+        self.op = f"{helper.fixture.SOURCE}#OP-02"
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.previous = Path(scratch.name) / "open-refs-1.json"
+        self.previous.write_text(json.dumps({"refs": sorted({self.op, self.iv})}))
+
+    def decide(self, ref: str, *, path: str | None = None, **kwargs: str) -> str:
+        path = path or self.DECISION
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        commit = git(self.root, "rev-parse", "HEAD")
+        target.write_text(decision_report(ref, commit, **kwargs))
+        return path
+
+    def observe(self, *, target: str | None = None) -> dict[str, Any]:
+        return succeeds(
+            self,
+            "observe",
+            "--root",
+            str(self.root),
+            "--ledger",
+            str(self.helper.ledger),
+            "--iter",
+            "2",
+            "--delivery-round",
+            "4",
+            "--phase",
+            "operator decision: IV-01 closed; IMPL-2 still dirty",
+            "--guide",
+            self.helper.guide,
+            "--target-subset",
+            target or self.op,
+            "--round-cost",
+            "no attempt: an operator decision row",
+            "--progress",
+            "fixture",
+            "--gate",
+            "none",
+            "--terminator",
+            "none",
+            "--previous",
+            str(self.previous),
+        )
+
+    def append_row(self, open_set: set[str], left: set[str], target: set[str]) -> None:
+        """O(2) by hand, its target subset free to differ from its O(n)."""
+        row = _ledger_row(
+            2, 4, "hand-written", open_set, left, set(), self.helper.guide
+        )
+        cells = row.split(" | ")
+        cells[6] = ", ".join(f"`{ref}`" for ref in sorted(target))
+        ledger = self.helper.ledger
+        ledger.write_text(
+            ledger.read_text().replace(
+                "\n\n## A prose section",
+                "\n" + " | ".join(cells) + "\n\n## A prose section",
+            )
+        )
+
+    def omission_refusal(self, where: str, commit: str) -> str:
+        return (
+            f"round close blocked: resume: {where} omits held target IV {self.iv}, "
+            f"but its decision ({self.DECISION}) was not committed by {commit}, the "
+            "commit that first wrote it\n"
+        )
+
+    def public(self) -> tuple[int, str, str]:
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            return drive(
+                "resume",
+                "--root",
+                str(self.root),
+                "--guide",
+                self.helper.guide,
+                "--verification",
+                self.helper.verification,
+                "--ledger",
+                str(self.helper.ledger),
+            )
+
+    def resumed(self) -> dict[str, Any]:
+        code, out, err = self.public()
+        self.assertEqual((0, ""), (code, err))
+        return dict(json.loads(out))
+
+    def refused(self) -> str:
+        code, out, err = self.public()
+        self.assertEqual((1, ""), (code, out))
+        return err
+
+    def test_public_observe_and_resume_apply_the_decision_at_its_observation(
+        self,
+    ) -> None:
+        self.decide(self.iv)
+        self.helper.commit()
+        # A decision nobody observed yet leaves the ledger behind the reader.
+        self.assertEqual(
+            "round close blocked: resume: O(1) cardinality/digest does not bind "
+            "the reconstructed canonical set\n",
+            self.refused(),
+        )
+        observed = self.observe()
+        self.assertEqual(([self.iv], []), (observed["left"], observed["entered"]))
+        self.helper.commit()
+        row_commit = git(self.root, "rev-parse", "HEAD")
+        result = self.resumed()
+        self.assertEqual(
+            (
+                2,
+                1,
+                [],
+                [f"{self.helper.guide}#IMPL-2"],
+                [f"{self.helper.guide}#IMPL-1"],
+            ),
+            (
+                result["ledger_iteration"],
+                result["open_set_cardinality"],
+                result["open_target_ivs"],
+                result["dirty"],
+                result["verified"],
+            ),
+        )
+        # Routing: the dirty card is still repaired; nothing was refunded.
+        self.assertEqual(
+            (4, 50, 5, [f"{self.helper.guide}#IMPL-2"]),
+            (
+                result["spent_rounds"],
+                result["round_bound"],
+                result["next_attempt"],
+                result["repair_selection"],
+            ),
+        )
+        self.assertEqual(result["next_action"][:22], "same-guide selective r")
+        from tools import round_evidence
+
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            machine, _ = subject.resume_machine(
+                root=self.root,
+                guide=self.helper.guide,
+                verification=self.helper.verification,
+                ledger=self.helper.ledger,
+            )
+            repaired = round_evidence.repair_preflight(
+                self.root.resolve(),
+                self.helper.guide,
+                self.helper.verification,
+                self.helper.ledger,
+                None,
+                ["IMPL-2"],
+            )
+        self.assertEqual(machine.pointers.target_open_refs, frozenset({self.op}))
+        self.assertEqual(
+            {
+                ref: (row.decision_report, row.decision, row.omitting_commit)
+                for ref, row in machine._decision_closures.items()
+            },
+            {self.iv: (self.DECISION, "landed", row_commit)},
+        )
+        self.assertIn(self.DECISION, machine.terminal_report_inventory)
+        self.assertIn(self.iv, machine.terminal_target_lineage)
+        self.assertEqual(
+            (True, []),
+            (repaired["launch_admitted"], repaired["state"]["open_target_ivs"]),
+        )
+
+    def test_physical_root_aliases_close_the_canonical_iv(self) -> None:
+        alias = self.iv.replace("docs/", "docs/plumbrule/", 1)
+        path = self.decide(
+            alias, path="docs/plumbrule/audits/operator-decisions-20260101-1200.md"
+        )
+        self.helper.commit()
+        self.observe()
+        self.helper.commit()
+        result = self.resumed()
+        self.assertEqual([], result["open_target_ivs"])
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            machine, _ = subject.resume_machine(
+                root=self.root,
+                guide=self.helper.guide,
+                verification=self.helper.verification,
+                ledger=self.helper.ledger,
+            )
+        self.assertEqual(
+            [subject.canonical_ref(path)],
+            [row.decision_report for row in machine._decision_closures.values()],
+        )
+
+    def test_an_omission_without_a_decision_still_refuses(self) -> None:
+        # Dropped from O(n) too: the canonical reader still lists IV-01.
+        self.append_row({self.op}, {self.iv}, {self.op})
+        self.helper.commit()
+        self.assertEqual(
+            "round close blocked: resume: O(2) cardinality/digest does not bind "
+            "the reconstructed canonical set\n",
+            self.refused(),
+        )
+        git(self.root, "reset", "--quiet", "--hard", "HEAD~1")
+        # Kept in O(n), dropped only from the target subset.
+        self.append_row({self.op, self.iv}, set(), {self.op})
+        self.helper.commit()
+        self.assertEqual(
+            "round close blocked: ledger target subset must retain every still-open "
+            f"target ref; required {sorted([self.op, self.iv])!r}\n",
+            self.refused(),
+        )
+
+    def test_a_decision_on_another_ref_leaves_the_target_iv_open(self) -> None:
+        # OP-02's only card ran and stopped short, so its decision is admitted.
+        self.decide(self.op, word="rejected")
+        self.helper.commit()
+        self.previous.write_text(json.dumps({"refs": sorted({self.op, self.iv})}))
+        self.observe(target=self.iv)
+        self.helper.commit()
+        result = self.resumed()
+        self.assertEqual(
+            ([self.iv], 1), (result["open_target_ivs"], result["open_set_cardinality"])
+        )
+
+    def test_an_uncommitted_decision_closes_nothing(self) -> None:
+        self.decide(self.iv)
+        self.append_row({self.op}, {self.iv}, {self.op})
+        git(self.root, "add", "--", str(self.helper.ledger))
+        git(self.root, "commit", "--quiet", "--message", "row without its decision")
+        self.assertEqual(
+            "round close blocked: resume: a decision closure is read only from a "
+            "lifecycle corpus identical to HEAD; uncommitted: "
+            f"{self.DECISION}\n",
+            self.refused(),
+        )
+
+    def test_any_uncommitted_lifecycle_report_refuses_the_closure(self) -> None:
+        # An uncommitted report can widen what the reader admits (an abandoned
+        # card, a discharge), so the closure never reads past HEAD.
+        self.decide(self.iv)
+        self.helper.commit()
+        self.observe()
+        self.helper.commit()
+        draft = self.root / "docs/audits/draft notes.md"
+        draft.write_text("# Draft\n")
+        self.assertEqual(
+            "round close blocked: resume: a decision closure is read only from a "
+            "lifecycle corpus identical to HEAD; uncommitted: docs/audits/draft "
+            "notes.md\n",
+            self.refused(),
+        )
+        draft.unlink()
+        self.assertEqual([], self.resumed()["open_target_ivs"])
+
+    def test_a_decision_committed_after_its_row_rewrites_no_history(self) -> None:
+        self.append_row({self.op}, {self.iv}, {self.op})
+        self.helper.commit()
+        row_commit = git(self.root, "rev-parse", "HEAD")
+        self.decide(self.iv)
+        self.helper.commit()
+        refusal = (
+            f"round close blocked: resume: O(2) omits held target IV {self.iv}, but "
+            f"its decision ({self.DECISION}) was not committed by {row_commit}, the "
+            "commit that first wrote it\n"
+        )
+        self.assertEqual(refusal, self.refused())
+        # Editing another cell of the row, moving its line with a separator git
+        # does not count, or configuring blame moves none of that history.
+        ledger = self.helper.ledger
+        ledger.write_text(
+            ledger.read_text()
+            .replace(
+                "# Iteration ledger — fixture", "# Iteration ledger — fixture\u2028"
+            )
+            .replace("| 1 | fixture |", "| 1 | fixture, edited |")
+        )
+        git(self.root, "config", "blame.ignoreRevsFile", ".missing-ignore-revs")
+        self.helper.commit()
+        self.assertEqual(refusal, self.refused())
+
+    def test_an_invalid_decision_closes_nothing(self) -> None:
+        target = self.root / self.decide(self.iv)
+        target.write_text(
+            target.read_text().replace(
+                f"`{git(self.root, 'rev-parse', 'HEAD')}` | `python3",
+                "`defaced` | `python3",
+            )
+        )
+        self.append_row({self.op}, {self.iv}, {self.op})
+        self.helper.commit()
+        error = self.refused()
+        self.assertEqual(
+            (error[:35], "defaced" in error),
+            ("round close blocked: observe/open: ", True),
+        )
+
+    def test_a_decision_outside_a_decision_root_closes_nothing(self) -> None:
+        self.decide(
+            self.iv, path="docs/impl-guides/operator-decisions-20260101-1200.md"
+        )
+        self.append_row({self.op}, {self.iv}, {self.op})
+        self.helper.commit()
+        error = self.refused()
+        self.assertEqual(
+            (error[:48], "so this section closes nothing" in error),
+            ("round close blocked: observe/open: exit 1: ERROR", True),
+        )
+
+    V5 = "docs/impl-guides/first-guide-verify-report-20260101-1300.md"
+
+    def verify_round_five(self, *, decided: bool, decide_after: bool = False) -> None:
+        """Round 5 repairs IMPL-2; its verifier carries only still-open IVs."""
+        helper, root, guide = self.helper, self.root, self.helper.guide
+        if decided and not decide_after:
+            self.decide(self.iv)
+            helper.commit()
+        package = "\n".join(
+            line
+            for line in (root / guide).read_text().splitlines()
+            if line.startswith("**") and not line.startswith("**Source:")
+        )
+        impl = "docs/impl-guides/first-guide-impl-report-20260101-1200.md"
+        (root / impl).write_text(
+            f"""# Implementation report
+**Delivery round:** 5 of 50
+**Source:** `{guide}`, `{helper.verification}`
+{package}
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{guide}#IMPL-2` | implemented | remaining gap repaired |
+
+## Handoff
+- Source: `{guide}`
+- Scope: `{guide}#IMPL-2`
+- State: `implemented`
+- Evidence: `fixture`
+- Next: `none`
+"""
+        )
+        (root / self.V5).write_text(
+            f"""# Verification
+**Delivery round:** 5 of 50
+**Source:** `{guide}`, `{impl}`, `{helper.verification}`
+{package}
+- **Previous verification-chain head:** `{helper.verification}`
+
+## Global checks
+| Check | Outcome | Evidence |
+|---|---|---|
+| full regression | PASS | `python3 -m unittest` exit 0; tests 5/5 |
+| quality gates | PASS | `./check.sh` exit 0; stages 3/3 |
+| holistic audit | PASS | See `## Holistic audit`; completed independent walk |
+
+## Holistic audit
+Independent walk: IMPL-2 still has a gap.
+
+{ADMISSION_BLOCK}
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{guide}#IMPL-1` | not checked | outside the repair attempt |
+| `{guide}#IMPL-2` | partial | gap remains |
+
+## Verification chain
+
+- Attempted set: `{guide}#IMPL-2`
+- Re-measured set: none
+
+## Handoff
+- Source: `{guide}`
+- Scope: `{guide}#IMPL-1`, `{guide}#IMPL-2`
+- State: `partial`
+- Evidence: `fixture`
+- Next: `none`
+"""
+        )
+        helper.commit()
+        if decided and decide_after:
+            self.decide(self.iv)
+            helper.commit()
+        row = _ledger_row(
+            2, 5, "verify-complete", {self.op}, {self.iv}, set(), helper.guide
+        )
+        helper.ledger.write_text(
+            helper.ledger.read_text().replace(
+                "\n\n## A prose section", "\n" + row + "\n\n## A prose section"
+            )
+        )
+        helper.commit()
+
+    def resume_round_five(self) -> tuple[int, str, str]:
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            return drive(
+                "resume",
+                "--root",
+                str(self.root),
+                "--guide",
+                self.helper.guide,
+                "--verification",
+                self.V5,
+                "--ledger",
+                str(self.helper.ledger),
+            )
+
+    def test_a_verification_written_after_the_decision_omits_the_iv(self) -> None:
+        # The operator lands IV-01 after O(1) listed it; the next repair's
+        # verifier no longer carries it, and O(2) then records it leaving.
+        self.verify_round_five(decided=True)
+        code, out, err = self.resume_round_five()
+        self.assertEqual((0, ""), (code, err))
+        result = json.loads(out)
+        self.assertEqual(
+            (2, [], [f"{self.helper.guide}#IMPL-2"], 5),
+            (
+                result["ledger_iteration"],
+                result["open_target_ivs"],
+                result["dirty"],
+                result["spent_rounds"],
+            ),
+        )
+
+    def test_a_verification_omitting_an_undecided_iv_still_refuses(self) -> None:
+        for decide_after, error in (
+            (
+                None,
+                "round close blocked: resume: O(2) cardinality/digest does not bind "
+                "the reconstructed canonical set\n",
+            ),
+            (
+                True,
+                f"round close blocked: resume: verification {self.V5} omits held "
+                f"target IV {self.iv}, but its decision ({self.DECISION}) was not "
+                "committed by {commit}, the commit that first wrote it\n",
+            ),
+        ):
+            with self.subTest(decide_after=decide_after):
+                self.setUp()
+                self.verify_round_five(
+                    decided=decide_after is not None, decide_after=bool(decide_after)
+                )
+                code, out, err = self.resume_round_five()
+                added = git(
+                    self.root, "log", "--format=%H", "--diff-filter=A", "--", self.V5
+                )
+                self.assertEqual((1, "", error.format(commit=added)), (code, out, err))
+
+    def test_a_decision_in_an_ignored_directory_closes_nothing(self) -> None:
+        (self.root / ".gitignore").write_text("docs/audits/private/\n")
+        self.helper.commit()
+        self.decide(self.iv, path="docs/audits/private/operator-decisions-1200.md")
+        self.observe()
+        self.helper.commit()
+        self.assertEqual(
+            "round close blocked: resume: a decision closure is read only from a "
+            "lifecycle corpus identical to HEAD; uncommitted: docs/audits/private/\n",
+            self.refused(),
+        )
+
+    def machine(self, verification: str | None = None, guide: str | None = None):
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            return subject.resume_machine(
+                root=self.root,
+                guide=guide or self.helper.guide,
+                verification=verification or self.helper.verification,
+                ledger=self.helper.ledger,
+            )[0]
+
+    # R07: a working decision report git status cannot see is not HEAD's.
+    def test_a_skip_worktree_edit_of_the_decision_closes_nothing(self) -> None:
+        self.decide(self.iv)
+        self.helper.commit()
+        self.observe()
+        self.helper.commit()
+        # `git status` cannot see either kind of hidden entry.
+        for flag in ("--skip-worktree", "--assume-unchanged"):
+            with self.subTest(flag=flag):
+                git(self.root, "update-index", flag, self.DECISION)
+                target = self.root / self.DECISION
+                target.write_text(target.read_text() + "\n")
+                self.assertEqual(
+                    "round close blocked: resume: a decision closure is read only "
+                    "from a lifecycle corpus identical to HEAD; uncommitted: "
+                    f"{self.DECISION}\n",
+                    self.refused(),
+                )
+                git(
+                    self.root,
+                    "update-index",
+                    flag.replace("--", "--no-", 1),
+                    self.DECISION,
+                )
+                git(self.root, "checkout", "--", self.DECISION)
+
+    # R09: the decision must hold the same bytes at the anchor, not merely exist.
+    def test_a_decision_rewritten_after_its_row_closes_nothing(self) -> None:
+        self.decide(self.iv)
+        self.helper.commit()
+        self.observe()
+        self.helper.commit()
+        row = git(self.root, "rev-parse", "HEAD")
+        target = self.root / self.DECISION
+        target.write_text(
+            target.read_text().replace("landed as a direct commit", "landed later")
+        )
+        self.helper.commit()
+        self.assertEqual(self.omission_refusal("O(2)", row), self.refused())
+
+    # R26: every lifecycle root is part of the corpus, not only docs/audits.
+    def test_an_uncommitted_report_under_any_lifecycle_root_refuses(self) -> None:
+        self.decide(self.iv)
+        self.helper.commit()
+        self.observe()
+        self.helper.commit()
+        for draft in (
+            "docs/impl-guides/draft notes.md",
+            "docs/plumbrule/audits/draft notes.md",
+        ):
+            with self.subTest(draft=draft):
+                path = self.root / draft
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("# Draft\n")
+                self.assertIn(f"uncommitted: {draft}", self.refused())
+                path.unlink()
+
+    # R20: the closure carries the admitted row's own word.
+    def test_a_rejected_row_closes_with_its_own_word(self) -> None:
+        self.decide(self.iv, word="rejected")
+        self.helper.commit()
+        self.observe()
+        self.helper.commit()
+        self.assertEqual(
+            "rejected", self.machine()._decision_closures[self.iv].decision
+        )
+
+    # R12: a renamed ledger keeps the first write of its row.
+    def test_a_renamed_ledger_keeps_its_row_s_first_write(self) -> None:
+        self.append_row({self.op}, {self.iv}, {self.op})
+        self.helper.commit()
+        row_commit = git(self.root, "rev-parse", "HEAD")
+        self.decide(self.iv)
+        self.helper.commit()
+        moved = self.helper.ledger.with_name("ledger-moved.md")
+        git(self.root, "mv", self.helper.ledger.name, moved.name)
+        self.helper.commit()
+        self.helper.ledger = moved
+        self.assertEqual(self.omission_refusal("O(2)", row_commit), self.refused())
+
+    # R15 R16: a replan written after the decision leaves its IV uncarded.
+    def replan_after(self, *, decide_first: bool) -> dict[str, str]:
+        paths = build_replan_history(self.helper, with_replan_guide=False)
+        root, g0, v5 = self.root, self.helper.guide, paths["v5"]
+        iv1, iv2 = f"{paths['v4']}#IV-01", f"{v5}#IV-02"
+        decision = "docs/audits/operator-decisions-20260101-1350.md"
+
+        def decide() -> None:
+            (root / decision).write_text(
+                decision_report(iv1, git(root, "rev-parse", "HEAD"))
+            )
+            self.helper.commit()
+
+        if decide_first:
+            decide()
+        package = "\n".join(
+            line
+            for line in (root / g0).read_text().splitlines()
+            if line.startswith("**") and not line.startswith("**Source:")
+        )
+        g1 = "docs/impl-guides/replan-impl-guide-20260101-1400.md"
+        (root / g1).write_text(
+            f"""# Implementation guide — target-IV replan
+
+**Source:** `{v5}`
+{package}
+
+## Cards
+
+### IMPL-3: Restore the regressed observable
+
+**Source:** `{iv2}`
+
+#### Scope
+- Files: `src/path.py`
+
+## Execution plan
+
+### Guide execution wave 1
+
+- **Agent 1 — Workstream A: Product** — IMPL-3 — files: `src/path.py` — complexity: M — reasoning: high
+
+## Handoff
+- Source: `{v5}`
+- Scope: `{iv2}`
+- State: `planned`
+- Evidence: `fixture`
+- Next: `none`
+"""
+        )
+        self.helper.commit()
+        added = git(root, "rev-parse", "HEAD")
+        if not decide_first:
+            decide()
+        row = _ledger_row(5, 5, "replan — IV-01 decided", {iv2}, {iv1}, set(), g1)
+        self.helper.ledger.write_text(
+            self.helper.ledger.read_text().replace(
+                "\n\n## A prose section", "\n" + row + "\n\n## A prose section"
+            )
+        )
+        self.helper.commit()
+        return {"g1": g1, "v5": v5, "iv1": iv1, "added": added, "decision": decision}
+
+    def test_a_replan_written_after_the_decision_resumes(self) -> None:
+        paths = self.replan_after(decide_first=True)
+        machine = self.machine(paths["v5"], paths["g1"])
+        row = machine._decision_closures[paths["iv1"]]
+        self.assertEqual(
+            (row.decision_report, row.omitting_commit),
+            (paths["decision"], paths["added"]),
+        )
+
+    def test_a_replan_written_before_the_decision_refuses(self) -> None:
+        paths = self.replan_after(decide_first=False)
+        with self.assertRaisesRegex(
+            subject.RoundCloseError,
+            f"target-IV replan {paths['g1']} omits held target IV .*not committed "
+            f"by {paths['added']}",
+        ):
+            self.machine(paths["v5"], paths["g1"])
+
+    # R31: an edit of the verification after the decision does not move its write.
+    def test_an_edit_after_the_decision_keeps_the_verification_s_first_write(self):
+        self.verify_round_five(decided=True, decide_after=True)
+        added = git(self.root, "log", "--format=%H", "--diff-filter=A", "--", self.V5)
+        target = self.root / self.V5
+        target.write_text(target.read_text() + "\n")
+        self.helper.commit()
+        code, out, err = self.resume_round_five()
+        self.assertEqual(1, code, out)
+        self.assertEqual(self.omission_refusal(f"verification {self.V5}", added), err)
+
+    # R28: a stale carry is not a closure at the verification; the row is.
+    def test_a_verification_still_carrying_a_decided_iv_closes_it_at_its_row(self):
+        v4 = self.root / self.helper.verification
+        v4.write_text(
+            v4.read_text().replace(
+                "| ID | Card | Severity | Problem |\n|---|---|---|---|\n"
+                "| IV-01 | IMPL-2 | medium | rejected measurement |",
+                "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
+                "|---|---|---|---|---|---|---|\n"
+                "| IV-01 | DoD gap | medium | IMPL-2 | `src/path.py` | rejected measurement | repair it |",
+            )
+        )
+        self.helper.commit()
+        self.verify_round_five(decided=True)
+        git(self.root, "reset", "--quiet", "HEAD~2")
+        guide = self.helper.guide
+        target = self.root / self.V5
+        target.write_text(
+            target.read_text()
+            .replace(
+                "## Handoff",
+                f"## Carried target IVs\n\n| Finding | Card |\n|---|---|\n"
+                f"| `{self.iv}` | `{guide}#IMPL-2` |\n\n## Handoff",
+                1,
+            )
+            .replace(
+                f"- Scope: `{guide}#IMPL-1`, `{guide}#IMPL-2`\n",
+                f"- Scope: `{guide}#IMPL-1`, `{guide}#IMPL-2`, `{self.iv}`\n",
+            )
+        )
+        git(self.root, "add", "docs")
+        git(self.root, "commit", "--quiet", "-m", "verification")
+        self.helper.commit()
+        code, out, err = self.resume_round_five()
+        self.assertEqual((0, ""), (code, err))
+
+    # R10: a row rewritten to omit the IV keeps its first write as its anchor.
+    def test_a_row_rewritten_after_the_decision_keeps_its_first_write(self) -> None:
+        self.append_row({self.op, self.iv}, set(), {self.op, self.iv})
+        self.helper.commit()
+        first = git(self.root, "rev-parse", "HEAD")
+        self.decide(self.iv)
+        self.helper.commit()
+        ledger = self.helper.ledger
+        lines = ledger.read_text().splitlines(keepends=True)
+        ledger.write_text(
+            "".join(line for line in lines if not line.startswith("| 2 |"))
+        )
+        self.append_row({self.op}, {self.iv}, {self.op})
+        self.helper.commit()
+        self.assertEqual(self.omission_refusal("O(2)", first), self.refused())
+
+    def test_a_ledger_copied_from_another_keeps_its_own_rows(self) -> None:
+        old = self.helper.ledger
+        copied = old.with_name("cycle-ledger.md")
+        copied.write_text(old.read_text())
+        git(self.root, "add", copied.name)
+        git(self.root, "commit", "--quiet", "-m", "successor ledger")
+        self.helper.ledger = copied
+        self.decide(self.iv)
+        self.helper.commit()
+        self.observe()
+        self.helper.commit()
+        self.assertEqual([], self.resumed()["open_target_ivs"])
+
+    def test_a_verification_a_merge_brings_in_has_its_first_write(self) -> None:
+        # The merge itself adds the report (resolved into it), so only the
+        # merge's own diff against its first parent shows where it was written.
+        self.verify_round_five(decided=True)
+        impl = "docs/impl-guides/first-guide-impl-report-20260101-1200.md"
+        written = {path: (self.root / path).read_text() for path in (impl, self.V5)}
+        git(self.root, "reset", "--quiet", "--hard", "HEAD~2")
+        git(self.root, "checkout", "--quiet", "-b", "side")
+        (self.root / "side.txt").write_text("side\n")
+        self.helper.commit()
+        git(self.root, "checkout", "--quiet", "-")
+        git(self.root, "merge", "--quiet", "--no-ff", "--no-commit", "side")
+        for path, text in written.items():
+            (self.root / path).write_text(text)
+        git(self.root, "add", "--all")
+        git(self.root, "commit", "--quiet", "-m", "merge the round-5 verification")
+        row = _ledger_row(
+            2, 5, "verify-complete", {self.op}, {self.iv}, set(), self.helper.guide
+        )
+        self.helper.ledger.write_text(
+            self.helper.ledger.read_text().replace(
+                "\n\n## A prose section", "\n" + row + "\n\n## A prose section"
+            )
+        )
+        self.helper.commit()
+        code, out, err = self.resume_round_five()
+        self.assertEqual((0, ""), (code, err))
+        self.assertEqual([], json.loads(out)["open_target_ivs"])
+
+    def test_a_shallow_clone_admits_no_closure(self) -> None:
+        self.decide(self.iv)
+        self.helper.commit()
+        self.observe()
+        self.helper.commit()
+        # Deep enough to hold the decision's delivery commit, still shallow.
+        shallow = Path(tempfile.mkdtemp(dir=self.root.parent)) / "shallow"
+        self.addCleanup(shutil.rmtree, shallow.parent)
+        git(
+            self.root.parent,
+            "clone",
+            "--quiet",
+            "--depth",
+            "3",
+            f"file://{self.root}",
+            str(shallow),
+        )
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            code, out, err = drive(
+                "resume",
+                "--root",
+                str(shallow),
+                "--guide",
+                self.helper.guide,
+                "--verification",
+                self.helper.verification,
+                "--ledger",
+                str(shallow / self.helper.ledger.name),
+            )
+        self.assertEqual(
+            (
+                1,
+                "",
+                "round close blocked: resume: a decision closure reads first "
+                "writes from the whole history; this clone is shallow\n",
+            ),
+            (code, out, err),
+        )
+
+    def test_a_ledger_moved_with_an_edit_admits_no_closure(self) -> None:
+        self.append_row({self.op}, {self.iv}, {self.op})
+        self.helper.commit()
+        self.decide(self.iv)
+        self.helper.commit()
+        ledger = self.helper.ledger
+        moved = ledger.with_name("ledger-moved.md")
+        git(self.root, "mv", ledger.name, moved.name)
+        moved.write_text(moved.read_text() + "\nA note added with the move.\n")
+        self.helper.commit()
+        move = git(self.root, "rev-parse", "HEAD")
+        self.helper.ledger = moved
+        self.assertEqual(
+            f"round close blocked: resume: {moved.name} was moved from {ledger.name} "
+            f"with an edit in {move}; its first write cannot be read, so no "
+            "decision closure is admitted\n",
+            self.refused(),
+        )
+
+    def test_a_row_first_written_in_an_unreadable_ledger_keeps_that_write(self) -> None:
+        ledger = self.helper.ledger
+        text = ledger.read_text()
+        ledger.write_text(text.replace("| Iter |", "| Iteration |", 1))
+        self.append_row({self.op}, {self.iv}, {self.op})
+        self.helper.commit()
+        first = git(self.root, "rev-parse", "HEAD")
+        self.decide(self.iv)
+        self.helper.commit()
+        ledger.write_text(ledger.read_text().replace("| Iteration |", "| Iter |", 1))
+        self.helper.commit()
+        self.assertEqual(self.omission_refusal("O(2)", first), self.refused())
+
+    def test_a_non_ascii_ledger_path_keeps_its_history(self) -> None:
+        ledger = self.helper.ledger
+        moved = ledger.with_name("ledger-żółw.md")
+        git(self.root, "mv", ledger.name, moved.name)
+        self.helper.commit()
+        self.helper.ledger = moved
+        self.decide(self.iv)
+        self.helper.commit()
+        self.observe()
+        self.helper.commit()
+        self.assertEqual([], self.resumed()["open_target_ivs"])
+
+    def test_the_history_before_the_decision_keeps_its_open_iv(self) -> None:
+        before = git(self.root, "rev-parse", "HEAD")
+        self.decide(self.iv)
+        self.helper.commit()
+        self.observe()
+        self.helper.commit()
+        self.assertEqual([], self.resumed()["open_target_ivs"])
+        git(self.root, "checkout", "--quiet", before)
+        historical = self.resumed()
+        self.assertEqual(
+            (1, [self.iv]),
+            (historical["ledger_iteration"], historical["open_target_ivs"]),
+        )
+
+
 class PrunedWriterResumeTests(unittest.TestCase):
     """Resume reads a committed chain whose writer commits no clone carries.
 

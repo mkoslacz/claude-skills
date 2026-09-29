@@ -30,11 +30,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -2317,6 +2317,242 @@ def _resume_observations(
     return ordered
 
 
+def _decisions_by_identity(analysis: Any) -> dict[str, list[tuple[str, str]]]:
+    """Every decision row the canonical reader accepted: identity -> (report, word).
+
+    `analyze` has already stripped each row it refused (a planned-work conflict, an
+    unresolved `landed` commit, a failed discharge), so `artifact.decisions` is the
+    admitted set; the word is read from it first because the `landed` and
+    `discharges` maps keep refused rows.
+    """
+    decided: dict[str, list[tuple[str, str]]] = {}
+    for artifact in analysis.artifacts:
+        if not artifact.active:
+            continue
+        for ref in artifact.decisions:
+            word = (
+                "landed"
+                if ref in artifact.landed
+                else "discharged"
+                if ref in artifact.discharges
+                else "rejected"
+            )
+            decided.setdefault(analysis.canonical_finding(ref), []).append(
+                (artifact.path, word)
+            )
+    return decided
+
+
+def _blob_at(root: Path, commit: str, identity: str) -> bytes | None:
+    """One artifact's bytes at ``commit`` under either lifecycle root, else None."""
+    for path in (identity, identity.replace("docs/", "docs/plumbrule/", 1)):
+        try:
+            return _committed_blob(root, commit, path, label="resume/decision-order")
+        except RoundCloseError:
+            continue
+    return None
+
+
+def _history(root: Path, head: str, path: str) -> list[tuple[str, str]]:
+    """``(commit, path at that commit)`` for every commit touching ``path``, oldest first.
+
+    `--follow` walks forward only; with `--reverse` Git drops the history beyond
+    a rename. `-M100%` follows an exact move (a lifecycle root migration) and
+    never a near-copy such as a successor ledger, a merge lists what it brings
+    in against its first parent, and paths stay unquoted.
+    """
+    entries = []
+    for chunk in git(
+        root,
+        "resume/decision-order",
+        "-c",
+        "core.quotePath=false",
+        "log",
+        "--follow",
+        "-M100%",
+        "--diff-merges=first-parent",
+        "--format=%x00%H",
+        "--name-only",
+        head,
+        "--",
+        path,
+    ).split("\0"):
+        lines = [line for line in chunk.splitlines() if line]
+        if len(lines) >= 2:
+            entries.append((lines[0], lines[-1]))
+    return entries[::-1]
+
+
+def _first_write(root: Path, head: str, path: str) -> list[tuple[str, str]]:
+    """The history of ``path`` whose oldest entry is where it was first written.
+
+    An exact move is followed; a move with an edit in the same commit is not,
+    and its source's earlier history would be lost, so it refuses rather than
+    anchoring later than the artifact's real first write.
+    """
+    history = _history(root, head, path)
+    if not history:
+        raise RoundCloseError(f"resume: {path} has no committed history")
+    commit, name = history[0]
+    moved = [
+        line.split("\t")[1]
+        for line in git(
+            root,
+            "resume/decision-order",
+            "-c",
+            "core.quotePath=false",
+            "show",
+            "--format=",
+            "--name-status",
+            "-M",
+            "--diff-merges=first-parent",
+            commit,
+        ).splitlines()
+        if line.startswith("R") and line.split("\t")[-1] == name
+    ]
+    if moved:
+        raise RoundCloseError(
+            f"resume: {name} was moved from {moved[0]} with an edit in {commit}; "
+            "its first write cannot be read, so no decision closure is admitted"
+        )
+    return history
+
+
+def _adding_commit(root: Path, head: str, path: str) -> str:
+    """The commit that first wrote ``path``, following exact moves."""
+    return _first_write(root, head, path)[0][0]
+
+
+def _row_commit(root: Path, head: str, *, ledger: str, iteration: int) -> str:
+    """The first commit whose ledger holds an O(``iteration``) row.
+
+    The first write is what orders the row against a decision. A later edit of
+    the row, even of its reading, never moves it later: a row rewritten to omit
+    an IV after the decision is itself history rewritten. Any line opening
+    `| n |` counts, so a version the register reader refuses cannot hide it.
+    """
+    row = re.compile(rf"^\|\s*{iteration}\s*\|", re.MULTILINE)
+    for commit, path in _first_write(root, head, ledger):
+        try:
+            blob = _committed_blob(root, commit, path, label="resume/decision-order")
+        except RoundCloseError:
+            continue  # the commit removed the ledger
+        if row.search(blob.decode("utf-8", "replace")):
+            return commit
+    raise RoundCloseError(
+        f"resume: O({iteration}) has no committed first write in {ledger}"
+    )
+
+
+def _decision_closures(
+    contract: Any,
+    root: Path,
+    omitted: Iterable[str],
+    decided: Mapping[str, list[tuple[str, str]]],
+    analysis: Any,
+    *,
+    anchor: Callable[[str], str],
+    where: str,
+) -> tuple[Any, ...]:
+    """Typed closures for the held target IVs a committed artifact omits.
+
+    A held IV may leave only through a decision row the canonical reader admits.
+    It is read from a lifecycle corpus identical to HEAD, because an uncommitted
+    report can widen what that reader admits, and from a decision report that
+    already held its committed bytes at ``anchor(head)``: the commit that first
+    wrote the omitting observation row, verification or replan guide. A later
+    decision therefore never rewrites the history before it. An omitted IV no
+    decision closes gets no closure, and the oracle refuses it.
+    """
+    candidates = [
+        (ref, sorted(decided.get(analysis.canonical_finding(ref), ())))
+        for ref in sorted(omitted)
+    ]
+    if not any(reports for _, reports in candidates):
+        return ()
+    guard = report_preflight._guard()
+    # `-z` keeps every path verbatim; a rename's source follows as its own entry.
+    # A directory entry (an ignored directory, an untracked nested repository)
+    # can hold Markdown the reader parses, so it is refused like a file.
+    uncommitted = [
+        path
+        for entry in run_step(
+            "resume/decision-corpus",
+            [
+                "git",
+                "-C",
+                str(root),
+                "status",
+                "--porcelain",
+                "-z",
+                "--untracked-files=all",
+                "--ignored=matching",
+                "--",
+                *guard.ARTIFACT_PATHSPECS,
+            ],
+        ).split("\0")
+        if (path := entry[3:] if entry[2:3] == " " else entry).endswith((".md", "/"))
+    ]
+    # `git status` does not see an entry marked skip-worktree or assume-unchanged.
+    uncommitted += [
+        line[2:]
+        for line in git(
+            root,
+            "resume/decision-corpus",
+            "-c",
+            "core.quotePath=false",
+            "ls-files",
+            "-v",
+            "--",
+            *guard.ARTIFACT_PATHSPECS,
+        ).splitlines()
+        if line[:1] == "S" or line[:1].islower()
+    ]
+    if uncommitted:
+        raise RoundCloseError(
+            "resume: a decision closure is read only from a lifecycle corpus "
+            "identical to HEAD; uncommitted: " + ", ".join(sorted(uncommitted))
+        )
+    if (
+        git(root, "resume/decision-corpus", "rev-parse", "--is-shallow-repository")
+        == "true"
+    ):
+        raise RoundCloseError(
+            "resume: a decision closure reads first writes from the whole history; "
+            "this clone is shallow"
+        )
+    head = git(root, "resume/head", "rev-parse", "HEAD")
+    written = anchor(head)
+    closures = []
+    for ref, reports in candidates:
+        if not reports:
+            continue
+        closing = []
+        for path, word in reports:
+            committed = _blob_at(root, head, canonical_ref(path))
+            if (
+                committed is not None
+                and _blob_at(root, written, canonical_ref(path)) == committed
+            ):
+                closing.append((path, word))
+        if not closing:
+            raise RoundCloseError(
+                f"resume: {where} omits held target IV {ref}, but its decision "
+                f"({', '.join(path for path, _ in reports)}) was not committed by "
+                f"{written}, the commit that first wrote it"
+            )
+        path, word = closing[0]
+        closures.append(
+            contract.TargetIVDecisionClosure(
+                ref=ref,
+                decision_report=canonical_ref(path),
+                decision=word,
+                omitting_commit=written,
+            )
+        )
+    return tuple(closures)
+
+
 def _entering_accounting(
     contract: Any, root: Path, refs: frozenset[str], number: int
 ) -> tuple[Any, ...]:
@@ -2845,6 +3081,7 @@ def resume_machine(
             "resume: invalid finding identity: " + "; ".join(analysis.errors)
         )
     aliases = analysis.finding_aliases
+    decided = _decisions_by_identity(analysis)
     observations = _resume_observations(ledger, rows, opened, aliases)
     rounds = [link[4] for segment in segments for link in segment.links]
     if rounds != list(range(baseline + 1, spent + 1)):
@@ -2969,6 +3206,20 @@ def resume_machine(
                     contract, root, snapshot.entered, number
                 ),
                 repair_cards=_admitted_repair_selection(machine),
+                decision_closures=_decision_closures(
+                    contract,
+                    root,
+                    frozenset(machine.open_target_ivs) - observation["open_set"],
+                    decided,
+                    analysis,
+                    anchor=partial(
+                        _row_commit,
+                        root,
+                        ledger=ledger_path,
+                        iteration=observation["iteration"],
+                    ),
+                    where=f"O({observation['iteration']})",
+                ),
             )
             if handover is not None:
                 stopped.append(handover)
@@ -2978,11 +3229,22 @@ def resume_machine(
         if where:
             refuse_after_stop(f"target-IV replan {segment.physical}")
             evidence, replan_cards = _target_iv_replan(contract, guard, root, segment)
+            closures = _decision_closures(
+                contract,
+                root,
+                frozenset(machine.open_target_ivs)
+                - frozenset().union(*evidence.card_sources.values()),
+                decided,
+                analysis,
+                anchor=partial(_adding_commit, root, path=segment.physical),
+                where=f"target-IV replan {segment.physical}",
+            )
             try:
                 machine.accept_target_iv_guide(
                     evidence=evidence,
                     target_cards=replan_cards,
                     invocation_interface_cards=frozenset(),
+                    decision_closures=closures,
                 )
             except contract.ContractViolation as error:
                 raise RoundCloseError(
@@ -3036,6 +3298,15 @@ def resume_machine(
             target_ivs = _verification_ivs(
                 guard, verify_text, report, segment.guide_id, aliases
             )
+            closures = _decision_closures(
+                contract,
+                root,
+                frozenset(machine.open_target_ivs) - frozenset(target_ivs),
+                decided,
+                analysis,
+                anchor=partial(_adding_commit, root, path=report),
+                where=f"verification {report}",
+            )
             blocked = machine.accept_verification(
                 contract.VerificationEvidence(
                     report=canonical_ref(report),
@@ -3056,7 +3327,8 @@ def resume_machine(
                         verify_text, corrections
                     ),
                     remeasured_cards=_remeasured_cards(check, selection),
-                )
+                ),
+                decision_closures=closures,
             )
             if blocked is not None:
                 raise RoundCloseError("resume: " + blocked.render())

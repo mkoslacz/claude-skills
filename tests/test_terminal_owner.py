@@ -1963,5 +1963,101 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
 
+class TerminalOwnerLandedDecisionTests(unittest.TestCase):
+    """A target IV a committed decision closed before the terminal, attested at HEAD.
+
+    Asystent's owner ran the public terminal in a worktree at the pre-decision
+    commit `e8f52f7` and cherry-picked its ledger onto main, because the replay
+    refused every state after the decision. The same public terminal now runs on
+    the current checkout, over the account-free owner transport.
+    """
+
+    admission_record = TerminalOwnerTests.admission_record
+    bind_context = TerminalOwnerTests.bind_context
+    codex_fixture = TerminalOwnerTests.codex_fixture
+    claude_fixture = TerminalOwnerTests.claude_fixture
+    fixture_gate = TerminalOwnerTests.fixture_gate
+    refresh_head = TerminalOwnerTests.refresh_head
+    assert_projected = TerminalOwnerTests.assert_projected
+    public_claude_terminal = TerminalOwnerStallTests.public_claude_terminal
+
+    DECISION = "docs/audits/operator-decisions-20260101-1200.md"
+
+    def setUp(self) -> None:
+        # Round 4 of bound 4, IMPL-2 partial and IV-01 carried open at O(1).
+        TerminalOwnerTests.setUp(self)
+        self.result["assessment"] = (
+            "Fixture only: IV-01 closed by the operator's landed decision before "
+            "the terminal; IMPL-2 is partial at the bound; no product success."
+        )
+        self.iv = f"{self.fixture.verification}#IV-01"
+        self.op = f"{self.fixture.fixture.SOURCE}#OP-02"
+
+    def observe_closure(self, *, decided: bool = True) -> str:
+        """Commit the decision, then O(2) recording IV-01 leaving; return HEAD."""
+        if decided:
+            (self.root / self.DECISION).write_text(
+                round_tests.decision_report(
+                    self.iv, git(self.root, "rev-parse", "HEAD")
+                )
+            )
+            self.fixture.commit()
+        row = round_tests._ledger_row(
+            2, 4, "operator decision", {self.op}, {self.iv}, set(), self.fixture.guide
+        )
+        ledger = self.fixture.ledger
+        ledger.write_text(
+            ledger.read_text().replace(
+                "\n\n## A prose section", "\n" + row + "\n\n## A prose section"
+            )
+        )
+        self.fixture.commit()
+        self.refresh_head()
+        return git(self.root, "rev-parse", "HEAD")
+
+    def test_the_public_terminal_attests_the_decision_at_head(self) -> None:
+        head = self.observe_closure()
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual((0, ""), (status, errors))
+        result = json.loads(lines[0])
+        self.assertEqual(
+            ("blocked", "round bound", False, 4, 4, head),
+            (
+                result["state"],
+                result["stop_reason"],
+                result["product_success"],
+                result["spent_rounds"],
+                result["round_bound"],
+                git(self.root, "rev-parse", f"{result['ledger_commit']}^"),
+            ),
+        )
+        targets = self.assert_projected(
+            result, gate_state="blocked (round bound)", next_action=BOUND_NEXT
+        )["target_refs_and_counts"]
+        self.assertEqual(
+            ([self.op], True), (targets["open_refs"], self.iv in targets["refs"])
+        )
+        spec = json.loads(self.context.read_text())
+        machine, summary = subject._subject(spec)
+        self.assertIn(
+            self.DECISION,
+            subject._source_paths(
+                self.root.resolve(), machine, summary, spec["terminal_owner"]
+            ),
+        )
+
+    def test_an_omission_without_its_decision_refuses_before_any_owner(self) -> None:
+        self.observe_closure(decided=False)
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual((1, []), (status, lines))
+        self.assertEqual(
+            "round close blocked: resume: O(2) cardinality/digest does not bind the "
+            "reconstructed canonical set\n",
+            errors,
+        )
+        self.assertFalse((self.records / "calls.json").exists())
+        self.assertFalse(self.output.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
