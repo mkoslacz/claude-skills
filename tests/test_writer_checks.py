@@ -854,13 +854,21 @@ class RuntimeRecordTests(WriterChecksCase):
         owned = self.scratch / "owned.txt"
         owned.write_text("", encoding="utf-8")
         chown = f"EPERM: operation not permitted, chown {str(owned)!r}"
+        # A program's own error carrying a handled refusal as its cause is the
+        # program's failure: the refusal does not explain it.
+        self.ledger = self.scratch / "ledger" / "node-cause.jsonl"
+        wrapped = self.writer(
+            "run",
+            "--family",
+            "cause",
+            "--",
+            "node",
+            "-e",
+            f"try {{ require('fs').chownSync({str(owned)!r}, 0, 0) }} catch (err) {{"
+            " throw new Error('could not hand over the socket', { cause: err }) }",
+        )
+        self.assert_failed_and_family_open(wrapped, "cause")
         cases = (
-            (
-                "cause",
-                "try { require('fs').chownSync(%r, 0, 0) } catch (err) {"
-                " throw new Error('could not hand over the socket', { cause: err }) }",
-                f"[cause]: Error: {chown}",
-            ),
             (
                 "callback",
                 "require('fs').chown(%r, 0, 0, (err) => { if (err) throw err })",
@@ -1014,6 +1022,343 @@ class RecordStructureTests(unittest.TestCase):
                 "a handled, printed refusal before another failure",
                 traceback + eperm + "\n" + traceback + "AssertionError: 2 != 3\n",
                 None,
+            ),
+            (
+                # The d6425093 review: printed with `traceback.print_exc()`, then
+                # `sys.exit` with the program's own failure.
+                "a printed refusal the program's own failure message follows",
+                traceback + eperm + "\nactual product regression: wrong output\n",
+                None,
+            ),
+            (
+                "a printed refusal chain the program's own output follows",
+                traceback
+                + eperm
+                + "\n\nThe above exception was the direct cause of the following"
+                " exception:\n\n"
+                + traceback
+                + eperm
+                + "\nexit status 1: wrong output\n",
+                None,
+            ),
+            (
+                "a refusal the output ends with, as a process that died of it",
+                "starting\n" + traceback + eperm + "\n\n",
+                eperm,
+            ),
+            (
+                "a refusal inside unittest's ERROR block, its summary after it",
+                "E\n"
+                + "=" * 70
+                + "\nERROR: test_kill (T.test_kill)\n"
+                + "-" * 70
+                + "\n"
+                + traceback
+                + eperm
+                + "\n\n"
+                + "-" * 70
+                + "\nRan 1 test in 0.001s\n\nFAILED (errors=1)\n",
+                eperm,
+            ),
+            (
+                "a refusal inside unittest's ERROR block, the test's docstring first",
+                "E\n"
+                + "=" * 70
+                + "\nERROR: test_kill (T.test_kill)\nKills the served child.\n"
+                + "-" * 70
+                + "\n"
+                + traceback
+                + eperm
+                + "\n\n"
+                + "-" * 70
+                + "\nRan 1 test in 0.001s\n\nFAILED (errors=1)\n",
+                eperm,
+            ),
+            (
+                "a printed ERROR line and rule no unittest block opened",
+                "ERROR: could not serve\n"
+                + "-" * 70
+                + "\n"
+                + traceback
+                + eperm
+                + "\nwrong output\n",
+                None,
+            ),
+            (
+                "a block of rules whose header is not unittest's ERROR or FAIL",
+                "=" * 70
+                + "\nNOTE: serving\n"
+                + "-" * 70
+                + "\n"
+                + traceback
+                + eperm
+                + "\nwrong output\n",
+                None,
+            ),
+            (
+                "a unittest block whose rule is past a docstring line",
+                "=" * 70
+                + "\nERROR: test_kill (T.test_kill)\nfirst\nsecond\n"
+                + "-" * 70
+                + "\n"
+                + traceback
+                + eperm
+                + "\nwrong output\n",
+                None,
+            ),
+            (
+                "a refusal printed after unittest's summary rule",
+                ".\n"
+                + "-" * 70
+                + "\nRan 1 test in 0.001s\n\nOK\n"
+                + traceback
+                + eperm
+                + "\nwrong output\n",
+                None,
+            ),
+            (
+                "a refusal inside a pytest section, its summary after it",
+                "=" * 20
+                + " FAILURES "
+                + "=" * 20
+                + "\n"
+                + "_" * 20
+                + " test_kill "
+                + "_" * 20
+                + "\n"
+                + traceback
+                + eperm
+                + "\n"
+                + "=" * 20
+                + " short test summary info "
+                + "=" * 20
+                + "\nFAILED t.py::test_kill - PermissionError: [Errno 1] Op...\n",
+                eperm,
+            ),
+            (
+                "a pytest-shaped title no FAILURES banner opened",
+                "_" * 20
+                + " test_kill "
+                + "_" * 20
+                + "\n"
+                + traceback
+                + eperm
+                + "\nwrong output\n",
+                None,
+            ),
+            (
+                "a refusal inside a pytest section whose title fills the line",
+                "=" * 20
+                + " ERRORS "
+                + "=" * 20
+                + "\n"
+                + "_ ERROR at setup of test_a_very_long_name_that_fills_the_line[p] _"
+                + "\n"
+                + traceback
+                + eperm
+                + "\n"
+                + "=" * 20
+                + " 1 error in 0.02s "
+                + "=" * 20
+                + "\n",
+                eperm,
+            ),
+            (
+                "a refusal in a pytest section after another's captured output",
+                "=" * 20
+                + " FAILURES "
+                + "=" * 20
+                + "\n"
+                + "_" * 20
+                + " test_a "
+                + "_" * 20
+                + "\n    assert served\n"
+                + "-" * 20
+                + " Captured stdout call "
+                + "-" * 20
+                + "\nserving\n"
+                + "_" * 20
+                + " test_kill "
+                + "_" * 20
+                + "\n"
+                + traceback
+                + eperm
+                + "\n"
+                + "=" * 20
+                + " short test summary info "
+                + "=" * 20
+                + "\nFAILED t.py::test_kill - PermissionError: [Errno 1] Op...\n",
+                eperm,
+            ),
+            (
+                "a pytest-shaped title printed after pytest's report ended",
+                "=" * 20
+                + " FAILURES "
+                + "=" * 20
+                + "\n"
+                + "_" * 20
+                + " test_a "
+                + "_" * 20
+                + "\n    assert served\n"
+                + "=" * 20
+                + " 1 failed in 0.02s "
+                + "=" * 20
+                + "\n"
+                + "_" * 20
+                + " teardown "
+                + "_" * 20
+                + "\n"
+                + traceback
+                + eperm
+                + "\nwrong output\n",
+                None,
+            ),
+            (
+                "a refusal logged after a pytest section's own separator",
+                "=" * 20
+                + " FAILURES "
+                + "=" * 20
+                + "\n"
+                + "_" * 20
+                + " test_kill "
+                + "_" * 20
+                + "\n    assert served\n"
+                + "-" * 20
+                + " Captured stderr call "
+                + "-" * 20
+                + "\n"
+                + traceback
+                + eperm
+                + "\nwrong output\n",
+                None,
+            ),
+            (
+                "a refusal chain the output ends with, its first link reported",
+                traceback + "PermissionError: [Errno 1] error while attempting to bind:"
+                " operation not permitted\n\nDuring handling of the above exception,"
+                " another exception occurred:\n\n" + traceback + eperm + "\n",
+                "PermissionError: [Errno 1] error while attempting to bind:"
+                " operation not permitted",
+            ),
+            (
+                "a group of a never-raised refused member, output after it",
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: made (1 sub-exception)\n"
+                "  +-+---------------- 1 ----------------\n"
+                f"    | {eperm}\n"
+                "    +------------------------------------\n"
+                "wrong output\n",
+                None,
+            ),
+            (
+                "a refusal CPython ignored, the output ending with it",
+                "wrong output\nException ignored in atexit callback: <function f>\n"
+                + traceback
+                + eperm
+                + "\n",
+                None,
+            ),
+            (
+                "a refusal a thread died of, its chain and the output ending with it",
+                "wrong output\nException in thread Thread-1 (serve):\n"
+                + traceback
+                + "PermissionError: [Errno 1] error while attempting to bind:"
+                " operation not permitted\n\nDuring handling of the above exception,"
+                " another exception occurred:\n\n" + traceback + eperm + "\n",
+                None,
+            ),
+            (
+                "a group CPython ignored, the output ending with it",
+                "Exception ignored in: <function f>\n"
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: made (1 sub-exception)\n"
+                "  +-+---------------- 1 ----------------\n"
+                f"    | {eperm}\n"
+                "    +------------------------------------\n",
+                None,
+            ),
+            (
+                "a refusal the process died of after one CPython ignored",
+                "Exception ignored in: <function f>\n"
+                + traceback
+                + eperm
+                + "\n"
+                + traceback
+                + "PermissionError: [Errno 1] error while attempting to bind:"
+                " operation not permitted\n",
+                "PermissionError: [Errno 1] error while attempting to bind:"
+                " operation not permitted",
+            ),
+            (
+                "a refusal a finalizer raised at exit, after the exit message",
+                "actual product regression: wrong output\nTraceback (most recent call"
+                ' last):\n  File "/usr/lib/python3.14/weakref.py", line 666, in'
+                " _exitfunc\n    f()\n" + eperm + "\n",
+                None,
+            ),
+            (
+                "a refusal whose first frame is weakref's, no exit finalizer",
+                'Traceback (most recent call last):\n  File "/usr/lib/python3.14/weakref.py",'
+                " line 590, in __call__\n    return info.func()\n" + eperm + "\n",
+                eperm,
+            ),
+            (
+                "a refusal asyncio's handler logged for a task never retrieved",
+                "actual product regression: wrong output\nTask exception was never"
+                " retrieved\nfuture: <Task finished name='Task-2' coro=<kill() done>"
+                " exception=PermissionError(1, 'Operation not permitted')>\n"
+                + traceback
+                + eperm
+                + "\n",
+                None,
+            ),
+            (
+                "a refusal asyncio's handler logged in a callback",
+                "Exception in callback serve()\nhandle: <Handle serve()>\n"
+                + traceback
+                + eperm
+                + "\n",
+                None,
+            ),
+            (
+                "the main thread's refused group straight after a thread's group",
+                "Exception in thread worker:\n"
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: made (1 sub-exception)\n"
+                "  +-+---------------- 1 ----------------\n"
+                f"    | {eperm}\n"
+                "    +------------------------------------\n"
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: made (1 sub-exception)\n"
+                "  +-+---------------- 1 ----------------\n"
+                "    | PermissionError: [Errno 1] error while attempting to bind:"
+                " operation not permitted\n"
+                "    +------------------------------------\n",
+                "PermissionError: [Errno 1] error while attempting to bind:"
+                " operation not permitted",
+            ),
+            (
+                # Its note cannot be told from output printed past a handled
+                # refusal, so a refusal carrying one conservatively fails.
+                "a refusal carrying an exception note",
+                traceback + eperm + "\nwhile signalling the supervisor (pid 1)\n",
+                None,
+            ),
+            (
+                "a refusal logged in pytest's captured log beside its own group",
+                f"E       {eperm}\n\nt.py:2: PermissionError\n"
+                + "-" * 20
+                + " Captured log call "
+                + "-" * 20
+                + "\nERROR    root:t.py:13 refused\n"
+                + traceback
+                + eperm
+                + "\n"
+                + "=" * 20
+                + " 1 failed in 0.02s "
+                + "=" * 20
+                + "\n",
+                eperm,
             ),
             (
                 "a whole refusal traceback an assertion's message quotes",
@@ -1318,14 +1663,27 @@ class RecordStructureTests(unittest.TestCase):
                 None,
             ),
             (
-                "a libuv error in its own cause",
+                # A program's own error is its failure, whatever cause it carries.
+                "a program's own error carrying a libuv cause",
                 uncaught(
                     "Error: could not hand over\n" + own.rstrip() + " {\n"
                     f"  [cause]: Error: {chown}\n"
                     "      at Object.chownSync (node:fs:2132:11) {\n"
                     "    code: 'EPERM'\n  }\n}"
                 ),
-                f"[cause]: Error: {chown}",
+                None,
+            ),
+            (
+                # A cause is never read: whoever raised the wrapper, its own
+                # failure is what the output records.
+                "the runtime's own error carrying a libuv cause",
+                uncaught(
+                    "Error: could not hand over\n" + core.rstrip() + " {\n"
+                    f"  [cause]: Error: {chown}\n"
+                    "      at Object.chownSync (node:fs:2132:11) {\n"
+                    "    code: 'EPERM'\n  }\n}"
+                ),
+                None,
             ),
             (
                 "a libuv error in another property",
@@ -1394,9 +1752,22 @@ class RecordStructureTests(unittest.TestCase):
                 None,
             ),
             (
-                "two uncaught refusals, the first one reported",
+                # Only the print that ends the output is the process's own death.
+                "an uncaught refusal print another print follows",
                 uncaught("Error: kill EPERM\n" + core) + uncaught(listen + "\n" + core),
-                "Error: kill EPERM",
+                listen,
+            ),
+            (
+                "an uncaught refusal print product output follows",
+                uncaught(listen + "\n" + core)
+                + "actual product regression: wrong output\n",
+                None,
+            ),
+            (
+                "a pytest refusal before an uncaught one, the first one reported",
+                f"E       {self.EPERM}\n\nt.py:2: PermissionError\n"
+                + uncaught(listen + "\n" + core),
+                self.EPERM,
             ),
             (
                 "two refused failing tests, the first one reported",
@@ -1643,6 +2014,40 @@ class RecordStructureTests(unittest.TestCase):
             ),
         )
 
+    def test_a_closing_report_is_the_death_only_of_a_process_that_exited_1(
+        self,
+    ) -> None:
+        traceback = 'Traceback (most recent call last):\n  File "t.py", line 1\n'
+        eperm = "PermissionError: [Errno 1] Operation not permitted"
+        closing = traceback + eperm + "\n"
+        framed = (
+            "=" * 20
+            + " FAILURES "
+            + "=" * 20
+            + "\n"
+            + "_" * 20
+            + " test_kill "
+            + "_" * 20
+            + "\n"
+            + closing
+            + "=" * 20
+            + " 1 failed in 0.02s "
+            + "=" * 20
+            + "\n"
+        )
+        for returncode, output, record in (
+            (1, closing, eperm),
+            (-9, closing, None),
+            (2, closing, None),
+            (75, closing, None),
+            (2, framed, eperm),
+            (-15, framed, eperm),
+        ):
+            with self.subTest(returncode=returncode, framed=output == framed):
+                self.assertEqual(
+                    subject.environment_refusal(output, returncode), record
+                )
+
     def test_every_condition_decides_on_its_own(self) -> None:
         for name, output, record in (
             *self.python_cases(),
@@ -1739,6 +2144,86 @@ class CommandLineTests(WriterChecksCase):
                 with subject._locked(self.ledger) as descriptor:
                     events = [event["event"] for event in subject._events(descriptor)]
                 self.assertEqual(events, ["ran", "ran"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root is never refused signal 0 to pid 1")
+    @unittest.skipUnless(shutil.which("node"), "node is not installed here")
+    def test_the_remaining_reviewed_failures_fail_in_a_real_process(self) -> None:
+        # The d6425093 review's two programs, verbatim: a refusal the program
+        # handled and printed before it failed for its own reason. Each exited
+        # 75 and cut its family.
+        programs = (
+            [
+                sys.executable,
+                "-c",
+                'import os,sys,traceback\ntry:\n os.kill(1,0)\nexcept PermissionError:\n traceback.print_exc()\nsys.exit("actual product regression: wrong output")',
+            ],
+            [
+                "node",
+                "-e",
+                "let handled; try { process.kill(1,0) } catch(e) { handled=e }\nconst produced=1; if (produced!==2) throw new Error('actual product regression: produced 1 instead of 2', {cause:handled})",
+            ],
+            # A refusal CPython ignored at exit, and one a thread died of, each
+            # ending the output of a process that failed for its own reason.
+            [
+                sys.executable,
+                "-c",
+                'import atexit,os,sys\natexit.register(lambda: os.kill(1,0))\nsys.exit("actual product regression: wrong output")',
+            ],
+            [
+                sys.executable,
+                "-c",
+                'import os,sys,threading\nprint("wrong output", flush=True)\nt=threading.Thread(target=lambda: os.kill(1,0))\nt.start(); t.join()\nsys.exit(1)',
+            ],
+            # A refusal a finalizer raised at exit, and one asyncio's handler
+            # logged for a task never retrieved, after the program's own failure.
+            [
+                sys.executable,
+                "-c",
+                'import os,sys,weakref\nclass R: pass\nr=R()\nweakref.finalize(r, os.kill, 1, 0)\nsys.exit("actual product regression: wrong output")',
+            ],
+            [
+                sys.executable,
+                "-c",
+                'import asyncio,os,sys\nkept=[]\nasync def kill(): os.kill(1,0)\nasync def main():\n kept.append(asyncio.ensure_future(kill())); await asyncio.sleep(0.05)\nasyncio.run(main())\nsys.exit("actual product regression: wrong output")',
+            ],
+            # A refusal handled and printed by a process a signal then killed:
+            # its exit is not that of a process that died of the refusal.
+            [
+                sys.executable,
+                "-c",
+                "import os,signal,traceback\ntry:\n os.kill(1,0)\nexcept PermissionError:\n traceback.print_exc()\nos.kill(os.getpid(), signal.SIGKILL)",
+            ],
+        )
+        for number, argv in enumerate(programs):
+            # The writer returns the check's own status: SIGKILL's -9 as 247.
+            failed = 247 if "SIGKILL" in argv[-1] else 1
+            with self.subTest(number=number):
+                self.ledger = self.scratch / "ledger" / f"remaining-{number}.jsonl"
+                runner = [sys.executable, str(TOOL), "--ledger", str(self.ledger)]
+                family = ["run", "--family", "product-tests", "--"]
+                exits, statuses = [], []
+                for check in (argv, [sys.executable, "-c", "print('CHECK DID RUN')"]):
+                    completed = subprocess.run(
+                        [*runner, *family, *check],
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                        check=False,
+                    )
+                    exits.append(completed.returncode)
+                    statuses += [
+                        line[:47]
+                        for line in completed.stdout.splitlines()
+                        if line.startswith("writer-check ")
+                    ]
+                self.assertEqual(exits, [failed, 0])
+                self.assertEqual(
+                    statuses,
+                    [
+                        "writer-check failed: family product-tests exite",
+                        "writer-check ran: family product-tests, 1 of 1 ",
+                    ],
+                )
 
 
 class LedgerSafetyTests(WriterChecksCase):

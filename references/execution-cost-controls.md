@@ -21,8 +21,10 @@ Before dispatch, supply `execution_budget` in the existing call/context; both wa
 {"record":"docs/cycle-state/<plan stem>-ledger-YYYYMMDD-HHMM.md","feedback":"initial","kind":"planned","cycle":0,"dispatch":"attempt1-wave1"}
 ```
 
-`feedback` is `initial` only before this guide's first verification, otherwise the same exact
-verification head admitted by repair-preflight. `kind` is `planned`, `hunt`, `repair`, or
+`feedback` is the execution feedback: `initial` before the First guide's first verification; a
+target-IV replan guide's first pass is fed by its replan source verification; any later pass by
+this guide's own exact verification head admitted by repair-preflight. It is never the report's
+previous verification-chain head (`report-draft-preflight.md`). `kind` is `planned`, `hunt`, `repair`, or
 `integration`; extra cycles start at 1. The request is launch input, not a state store.
 The record is the live ledger that `round_close.py ledger-init` created and the package commit
 carries (`package-intake.md`). With a real `Parent cycle` and no committed ledger, stop

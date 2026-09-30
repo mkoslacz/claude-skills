@@ -488,15 +488,31 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   A quoted signature, a mocked Node EPERM object and mocha/vitest/jest output stay the check's
   failure. See the
   [repair record](docs/diagnostics/20260929-2005-quoted-refusals-and-decisions-before-terminal.md).
-  It pends only when **every** record read at those places is a refusal. It also reads a group
-  member CPython never raised, and counts an unreadable failing-tests entry as a failure. These
-  are not records: progress rows, TODO/SKIP (a `# reason` after Node's own duration), TAP
-  `subtestsFailed`, a never-started `cancelledByParent`, a nested group's own record, and the
-  root of a never-raised member's chain (its last link is read). When the reader reads both records, the check's failure stands, family
-  open: a handled, printed refusal before an assertion, an assertion quoting a whole refusal
-  traceback, another test's failure beside a refusal, a Python chain onto a refusal. A failure
-  that prints no record (runner tallies, bare messages) still pends beside a refusal; see the
-  [residual repair](docs/diagnostics/20260930-0007-a-refusal-must-be-the-only-failure-record.md).
+  It pends only when **every** record read at those places is a refusal, and a refusal counts
+  only as the runtime or runner reports it: a unittest `ERROR:`/`FAIL:` block (a docstring line
+  allowed), a section under pytest's `FAILURES`/`ERRORS` banner or an `E` line, a `node --test`
+  entry or point, or the report that ends the output of a process that exited 1 (it died of it) —
+  never one CPython says it ignored, a thread died of, a `weakref` finalizer raised at exit or
+  asyncio's handler logged, never after a signal. A refusal a program
+  handled and printed (`print_exc`, a logger) before failing its own way is no refusal, and an
+  error's `[cause]` is never read. It also reads a group member CPython never raised and counts an
+  unreadable failing-tests entry as a failure. Not records: progress rows, TODO/SKIP (a `# reason` after Node's own duration), TAP
+  `subtestsFailed`, a never-started `cancelledByParent`, a nested group's own record, a never-raised
+  member's chain root. See the
+  [residual repair](docs/diagnostics/20260930-0007-a-refusal-must-be-the-only-failure-record.md) and
+  the [attribution repair](docs/diagnostics/20260930-1026-attributed-refusals-and-chain-head-correction.md).
+- An implementation report's Source second member and `Previous verification-chain head` name its
+  own guide's chain head (`none` while the guide has no verification, a target-IV replan's first
+  pass included; a pre-admission-blocked head is read from its Handoff Source);
+  `Verification feedback` is the execution feedback (the replan source on that first pass).
+  `report_preflight.chain_head_errors` reads committed verifications only, as `progress` reads
+  them, refuses a forked chain and an attempt the chain moved past, binds a re-measured report to
+  its first verification and trusts a `## Superseded report` claim only once proven. It runs in `preflight --root`, publication, `--before-verifier`, `codex_thread`
+  readiness and `context_packet.py protected-payload` for every `/impl-verify` payload, and
+  `inner_redispatch` feeds a replan guide's later passes by its own head. A committed wrong head is
+  corrected by `round_close.py correct-head`: a same-attempt successor changing only that head to
+  the one the chain reads, refused once one exists, committed or not; `_guide_links` and progress read the attempt through it, with the same
+  round, cost and outcomes. See the attribution repair.
 - A stop the ledger replay itself returns (a stall) is terminal truth: `resume` keeps the machine
   BLOCKED with that reason (`stop_reason`, `next_attempt: null`), refuses any observation, round,
   replan or implementation report after it, and `round_close.py terminal` attests it as that stop —

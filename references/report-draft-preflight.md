@@ -23,7 +23,7 @@ structured `fields`, or a table with `columns` and `rows`. `handoff` supplies on
 Verification facts also supply `source_reports`, the current guide's exact ordered source roots;
 for a raw draft, repeat `preflight --source-report <path>` with that tuple. Historical provenance
 belongs in a separate field. The author obtains roots from the original guide; the checker binds
-these supplied values and does not infer ancestry. Optional `admission` is the code-owned producer
+these supplied values and infers no other ancestry (see `## Previous head and execution feedback`). Optional `admission` is the code-owned producer
 object; optional `cost` supplies runtime inputs (`artifact_commit`, `events`, `local`, optional
 `native`), never a hand-typed digest or cost total. The skill's report template still defines the
 required semantic sections; assembly invents none.
@@ -127,6 +127,45 @@ protected admission still checks independence, runtime, ownership and native lau
 For a protected `codex_thread.py` implementation verifier, set the launch context's
 `before_verifier` to this existing readiness file. The dispatcher derives the current report
 from its bound original source tuple and repeats the same check before starting a thread.
+
+## Previous head and execution feedback
+
+An implementation report's Source second member and its Summary `Previous verification-chain head`
+name its own guide's verification-chain head: `none` while that guide has no verification — a
+target-IV replan guide's first pass included — else the head a repair was admitted from, a
+pre-admission-blocked verification included (its Handoff `- Source:` carries its lineage).
+`Verification feedback` records the execution feedback the writers ran with
+(`execution-cost-controls.md`): on a replan guide's first pass that is the replan source
+verification, which is never the head.
+
+`report_preflight.chain_head_errors` reads the guide's verifications committed at HEAD as `progress`
+reads them (a staged one is not history; an unborn branch has none). More than one chain tip
+refuses. Otherwise the first verification that names the report fixes its head — a re-measurement
+names the report again after it and changes nothing — and before one does, the tip does, provided
+the attempt is newer than it: an attempt no verification names, at or before the tip, is one the
+chain moved past and refuses. A `## Superseded report` claim counts only once proven: a committed
+report of the same guide and attempt that no other report, committed, written or staged, already
+replaces, and a head correction only to the head this rule reads.
+It runs in `preflight --root` (draft, publication, `--before-verifier`), in the readiness check a
+`codex_thread` verifier repeats, and in `context_packet.py protected-payload` for every
+`/impl-verify <guide> <report>` payload, which each protected verifier route builds. Any other value
+refuses before a report is written or a verifier starts.
+
+A committed report that named a wrong head is corrected, never rewritten, by its same-attempt
+successor:
+
+```text
+python3 <resolved-toolkit>/tools/round_close.py correct-head --root <target> --report <committed-implementation-report> --output <same-guide-report-name-with-a-later-stamp>
+```
+
+It writes, and never stages or commits, the report byte for byte with only that head corrected
+and a `## Superseded report` section naming the original. Resume, repair-preflight, progress and
+the terminal read the attempt through that successor: the same cards, result commit, round, cost
+and outcomes; no new round, no verified card. A second successor, one changing any other byte or
+naming another head still refuses, and `correct-head` refuses an original already corrected
+(committed, written or staged) or one the chain moved past.
+Commit it through the target's own staged gate. The successor keeps the original's Handoff `Next`
+byte for byte; a later verification is given the successor, which the original's refusal names.
 
 ## Evidence-only repair
 

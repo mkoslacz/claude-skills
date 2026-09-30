@@ -278,6 +278,9 @@ def admit(
             raise InnerRedispatchError("INNER_REDISPATCH: feedback is not committed")
     from tools import round_close
 
+    # A guide's own verification head feeds its later passes; a target-IV
+    # replan guide's first pass is fed by its replan source instead.
+    own_head = False
     if feedback != "initial":
         feedback_text = _git(root, "show", f"HEAD:{feedback}")
         source = round_close.BACKTICKED.findall(
@@ -305,6 +308,9 @@ def admit(
             round_close._refuse_verification_successor(root, str(feedback))
         except ValueError as error:
             raise InnerRedispatchError(str(error)) from error
+        own_head = round_close.canonical_ref(source[0]) == round_close.canonical_ref(
+            guide_path
+        )
     kind, cycle, dispatch = request["kind"], request["cycle"], request["dispatch"]
     if kind not in KINDS or type(cycle) is not int or cycle < 0:
         raise InnerRedispatchError("INNER_REDISPATCH: invalid dispatch kind or cycle")
@@ -345,7 +351,9 @@ def admit(
             sources = round_close.BACKTICKED.findall(
                 round_close._field(guide_text, "Source") or ""
             )
-            if feedback == "initial" or not _feedback_source(sources, feedback):
+            if feedback == "initial" or not (
+                own_head or _feedback_source(sources, feedback)
+            ):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: another guide cannot restart this cycle; require the admitted verification replan"
                 )

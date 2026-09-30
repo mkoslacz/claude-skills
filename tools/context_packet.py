@@ -1221,6 +1221,25 @@ def protected_payload(
         Path(exact["root"]), str(exact["expected_base"])
     )
     _require_clean(root)
+    tokens = str(exact["instruction"]).split()
+    if tokens[:1] == ["/impl-verify"] and len(tokens) == 3:
+        # Every route to a verifier builds this payload: none starts on a report
+        # whose previous head is not its own guide's (a replan source there is
+        # execution feedback), which resume would refuse after the paid run.
+        from tools import report_preflight
+
+        report = tokens[2]
+        errors = report_preflight.chain_head_errors(
+            _blob_at(root, str(exact["expected_base"]), report).decode("utf-8"),
+            root=root,
+            artifact_path=report,
+        )
+        if errors:
+            _refuse(
+                "PROTECTED_CHAIN_HEAD_INVALID: " + "; ".join(errors),
+                (report,),
+                blocking=True,
+            )
     toolkit = Path(str(exact["toolkit_root"]))
     prefix = full_worker_prefix(toolkit)
     source_rows: list[dict[str, Any]] = []

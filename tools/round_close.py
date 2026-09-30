@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import fnmatch
 import hashlib
 import importlib.util
 import json
@@ -2587,6 +2588,400 @@ def _entering_accounting(
 IMPL_GUIDE_NAME = re.compile(r"-impl-guide-\d{8}-\d{4}\.md$")
 
 
+IMPLEMENTATION_REPORT_PATTERNS = (
+    "docs/impl-guides/*-impl-report-*.md",
+    "docs/plumbrule/impl-guides/*-impl-report-*.md",
+)
+VERIFICATION_REPORT_PATTERNS = (
+    "docs/impl-guides/*-verify-report-*.md",
+    "docs/plumbrule/impl-guides/*-verify-report-*.md",
+)
+SUPERSEDES = re.compile(r"This report supersedes `([^`]+)`")
+SUPERSEDED_HEADING = "## Superseded report"
+# The two cells a previous-head correction may change, masked for comparison.
+_HEAD_SOURCE_LINE = re.compile(
+    r"^(\*\*Source:\*\* `[^`\n]+`), `[^`\n]+`$", re.MULTILINE
+)
+_HEAD_FIELD_LINE = re.compile(
+    r"^(- \*\*Previous verification-chain head:\*\*) .*$", re.MULTILINE
+)
+
+
+def superseded_report(text: str) -> str | None:
+    """The earlier report of the same attempt this one explicitly replaces."""
+    section = report_preflight._section(
+        report_preflight._visible(text), SUPERSEDED_HEADING
+    )
+    declaration = SUPERSEDES.search("\n".join(section))
+    return declaration[1] if declaration is not None else None
+
+
+def head_correction(old: str, new: str) -> bool:
+    """`new` restates `old`, changing only its previous verification-chain head.
+
+    Its standalone Source's second member and its Summary field may differ and
+    it adds the `## Superseded report` section; every other byte is the same,
+    so the attempt — guide, cards, result commit, round, evidence — is one.
+    """
+
+    def masked(text: str) -> str:
+        lines = text.splitlines()
+        if SUPERSEDED_HEADING in lines:
+            start = lines.index(SUPERSEDED_HEADING)
+            end = next(
+                (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+                len(lines),
+            )
+            # The section declares the replacement and carries nothing else.
+            body = [line for line in lines[start + 1 : end] if line.strip()]
+            if len(body) != 1 or SUPERSEDES.search(body[0]) is None:
+                return ""
+            lines = lines[:start] + lines[end:]
+        text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines).strip() + "\n")
+        text, sources = _HEAD_SOURCE_LINE.subn(r"\1, `HEAD`", text)
+        return _HEAD_FIELD_LINE.sub(r"\1 HEAD", text) if sources == 1 else ""
+
+    before, after = masked(old), masked(new)
+    return bool(before) and before == after and SUPERSEDED_HEADING not in old
+
+
+def _head_texts(root: Path, patterns: Sequence[str]) -> dict[str, str]:
+    """Every report matching ``patterns`` in HEAD's own tree, read there.
+
+    A path staged but not committed is not history: it is neither listed nor
+    read, as an untracked one is not; an unborn branch has none. One
+    `cat-file --batch` reads them all.
+    """
+    probe = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", "-q", "HEAD^{commit}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if probe.returncode == 1:
+        return {}  # an unborn branch: nothing is committed yet
+    if probe.returncode:
+        raise RoundCloseError(f"preflight: {root} has no readable Git history")
+    head = probe.stdout.strip()
+    folders = sorted({pattern.rpartition("/")[0] for pattern in patterns})
+    listed = run_step(
+        "resume/head-tree",
+        [
+            "git",
+            "-C",
+            str(root),
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            head,
+            "--",
+            *folders,
+        ],
+    )
+    paths = sorted(
+        path
+        for path in listed.split("\0")
+        if path and any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
+    )
+    if not paths:
+        return {}
+    batch = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "--batch"],
+        input="".join(f"{head}:{path}\n" for path in paths).encode("utf-8"),
+        capture_output=True,
+        check=False,
+    )
+    if batch.returncode:
+        raise RoundCloseError(
+            f"resume/committed-report: reports are unavailable at {head}"
+        )
+    texts: dict[str, str] = {}
+    offset = 0
+    for path in paths:
+        header_end = batch.stdout.index(b"\n", offset)
+        fields = batch.stdout[offset:header_end].split()
+        if len(fields) != 3 or fields[1] != b"blob":
+            raise RoundCloseError(
+                f"resume/committed-report: {path} is unavailable at {head}"
+            )
+        size = int(fields[2])
+        texts[path] = batch.stdout[header_end + 1 : header_end + 1 + size].decode(
+            "utf-8"
+        )
+        offset = header_end + 1 + size + 1
+    return texts
+
+
+def _attempt_report(
+    root: Path, named: str, *, guide_id: str, previous: str | None
+) -> tuple[str, str]:
+    """The implementation report that stands for the attempt a verification names.
+
+    The named report itself when its Source is `[guide, previous head]`. When it
+    named a wrong previous head, its committed same-attempt successor that
+    corrects only that head to the verification's own (`head_correction`). No
+    successor, several, a cycle, or one changing anything else still refuses.
+    """
+    expected = [guide_id, canonical_ref(previous or "none")]
+    path, text = _committed_text(root, named)
+    reports: dict[str, str] | None = None
+    seen = {canonical_ref(path)}
+    while [
+        canonical_ref(entry)
+        for entry in BACKTICKED.findall(_field(text, "Source") or "")
+    ] != expected:
+        if reports is None:
+            reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
+        successors = [
+            candidate
+            for candidate, candidate_text in reports.items()
+            if canonical_ref(superseded_report(candidate_text) or "")
+            == canonical_ref(path)
+        ]
+        if not successors:
+            raise RoundCloseError(
+                "resume: implementation guide or feedback differs from verification"
+            )
+        if len(successors) > 1:
+            raise RoundCloseError(
+                f"resume: {path} has more than one superseding report"
+            )
+        successor = successors[0]
+        if canonical_ref(successor) in seen:
+            raise RoundCloseError("resume: cyclic implementation report supersession")
+        if _stamp(successor) <= _stamp(path) or not head_correction(
+            text, reports[successor]
+        ):
+            raise RoundCloseError(
+                f"resume: {successor} changes more of {path} than its previous "
+                "verification-chain head"
+            )
+        seen.add(canonical_ref(successor))
+        path, text = successor, reports[successor]
+    return path, text
+
+
+def _declared_successors(
+    root: Path, old: str, *, besides: str | None = None
+) -> list[str]:
+    """Every report, committed or on disk, whose `## Superseded report` names ``old``.
+
+    A successor written or staged and not yet committed counts: a second one
+    must be refused before it can be committed beside it.
+    """
+    texts = dict(_head_texts(root, IMPLEMENTATION_REPORT_PATTERNS))
+    for pattern in IMPLEMENTATION_REPORT_PATTERNS:
+        for file in sorted(root.glob(pattern)):
+            if file.is_file() and not file.is_symlink():
+                texts[file.relative_to(root).as_posix()] = file.read_text(
+                    encoding="utf-8", errors="replace"
+                )
+    skip = canonical_ref(besides) if besides else None
+    return sorted(
+        path
+        for path, text in texts.items()
+        if canonical_ref(path) != skip
+        and canonical_ref(superseded_report(text) or "") == canonical_ref(old)
+    )
+
+
+def attempt_lineage(root: Path, text: str, report: str) -> list[str]:
+    """The committed reports ``report`` replaces as the same attempt, nearest first.
+
+    A report's own `## Superseded report` claim is read only once proven: the
+    report it names is an earlier committed implementation report of the same
+    attempt (`_same_attempt`) that no other report, committed or on disk,
+    already replaces. Anything else refuses; each step back is earlier, so the
+    walk ends.
+    """
+    declared = superseded_report(text)
+    if declared is None:
+        return []
+    reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
+    by_identity = {canonical_ref(path): path for path in reports}
+    lineage: list[str] = []
+    current, current_text = report, text
+    while declared is not None:
+        old = by_identity.get(canonical_ref(declared))
+        if old is None:
+            raise RoundCloseError(
+                f"supersession: {current} supersedes `{declared}`, which is no "
+                "committed implementation report"
+            )
+        if _stamp(old) >= _stamp(current):
+            raise RoundCloseError(
+                f"progress/supersession: {current} names an unavailable or non-earlier report"
+            )
+        _same_attempt(
+            old, current, {old: reports[old], current: current_text}, root=root
+        )
+        others = _declared_successors(root, old, besides=current)
+        if others:
+            raise RoundCloseError(
+                f"supersession: {old} is already superseded by {others[0]}"
+            )
+        lineage.append(old)
+        current, current_text = old, reports[old]
+        declared = superseded_report(current_text)
+    return lineage
+
+
+def committed_successor(root: Path, report: str) -> str | None:
+    """The committed report that explicitly replaces ``report``, if one does."""
+    replacing = sorted(
+        path
+        for path, text in _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS).items()
+        if canonical_ref(superseded_report(text) or "") == canonical_ref(report)
+    )
+    return replacing[0] if replacing else None
+
+
+LIFECYCLE_MARKDOWN = ("docs/impl-guides/*.md", "docs/plumbrule/impl-guides/*.md")
+
+
+def expected_previous_head(
+    root: Path, *, guide: str, report: str, lineage: Sequence[str] = ()
+) -> str | None:
+    """The previous verification-chain head an implementation report must name.
+
+    Its own guide's chain decides, never a replan source or any other execution
+    feedback, read from HEAD as `progress` reads it: a verification is a report
+    its content or name makes one, belonging to the first guide it links, with
+    `_previous_head` and `_named_attempts`. A chain with more than one tip
+    refuses. Otherwise the first verification of this attempt (the report or
+    one it provably replaces, `attempt_lineage`) recorded it — a
+    re-measurement's own previous head is that verification, never the
+    attempt's. Before one does, the tip, provided the attempt is newer than it:
+    `None` while the guide has no verification, a target-IV replan guide's
+    first pass included. An attempt no verification names, older than the tip,
+    is one the chain moved past and refuses. A path is returned as its
+    repository names it.
+    """
+    guide_id = canonical_ref(guide)
+    attempt = {canonical_ref(report), *(canonical_ref(path) for path in lineage)}
+    texts = _head_texts(root, LIFECYCLE_MARKDOWN)
+    physical = {canonical_ref(path): path for path in texts}
+    guides = {
+        identity
+        for identity, path in physical.items()
+        if CARD_HEADING.search(_unfenced(texts[path]))
+    } | {guide_id}
+    own: dict[str, str | None] = {}
+    naming: dict[str, str | None] = {}
+    for identity, path in physical.items():
+        text = texts[path]
+        visible = _unfenced(text)
+        if identity in guides or not (
+            CARD_VERIFICATION.search(visible)
+            or (not CARD_RESULTS.search(visible) and _role(path) == "verify-report")
+        ):
+            continue
+        owner = next(
+            (
+                canonical_ref(link.partition("#")[0])
+                for link in _report_guide_links(text)
+                if canonical_ref(link.partition("#")[0]) in guides
+            ),
+            None,
+        )
+        if owner != guide_id:
+            continue
+        own[identity] = _previous_head(text)
+        if _named_attempts(text) & attempt:
+            naming[identity] = own[identity]
+    tips = sorted(set(own) - {head for head in own.values() if head})
+    if len(tips) > 1:
+        raise RoundCloseError(
+            f"preflight: {guide} has more than one verification-chain head: "
+            + ", ".join(sorted(physical[tip] for tip in tips))
+        )
+    if naming:
+        first = {
+            previous
+            for identity, previous in naming.items()
+            if own[identity] not in naming
+        }
+        if len(first) != 1:
+            raise RoundCloseError(
+                f"preflight: verifications of {guide} name {report} with different previous heads"
+            )
+        previous = first.pop()
+        return physical.get(previous, previous) if previous else None
+    if not tips:
+        return None
+    tip = physical[tips[0]]
+    born = [stamp for stamp in (_stamp(path) for path in (report, *lineage)) if stamp]
+    if born and _stamp(tip) and _stamp(tip) >= min(born):
+        raise RoundCloseError(
+            f"preflight: no verification names {report}, and its guide's chain head "
+            f"{tip} is not older than it: the chain moved past this attempt"
+        )
+    return tip
+
+
+def correct_head(*, root: Path, report: str, output: Path) -> dict[str, Any]:
+    """Write the same-attempt successor that corrects only a previous head.
+
+    ``report`` is a committed implementation report whose standalone Source and
+    Summary name a wrong previous verification-chain head — a replan source
+    written where its guide's own head belongs. The successor at ``output``
+    (the same guide's report name, a later stamp) restates it byte for byte
+    with that head corrected to `expected_previous_head` and a
+    `## Superseded report` section; it is the same attempt, never new cost, and
+    it changes no outcome. It is written, never staged or committed.
+    """
+
+    root = root.resolve()
+    old, text = _committed_text(root, report)
+    sources = BACKTICKED.findall(_field(text, "Source") or "")
+    if len(sources) != 2 or superseded_report(text) is not None:
+        raise RoundCloseError(
+            "correct-head: needs one implementation report that supersedes none"
+        )
+    replacing = _declared_successors(root, old)
+    if replacing:
+        raise RoundCloseError(f"correct-head: {replacing[0]} already supersedes {old}")
+    new = output.resolve().relative_to(root).as_posix()
+    if (
+        Path(new).parent != Path(old).parent
+        or _role(new) != "impl-report"
+        or _stamp(new) <= _stamp(old)
+        or not Path(new).name.startswith(Path(old).name.rpartition("-impl-report-")[0])
+    ):
+        raise RoundCloseError(
+            "correct-head: the successor is the same guide's report with a later stamp"
+        )
+    head = expected_previous_head(root, guide=sources[0], report=old)
+    if canonical_ref(head or "none") == canonical_ref(sources[1]):
+        raise RoundCloseError(f"correct-head: {old} already names its previous head")
+    value = f"`{head}`" if head else "`none`"
+    corrected, count = _HEAD_SOURCE_LINE.subn(rf"\1, {value}", text)
+    corrected = _HEAD_FIELD_LINE.sub(rf"\1 {value}", corrected)
+    corrected = (
+        corrected.rstrip("\n")
+        + f"\n\n{SUPERSEDED_HEADING}\n\nThis report supersedes `{old}` for the same "
+        "delivery round and the same attempted card subset. It corrects only its "
+        f"previous verification-chain head to {value}, its guide's own head; "
+        "the execution feedback it records is unchanged.\n"
+    )
+    if count != 1 or not head_correction(text, corrected):
+        raise RoundCloseError("correct-head: the report's Source line is not exact")
+    # Every other byte is the committed report's, published through its own
+    # preflight; the target's staged gate reads the successor on commit.
+    errors = report_preflight.chain_head_errors(corrected, root=root, artifact_path=new)
+    if errors:
+        raise RoundCloseError("correct-head/preflight: " + "; ".join(errors))
+    _write_exclusive(root / new, corrected, step="correct-head")
+    return {
+        "schema": "round-close-head-correction-v1",
+        "supersedes": old,
+        "report": new,
+        "previous_head": head,
+        "committed": False,
+    }
+
+
 @dataclass(frozen=True)
 class _GuideSegment:
     """One guide of a Goal package's delivery and the attempts it completed."""
@@ -2632,15 +3027,9 @@ def _guide_links(
             raise RoundCloseError(
                 "resume: previous verification head differs from Source tuple"
             )
-        impl_path, impl_text = _committed_text(root, source[1])
-        impl_sources = BACKTICKED.findall(_field(impl_text, "Source") or "")
-        if [canonical_ref(p) for p in impl_sources] != [
-            guide_id,
-            canonical_ref(previous or "none"),
-        ]:
-            raise RoundCloseError(
-                "resume: implementation guide or feedback differs from verification"
-            )
+        impl_path, impl_text = _attempt_report(
+            root, source[1], guide_id=guide_id, previous=previous
+        )
         if _resume_package_tuple(impl_text) != package:
             raise RoundCloseError(
                 "resume: implementation belongs to another Goal package"
@@ -3610,55 +3999,104 @@ def _report_texts(root: Path, paths: Sequence[str]) -> dict[str, str]:
     return {path: (root / path).read_text(encoding="utf-8") for path in paths}
 
 
-def _implementation_attempt_reports(
-    paths: Sequence[str], texts: Mapping[str, str]
-) -> list[str]:
-    """An explicit same-attempt replacement is a report revision, never new cost."""
-    by_identity = {canonical_ref(path): path for path in paths}
-    replaced: set[str] = set()
-    for path in paths:
-        section = report_preflight._section(
-            report_preflight._visible(texts[path]), "## Superseded report"
+def _same_attempt(
+    old: str, path: str, texts: Mapping[str, str], *, root: Path | None = None
+) -> None:
+    """Refuse unless ``path`` restates ``old`` as the same attempt.
+
+    A same-attempt replacement is a report revision, never new cost. It keeps
+    the attempted cards, result commit, delivery round and Source tuple, or it
+    is a `head_correction`: the same bytes with only its previous
+    verification-chain head corrected — with ``root``, to the head
+    `expected_previous_head` reads for ``old``'s attempt, as resume requires.
+    """
+
+    def cards(report: str) -> set[str]:
+        return {canonical_ref(ref) for ref in CARD_REF_ROW.findall(texts[report])}
+
+    def result(report: str) -> str | None:
+        return _field(texts[report], RESULT_COMMIT_LABEL)
+
+    def source(report: str) -> list[str]:
+        return [
+            canonical_ref(ref)
+            for ref in BACKTICKED.findall(_field(texts[report], "Source") or "")
+        ]
+
+    rounds = [DELIVERY_ROUND_FIELD.search(texts[report]) for report in (old, path)]
+    if (
+        root is not None
+        and source(old) != source(path)
+        and len(source(old)) == 2
+        and head_correction(texts[old], texts[path])
+    ):
+        try:
+            expected = expected_previous_head(
+                root,
+                guide=BACKTICKED.findall(_field(texts[old], "Source") or "")[0],
+                report=old,
+            )
+        except RoundCloseError as error:
+            raise RoundCloseError(
+                f"progress/supersession: {path} corrects the head of {old}: {error}"
+            ) from error
+        if canonical_ref(expected or "none") != source(path)[1]:
+            raise RoundCloseError(
+                f"progress/supersession: {path} corrects the previous head of "
+                f"{old} to another than its guide's own, `{expected or 'none'}`"
+            )
+    if (
+        cards(old) != cards(path)
+        or not cards(old)
+        or result(old) != result(path)
+        or (not result(old) and (rounds[0] is None or rounds[1] is None))
+        or (
+            source(old) != source(path) and not head_correction(texts[old], texts[path])
         )
-        declaration = re.search(r"This report supersedes `([^`]+)`", "\n".join(section))
-        if declaration is None:
+        or (
+            rounds[0] is not None
+            and rounds[1] is not None
+            and rounds[0].groups() != rounds[1].groups()
+        )
+    ):
+        raise RoundCloseError(
+            f"progress/supersession: {path} changes the attempted cards, result commit or delivery round"
+        )
+
+
+def _attempt_successors(
+    paths: Sequence[str], texts: Mapping[str, str], *, root: Path | None = None
+) -> dict[str, str]:
+    """Each explicitly replaced report of one attempt mapped to its replacement.
+
+    Each replacement is the same attempt (`_same_attempt`), later than the
+    report it replaces; one report has at most one replacement.
+    """
+    by_identity = {canonical_ref(path): path for path in paths}
+    successors: dict[str, str] = {}
+    for path in paths:
+        declared = superseded_report(texts[path])
+        if declared is None:
             continue
-        old = by_identity.get(canonical_ref(declaration[1]))
+        old = by_identity.get(canonical_ref(declared))
         if old is None or old == path or _stamp(old) >= _stamp(path):
             raise RoundCloseError(
                 f"progress/supersession: {path} names an unavailable or non-earlier report"
             )
-
-        def cards(report: str) -> set[str]:
-            return {canonical_ref(ref) for ref in CARD_REF_ROW.findall(texts[report])}
-
-        def result(report: str) -> str | None:
-            return _field(texts[report], RESULT_COMMIT_LABEL)
-
-        rounds = [DELIVERY_ROUND_FIELD.search(texts[report]) for report in (old, path)]
-        if (
-            cards(old) != cards(path)
-            or not cards(old)
-            or result(old) != result(path)
-            or (not result(old) and (rounds[0] is None or rounds[1] is None))
-            or [
-                canonical_ref(ref)
-                for ref in BACKTICKED.findall(_field(texts[old], "Source") or "")
-            ]
-            != [
-                canonical_ref(ref)
-                for ref in BACKTICKED.findall(_field(texts[path], "Source") or "")
-            ]
-            or (
-                rounds[0] is not None
-                and rounds[1] is not None
-                and rounds[0].groups() != rounds[1].groups()
-            )
-        ):
+        if old in successors:
             raise RoundCloseError(
-                f"progress/supersession: {path} changes the attempted cards, result commit or delivery round"
+                f"progress/supersession: {old} has more than one superseding report"
             )
-        replaced.add(old)
+        _same_attempt(old, path, texts, root=root)
+        successors[old] = path
+    return successors
+
+
+def _implementation_attempt_reports(
+    paths: Sequence[str], texts: Mapping[str, str]
+) -> list[str]:
+    """One report per attempt: every replaced report dropped for its replacement."""
+    replaced = _attempt_successors(paths, texts)
     return [path for path in paths if path not in replaced]
 
 
@@ -4155,7 +4593,8 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
     chain = _progress_chain(root, guide, text)
     impl_reports, verify_reports = chain.impl_reports, chain.verify_reports
     texts = chain.texts
-    impl_reports = _implementation_attempt_reports(impl_reports, texts)
+    successors = _attempt_successors(impl_reports, texts, root=root)
+    impl_reports = [path for path in impl_reports if path not in successors]
     chain_head = chain.head
 
     cards = CARD_HEADING.findall(text)
@@ -4216,8 +4655,12 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         )
     report_rounds: dict[str, int] = {}
     completed: set[str] = set()
+    replacement = {canonical_ref(old): new for old, new in successors.items()}
     for check in verify_reports:
-        linked = _named_attempts(texts[check])
+        linked = set(_named_attempts(texts[check]))
+        # A verification names the attempt; a replacement stands for it.
+        while linked & set(replacement):
+            linked = {canonical_ref(replacement.get(ref, ref)) for ref in linked}
         number = DELIVERY_ROUND_FIELD.search(texts[check])
         for report in impl_reports:
             if canonical_ref(report) in linked:
@@ -4741,6 +5184,14 @@ def _parser() -> argparse.ArgumentParser:
     continuation.add_argument("--verification", required=True)
     continuation.add_argument("--ledger", type=Path, required=True)
 
+    correction = commands.add_parser(
+        "correct-head",
+        help="write the same-attempt successor correcting only a previous head",
+    )
+    correction.add_argument("--root", type=Path, default=Path("."))
+    correction.add_argument("--report", required=True)
+    correction.add_argument("--output", type=Path, required=True)
+
     terminal = commands.add_parser(
         "terminal", help="launch/receive the independent protected terminal owner"
     )
@@ -4931,6 +5382,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 guide=args.guide,
                 verification=args.verification,
                 ledger=args.ledger,
+            )
+        elif args.command == "correct-head":
+            result = correct_head(
+                root=args.root, report=args.report, output=args.output
             )
         elif args.command == "terminal":
             from tools import terminal_owner

@@ -674,6 +674,67 @@ class InnerRedispatchTests(RedispatchFixture):
         self.assertEqual(result["used"], 0)
         self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
 
+    def test_a_replan_guides_later_pass_is_fed_by_its_own_head(self) -> None:
+        # F-01: the replan source feeds the first pass only; the guide's own
+        # verification head feeds every later one, and `initial` never does.
+        folder = self.root / "docs" / "plumbrule" / "impl-guides"
+        folder.mkdir(parents=True)
+        table = "\n\n## Card verification\n\n| Card | Status |\n|---|---|\n"
+        source = folder / "prior-verify-report-20260926-1200.md"
+        source.write_text(
+            "**Source:** `docs/impl-guides/old-guide.md`, `docs/impl-guides/impl.md`, "
+            "`none`" + table + "| docs/impl-guides/old-guide.md#IMPL-1 | verified |\n"
+        )
+        guide = folder / "replan-guide.md"
+        guide.write_text(
+            "**Source:** `docs/impl-guides/prior-verify-report-20260926-1200.md`\n"
+            + self.guide.read_text()
+        )
+        (self.root / "cycle.md").write_text(
+            "# Cycle\n\n**First guide:** `docs/impl-guides/old-guide.md`\n"
+        )
+        self.commit()
+        replan = source.relative_to(self.root).as_posix()
+        budget.admit(
+            root=self.root,
+            guide=guide,
+            wave=1,
+            agents=["Agent 1"],
+            request=self.request(feedback=replan),
+        )
+        own = folder / "replan-guide-verify-report-20260926-1400.md"
+        own.write_text(
+            "**Source:** `docs/plumbrule/impl-guides/replan-guide.md`, "
+            "`docs/plumbrule/impl-guides/replan-guide-impl-report-20260926-1300.md`, "
+            "`none`" + table + "| docs/plumbrule/impl-guides/replan-guide.md#IMPL-1 "
+            "| partial |\n"
+        )
+        self.commit()
+        head = own.relative_to(self.root).as_posix()
+        admitted = budget.admit(
+            root=self.root,
+            guide=guide,
+            wave=1,
+            agents=["Agent 1"],
+            request=self.request(feedback=head),
+            reserve=False,
+        )
+        self.assertEqual(admitted["used"], 0)
+        with self.assertRaises(budget.InnerRedispatchError) as refused:
+            budget.admit(
+                root=self.root,
+                guide=guide,
+                wave=1,
+                agents=["Agent 1"],
+                request=self.request(),
+                reserve=False,
+            )
+        self.assertEqual(
+            str(refused.exception),
+            "INNER_REDISPATCH: another guide cannot restart this cycle; require the "
+            "admitted verification replan",
+        )
+
     def test_pending_exception_rejects_unrelated_bytes_and_forged_ownership(
         self,
     ) -> None:

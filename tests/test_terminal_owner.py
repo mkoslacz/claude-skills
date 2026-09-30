@@ -1963,6 +1963,67 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
 
+class TerminalOwnerHeadCorrectionTests(unittest.TestCase):
+    """F-01 on the public terminal: a replan's first-pass report corrected in place.
+
+    Round 6's report named its replan source (`v5`) as its previous head, as
+    Asystent's `0608` did; a same-attempt successor corrects only that head. The
+    terminal attests the same BOUND as the never-wrong history, with no round
+    added, and lists the successor as the attempt's report.
+    """
+
+    admission_record = TerminalOwnerTests.admission_record
+    bind_context = TerminalOwnerTests.bind_context
+    dispatch = TerminalOwnerTests.dispatch
+    codex_fixture = TerminalOwnerTests.codex_fixture
+    claude_fixture = TerminalOwnerTests.claude_fixture
+    fixture_gate = TerminalOwnerTests.fixture_gate
+    assert_projected = TerminalOwnerTests.assert_projected
+    resumed = TerminalOwnerReplanTests.resumed
+    assert_bound_terminal = TerminalOwnerReplanTests.assert_bound_terminal
+
+    def setUp(self) -> None:
+        helper = round_tests.RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        self.fixture, self.root = helper, helper.root
+        self.paths = round_tests.build_replan_history(helper, first_pass_head="v5")
+        self.successor = self.paths["i6"].replace("-1500.md", "-1510.md")
+        round_close.correct_head(
+            root=self.root,
+            report=self.paths["i6"],
+            output=self.root / self.successor,
+        )
+        helper.commit()
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.records = Path(scratch.name)
+        self.binary, self.context = launch_fixture(self.records)
+        self.base = git(self.root, "rev-parse", "HEAD")
+        self.bind_context(
+            helper,
+            self.admission_record(),
+            guide=self.paths["g1"],
+            verification=self.paths["v6"],
+            reports=(self.paths["v4"], self.paths["v5"], self.paths["v6"]),
+            output="docs/impl-guides/first-guide-ledger-20260101-1700.md",
+            evidence=self.paths["v6"] + "#IMPL-4 partial",
+        )
+
+    def test_public_terminal_attests_bound_over_the_corrected_report(self) -> None:
+        result, _ = self.dispatch()
+        self.assert_bound_terminal(result)
+        section = self.output.read_text().partition("## Report inventory")[2]
+        reports = {
+            line.split("`")[1]
+            for line in section.partition("\n## ")[0].splitlines()
+            if line.startswith("| `")
+        }
+        self.assertEqual(
+            (self.successor in reports, self.paths["i6"] in reports), (True, False)
+        )
+
+
 class TerminalOwnerLandedDecisionTests(unittest.TestCase):
     """A target IV a committed decision closed before the terminal, attested at HEAD.
 

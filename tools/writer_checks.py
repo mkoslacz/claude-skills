@@ -104,6 +104,20 @@ _CHAINED = frozenset(
     }
 )
 _PYTEST_LINE = re.compile(r"E(?:\s|$)")
+_UNITTEST_RULE = re.compile(r"-{70}")
+_UNITTEST_BLOCK = re.compile(r"={70}")
+_PYTEST_BANNER = re.compile(r"=+ (?:FAILURES|ERRORS) =+")
+_PYTEST_SECTION = re.compile(r"_+ .+ _+")
+_SEPARATOR = re.compile(r"[=-]{3,}(?: .+ [=-]{3,})?")
+#: CPython's own words for an exception it reported and did not die of.
+_NOT_FATAL = ("Exception ignored", "Exception in thread ")
+#: A report the standard library prints and the process goes on past: a
+#: finalizer `weakref` runs at exit, and asyncio's exception handler, whose
+#: context lines (`future: <Task …>`, `handle: <Handle …>`) precede it.
+_FINALIZER_FRAME = re.compile(r'\s+File ".*[/\\]weakref\.py", line \d+, in _exitfunc')
+_ASYNCIO_CONTEXT = re.compile(
+    r"(?:future|task|handle|protocol|transport|socket|asyncgen): <"
+)
 #: pytest's own progress counter (`[ 50%]`, `[1/2]`) or duration (`530.1us`).
 _PROGRESS_ROW = re.compile(
     r"E(?:\s+(?:\[\s*\d+(?:%|/\d+)\]|[\d.]+(?:us|ms|s)|\d+m \d+s|\d+h \d+m))?"
@@ -260,10 +274,14 @@ def _capability(
     return probe
 
 
-def _output_lines(output: str) -> list[str]:
-    """Output lines without colour, an exception group's gutter lifted off."""
+def _output_lines(output: str) -> tuple[list[str], list[bool]]:
+    """Output lines without colour, an exception group's gutter lifted off.
+
+    Beside them, which lines belong to an exception group's print.
+    """
 
     lines: list[str] = []
+    in_group: list[bool] = []
     grouped = False
     for raw in output.splitlines():
         line = _COLOUR.sub("", raw.rstrip())
@@ -273,13 +291,14 @@ def _output_lines(output: str) -> list[str]:
         elif grouped and not body.startswith(("|", "+")):
             grouped = False
         lines.append(_GUTTER.sub("", line) if grouped else line)
-    return lines
+        in_group.append(grouped)
+    return lines, in_group
 
 
-def environment_refusal(output: str) -> str | None:
+def environment_refusal(output: str, returncode: int = 1) -> str | None:
     """The first OS refusal a check's output records, when it records no other failure."""
 
-    lines = _output_lines(output)
+    lines, in_group = _output_lines(output)
     depths = [len(line) - len(line.lstrip()) for line in lines]
 
     def block_end(number: int) -> int:
@@ -314,20 +333,94 @@ def environment_refusal(output: str) -> str | None:
                     break
                 if depths[index] == base + 2:
                     own.append(index)
-        for index in own:
-            if lines[index].lstrip().startswith("[cause]: "):
-                cause = node_refusal(index, block_end(index))
-                if cause:
-                    return cause
         first = lines[frames[0]].strip() if frames else ""
         if not ((node[1] and not frames) or _NODE_CORE_FRAME.match(first)):
             return None
+        # An error's `[cause]` is never read: a wrapper, whoever raised it, is a
+        # failure of its own, and the refusal it carries only its reason.
         codes = {
             lines[i].strip() for i in own if lines[i].lstrip().startswith("code: ")
         }
         # Its own `code`, when printed, decides; its message only when absent.
         refused = _NODE_REFUSAL_CODE & codes if codes else _LIBUV_EPERM.match(node[2])
         return lines[header].strip() if refused else None
+
+    # A runner frames what follows as its own report of a failure: a unittest
+    # `ERROR:`/`FAIL:` block (its header, a test's docstring line, its rule), a
+    # section under pytest's FAILURES/ERRORS banner. Any other separator ends it.
+    framed: list[bool] = []
+    inside = pytest = False
+    header: int | None = None
+    for number, line in enumerate(lines):
+        if _UNITTEST_BLOCK.fullmatch(line):
+            header, inside = number + 1, False
+        elif _UNITTEST_RULE.fullmatch(line):
+            inside = (
+                header is not None
+                and header < number <= header + 2
+                and lines[header].startswith(("ERROR: ", "FAIL: "))
+            )
+            header = None
+        elif _PYTEST_BANNER.fullmatch(line):
+            pytest, inside = True, False
+        elif pytest and _PYTEST_SECTION.fullmatch(line):
+            inside = True
+        elif _SEPARATOR.fullmatch(line):
+            # A `-` rule opens a section's captured output; a `=` one ends
+            # pytest's FAILURES/ERRORS report, the sections under it with it.
+            inside, pytest = False, pytest and line[0] == "-"
+        framed.append(inside)
+    # Lines of CPython's exception reports: tracebacks up to their records,
+    # chain sentences, group prints. `closing[n]`: from `n` on there is nothing
+    # else, so a report before `n` is what the process printed last.
+    reported = [not line or group for line, group in zip(lines, in_group, strict=True)]
+    for number, line in enumerate(lines):
+        if line == _TRACEBACK_HEADER:
+            for index in range(number, min(block_end(number) + 1, len(lines))):
+                reported[index] = True
+        elif line in _CHAINED:
+            reported[number] = True
+    closing = [True] * (len(lines) + 1)
+    for number in range(len(lines) - 1, -1, -1):
+        closing[number] = closing[number + 1] and reported[number]
+    # A report CPython says it ignored, a thread died of, a finalizer raised at
+    # exit or asyncio's handler logged, with every link of its chain and every
+    # line of its group: the process went on, so its exit is not that report's.
+    survived: set[int] = set()
+    going_on = False
+    for number, line in enumerate(lines):
+        # A group print opens at its own header, even straight after another's.
+        opens = line.lstrip() == _GROUP_HEADER or (
+            line == _TRACEBACK_HEADER and not in_group[number]
+        )
+        if opens:
+            before = next((lines[i] for i in range(number - 1, -1, -1) if lines[i]), "")
+            if before not in _CHAINED:
+                going_on = (
+                    before.startswith(_NOT_FATAL)
+                    or bool(_ASYNCIO_CONTEXT.match(before))
+                    or bool(
+                        number + 1 < len(lines)
+                        and _FINALIZER_FRAME.fullmatch(lines[number + 1])
+                    )
+                )
+            if going_on:
+                survived.add(number)
+        elif in_group[number] and going_on:
+            survived.add(number)
+
+    def attributed(record: int, report: int | None = None) -> bool:
+        """A refusal a runtime or runner reports as the failure, not one printed.
+
+        A program can print a refusal it handled (`traceback.print_exc()`, a
+        logger) and fail for another reason it prints its own way; such a
+        refusal is no evidence the environment refused the check. The report
+        that ends the output is the process's death only when the process
+        exited as one that died of it: status 1, never a signal.
+        """
+        return framed[record] or (
+            returncode == 1 and closing[record + 1] and report not in survived
+        )
 
     # The first refusal record; any other record read below returns None.
     first: str | None = None
@@ -340,7 +433,8 @@ def environment_refusal(output: str) -> str | None:
             end = block_end(number)
             if not (end < len(lines) and _PYTHON_REFUSAL.match(lines[end])):
                 return None
-            first = first or lines[end]
+            if attributed(end, number):
+                first = first or lines[end]
         elif _GROUP_MEMBER.fullmatch(record) and number + 1 < len(lines):
             # CPython opens each member of an exception group here. One it raised
             # starts with its traceback, read above; one it never raised prints
@@ -371,7 +465,8 @@ def environment_refusal(output: str) -> str | None:
             if member != _TRACEBACK_HEADER and not nested:
                 if not _PYTHON_REFUSAL.match(member):
                     return None
-                first = first or member
+                if attributed(own, number):
+                    first = first or member
         elif _PYTEST_LINE.match(line):
             # Only the line opening an `E` group is pytest's exception line; the
             # rest of the group is its message, where an assertion can quote it.
@@ -399,7 +494,8 @@ def environment_refusal(output: str) -> str | None:
                 found = node_refusal(header, number)
                 if not found:
                     return None
-                first = first or found
+                if attributed(number):
+                    first = first or found
         elif (
             _NODE_TEST_AT.fullmatch(line)
             and number + 1 < len(lines)
@@ -546,7 +642,7 @@ def run_check(
             refusal = output.strip() if error.errno == errno.EPERM else None
         else:
             output, returncode = completed.stdout, completed.returncode
-            refusal = environment_refusal(output) if returncode else None
+            refusal = environment_refusal(output, returncode) if returncode else None
         sys.stdout.write(output)
         if returncode == 0:
             continue

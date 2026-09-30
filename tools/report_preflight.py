@@ -791,6 +791,59 @@ def repair_invocation_errors(
     return list(_guard().repair_invocation_refusals(artifact, committed))
 
 
+def chain_head_errors(text: str, *, root: Path, artifact_path: str) -> list[str]:
+    """An implementation report's previous head against its own guide's chain.
+
+    `source_errors` binds the cells to each other; this binds the value to the
+    committed verification chain of the guide it names. The execution feedback a
+    writer ran with — a target-IV replan's source verification on that guide's
+    first pass — is `Verification feedback`, never the previous head.
+    """
+    standalone = standalone_sources(text)
+    try:
+        sources = _tuple(standalone[0]) if len(standalone) == 1 else []
+    except DraftError:
+        sources = []
+    if len(sources) != 2:
+        return []  # source_errors names the malformed tuple
+    from tools import round_close
+
+    errors: list[str]
+    try:
+        expected = round_close.expected_previous_head(
+            root,
+            guide=sources[0],
+            report=artifact_path,
+            lineage=round_close.attempt_lineage(root, text, artifact_path),
+        )
+    except round_close.RoundCloseError as error:
+        errors = [str(error)]
+    else:
+        named = None if sources[1] == "none" else round_close.canonical_ref(sources[1])
+        if named == (round_close.canonical_ref(expected) if expected else None):
+            return []
+        errors = [
+            f"Source names `{sources[1]}` as the previous verification-chain head, "
+            "but "
+            + (
+                "its guide's own chain had no verification before this attempt: "
+                "record `none`"
+                if expected is None
+                else f"its guide's own chain head is `{expected}`"
+            )
+            + "; a replan source or other execution feedback is Verification feedback"
+        ]
+    try:
+        successor = round_close.committed_successor(root, artifact_path)
+    except round_close.RoundCloseError:
+        successor = None
+    if successor is not None:
+        errors[-1] += (
+            f"; committed `{successor}` supersedes this report: verify that one"
+        )
+    return errors
+
+
 def draft_errors(
     text: str,
     *,
@@ -898,6 +951,8 @@ def draft_errors(
     # reports define the repeated exact-path tuple checked here.
     if role in {"implementation", "verification", "outcome"} and not pre_admission:
         errors.extend(source_errors(text, role, source_reports))
+    if role == "implementation" and root is not None:
+        errors.extend(chain_head_errors(text, root=root, artifact_path=artifact_path))
     if artifact.findings and headings.count("## Expected effects") != 1:
         errors.append("new emitting draft needs exactly one Expected effects section")
     if artifact.effect_row_cells:
@@ -1054,6 +1109,10 @@ def verifier_readiness_errors(
                     "Card results name a different source guide: "
                     + ", ".join(sorted(foreign))
                 )
+            # A paid verifier never starts on a report whose chain resume refuses.
+            errors.extend(
+                chain_head_errors(text, root=root, artifact_path=artifact_path)
+            )
         except DraftError as error:
             errors.append(str(error))
     head = readiness["admitted_head"]
