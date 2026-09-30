@@ -517,6 +517,137 @@ class DiscoveredRefusalTests(WriterChecksCase):
             ],
         )
 
+    @unittest.skipIf(os.geteuid() == 0, "root is never refused signal 0 to pid 1")
+    def test_a_refusal_beside_a_test_failure_keeps_the_failure(self) -> None:
+        # One unittest run: a kernel refusal in one test, a product regression in
+        # the other. The regression is an observed failure; the refusal cannot
+        # excuse it, and the family keeps running.
+        mixed = self.scratch / "mixed_check.py"
+        mixed.write_text(
+            "import os, unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_signal(self):\n"
+            "        os.kill(1, 0)\n"
+            "    def test_total(self):\n"
+            "        self.assertEqual(2, 3)\n"
+            "unittest.main()\n",
+            encoding="utf-8",
+        )
+        failed = self.writer(
+            "run", "--family", "supervisor", "--", sys.executable, str(mixed)
+        )
+        self.assertEqual(
+            [
+                line
+                for line in failed.stdout.splitlines()
+                if line.startswith(("PermissionError: ", "AssertionError: "))
+            ],
+            [
+                "PermissionError: [Errno 1] Operation not permitted",
+                "AssertionError: 2 != 3",
+            ],
+        )
+        self.assert_failed_and_family_open(failed, "supervisor")
+
+    def test_a_group_member_quoting_a_refusal_keeps_the_failure(self) -> None:
+        # The second reviewed reproduction one level down: a never-raised member
+        # of an exception group quotes a whole refusal traceback. Nothing was
+        # refused, so the family keeps running.
+        quoted = self.scratch / "group_quote.py"
+        quoted.write_text(
+            "actual = ('Traceback (most recent call last):\\n'\n"
+            "          '  File \"cli.py\", line 12, in stop\\n'\n"
+            "          'PermissionError: [Errno 1] Operation not permitted')\n"
+            "raise ExceptionGroup('regressions',"
+            " [AssertionError('stderr differs; got:\\n' + actual)])\n",
+            encoding="utf-8",
+        )
+        failed = self.writer(
+            "run", "--family", "cli", "--", sys.executable, str(quoted)
+        )
+        self.assert_failed_and_family_open(failed, "cli")
+
+    @unittest.skipIf(os.geteuid() == 0, "root is never refused chown to uid 0")
+    @unittest.skipUnless(shutil.which("node"), "node is not installed here")
+    def test_node_test_keeps_a_failure_beside_a_refusal_and_reads_derived_points(
+        self,
+    ) -> None:
+        owned = self.scratch / "owned.txt"
+        owned.write_text("", encoding="utf-8")
+        chown = f"chownSync({str(owned)!r}, 0, 0)"
+        mixed = self.scratch / "mixed.test.mjs"
+        mixed.write_text(
+            "import { test } from 'node:test';\n"
+            "import assert from 'node:assert';\n"
+            "import { chownSync } from 'node:fs';\n"
+            f"test('chown', () => {chown});\n"
+            "test('total', () => assert.strictEqual(2, 3));\n",
+            encoding="utf-8",
+        )
+        for number, reporter in enumerate(("spec", "tap")):
+            with self.subTest(reporter=reporter):
+                self.ledger = self.scratch / "ledger" / f"node-mixed-{number}.jsonl"
+                failed = self.writer(
+                    "run",
+                    "--family",
+                    "ownership",
+                    "--",
+                    "node",
+                    "--test",
+                    f"--test-reporter={reporter}",
+                    str(mixed),
+                )
+                self.assert_failed_and_family_open(failed, "ownership")
+        # TAP prints a suite whose subtest failed and tests its hook cancelled as
+        # points of their own; they derive from the refused point and add nothing.
+        hooked = self.scratch / "hooked.test.mjs"
+        hooked.write_text(
+            "import { describe, it, before } from 'node:test';\n"
+            "import { chownSync } from 'node:fs';\n"
+            f"describe('hooked', () => {{ before(() => {chown});"
+            " it('a', () => {}); it('b', () => {}); });\n"
+            f"describe('nested', () => {{ it('c', () => {chown}); }});\n",
+            encoding="utf-8",
+        )
+        self.ledger = self.scratch / "ledger" / "node-derived.jsonl"
+        refused = self.writer(
+            "run",
+            "--family",
+            "ownership",
+            "--",
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            str(hooked),
+        )
+        self.assertEqual(refused.returncode, subject.PENDING_EXIT, refused.stdout)
+        self.assertEqual(
+            [item["reason"] for item in self.pending()],
+            [
+                'the environment refused it on run 1: error: "EPERM: operation not '
+                f'permitted, chown {str(owned)!r}"'
+            ],
+        )
+        # A refusal at a test file's module scope: the summary's entry for the
+        # file cannot be tied to the print above it, so the check fails.
+        module = self.scratch / "module.test.cjs"
+        module.write_text(
+            f"require('node:fs').{chown};\nrequire('node:test')('never', () => {{}});\n",
+            encoding="utf-8",
+        )
+        self.ledger = self.scratch / "ledger" / "node-module.jsonl"
+        refused = self.writer(
+            "run",
+            "--family",
+            "ownership",
+            "--",
+            "node",
+            "--test",
+            "--test-reporter=spec",
+            str(module),
+        )
+        self.assert_failed_and_family_open(refused, "ownership")
+
     def test_a_refusal_only_the_writer_can_see_blocks_its_family(self) -> None:
         silent = self.scratch / "bootstrap_check.py"
         silent.write_text(
@@ -879,6 +1010,217 @@ class RecordStructureTests(unittest.TestCase):
                 f"E       AssertionError: expected '{eperm}' but got 'OK'\n",
                 None,
             ),
+            (
+                "a handled, printed refusal before another failure",
+                traceback + eperm + "\n" + traceback + "AssertionError: 2 != 3\n",
+                None,
+            ),
+            (
+                "a whole refusal traceback an assertion's message quotes",
+                traceback
+                + "AssertionError: expected output:\n"
+                + traceback
+                + eperm
+                + "\nbut got OK\n",
+                None,
+            ),
+            (
+                "every record a refusal, the first one reported",
+                traceback + "PermissionError: [Errno 1] error while attempting to bind:"
+                " operation not permitted\n" + traceback + eperm + "\n",
+                "PermissionError: [Errno 1] error while attempting to bind:"
+                " operation not permitted",
+            ),
+            (
+                "a refusal before a header that ends without its record",
+                traceback + eperm + "\n" + traceback,
+                None,
+            ),
+            (
+                "unittest's progress mark before its refused test",
+                "E\n"
+                + "=" * 70
+                + "\nERROR: test_pid_one (T.test_pid_one)\n"
+                + traceback
+                + eperm
+                + "\n",
+                eperm,
+            ),
+            (
+                "pytest's refused group beside a failing one",
+                f"E       {eperm}\n\nt.py:2: PermissionError\n"
+                "____ test_total ____\n\nE       assert 2 == 3\n",
+                None,
+            ),
+            (
+                "pytest's progress rows before its refused group",
+                "E" + " " * 72 + "[100%]\n\nE [1/1]\n\nE" + " " * 60 + "530.1us\n\n"
+                "    def signalled():\n>       os.kill(1, 0)\n"
+                f"E       {eperm}\n\nt.py:4: PermissionError\n",
+                eperm,
+            ),
+            (
+                "two refused pytest groups, the first one reported",
+                "E       PermissionError: [Errno 1] error while attempting to bind:"
+                " operation not permitted\n\nt.py:2: PermissionError\n"
+                f"____ test_kill ____\n\nE       {eperm}\n",
+                "PermissionError: [Errno 1] error while attempting to bind:"
+                " operation not permitted",
+            ),
+            (
+                "a group member never raised, quoting a refusal traceback",
+                "  + Exception Group Traceback (most recent call last):\n"
+                '  |   File "t.py", line 11, in <module>\n'
+                "  | ExceptionGroup: cli stop regressions (1 sub-exception)\n"
+                "  +-+---------------- 1 ----------------\n"
+                "    | AssertionError: stderr differs; got:\n"
+                "    | Traceback (most recent call last):\n"
+                '    |   File "/srv/app/cli.py", line 12, in stop\n'
+                f"    | {eperm}\n"
+                "    +------------------------------------\n",
+                None,
+            ),
+            (
+                "a group member never raised beside a refused one",
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: batch failed (2 sub-exceptions)\n"
+                "  +-+---------------- 1 ----------------\n"
+                "    | Traceback (most recent call last):\n"
+                '    |   File "t.py", line 5, in <module>\n'
+                f"    | {eperm}\n"
+                "    +---------------- 2 ----------------\n"
+                "    | AssertionError: invoice total is 6, expected 5\n"
+                "    +------------------------------------\n",
+                None,
+            ),
+            (
+                "never-raised refused members, the first one reported",
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: made (2 sub-exceptions)\n"
+                "  +-+---------------- 1 ----------------\n"
+                "    | PermissionError: [Errno 1] error while attempting to bind:"
+                " operation not permitted\n"
+                "    +---------------- 2 ----------------\n"
+                f"    | {eperm}\n"
+                "    +------------------------------------\n",
+                "PermissionError: [Errno 1] error while attempting to bind:"
+                " operation not permitted",
+            ),
+            (
+                "a never-raised member whose message ends like a group's record",
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: checks (1 sub-exception)\n"
+                "  +-+---------------- 1 ----------------\n"
+                "    | AssertionError: 3 of 5 checks failed (2 sub-exceptions)\n"
+                "    +------------------------------------\n"
+                + traceback
+                + eperm
+                + "\n",
+                None,
+            ),
+            (
+                "a never-raised member quoting a nested member's opener",
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: checks (1 sub-exception)\n"
+                "  +-+---------------- 1 ----------------\n"
+                "    | AssertionError: report differs; got:\n"
+                "    | +-+---------------- 1 ----------------\n"
+                "    | Traceback (most recent call last):\n"
+                '    |   File "cli.py", line 3, in stop\n'
+                f"    | {eperm}\n"
+                "    +------------------------------------\n",
+                None,
+            ),
+            (
+                # ProcessPoolExecutor: the member's cause is the worker's traceback.
+                "a member whose chain starts at a cause printed without a traceback",
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: pool (1 sub-exception)\n"
+                "  +-+---------------- 1 ----------------\n"
+                "    | concurrent.futures.process._RemoteTraceback: \n"
+                '    | """\n'
+                "    | Traceback (most recent call last):\n"
+                '    |   File "worker.py", line 3, in run\n'
+                f"    | {eperm}\n"
+                '    | """\n'
+                "    | \n"
+                "    | The above exception was the direct cause of the following"
+                " exception:\n"
+                "    | \n"
+                "    | Traceback (most recent call last):\n"
+                '    |   File "main.py", line 9, in main\n'
+                f"    | {eperm}\n"
+                "    +------------------------------------\n",
+                eperm,
+            ),
+            (
+                "a never-raised member whose chain ends in a product failure",
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: batch (2 sub-exceptions)\n"
+                "  +-+---------------- 1 ----------------\n"
+                "    | Traceback (most recent call last):\n"
+                '    |   File "t.py", line 5, in <module>\n'
+                f"    | {eperm}\n"
+                "    +---------------- 2 ----------------\n"
+                "    | ValueError: amount must be positive: -3\n"
+                "    | \n"
+                "    | The above exception was the direct cause of the following"
+                " exception:\n"
+                "    | \n"
+                "    | AssertionError: invoice 7 rejected\n"
+                "    +------------------------------------\n",
+                None,
+            ),
+            (
+                "a never-raised nested group with a note, of refused members",
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: probes (1 sub-exception)\n"
+                "  +-+---------------- 1 ----------------\n"
+                "    | ExceptionGroup: shard a (1 sub-exception)\n"
+                "    | shard a probe\n"
+                "    +-+---------------- 1 ----------------\n"
+                "      | Traceback (most recent call last):\n"
+                '      |   File "t.py", line 4, in <module>\n'
+                f"      | {eperm}\n"
+                "      +------------------------------------\n",
+                eperm,
+            ),
+            (
+                # CPython prints 15 members; the rest could be anything.
+                "a group whose members CPython left unprinted",
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: many (16 sub-exceptions)\n"
+                "  +-+---------------- 1 ----------------\n"
+                "    | Traceback (most recent call last):\n"
+                '    |   File "t.py", line 4, in <module>\n'
+                f"    | {eperm}\n"
+                "    +---------------- ... ----------------\n"
+                "    | and 1 more exception\n"
+                "    +------------------------------------\n",
+                None,
+            ),
+            (
+                "nested groups of refused members, raised or not",
+                "  + Exception Group Traceback (most recent call last):\n"
+                "  | ExceptionGroup: outer (2 sub-exceptions)\n"
+                "  +-+---------------- 1 ----------------\n"
+                "    | ExceptionGroup: never raised (1 sub-exception)\n"
+                "    +-+---------------- 1 ----------------\n"
+                "      | Traceback (most recent call last):\n"
+                '      |   File "t.py", line 4, in <module>\n'
+                f"      | {eperm}\n"
+                "      +------------------------------------\n"
+                "    +---------------- 2 ----------------\n"
+                "    | Exception Group Traceback (most recent call last):\n"
+                '    |   File "t.py", line 7, in <module>\n'
+                "    | ExceptionGroup: raised (1 sub-exception)\n"
+                "    +-+---------------- 1 ----------------\n"
+                "      | Traceback (most recent call last):\n"
+                '      |   File "t.py", line 4, in <module>\n'
+                f"      | {eperm}\n"
+                "      +------------------------------------\n",
+                eperm,
+            ),
         )
 
     def node_cases(self) -> tuple[tuple[str, str, str | None], ...]:
@@ -1021,6 +1363,169 @@ class RecordStructureTests(unittest.TestCase):
                 "✖ listens (3.1ms)\n  " + listen + "\n  " + core,
                 None,
             ),
+            (
+                "another failing test beside a refused one",
+                failing("  " + listen + "\n  " + core)
+                + "\ntest at t.js:9:1\n✖ totals (0.4ms)\n"
+                "  AssertionError [ERR_ASSERTION]: 2 !== 3\n  " + own,
+                None,
+            ),
+            (
+                "a failing test whose error is off its place beside a refused one",
+                failing("  " + listen + "\n  " + core)
+                + "\ntest at t.js:9:1\n✖ totals (0.4ms)\n      "
+                + listen
+                + "\n",
+                None,
+            ),
+            (
+                "a test its refused hook cancelled, printed without a duration",
+                "✖ failing tests:\n\ntest at t.js:3:9\n✖ a\n"
+                "  'test did not finish before its parent and was cancelled'\n\n"
+                "test at t.js:3:1\n✖ suite (1.6ms)\n  " + listen + "\n  " + core,
+                listen,
+            ),
+            (
+                "Node's uncaught assertion beside a Python refusal",
+                uncaught("AssertionError [ERR_ASSERTION]: 2 !== 3\n" + own)
+                + self.TRACEBACK
+                + self.EPERM
+                + "\n",
+                None,
+            ),
+            (
+                "two uncaught refusals, the first one reported",
+                uncaught("Error: kill EPERM\n" + core) + uncaught(listen + "\n" + core),
+                "Error: kill EPERM",
+            ),
+            (
+                "two refused failing tests, the first one reported",
+                failing("  Error: kill EPERM\n  " + core)
+                + "\ntest at t.js:9:1\n✖ listens (0.4ms)\n  "
+                + listen
+                + "\n  "
+                + core,
+                "Error: kill EPERM",
+            ),
+            (
+                # Node 26 spec: a test file whose module scope was refused. Nothing
+                # ties the print to the file's own process, so its entry fails.
+                "a test file's entry right after a refused print",
+                uncaught(listen + "\n" + core)
+                + "✖ server.test.js (160.9ms)\n\n✖ failing tests:\n\n"
+                "test at server.test.js:1:1\n✖ server.test.js (160.9ms)\n"
+                "  'test failed'\n",
+                None,
+            ),
+            (
+                "a test file's entry no refused print of its own precedes",
+                failing("  " + listen + "\n  " + core)
+                + "\ntest at other.test.js:1:1\n✖ other.test.js (99.1ms)\n"
+                "  'test failed'\n",
+                None,
+            ),
+            (
+                "a failing entry with a directive after its duration",
+                failing("  " + listen + "\n  " + core)
+                + "\ntest at t.js:5:1\n✖ known bug (0.1ms) # EXPECTED FAILURE\n"
+                "  'test was expected to fail but passed'\n",
+                None,
+            ),
+            (
+                "a todo entry beside a refused one",
+                failing("  " + listen + "\n  " + core)
+                + "\ntest at t.js:5:1\n⚠ later (0.2ms) # TODO\n"
+                "  AssertionError [ERR_ASSERTION]: 1 !== 2\n",
+                listen,
+            ),
+            (
+                "an entry whose title runs onto a second line",
+                failing("  " + listen + "\n  " + core)
+                + "\ntest at t.js:6:1\n✖ parses line one\nline two (1.2ms)\n"
+                "  AssertionError [ERR_ASSERTION]: 2 !== 3\n",
+                None,
+            ),
+            (
+                "a todo entry with a reason, Node 26 and Node 22",
+                failing("  " + listen + "\n  " + core)
+                + "\ntest at t.js:5:1\n⚠ later (0.2ms) # needs root\n"
+                "  AssertionError [ERR_ASSERTION]: 1 !== 2\n"
+                "\ntest at t.js:6:1\n✖ sooner (0.2ms) # needs root\n"
+                "  AssertionError [ERR_ASSERTION]: 1 !== 2\n",
+                listen,
+            ),
+            (
+                "a failing entry whose title holds a directive's words",
+                failing("  " + listen + "\n  " + core)
+                + "\ntest at t.js:5:1\n✖ keeps a trailing # TODO comment (1.3ms)\n"
+                "  AssertionError [ERR_ASSERTION]: 2 !== 3\n",
+                None,
+            ),
+            (
+                "an entry whose title runs onto an indented line",
+                failing("  " + listen + "\n  " + core)
+                + "\ntest at t.js:5:1\n✖ renders the block\n  indented (1.4ms)\n"
+                "  AssertionError [ERR_ASSERTION]: 2 !== 3\n",
+                None,
+            ),
+            (
+                "an entry whose title starts on its next line",
+                failing("  " + listen + "\n  " + core)
+                + "\ntest at t.js:5:1\n✖ \n  GIVEN an unpaid invoice\n (1.2ms)\n"
+                "  AssertionError [ERR_ASSERTION]: 2 !== 3\n",
+                None,
+            ),
+            (
+                "an entry whose title holds a blank line",
+                failing("  " + listen + "\n  " + core)
+                + "\ntest at t.js:5:1\n✖ renders a paragraph break\n\n"
+                "between two blocks (1.385218ms)\n"
+                "  AssertionError [ERR_ASSERTION]: 2 !== 3\n",
+                None,
+            ),
+            (
+                "a failing entry whose title holds a duration and a reason",
+                failing("  " + listen + "\n  " + core) + "\ntest at t.js:5:1\n"
+                "✖ debounces keystrokes (300ms) # regression 4121 (1.253793ms)\n"
+                "  AssertionError [ERR_ASSERTION]: 2 !== 3\n",
+                None,
+            ),
+            (
+                "a failing entry whose title holds Node's own duration form",
+                failing("  " + listen + "\n  " + core)
+                + "\ntest at t.js:7:1\n✖ retries after (1.5ms) # backoff (2.345ms)\n"
+                "  AssertionError [ERR_ASSERTION]: 2 !== 3\n",
+                None,
+            ),
+            (
+                "a refused entry whose title holds a duration and a reason",
+                "✖ failing tests:\n\ntest at t.js:5:1\n"
+                "✖ debounces keystrokes (300ms) # regression 4121 (1.253793ms)\n"
+                "  " + listen + "\n  " + core,
+                listen,
+            ),
+            (
+                # Node 22: an unawaited subtest, cancelled after it started.
+                "a test cancelled after it started, beside a refused one",
+                failing("  " + listen + "\n  " + core)
+                + "\ntest at t.js:9:3\n✖ adds (0.647603ms)\n"
+                "  'test did not finish before its parent and was cancelled'\n",
+                None,
+            ),
+            (
+                "a test cancelled before it started, its title ending like a duration",
+                "✖ failing tests:\n\ntest at t.js:12:3\n✖ answers within (200ms)\n"
+                "  'test did not finish before its parent and was cancelled'\n\n"
+                "test at t.js:3:1\n✖ suite (1.6ms)\n  " + listen + "\n  " + core,
+                listen,
+            ),
+            (
+                "an entry at a location with a space",
+                failing("  " + listen + "\n  " + core)
+                + "\ntest at unit tests/b.test.js:3:1\n✖ totals (2.9ms)\n"
+                "  AssertionError [ERR_ASSERTION]: 2 !== 3\n",
+                None,
+            ),
         )
 
     def tap_cases(self) -> tuple[tuple[str, str, str | None], ...]:
@@ -1076,6 +1581,66 @@ class RecordStructureTests(unittest.TestCase):
                 tap.replace("listens", "listens # todo needs root"),
                 None,
             ),
+            (
+                "a failing TAP point beside a refused one",
+                tap + "not ok 2 - totals\n  ---\n  error: 'differs'\n"
+                "  code: 'ERR_ASSERTION'\n  ...\n",
+                None,
+            ),
+            (
+                "a TAP point without diagnostics beside a refused one",
+                tap + "not ok 2 - totals\n",
+                None,
+            ),
+            (
+                "a todo point failing beside a refused one",
+                tap + "not ok 2 - totals # TODO\n  ---\n  error: 'differs'\n  ...\n",
+                refusal,
+            ),
+            (
+                "a suite whose refused subtest failed it",
+                "".join(f"    {line}\n" for line in tap.splitlines())
+                + "not ok 1 - suite\n  ---\n  failureType: 'subtestsFailed'\n"
+                "  error: '1 subtest failed'\n  code: 'ERR_TEST_FAILURE'\n  ...\n",
+                refusal,
+            ),
+            (
+                "tests their suite's refused hook cancelled before they started",
+                "    not ok 1 - a\n      ---\n      duration_ms: 0\n"
+                "      failureType: 'cancelledByParent'\n"
+                "      error: 'test did not finish before its parent and was"
+                " cancelled'\n      code: 'ERR_TEST_FAILURE'\n      ...\n"
+                + tap.replace("  code:", "  failureType: 'hookFailed'\n  code:"),
+                refusal,
+            ),
+            (
+                # Node 22: a test whose own promise never settled, beside a refusal.
+                "a test cancelled after it started",
+                tap + "not ok 2 - product emits done\n  ---\n  duration_ms: 4.340436\n"
+                "  failureType: 'cancelledByParent'\n  error: 'Promise resolution is"
+                " still pending but the event loop has already resolved'\n"
+                "  code: 'ERR_TEST_FAILURE'\n  ...\n",
+                None,
+            ),
+            (
+                "a derived failure type nested in a value",
+                tap + "not ok 2 - totals\n  ---\n  error: 'differs'\n"
+                "  expected:\n    failureType: 'subtestsFailed'\n  ...\n",
+                None,
+            ),
+            (
+                "an error key without a value beside a refused point",
+                tap + "not ok 2 - totals\n  ---\n  error:\n  code: 'ERR_TEST_FAILURE'\n"
+                "  ...\n",
+                None,
+            ),
+            (
+                "two refused points, the first one reported",
+                tap
+                + "not ok 2 - chowns\n  ---\n  error: 'EPERM: operation not permitted,"
+                " chown ''owned.txt'''\n  code: 'EPERM'\n  ...\n",
+                refusal,
+            ),
         )
 
     def test_every_condition_decides_on_its_own(self) -> None:
@@ -1128,6 +1693,52 @@ class CommandLineTests(WriterChecksCase):
         self.assertEqual(exits, [1, 0])
         self.assertEqual(outputs[1], "CHECK DID RUN")
         self.assertEqual(self.pending(), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root is never refused signal 0 to pid 1")
+    def test_the_reviewed_residual_failures_fail_in_a_real_process(self) -> None:
+        # The 8d48353a review's two programs, verbatim: each exited 75 and cut
+        # its family, so the next check of that family never ran.
+        handled = (
+            "import os,traceback\ntry:\n os.kill(1,0)\nexcept PermissionError:\n"
+            ' traceback.print_exc()\nraise AssertionError("actual product'
+            ' regression: 2 != 3")'
+        )
+        quoted = (
+            "raise AssertionError('expected output:\\nTraceback (most recent call"
+            ' last):\\n  File "queried_tool.py", line 9, in <module>\\n    os.kill(1,'
+            " 0)\\nPermissionError: [Errno 1] Operation not permitted\\nbut got OK')"
+        )
+        for number, program in enumerate((handled, quoted)):
+            with self.subTest(number=number):
+                self.ledger = self.scratch / "ledger" / f"residual-{number}.jsonl"
+                runner = [sys.executable, str(TOOL), "--ledger", str(self.ledger)]
+                family = ["run", "--family", "product-tests", "--", sys.executable]
+                exits, statuses = [], []
+                for check in (program, "print('CHECK DID RUN')"):
+                    completed = subprocess.run(
+                        [*runner, *family, "-c", check],
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                        check=False,
+                    )
+                    exits.append(completed.returncode)
+                    statuses += [
+                        line[:47]
+                        for line in completed.stdout.splitlines()
+                        if line.startswith("writer-check ")
+                    ]
+                self.assertEqual(exits, [1, 0])
+                self.assertEqual(
+                    statuses,
+                    [
+                        "writer-check failed: family product-tests exite",
+                        "writer-check ran: family product-tests, 1 of 1 ",
+                    ],
+                )
+                with subject._locked(self.ledger) as descriptor:
+                    events = [event["event"] for event in subject._events(descriptor)]
+                self.assertEqual(events, ["ran", "ran"])
 
 
 class LedgerSafetyTests(WriterChecksCase):

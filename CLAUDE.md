@@ -488,6 +488,15 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   A quoted signature, a mocked Node EPERM object and mocha/vitest/jest output stay the check's
   failure. See the
   [repair record](docs/diagnostics/20260929-2005-quoted-refusals-and-decisions-before-terminal.md).
+  It pends only when **every** record read at those places is a refusal. It also reads a group
+  member CPython never raised, and counts an unreadable failing-tests entry as a failure. These
+  are not records: progress rows, TODO/SKIP (a `# reason` after Node's own duration), TAP
+  `subtestsFailed`, a never-started `cancelledByParent`, a nested group's own record, and the
+  root of a never-raised member's chain (its last link is read). When the reader reads both records, the check's failure stands, family
+  open: a handled, printed refusal before an assertion, an assertion quoting a whole refusal
+  traceback, another test's failure beside a refusal, a Python chain onto a refusal. A failure
+  that prints no record (runner tallies, bare messages) still pends beside a refusal; see the
+  [residual repair](docs/diagnostics/20260930-0007-a-refusal-must-be-the-only-failure-record.md).
 - A stop the ledger replay itself returns (a stall) is terminal truth: `resume` keeps the machine
   BLOCKED with that reason (`stop_reason`, `next_attempt: null`), refuses any observation, round,
   replan or implementation report after it, and `round_close.py terminal` attests it as that stop —
