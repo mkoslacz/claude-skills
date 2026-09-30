@@ -90,6 +90,7 @@ TERMINAL_HEADINGS = (
     "## Runtime cost receipt",
 )
 TERMINAL_COSTS = frozenset({"tokens", "money", "wall clock", "coordination"})
+TERMINAL_RECOVERY_HEADING = "## Prior aborted terminal execution"
 TERMINAL_FENCE_RE = re.compile(r"\n```json\n(?P<body>[^\n]+)\n```\n")
 TARGET_PROOF_RE = re.compile(
     r"\ntarget_refs: \[(?P<refs>[^\n\]]*)\]\n"
@@ -390,6 +391,107 @@ def _ref_list(value: str) -> list[str]:
     return [] if value in {"", "none"} else value.split(", ")
 
 
+def _prior_terminal_cost(
+    sections: Mapping[str, str],
+    binding: Mapping[str, Any],
+    launch: Mapping[str, Any],
+    head: str,
+) -> dict[str, Any] | None:
+    """Check historical recovery bytes without reopening host-local evidence.
+
+    Publication authenticates the retained native abort. The committed section
+    carries the full dispatch envelope so its claim and measured costs remain
+    verifiable against the new owner's admission after those host files expire.
+    """
+    if TERMINAL_RECOVERY_HEADING not in sections:
+        return None
+    _, bound = _terminal_json(sections, TERMINAL_RECOVERY_HEADING)
+    encoded = json.dumps(
+        bound,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode()
+    envelope = bound.get("envelope")
+    if (
+        hashlib.sha256(encoded).hexdigest() != binding["envelope_sha256"]
+        or bound.get("expected_base") != head
+        or bound.get("source_tuple") != binding["source_tuple"]
+        or not isinstance(envelope, Mapping)
+    ):
+        raise ProjectionRefused("terminal recovery differs from its admitted envelope")
+    recovery = envelope.get("terminal_recovery")
+    if not isinstance(recovery, Mapping) or recovery.get("schema") != (
+        "terminal-abort-recovery-v1"
+    ):
+        raise ProjectionRefused("terminal recovery has no admitted transition")
+    aborted = recovery.get("aborted")
+    evidence = recovery.get("evidence")
+    if (
+        not isinstance(aborted, Mapping)
+        or aborted.get("status") != "aborted"
+        or not isinstance(aborted.get("owner"), str)
+        or not aborted["owner"]
+        or aborted["owner"] == launch["no_history_run_id"]
+        or not isinstance(aborted.get("turn_id"), str)
+        or not aborted["turn_id"]
+        or not isinstance(aborted.get("reason"), str)
+        or not aborted["reason"]
+        or not isinstance(evidence, Mapping)
+        or not evidence
+        or any(
+            not isinstance(path, str)
+            or not path
+            or not isinstance(digest, str)
+            or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+            for path, digest in evidence.items()
+        )
+    ):
+        raise ProjectionRefused("terminal recovery has malformed prior owner evidence")
+    started, ended = (
+        _instant(aborted.get("started_at")),
+        _instant(aborted.get("aborted_at")),
+    )
+    costs = aborted.get("costs")
+    if (
+        started is None
+        or ended is None
+        or ended < started
+        or not isinstance(costs, Mapping)
+        or set(costs)
+        != {
+            "tokens_last_snapshot",
+            "tokens_complete",
+            "money",
+            "wall_clock_seconds",
+            "coordination_launches",
+        }
+        or type(costs.get("wall_clock_seconds")) not in {int, float}
+        or costs.get("wall_clock_seconds")
+        != round((ended - started).total_seconds(), 3)
+        or type(costs.get("coordination_launches")) is not int
+        or costs["coordination_launches"] != 1
+        or costs.get("tokens_complete") is not False
+        or costs.get("money") != "unavailable"
+    ):
+        raise ProjectionRefused(
+            "terminal recovery cost differs from its aborted interval"
+        )
+    tokens = costs.get("tokens_last_snapshot")
+    if tokens is not None and (
+        not isinstance(tokens, Mapping)
+        or any(type(value) is not int or value < 0 for value in tokens.values())
+    ):
+        raise ProjectionRefused("terminal recovery token snapshot is malformed")
+    return {
+        "owner": aborted["owner"],
+        "scope": "additional prior aborted transport; not a delivery round",
+        "provenance": "terminal-abort-recovery-v1 bound by protected envelope_sha256",
+        **costs,
+    }
+
+
 def _terminal_projection(
     root: Path,
     text: str,
@@ -419,10 +521,21 @@ def _terminal_projection(
         starts.append(found[0] if index < 3 else found[-1])
     if starts != sorted(set(starts)):
         raise ProjectionRefused("terminal ledger sections are out of order")
+    headings = list(TERMINAL_HEADINGS)
+    recovery_starts = [
+        number
+        for number, line in enumerate(lines)
+        if line == TERMINAL_RECOVERY_HEADING and starts[-2] < number < starts[-1]
+    ]
+    if len(recovery_starts) > 1:
+        raise ProjectionRefused("terminal ledger repeats its prior aborted execution")
+    if recovery_starts:
+        headings.insert(-1, TERMINAL_RECOVERY_HEADING)
+        starts.insert(-1, recovery_starts[0])
     sections = {
         heading: "\n".join(lines[start + 1 : end])
         for heading, start, end in zip(
-            TERMINAL_HEADINGS, starts, [*starts[1:], len(lines)], strict=True
+            headings, starts, [*starts[1:], len(lines)], strict=True
         )
     }
     _, result = _terminal_json(sections, "## Native terminal result")
@@ -461,12 +574,19 @@ def _terminal_projection(
         )
     if _terminal_json(sections, "## Runtime cost receipt")[1] != receipt:
         raise ProjectionRefused("terminal ledger receipt is not its final section")
+    prior_cost = _prior_terminal_cost(sections, binding, launch, head)
+    launch_events = [{"id": f"launch:{launch['no_history_run_id']}", "kind": "launch"}]
+    if prior_cost is not None:
+        launch_events = [
+            {"id": f"launch:{prior_cost['owner']}", "kind": "launch"},
+            {"id": f"retry:{prior_cost['owner']}", "kind": "retry"},
+            *launch_events,
+        ]
     payload_bytes = binding["payload_bytes"]
     local = receipt["local"]
     if (
         receipt.get("artifact_commit") != head
-        or receipt.get("events")
-        != [{"id": f"launch:{launch['no_history_run_id']}", "kind": "launch"}]
+        or receipt.get("events") != launch_events
         or local["prompt_bytes"]["value"] != payload_bytes
         or local["context_bytes"]["value"]
         != payload_bytes + sum(row["bytes"] for row in binding["source_tuple"])
@@ -547,7 +667,12 @@ def _terminal_projection(
         # Rows come from the code-rendered prefix only, never model text.
         "highest_severity_rows": _severity_rows("\n".join(lines[: starts[2]])),
         "gate_state": gate_state,
-        "cost_vector": _cost_vector(receipt),
+        "cost_vector": {
+            **_cost_vector(receipt),
+            **(
+                {"prior_aborted_terminal": prior_cost} if prior_cost is not None else {}
+            ),
+        },
         "next_action": next_action,
     }
 

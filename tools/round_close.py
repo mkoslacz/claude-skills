@@ -5196,13 +5196,29 @@ def _parser() -> argparse.ArgumentParser:
         "terminal", help="launch/receive the independent protected terminal owner"
     )
     terminal.add_argument("--context", type=Path, required=True)
-    terminal.add_argument(
+    terminal_mode = terminal.add_mutually_exclusive_group()
+    terminal_mode.add_argument(
         "--collect",
         action="store_true",
         help="receive an already completed native launch without launching again",
     )
+    terminal_mode.add_argument(
+        "--status",
+        action="store_true",
+        help="read retained Codex transport status without publishing",
+    )
+    terminal_mode.add_argument(
+        "--recover-aborted",
+        type=Path,
+        help="reserve one replacement of this proven aborted Codex context; --context names a fresh current context",
+    )
     terminal.add_argument("--socket")
-    terminal.add_argument("--timeout", type=float, default=3600)
+    terminal.add_argument(
+        "--timeout",
+        type=float,
+        default=3600,
+        help="Codex execution bound (timeout stops its server); Claude caller wait only; default 3600 seconds",
+    )
 
     rehydration = commands.add_parser(
         "replay",
@@ -5388,15 +5404,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                 root=args.root, report=args.report, output=args.output
             )
         elif args.command == "terminal":
-            from tools import terminal_owner
+            from tools import terminal_owner, terminal_recovery
 
-            result = (
-                terminal_owner.collect(args.context)
-                if args.collect
-                else terminal_owner.launch(
+            if args.status:
+                result = terminal_recovery.native_status(args.context)
+            elif args.recover_aborted:
+                result = terminal_recovery.recover(
+                    args.recover_aborted,
+                    args.context,
+                    socket=args.socket,
+                    timeout=args.timeout,
+                )
+            elif args.collect:
+                result = terminal_owner.collect(args.context)
+            else:
+                result = terminal_owner.launch(
                     args.context, socket=args.socket, timeout=args.timeout
                 )
-            )
         elif args.command == "retain":
             result = retain(
                 root=args.root,
@@ -5412,7 +5436,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"round close blocked: {error}", file=sys.stderr)
         return 1
     print(canonical_json(result), end="")
-    if args.command == "terminal":
+    if args.command == "terminal" and not args.status:
         print(result["goal_handoff"])
     return 0
 

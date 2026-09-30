@@ -226,6 +226,15 @@ def validate_context(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     )
     if not metadata.get("orchestrator_runtime"):
         raise ValueError("terminal owner: actual orchestrator runtime is required")
+    recovery = metadata.get("terminal_recovery")
+    if request["envelope"].get("terminal_recovery") != recovery:
+        raise ValueError(
+            "terminal recovery: dispatch does not bind the reserved recovery"
+        )
+    if recovery is not None:
+        from tools.terminal_recovery import validate_replacement
+
+        validate_replacement(Path(recovery["replacement_context"]), metadata)
     return machine, summary
 
 
@@ -233,35 +242,20 @@ def _recover_native(context: Path, metadata: dict[str, Any]) -> None:
     """Recover a timed-out transport's exact completed thread; never launch again."""
     from tools.codex_thread import bind_verifier_native
 
+    from tools.terminal_recovery import require_completed
+
     record = Path(metadata["record"])
     if record.exists():
         return
-    log = context.with_suffix(".log.jsonl")
-    rows = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
-    threads = {}
-    for row in rows:
-        thread = row.get("result", {}).get("thread")
-        if isinstance(thread, dict) and thread.get("id") and thread.get("path"):
-            threads[thread["id"]] = thread["path"]
-        if row.get("method") == "thread/started":
-            thread = row.get("params", {}).get("thread", {})
-            if thread.get("id") and thread.get("path"):
-                threads[thread["id"]] = thread["path"]
-    if len(threads) != 1:
-        raise ValueError(
-            "terminal owner: retained transport has no unique native thread"
-        )
-    owner, path = next(iter(threads.items()))
-    terminal = ADAPTERS["codex"].read_writers(Path(path))["writers"]
-    if (
-        len(terminal) != 1
-        or terminal[0]["owner"] != owner
-        or terminal[0]["terminal_state"] != "complete"
-    ):
-        raise ValueError("terminal owner: retained native thread has not completed")
+    status = require_completed(context, metadata)
     bind_verifier_native(
         context,
-        {"threadId": owner, "path": path, "status": "completed", "children": []},
+        {
+            "threadId": status["owner"],
+            "path": status["path"],
+            "status": "completed",
+            "children": [],
+        },
     )
 
 
@@ -995,7 +989,10 @@ def launch(
     context: Path, *, socket: str | None = None, timeout: float = 3600
 ) -> dict[str, Any]:
     """Launch a fresh protected owner through its same-family native transport."""
+    from tools.terminal_recovery import validate_replacement
+
     metadata = json.loads(context.read_text())
+    recovery = validate_replacement(context, metadata)
     spec = metadata["terminal_owner"]
     root = Path(spec["root"]).resolve()
     require_external_terminal_outputs(context, metadata)
@@ -1066,6 +1063,8 @@ def launch(
             "sandbox": "read-only",
         },
     }
+    if recovery is not None:
+        metadata["protected_dispatch"]["envelope"]["terminal_recovery"] = recovery
     if (
         round_evidence.registered_runtime(metadata["execution_runtime"]).runtime_family
         == "claude"
@@ -1138,6 +1137,7 @@ def _owner_cost_receipt(
     native: dict[str, Any],
     completed_at: object,
     binding: dict[str, Any],
+    recovery: dict[str, Any] | None = None,
 ) -> str:
     """The owner's own runtime-cost-receipt-v1, from retained evidence only.
 
@@ -1157,7 +1157,15 @@ def _owner_cost_receipt(
         artifact_path=output,
         artifact_commit=head,
         artifact_sha256="0" * 64,
-        events=[{"id": f"launch:{owner_id}", "kind": "launch"}],
+        events=(
+            [
+                {"id": f"launch:{recovery['aborted']['owner']}", "kind": "launch"},
+                {"id": f"retry:{recovery['aborted']['owner']}", "kind": "retry"},
+            ]
+            if recovery is not None
+            else []
+        )
+        + [{"id": f"launch:{owner_id}", "kind": "launch"}],
         local={
             "prompt_bytes": {
                 "provenance": "protected-payload-binding-v1 payload_bytes",
@@ -1180,8 +1188,18 @@ def _owner_cost_receipt(
 
 def collect(context: Path) -> dict[str, Any]:
     """Receive only the native owner's output, commit it, then mint and hand off."""
+    from tools.terminal_recovery import require_completed, validate_replacement
+
     metadata = json.loads(context.read_text())
     require_external_terminal_outputs(context, metadata)
+    # An aborted transport is a distinct fact even if later documentation moved
+    # HEAD. No publication admission is relaxed by this earlier diagnosis.
+    if (
+        metadata["execution_runtime"] == "codex"
+        and not Path(metadata["record"]).exists()
+    ):
+        require_completed(context, metadata)
+    recovery = validate_replacement(context, metadata)
     machine, summary = validate_context(metadata)
     spec, request = metadata["terminal_owner"], metadata["protected_dispatch"]
     root, contract = Path(spec["root"]).resolve(), round_close._phase_contract()
@@ -1225,6 +1243,8 @@ def collect(context: Path) -> dict[str, Any]:
         _recover_native(context, metadata)
         native, result, completed_at = _native_result(Path(metadata["record"]))
     owner_id = native["no_history_run_id"]
+    if recovery is not None and owner_id == recovery["aborted"]["owner"]:
+        raise ValueError("terminal recovery: replacement reused the aborted owner")
     if owner_id == spec["orchestrator_owner"] or result["state"] != machine.phase.value:
         raise ValueError("terminal owner: self-issued or contradictory verdict")
     envelope = request["envelope"]
@@ -1305,7 +1325,7 @@ def collect(context: Path) -> dict[str, Any]:
             "terminal owner: native dispatch does not bind the reconstructed task"
         )
     cost_payload = _owner_cost_receipt(
-        spec["output"], head, owner_id, native, completed_at, binding
+        spec["output"], head, owner_id, native, completed_at, binding, recovery
     )
     criteria = _rows(
         result["business_criteria"],
@@ -1361,7 +1381,15 @@ def collect(context: Path) -> dict[str, Any]:
         + round_close.canonical_json(result)
         + "```\n\n## Protected independent admission\n\n```json\n"
         + record
-        + f"```\n\n## {report_preflight.COST_HEADING}\n\n```json\n"
+        + "```\n\n"
+        + (
+            "## Prior aborted terminal execution\n\n```json\n"
+            + round_close.canonical_json(json.loads(bound_envelope))
+            + "```\n\n"
+            if recovery is not None
+            else ""
+        )
+        + f"## {report_preflight.COST_HEADING}\n\n```json\n"
         + cost_payload
         + "\n```\n"
     )

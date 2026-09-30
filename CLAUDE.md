@@ -461,6 +461,14 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 ## Current state
 
 - Version: `15.3.0`.
+- Codex terminal transport now diagnoses native abort separately from a missing completion.
+  `terminal --status` reads retained evidence without publication; `--recover-aborted OLD --context NEW`
+  admits one fresh protected replacement after an authenticated one-turn abort, preserving the
+  original admission/cost and the exhausted delivery budget. The exclusive transition belongs to
+  the original evidence directory; a replacement cannot be replaced again. Documentation-only HEAD
+  advances require unchanged bound originals/semantic subject and fresh integration evidence.
+  See `docs/diagnostics/20260930-1810-terminal-abort-recovery.md`; no consumer recovery or global
+  activation is implied by these toolkit changes.
 - Two full gate blocks never overlap on one host: `tools/host_gate_lock.py` holds one `flock`
   around the runner at `--depth full`, the dispatcher's integration gates, `gate-run` and
   protected `gate`/`acceptance` measurements; a shell-started gate runs under its `run --`. A

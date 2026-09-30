@@ -2503,7 +2503,9 @@ def launch_degradation_reason(call: Mapping[str, Any]) -> str | None:
     return reason
 
 
-def read_calls(path: Path) -> list[Mapping[str, Any]]:
+def read_calls(
+    path: Path, *, retained_toolkit: Path | None = None
+) -> list[Mapping[str, Any]]:
     """Admit transported --calls only with the launcher's recorded argv.
 
     `launch_pair` and `declare` also serve in-process callers; this is the file
@@ -2563,10 +2565,19 @@ def read_calls(path: Path) -> list[Mapping[str, Any]]:
         if recorded.get("route") == "exec":
             valid = argv[:2] == [binary, "exec"]
         elif recorded.get("route") == "app-server" and entry.thread_client:
+            client = Path(__file__).with_name(entry.thread_client)
+            if retained_toolkit is not None:
+                binding = call.get("dispatch_payload_binding", {})
+                if call.get("provenance") != "verification" or binding.get(
+                    "toolkit_root"
+                ) != str(retained_toolkit.resolve()):
+                    raise RoundEvidenceError(
+                        "retained launch is not bound to its original toolkit"
+                    )
+                client = retained_toolkit / "tools" / entry.thread_client
             valid = (
                 Path(argv[0]).is_absolute()
-                and Path(argv[1]).resolve()
-                == Path(__file__).with_name(entry.thread_client).resolve()
+                and Path(argv[1]).resolve() == client.resolve()
             )
         else:
             valid = False

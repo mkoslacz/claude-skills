@@ -527,6 +527,15 @@ python3 <resolved-toolkit>/tools/round_close.py terminal --context <claude-conte
 python3 <resolved-toolkit>/tools/round_close.py terminal --context <same-file.json> --collect
 ```
 
+`--timeout` is runtime-specific; its default is 3600 seconds. For Claude it bounds the caller's
+wait: the detached CLI session continues after that wait expires, and collection reads the same
+session. For Codex it bounds the owned app-server execution, including its admission/tool broker.
+Expiry closes that transport and can interrupt the native turn; it is not a detached polling
+interval. Do not copy the Claude 60-second wait example into a Codex launch expecting background
+continuation. Codex collection can still recover a completion recorded before the transport closed.
+An interrupted turn needs the distinct, bounded recovery below; leaving an app-server alive without
+its admission/tool broker is not a supported continuation.
+
 Claude's model and effort come from the existing advisory table's first high arm (`default`) or
 promoted standard arm. The CLI pins both and keeps `--restricted --safe-mode`, `dontAsk`, no
 permission prompts, MCP, inherited settings, skills or delegated agents. `Read,Glob,Grep` can read
@@ -577,4 +586,55 @@ new ledger. Only after reading back the committed bytes does it mint the termina
 emit the driver-owned Goal handoff. A BOUND result has `product_success: false` and a `blocked`
 handoff. It changes no finding or card verdict. `terminal --context <same file> --collect` receives a
 completed native launch without spending another launch, or deterministically rechecks the same
-committed ledger. After a transport timeout, it recovers only the exact completed Codex thread from its retained log/rollout or the same Claude CLI session from its retained stdout/native transcript. Claude's detached process continues after the caller's wait expires; `--collect` only reads, and another launch with that context refuses. Do not resume the CLI conversation or launch a replacement owner. A still-running session remains unavailable until it returns. After a staged-gate refusal, retry only the unchanged pending ledger from that return. Source drift or altered evidence refuses. No replacement verdict is fabricated.
+committed ledger. After a transport timeout, collection recovers only the exact completed Codex
+thread from its retained log/rollout or the same Claude CLI session from its retained stdout/native
+transcript. It never launches another owner. Another launch with the original context refuses.
+After a staged-gate refusal, retry only the unchanged pending ledger from that return. Source drift
+or altered evidence refuses publication. No replacement verdict is fabricated.
+
+For a Codex transport diagnosis, use the retained original context:
+
+```bash
+python3 <resolved-toolkit>/tools/round_close.py terminal --context <original-context.json> --status
+```
+
+This read-only status distinguishes a completed turn, an explicitly aborted/interrupted turn,
+pending execution supported by retained runtime evidence, and unknown/lost transport. An absent
+terminal event alone is not proof that the owner is still running. Status does not publish a ledger,
+attestation or handoff and does not grant recovery. Collection of a proven aborted turn reports that
+terminal transport state instead of recommending indefinite collection. Missing, malformed or
+contradictory evidence does not authorize a new owner.
+
+Exactly one exception permits a fresh protected Codex owner after a proven native abort with no
+completed verdict or terminal ledger. Prepare a separate, unused launch-context JSON with the same
+terminal subject (`root`, `guide`, `verification`, input `ledger` and `outcomes`), actual current
+orchestrator identity, current clean `expected_base`, fresh external record/calls paths and writer
+collections that reach that exact HEAD. Its output must be a new valid terminal-ledger path. Do not
+copy an old `protected_dispatch`, admission, launch record or generated payload into the new context.
+Retain the original context and all its evidence unchanged, then invoke:
+
+```bash
+python3 <resolved-toolkit>/tools/round_close.py terminal \
+  --context <new-context.json> --recover-aborted <original-context.json> --timeout 3600
+```
+
+The driver verifies the original ownership/admission chain, its one native aborted turn and absence
+of a completed result or conflicting output. It requires the same reconstructed terminal subject,
+exact source inventory and unchanged bound source bytes. A later documentation-only HEAD is not an
+automatic exemption: the committed subject must remain identical and fresh writer integration
+evidence must account for the additional bytes. Dirty trees, changed implementation or budget/card
+state, running/unknown/completed owners, substituted evidence, duplicate recovery and conflicting
+outputs refuse before a replacement launch.
+
+The driver exclusively records the recovery transition in the original protected evidence directory
+before launching. That one recovery remains consumed if the replacement fails; recovery-of-recovery
+is refused. The replacement uses a fresh protected admission and native identity, never conversation
+continuation or the old owner's admission. Retained failed-run evidence and its measured cost remain
+bound in the replacement's protected envelope and terminal ledger. Its runtime receipt counts both
+launches and the one retry; prompt/context bytes and wall time cover the new owner, with the prior
+native token snapshot and interval exposed separately as a breakdown, not complete billing. This is transport recovery, not
+another product delivery round: spent rounds, finding/card verdicts and the derived terminal reason
+are unchanged. In particular an exhausted 2/2 BOUND subject remains exhausted and cannot admit attempt
+3, mark a blocked card verified or become SUCCESS through recovery. Ordinary collection of the new
+context remains the path after its successful native completion; if its staged gate refuses, retry
+that same returned ledger. All other replacement-owner launches remain prohibited.
