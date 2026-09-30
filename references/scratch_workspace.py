@@ -54,6 +54,9 @@ RUN_PROBES_SCHEMA_VERSION = 1
 MANAGED_ROOT_NAME = "codex-managed-probe-worktrees-v1"
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _OWNER = re.compile(r"^(?:worker|integrator|verifier):[A-Za-z0-9][A-Za-z0-9_.:@/-]*$")
+_MEASUREMENT_CAPABILITIES = frozenset(
+    {"external-temporary-storage", "process-inspection"}
+)
 _READ_ONLY_GIT_COMMANDS = frozenset(
     {
         "blame",
@@ -405,10 +408,12 @@ class Lease:
     process_start: str
     nonce: str
     base_sha: str
+    capabilities: tuple[str, ...] = ()
+    external_temp_identity: tuple[int, int] | None = None
 
     def to_reason(self) -> str:
         """Return compact, newline-free JSON suitable for ``--reason``."""
-        payload = {
+        payload: dict[str, Any] = {
             "base": self.base_sha,
             "kind": LEASE_KIND,
             "nonce": self.nonce,
@@ -418,6 +423,10 @@ class Lease:
             "repo": self.repository,
             "v": LEASE_SCHEMA_VERSION,
         }
+        if self.capabilities:
+            payload["capabilities"] = list(self.capabilities)
+        if self.external_temp_identity is not None:
+            payload["external_temp_identity"] = list(self.external_temp_identity)
         return json.dumps(payload, separators=(",", ":"), sort_keys=True)
 
     @classmethod
@@ -429,7 +438,7 @@ class Lease:
             value = json.loads(reason)
         except (TypeError, json.JSONDecodeError):
             return None
-        if not isinstance(value, dict) or set(value) != {
+        base_keys = {
             "base",
             "kind",
             "nonce",
@@ -438,7 +447,38 @@ class Lease:
             "process_start",
             "repo",
             "v",
+        }
+        if not isinstance(value, dict) or frozenset(value) not in {
+            frozenset(base_keys),
+            frozenset(base_keys | {"capabilities"}),
+            frozenset(base_keys | {"capabilities", "external_temp_identity"}),
         }:
+            return None
+        capabilities = value.get("capabilities", [])
+        if (
+            not isinstance(capabilities, list)
+            or any(not isinstance(item, str) for item in capabilities)
+            or len(capabilities) != len(set(capabilities))
+            or capabilities != sorted(capabilities)
+            or not set(capabilities) <= _MEASUREMENT_CAPABILITIES
+        ):
+            return None
+        external_temp_identity: tuple[int, int] | None = None
+        if "external_temp_identity" in value:
+            raw_identity = value["external_temp_identity"]
+            if (
+                not isinstance(raw_identity, list)
+                or len(raw_identity) != 2
+                or any(
+                    isinstance(part, bool) or not isinstance(part, int) or part < 0
+                    for part in raw_identity
+                )
+                or raw_identity[1] == 0
+                or "external-temporary-storage" not in capabilities
+            ):
+                return None
+            external_temp_identity = (raw_identity[0], raw_identity[1])
+        elif "external-temporary-storage" in capabilities:
             return None
         if value.get("kind") != LEASE_KIND or value.get("v") != LEASE_SCHEMA_VERSION:
             return None
@@ -471,7 +511,19 @@ class Lease:
             process_start=process_start,
             nonce=nonce,
             base_sha=base,
+            capabilities=tuple(capabilities),
+            external_temp_identity=external_temp_identity,
         )
+
+    @property
+    def external_temp_path(self) -> bool:
+        """Whether this lease requests external temporary storage."""
+        return "external-temporary-storage" in self.capabilities
+
+    @property
+    def process_inspection(self) -> bool:
+        """Whether this exact lease may execute the system process observer."""
+        return "process-inspection" in self.capabilities
 
 
 @dataclasses.dataclass(frozen=True)
@@ -696,6 +748,8 @@ class OwnerCloseoutEvidence:
     lease_absent: bool | None
     registration_absent: bool | None
     path_absent: bool | None
+    resource_path: str | None = None
+    resource_path_absent: bool | None = True
     proof_error: str | None = None
 
     @property
@@ -704,6 +758,7 @@ class OwnerCloseoutEvidence:
             self.lease_absent is True
             and self.registration_absent is True
             and self.path_absent is True
+            and self.resource_path_absent is True
             and self.proof_error is None
         )
 
@@ -841,6 +896,101 @@ def _run_git(
     return completed
 
 
+def _assert_no_symlink_components(path: Path) -> None:
+    """Refuse symlink routing except macOS's fixed /var and /tmp system aliases."""
+    absolute = Path(os.path.abspath(path))
+    current = Path(absolute.anchor)
+    for index, component in enumerate(absolute.parts[1:]):
+        current /= component
+        info = _lstat(current)
+        if info is None:
+            return
+        system_alias = {
+            Path("/var"): Path("/private/var"),
+            Path("/tmp"): Path("/private/tmp"),
+        }.get(current)
+        allowed_system_alias = stat.S_ISLNK(info.st_mode) and (
+            sys.platform == "darwin"
+            and system_alias is not None
+            and current.resolve(strict=True) == system_alias
+        )
+        if stat.S_ISLNK(info.st_mode) and not allowed_system_alias:
+            raise ScratchWorkspaceSafetyError(
+                f"external temporary root has an unsafe path component: {current}"
+            )
+        if (
+            index < len(absolute.parts[1:]) - 1
+            and not stat.S_ISDIR(info.st_mode)
+            and not allowed_system_alias
+        ):
+            raise ScratchWorkspaceSafetyError(
+                f"external temporary root has an unsafe path component: {current}"
+            )
+
+
+def _validate_external_temp_placement(
+    identity: RepositoryIdentity,
+    managed_root: Path,
+    temporary_root: str | os.PathLike[str] | None,
+) -> dict[str, Any]:
+    """Prove the existing allocation ancestor is outside every Git repository."""
+    raw_base = (
+        Path(temporary_root)
+        if temporary_root is not None
+        else Path(tempfile.gettempdir())
+    ).expanduser()
+    _assert_no_symlink_components(raw_base)
+    physical_base = raw_base.resolve(strict=False)
+    _assert_no_symlink_components(physical_base)
+    managed_family = physical_base / MANAGED_ROOT_NAME
+    canonical_managed_root = managed_root.resolve(strict=False)
+    if (
+        canonical_managed_root.parent != managed_family
+        or re.fullmatch(r"[0-9a-f]{64}", canonical_managed_root.name) is None
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "external temporary path is not under the canonical managed-root family for its physical temp directory"
+        )
+    allocation_root = _nearest_existing_directory(managed_root)
+    _assert_no_symlink_components(allocation_root)
+    for protected_root in (identity.source_root, identity.common_dir):
+        if (
+            allocation_root == protected_root
+            or protected_root in allocation_root.parents
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "external temporary placement is inside a Git checkout or shared Git administration"
+            )
+    observations: dict[str, Any] = {
+        "path": os.fspath(managed_root),
+        "configured_temp_root": os.fspath(raw_base),
+        "physical_temp_root": os.fspath(physical_base),
+        "checked_directory": os.fspath(allocation_root),
+        "outside_git": True,
+    }
+    for option in ("--show-toplevel", "--git-dir"):
+        completed = _run_git(
+            identity.source_root,
+            ["-C", os.fspath(allocation_root), "rev-parse", option],
+            check=False,
+        )
+        observation = {
+            "exit_code": completed.returncode,
+            "stdout": completed.stdout.strip(),
+            "stderr": completed.stderr.strip(),
+        }
+        observations[option.removeprefix("--").replace("-", "_")] = observation
+        if completed.returncode == 0:
+            raise ScratchWorkspaceSafetyError(
+                "external temporary placement resolves inside a Git checkout or repository"
+            )
+        if "not a git repository" not in completed.stderr.casefold():
+            raise ScratchWorkspaceSafetyError(
+                "Git could not prove external temporary placement is outside every repository"
+            )
+    return observations
+
+
 def _run_git_input(
     source_root: Path, args: Sequence[str], input_bytes: bytes
 ) -> subprocess.CompletedProcess[bytes]:
@@ -936,6 +1086,11 @@ def _owner_path_name(owner: str) -> str:
     role, _separator, _identity = owner.partition(":")
     digest = hashlib.sha256(os.fsencode(owner)).hexdigest()
     return f"{role}-{digest[:32]}"
+
+
+def _external_temp_path(root: Path, owner: str) -> Path:
+    """Name the temporary directory owned by one exact Git lease."""
+    return root / f"{_owner_path_name(owner)}-tmp"
 
 
 _REGISTRY_LOCAL = threading.local()
@@ -1360,6 +1515,12 @@ def _reclaim_missing_stale_path(
         raise ScratchWorkspaceSafetyError(
             f"refusing to reclaim {path}: it is not the exact missing-path stale lease"
         )
+    lease = Lease.from_reason(reason)
+    if lease is None:
+        raise ScratchWorkspaceSafetyError(
+            f"refusing to reclaim {path}: its exact typed lease is unavailable"
+        )
+    _remove_external_temp_resource(identity, root, lease)
     _run_git(
         identity.source_root,
         [*_TRUSTED_MUTATION_CONFIG, "worktree", "unlock", os.fspath(path)],
@@ -1380,6 +1541,37 @@ def _reclaim_missing_stale_path(
             f"a path reappeared at {path} while reclaiming its missing checkout"
         )
     _empty_parent_if_safe(root)
+
+
+def _remove_external_temp_resource(
+    identity: RepositoryIdentity, root: Path, lease: Lease
+) -> None:
+    """Remove only the optional temp directory whose owner is named by this lease."""
+    if not lease.external_temp_path:
+        return
+    _validate_external_temp_placement(identity, root, root.parent.parent)
+    path = _external_temp_path(root, lease.owner)
+    info = _lstat(path)
+    if info is None:
+        return
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        raise ScratchWorkspaceSafetyError(
+            f"refusing to remove an unsafe external temporary resource: {path}"
+        )
+    if lease.external_temp_identity != (info.st_dev, info.st_ino):
+        raise ScratchWorkspaceSafetyError(
+            f"refusing to remove an external temporary path not proven by its lease: {path}"
+        )
+    try:
+        shutil.rmtree(path)
+    except OSError as error:
+        raise ScratchWorkspaceSafetyError(
+            f"could not remove the exact external temporary resource {path}: {error}"
+        ) from error
+    if _lstat(path) is not None:
+        raise ScratchWorkspaceSafetyError(
+            f"external temporary resource remains after cleanup: {path}"
+        )
 
 
 def _empty_parent_if_safe(root: Path) -> None:
@@ -1581,6 +1773,21 @@ def _remove_registered_path(
     ):
         raise ScratchWorkspaceSafetyError(
             f"refusing to remove {path}: the exact registered lease changed after clean"
+        )
+    assert lease is not None
+    _remove_external_temp_resource(identity, root, lease)
+    if (
+        _registered_row(
+            identity,
+            root,
+            path,
+            reason,
+            allow_prior_digest=prior_digest,
+        )
+        is None
+    ):
+        raise ScratchWorkspaceSafetyError(
+            f"refusing to remove {path}: the exact registered lease changed during resource cleanup"
         )
     _run_git(
         identity.source_root,
@@ -1822,6 +2029,8 @@ def audit_workspace(
     common_dirs: set[str] = set()
     valid_owner_counts: dict[str, int] = {}
     registered_paths: set[str] = set()
+    owned_temp_paths: set[str] = set()
+    temp_placement_checked: set[str] = set()
     managed_physical_paths: set[str] = set(paths_by_key)
     root_issue = _managed_root_issue(root)
     if root_issue is not None:
@@ -1906,6 +2115,41 @@ def audit_workspace(
                         issues.append("unexpected-common-directory")
                 except (OSError, ScratchWorkspaceError):
                     issues.append("common-directory-unreadable")
+        if lease is not None and lease.external_temp_path:
+            temp_path = _external_temp_path(record_root, lease.owner)
+            temp_key = os.fspath(temp_path.absolute())
+            owned_temp_paths.add(temp_key)
+            root_key = os.fspath(record_root)
+            if root_key not in temp_placement_checked:
+                temp_placement_checked.add(root_key)
+                try:
+                    _validate_external_temp_placement(
+                        identity, record_root, root.parent.parent
+                    )
+                except (OSError, ScratchWorkspaceError):
+                    issues.append("unsafe-external-temp-placement")
+            temp_info = _lstat(temp_path)
+            if temp_info is None:
+                issues.append("missing-external-temp-path")
+                divergence.append(os.fspath(temp_path))
+            elif stat.S_ISLNK(temp_info.st_mode) or not stat.S_ISDIR(temp_info.st_mode):
+                issues.append("unsafe-external-temp-path")
+                divergence.append(os.fspath(temp_path))
+            else:
+                managed_physical_paths.add(temp_key)
+                if lease.external_temp_identity != (
+                    temp_info.st_dev,
+                    temp_info.st_ino,
+                ):
+                    issues.append("external-temp-ownership-mismatch")
+                temp_logical, temp_allocated, temp_failed = _path_metadata(temp_path)
+                logical = (logical or 0) + temp_logical
+                if allocated is None or temp_allocated is None:
+                    allocated = None
+                else:
+                    allocated += temp_allocated
+                if temp_failed:
+                    issues.append("external-temp-measurement-failed")
         if issues:
             violations.extend(f"{record.path}: {issue}" for issue in issues)
             if any(
@@ -1929,7 +2173,7 @@ def audit_workspace(
         )
 
     for key, path in paths_by_key.items():
-        if key in registered_paths:
+        if key in registered_paths or key in owned_temp_paths:
             continue
         logical, allocated, measurement_failed = _path_metadata(path)
         issues = ["unregistered-path"]
@@ -2306,21 +2550,60 @@ def _child_git_executable() -> str:
 
 
 def _sandboxed_child_command(
-    sandbox_executable: str, worktree: Path, command: Sequence[str]
+    sandbox_executable: str,
+    worktree: Path,
+    command: Sequence[str],
+    *,
+    external_temp_path: Path | None = None,
+    process_inspection: bool = False,
 ) -> tuple[str, ...]:
     """Wrap a child so it can write only working files, never shared Git administration."""
     canonical_worktree = worktree.resolve(strict=True)
     git_file = canonical_worktree / ".git"
-    return (
-        sandbox_executable,
+    profile = _child_sandbox_profile(
+        external_temp_path=external_temp_path,
+        process_inspection=process_inspection,
+    )
+    parameters = [
         "-D",
         f"WRITABLE_ROOT={canonical_worktree}",
         "-D",
         f"WORKTREE_GIT={git_file}",
+    ]
+    if external_temp_path is not None:
+        parameters.extend(
+            ("-D", f"TEMP_ROOT={external_temp_path.resolve(strict=True)}")
+        )
+    return (
+        sandbox_executable,
+        *parameters,
         "-p",
-        _CHILD_SANDBOX_PROFILE,
+        profile,
         *command,
     )
+
+
+def _child_sandbox_profile(
+    *,
+    external_temp_path: Path | None = None,
+    process_inspection: bool = False,
+) -> str:
+    """Add only the request capabilities bound into this owner's Git lease."""
+    lines = _CHILD_SANDBOX_PROFILE.splitlines()
+    final_git_denial = lines.pop()
+    if external_temp_path is not None:
+        lines.extend(
+            (
+                '(allow file-link (subpath (param "TEMP_ROOT")))',
+                '(allow file-write* (subpath (param "TEMP_ROOT")))',
+            )
+        )
+    lines.append(final_git_denial)
+    if process_inspection:
+        # Only the immutable system observer escapes the inherited sandbox. Its caller and
+        # every other executable continue under the ordinary child profile.
+        lines.append('(allow process-exec (literal "/bin/ps") (with no-sandbox))')
+    return "\n".join(lines)
 
 
 def _nearest_existing_directory(path: Path) -> Path:
@@ -3138,16 +3421,36 @@ def _capacity_snapshot(
         owners.append(lease.owner)
     if len(set(owners)) != len(owners):
         raise ScratchWorkspaceSafetyError("duplicate managed owners are ambiguous")
+    if any(lease.external_temp_path for _record, _root, lease in scoped_records):
+        _validate_external_temp_placement(
+            identity, current_root, current_root.parent.parent
+        )
     direct_current_paths = {
         os.fspath(path.absolute()) for path in _direct_paths(current_root)
     }
-    if direct_current_paths != registered_current_paths:
+    owned_temp_paths: dict[str, Path] = {}
+    for _record, record_root, lease in scoped_records:
+        if not lease.external_temp_path:
+            continue
+        temp_path = _external_temp_path(record_root, lease.owner)
+        info = _lstat(temp_path)
+        if (
+            info is None
+            or stat.S_ISLNK(info.st_mode)
+            or not stat.S_ISDIR(info.st_mode)
+            or lease.external_temp_identity != (info.st_dev, info.st_ino)
+        ):
+            raise ScratchWorkspaceSafetyError(
+                f"external temporary resource is missing, unsafe, or differs from its lease identity: {temp_path}"
+            )
+        owned_temp_paths[os.fspath(temp_path.absolute())] = temp_path
+    if direct_current_paths != registered_current_paths | set(owned_temp_paths):
         raise ScratchWorkspaceSafetyError(
             "managed registry/path state diverges; capacity cannot be proven"
         )
     logical_total = 0
     allocated_total = 0
-    for record, _record_root, _lease in scoped_records:
+    for record, _record_root, lease in scoped_records:
         logical, allocated, failed = _path_metadata(record.path)
         if failed or allocated is None:
             raise ScratchWorkspaceSafetyError(
@@ -3155,6 +3458,15 @@ def _capacity_snapshot(
             )
         logical_total += logical
         allocated_total += allocated
+        if lease.external_temp_path:
+            temp_path = _external_temp_path(_record_root, lease.owner)
+            temp_logical, temp_allocated, temp_failed = _path_metadata(temp_path)
+            if temp_failed or temp_allocated is None:
+                raise ScratchWorkspaceSafetyError(
+                    f"external temporary allocation metadata unavailable for {temp_path}"
+                )
+            logical_total += temp_logical
+            allocated_total += temp_allocated
     return _CapacitySnapshot(
         live_owners=tuple(sorted(owners)),
         logical_bytes=logical_total,
@@ -3194,6 +3506,7 @@ class ScratchWorkspace:
         ref: str,
         capacity_limits: CapacityLimits | None = None,
         temporary_root: str | os.PathLike[str] | None = None,
+        capabilities: Sequence[str] = (),
         owned_paths: Sequence[str | os.PathLike[str]] = (),
         required_regular_paths: Sequence[str | os.PathLike[str]] = (),
         _probe_spec_requirements: ProbeSpecRequirements | None = None,
@@ -3210,6 +3523,21 @@ class ScratchWorkspace:
         self.base_sha = resolve_full_sha(self.identity, ref)
         self.managed_root = managed_root_for(self.identity, temporary_root)
         self.capacity_limits = capacity_limits
+        if not isinstance(capabilities, Sequence) or isinstance(
+            capabilities, (str, bytes)
+        ):
+            raise ScratchWorkspaceSafetyError("invalid measurement capability request")
+        requested_capabilities = tuple(capabilities)
+        if (
+            any(not isinstance(value, str) for value in requested_capabilities)
+            or len(requested_capabilities) != len(set(requested_capabilities))
+            or not set(requested_capabilities) <= _MEASUREMENT_CAPABILITIES
+        ):
+            raise ScratchWorkspaceSafetyError("invalid measurement capability request")
+        self.capabilities = tuple(sorted(requested_capabilities))
+        self.temporary_root = temporary_root
+        self.external_temp_placement: dict[str, Any] | None = None
+        self._external_temp_created = False
         self._capacity_estimator = _capacity_estimator
         self._disk_usage_reader = _disk_usage_reader
         start = _process_start_identity(os.getpid())
@@ -3224,6 +3552,7 @@ class ScratchWorkspace:
             process_start=start,
             nonce=secrets.token_hex(16),
             base_sha=self.base_sha,
+            capabilities=self.capabilities,
         )
         declared_paths = tuple(_safe_relative_path(path) for path in owned_paths)
         if len(set(declared_paths)) != len(declared_paths):
@@ -3293,6 +3622,13 @@ class ScratchWorkspace:
     def path(self) -> Path | None:
         """The lazily allocated path, or ``None`` when no probe was needed."""
         return self._path
+
+    @property
+    def external_temp_path(self) -> Path | None:
+        """The exact lease-owned external temp directory, when requested."""
+        if not self.lease.external_temp_path:
+            return None
+        return _external_temp_path(self.managed_root, self.owner)
 
     @property
     def checkout_path(self) -> Path:
@@ -3407,6 +3743,10 @@ class ScratchWorkspace:
                 "max-managed-bytes, and min-free-bytes limits"
             )
         with _registry_transaction(self.identity):
+            if self.lease.external_temp_path:
+                self.external_temp_placement = _validate_external_temp_placement(
+                    self.identity, self.managed_root, self.temporary_root
+                )
             _recover_stale_workspaces_locked(self.identity, self.managed_root)
             allocation_root = _nearest_existing_directory(self.managed_root)
             try:
@@ -3519,6 +3859,18 @@ class ScratchWorkspace:
                                 + "; ".join(errors)
                             )
                 estimate = _combined_checkout_estimate(pinned_estimate, live_estimate)
+                if self.lease.external_temp_path:
+                    temp_unit = _allocation_unit(allocation_root)
+                    estimate = CheckoutEstimate(
+                        allocated_bytes=estimate.allocated_bytes + temp_unit,
+                        logical_bytes=estimate.logical_bytes + 1,
+                        lfs_bytes=estimate.lfs_bytes,
+                        method=(
+                            f"{estimate.method}; one lease-owned external temp directory "
+                            f"bounded at allocation unit {temp_unit}"
+                        ),
+                        neutralized_filters=estimate.neutralized_filters,
+                    )
                 # Only a path the pinned tree itself carries as a regular blob is owed to
                 # the checkout.  A declared input that is legitimately absent at this SHA
                 # is an allowed shape, and a target the spec creates has nothing to check.
@@ -3628,7 +3980,33 @@ class ScratchWorkspace:
                     raise ScratchWorkspaceSafetyError(
                         "managed root must be a non-symlink directory"
                     )
+                if self.lease.external_temp_path:
+                    self.external_temp_placement = _validate_external_temp_placement(
+                        self.identity, self.managed_root, self.temporary_root
+                    )
                 path = self.managed_root / _owner_path_name(self.owner)
+                temp_path = self.external_temp_path
+                if temp_path is not None:
+                    try:
+                        temp_path.mkdir(mode=0o700)
+                    except FileExistsError as error:
+                        raise ScratchWorkspaceSafetyError(
+                            "refusing to adopt an existing external temporary path"
+                        ) from error
+                    self._external_temp_created = True
+                    temp_info = _lstat(temp_path)
+                    if (
+                        temp_info is None
+                        or stat.S_ISLNK(temp_info.st_mode)
+                        or not stat.S_ISDIR(temp_info.st_mode)
+                    ):
+                        raise ScratchWorkspaceSafetyError(
+                            "new external temporary path changed before its lease was recorded"
+                        )
+                    self.lease = dataclasses.replace(
+                        self.lease,
+                        external_temp_identity=(temp_info.st_dev, temp_info.st_ino),
+                    )
                 self._allocation_attempted = True
                 _run_git(
                     self.identity.source_root,
@@ -3661,10 +4039,30 @@ class ScratchWorkspace:
                 # (SIGINT/SIGTERM) reaching the installed handler mid-allocation now has a
                 # real path to release instead of finding `_path` still `None` and no-op'ing.
                 self._path = path
+                if temp_path is not None:
+                    current_temp_info = _lstat(temp_path)
+                    if (
+                        current_temp_info is None
+                        or self.lease.external_temp_identity
+                        != (current_temp_info.st_dev, current_temp_info.st_ino)
+                    ):
+                        raise ScratchWorkspaceSafetyError(
+                            "external temporary path no longer matches its registered lease"
+                        )
                 self._materialize_overlay(path, initial_overlay, reset=True)
-                _own_logical, own_allocated, own_measurement_failed = _path_metadata(
+                own_logical, own_allocated, own_measurement_failed = _path_metadata(
                     path
                 )
+                if temp_path is not None:
+                    temp_logical, temp_allocated, temp_failed = _path_metadata(
+                        temp_path
+                    )
+                    own_logical += temp_logical
+                    if own_allocated is not None and temp_allocated is not None:
+                        own_allocated += temp_allocated
+                    else:
+                        own_allocated = None
+                    own_measurement_failed = own_measurement_failed or temp_failed
                 after = _capacity_snapshot(self.identity, self.managed_root)
                 free_after = _free_bytes(allocation_root, self._disk_usage_reader)
                 post_refusal: str | None = None
@@ -3720,12 +4118,23 @@ class ScratchWorkspace:
                         self._allocation_created = None
                 if "path" in locals():
                     with contextlib.suppress(Exception):
-                        _remove_registered_path(
-                            self.identity,
-                            self.managed_root,
-                            path,
-                            self.lease.to_reason(),
+                        rows = list_worktree_records(self.identity)
+                        path_registered = any(
+                            record.path.absolute() == path.absolute() for record in rows
                         )
+                        if path_registered:
+                            _remove_registered_path(
+                                self.identity,
+                                self.managed_root,
+                                path,
+                                self.lease.to_reason(),
+                            )
+                            self._external_temp_created = False
+                        elif self._external_temp_created:
+                            _remove_external_temp_resource(
+                                self.identity, self.managed_root, self.lease
+                            )
+                            self._external_temp_created = False
                 _empty_parent_if_safe(self.managed_root)
                 self._path = None
                 self._overlay_snapshots.clear()
@@ -3886,22 +4295,37 @@ class ScratchWorkspace:
                 env.pop(key, None)
         env.pop("DEVELOPER_DIR", None)
         child_home = worktree / ".scratch-child-home"
-        child_temp = worktree / ".scratch-child-tmp"
+        child_temp = self.external_temp_path or worktree / ".scratch-child-tmp"
         child_cache = worktree / ".scratch-child-cache"
         child_shims = worktree / _CHILD_SHIM_DIRECTORY_NAME
-        for directory in (child_home, child_temp, child_cache, child_shims):
+        directories = [child_home, child_cache, child_shims]
+        if self.external_temp_path is None:
+            directories.append(child_temp)
+        else:
+            self.external_temp_placement = _validate_external_temp_placement(
+                self.identity, self.managed_root, self.temporary_root
+            )
+            info = _lstat(child_temp)
+            if (
+                info is None
+                or stat.S_ISLNK(info.st_mode)
+                or not stat.S_ISDIR(info.st_mode)
+                or self.lease.external_temp_identity != (info.st_dev, info.st_ino)
+            ):
+                raise ScratchWorkspaceSafetyError(
+                    "lease-owned external temporary path is missing, unsafe, or has a different identity"
+                )
+        for directory in directories:
             directory.mkdir(mode=0o700, exist_ok=True)
         # Avoid ambient hooks/config and direct every routine child write into the isolated tree.
         env["GIT_CONFIG_NOSYSTEM"] = "1"
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["HOME"] = os.fspath(child_home)
-        # These three point every child `tempfile` call inside the checkout, which is the only
-        # root the sandbox profile makes writable (see the shim comment below). A probed test
-        # whose subject is behaviour at a filesystem root *outside* a work tree therefore cannot
-        # observe itself here, and reddens nothing. `tools/probe_runner.py` reads the same three
-        # variables in the same order and refuses that empty difference by name
-        # (`temp-root-contained:`) rather than scoring it as a `mismatch`.
+        # Default probes and measurements keep every child `tempfile` call inside the checkout.
+        # An ordinary measurement with its explicit capability uses the separate lease-owned
+        # temp root; generic probes never receive that root. `tools/probe_runner.py` reads these
+        # same selectors in order and refuses a contained temp-root observation by name.
         env["TMPDIR"] = os.fspath(child_temp)
         env["TMP"] = os.fspath(child_temp)
         env["TEMP"] = os.fspath(child_temp)
@@ -3935,8 +4359,8 @@ class ScratchWorkspace:
         # the developer `bin` itself.  That directory also carries a `python3` — 3.9.6 on a
         # stock Xcode host — so prepending it shadowed the operator's own interpreter while
         # `PYTHONPATH` stayed inherited, and every documented `python3 -m unittest ...` probe
-        # crashed at import before collecting a test.  It lives inside the checkout, which is
-        # the only root the sandbox profile makes writable and the tree teardown removes.
+        # crashed at import before collecting a test. It lives inside the checkout and the Git
+        # lease teardown removes it.
         shim = child_shims / "git"
         shim.unlink(missing_ok=True)
         shim.symlink_to(git_executable)
@@ -4101,7 +4525,13 @@ class ScratchWorkspace:
         # for the registry lock, so the default is a bound rather than `None`.
         child_timeout = CHILD_PROBE_TIMEOUT_SECONDS if timeout is None else timeout
         try:
-            child_command = _sandboxed_child_command(sandbox_executable, path, argv)
+            child_command = _sandboxed_child_command(
+                sandbox_executable,
+                path,
+                argv,
+                external_temp_path=self.external_temp_path,
+                process_inspection=self.lease.process_inspection,
+            )
             # The child gets its own session so the bound below can reach everything it
             # started rather than only the direct pid.  `subprocess.run(..., timeout=)`
             # kills that one pid, and the child here is `tools/probe_runner.py`, which
@@ -4192,6 +4622,7 @@ class ScratchWorkspace:
             _remove_registered_path(
                 self.identity, self.managed_root, path, self.lease.to_reason()
             )
+        self._external_temp_created = False
 
 
 ManagedProbeWorktree = ScratchWorkspace
@@ -4216,6 +4647,14 @@ def _owner_closeout(
             record.path.absolute() != path.absolute() for record in records
         ),
         path_absent=_lstat(path) is None,
+        resource_path=(
+            os.fspath(resource_path)
+            if (resource_path := workspace.external_temp_path) is not None
+            else None
+        ),
+        resource_path_absent=(
+            _lstat(resource_path) is None if resource_path is not None else True
+        ),
     )
 
 
@@ -4223,9 +4662,15 @@ def _unallocated_owner_closeout(
     identity: RepositoryIdentity,
     owner: str,
     temporary_root: str | os.PathLike[str] | None = None,
+    capabilities: Sequence[str] = (),
 ) -> OwnerCloseoutEvidence:
     """Audit a validated deterministic owner path when no invocation lease was created."""
     path = managed_root_for(identity, temporary_root) / _owner_path_name(owner)
+    resource_path = (
+        _external_temp_path(path.parent, owner)
+        if "external-temporary-storage" in capabilities
+        else None
+    )
     records = list_worktree_records(identity)
     return OwnerCloseoutEvidence(
         owner=owner,
@@ -4235,6 +4680,10 @@ def _unallocated_owner_closeout(
             record.path.absolute() != path.absolute() for record in records
         ),
         path_absent=_lstat(path) is None,
+        resource_path=os.fspath(resource_path) if resource_path is not None else None,
+        resource_path_absent=(
+            _lstat(resource_path) is None if resource_path is not None else True
+        ),
     )
 
 
@@ -4246,6 +4695,8 @@ def _unproven_owner_closeout(owner: str, error: str) -> OwnerCloseoutEvidence:
         lease_absent=None,
         registration_absent=None,
         path_absent=None,
+        resource_path=None,
+        resource_path_absent=None,
         proof_error=error,
     )
 

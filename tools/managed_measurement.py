@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+from collections.abc import Sequence
 from typing import Any
 
 scratch = importlib.import_module("references.scratch_workspace")
@@ -34,6 +35,7 @@ def run_measurement(
     measurement_owner: str,
     kind: str,
     command: list[str],
+    capabilities: Sequence[str] = (),
     limits: Any,
     timeout: float,
     max_output_bytes: int,
@@ -44,7 +46,11 @@ def run_measurement(
     Positive exits remain valid observations, including shell-style exit codes.
     """
     workspace = scratch.ScratchWorkspace(
-        root, owner=owner, ref=expected_base, capacity_limits=limits
+        root,
+        owner=owner,
+        ref=expected_base,
+        capacity_limits=limits,
+        capabilities=capabilities,
     )
     started = time.monotonic()
     result: dict[str, Any] = {
@@ -139,6 +145,7 @@ def run_measurement(
     evidence = {
         "schema": "protected-measurement-v1",
         "kind": kind,
+        "capabilities": list(workspace.capabilities),
         "source": os.fspath(root),
         "expected_base": expected_base,
         "owner": owner,
@@ -149,9 +156,27 @@ def run_measurement(
         "sandbox": {
             "executable": sandbox,
             "profile_sha256": hashlib.sha256(
-                scratch._CHILD_SANDBOX_PROFILE.encode()
+                scratch._child_sandbox_profile(
+                    external_temp_path=workspace.external_temp_path,
+                    process_inspection=workspace.lease.process_inspection,
+                ).encode()
             ).hexdigest(),
+            "caller_remains_sandboxed": True,
+            "process_inspection_exception": (
+                '(allow process-exec (literal "/bin/ps") (with no-sandbox))'
+                if workspace.lease.process_inspection
+                else None
+            ),
         },
+        "external_temp_placement": workspace.external_temp_placement,
+        "external_temp_resource_identity": (
+            {
+                "device": workspace.lease.external_temp_identity[0],
+                "inode": workspace.lease.external_temp_identity[1],
+            }
+            if workspace.lease.external_temp_identity is not None
+            else None
+        ),
         "limits": limits.as_dict(),
         "timeout": timeout,
         "max_output_bytes": max_output_bytes,

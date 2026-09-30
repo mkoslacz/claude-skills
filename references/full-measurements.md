@@ -72,8 +72,8 @@ protected admission, use the generated `plumbrule_workspace` tool's
 `run-measurement` action for those runs. Set `kind` to `reading`, `acceptance`, or
 `gate` and pass the target's exact argv as `command`, with explicit capacity,
 timeout and output bounds described in `managed-probe-worktrees.md`. The toolkit
-runs that command in a disposable checkout of the admitted commit; temporary,
-cache and build writes stay there. No probe specification or mutation overlay is
+runs that command in a disposable checkout of the admitted commit; by default,
+temporary, cache and build writes stay there. No probe specification or mutation overlay is
 needed, and the protected source checkout remains read-only.
 
 The returned `protected-measurement-v1` evidence preserves the native exit status,
@@ -83,6 +83,57 @@ unittest totals for an acceptance JSONL or convert a reading into a mutation pro
 This evidence is a fresh run, never a reusable `full-gate-run-v1` record. The owner
 and reuse rules above still decide whether to run it; redirected runtime state
 does not establish the producer's executable/environment identity for gate reuse.
+
+### Cheap protected prerequisite preflight
+
+Before costly consumer selectors or whole-tree gates that depend on native temp
+and process observation, run this exact bounded `reading` through the public
+`plumbrule_workspace` handler after protected admission. It creates, writes, reads
+and removes a real temporary file and directory; requires the actual `git -C
+<temp> rev-parse --show-toplevel` to fail specifically because no Git repository
+was found; and executes root-owned system `/bin/ps` to observe its own Python PID.
+Any failed prerequisite exits nonzero. Do not start dependent gates after failure;
+retain native stdout, stderr, exit status and the saved evidence.
+
+```python
+command = [
+    "python3",
+    "-B",
+    "-c",
+    "import os, pathlib, stat, subprocess, tempfile\n"
+    "with tempfile.TemporaryDirectory(prefix='plumbrule-prerequisite-') as value:\n"
+    " p=pathlib.Path(value).resolve(); f=p/'write-check.txt'; f.write_text('ok')\n"
+    " if f.read_text()!='ok': raise SystemExit('TEMP_WRITE_FAILED')\n"
+    " g=subprocess.run(['git','-C',str(p),'rev-parse','--show-toplevel'],capture_output=True,text=True)\n"
+    " if g.returncode==0 or 'not a git repository' not in g.stderr.lower(): raise SystemExit('GIT_NO_ROOT_FAILED:'+g.stderr)\n"
+    " ps_path=pathlib.Path('/bin/ps'); ps_info=ps_path.stat()\n"
+    " if ps_info.st_uid!=0 or not stat.S_ISREG(ps_info.st_mode): raise SystemExit('PS_SYSTEM_BINARY_FAILED')\n"
+    " q=subprocess.run(['/bin/ps','-p',str(os.getpid()),'-o','pid=,ppid=,command='],capture_output=True,text=True)\n"
+    " if q.returncode or not any(row.split() and row.split()[0]==str(os.getpid()) for row in q.stdout.splitlines()): raise SystemExit('PS_OWN_PID_FAILED:'+q.stderr+q.stdout)\n"
+    " print('TEMP_OUTSIDE_GIT_AND_PS_OWN_PID_OK')\n"
+    " f.unlink()"
+]
+arguments = {
+    "action": "run-measurement",
+    "kind": "reading",
+    "capabilities": ["external-temporary-storage", "process-inspection"],
+    "command": command,
+    "timeout": 30,
+    "max_output_bytes": 16384,
+    "max_live_owners": 1,
+    "max_managed_bytes": 1000000000,
+    "min_free_bytes": 100000000,
+}
+```
+
+Send `arguments` to the generated tool. `TemporaryDirectory` removes its tree on
+normal exit; the managed owner removes its complete external temp resource on
+bounded success, failure and timeout and records that absence. The process rule is
+only `(allow process-exec (literal "/bin/ps") (with no-sandbox))`: the Python
+caller stays sandboxed, and a shell or another executable cannot write source,
+shared Git, evidence or unrelated paths. The capability list is closed and
+validated before allocation. Omit it from measurements that need neither
+prerequisite.
 
 **Native Claude protected verifier** — a `Workflow` `agent()` launch in the isolated
 worktree its runtime provides

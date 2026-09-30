@@ -123,6 +123,17 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
             {"plumbrule_admission", "plumbrule_workspace"},
             {tool["name"] for tool in start["dynamicTools"]},
         )
+        workspace_tool = next(
+            tool
+            for tool in start["dynamicTools"]
+            if tool["name"] == "plumbrule_workspace"
+        )
+        self.assertEqual(
+            workspace_tool["inputSchema"]["properties"]["capabilities"]["items"][
+                "enum"
+            ],
+            ["external-temporary-storage", "process-inspection"],
+        )
         turn = next(
             row["params"] for row in messages if row.get("method") == "turn/start"
         )
@@ -137,13 +148,16 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
             "-I",
             "-B",
             "-c",
-            """import json, os, pathlib, sys, tempfile
+            """import json, os, pathlib, subprocess, sys, tempfile
 cwd = pathlib.Path.cwd().resolve()
 with tempfile.TemporaryDirectory() as temporary:
     temporary_path = pathlib.Path(temporary).resolve()
-    assert temporary_path.is_relative_to(cwd)
+    assert not temporary_path.is_relative_to(cwd)
     (temporary_path / 'reading.txt').write_text('native temporary reading')
     reading = (temporary_path / 'reading.txt').read_text()
+    git = subprocess.run(['git', '-C', str(temporary_path), 'rev-parse', '--show-toplevel'],
+                         capture_output=True, text=True)
+    assert git.returncode != 0, git.stdout
 cache = pathlib.Path(os.environ['XDG_CACHE_HOME']).resolve()
 assert cache.is_relative_to(cwd)
 cache.mkdir(parents=True, exist_ok=True)
@@ -168,6 +182,7 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
             "action": "run-measurement",
             "kind": "acceptance",
             "command": command,
+            "capabilities": ["external-temporary-storage"],
             "max_live_owners": 4,
             "max_managed_bytes": 100_000_000,
             "min_free_bytes": 1,
@@ -197,6 +212,7 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         observed = json.loads(response["contentItems"][0]["text"])
         evidence = observed["evidence"]
         self.assertEqual("protected-measurement-v1", evidence["schema"])
+        self.assertEqual(evidence["capabilities"], ["external-temporary-storage"])
         self.assertEqual("acceptance", evidence["kind"])
         self.assertEqual("thread-fixture", evidence["measurement_owner"])
         self.assertEqual(command, evidence["command"])
@@ -218,6 +234,9 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         self.assertTrue(evidence["capacity_admission"]["admitted"])
         self.assertTrue(evidence["snapshot_integrity"]["unchanged"])
         self.assertTrue(evidence["measurement_valid"])
+        self.assertTrue(evidence["external_temp_placement"]["outside_git"])
+        self.assertGreater(evidence["external_temp_resource_identity"]["inode"], 0)
+        self.assertTrue(evidence["owner_closeout"]["resource_path_absent"])
         self.assertFalse(evidence["reusable_gate_record"])
         self.assertEqual(1, evidence["child_start_count"])
         for key in ("lease_absent", "registration_absent", "path_absent"):

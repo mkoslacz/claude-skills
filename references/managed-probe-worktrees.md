@@ -92,9 +92,23 @@ such tool and measures as `full-measurements.md` →
 exact ordinary argv; supply positive `max_live_owners`, `max_managed_bytes`,
 `min_free_bytes`, `timeout` (seconds) and `max_output_bytes`. It uses the same
 leased native boundary without probe specs or overlays, pins the admitted base
-and native verifier identity, and redirects temporary files and caches into the
-disposable checkout. Build output may be untracked there; a change to tracked
-inputs or HEAD invalidates the measurement.
+and native verifier identity. With no `capabilities` field, temporary files,
+cache and build output stay in the disposable checkout, preserving the default
+route. An ordinary measurement may explicitly request
+`external-temporary-storage`; the Git lease then owns one deterministic sibling
+temp directory under the managed root. The helper rejects symlinked or
+Git-contained placement before the child starts, includes the complete resource
+in capacity admission and audit, records its device/inode in that same Git lease,
+and removes only that exact directory on normal teardown, rollback, and stale
+recovery. A path collision stays foreign. Generic probes cannot request or use this resource. Build
+output may be untracked in the checkout; a change to tracked inputs or HEAD
+invalidates the measurement.
+
+`process-inspection` adds only the literal `/bin/ps` process-exec rule with
+`(with no-sandbox)`, needed by the root-owned setuid system binary. The measured
+caller and other executables retain the native filesystem profile. Evidence
+records the requested capabilities, dynamic profile digest, exact ps rule,
+placement proof and owner-resource closeout.
 
 The host exclusively retains `protected-measurement-v1` evidence with the native
 command, output and exit status, capacity admission, snapshot integrity and exact

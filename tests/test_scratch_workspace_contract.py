@@ -31,6 +31,7 @@ from unittest import mock
 from tests.gate_scope import E2E_LEVEL, test_level
 from references import scratch_workspace
 from references.scratch_workspace import (
+    CapacityAdmissionError,
     CapacityLimits,
     Lease,
     ScratchWorkspace as _ScratchWorkspace,
@@ -298,7 +299,11 @@ class ScratchWorkspaceContractTests(unittest.TestCase):
         return run_git
 
     def _crash_owner(
-        self, owner: str = "worker:crashed", *, add_host_metadata: bool = False
+        self,
+        owner: str = "worker:crashed",
+        *,
+        add_host_metadata: bool = False,
+        external_temp_storage: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         script = """
 from pathlib import Path
@@ -313,8 +318,13 @@ with ScratchWorkspace(
     ref=sys.argv[3],
     capacity_limits=CapacityLimits(32, 1 << 40, 1),
     temporary_root=Path(sys.argv[4]),
+    capabilities=(['external-temporary-storage'] if sys.argv[6] == 'external' else []),
 ) as workspace:
     path = workspace.prepare()
+    if sys.argv[6] == "external":
+        temp_path = workspace.external_temp_path
+        assert temp_path is not None
+        temp_path.joinpath("crash-owned.txt").write_text("lease")
     if sys.argv[5] == "metadata":
         (path / ".DS_Store").write_bytes(b"crashed-owner-metadata\\x00")
     os.kill(os.getpid(), signal.SIGKILL)
@@ -329,6 +339,7 @@ with ScratchWorkspace(
                 self.base_sha,
                 os.fspath(self.platform_temp),
                 "metadata" if add_host_metadata else "none",
+                "external" if external_temp_storage else "default",
             ],
             check=False,
             capture_output=True,
@@ -5045,6 +5056,412 @@ with ScratchWorkspace(
             )
         )
 
+    def test_external_temp_placement_is_canonical_and_outside_git(self) -> None:
+        """The temp capability rejects Git roots and caller-supplied symlink routes."""
+        identity = resolve_repository(self.repository)
+        root = managed_root_for(identity, self.platform_temp)
+        observed = scratch_workspace._validate_external_temp_placement(
+            identity, root, self.platform_temp
+        )
+        self.assertTrue(observed["outside_git"])
+        self.assertEqual(
+            observed["physical_temp_root"],
+            os.fspath(self.platform_temp.resolve(strict=True)),
+        )
+        self.assertNotEqual(observed["show_toplevel"]["exit_code"], 0)
+        self.assertNotEqual(observed["git_dir"]["exit_code"], 0)
+        prior_digest_root = root.parent / ("0" * 64)
+        prior_digest = scratch_workspace._validate_external_temp_placement(
+            identity, prior_digest_root, self.platform_temp
+        )
+        self.assertEqual(
+            prior_digest["checked_directory"], os.fspath(self.platform_temp.resolve())
+        )
+
+        with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "inside a Git"):
+            scratch_workspace._validate_external_temp_placement(
+                identity,
+                managed_root_for(identity, self.repository),
+                self.repository,
+            )
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "GIT_DIR": os.fspath(identity.common_dir),
+                "GIT_WORK_TREE": os.fspath(self.platform_temp),
+            },
+        ):
+            with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "inside a Git"):
+                scratch_workspace._validate_external_temp_placement(
+                    identity,
+                    managed_root_for(identity, self.repository),
+                    self.repository,
+                )
+            external_under_routed_environment = (
+                scratch_workspace._validate_external_temp_placement(
+                    identity, root, self.platform_temp
+                )
+            )
+        self.assertNotEqual(
+            external_under_routed_environment["show_toplevel"]["exit_code"], 0
+        )
+
+        with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "shared Git"):
+            scratch_workspace._validate_external_temp_placement(
+                identity,
+                managed_root_for(identity, identity.common_dir),
+                identity.common_dir,
+            )
+
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "canonical managed-root"
+        ):
+            scratch_workspace._validate_external_temp_placement(
+                identity,
+                root / "redirected",
+                self.platform_temp,
+            )
+
+        alias = self.temp_root / "platform-temp-alias"
+        alias.symlink_to(self.platform_temp, target_is_directory=True)
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "unsafe path component"
+        ):
+            scratch_workspace._validate_external_temp_placement(
+                identity, managed_root_for(identity, alias), alias
+            )
+        checkout_alias = self.temp_root / "checkout-temp-alias"
+        checkout_alias.symlink_to(self.repository, target_is_directory=True)
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "unsafe path component"
+        ):
+            scratch_workspace._validate_external_temp_placement(
+                identity,
+                managed_root_for(identity, checkout_alias),
+                checkout_alias,
+            )
+
+    def test_external_temp_is_capacity_counted_and_removed_with_its_lease(self) -> None:
+        """The owned resource contributes bytes before another owner is admitted."""
+        workspace = ScratchWorkspace(
+            self.repository,
+            "worker:external-temp-capacity",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+            capabilities=("external-temporary-storage",),
+        )
+        with workspace:
+            worktree = workspace.prepare()
+            temp_path = workspace.external_temp_path
+            self.assertIsNotNone(temp_path)
+            assert temp_path is not None
+            self.assertTrue(temp_path.is_dir())
+            self.assertFalse(temp_path.is_relative_to(self.repository))
+            temp_info = os.lstat(temp_path)
+            self.assertEqual(
+                workspace.lease.external_temp_identity,
+                (temp_info.st_dev, temp_info.st_ino),
+            )
+            saved_temp = temp_path.with_name(temp_path.name + "-saved")
+            temp_path.rename(saved_temp)
+            temp_path.mkdir(mode=0o700)
+            try:
+                with self.assertRaisesRegex(
+                    ScratchWorkspaceSafetyError, "different identity"
+                ):
+                    workspace._child_environment(
+                        worktree, None, scratch_workspace._child_git_executable()
+                    )
+            finally:
+                shutil.rmtree(temp_path)
+                saved_temp.rename(temp_path)
+            temporary = subprocess.run(
+                ["git", "-C", os.fspath(temp_path), "rev-parse", "--show-toplevel"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(temporary.returncode, 0, temporary.stdout)
+            payload = b"lease-owned temporary bytes" * 1024
+            (temp_path / "payload.bin").write_bytes(payload)
+
+            identity = resolve_repository(self.repository)
+            root = managed_root_for(identity, self.platform_temp)
+            snapshot = scratch_workspace._capacity_snapshot(identity, root)
+            _work_logical, work_allocated, work_failed = (
+                scratch_workspace._path_metadata(worktree)
+            )
+            temp_logical, temp_allocated, temp_failed = (
+                scratch_workspace._path_metadata(temp_path)
+            )
+            self.assertFalse(work_failed or temp_failed)
+            self.assertIsNotNone(work_allocated)
+            self.assertIsNotNone(temp_allocated)
+            assert work_allocated is not None and temp_allocated is not None
+            self.assertEqual(snapshot.allocated_bytes, work_allocated + temp_allocated)
+            self.assertGreaterEqual(snapshot.logical_bytes, len(payload))
+            audit = audit_workspace(self.repository, temporary_root=self.platform_temp)
+            self.assertTrue(audit.is_ok(), audit.as_dict())
+            self.assertEqual(audit.managed_registered_count, 1)
+            self.assertEqual(audit.managed_path_count, 2)
+            self.assertEqual(len(audit.rows), 1)
+            self.assertGreaterEqual(audit.rows[0].logical_bytes or 0, len(payload))
+
+            refused = ScratchWorkspace(
+                self.repository,
+                "worker:external-temp-capacity-refused",
+                ref=self.base_sha,
+                temporary_root=self.platform_temp,
+                capacity_limits=CapacityLimits(32, snapshot.allocated_bytes, 1),
+            )
+            with (
+                refused,
+                self.assertRaises(CapacityAdmissionError),
+            ):
+                refused.prepare()
+            self.assertEqual(
+                refused.admission_evidence.refusal_reason,
+                "max-managed-bytes-exceeded",
+            )
+            self.assertIsNone(refused.path)
+
+        self.assertFalse(temp_path.exists())
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_external_temp_collision_after_admission_is_never_adopted_or_deleted(
+        self,
+    ) -> None:
+        """A path appearing after capacity admission remains foreign through rollback."""
+        workspace = ScratchWorkspace(
+            self.repository,
+            "worker:external-temp-collision",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+            capabilities=("external-temporary-storage",),
+        )
+        temp_path = workspace.external_temp_path
+        assert temp_path is not None
+        foreign_file = temp_path / "foreign.txt"
+        original_mkdir = Path.mkdir
+        introduced = False
+
+        def add_foreign_path(path: Path, *args: object, **kwargs: object) -> None:
+            nonlocal introduced
+            if path == temp_path and not introduced:
+                self.assertTrue(workspace.admission_evidence)
+                assert workspace.admission_evidence is not None
+                self.assertTrue(workspace.admission_evidence.admitted)
+                original_mkdir(path, mode=0o700)
+                foreign_file.write_text("introduced after admission")
+                introduced = True
+            original_mkdir(path, *args, **kwargs)
+
+        with (
+            mock.patch.object(Path, "mkdir", new=add_foreign_path),
+            workspace,
+            self.assertRaisesRegex(
+                ScratchWorkspaceSafetyError, "refusing to adopt an existing"
+            ),
+        ):
+            workspace.prepare()
+
+        self.assertTrue(introduced)
+        self.assertFalse(workspace.allocation_created)
+        self.assertEqual(workspace.child_start_count, 0)
+        self.assertEqual(foreign_file.read_text(), "introduced after admission")
+        identity = resolve_repository(self.repository)
+        self.assertFalse(
+            any(
+                record.path
+                == workspace.managed_root
+                / scratch_workspace._owner_path_name(workspace.owner)
+                for record in scratch_workspace.list_worktree_records(identity)
+            )
+        )
+        audit = audit_workspace(self.repository, temporary_root=self.platform_temp)
+        self.assertFalse(audit.is_ok(), audit.as_dict())
+        self.assertIn(os.fspath(temp_path), audit.as_dict()["registry_path_divergence"])
+        shutil.rmtree(temp_path)
+        workspace.managed_root.rmdir()
+
+    def test_external_temp_allocation_rolls_back_after_registered_setup_failure(
+        self,
+    ) -> None:
+        """A post-allocation setup error removes both paths through the same lease."""
+        workspace = ScratchWorkspace(
+            self.repository,
+            "worker:external-temp-rollback",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+            capabilities=("external-temporary-storage",),
+        )
+        temp_path = workspace.external_temp_path
+        assert temp_path is not None
+        with (
+            workspace,
+            mock.patch.object(
+                workspace,
+                "_materialize_overlay",
+                side_effect=ScratchWorkspaceError("simulated materialization failure"),
+            ),
+            self.assertRaisesRegex(ScratchWorkspaceError, "simulated materialization"),
+        ):
+            workspace.prepare()
+        self.assertFalse(temp_path.exists())
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "stale process identity is native macOS"
+    )
+    def test_stale_recovery_removes_the_lease_owned_external_temp(self) -> None:
+        """A crash leaves one typed lease whose own temp is removed by normal recovery."""
+        owner = "worker:stale-external-temp"
+        crashed = self._crash_owner(owner, external_temp_storage=True)
+        self.assertLess(crashed.returncode, 0, crashed.stderr)
+        identity = resolve_repository(self.repository)
+        root = managed_root_for(identity, self.platform_temp)
+        worktree = root / scratch_workspace._owner_path_name(owner)
+        temp_path = scratch_workspace._external_temp_path(root, owner)
+        self.assertTrue(worktree.is_dir())
+        self.assertEqual((temp_path / "crash-owned.txt").read_text(), "lease")
+        record = next(
+            row
+            for row in scratch_workspace.list_worktree_records(identity)
+            if row.path == worktree
+        )
+        lease = Lease.from_reason(record.locked_reason or "")
+        self.assertIsNotNone(lease)
+        assert lease is not None
+        temp_info = os.lstat(temp_path)
+        self.assertEqual(
+            lease.external_temp_identity, (temp_info.st_dev, temp_info.st_ino)
+        )
+        audit = audit_workspace(self.repository, temporary_root=self.platform_temp)
+        self.assertFalse(audit.is_ok(), audit.as_dict())
+        self.assertEqual(audit.managed_path_count, 2)
+
+        recovered = recover_stale_workspaces(
+            self.repository, temporary_root=self.platform_temp
+        )
+        self.assertEqual(recovered.reclaimed, (worktree,))
+        self.assertFalse(temp_path.exists())
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "stale process identity is native macOS"
+    )
+    def test_stale_recovery_preserves_a_replaced_external_temp_directory(self) -> None:
+        """A stale lease cannot delete a same-name resource with a different inode."""
+        owner = "worker:replaced-external-temp"
+        crashed = self._crash_owner(owner, external_temp_storage=True)
+        self.assertLess(crashed.returncode, 0, crashed.stderr)
+        identity = resolve_repository(self.repository)
+        root = managed_root_for(identity, self.platform_temp)
+        worktree = root / scratch_workspace._owner_path_name(owner)
+        temp_path = scratch_workspace._external_temp_path(root, owner)
+        record = next(
+            row
+            for row in scratch_workspace.list_worktree_records(identity)
+            if row.path == worktree
+        )
+        lease = Lease.from_reason(record.locked_reason or "")
+        self.assertIsNotNone(lease)
+        assert lease is not None
+        original_identity = lease.external_temp_identity
+        directory_fd = os.open(temp_path, os.O_RDONLY)
+        try:
+            shutil.rmtree(temp_path)
+            temp_path.mkdir(mode=0o700)
+            foreign_file = temp_path / "foreign.txt"
+            foreign_file.write_text("replacement must survive")
+            temp_info = os.lstat(temp_path)
+            self.assertNotEqual(original_identity, (temp_info.st_dev, temp_info.st_ino))
+
+            preserved = recover_stale_workspaces(
+                self.repository, temporary_root=self.platform_temp
+            )
+            self.assertEqual(preserved.reclaimed, ())
+            self.assertEqual(preserved.preserved, (worktree,))
+            self.assertEqual(foreign_file.read_text(), "replacement must survive")
+            self.assertIn(
+                "external-temp-ownership-mismatch",
+                audit_workspace(self.repository, temporary_root=self.platform_temp)
+                .rows[0]
+                .issues,
+            )
+
+            shutil.rmtree(temp_path)
+            recovered = recover_stale_workspaces(
+                self.repository, temporary_root=self.platform_temp
+            )
+            self.assertEqual(recovered.reclaimed, (worktree,))
+            self.assertTrue(
+                audit_workspace(
+                    self.repository, temporary_root=self.platform_temp
+                ).is_ok(assert_clean=True)
+            )
+        finally:
+            os.close(directory_fd)
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "stale process identity is native macOS"
+    )
+    def test_relocated_stale_lease_recovers_its_exact_external_temp_resource(
+        self,
+    ) -> None:
+        """Prior-digest worktrees retain the lease identity used for temp cleanup."""
+        owner = "worker:relocated-external-temp"
+        crashed = self._crash_owner(owner, external_temp_storage=True)
+        self.assertLess(crashed.returncode, 0, crashed.stderr)
+        old_identity = resolve_repository(self.repository)
+        old_root = managed_root_for(old_identity, self.platform_temp)
+        worktree = old_root / scratch_workspace._owner_path_name(owner)
+        temp_path = scratch_workspace._external_temp_path(old_root, owner)
+        self.assertTrue(temp_path.is_dir())
+        moved = self.temp_root / "moved external temp source"
+        self.repository.rename(moved)
+        self.repository = moved
+
+        recovered = recover_stale_workspaces(
+            self.repository, temporary_root=self.platform_temp
+        )
+        self.assertEqual(recovered.reclaimed, (worktree,))
+        self.assertFalse(temp_path.exists())
+        self.assertFalse(old_root.exists())
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_child_profile_keeps_default_and_scopes_explicit_capabilities(self) -> None:
+        """Only the leased temp root and literal no-sandbox ps child are added."""
+        default = scratch_workspace._child_sandbox_profile()
+        self.assertEqual(default, scratch_workspace._CHILD_SANDBOX_PROFILE)
+        external = scratch_workspace._child_sandbox_profile(
+            external_temp_path=self.platform_temp / "owner-tmp",
+            process_inspection=True,
+        )
+        self.assertIn('(allow file-write* (subpath (param "TEMP_ROOT")))', external)
+        self.assertIn(
+            '(allow process-exec (literal "/bin/ps") (with no-sandbox))', external
+        )
+        self.assertNotIn("/usr/bin/ps", external)
+        self.assertNotIn("arbitrary", external)
+
     def test_lease_schema_rejects_unsafe_or_partial_authority(self) -> None:
         """The lock reason is typed compact data, not an permissive marker surrogate."""
         identity = resolve_repository(self.repository)
@@ -5063,6 +5480,42 @@ with ScratchWorkspace(
         )
         parsed = Lease.from_reason(valid.to_reason())
         self.assertEqual(parsed, valid)
+        granted = Lease(
+            repository=valid.repository,
+            owner=valid.owner,
+            pid=valid.pid,
+            process_start=valid.process_start,
+            nonce=valid.nonce,
+            base_sha=valid.base_sha,
+            capabilities=("external-temporary-storage", "process-inspection"),
+            external_temp_identity=(1, 2),
+        )
+        self.assertEqual(Lease.from_reason(granted.to_reason()), granted)
+        granted_payload = json.loads(granted.to_reason())
+        self.assertEqual(
+            granted_payload["capabilities"],
+            ["external-temporary-storage", "process-inspection"],
+        )
+        for invalid_capabilities in (
+            ["process-inspection", "external-temporary-storage"],
+            ["process-inspection", "process-inspection"],
+            ["arbitrary-executable"],
+            "process-inspection",
+        ):
+            invalid_payload = {**granted_payload, "capabilities": invalid_capabilities}
+            self.assertIsNone(Lease.from_reason(json.dumps(invalid_payload)))
+        for invalid_identity in ([1, 0], [True, 2], [-1, 2], [1], "1:2"):
+            invalid_payload = {
+                **granted_payload,
+                "external_temp_identity": invalid_identity,
+            }
+            self.assertIsNone(Lease.from_reason(json.dumps(invalid_payload)))
+        unbound_external = dict(granted_payload)
+        unbound_external.pop("external_temp_identity")
+        self.assertIsNone(Lease.from_reason(json.dumps(unbound_external)))
+        identity_without_capability = dict(granted_payload)
+        identity_without_capability["capabilities"] = ["process-inspection"]
+        self.assertIsNone(Lease.from_reason(json.dumps(identity_without_capability)))
         payload = json.loads(valid.to_reason())
         payload.pop("nonce")
         self.assertIsNone(Lease.from_reason(json.dumps(payload)))

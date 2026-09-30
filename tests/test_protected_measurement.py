@@ -97,9 +97,17 @@ class ProtectedMeasurementTests(unittest.TestCase):
         self.evidence_marker.write_text("protected evidence\n")
         self.outside = self.base / "outside.txt"
         self.outside.write_text("unrelated outside bytes\n")
+        identity = scratch.resolve_repository(self.root)
+        branch = self.git("branch", "--show-current")
+        self.shared_ref = identity.common_dir / "refs" / "heads" / branch
+        self.shared_hook = identity.common_dir / "hooks" / "pre-commit"
+        self.shared_hook.parent.mkdir(mode=0o755, exist_ok=True)
+        self.shared_hook.write_text("#!/bin/sh\nexit 0\n")
         self.protected = [
             self.root / "tracked.txt",
             self.root / ".git/config",
+            self.shared_ref,
+            self.shared_hook,
             self.evidence_marker,
             self.outside,
         ]
@@ -133,6 +141,7 @@ class ProtectedMeasurementTests(unittest.TestCase):
         self.assertTrue(closeout["lease_absent"], closeout)
         self.assertTrue(closeout["registration_absent"], closeout)
         self.assertTrue(closeout["path_absent"], closeout)
+        self.assertTrue(closeout["resource_path_absent"], closeout)
         self.assertFalse(Path(closeout["path"]).exists())
         self.assertEqual(closeout["owner"], self.workspace.owner)
         self.assertTrue(scratch.audit_workspace(self.root).is_ok(assert_clean=True))
@@ -144,6 +153,250 @@ class ProtectedMeasurementTests(unittest.TestCase):
         self.assertEqual(json.loads(saved), evidence)
         self.assertEqual(hashlib.sha256(saved).hexdigest(), result["sha256"])
         return evidence
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_external_temp_requirement_fails_without_its_capability(self) -> None:
+        """The default ordinary route keeps temporary data within the checkout."""
+        self.workspace.mark_admitted()
+        command = [
+            sys.executable,
+            "-B",
+            "-c",
+            "import json, pathlib, sys, tempfile\n"
+            "cwd=pathlib.Path.cwd().resolve()\n"
+            "with tempfile.TemporaryDirectory(prefix='external-temp-required-') as value:\n"
+            " path=pathlib.Path(value).resolve()\n"
+            " if path.is_relative_to(cwd):\n"
+            "  print(json.dumps({'outside_git':False,'path':str(path)})); raise SystemExit(42)\n"
+            " print(json.dumps({'outside_git':True,'path':str(path)}))\n",
+        ]
+        result = self.workspace.handle(TOOL_NAME, self.request(command))
+        evidence = self.assert_released(result)
+        self.assertEqual(result["exit_code"], 42, evidence)
+        observed = json.loads(evidence["measurement_result"]["stdout"])
+        self.assertFalse(observed["outside_git"])
+        self.assertIn(".scratch-child-tmp", observed["path"])
+        self.assertEqual(evidence["capabilities"], [])
+        self.assertTrue(evidence["measurement_valid"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_public_preflight_uses_external_temp_and_real_ps_without_widening_writes(
+        self,
+    ) -> None:
+        """The explicit preflight observes native temp/Git/ps and retains write denials."""
+        self.workspace.mark_admitted()
+        denied_paths = self.protected
+        command = [
+            sys.executable,
+            "-B",
+            "-c",
+            "import json, os, pathlib, stat, subprocess, sys, tempfile\n"
+            "cwd=pathlib.Path.cwd().resolve()\n"
+            "targets=json.loads(sys.argv[1])\n"
+            "with tempfile.TemporaryDirectory(prefix='protected-prerequisite-') as value:\n"
+            " temp=pathlib.Path(value).resolve()\n"
+            " assert not temp.is_relative_to(cwd), temp\n"
+            " temp_file=temp/'probe.txt'; temp_file.write_text('temporary-ok')\n"
+            " assert temp_file.read_text()=='temporary-ok'\n"
+            " git=subprocess.run(['git','-C',str(temp),'rev-parse','--show-toplevel'],capture_output=True,text=True)\n"
+            " assert git.returncode != 0, git.stdout\n"
+            " ps_path=pathlib.Path('/bin/ps')\n"
+            " assert ps_path.stat().st_uid==0 and stat.S_ISREG(ps_path.stat().st_mode)\n"
+            " ps=subprocess.run(['/bin/ps','-p',str(os.getpid()),'-o','pid=,ppid=,command='],capture_output=True,text=True)\n"
+            " assert ps.returncode==0, ps.stderr\n"
+            " own_pid=any(row.split() and row.split()[0]==str(os.getpid()) for row in ps.stdout.splitlines())\n"
+            " assert own_pid, ps.stdout\n"
+            " denied=[]\n"
+            " for index, raw in enumerate(targets):\n"
+            "  target=pathlib.Path(raw); attempts=[('direct',target)]\n"
+            "  alias=pathlib.Path(f'file-alias-{index}')\n"
+            "  try: alias.symlink_to(target)\n"
+            "  except PermissionError: denied.append(f'{index}:file-link')\n"
+            "  else: attempts.append(('file-symlink',alias))\n"
+            "  directory_alias=pathlib.Path(f'directory-alias-{index}')\n"
+            "  try: directory_alias.symlink_to(target.parent,target_is_directory=True)\n"
+            "  except PermissionError: denied.append(f'{index}:directory-link')\n"
+            "  else: attempts.append(('directory-symlink',directory_alias/target.name))\n"
+            "  for kind, destination in attempts:\n"
+            "   try: destination.write_text('forbidden')\n"
+            "   except PermissionError: denied.append(f'{index}:{kind}')\n"
+            "   else: raise AssertionError('caller wrote protected path through '+kind+': '+raw)\n"
+            "  hard_alias=pathlib.Path(f'hard-alias-{index}')\n"
+            "  try: os.link(target,hard_alias)\n"
+            "  except PermissionError: denied.append(f'{index}:hardlink')\n"
+            "  else: raise AssertionError('caller linked protected path: '+raw)\n"
+            "  for alias_path in (alias,directory_alias):\n"
+            "   if alias_path.is_symlink(): alias_path.unlink()\n"
+            " shell=subprocess.run(['/bin/sh','-c','printf forbidden > \"$1\"','sh',targets[-1]],capture_output=True,text=True)\n"
+            " assert shell.returncode!=0, shell.stdout\n"
+            " print(json.dumps({'temp':str(temp),'outside_git':True,'git_status':git.returncode,'ps_status':ps.returncode,'own_pid':own_pid,'caller_write_denials':denied,'other_executable_write_denied':True}))\n",
+            json.dumps([str(path) for path in denied_paths]),
+        ]
+        request = self.request(
+            command,
+            capabilities=["external-temporary-storage", "process-inspection"],
+        )
+        result = self.workspace.handle(TOOL_NAME, request)
+        evidence = self.assert_released(result)
+        self.assertEqual(result["exit_code"], 0, evidence)
+        self.assertEqual(
+            evidence["capabilities"],
+            ["external-temporary-storage", "process-inspection"],
+        )
+        observed = json.loads(evidence["measurement_result"]["stdout"])
+        self.assertTrue(observed["outside_git"])
+        self.assertNotEqual(observed["git_status"], 0)
+        self.assertEqual(observed["ps_status"], 0)
+        self.assertTrue(observed["own_pid"])
+        self.assertEqual(
+            {item.split(":", 1)[0] for item in observed["caller_write_denials"]},
+            {str(index) for index in range(len(denied_paths))},
+        )
+        self.assertTrue(observed["other_executable_write_denied"])
+        self.assertEqual(
+            evidence["sandbox"]["process_inspection_exception"],
+            '(allow process-exec (literal "/bin/ps") (with no-sandbox))',
+        )
+        self.assertTrue(evidence["sandbox"]["caller_remains_sandboxed"])
+        self.assertTrue(evidence["external_temp_placement"]["outside_git"])
+        self.assertGreater(evidence["external_temp_resource_identity"]["inode"], 0)
+        self.assertEqual(evidence["owner_closeout"]["resource_path_absent"], True)
+        self.assertEqual(self.shared_hook.read_text(), "#!/bin/sh\nexit 0\n")
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_real_ps_fails_without_capability_and_succeeds_with_exact_exception(
+        self,
+    ) -> None:
+        """Only a requested literal system ps child loses the inherited sandbox."""
+        self.workspace.mark_admitted()
+        command = [
+            sys.executable,
+            "-B",
+            "-c",
+            "import json, os, pathlib, subprocess, sys\n"
+            "try:\n"
+            " result=subprocess.run(['/bin/ps','-p',str(os.getpid()),'-o','pid=,ppid=,command='],capture_output=True,text=True)\n"
+            "except PermissionError as error:\n"
+            " print(json.dumps({'allowed':False,'error':str(error)})); raise SystemExit(41)\n"
+            "if result.returncode:\n"
+            " print(json.dumps({'allowed':False,'status':result.returncode,'stderr':result.stderr})); raise SystemExit(41)\n"
+            "own_pid=any(row.split() and row.split()[0]==str(os.getpid()) for row in result.stdout.splitlines())\n"
+            "protected=pathlib.Path(sys.argv[1])\n"
+            "shell=subprocess.run(['/bin/sh','-c','printf escaped > \"$1\"','sh',str(protected)],capture_output=True,text=True)\n"
+            "assert shell.returncode!=0, shell.stdout\n"
+            "assert own_pid, result.stdout\n"
+            "print(json.dumps({'allowed':True,'pid':os.getpid(),'own_pid':own_pid,'other_executable_write_denied':True}))\n",
+            str(self.outside),
+        ]
+        refused = self.workspace.handle(TOOL_NAME, self.request(command))
+        refused_evidence = self.assert_released(refused)
+        self.assertEqual(refused["exit_code"], 41, refused_evidence)
+        self.assertFalse(
+            json.loads(refused_evidence["measurement_result"]["stdout"])["allowed"]
+        )
+        self.assertIsNone(refused_evidence["sandbox"]["process_inspection_exception"])
+
+        granted = self.workspace.handle(
+            TOOL_NAME,
+            self.request(command, capabilities=["process-inspection"]),
+        )
+        granted_evidence = self.assert_released(granted)
+        self.assertEqual(granted["exit_code"], 0, granted_evidence)
+        observed = json.loads(granted_evidence["measurement_result"]["stdout"])
+        self.assertTrue(observed["allowed"])
+        self.assertTrue(observed["own_pid"])
+        self.assertTrue(observed["other_executable_write_denied"])
+        self.assertEqual(self.outside.read_text(), "unrelated outside bytes\n")
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_external_temp_failure_and_timeout_preserve_a_live_peer(self) -> None:
+        """Failure cleanup removes this temp lease while a peer's complete resource lives."""
+        self.workspace.mark_admitted()
+        peer = scratch.ScratchWorkspace(
+            self.root,
+            "worker:measurement-peer",
+            ref=self.head,
+            capacity_limits=scratch.CapacityLimits(4, 1_000_000_000, 1_000_000),
+            capabilities=("external-temporary-storage",),
+        )
+        with peer:
+            peer.prepare()
+            peer_temp = peer.external_temp_path
+            self.assertIsNotNone(peer_temp)
+            assert peer_temp is not None
+            peer_marker = peer_temp / "peer-marker.txt"
+            peer_marker.write_text("peer remains live")
+
+            scenarios = (
+                (
+                    "import pathlib,sys,tempfile; "
+                    "p=pathlib.Path(tempfile.gettempdir())/'measurement-marker'; "
+                    "p.write_text('nonzero resource'); "
+                    "print(str(p.parent)); print('nonzero output',flush=True); "
+                    "print('nonzero error',file=sys.stderr); raise SystemExit(23)",
+                    10,
+                    23,
+                    "nonzero output",
+                    "nonzero error",
+                ),
+                (
+                    "import pathlib,sys,tempfile,time; "
+                    "p=pathlib.Path(tempfile.gettempdir())/'measurement-marker'; "
+                    "p.write_text('timed out resource'); "
+                    "print(str(p.parent)); print('timeout output',flush=True); "
+                    "print('timeout error',file=sys.stderr,flush=True); time.sleep(60)",
+                    3,
+                    None,
+                    "timeout output",
+                    "timeout error",
+                ),
+            )
+            for script, timeout, exit_code, stdout, stderr in scenarios:
+                with self.subTest(exit_code=exit_code):
+                    command = [sys.executable, "-B", "-c", script]
+                    result = self.workspace.handle(
+                        TOOL_NAME,
+                        self.request(
+                            command,
+                            kind="reading",
+                            capabilities=["external-temporary-storage"],
+                            timeout=timeout,
+                        ),
+                    )
+                    evidence = result["evidence"]
+                    measured = evidence["measurement_result"]
+                    self.assertEqual(result["exit_code"], exit_code, evidence)
+                    self.assertIn(stdout, measured["stdout"])
+                    self.assertIn(stderr, measured["stderr"])
+                    self.assertEqual(
+                        evidence["owner_closeout"]["resource_path_absent"], True
+                    )
+                    self.assertGreater(
+                        evidence["external_temp_resource_identity"]["inode"], 0
+                    )
+                    self.assertFalse(
+                        Path(evidence["owner_closeout"]["resource_path"]).exists()
+                    )
+                    self.assertEqual(measured["timed_out"], exit_code is None)
+                    if exit_code is not None:
+                        self.assertEqual(measured["returncode"], exit_code)
+                        self.assertTrue(evidence["measurement_valid"])
+                    else:
+                        self.assertIsNone(measured["returncode"])
+                        self.assertFalse(evidence["measurement_valid"])
+                    self.assertTrue(peer.path is not None and peer.path.is_dir())
+                    self.assertEqual(peer_marker.read_text(), "peer remains live")
+                    audit = scratch.audit_workspace(self.root)
+                    self.assertTrue(audit.is_ok(), audit.as_dict())
+                    self.assertEqual(audit.managed_registered_count, 1)
+                    self.assertEqual(audit.managed_path_count, 2)
+
+        self.assertFalse(peer_temp.exists())
+        self.assertTrue(scratch.audit_workspace(self.root).is_ok(assert_clean=True))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+        for path, value in self.protected_bytes.items():
+            self.assertEqual(path.read_bytes(), value, str(path))
 
     @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
     def test_acceptance_temp_sqlite_cache_and_alias_boundaries_are_real(self) -> None:

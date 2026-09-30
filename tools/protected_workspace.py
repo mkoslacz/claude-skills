@@ -47,6 +47,17 @@ DYNAMIC_TOOLS: list[dict[str, Any]] = [
                     "minItems": 1,
                     "items": {"type": "string"},
                 },
+                "capabilities": {
+                    "type": "array",
+                    "uniqueItems": True,
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "external-temporary-storage",
+                            "process-inspection",
+                        ],
+                    },
+                },
                 "max_output_bytes": {
                     "type": "integer",
                     "minimum": 1,
@@ -76,9 +87,14 @@ Copy its report_envelope verbatim into the Verification moment Protected admissi
 For ordinary Read how readings, acceptance sweeps and required non-reusable gates,
 call plumbrule_workspace action run-measurement, kind reading/acceptance/gate,
 command as the exact argv (including an existing sh -c gate block), explicit timeout,
-max_output_bytes (at most 64 MiB) and the three capacity limits below. It runs that
-command in a pinned managed snapshot with writable local temp/cache/build data,
-protects source and shared Git, records raw output/native exit and proves cleanup.
+max_output_bytes (at most 64 MiB) and the three capacity limits below. Capabilities
+are omitted by default. Request `external-temporary-storage` only for a documented
+prerequisite that must observe a temp directory outside Git; request
+`process-inspection` only for the documented native `/bin/ps` own-PID check. Those
+capabilities are lease-bound; the external temp resource is counted and removed with
+the checkout, while only the exact `/bin/ps` child receives its narrow no-sandbox
+execution rule and its caller stays sandboxed. The command protects source and shared
+Git, records raw output/native exit and proves cleanup.
 Keep child processes in the foreground/process group; do not launch detached daemons.
 Follow full-measurements.md for measurement ownership and existing gate-reuse decisions.
 A valid measurement can report a negative product result; it is not a mutation probe,
@@ -317,6 +333,7 @@ class ProtectedWorkspace:
                 "command",
                 "timeout",
                 "max_output_bytes",
+                "capabilities",
                 "max_live_owners",
                 "max_managed_bytes",
                 "min_free_bytes",
@@ -423,6 +440,16 @@ class ProtectedWorkspace:
         from tools.managed_measurement import InterruptedMeasurement, run_measurement
 
         kind, command = arguments.get("kind"), arguments.get("command")
+        capabilities = arguments.get("capabilities", [])
+        if (
+            not isinstance(capabilities, list)
+            or any(not isinstance(value, str) for value in capabilities)
+            or len(capabilities) != len(set(capabilities))
+            or not set(capabilities) <= scratch._MEASUREMENT_CAPABILITIES
+        ):
+            raise ProtectedWorkspaceError(
+                "measurement capabilities must be a unique list of supported values"
+            )
         if kind not in ("reading", "acceptance", "gate"):
             raise ProtectedWorkspaceError(
                 "measurement kind must be reading, acceptance or gate"
@@ -489,6 +516,7 @@ class ProtectedWorkspace:
                     measurement_owner=self.measurement_owner,
                     kind=kind,
                     command=command,
+                    capabilities=capabilities,
                     limits=limits,
                     timeout=timeout,
                     max_output_bytes=output_limit,

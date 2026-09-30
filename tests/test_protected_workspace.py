@@ -15,6 +15,8 @@ from unittest import mock
 from references import scratch_workspace as scratch
 from tests.gate_scope import E2E_LEVEL, test_level
 from tools.protected_workspace import (
+    DYNAMIC_TOOLS,
+    PROMPT_BRIDGE,
     ProtectedWorkspace,
     ProtectedWorkspaceError,
     TOOL_NAME,
@@ -88,6 +90,59 @@ class ProtectedWorkspaceTests(unittest.TestCase):
             "min_free_bytes": 1 << 20,
             "timeout": 60,
         }
+
+    def test_measurement_capability_schema_is_explicit_and_closed(self) -> None:
+        """The generated public tool exposes only the two measured capabilities."""
+        schema = DYNAMIC_TOOLS[0]["inputSchema"]
+        self.assertIsInstance(schema, dict)
+        properties = schema["properties"]
+        self.assertEqual(
+            properties["capabilities"],
+            {
+                "type": "array",
+                "uniqueItems": True,
+                "items": {
+                    "type": "string",
+                    "enum": [
+                        "external-temporary-storage",
+                        "process-inspection",
+                    ],
+                },
+            },
+        )
+        self.assertIn("external-temporary-storage", PROMPT_BRIDGE)
+        self.assertIn("process-inspection", PROMPT_BRIDGE)
+        self.assertIn("only the exact `/bin/ps` child", PROMPT_BRIDGE)
+
+    def test_invalid_measurement_capabilities_refuse_before_allocation(self) -> None:
+        """Unknown, malformed and duplicate capabilities are rejected before a lease."""
+        self.workspace.mark_admitted()
+        command = [sys.executable, "-c", "raise SystemExit(0)"]
+        request = {
+            "action": "run-measurement",
+            "kind": "reading",
+            "command": command,
+            "max_live_owners": 1,
+            "max_managed_bytes": 1 << 30,
+            "min_free_bytes": 1,
+            "timeout": 1,
+            "max_output_bytes": 1024,
+        }
+        with mock.patch.object(scratch.ScratchWorkspace, "_allocate") as allocate:
+            for value in (
+                ["unknown"],
+                ["process-inspection", "process-inspection"],
+                "process-inspection",
+                None,
+            ):
+                with (
+                    self.subTest(capabilities=value),
+                    self.assertRaisesRegex(
+                        ProtectedWorkspaceError, "measurement capabilities"
+                    ),
+                ):
+                    self.workspace.handle(TOOL_NAME, {**request, "capabilities": value})
+            allocate.assert_not_called()
 
     def test_requires_admission_and_rejects_authority_overrides(self) -> None:
         with self.assertRaisesRegex(ProtectedWorkspaceError, "ADMISSION_REQUIRED"):
