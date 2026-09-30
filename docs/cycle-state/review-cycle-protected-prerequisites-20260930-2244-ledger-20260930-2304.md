@@ -5,3 +5,9 @@
 | Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 0 | 0 | package | `cf8757927b477d64211314693bc7ccc5b41af05a06230a4b67cf5c5336c62261` · 48 | — (first observation) | — (first observation) | `docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-01`, `docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-02`, `docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-03` | `docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md` | 0 | **ELI5:** cycle ledger opened; delivery round 1 of 5 not launched | none | none |
+
+## Internal dispatch cost
+
+| Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md | initial | 1 | 0 | planned | 1 | Agent 1 | attempt1-wave1 | launch:35149ccb80dffb6fe3efe9a5f615e70c1b41b9b0b7818445952faa6ceb0e1439 |
