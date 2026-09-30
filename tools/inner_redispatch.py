@@ -66,13 +66,22 @@ def _git(root: Path, *args: str, optional: bool = False) -> str:
     return result.stdout if result.returncode == 0 else ""
 
 
+def _field_values(text: str, label: str) -> list[str]:
+    return [
+        value.strip()
+        for value in re.findall(
+            r"^\*\*" + re.escape(label) + r":\*\*\s*`?([^`\n]+)`?\s*$",
+            text,
+            re.MULTILINE,
+        )
+    ]
+
+
 def _field(text: str, label: str) -> str | None:
-    values = re.findall(
-        r"^\*\*" + re.escape(label) + r":\*\*\s*`?([^`\n]+)`?\s*$", text, re.MULTILINE
-    )
+    values = _field_values(text, label)
     if len(values) > 1:
         raise InnerRedispatchError(f"INNER_REDISPATCH: repeated {label}")
-    return values[0].strip() if values else None
+    return values[0] if values else None
 
 
 def limit_from_plan(guide: str) -> int:
@@ -198,8 +207,12 @@ def cycle_ledgers(root: Path, parent: str, *, tree: str = "HEAD") -> tuple[str, 
         else:
             path = entry
             text = (root / entry).read_text(encoding="utf-8", errors="replace")
-        if _is_ledger(text) and _field(text, "Cycle plan") == parent:
-            found.append(path)
+        if _is_ledger(text):
+            parents = _field_values(text, "Cycle plan")
+            if parent in parents:
+                if len(parents) > 1:
+                    raise InnerRedispatchError("INNER_REDISPATCH: repeated Cycle plan")
+                found.append(path)
     return tuple(found)
 
 

@@ -304,6 +304,66 @@ class InnerRedispatchTests(RedispatchFixture):
         with self.assertRaisesRegex(budget.InnerRedispatchError, "another cycle"):
             self.admit(self.request())
 
+    def test_cycle_ledger_scan_ignores_unrelated_duplicate_cycle_plans_in_each_tree(
+        self,
+    ) -> None:
+        unrelated = (
+            "# Historical ledger\n"
+            "**Cycle plan:** `old-a.md`\n"
+            "**Cycle plan:** `old-b.md`\n"
+        )
+        head_history = self.root / "historical-head-ledger.md"
+        head_history.write_text(unrelated)
+        self.commit()
+
+        index_history = self.root / "historical-index-ledger.md"
+        index_history.write_text(unrelated)
+        self.git("add", "--", index_history.name)
+        worktree_history = self.root / "historical-worktree-ledger.md"
+        worktree_history.write_text(unrelated)
+
+        for tree in budget.LEDGER_TREES:
+            with self.subTest(tree=tree):
+                self.assertEqual(
+                    budget.cycle_ledgers(self.root, "cycle.md", tree=tree),
+                    ("ledger.md",),
+                )
+
+    def test_cycle_ledger_scan_rejects_duplicate_cycle_plans_claiming_parent_in_each_tree(
+        self,
+    ) -> None:
+        unrelated = (
+            "# Historical ledger\n"
+            "**Cycle plan:** `old-a.md`\n"
+            "**Cycle plan:** `old-b.md`\n"
+        )
+        claiming = (
+            "# Historical ledger\n"
+            "**Cycle plan:** `old-a.md`\n"
+            "**Cycle plan:** `cycle.md`\n"
+        )
+
+        head_history = self.root / "historical-head-ledger.md"
+        head_history.write_text(claiming)
+        self.commit()
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "repeated Cycle plan"):
+            budget.cycle_ledgers(self.root, "cycle.md", tree="HEAD")
+
+        head_history.write_text(unrelated)
+        self.commit()
+        index_history = self.root / "historical-index-ledger.md"
+        index_history.write_text(claiming)
+        self.git("add", "--", index_history.name)
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "repeated Cycle plan"):
+            budget.cycle_ledgers(self.root, "cycle.md", tree="index")
+
+        index_history.write_text(unrelated)
+        self.git("add", "--", index_history.name)
+        worktree_history = self.root / "historical-worktree-ledger.md"
+        worktree_history.write_text(claiming)
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "repeated Cycle plan"):
+            budget.cycle_ledgers(self.root, "cycle.md", tree="worktree")
+
     def test_declare_reserves_and_refuses_before_output_for_extra_launch(self) -> None:
         call = {
             "agent": "Agent 1",
