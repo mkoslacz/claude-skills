@@ -1,0 +1,104 @@
+{
+  "schema": "protected-measurement-v1",
+  "kind": "reading",
+  "source": "/Users/botmateusz/workspaces/asystent-2",
+  "expected_base": "6841109ca9b6e72e5cc13decaaf6500f4a50917b",
+  "owner": "verifier:5d6db86f09007ea74dec29518641bd4c",
+  "measurement_owner": "host-diagnostic:no-independent-verdict",
+  "command": [
+    "/Users/botmateusz/workspaces/asystent-2/.venv/bin/python3",
+    "-m",
+    "unittest",
+    "-v",
+    "tests.test_check_runner.ReleaseRef.test_outside_a_checkout_the_ref_is_the_string_unknown",
+    "tests.test_release.GitIdentity.test_outside_a_checkout_the_sha_falls_back_rather_than_raising_or_borrowing",
+    "tests.test_release.GitIdentity.test_worktree_dirtiness_outside_a_checkout_is_false_rather_than_an_error",
+    "tests.test_modules_runner.OneWorkTable.test_after_a_run_no_module_process_survives"
+  ],
+  "native_command": [
+    "/usr/bin/sandbox-exec",
+    "-D",
+    "WRITABLE_ROOT=/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-903f2c90f4dcbf1f6d11d3242ed3f941",
+    "-D",
+    "WORKTREE_GIT=/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-903f2c90f4dcbf1f6d11d3242ed3f941/.git",
+    "-p",
+    "(version 1)\n(allow default)\n(deny file-link)\n(allow file-link (subpath (param \"WRITABLE_ROOT\")))\n(deny file-link (literal (param \"WORKTREE_GIT\")))\n(deny file-clone)\n(deny file-write*)\n(allow file-write* (literal \"/dev/null\"))\n(allow file-write* (subpath (param \"WRITABLE_ROOT\")))\n(deny file-write* (literal (param \"WORKTREE_GIT\")))",
+    "/Users/botmateusz/workspaces/asystent-2/.venv/bin/python3",
+    "-m",
+    "unittest",
+    "-v",
+    "tests.test_check_runner.ReleaseRef.test_outside_a_checkout_the_ref_is_the_string_unknown",
+    "tests.test_release.GitIdentity.test_outside_a_checkout_the_sha_falls_back_rather_than_raising_or_borrowing",
+    "tests.test_release.GitIdentity.test_worktree_dirtiness_outside_a_checkout_is_false_rather_than_an_error",
+    "tests.test_modules_runner.OneWorkTable.test_after_a_run_no_module_process_survives"
+  ],
+  "cwd": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-903f2c90f4dcbf1f6d11d3242ed3f941",
+  "sandbox": {
+    "executable": "/usr/bin/sandbox-exec",
+    "profile_sha256": "da85669e8202a23b9b725594a27be3177baa538c7de562e7702831acc23cadb3"
+  },
+  "limits": {
+    "max_live_owners": 2,
+    "max_managed_bytes": 4294967296,
+    "min_free_bytes": 1073741824
+  },
+  "timeout": 180,
+  "max_output_bytes": 4194304,
+  "duration_seconds": 4.746849032584578,
+  "capacity_admission": {
+    "admitted": true,
+    "limits": {
+      "max_live_owners": 2,
+      "max_managed_bytes": 4294967296,
+      "min_free_bytes": 1073741824
+    },
+    "estimate": {
+      "allocated_bytes": 26644480,
+      "logical_bytes": 21170787,
+      "lfs_bytes": 0,
+      "method": "git ls-tree blob sizes rounded to filesystem allocation unit 4096, plus directory/.git overhead; repository line-ending config expands=False; CRLF worst case (every LF doubled) applied to 0 paths; $Id$ keyword worst case applied to 0 paths; working-tree-encoding worst case (four bytes per code point plus a byte-order mark) applied to 0 paths; 0 declared checkout filters neutralized per command (none), so every filtered path \u2014 a Git LFS pointer file included \u2014 materializes as its raw blob at exactly this size; sparse checkout enabled=False; 0 submodule entries counted as empty directories; live declared spec/overlay bytes, symlink targets, and parent directories rounded to filesystem allocation unit 4096",
+      "neutralized_filters": []
+    },
+    "live_owners_before": [],
+    "live_owners_after": [
+      "verifier:5d6db86f09007ea74dec29518641bd4c"
+    ],
+    "managed_logical_bytes_before": 0,
+    "managed_allocated_bytes_before": 0,
+    "managed_logical_bytes_after": 21241700,
+    "managed_allocated_bytes_after": 26296320,
+    "free_bytes_before": 14544928768,
+    "free_bytes_after": 14518300672,
+    "refusal_reason": null
+  },
+  "allocation_attempted": true,
+  "allocation_created": true,
+  "child_start_count": 1,
+  "measurement_result": {
+    "returncode": 1,
+    "stdout": "",
+    "stderr": "test_outside_a_checkout_the_ref_is_the_string_unknown (tests.test_check_runner.ReleaseRef.test_outside_a_checkout_the_ref_is_the_string_unknown) ... FAIL\ntest_outside_a_checkout_the_sha_falls_back_rather_than_raising_or_borrowing (tests.test_release.GitIdentity.test_outside_a_checkout_the_sha_falls_back_rather_than_raising_or_borrowing) ... FAIL\ntest_worktree_dirtiness_outside_a_checkout_is_false_rather_than_an_error (tests.test_release.GitIdentity.test_worktree_dirtiness_outside_a_checkout_is_false_rather_than_an_error) ... FAIL\ntest_after_a_run_no_module_process_survives (tests.test_modules_runner.OneWorkTable.test_after_a_run_no_module_process_survives) ... ERROR\n\n======================================================================\nERROR: test_after_a_run_no_module_process_survives (tests.test_modules_runner.OneWorkTable.test_after_a_run_no_module_process_survives)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-903f2c90f4dcbf1f6d11d3242ed3f941/tests/test_modules_runner.py\", line 123, in test_after_a_run_no_module_process_survives\n    listing = subprocess.run([\"ps\", \"-o\", \"command=\"], capture_output=True, text=True)\n  File \"/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/subprocess.py\", line 555, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ~~~~~^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/subprocess.py\", line 1039, in __init__\n    self._execute_child(args, executable, preexec_fn, close_fds,\n    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n                        pass_fds, cwd, env,\n                        ^^^^^^^^^^^^^^^^^^^\n    ...<5 lines>...\n                        gid, gids, uid, umask,\n                        ^^^^^^^^^^^^^^^^^^^^^^\n                        start_new_session, process_group)\n                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/subprocess.py\", line 1990, in _execute_child\n    raise child_exception_type(errno_num, err_msg, err_filename)\nPermissionError: [Errno 1] Operation not permitted: 'ps'\n\n======================================================================\nFAIL: test_outside_a_checkout_the_ref_is_the_string_unknown (tests.test_check_runner.ReleaseRef.test_outside_a_checkout_the_ref_is_the_string_unknown)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-903f2c90f4dcbf1f6d11d3242ed3f941/tests/test_check_runner.py\", line 213, in test_outside_a_checkout_the_ref_is_the_string_unknown\n    self.assertEqual(\"unknown\", ref)\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^\nAssertionError: 'unknown' != '6841109ca9b6e72e5cc13decaaf6500f4a50917b'\n- unknown\n+ 6841109ca9b6e72e5cc13decaaf6500f4a50917b\n\n\n======================================================================\nFAIL: test_outside_a_checkout_the_sha_falls_back_rather_than_raising_or_borrowing (tests.test_release.GitIdentity.test_outside_a_checkout_the_sha_falls_back_rather_than_raising_or_borrowing)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-903f2c90f4dcbf1f6d11d3242ed3f941/tests/test_release.py\", line 90, in test_outside_a_checkout_the_sha_falls_back_rather_than_raising_or_borrowing\n    self.assertEqual(release.UNKNOWN, sha)\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: 'unknown' != '6841109ca9b6e72e5cc13decaaf6500f4a50917b'\n- unknown\n+ 6841109ca9b6e72e5cc13decaaf6500f4a50917b\n\n\n======================================================================\nFAIL: test_worktree_dirtiness_outside_a_checkout_is_false_rather_than_an_error (tests.test_release.GitIdentity.test_worktree_dirtiness_outside_a_checkout_is_false_rather_than_an_error)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-903f2c90f4dcbf1f6d11d3242ed3f941/tests/test_release.py\", line 104, in test_worktree_dirtiness_outside_a_checkout_is_false_rather_than_an_error\n    self.assertFalse(release.core_worktree_dirty(Path(tmp)))\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: True is not false\n\n----------------------------------------------------------------------\nRan 4 tests in 0.667s\n\nFAILED (failures=3, errors=1)\n",
+    "timed_out": false,
+    "output_limit_exceeded": false,
+    "interrupted": false
+  },
+  "output_encoding": "utf-8; invalid bytes replaced",
+  "snapshot_integrity": {
+    "unchanged": true,
+    "head": "6841109ca9b6e72e5cc13decaaf6500f4a50917b",
+    "tracked_changes": []
+  },
+  "owner_closeout": {
+    "owner": "verifier:5d6db86f09007ea74dec29518641bd4c",
+    "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-903f2c90f4dcbf1f6d11d3242ed3f941",
+    "lease_absent": true,
+    "registration_absent": true,
+    "path_absent": true,
+    "proof_error": null,
+    "clean": true
+  },
+  "measurement_valid": true,
+  "errors": [],
+  "reusable_gate_record": false,
+  "source_unchanged": true
+}

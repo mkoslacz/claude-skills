@@ -1,0 +1,94 @@
+{
+  "schema": "protected-measurement-v1",
+  "kind": "reading",
+  "source": "/Users/botmateusz/workspaces/asystent-2",
+  "expected_base": "6841109ca9b6e72e5cc13decaaf6500f4a50917b",
+  "owner": "verifier:031946c54e97fb3f01019cfd08442a21",
+  "measurement_owner": "host-diagnostic:no-independent-verdict",
+  "command": [
+    "/usr/local/opt/python@3.14/bin/python3.14",
+    "-c",
+    "import tempfile,subprocess,json,os\nfrom pathlib import Path\nfacts={}\nwith tempfile.TemporaryDirectory() as d:\n r=subprocess.run(['git','-C',d,'rev-parse','--show-toplevel'],text=True,capture_output=True)\n facts['temp']={'path':str(Path(d).resolve()),'exit':r.returncode,'stdout':r.stdout,'stderr':r.stderr}\ntry:\n r=subprocess.run(['/bin/ps','-eo','pid,ppid,command'],capture_output=True,text=True,check=False)\n facts['ps']={'exit':r.returncode,'bytes':len(r.stdout),'stderr':r.stderr}\nexcept OSError as e:facts['ps']={'error':str(e)}\nprint(json.dumps(facts,sort_keys=True))\nraise SystemExit(0 if facts['temp']['exit']==128 and facts['ps'].get('exit')==0 else 1)\n"
+  ],
+  "native_command": [
+    "/usr/bin/sandbox-exec",
+    "-D",
+    "WRITABLE_ROOT=/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-0fcf145f5272a5be22069582662df8a5",
+    "-D",
+    "WORKTREE_GIT=/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-0fcf145f5272a5be22069582662df8a5/.git",
+    "-p",
+    "(version 1)\n(allow default)\n(deny file-link)\n(allow file-link (subpath (param \"WRITABLE_ROOT\")))\n(deny file-link (literal (param \"WORKTREE_GIT\")))\n(deny file-clone)\n(deny file-write*)\n(allow file-write* (literal \"/dev/null\"))\n(allow file-write* (subpath (param \"WRITABLE_ROOT\")))\n(deny file-write* (literal (param \"WORKTREE_GIT\")))",
+    "/usr/local/opt/python@3.14/bin/python3.14",
+    "-c",
+    "import tempfile,subprocess,json,os\nfrom pathlib import Path\nfacts={}\nwith tempfile.TemporaryDirectory() as d:\n r=subprocess.run(['git','-C',d,'rev-parse','--show-toplevel'],text=True,capture_output=True)\n facts['temp']={'path':str(Path(d).resolve()),'exit':r.returncode,'stdout':r.stdout,'stderr':r.stderr}\ntry:\n r=subprocess.run(['/bin/ps','-eo','pid,ppid,command'],capture_output=True,text=True,check=False)\n facts['ps']={'exit':r.returncode,'bytes':len(r.stdout),'stderr':r.stderr}\nexcept OSError as e:facts['ps']={'error':str(e)}\nprint(json.dumps(facts,sort_keys=True))\nraise SystemExit(0 if facts['temp']['exit']==128 and facts['ps'].get('exit')==0 else 1)\n"
+  ],
+  "cwd": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-0fcf145f5272a5be22069582662df8a5",
+  "sandbox": {
+    "executable": "/usr/bin/sandbox-exec",
+    "profile_sha256": "da85669e8202a23b9b725594a27be3177baa538c7de562e7702831acc23cadb3"
+  },
+  "limits": {
+    "max_live_owners": 2,
+    "max_managed_bytes": 4294967296,
+    "min_free_bytes": 1073741824
+  },
+  "timeout": 120,
+  "max_output_bytes": 1048576,
+  "duration_seconds": 2.8564710528589785,
+  "capacity_admission": {
+    "admitted": true,
+    "limits": {
+      "max_live_owners": 2,
+      "max_managed_bytes": 4294967296,
+      "min_free_bytes": 1073741824
+    },
+    "estimate": {
+      "allocated_bytes": 26644480,
+      "logical_bytes": 21170787,
+      "lfs_bytes": 0,
+      "method": "git ls-tree blob sizes rounded to filesystem allocation unit 4096, plus directory/.git overhead; repository line-ending config expands=False; CRLF worst case (every LF doubled) applied to 0 paths; $Id$ keyword worst case applied to 0 paths; working-tree-encoding worst case (four bytes per code point plus a byte-order mark) applied to 0 paths; 0 declared checkout filters neutralized per command (none), so every filtered path \u2014 a Git LFS pointer file included \u2014 materializes as its raw blob at exactly this size; sparse checkout enabled=False; 0 submodule entries counted as empty directories; live declared spec/overlay bytes, symlink targets, and parent directories rounded to filesystem allocation unit 4096",
+      "neutralized_filters": []
+    },
+    "live_owners_before": [],
+    "live_owners_after": [
+      "verifier:031946c54e97fb3f01019cfd08442a21"
+    ],
+    "managed_logical_bytes_before": 0,
+    "managed_allocated_bytes_before": 0,
+    "managed_logical_bytes_after": 21241700,
+    "managed_allocated_bytes_after": 26296320,
+    "free_bytes_before": 14605078528,
+    "free_bytes_after": 14578520064,
+    "refusal_reason": null
+  },
+  "allocation_attempted": true,
+  "allocation_created": true,
+  "child_start_count": 1,
+  "measurement_result": {
+    "returncode": 1,
+    "stdout": "{\"ps\": {\"error\": \"[Errno 1] Operation not permitted: '/bin/ps'\"}, \"temp\": {\"exit\": 0, \"path\": \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-0fcf145f5272a5be22069582662df8a5/.scratch-child-tmp/tmp9_6q7qdy\", \"stderr\": \"\", \"stdout\": \"/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-0fcf145f5272a5be22069582662df8a5\\n\"}}\n",
+    "stderr": "",
+    "timed_out": false,
+    "output_limit_exceeded": false,
+    "interrupted": false
+  },
+  "output_encoding": "utf-8; invalid bytes replaced",
+  "snapshot_integrity": {
+    "unchanged": true,
+    "head": "6841109ca9b6e72e5cc13decaaf6500f4a50917b",
+    "tracked_changes": []
+  },
+  "owner_closeout": {
+    "owner": "verifier:031946c54e97fb3f01019cfd08442a21",
+    "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-0fcf145f5272a5be22069582662df8a5",
+    "lease_absent": true,
+    "registration_absent": true,
+    "path_absent": true,
+    "proof_error": null,
+    "clean": true
+  },
+  "measurement_valid": true,
+  "errors": [],
+  "reusable_gate_record": false,
+  "source_unchanged": true
+}

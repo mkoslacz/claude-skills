@@ -675,6 +675,13 @@ guard.
   `CHILD_TERMINATION_GRACE_SECONDS`, then SIGKILL, and reaps with a bounded drain before `close()`
   runs. A `close()` failure on that path is chained into the raised error instead of being
   swallowed, so a stranded lease is never reported as a cleanly enforced bound.
+- Protected ordinary measurements request `external-temporary-storage` and `process-inspection`
+  explicitly through `plumbrule_workspace` `run-measurement`; the default stays unchanged.
+  `references/full-measurements.md` owns the cheap native prerequisite command. The existing
+  worktree lease binds a physical outside-Git temp sibling by device/inode and accounts for its
+  capacity and cleanup. Only the genuine `/bin/ps` child receives an exact execution exception;
+  its caller and other executables retain the write boundary. Host integration readings do not
+  replace fresh protected admission or independent verdicts.
 - The managed child boundary is **macOS-only** and says so in `references/review-lifecycle.md`,
   `start-impl` and `impl-verify`. Off Darwin the route refuses before allocation and the card records
   that refusal; the entrypoint contract suite carries a platform guard so a Linux run skips rather

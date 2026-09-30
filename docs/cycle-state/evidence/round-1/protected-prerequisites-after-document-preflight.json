@@ -1,0 +1,127 @@
+{
+  "schema": "protected-measurement-v1",
+  "kind": "reading",
+  "capabilities": [
+    "external-temporary-storage",
+    "process-inspection"
+  ],
+  "source": "/Users/botmateusz/workspaces/asystent-2",
+  "expected_base": "6841109ca9b6e72e5cc13decaaf6500f4a50917b",
+  "owner": "verifier:3fdeb4e610e068f2f55c6ace572068e4",
+  "measurement_owner": "host-integration-fixture:no-independent-verdict",
+  "command": [
+    "python3",
+    "-B",
+    "-c",
+    "import os, pathlib, stat, subprocess, tempfile\nwith tempfile.TemporaryDirectory(prefix='plumbrule-prerequisite-') as value:\n p=pathlib.Path(value).resolve(); f=p/'write-check.txt'; f.write_text('ok')\n if f.read_text()!='ok': raise SystemExit('TEMP_WRITE_FAILED')\n g=subprocess.run(['git','-C',str(p),'rev-parse','--show-toplevel'],capture_output=True,text=True)\n if g.returncode==0 or 'not a git repository' not in g.stderr.lower(): raise SystemExit('GIT_NO_ROOT_FAILED:'+g.stderr)\n ps_path=pathlib.Path('/bin/ps'); ps_info=ps_path.stat()\n if ps_info.st_uid!=0 or not stat.S_ISREG(ps_info.st_mode): raise SystemExit('PS_SYSTEM_BINARY_FAILED')\n q=subprocess.run(['/bin/ps','-p',str(os.getpid()),'-o','pid=,ppid=,command='],capture_output=True,text=True)\n if q.returncode or not any(row.split() and row.split()[0]==str(os.getpid()) for row in q.stdout.splitlines()): raise SystemExit('PS_OWN_PID_FAILED:'+q.stderr+q.stdout)\n print('TEMP_OUTSIDE_GIT_AND_PS_OWN_PID_OK')\n f.unlink()"
+  ],
+  "native_command": [
+    "/usr/bin/sandbox-exec",
+    "-D",
+    "WRITABLE_ROOT=/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-3ba074b12578e5caf0afff3bae75ad00",
+    "-D",
+    "WORKTREE_GIT=/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-3ba074b12578e5caf0afff3bae75ad00/.git",
+    "-D",
+    "TEMP_ROOT=/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-3ba074b12578e5caf0afff3bae75ad00-tmp",
+    "-p",
+    "(version 1)\n(allow default)\n(deny file-link)\n(allow file-link (subpath (param \"WRITABLE_ROOT\")))\n(deny file-link (literal (param \"WORKTREE_GIT\")))\n(deny file-clone)\n(deny file-write*)\n(allow file-write* (literal \"/dev/null\"))\n(allow file-write* (subpath (param \"WRITABLE_ROOT\")))\n(allow file-link (subpath (param \"TEMP_ROOT\")))\n(allow file-write* (subpath (param \"TEMP_ROOT\")))\n(deny file-write* (literal (param \"WORKTREE_GIT\")))\n(allow process-exec (literal \"/bin/ps\") (with no-sandbox))",
+    "python3",
+    "-B",
+    "-c",
+    "import os, pathlib, stat, subprocess, tempfile\nwith tempfile.TemporaryDirectory(prefix='plumbrule-prerequisite-') as value:\n p=pathlib.Path(value).resolve(); f=p/'write-check.txt'; f.write_text('ok')\n if f.read_text()!='ok': raise SystemExit('TEMP_WRITE_FAILED')\n g=subprocess.run(['git','-C',str(p),'rev-parse','--show-toplevel'],capture_output=True,text=True)\n if g.returncode==0 or 'not a git repository' not in g.stderr.lower(): raise SystemExit('GIT_NO_ROOT_FAILED:'+g.stderr)\n ps_path=pathlib.Path('/bin/ps'); ps_info=ps_path.stat()\n if ps_info.st_uid!=0 or not stat.S_ISREG(ps_info.st_mode): raise SystemExit('PS_SYSTEM_BINARY_FAILED')\n q=subprocess.run(['/bin/ps','-p',str(os.getpid()),'-o','pid=,ppid=,command='],capture_output=True,text=True)\n if q.returncode or not any(row.split() and row.split()[0]==str(os.getpid()) for row in q.stdout.splitlines()): raise SystemExit('PS_OWN_PID_FAILED:'+q.stderr+q.stdout)\n print('TEMP_OUTSIDE_GIT_AND_PS_OWN_PID_OK')\n f.unlink()"
+  ],
+  "cwd": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-3ba074b12578e5caf0afff3bae75ad00",
+  "sandbox": {
+    "executable": "/usr/bin/sandbox-exec",
+    "profile_sha256": "d278386ee0c77f4c05ac72f89f43f296b7c88725d6e03cd377c3b9cf3f967912",
+    "caller_remains_sandboxed": true,
+    "process_inspection_exception": "(allow process-exec (literal \"/bin/ps\") (with no-sandbox))"
+  },
+  "external_temp_placement": {
+    "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516",
+    "configured_temp_root": "/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T",
+    "physical_temp_root": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T",
+    "checked_directory": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516",
+    "outside_git": true,
+    "show_toplevel": {
+      "exit_code": 128,
+      "stdout": "",
+      "stderr": "fatal: not a git repository (or any of the parent directories): .git"
+    },
+    "git_dir": {
+      "exit_code": 128,
+      "stdout": "",
+      "stderr": "fatal: not a git repository (or any of the parent directories): .git"
+    }
+  },
+  "external_temp_resource_identity": {
+    "device": 16777220,
+    "inode": 365059412
+  },
+  "limits": {
+    "max_live_owners": 1,
+    "max_managed_bytes": 1000000000,
+    "min_free_bytes": 100000000
+  },
+  "timeout": 30,
+  "max_output_bytes": 16384,
+  "duration_seconds": 3.374126457143575,
+  "capacity_admission": {
+    "admitted": true,
+    "limits": {
+      "max_live_owners": 1,
+      "max_managed_bytes": 1000000000,
+      "min_free_bytes": 100000000
+    },
+    "estimate": {
+      "allocated_bytes": 26648576,
+      "logical_bytes": 21170788,
+      "lfs_bytes": 0,
+      "method": "git ls-tree blob sizes rounded to filesystem allocation unit 4096, plus directory/.git overhead; repository line-ending config expands=False; CRLF worst case (every LF doubled) applied to 0 paths; $Id$ keyword worst case applied to 0 paths; working-tree-encoding worst case (four bytes per code point plus a byte-order mark) applied to 0 paths; 0 declared checkout filters neutralized per command (none), so every filtered path \u2014 a Git LFS pointer file included \u2014 materializes as its raw blob at exactly this size; sparse checkout enabled=False; 0 submodule entries counted as empty directories; live declared spec/overlay bytes, symlink targets, and parent directories rounded to filesystem allocation unit 4096; one lease-owned external temp directory bounded at allocation unit 4096",
+      "neutralized_filters": []
+    },
+    "live_owners_before": [],
+    "live_owners_after": [
+      "verifier:3fdeb4e610e068f2f55c6ace572068e4"
+    ],
+    "managed_logical_bytes_before": 0,
+    "managed_allocated_bytes_before": 0,
+    "managed_logical_bytes_after": 21241764,
+    "managed_allocated_bytes_after": 26296320,
+    "free_bytes_before": 15245148160,
+    "free_bytes_after": 15218397184,
+    "refusal_reason": null
+  },
+  "allocation_attempted": true,
+  "allocation_created": true,
+  "child_start_count": 1,
+  "measurement_result": {
+    "returncode": 0,
+    "stdout": "TEMP_OUTSIDE_GIT_AND_PS_OWN_PID_OK\n",
+    "stderr": "",
+    "timed_out": false,
+    "output_limit_exceeded": false,
+    "interrupted": false
+  },
+  "output_encoding": "utf-8; invalid bytes replaced",
+  "snapshot_integrity": {
+    "unchanged": true,
+    "head": "6841109ca9b6e72e5cc13decaaf6500f4a50917b",
+    "tracked_changes": []
+  },
+  "owner_closeout": {
+    "owner": "verifier:3fdeb4e610e068f2f55c6ace572068e4",
+    "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-3ba074b12578e5caf0afff3bae75ad00",
+    "lease_absent": true,
+    "registration_absent": true,
+    "path_absent": true,
+    "resource_path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-3ba074b12578e5caf0afff3bae75ad00-tmp",
+    "resource_path_absent": true,
+    "proof_error": null,
+    "clean": true
+  },
+  "measurement_valid": true,
+  "errors": [],
+  "reusable_gate_record": false,
+  "source_unchanged": true
+}
