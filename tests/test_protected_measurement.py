@@ -451,7 +451,7 @@ class ProtectedMeasurementTests(unittest.TestCase):
                 "cache_inside": True,
                 "denied": [
                     f"{index}:{kind}"
-                    for index in range(4)
+                    for index in range(len(self.protected))
                     for kind in (
                         "direct",
                         "file-symlink",

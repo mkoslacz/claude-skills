@@ -974,17 +974,22 @@ def _validate_external_temp_placement(
             ["-C", os.fspath(allocation_root), "rev-parse", option],
             check=False,
         )
+        stderr = (
+            completed.stderr.decode("utf-8", "replace")
+            if isinstance(completed.stderr, bytes)
+            else completed.stderr
+        )
         observation = {
             "exit_code": completed.returncode,
             "stdout": completed.stdout.strip(),
-            "stderr": completed.stderr.strip(),
+            "stderr": stderr.strip(),
         }
         observations[option.removeprefix("--").replace("-", "_")] = observation
         if completed.returncode == 0:
             raise ScratchWorkspaceSafetyError(
                 "external temporary placement resolves inside a Git checkout or repository"
             )
-        if "not a git repository" not in completed.stderr.casefold():
+        if "not a git repository" not in stderr.casefold():
             raise ScratchWorkspaceSafetyError(
                 "Git could not prove external temporary placement is outside every repository"
             )
