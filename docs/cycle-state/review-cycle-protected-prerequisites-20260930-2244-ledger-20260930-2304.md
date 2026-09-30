@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md | initial | 1 | 0 | planned | 1 | Agent 1 | attempt1-wave1 | launch:35149ccb80dffb6fe3efe9a5f615e70c1b41b9b0b7818445952faa6ceb0e1439 |
+| docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md | initial | 1 | 1 | repair | 1 | Agent 1 | attempt1-internal-repair1 | launch:d9c712b593e31163863f8ffe07d3a0ed7d16775ec78b1a6dbaac7c4d17799c95 |
