@@ -95,8 +95,6 @@ readings, audit and staged gate always run. A PASS names only the verified commi
 
 ### Fresh same-HEAD host gate evidence
 
-Native sandbox self-tests use the snapshot/bind/read route in `full-measurements.md` →
-`Fresh same-HEAD gate evidence when the gate exercises the sandbox`. It binds the complete
-writer union, physical tree, command/runtime and native log to protected admission. The
-protected owner gains no executor and retains independent readings, probes and verdicts;
-mismatches refuse.
+Native sandbox self-tests use the snapshot/bind/read contract in `full-measurements.md` →
+`Fresh same-HEAD gate evidence when the gate exercises the sandbox`. It grants no verifier
+executor or reusable verdict; mismatches refuse.
