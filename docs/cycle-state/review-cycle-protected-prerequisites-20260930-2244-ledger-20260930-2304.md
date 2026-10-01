@@ -7,6 +7,7 @@
 | 0 | 0 | package | `cf8757927b477d64211314693bc7ccc5b41af05a06230a4b67cf5c5336c62261` · 48 | — (first observation) | — (first observation) | `docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-01`, `docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-02`, `docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-03` | `docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md` | 0 | **ELI5:** cycle ledger opened; delivery round 1 of 5 not launched | none | none |
 | 1 | 1 | implementation | `cf8757927b477d64211314693bc7ccc5b41af05a06230a4b67cf5c5336c62261` · 48 | **empty** | **empty** | `docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-01,docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-02,docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-03` | `docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md` | one planned writer + one internal repair; full gate red; verifier launch refused before thread | **ELI5:** wave 1 of 1, 0 of 1 cards independently verified; 1 attempted; a verification is owed | BLOCKED: internal repair 1/1 spent; BEFORE_VERIFIER duplicate IMPL-1 attribution | none — no independent terminal attestation |
 | 2 | 1 | verification | `ad71785bebc5f497a485b5c2f7fb24fe40dae4bda0afd4c47e9c1a30b89c6feb` · 45 | `docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-01`, `docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-02`, `docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-03` | **empty** | **empty** | `docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md` | original and authorized recovery costs retained; fresh Astra/ultra verification 2128.858 s; 4496 tests green; publication format retry retained; money unavailable | **ELI5:** wave 1 of 1, 1 of 1 cards independently verified; 1 attempted; no round is running | none | none |
+| 3 | 1 | outcome | `ad71785bebc5f497a485b5c2f7fb24fe40dae4bda0afd4c47e9c1a30b89c6feb` · 45 | **empty** | **empty** | **empty** | `docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md` | fresh protected Astra/ultra outcome 793.052 s, four public readings; publication label retry 43.044 s then 42.605 s; native cumulative 6315839 tokens, money unavailable; original and repair costs retained | **ELI5:** wave 1 of 1, 1 of 1 cards independently verified; 1 attempted; no round is running | none | none |
 
 ## Operator-authorized recovery
 
@@ -64,3 +65,37 @@ This is the second and final additional internal cycle granted by the operator.
 | docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md | initial | 1 | 1 | repair | 1 | Agent 1 | attempt1-internal-repair1 | launch:d9c712b593e31163863f8ffe07d3a0ed7d16775ec78b1a6dbaac7c4d17799c95 |
 | docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md | initial | 1 | 2 | repair | 1 | Agent 1 | attempt1-operator-recovery2 | launch:0a0e18b21d5543174fbc1589ff7600b09cc3f5b79b225c8547330785488d83ef |
 | docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md | initial | 1 | 3 | repair | 1 | Agent 1 | attempt1-operator-recovery3 | launch:d8a0d44144f0dcad438c6b1d4fcb6a030ca760f3f842fdbd42b832bd0347e66c |
+
+## Delivery evidence
+
+Fresh protected verification is committed at `228963263e2681f7f596d781202fba6cdf46d12c`
+(`docs/impl-guides/protected-prerequisites-verify-report-20261001-1132.md`), with IMPL-1 verified,
+7/7 DoD and all Global checks PASS. Fresh different-owner outcome is committed at
+`8443cbf0cf6f8e44a47aa950239fe584f15d782a`
+(`docs/audits/outcome-review-operator-findings-20260930-2244-protected-prerequisites-20261001-1158.md`),
+with OP-01–OP-03 achieved and no EFF. O(2) closed exactly these three refs; O(3) records outcome,
+not another attempt. All phase-stage cells are done. No O(4) or further implementation is requested.
+
+The concrete completed consumer handover is `docs/handover/2026-10-01-protected-prerequisites-verified-handover.md`
+(SHA256 `1a4445f0d6b7a5fbbfce5247a4ce7b0b4c6e8ebf6b319555c2329ecd0e60af17`). It contains the exact supported public preflight and four-test requests,
+independent native identities/results, full-gate evidence, historical limitations and separate consumer
+continuation. Read it to assess BC-3; the old blocked handover is historical, not the current delivery.
+
+After both independent publications the primary checkout was fast-forwarded from
+`dd6154688f467f729cce31c70084c06f57187487` to `8443cbf0cf6f8e44a47aa950239fe584f15d782a`,
+then its standard `./install.sh` exited 0. Readback at 2026-10-01T10:10:45.310243+00:00 verifies
+60 skill links (30 in `/Users/botmateusz/.codex/skills`, 30 in `/Users/botmateusz/.claude/skills`)
+resolving to `/Users/botmateusz/workspaces/claude/claude-skills/<skill>` and its shared references;
+zero retired links were pruned. Installer launches no Claude. Exact commands, full logs, all paths,
+payload hashes and preserved unrelated-file hashes are at
+`/Users/botmateusz/.local/share/plumbrule/delivery-evidence/toolkit-protected-prerequisites-20260930/activation/commands.json`,
+`/Users/botmateusz/.local/share/plumbrule/delivery-evidence/toolkit-protected-prerequisites-20260930/activation/command-2.log` and
+`/Users/botmateusz/.local/share/plumbrule/delivery-evidence/toolkit-protected-prerequisites-20260930/activation/readback.json`.
+This is verified local skill activation, not push/release/tag/service or consumer deployment.
+
+Consumer HEAD remains clean `6841109ca9b6e72e5cc13decaaf6500f4a50917b`; recorded published main/tag
+remain `7e463e91aee5d921e012035d67138b61ad64c868`. Its 14 refs stay open, strict 77/78 cause stays
+unknown, and acceptance attempts stay 0/2. No consumer artifact was edited. The original four unrelated
+primary files are unchanged. No further Claude launch/message, provider/data use or consumer sweep is
+allowed in this toolkit task. All later processes use the no-Claude PATH retained in the evidence root.
+The public terminal driver still owns the final independent attestation; no author supplies its marker.

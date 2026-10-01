@@ -686,9 +686,16 @@ guard.
   package or Asystent acceptance counter. Sequential same-card writer admission now requires
   actual Git delivery proof, retaining both receipts; the existing ledger owns finite budget
   amendments. Native sandbox self-tests use fresh same-HEAD host gate evidence bound into
-  protected admission, never a broader verifier executor. Independent verification and outcome
-  remain pending; activation waits for those verdicts. The earlier blocked handover retains
-  its historical failures; its skill-headroom line was a warning with exit 0, not a red gate.
+  protected admission, never a broader verifier executor. Fresh protected Astra/ultra verification
+  at `f384f85b9073b65647112ed22ce61c1d5a3ab839` verified IMPL-1 (7/7 DoD; full gate 4496 tests,
+  12/12 stages); a different protected outcome owner freshly measured all three effects achieved.
+  Both independently ran the four unchanged consumer selectors successfully. Verified activation
+  at `8443cbf0cf6f8e44a47aa950239fe584f15d782a` ran `./install.sh` from the primary checkout;
+  all 60 skill links resolve there. Current delivery and exact consumer commands are in
+  `docs/handover/2026-10-01-protected-prerequisites-verified-handover.md`. Asystent remains clean
+  at `6841109ca9b6e72e5cc13decaaf6500f4a50917b`, with 14 refs open, 0/2 new acceptance attempts,
+  and the unrelated historical 77/78 cause unknown. The old blocked handover retains history;
+  the 9-byte skill-headroom reading is an exit-zero warning. No push, release or deployment.
 - The managed child boundary is **macOS-only** and says so in `references/review-lifecycle.md`,
   `start-impl` and `impl-verify`. Off Darwin the route refuses before allocation and the card records
   that refusal; the entrypoint contract suite carries a platform guard so a Linux run skips rather
