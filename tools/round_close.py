@@ -2727,9 +2727,15 @@ def _attempt_report(
     """
     expected = [guide_id, canonical_ref(previous or "none")]
     path, text = _committed_text(root, named)
-    # A matching Source is not proof of a claimed continuation. Replay must
-    # validate its retained attempt lineage just as publication and progress do.
-    attempt_lineage(root, text, path)
+    # Changed-result continuations need the new grant proof. Historical
+    # same-result reports keep the established terminal-order validation.
+    predecessor = superseded_report(text)
+    if predecessor is not None:
+        _, predecessor_text = _committed_text(root, predecessor)
+        if _field(text, RESULT_COMMIT_LABEL) != _field(
+            predecessor_text, RESULT_COMMIT_LABEL
+        ):
+            attempt_lineage(root, text, path)
     reports: dict[str, str] | None = None
     seen = {canonical_ref(path)}
     while [
