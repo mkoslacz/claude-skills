@@ -7,6 +7,36 @@
 | 0 | 0 | package | `cf8757927b477d64211314693bc7ccc5b41af05a06230a4b67cf5c5336c62261` · 48 | — (first observation) | — (first observation) | `docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-01`, `docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-02`, `docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-03` | `docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md` | 0 | **ELI5:** cycle ledger opened; delivery round 1 of 5 not launched | none | none |
 | 1 | 1 | implementation | `cf8757927b477d64211314693bc7ccc5b41af05a06230a4b67cf5c5336c62261` · 48 | **empty** | **empty** | `docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-01,docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-02,docs/audits/operator-findings-20260930-2244-protected-prerequisites.md#OP-03` | `docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md` | one planned writer + one internal repair; full gate red; verifier launch refused before thread | **ELI5:** wave 1 of 1, 0 of 1 cards independently verified; 1 attempted; a verification is owed | BLOCKED: internal repair 1/1 spent; BEFORE_VERIFIER duplicate IMPL-1 attribution | none — no independent terminal attestation |
 
+## Operator-authorized recovery
+
+At 2026-10-01T06:51:05.358Z Mateusz instructed: "Dodaje 2 rundy i komtynuuj"
+("I add two rounds and continue"). This answers the preceding request for a bounded
+additional repair intervention after internal cycle 1/1, not a consumer acceptance attempt.
+The grant adds exactly two internal repair cycles (2 and 3) to this pending initial attempt;
+cycle 0 and spent cycle 1 remain immutable. The formal delivery round remains 1 of 5.
+No package, Goal, source identity, historical cost, or Asystent acceptance counter is reset.
+
+Native authorization: parent `01a0f40a-1b3a-7da2-a915-524d3bc7b946`, user message
+`msg_01a0f63b-210e-7b00-bbfe-c0c736e07d00`, canonical message SHA-256 `e7c52af151b66e9a6d91d40984af9dd4033552e0cd5854fe7f90b68d762af312`.
+Original record: `/Users/botmateusz/.codex/sessions/2026/09/30/rollout-2026-09-30T22-38-18-01a0f40a-1b3a-7da2-a915-524d3bc7b946.jsonl`.
+The selected original user item is retained outside the checkout in `recovery2/operator-message.json`
+under the existing delivery-evidence root; its bytes are evidence, not a second budget store.
+
+Cycle 2 is allocated now, before authoring starts, to the high-class admission/bootstrap
+repair and its necessary gate corrections. The current tool cannot yet record this amendment:
+it rejects all increases and duplicate sequential card writers. This explicitly authorized
+bootstrap is therefore recorded here, not described as an already successful ordinary
+preflight. Its eventual public amendment/reservation must retain this timing and the real
+writer evidence. Cycle 3 remains available only if a further bounded repair is necessary.
+The bootstrap establishes the supported amendment and sequential-writer checks, preserves
+all original receipts, and returns subsequent dispatches to the public route. No independent
+verdict, protected launch, or closure is conferred by this authorization.
+
+Scope: supported operator amendment of the existing ledger; exact Git proof of sequential
+same-card writer delivery; correction of the recorded assertion classification, doc formatting
+and existing skill headroom failures; and the protected full-gate prerequisite investigation.
+No Claude launch/message, consumer mutation/full sweep, push, release, tag or deployment.
+
 ## Internal dispatch cost
 
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
