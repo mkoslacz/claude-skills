@@ -682,11 +682,13 @@ guard.
   capacity and cleanup. Only the genuine `/bin/ps` child receives an exact execution exception;
   its caller and other executables retain the write boundary. Host integration readings do not
   replace fresh protected admission or independent verdicts.
-  Delivery is blocked before protected admission: the generated writer union assigns the same
-  card to its planned and internal-repair owners, which card coverage rejects. The spent internal
-  cap, red toolkit gates and exact continuation are retained in
-  `docs/handover/2026-10-01-protected-prerequisites-blocked-handover.md`; do not drop either writer
-  or activate the fix before supported admission and independent verification.
+  The operator granted two further internal repair cycles without resetting the original
+  package or Asystent acceptance counter. Sequential same-card writer admission now requires
+  actual Git delivery proof, retaining both receipts; the existing ledger owns finite budget
+  amendments. Native sandbox self-tests use fresh same-HEAD host gate evidence bound into
+  protected admission, never a broader verifier executor. Independent verification and outcome
+  remain pending; activation waits for those verdicts. The earlier blocked handover retains
+  its historical failures; its skill-headroom line was a warning with exit 0, not a red gate.
 - The managed child boundary is **macOS-only** and says so in `references/review-lifecycle.md`,
   `start-impl` and `impl-verify`. Off Darwin the route refuses before allocation and the card records
   that refusal; the entrypoint contract suite carries a platform guard so a Linux run skips rather

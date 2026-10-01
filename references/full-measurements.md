@@ -135,6 +135,44 @@ shared Git, evidence or unrelated paths. The capability list is closed and
 validated before allocation. Omit it from measurements that need neither
 prerequisite.
 
+### Fresh same-HEAD gate evidence when the gate exercises the sandbox
+
+macOS refuses nesting its native sandbox, including a full toolkit suite whose tests
+exercise `sandbox-exec`. Keep the protected model and `run-measurement` boundary intact.
+`protected-delivery-evidence.md` → `Fresh same-HEAD host gate evidence` owns the supported
+alternative: the already-authorized host integration actor executes the normal producer;
+the fresh protected owner independently reads mechanically bound evidence at that same HEAD.
+This grants no dynamic host runner and reuses no old implementation result.
+
+After committing the final implementation report and collecting all terminal writers, the
+host actor creates one empty external identity directory, then runs these commands serially.
+Every output path is outside source and shared Git; stdout redirection below creates evidence,
+not another authority. Use the actual declared tools/interpreters/selectors on both sides.
+
+```text
+python3 <toolkit>/tools/protected_gate_evidence.py snapshot --root <repo> --collection <complete-union.json> --producer <actual-host-producer-id> --identity-directory <existing-empty-directory> --card <attempted-card> > <before.json>
+python3 <toolkit>/tools/round_evidence.py gate-run --root <repo> --gate "full regression" --gate "quality gates" --python <python> --executable <tool> --log <full.log> -- <exact-published-full-block-argv> > <native-record.json>
+python3 <toolkit>/tools/protected_gate_evidence.py bind --root <repo> --snapshot <before.json> --record <native-record.json> --log <full.log> > <descriptor.json>
+```
+
+The producer runs once under its existing host gate lock. Do not synthesize a pre-run snapshot
+from a finished run or change/commit the tree afterward. Retain red results as failures; `bind`
+refuses them. Put the exact descriptor object in the launch request's
+`protected_dispatch.envelope.same_head_gate_evidence`, before its payload is generated.
+The protected owner first establishes native admission, then uses its ordinary read-only shell:
+
+```text
+python3 -B <toolkit>/tools/protected_gate_evidence.py read --context <launch-context.json> --admission <protected-evidence-directory>/admission.json --gate "full regression" --command '<independently-read-published-command>' --python <python> --executable <tool>
+```
+
+Repeat the read for `quality gates` if the same native record labels both gates; it does not
+rerun the block. `--python`, `--executable` and `--env` are repeatable and must independently
+match the producer's full declarations. The output includes the complete log and its hash,
+native exit, exact measured HEAD and separate execution/verdict owners. Exit zero admits only
+mechanical evidence, never semantic correctness or an independent verdict. Every own reading,
+negative control, falsifiability sample and report-staged gate remains required. Any mismatch
+blocks this route; it does not authorize unsandboxing or a fabricated PASS.
+
 **Native Claude protected verifier** — a `Workflow` `agent()` launch in the isolated
 worktree its runtime provides
 (`references/runtime-execution.md` → `## Step 3 — choose the workspace mode`). No
