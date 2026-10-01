@@ -39,6 +39,16 @@ report: the skill headroom line was a warning; `skill_payload_budget.py` exited 
 No payload ceiling or exemption is changed.
 No Claude launch/message, consumer mutation/full sweep, push, release, tag or deployment.
 
+## Final authorized recovery allocation
+
+Cycle 3 is reserved before this authoring launch for the observed initial-report continuation
+blocker: a new result cannot currently replace the failed pre-verification report without
+creating a second apparent attempt. Extend only existing same-attempt lineage validation
+using the committed operator grant, retained reservations and real Git result ancestry.
+No verification has occurred. All preceding attempts, author identities and result commits
+remain recorded; formal round 1 of 5 and Asystent acceptance 0/2 remain unchanged.
+This is the second and final additional internal cycle granted by the operator.
+
 ## Operator budget amendments
 
 | Guide | Feedback | Previous limit | Additional | Effective limit | Prior cost rows | Prior cost SHA-256 | Pending report | Native record | User message | Message SHA-256 | Quote | Amendment event |
@@ -52,3 +62,4 @@ No Claude launch/message, consumer mutation/full sweep, push, release, tag or de
 | docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md | initial | 1 | 0 | planned | 1 | Agent 1 | attempt1-wave1 | launch:35149ccb80dffb6fe3efe9a5f615e70c1b41b9b0b7818445952faa6ceb0e1439 |
 | docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md | initial | 1 | 1 | repair | 1 | Agent 1 | attempt1-internal-repair1 | launch:d9c712b593e31163863f8ffe07d3a0ed7d16775ec78b1a6dbaac7c4d17799c95 |
 | docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md | initial | 1 | 2 | repair | 1 | Agent 1 | attempt1-operator-recovery2 | launch:0a0e18b21d5543174fbc1589ff7600b09cc3f5b79b225c8547330785488d83ef |
+| docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md | initial | 1 | 3 | repair | 1 | Agent 1 | attempt1-operator-recovery3 | launch:d8a0d44144f0dcad438c6b1d4fcb6a030ca760f3f842fdbd42b832bd0347e66c |
