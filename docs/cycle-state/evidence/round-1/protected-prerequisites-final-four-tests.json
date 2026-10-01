@@ -1,0 +1,135 @@
+{
+  "schema": "protected-measurement-v1",
+  "kind": "reading",
+  "capabilities": [
+    "external-temporary-storage",
+    "process-inspection"
+  ],
+  "source": "/Users/botmateusz/workspaces/asystent-2",
+  "expected_base": "6841109ca9b6e72e5cc13decaaf6500f4a50917b",
+  "owner": "verifier:3d4df73cd855d15291036062ed36ccad",
+  "measurement_owner": "host-integration-fixture:no-independent-verdict",
+  "command": [
+    "/Users/botmateusz/workspaces/asystent-2/.venv/bin/python3",
+    "-m",
+    "unittest",
+    "-v",
+    "tests.test_check_runner.ReleaseRef.test_outside_a_checkout_the_ref_is_the_string_unknown",
+    "tests.test_release.GitIdentity.test_outside_a_checkout_the_sha_falls_back_rather_than_raising_or_borrowing",
+    "tests.test_release.GitIdentity.test_worktree_dirtiness_outside_a_checkout_is_false_rather_than_an_error",
+    "tests.test_modules_runner.OneWorkTable.test_after_a_run_no_module_process_survives"
+  ],
+  "native_command": [
+    "/usr/bin/sandbox-exec",
+    "-D",
+    "WRITABLE_ROOT=/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-60546a23c98f8e0e15eaed5df441f740",
+    "-D",
+    "WORKTREE_GIT=/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-60546a23c98f8e0e15eaed5df441f740/.git",
+    "-D",
+    "TEMP_ROOT=/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-60546a23c98f8e0e15eaed5df441f740-tmp",
+    "-p",
+    "(version 1)\n(allow default)\n(deny file-link)\n(allow file-link (subpath (param \"WRITABLE_ROOT\")))\n(deny file-link (literal (param \"WORKTREE_GIT\")))\n(deny file-clone)\n(deny file-write*)\n(allow file-write* (literal \"/dev/null\"))\n(allow file-write* (subpath (param \"WRITABLE_ROOT\")))\n(allow file-link (subpath (param \"TEMP_ROOT\")))\n(allow file-write* (subpath (param \"TEMP_ROOT\")))\n(deny file-write* (literal (param \"WORKTREE_GIT\")))\n(allow process-exec (literal \"/bin/ps\") (with no-sandbox))",
+    "/Users/botmateusz/workspaces/asystent-2/.venv/bin/python3",
+    "-m",
+    "unittest",
+    "-v",
+    "tests.test_check_runner.ReleaseRef.test_outside_a_checkout_the_ref_is_the_string_unknown",
+    "tests.test_release.GitIdentity.test_outside_a_checkout_the_sha_falls_back_rather_than_raising_or_borrowing",
+    "tests.test_release.GitIdentity.test_worktree_dirtiness_outside_a_checkout_is_false_rather_than_an_error",
+    "tests.test_modules_runner.OneWorkTable.test_after_a_run_no_module_process_survives"
+  ],
+  "cwd": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-60546a23c98f8e0e15eaed5df441f740",
+  "sandbox": {
+    "executable": "/usr/bin/sandbox-exec",
+    "profile_sha256": "d278386ee0c77f4c05ac72f89f43f296b7c88725d6e03cd377c3b9cf3f967912",
+    "caller_remains_sandboxed": true,
+    "process_inspection_exception": "(allow process-exec (literal \"/bin/ps\") (with no-sandbox))"
+  },
+  "external_temp_placement": {
+    "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516",
+    "configured_temp_root": "/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T",
+    "physical_temp_root": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T",
+    "checked_directory": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516",
+    "outside_git": true,
+    "show_toplevel": {
+      "exit_code": 128,
+      "stdout": "",
+      "stderr": "fatal: not a git repository (or any of the parent directories): .git"
+    },
+    "git_dir": {
+      "exit_code": 128,
+      "stdout": "",
+      "stderr": "fatal: not a git repository (or any of the parent directories): .git"
+    }
+  },
+  "external_temp_resource_identity": {
+    "device": 16777220,
+    "inode": 365131633
+  },
+  "limits": {
+    "max_live_owners": 2,
+    "max_managed_bytes": 4294967296,
+    "min_free_bytes": 1073741824
+  },
+  "timeout": 180,
+  "max_output_bytes": 4194304,
+  "duration_seconds": 4.616398254875094,
+  "capacity_admission": {
+    "admitted": true,
+    "limits": {
+      "max_live_owners": 2,
+      "max_managed_bytes": 4294967296,
+      "min_free_bytes": 1073741824
+    },
+    "estimate": {
+      "allocated_bytes": 26648576,
+      "logical_bytes": 21170788,
+      "lfs_bytes": 0,
+      "method": "git ls-tree blob sizes rounded to filesystem allocation unit 4096, plus directory/.git overhead; repository line-ending config expands=False; CRLF worst case (every LF doubled) applied to 0 paths; $Id$ keyword worst case applied to 0 paths; working-tree-encoding worst case (four bytes per code point plus a byte-order mark) applied to 0 paths; 0 declared checkout filters neutralized per command (none), so every filtered path \u2014 a Git LFS pointer file included \u2014 materializes as its raw blob at exactly this size; sparse checkout enabled=False; 0 submodule entries counted as empty directories; live declared spec/overlay bytes, symlink targets, and parent directories rounded to filesystem allocation unit 4096; one lease-owned external temp directory bounded at allocation unit 4096",
+      "neutralized_filters": []
+    },
+    "live_owners_before": [],
+    "live_owners_after": [
+      "verifier:3d4df73cd855d15291036062ed36ccad"
+    ],
+    "managed_logical_bytes_before": 0,
+    "managed_allocated_bytes_before": 0,
+    "managed_logical_bytes_after": 21241764,
+    "managed_allocated_bytes_after": 26296320,
+    "free_bytes_before": 15079985152,
+    "free_bytes_after": 15052840960,
+    "refusal_reason": null
+  },
+  "allocation_attempted": true,
+  "allocation_created": true,
+  "child_start_count": 1,
+  "measurement_result": {
+    "returncode": 0,
+    "stdout": "",
+    "stderr": "test_outside_a_checkout_the_ref_is_the_string_unknown (tests.test_check_runner.ReleaseRef.test_outside_a_checkout_the_ref_is_the_string_unknown) ... ok\ntest_outside_a_checkout_the_sha_falls_back_rather_than_raising_or_borrowing (tests.test_release.GitIdentity.test_outside_a_checkout_the_sha_falls_back_rather_than_raising_or_borrowing) ... ok\ntest_worktree_dirtiness_outside_a_checkout_is_false_rather_than_an_error (tests.test_release.GitIdentity.test_worktree_dirtiness_outside_a_checkout_is_false_rather_than_an_error) ... ok\ntest_after_a_run_no_module_process_survives (tests.test_modules_runner.OneWorkTable.test_after_a_run_no_module_process_survives) ... ok\n\n----------------------------------------------------------------------\nRan 4 tests in 0.697s\n\nOK\n",
+    "timed_out": false,
+    "output_limit_exceeded": false,
+    "interrupted": false
+  },
+  "output_encoding": "utf-8; invalid bytes replaced",
+  "snapshot_integrity": {
+    "unchanged": true,
+    "head": "6841109ca9b6e72e5cc13decaaf6500f4a50917b",
+    "tracked_changes": []
+  },
+  "owner_closeout": {
+    "owner": "verifier:3d4df73cd855d15291036062ed36ccad",
+    "path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-60546a23c98f8e0e15eaed5df441f740",
+    "lease_absent": true,
+    "registration_absent": true,
+    "path_absent": true,
+    "resource_path": "/private/var/folders/w8/wcgmrhfn2pbcm7rn88qv8vh40000gn/T/codex-managed-probe-worktrees-v1/0241b64dd80dbe6ec244706cec748c98304df07b57294771b58cc8a3a03fa516/verifier-60546a23c98f8e0e15eaed5df441f740-tmp",
+    "resource_path_absent": true,
+    "proof_error": null,
+    "clean": true
+  },
+  "measurement_valid": true,
+  "errors": [],
+  "reusable_gate_record": false,
+  "source_unchanged": true
+}

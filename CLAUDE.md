@@ -682,6 +682,9 @@ guard.
   capacity and cleanup. Only the genuine `/bin/ps` child receives an exact execution exception;
   its caller and other executables retain the write boundary. Host integration readings do not
   replace fresh protected admission or independent verdicts.
+  Initial repair integration remains unverified: its full gate found the replacement-directory
+  fixture misclassified as undeclared prose; the preflight example also needs formatter correction.
+  Retain the failed readings and use formal independent feedback after the internal repair cap.
 - The managed child boundary is **macOS-only** and says so in `references/review-lifecycle.md`,
   `start-impl` and `impl-verify`. Off Darwin the route refuses before allocation and the card records
   that refusal; the entrypoint contract suite carries a platform guard so a Linux run skips rather

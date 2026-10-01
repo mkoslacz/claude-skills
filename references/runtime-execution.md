@@ -318,8 +318,8 @@ Use `/impl-verify <guide> <implementation-report>` (report owns the attempted su
 `before_verifier: <readiness.json>` per `references/report-draft-preflight.md` before dispatch.
 Generated envelopes add the host bridge; runtime rules follow. `--resolve --task-class
 verification` enumerates, not admits. Shell stays `read-only`; `plumbrule_admission` derives native
-facts before judgment. `plumbrule_workspace` brokers probes, cleanup, audit and external drafts
-per `references/managed-probe-worktrees.md`. Test actual sandbox/host powers before the paid turn;
+facts before judgment. For `plumbrule_workspace`, use `references/managed-probe-worktrees.md`;
+for measurements, `references/full-measurements.md`. Test actual sandbox/host powers before launch;
 refuse source/Git/toolkit outputs. Host owns publication; terminal owners use this route
 and require admission before publication.
 `tools/protected_runtime_record.py --dispatch-calls <calls.json>` copies that binding into a
