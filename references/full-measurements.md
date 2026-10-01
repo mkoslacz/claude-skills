@@ -190,7 +190,7 @@ not another authority. Use the actual declared tools/interpreters/selectors on b
 
 ```text
 python3 <toolkit>/tools/protected_gate_evidence.py snapshot --root <repo> --collection <complete-union.json> --producer <actual-host-producer-id> --identity-directory <existing-empty-directory> --card <attempted-card> > <before.json>
-python3 <toolkit>/tools/round_evidence.py gate-run --root <repo> --gate "full regression" --gate "quality gates" --python <python> --executable <tool> --log <full.log> -- <exact-published-full-block-argv> > <native-record.json>
+python3 <toolkit>/tools/round_evidence.py gate-run --root <repo> --gate "full regression" --gate "quality gates" --python <python> --executable <tool> [--env <NAME>] --log <full.log> -- <exact-published-full-block-argv> > <native-record.json>
 python3 <toolkit>/tools/protected_gate_evidence.py bind --root <repo> --snapshot <before.json> --record <native-record.json> --log <full.log> > <descriptor.json>
 ```
 

@@ -163,6 +163,10 @@ class SameHeadGateEvidenceTests(unittest.TestCase):
         self.context["protected_dispatch"]["envelope"][subject.ENVELOPE_KEY] = (
             self.descriptor
         )
+        self.admission["admission_started_at"] = self.descriptor["bound_at"]
+        self.admission["direct_launch_receipt"]["issued_at"] = self.descriptor[
+            "bound_at"
+        ]
         self.rebind()
         self.assertEqual(0, self.read()["native_exit"])
 

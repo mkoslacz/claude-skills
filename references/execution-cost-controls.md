@@ -73,7 +73,7 @@ exception authorized by the operator, never an agent's interpretation of a faile
 Keep the guide, package, delivery round and all spent reservations. Record the grant with:
 
 ```bash
-python3 tools/inner_redispatch.py --root . --guide <same-guide> --amend-request <request.json>
+python3 <resolved-toolkit>/tools/inner_redispatch.py --root . --guide <same-guide> --amend-request <request.json>
 ```
 
 The request has exactly these fields:

@@ -430,20 +430,20 @@ finding responsible for its gap. Each new step needs a row; every shipped tool b
 | build and revalidate a worker brief's committed-bytes packet | `<resolved-toolkit>/tools/context_packet.py` |
 | render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare` and `tools/inner_redispatch.py` |
 | launch | Native: `tools/codex_native.py`; CLI/app-server: `tools/codex_wave.py` and `tools/codex_thread.py`; runtime/catalogue: `tools/codex_runtime.py`; writer checks: `tools/writer_checks.py` |
-| check the tier launched against the tier the plan assigned | `<resolved-toolkit>/tools/tier_honouring.py` |
+| check launched tier against plan | `<resolved-toolkit>/tools/tier_honouring.py` |
 | normalize one terminal receipt per worker | `<resolved-toolkit>/tools/worker_terminal_record.py` |
-| close the wave and record its own gate exit status | `<resolved-toolkit>/tools/wave_driver.py close` and `<resolved-toolkit>/tools/codex_wave.py close` |
+| close wave; record its gate exit status | `<resolved-toolkit>/tools/wave_driver.py close` and `<resolved-toolkit>/tools/codex_wave.py close` |
 | run the suite at the declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth read by `<resolved-toolkit>/tools/gate_depth.py`, host lock `<resolved-toolkit>/tools/host_gate_lock.py` |
 | run the staged-role gate over the round's own report | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py` |
 | measure a card's revert probe | `<resolved-toolkit>/tools/probe_runner.py` |
 | count module Git processes for a card reading | `<resolved-toolkit>/tools/git_spawn_census.py` |
-| capture the integration head and collect the admitted writer rows | `<resolved-toolkit>/tools/round_evidence.py capture`, `collect` and `admitted-state` |
+| capture integration head and collect admitted writer rows | `<resolved-toolkit>/tools/round_evidence.py` capture/collect/admitted-state; `<resolved-toolkit>/tools/protected_gate_evidence.py` snapshot/bind/read |
 | preflight verification; mint/validate protected admission | `<resolved-toolkit>/tools/protected_runtime_record.py` |
 | protected launch; broker evidence, probes, measurements | `<resolved-toolkit>/tools/protected_codex.py`, `<resolved-toolkit>/tools/protected_workspace.py`, `<resolved-toolkit>/tools/managed_measurement.py` |
 | assemble/check an editable report before publication; no semantic launch | `<resolved-toolkit>/tools/round_close.py draft` and `preflight`, backed by `<resolved-toolkit>/tools/report_preflight.py`, `<resolved-toolkit>/tools/pre_admission_report.py`, `<resolved-toolkit>/tools/reader_adjudications.py`, `<resolved-toolkit>/tools/reader_dependencies.py`; `references/runtime-execution.md` → `### Draft report preflight` |
 | integrate the round and render its implementation report | `<resolved-toolkit>/tools/round_close.py integrate` and `report` |
 | write the stage-table row and the `O(n)` observation | `<resolved-toolkit>/tools/round_close.py stage-row` and `observe` |
-| render the after-stage progress display from committed artifacts | `<resolved-toolkit>/tools/round_close.py progress` |
+| render progress from committed artifacts | `<resolved-toolkit>/tools/round_close.py progress` |
 | terminal owner and recovery | `<resolved-toolkit>/tools/round_close.py terminal`; `<resolved-toolkit>/tools/terminal_owner.py`, `<resolved-toolkit>/tools/terminal_recovery.py` |
 | bind the round's four behavioural judgments and comment decisions to the reviewed diff | `<resolved-toolkit>/tools/review_evidence.py` |
 | commit a writer's, the integrator's or the final wave's verbatim bytes past the source hook | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py --commit-index` |
