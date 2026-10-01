@@ -95,41 +95,8 @@ readings, audit and staged gate always run. A PASS names only the verified commi
 
 ### Fresh same-HEAD host gate evidence
 
-A gate that exercises the native sandbox itself cannot run inside that same non-reentrant
-sandbox. Do not give `sandbox-exec`, a shell, an interpreter, or the whole gate a protected
-`no-sandbox` capability. The existing authorized host integration actor may produce the exact
-published full gate after every implementation/report writer is terminal, on the final committed
-implementation-report HEAD. The protected model gains no host executor. Its independent verdict,
-readings, negative controls, falsifiability and report-staging gate remain its own work.
-
-`tools/protected_gate_evidence.py` is the read-only bridge for that fresh measurement, not reuse
-of an earlier `Final tests:` result. Before the existing `round_evidence.py gate-run`, its
-`snapshot` command captures the physical cwd/Git-dir, HEAD/tree/index, every tracked path's mode
-and bytes, complete collected writer union and evidence-only producer identity. A pre-existing
-empty external directory is named for interpreter identity reads; the reader creates no temp
-directory and executes only the existing code-owned identity snippet. The ordinary producer owns
-the host gate lock and complete native output. `bind` then requires an unchanged snapshot and
-exit-zero native result, checks its complete log and bounds, and emits an ephemeral descriptor.
-Neither command runs a gate, edits the source, stages a report or creates lifecycle authority.
-
-Put that descriptor in `protected_dispatch.envelope.same_head_gate_evidence` before dispatch.
-The existing plaintext payload binding binds its exact paths and hashes to the native admission.
-After admission, the verifier calls `read` with the actual broker-owned `admission.json`, its
-independently selected published command, gate, interpreters, tools and environment selectors.
-The reader recomputes the dispatch binding and current tracked bytes, requires precisely the
-admitted complete/clean writer union to have joined before the native run, and keeps the producer
-distinct from the protected execution/verdict owner. It rereads the record and full log, verifies
-their bound hashes, byte count, last line, native exit and chronological bounds, and re-probes
-the independently named runtime/tool/environment identity. It never executes recorded gate argv
-or an interpreter name taken from the record. Its complete log and mechanical evidence output
-still require the protected owner's direct reading and interpretation.
-
-A different physical checkout, any changed HEAD (including a docs-only commit), changed tracked
-bytes/index, dirty state, missing or unfinished writer, changed selector/command/log, red gate,
-late run or unbound external pointer refuses. No `.plumbrule/full-gate-boundary.json` or unread
-prefix is introduced. An inadmissible reading is `BLOCKED`, not a PASS, a sandbox exception or
-permission to run another suite. Record a successful reading in Global checks as fresh host
-producer evidence at the exact Verification moment commit, with the reader command/status and
-log path/hash; never label it `reused from` an earlier result. The subsequent report is independently
-staged and checked as usual. This descriptor and reader output are ephemeral evidence, not a
-second registry, persisted lifecycle store, terminal verdict or closure.
+Native sandbox self-tests use the snapshot/bind/read route in `full-measurements.md` →
+`Fresh same-HEAD gate evidence when the gate exercises the sandbox`. It binds the complete
+writer union, physical tree, command/runtime and native log to protected admission. The
+protected owner gains no executor and retains independent readings, probes and verdicts;
+mismatches refuse.
