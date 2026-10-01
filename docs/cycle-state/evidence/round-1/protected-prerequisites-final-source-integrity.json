@@ -1,0 +1,487 @@
+{
+  "schema": "final-source-integrity-comparison-v1",
+  "observed_at": "2026-10-01T00:17:52Z",
+  "scope": "read-only comparison of saved simple-SHA baselines with current primary and consumer repositories",
+  "native_independent_verdict": false,
+  "content_hash_method": {
+    "baseline_schema": "repository-relative path -> SHA-256(file bytes)",
+    "inventory": "git ls-files --cached --others --exclude-standard; excludes .git and ignored files",
+    "symlinks": "The saved maps contain no symlink-path entries. Current enumeration skips symlink directories (including skills/*/references), matching that observed omission; regular files are SHA-256 hashed from read_bytes. Symlink-to-file behavior is not established by these baselines.",
+    "aggregate_sha256": "SHA-256 of UTF-8 compact JSON for the sorted path-to-file-SHA mapping; this aggregate is derived for this comparison, not stored in the old schema."
+  },
+  "primary": {
+    "root": "/Users/botmateusz/workspaces/claude/claude-skills",
+    "baseline_file": "/Users/botmateusz/.local/share/plumbrule/delivery-evidence/toolkit-protected-prerequisites-20260930/primary-integrity-before.json",
+    "baseline_head": "dd6154688f467f729cce31c70084c06f57187487",
+    "current_head": "dd6154688f467f729cce31c70084c06f57187487",
+    "current_branch": "codex/round12-toolkit-repairs",
+    "head_unchanged": true,
+    "baseline_status_porcelain": "?? docs/audits/latest-changes-review-20260928-1654.md\n?? docs/audits/latest-changes-review-20260928-2207.md\n?? docs/diagnostics/toolkit-fix-and-session-routing-20260928-1905.md\n?? docs/learnings/session-learnings-20260926-0855-asystent-remainder-cost.md",
+    "current_status_porcelain": "?? docs/audits/latest-changes-review-20260928-1654.md\n?? docs/audits/latest-changes-review-20260928-2207.md\n?? docs/diagnostics/toolkit-fix-and-session-routing-20260928-1905.md\n?? docs/learnings/session-learnings-20260926-0855-asystent-remainder-cost.md",
+    "status_unchanged": true,
+    "content": {
+      "baseline_file_count": 1913,
+      "current_file_count": 1913,
+      "baseline_aggregate_sha256": "e8b87bca506ff3c1aef9cc2bbfdb17aad6ced37c089d705830f66efa0ac67aa7",
+      "current_aggregate_sha256": "e8b87bca506ff3c1aef9cc2bbfdb17aad6ced37c089d705830f66efa0ac67aa7",
+      "maps_equal": true,
+      "added_paths": [],
+      "removed_paths": [],
+      "changed_paths": [],
+      "missing_paths_from_git_inventory": [],
+      "skipped_symlink_directories": [
+        "add-to-cycle/references",
+        "brain-memory/references",
+        "conversion-review/references",
+        "extended-code-review/references",
+        "guide-me/references",
+        "handover/references",
+        "impl-guide/references",
+        "impl-verify/references",
+        "ingest-learnings/references",
+        "kickstart/references",
+        "latest-changes-review/references",
+        "learn-project/references",
+        "legal-review/references",
+        "memory-curate/references",
+        "merge-reviews/references",
+        "open-threads/references",
+        "operator-brief/references",
+        "outcome-review/references",
+        "pragmatic-review/references",
+        "product-review/references",
+        "progress-status/references",
+        "redo-code-review/references",
+        "review-cycle/references",
+        "session-learnings/references",
+        "session-wrap-up/references",
+        "start-impl/references",
+        "tests-review/references",
+        "toolkit-help/references",
+        "ux-review/references",
+        "vault-review/references"
+      ]
+    },
+    "refs": {
+      "baseline_inventory_sha256": "8fd41e21bf75fcc2ebf593a91856cc9f255ed7326337b1147b98e7db8b6c9061",
+      "current_inventory_sha256": "5e2bcfe41709a988380e751f6db9ed8fcad209e19ab8261bae94ce2004095334",
+      "added": [],
+      "removed": [],
+      "changed": [
+        {
+          "ref": "refs/heads/fix/protected-measurement-prerequisites",
+          "baseline_object": "dd6154688f467f729cce31c70084c06f57187487",
+          "current_object": "31cc84ea72ca573148951c06b417b0e4b2eaf86d"
+        }
+      ]
+    },
+    "captured_administration_files": {
+      "count": 25,
+      "unchanged_count": 24,
+      "changed_count": 1,
+      "missing_or_unreadable_count": 0,
+      "files": [
+        {
+          "path": ".git/HEAD",
+          "baseline_sha256": "12be629913856f3b1a4f92cce728afa9d0fa4010b249a01fe0099c09f21d694c",
+          "current_sha256": "12be629913856f3b1a4f92cce728afa9d0fa4010b249a01fe0099c09f21d694c",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/config",
+          "baseline_sha256": "8dac0c2d62a49c5e7f5169e9d2e10f3a0cde76861a8823db7681ba756c35ca83",
+          "current_sha256": "8dac0c2d62a49c5e7f5169e9d2e10f3a0cde76861a8823db7681ba756c35ca83",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/applypatch-msg.sample",
+          "baseline_sha256": "0223497a0b8b033aa58a3a521b8629869386cf7ab0e2f101963d328aa62193f7",
+          "current_sha256": "0223497a0b8b033aa58a3a521b8629869386cf7ab0e2f101963d328aa62193f7",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/commit-msg.sample",
+          "baseline_sha256": "1f74d5e9292979b573ebd59741d46cb93ff391acdd083d340b94370753d92437",
+          "current_sha256": "1f74d5e9292979b573ebd59741d46cb93ff391acdd083d340b94370753d92437",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/fsmonitor-watchman.sample",
+          "baseline_sha256": "e0549964e93897b519bd8e333c037e51fff0f88ba13e086a331592bf801fa1d0",
+          "current_sha256": "e0549964e93897b519bd8e333c037e51fff0f88ba13e086a331592bf801fa1d0",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/post-update.sample",
+          "baseline_sha256": "81765af2daef323061dcbc5e61fc16481cb74b3bac9ad8a174b186523586f6c5",
+          "current_sha256": "81765af2daef323061dcbc5e61fc16481cb74b3bac9ad8a174b186523586f6c5",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/pre-applypatch.sample",
+          "baseline_sha256": "e15c5b469ea3e0a695bea6f2c82bcf8e62821074939ddd85b77e0007ff165475",
+          "current_sha256": "e15c5b469ea3e0a695bea6f2c82bcf8e62821074939ddd85b77e0007ff165475",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/pre-commit.sample",
+          "baseline_sha256": "57185b7b9f05239d7ab52db045f5b89eb31348d7b2177eab214f5eb872e1971b",
+          "current_sha256": "57185b7b9f05239d7ab52db045f5b89eb31348d7b2177eab214f5eb872e1971b",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/pre-merge-commit.sample",
+          "baseline_sha256": "d3825a70337940ebbd0a5c072984e13245920cdf8898bd225c8d27a6dfc9cb53",
+          "current_sha256": "d3825a70337940ebbd0a5c072984e13245920cdf8898bd225c8d27a6dfc9cb53",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/pre-push.sample",
+          "baseline_sha256": "ecce9c7e04d3f5dd9d8ada81753dd1d549a9634b26770042b58dda00217d086a",
+          "current_sha256": "ecce9c7e04d3f5dd9d8ada81753dd1d549a9634b26770042b58dda00217d086a",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/pre-rebase.sample",
+          "baseline_sha256": "4febce867790052338076f4e66cc47efb14879d18097d1d61c8261859eaaa7b3",
+          "current_sha256": "4febce867790052338076f4e66cc47efb14879d18097d1d61c8261859eaaa7b3",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/pre-receive.sample",
+          "baseline_sha256": "a4c3d2b9c7bb3fd8d1441c31bd4ee71a595d66b44fcf49ddb310252320169989",
+          "current_sha256": "a4c3d2b9c7bb3fd8d1441c31bd4ee71a595d66b44fcf49ddb310252320169989",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/prepare-commit-msg.sample",
+          "baseline_sha256": "e9ddcaa4189fddd25ed97fc8c789eca7b6ca16390b2392ae3276f0c8e1aa4619",
+          "current_sha256": "e9ddcaa4189fddd25ed97fc8c789eca7b6ca16390b2392ae3276f0c8e1aa4619",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/push-to-checkout.sample",
+          "baseline_sha256": "a53d0741798b287c6dd7afa64aee473f305e65d3f49463bb9d7408ec3b12bf5f",
+          "current_sha256": "a53d0741798b287c6dd7afa64aee473f305e65d3f49463bb9d7408ec3b12bf5f",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/sendemail-validate.sample",
+          "baseline_sha256": "44ebfc923dc5466bc009602f0ecf067b9c65459abfe8868ddc49b78e6ced7a92",
+          "current_sha256": "44ebfc923dc5466bc009602f0ecf067b9c65459abfe8868ddc49b78e6ced7a92",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/update.sample",
+          "baseline_sha256": "8d5f2fa83e103cf08b57eaa67521df9194f45cbdbcb37da52ad586097a14d106",
+          "current_sha256": "8d5f2fa83e103cf08b57eaa67521df9194f45cbdbcb37da52ad586097a14d106",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/index",
+          "baseline_sha256": "04f43554a462ac1522c8fa8efdf05c52c7a3d5dc171acfbeb6567ca9564c0ff0",
+          "current_sha256": "04f43554a462ac1522c8fa8efdf05c52c7a3d5dc171acfbeb6567ca9564c0ff0",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/packed-refs",
+          "baseline_sha256": "01aecaeb692ce7aa9445b8a065eb83160d31d6379c93f22729b4ec8408b81d06",
+          "current_sha256": "01aecaeb692ce7aa9445b8a065eb83160d31d6379c93f22729b4ec8408b81d06",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/heads/codex/round12-toolkit-repairs",
+          "baseline_sha256": "4be1c14d6f180159fc0f94856c7d244694384c05918d5cf54055c8e689e2bef4",
+          "current_sha256": "4be1c14d6f180159fc0f94856c7d244694384c05918d5cf54055c8e689e2bef4",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/heads/codex/terminal-abort-recovery-20260930",
+          "baseline_sha256": "4be1c14d6f180159fc0f94856c7d244694384c05918d5cf54055c8e689e2bef4",
+          "current_sha256": "4be1c14d6f180159fc0f94856c7d244694384c05918d5cf54055c8e689e2bef4",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/heads/codex/toolkit-post-alpha-repair-20260929",
+          "baseline_sha256": "c6ce45c8be46e5a4e208ed996d6260ac7798ca106d2b50bb84a85ffabbd218bf",
+          "current_sha256": "c6ce45c8be46e5a4e208ed996d6260ac7798ca106d2b50bb84a85ffabbd218bf",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/heads/codex/toolkit-writer-result-repair-20260929",
+          "baseline_sha256": "8c11aeaf5228da0aea8395440232102743e462e5948d0ccd3059badb4dbe8042",
+          "current_sha256": "8c11aeaf5228da0aea8395440232102743e462e5948d0ccd3059badb4dbe8042",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/heads/fix/protected-measurement-prerequisites",
+          "baseline_sha256": "4be1c14d6f180159fc0f94856c7d244694384c05918d5cf54055c8e689e2bef4",
+          "current_sha256": "28da07d4912af7cf80496a8670ed0829d3d101e17f42782e7d10bbcba1cb58cb",
+          "state": "changed"
+        },
+        {
+          "path": ".git/refs/heads/repair/cycle-bootstrap-gates-routing",
+          "baseline_sha256": "66d85423e4d76259bcfc316f616ae8478f0134cdf31e226104b0b597b62f5724",
+          "current_sha256": "66d85423e4d76259bcfc316f616ae8478f0134cdf31e226104b0b597b62f5724",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/remotes/origin/HEAD",
+          "baseline_sha256": "2bb6a24aa0fc6c484100f5d51a29bbad841cd2c755f5d93faa204e5dbb4eb2b4",
+          "current_sha256": "2bb6a24aa0fc6c484100f5d51a29bbad841cd2c755f5d93faa204e5dbb4eb2b4",
+          "state": "unchanged"
+        }
+      ]
+    },
+    "unrelated_untracked_files": [
+      {
+        "path": "docs/audits/latest-changes-review-20260928-1654.md",
+        "baseline_sha256": "0e4126a896df3e8151d02f4843938a2a806478bc93e2224d25f9a33d2cabbf69",
+        "current_sha256": "0e4126a896df3e8151d02f4843938a2a806478bc93e2224d25f9a33d2cabbf69",
+        "unchanged": true
+      },
+      {
+        "path": "docs/audits/latest-changes-review-20260928-2207.md",
+        "baseline_sha256": "22552849a655118d099a034d2bec66f6d5c9e3e50c5d756e1dbc50758ef5e980",
+        "current_sha256": "22552849a655118d099a034d2bec66f6d5c9e3e50c5d756e1dbc50758ef5e980",
+        "unchanged": true
+      },
+      {
+        "path": "docs/diagnostics/toolkit-fix-and-session-routing-20260928-1905.md",
+        "baseline_sha256": "f1b1e6a9ff750af7ec3bcf24e5f304ab0002492adbfd8fccde92304091661397",
+        "current_sha256": "f1b1e6a9ff750af7ec3bcf24e5f304ab0002492adbfd8fccde92304091661397",
+        "unchanged": true
+      },
+      {
+        "path": "docs/learnings/session-learnings-20260926-0855-asystent-remainder-cost.md",
+        "baseline_sha256": "ca4a4e907db030eac877497c58367bf68bfb6cc21db95bd75011b762d645d19f",
+        "current_sha256": "ca4a4e907db030eac877497c58367bf68bfb6cc21db95bd75011b762d645d19f",
+        "unchanged": true
+      }
+    ],
+    "owned_fix_branch_ref_update": {
+      "ref": "refs/heads/fix/protected-measurement-prerequisites",
+      "baseline_object": "dd6154688f467f729cce31c70084c06f57187487",
+      "current_object": "31cc84ea72ca573148951c06b417b0e4b2eaf86d",
+      "state": "changed",
+      "expected_owned_branch_movement_per_request": true
+    },
+    "shared_references_content_delta": {
+      "expected_owned_fix_branch_changes": [],
+      "count": 0
+    }
+  },
+  "consumer": {
+    "root": "/Users/botmateusz/workspaces/asystent-2",
+    "baseline_file": "/Users/botmateusz/.local/share/plumbrule/delivery-evidence/toolkit-protected-prerequisites-20260930/consumer-integrity-before.json",
+    "baseline_head": "6841109ca9b6e72e5cc13decaaf6500f4a50917b",
+    "current_head": "6841109ca9b6e72e5cc13decaaf6500f4a50917b",
+    "current_branch": "main",
+    "head_unchanged": true,
+    "baseline_status_porcelain": "",
+    "current_status_porcelain": "",
+    "status_unchanged": true,
+    "content": {
+      "baseline_file_count": 2002,
+      "current_file_count": 2002,
+      "baseline_aggregate_sha256": "41a7834cb291a9f0c4462c87e62620f57808d6c24af71fea6b4128b85b2c4ffe",
+      "current_aggregate_sha256": "41a7834cb291a9f0c4462c87e62620f57808d6c24af71fea6b4128b85b2c4ffe",
+      "maps_equal": true,
+      "added_paths": [],
+      "removed_paths": [],
+      "changed_paths": [],
+      "missing_paths_from_git_inventory": [],
+      "skipped_symlink_directories": []
+    },
+    "refs": {
+      "baseline_inventory_sha256": "fea42f85aca4bcfed37c61fc6eca324ece098cfa534c20c2cd973aeb3db779c6",
+      "current_inventory_sha256": "fea42f85aca4bcfed37c61fc6eca324ece098cfa534c20c2cd973aeb3db779c6",
+      "added": [],
+      "removed": [],
+      "changed": []
+    },
+    "captured_administration_files": {
+      "count": 28,
+      "unchanged_count": 28,
+      "changed_count": 0,
+      "missing_or_unreadable_count": 0,
+      "files": [
+        {
+          "path": ".git/HEAD",
+          "baseline_sha256": "28d25bf82af4c0e2b72f50959b2beb859e3e60b9630a5e8c603dad4ddb2b6e80",
+          "current_sha256": "28d25bf82af4c0e2b72f50959b2beb859e3e60b9630a5e8c603dad4ddb2b6e80",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/config",
+          "baseline_sha256": "696019a7b0a7f31a11e47cfc4e08e77a5ad1d7894f04c2bdc711bd11172b34f1",
+          "current_sha256": "696019a7b0a7f31a11e47cfc4e08e77a5ad1d7894f04c2bdc711bd11172b34f1",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/applypatch-msg.sample",
+          "baseline_sha256": "0223497a0b8b033aa58a3a521b8629869386cf7ab0e2f101963d328aa62193f7",
+          "current_sha256": "0223497a0b8b033aa58a3a521b8629869386cf7ab0e2f101963d328aa62193f7",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/commit-msg.sample",
+          "baseline_sha256": "1f74d5e9292979b573ebd59741d46cb93ff391acdd083d340b94370753d92437",
+          "current_sha256": "1f74d5e9292979b573ebd59741d46cb93ff391acdd083d340b94370753d92437",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/fsmonitor-watchman.sample",
+          "baseline_sha256": "e0549964e93897b519bd8e333c037e51fff0f88ba13e086a331592bf801fa1d0",
+          "current_sha256": "e0549964e93897b519bd8e333c037e51fff0f88ba13e086a331592bf801fa1d0",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/post-update.sample",
+          "baseline_sha256": "81765af2daef323061dcbc5e61fc16481cb74b3bac9ad8a174b186523586f6c5",
+          "current_sha256": "81765af2daef323061dcbc5e61fc16481cb74b3bac9ad8a174b186523586f6c5",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/pre-applypatch.sample",
+          "baseline_sha256": "e15c5b469ea3e0a695bea6f2c82bcf8e62821074939ddd85b77e0007ff165475",
+          "current_sha256": "e15c5b469ea3e0a695bea6f2c82bcf8e62821074939ddd85b77e0007ff165475",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/pre-commit.sample",
+          "baseline_sha256": "57185b7b9f05239d7ab52db045f5b89eb31348d7b2177eab214f5eb872e1971b",
+          "current_sha256": "57185b7b9f05239d7ab52db045f5b89eb31348d7b2177eab214f5eb872e1971b",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/pre-merge-commit.sample",
+          "baseline_sha256": "d3825a70337940ebbd0a5c072984e13245920cdf8898bd225c8d27a6dfc9cb53",
+          "current_sha256": "d3825a70337940ebbd0a5c072984e13245920cdf8898bd225c8d27a6dfc9cb53",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/pre-push.sample",
+          "baseline_sha256": "ecce9c7e04d3f5dd9d8ada81753dd1d549a9634b26770042b58dda00217d086a",
+          "current_sha256": "ecce9c7e04d3f5dd9d8ada81753dd1d549a9634b26770042b58dda00217d086a",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/pre-rebase.sample",
+          "baseline_sha256": "4febce867790052338076f4e66cc47efb14879d18097d1d61c8261859eaaa7b3",
+          "current_sha256": "4febce867790052338076f4e66cc47efb14879d18097d1d61c8261859eaaa7b3",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/pre-receive.sample",
+          "baseline_sha256": "a4c3d2b9c7bb3fd8d1441c31bd4ee71a595d66b44fcf49ddb310252320169989",
+          "current_sha256": "a4c3d2b9c7bb3fd8d1441c31bd4ee71a595d66b44fcf49ddb310252320169989",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/prepare-commit-msg.sample",
+          "baseline_sha256": "e9ddcaa4189fddd25ed97fc8c789eca7b6ca16390b2392ae3276f0c8e1aa4619",
+          "current_sha256": "e9ddcaa4189fddd25ed97fc8c789eca7b6ca16390b2392ae3276f0c8e1aa4619",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/push-to-checkout.sample",
+          "baseline_sha256": "a53d0741798b287c6dd7afa64aee473f305e65d3f49463bb9d7408ec3b12bf5f",
+          "current_sha256": "a53d0741798b287c6dd7afa64aee473f305e65d3f49463bb9d7408ec3b12bf5f",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/sendemail-validate.sample",
+          "baseline_sha256": "44ebfc923dc5466bc009602f0ecf067b9c65459abfe8868ddc49b78e6ced7a92",
+          "current_sha256": "44ebfc923dc5466bc009602f0ecf067b9c65459abfe8868ddc49b78e6ced7a92",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/hooks/update.sample",
+          "baseline_sha256": "8d5f2fa83e103cf08b57eaa67521df9194f45cbdbcb37da52ad586097a14d106",
+          "current_sha256": "8d5f2fa83e103cf08b57eaa67521df9194f45cbdbcb37da52ad586097a14d106",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/index",
+          "baseline_sha256": "1455416341c6e1c2d57ffd785fdad6d47f53faff1b03bb23ce2f613cd82cefe9",
+          "current_sha256": "1455416341c6e1c2d57ffd785fdad6d47f53faff1b03bb23ce2f613cd82cefe9",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/codex/turn-diffs/checkpoints/3c6969c416895255194ad46aa61ae1f5/32c3e28c0aac37b7d2ce53b304da1135/1790615297449/68ba5f08-485b-48f3-abb5-76ff09395067",
+          "baseline_sha256": "9a23d4dbce5612e92487930b46a27ecc495e4e024cde9db8ea962b250c802c2e",
+          "current_sha256": "9a23d4dbce5612e92487930b46a27ecc495e4e024cde9db8ea962b250c802c2e",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/codex/turn-diffs/checkpoints/ca3941ca48aca3b4771daf8017505c36/72e9b5f3614e896ab6a57af0504e96c9/1790781071881/8d339791-494f-4033-8323-5f0f21b81e62",
+          "baseline_sha256": "7b34c838eae4bf3d7bb1a36cfa1d1973fde49364e1c358a76ab4cd6eb57ff78f",
+          "current_sha256": "7b34c838eae4bf3d7bb1a36cfa1d1973fde49364e1c358a76ab4cd6eb57ff78f",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/heads/main",
+          "baseline_sha256": "ddb17264d0f46191e0f0041daae1993beead74f1143dcf65474cc94c4301f2b0",
+          "current_sha256": "ddb17264d0f46191e0f0041daae1993beead74f1143dcf65474cc94c4301f2b0",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/heads/worktree-wf_2f8f4334-126-1",
+          "baseline_sha256": "e3f636872d9722f2c0a800431d3e0c4876cea2d929a8328a1d268d5a854f1746",
+          "current_sha256": "e3f636872d9722f2c0a800431d3e0c4876cea2d929a8328a1d268d5a854f1746",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/heads/worktree-wf_5c4c02f3-b95-1",
+          "baseline_sha256": "f42876d198d4a5f50dec1dd67203598fc9a0f6e844d65beb73f0f34ead52d9b2",
+          "current_sha256": "f42876d198d4a5f50dec1dd67203598fc9a0f6e844d65beb73f0f34ead52d9b2",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/heads/worktree-wf_5ca8d67a-5ba-1",
+          "baseline_sha256": "4f5ffe0a76ad9a801e4b8730ebd0afe493762bc6f8a5a4439af5a8ae9d4437c8",
+          "current_sha256": "4f5ffe0a76ad9a801e4b8730ebd0afe493762bc6f8a5a4439af5a8ae9d4437c8",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/heads/worktree-wf_89abef20-419-1",
+          "baseline_sha256": "bbc57014352c75352e36813e7218f0f5980a572aa51bf9c01fb85b1a90e343d0",
+          "current_sha256": "bbc57014352c75352e36813e7218f0f5980a572aa51bf9c01fb85b1a90e343d0",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/heads/worktree-wf_92b2412c-0ad-1",
+          "baseline_sha256": "66ae6219497cfe82282589ad45254c9074e7f8adc8b387e2dfb46aaddbc56c90",
+          "current_sha256": "66ae6219497cfe82282589ad45254c9074e7f8adc8b387e2dfb46aaddbc56c90",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/heads/worktree-wf_a9f2d79e-2f9-1",
+          "baseline_sha256": "95333cf34f107460edd184f200293ae3d22e384e9ba12cfd7640782ca5769591",
+          "current_sha256": "95333cf34f107460edd184f200293ae3d22e384e9ba12cfd7640782ca5769591",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/remotes/origin/main",
+          "baseline_sha256": "13a2523ef95af1bca0f99da0e90ab5c97a60fc79f55dfe9a7d61c620ca800f68",
+          "current_sha256": "13a2523ef95af1bca0f99da0e90ab5c97a60fc79f55dfe9a7d61c620ca800f68",
+          "state": "unchanged"
+        },
+        {
+          "path": ".git/refs/tags/v0.1.0a0",
+          "baseline_sha256": "fc25e7c78675ddc5f26f012ee14708bf164b5aefaaf53d8eb8423f9bca913c8e",
+          "current_sha256": "fc25e7c78675ddc5f26f012ee14708bf164b5aefaaf53d8eb8423f9bca913c8e",
+          "state": "unchanged"
+        }
+      ]
+    },
+    "required_consumer_refs": {
+      "origin_main": "7e463e91aee5d921e012035d67138b61ad64c868",
+      "peeled_v0.1.0a0": "7e463e91aee5d921e012035d67138b61ad64c868",
+      "expected_object": "7e463e91aee5d921e012035d67138b61ad64c868",
+      "both_match_expected": true
+    },
+    "clean_at_expected_head": true
+  }
+}

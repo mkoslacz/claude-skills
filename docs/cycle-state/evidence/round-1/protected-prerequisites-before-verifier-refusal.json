@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "python3",
+    "tools/round_close.py",
+    "preflight",
+    "--root",
+    "/Users/botmateusz/workspaces/claude/toolkit-protected-prerequisites-20260930",
+    "--draft",
+    "/Users/botmateusz/workspaces/claude/toolkit-protected-prerequisites-20260930/docs/impl-guides/protected-prerequisites-impl-report-20261001-0142.md",
+    "--artifact-path",
+    "docs/impl-guides/protected-prerequisites-impl-report-20261001-0142.md",
+    "--role",
+    "implementation",
+    "--before-verifier",
+    "/Users/botmateusz/.local/share/plumbrule/delivery-evidence/toolkit-protected-prerequisites-20260930/before-verifier.json"
+  ],
+  "exit": 1,
+  "stdout": "{\"errors\":[\"before-verifier writer provenance: card IMPL-1 is attributed to more than one writer: '01a0f448-831e-7df0-a9c2-a32a9c21d76e', '01a0f4a1-22d2-7130-a682-20474382e989'\"],\"limitation\":\"Mechanical validity does not prove expected-effect admissibility. The author must execute the exact Read how and demonstrate discrimination; independent review, ordinary EFF findings and closure rules remain unchanged.\",\"mechanically_valid\":false,\"schema\":\"report-preflight-v1\"}\n",
+  "stderr": ""
+}

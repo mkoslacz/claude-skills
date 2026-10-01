@@ -1,0 +1,21 @@
+{
+  "argv": [
+    "python3",
+    "tools/round_evidence.py",
+    "admitted-state",
+    "--root",
+    "/Users/botmateusz/workspaces/claude/toolkit-protected-prerequisites-20260930",
+    "--guide",
+    "docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md",
+    "--cards",
+    "IMPL-1",
+    "--collected",
+    "/Users/botmateusz/.local/share/plumbrule/delivery-evidence/toolkit-protected-prerequisites-20260930/collection-report.json",
+    "--probe",
+    "--head",
+    "31cc84ea72ca573148951c06b417b0e4b2eaf86d"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "round evidence blocked: card IMPL-1 is attributed to more than one writer: '01a0f448-831e-7df0-a9c2-a32a9c21d76e', '01a0f4a1-22d2-7130-a682-20474382e989'\n"
+}

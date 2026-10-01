@@ -4,4 +4,4 @@
 
 | Lifecycle (guide) | impl | impl-verify | outcome-review |
 |---|---|---|---|
-| `docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md` | **owed** | **owed** | **owed** |
+| `docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md` | done — `docs/impl-guides/protected-prerequisites-impl-report-20261001-0142.md` | **owed** | **owed** |
