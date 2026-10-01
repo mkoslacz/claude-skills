@@ -4953,7 +4953,7 @@ class InitialContinuationTests(GitFixture):
 
     def test_self_consistent_cost_row_cannot_exceed_the_finite_grant(self) -> None:
         self.continued()
-        row = list(self.budget._rows(self.ledger.read_text())[-1][:-1])
+        row = list(self.budget._rows(self.ledger.read_bytes().decode())[-1][:-1])
         row[3], row[7] = "4", "unauthorized-cycle-4"
         event = (
             "launch:"
@@ -4962,7 +4962,10 @@ class InitialContinuationTests(GitFixture):
             ).hexdigest()
         )
         self.ledger.write_text(
-            self.ledger.read_text() + "| " + " | ".join([*row, event]) + " |\n"
+            self.ledger.read_bytes().decode()
+            + "| "
+            + " | ".join([*row, event])
+            + " |\n"
         )
         result = self.commit("self-consistent but unapproved reservation")
         self.assertIn(
