@@ -111,7 +111,7 @@ command = [
     " q=subprocess.run(['/bin/ps','-p',str(os.getpid()),'-o','pid=,ppid=,command='],capture_output=True,text=True)\n"
     " if q.returncode or not any(row.split() and row.split()[0]==str(os.getpid()) for row in q.stdout.splitlines()): raise SystemExit('PS_OWN_PID_FAILED:'+q.stderr+q.stdout)\n"
     " print('TEMP_OUTSIDE_GIT_AND_PS_OWN_PID_OK')\n"
-    " f.unlink()"
+    " f.unlink()",
 ]
 arguments = {
     "action": "run-measurement",

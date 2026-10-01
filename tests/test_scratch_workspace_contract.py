@@ -5386,7 +5386,7 @@ with ScratchWorkspace(
             shutil.rmtree(temp_path)
             temp_path.mkdir(mode=0o700)
             foreign_file = temp_path / "foreign.txt"
-            foreign_file.write_text("replacement must survive")
+            foreign_file.write_bytes(b"replacement must survive")
             temp_info = os.lstat(temp_path)
             self.assertNotEqual(original_identity, (temp_info.st_dev, temp_info.st_ino))
 
@@ -5395,7 +5395,7 @@ with ScratchWorkspace(
             )
             self.assertEqual(preserved.reclaimed, ())
             self.assertEqual(preserved.preserved, (worktree,))
-            self.assertEqual(foreign_file.read_text(), "replacement must survive")
+            self.assertEqual(foreign_file.read_bytes(), b"replacement must survive")
             self.assertIn(
                 "external-temp-ownership-mismatch",
                 audit_workspace(self.repository, temporary_root=self.platform_temp)
