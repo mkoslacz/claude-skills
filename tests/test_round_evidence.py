@@ -487,10 +487,13 @@ class RoundEvidenceTests(unittest.TestCase):
         snapshot = self.capture()
         text = guide(("Agent 1", "IMPL-1", "a.py"))
         head = self.git("rev-parse", "HEAD")
-        for snapshots in ([], [snapshot, snapshot]):
+        for snapshots, refusal in (
+            ([], "every wave agent"),
+            ([snapshot, snapshot], "duplicate terminal writer"),
+        ):
             with (
                 self.subTest(snapshots=len(snapshots)),
-                self.assertRaisesRegex(evidence.RoundEvidenceError, "every wave agent"),
+                self.assertRaisesRegex(evidence.RoundEvidenceError, refusal),
             ):
                 evidence.generate_round(self.root, text, 1, snapshots, head)
         with self.assertRaisesRegex(
@@ -1736,6 +1739,104 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertEqual(first["receipts"][0]["final_head"], first_head)
         self.assertEqual(second["receipts"][0]["collector_status"], "no-op")
 
+    def same_card_repair(self, delivery: str) -> tuple[list[dict], str]:
+        plan = guide(("Agent 1", "IMPL-1", "a.py"))
+        (self.root / "a.py").write_text("original writer output\n")
+        first_head = self.commit("first writer")
+        first_capture = self.capture()
+        first = evidence.generate_round(self.root, plan, 1, [first_capture], first_head)
+        if delivery != "ancestor":
+            self.git("reset", "--hard", self.base)
+            if delivery == "cherry-pick":
+                self.git("cherry-pick", first_head)
+                self.git("commit", "--amend", "-qm", "verbatim landing")
+            else:
+                (self.root / "a.py").write_text("different producer's bytes\n")
+                self.commit("unattributed starting bytes")
+        repair_base = self.git("rev-parse", "HEAD")
+        (self.root / "a.py").write_text("repaired output\n")
+        final = self.commit("repair writer")
+        second_capture = self.capture(owner="worker:repair", base=repair_base)
+        second = evidence.generate_round(
+            self.root,
+            plan,
+            1,
+            [second_capture],
+            final,
+        )
+        self.repair_snapshots = [first_capture, second_capture]
+        return [first, second], final
+
+    def test_public_collect_composes_sequential_same_agent_and_integration_captures(
+        self,
+    ) -> None:
+        _, repair = self.same_card_repair("cherry-pick")
+        (self.root / "a.py").write_text("integration correction\n")
+        final = self.commit("integration correction")
+        integration = evidence.capture(
+            self.root, repair, integration_owner="orchestrator:integration"
+        )
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(guide(("Agent 1", "IMPL-1", "a.py")))
+        argv = [
+            "collect",
+            "--root",
+            str(self.root),
+            "--guide",
+            str(plan),
+            "--wave",
+            "1",
+            "--admitted-head",
+            final,
+        ]
+        for index, snapshot in enumerate([*self.repair_snapshots, integration]):
+            capture = Path(self.directory.name) / f"capture-{index}.json"
+            capture.write_text(json.dumps(snapshot))
+            argv += ["--capture", str(capture)]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            status = evidence.main(argv)
+        self.assertEqual((status, stderr.getvalue()), (0, ""))
+        collected = json.loads(stdout.getvalue())
+        self.assertEqual(len(collected["receipts"]), 3)
+        self.assertEqual(
+            [row["cards"] for row in collected["receipts"]],
+            [["IMPL-1"], ["IMPL-1"], []],
+        )
+        evidence.admitted_probe(self.root, collected, final, required_cards=["IMPL-1"])
+
+    def test_same_card_repair_keeps_both_writers_after_verbatim_delivery(self) -> None:
+        collections, final = self.same_card_repair("cherry-pick")
+        original = copy.deepcopy(collections)
+        state = evidence.admitted_probe(
+            self.root, collections, final, required_cards=["IMPL-1"]
+        )
+        self.assertEqual(
+            {row["owner"] for row in state["writers"]}, {"worker:A", "worker:repair"}
+        )
+        self.assertEqual(collections, original)
+
+    def test_same_card_repair_accepts_an_ancestor_writer_head(self) -> None:
+        collections, final = self.same_card_repair("ancestor")
+        state = evidence.admitted_probe(
+            self.root, collections, final, required_cards=["IMPL-1"]
+        )
+        self.assertEqual(len(state["writers"]), 2)
+
+    def test_later_repair_cannot_hide_an_original_writer_that_never_landed(
+        self,
+    ) -> None:
+        collections, final = self.same_card_repair("missing")
+        # The old Git union alone passes: the final blob belongs to the repair.
+        merged = evidence.merge_collections(collections)
+        self.assertEqual(len(evidence.collection_reaches(self.root, merged, final)), 2)
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "sequential delivery.*unproven"
+        ):
+            evidence.admitted_probe(
+                self.root, collections, final, required_cards=["IMPL-1"]
+            )
+
     def test_coverage_refuses_missing_manifest_and_duplicate_card_attribution(
         self,
     ) -> None:
@@ -1762,6 +1863,10 @@ class RoundEvidenceTests(unittest.TestCase):
             evidence.RoundEvidenceError, "attributed to more than one writer"
         ):
             evidence.collection_card_coverage(collected, ["IMPL-1"])
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "sequential delivery.*unproven"
+        ):
+            evidence.collection_card_coverage(collected, ["IMPL-1"], root=self.root)
 
     def test_admission_scope_comes_from_guide_or_exact_selective_repair(self) -> None:
         plan = guide(("Agent 1", "IMPL-1", "a.py"), ("Agent 2", "IMPL-2", "b.py"))

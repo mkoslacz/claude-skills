@@ -25,6 +25,22 @@ if __package__ in {None, ""}:
 
 DEFAULT_LIMIT = 1
 HEADING = "## Internal dispatch cost"
+AMENDMENT_HEADING = "## Operator budget amendments"
+AMENDMENT_COLUMNS = (
+    "Guide",
+    "Feedback",
+    "Previous limit",
+    "Additional",
+    "Effective limit",
+    "Prior cost rows",
+    "Prior cost SHA-256",
+    "Pending report",
+    "Native record",
+    "User message",
+    "Message SHA-256",
+    "Quote",
+    "Amendment event",
+)
 #: A hunt is one reservation under one owner however many agents run inside it;
 #: `references/execution-cost-controls.md` → `Hunt dispatch` bounds its brief.
 HUNT_OWNER = "whole-scope-hunt"
@@ -157,6 +173,289 @@ def _rows(text: str) -> list[tuple[str, ...]]:
     if len({row[7] for row in rows}) != len(rows):
         raise InnerRedispatchError("INNER_REDISPATCH: repeated dispatch identity")
     return rows
+
+
+def _digest(value: object) -> str:
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _amendments(text: str) -> list[tuple[str, ...]]:
+    if AMENDMENT_HEADING not in text:
+        return []
+    if text.count(AMENDMENT_HEADING) != 1:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: repeated operator amendment section"
+        )
+    lines = (
+        text.split(AMENDMENT_HEADING, 1)[1].split("\n## ", 1)[0].strip().splitlines()
+    )
+    if lines[:2] != [
+        "| " + " | ".join(AMENDMENT_COLUMNS) + " |",
+        "| " + " | ".join("---" for _ in AMENDMENT_COLUMNS) + " |",
+    ]:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: malformed operator amendment table"
+        )
+    result = []
+    for line in lines[2:]:
+        if not line.strip():
+            continue
+        cells = tuple(cell.strip() for cell in line.strip().strip("|").split("|"))
+        if (
+            len(cells) != len(AMENDMENT_COLUMNS)
+            or any(not cell for cell in cells)
+            or not all(cell.isdigit() for cell in cells[2:6])
+            or cells[-1] != "operator:" + _digest(cells[:-1])
+        ):
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: malformed or changed operator amendment"
+            )
+        result.append(cells)
+    if len({row[10] for row in result}) != len(result):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: operator authorization was already used"
+        )
+    return result
+
+
+def _effective_limit(text: str, guide: str, feedback: str, bound: int) -> int:
+    """Read extensions of one attempt without changing any original cost row."""
+    rows = _rows(text)
+    effective = bound
+    for amendment in _amendments(text):
+        if amendment[:2] != (guide, feedback):
+            continue
+        previous, extra, resulting, count = map(int, amendment[2:6])
+        spent = [row for row in rows[:count] if row[:2] == (guide, feedback)]
+        if (
+            previous != effective
+            or not 1 <= extra <= 9
+            or resulting != previous + extra
+            or resulting > 9
+            or count > len(rows)
+            or _digest(rows[:count]) != amendment[6]
+            or not spent
+            or max(int(row[3]) for row in spent) != previous
+            or any(int(row[2]) != bound for row in spent)
+        ):
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: operator amendment does not extend retained cost history"
+            )
+        effective = resulting
+    return effective
+
+
+def _pending_implementation(text: str, guide: str) -> bool:
+    """The last observation must still be this guide's unfinished implementation."""
+    columns: list[str] = []
+    latest: list[str] | None = None
+    for line in text.splitlines():
+        cells = [cell.strip().strip("`") for cell in line.strip("|").split("|")]
+        if cells and cells[0] == "Iter":
+            columns = cells
+        elif columns and len(cells) == len(columns) and cells[0].isdigit():
+            latest = cells
+    return bool(
+        latest is not None
+        and "Phase" in columns
+        and "Current guide" in columns
+        and latest[columns.index("Phase")] == "implementation"
+        and latest[columns.index("Current guide")] == guide
+    )
+
+
+def _pending_report(root: Path, report_ref: str, guide: str) -> None:
+    from tools import round_close
+    from tools.report_preflight import _guard
+
+    path, separator, head = report_ref.rpartition("@")
+    if not separator or re.fullmatch(r"[0-9a-f]{40}", head) is None:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: pending report needs an exact path@commit"
+        )
+    path = _relative(root, path)
+    _git(root, "merge-base", "--is-ancestor", head, "HEAD")
+    text = _git(root, "show", f"{head}:{path}")
+    if text != _git(root, "show", f"HEAD:{path}"):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: pending report changed after its recorded commit"
+        )
+    sources = round_close.BACKTICKED.findall(round_close._field(text, "Source") or "")
+    report, _ = _guard()._artifact_from_text(path, text)
+    if (
+        sources != [guide, "none"]
+        or not report.results
+        or not set(report.results.values()) & {"failed", "blocked"}
+        or report.errors
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: amendment needs this initial attempt's failed implementation report"
+        )
+    # A report can remain a failed historical artifact after its verification.
+    # No operator budget extension reopens that completed initial attempt.
+    for candidate in round_close._head_texts(
+        root, round_close.VERIFICATION_REPORT_PATTERNS
+    ).values():
+        sources = round_close.BACKTICKED.findall(
+            round_close._field(candidate, "Source") or ""
+        )
+        if sources and round_close.canonical_ref(
+            sources[0]
+        ) == round_close.canonical_ref(guide):
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: initial attempt already has a verification; use its exact feedback"
+            )
+
+
+def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
+    """Record an explicit operator grant in the existing ledger, never a new attempt.
+
+    Code proves the quoted item came from the supplied native user record; the
+    operator and caller own the semantic interpretation of its bounded grant.
+    """
+    if not isinstance(request, Mapping) or set(request) != {
+        "record",
+        "feedback",
+        "additional",
+        "report",
+        "native",
+        "message",
+    }:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: amendment needs record, feedback, additional, report, native, message"
+        )
+    root = root.resolve()
+    guide_path = guide.resolve().relative_to(root).as_posix()
+    guide_text = read_guide_identity(guide)
+    if guide_text != _git(root, "show", f"HEAD:{guide_path}"):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: amendment guide must be committed"
+        )
+    if request["feedback"] != "initial" or type(request["additional"]) is not int:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: operator recovery extends only a pending initial attempt"
+        )
+    record = _relative(root, request["record"])
+    committed = _git(root, "show", f"HEAD:{record}")
+    if (
+        not _is_ledger(committed)
+        or _field(committed, "Cycle plan") != _parent_cycle(guide_text)
+        or cycle_ledgers(root, str(_parent_cycle(guide_text))) != (record,)
+        or not _pending_implementation(committed, guide_path)
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: amendment needs the existing pending implementation ledger"
+        )
+    report_ref = str(request["report"])
+    _pending_report(root, report_ref, guide_path)
+    from tools import codex_native
+
+    native = Path(str(request["native"]))
+    if not native.is_absolute():
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: native authorization path must be absolute"
+        )
+    records = codex_native.rows(native)
+    codex_native.meta(records)
+    items = [
+        row
+        for row in records
+        if row.get("type") == "response_item"
+        and isinstance(row.get("payload"), dict)
+        and row["payload"].get("id") == request["message"]
+    ]
+    if len(items) != 1 or items[0]["payload"].get("role") != "user":
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: amendment must quote one original native user message"
+        )
+    content = items[0]["payload"].get("content")
+    if not isinstance(content, list) or any(
+        not isinstance(part, dict)
+        or part.get("type") != "input_text"
+        or not isinstance(part.get("text"), str)
+        for part in content
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: operator message must contain text only"
+        )
+    quote = " ".join(part["text"] for part in content)
+    quote = " ".join(quote.split())
+    if not quote or any(char in quote for char in "|`"):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: operator quote is not safe visible Markdown"
+        )
+    bound = limit_from_plan(guide_text)
+    prior = _rows(committed)
+    effective = _effective_limit(committed, guide_path, "initial", bound)
+    extra = request["additional"]
+    if not 1 <= extra <= 9 or effective + extra > 9:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: operator extension must remain within 0 through 9"
+        )
+    same = [row for row in prior if row[:2] == (guide_path, "initial")]
+    if not same or max(int(row[3]) for row in same) != effective:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: operator recovery requires the recorded cap to be spent"
+        )
+    message_hash = _digest(items[0])
+    if any(row[10] == message_hash for row in _amendments(committed)):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: operator authorization was already used"
+        )
+    values = (
+        guide_path,
+        "initial",
+        str(effective),
+        str(extra),
+        str(effective + extra),
+        str(len(prior)),
+        _digest(prior),
+        report_ref,
+        str(native.resolve()),
+        str(request["message"]),
+        message_hash,
+        quote,
+    )
+    if any(any(char in value for char in "|\n\r`") for value in values):
+        raise InnerRedispatchError("INNER_REDISPATCH: unsafe operator amendment field")
+    event = "operator:" + _digest(values)
+    row = "| " + " | ".join((*values, event)) + " |\n"
+    with (root / record).open("r+", encoding="utf-8") as stream:
+        fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        text = stream.read()
+        if text != committed or _git(root, "show", f":{record}") != committed:
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: commit pending ledger edits before operator amendment"
+            )
+        prefix, cost = text.split(HEADING, 1)
+        if AMENDMENT_HEADING not in prefix:
+            prefix = prefix.rstrip() + "\n\n" + AMENDMENT_HEADING + "\n\n"
+            prefix += "| " + " | ".join(AMENDMENT_COLUMNS) + " |\n"
+            prefix += "| " + " | ".join("---" for _ in AMENDMENT_COLUMNS) + " |\n"
+        elif "\n## " in prefix.split(AMENDMENT_HEADING, 1)[1]:
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: amendment table must immediately precede cost section"
+            )
+        updated = prefix.rstrip() + "\n" + row + "\n" + HEADING + cost
+        stream.seek(0)
+        stream.write(updated)
+        stream.truncate()
+        stream.flush()
+        _git(root, "add", "--", record)
+        if _git(root, "show", f":{record}") != updated:
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: amendment changed while staging"
+            )
+    return {
+        "record": record,
+        "effective_limit": effective + extra,
+        "event": event,
+        "message_sha256": message_hash,
+        "reserved": False,
+        "next": "commit the amendment, then reserve the next consecutive repair",
+    }
 
 
 def _feedback_source(sources: Sequence[str], feedback: object) -> bool:
@@ -420,6 +719,26 @@ def admit(
         fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
         text = stream.read()
         rows, prior, pending = _rows(text), _rows(committed), _rows(indexed)
+        # Extensions are committed operator decisions, never dirty launch input.
+        if _amendments(text) != _amendments(committed) or _amendments(
+            indexed
+        ) != _amendments(committed):
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: commit the operator amendment before dispatch"
+            )
+        effective = _effective_limit(committed, guide_path, str(feedback), bound)
+        continued = effective > bound and _pending_implementation(committed, guide_path)
+        if effective > bound and (not continued or kind == "planned"):
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: operator recovery continues the pending attempt; it cannot restart planned work"
+            )
+        if continued:
+            amendment = next(
+                row
+                for row in reversed(_amendments(committed))
+                if row[:2] == (guide_path, str(feedback))
+            )
+            _pending_report(root, amendment[7], guide_path)
         if rows[: len(pending)] != pending:
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: indexed cost reservation was removed or changed"
@@ -484,6 +803,7 @@ def admit(
                                 and int(spent) > inherited
                                 and round_close.canonical_ref(current)
                                 == round_close.canonical_ref(guide_path)
+                                and not continued
                             ):
                                 raise InnerRedispatchError(
                                     "INNER_REDISPATCH: ledger already spent this guide's initial attempt; supply its exact verification"
@@ -522,9 +842,9 @@ def admit(
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: extra passes must retain consecutive cycle identities"
                 )
-            if cycle > bound:
+            if cycle > effective:
                 raise InnerRedispatchError(
-                    f"INNER_REDISPATCH BLOCKED: extra cycle {cycle} exceeds {used}/{bound} spent; extra launch denied. Formal-verifier readiness is not established by this launch input. Next: existing draft report preflight and before-verifier readiness; only a passing result admits formal impl-verify"
+                    f"INNER_REDISPATCH BLOCKED: extra cycle {cycle} exceeds {used}/{effective} spent; extra launch denied. Formal-verifier readiness is not established by this launch input. Next: existing draft report preflight and before-verifier readiness; only a passing result admits formal impl-verify"
                 )
             if any(
                 int(row[3]) == cycle
@@ -600,7 +920,7 @@ def admit(
 
         return {
             "required": True,
-            "limit": bound,
+            "limit": effective,
             "used": max(used, cycle),
             "reserved": reserve,
             "event": {"id": event, "kind": "launch"},
@@ -693,7 +1013,7 @@ def _pending_row_owner(
             )
         ):
             return False
-    if int(row[3]) > int(row[2]):
+    if int(row[3]) > _effective_limit(original, guide, row[1], int(row[2])):
         return False
     if row[4] in {"planned", "repair"}:
         owners = {
@@ -1082,9 +1402,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--guide", type=Path, required=True)
-    parser.add_argument("--wave", type=int, required=True)
-    parser.add_argument("--agent", action="append", required=True)
-    parser.add_argument("--request", type=Path, required=True)
+    parser.add_argument("--wave", type=int)
+    parser.add_argument("--agent", action="append")
+    requests = parser.add_mutually_exclusive_group(required=True)
+    requests.add_argument("--request", type=Path)
+    requests.add_argument("--amend-request", type=Path)
     parser.add_argument("--reserve", action="store_true")
     parser.add_argument(
         "--hunt-brief",
@@ -1098,6 +1420,30 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
+        if args.amend_request is not None:
+            if any(
+                (
+                    args.wave,
+                    args.agent,
+                    args.reserve,
+                    args.hunt_brief,
+                    args.render_hunt_brief,
+                )
+            ):
+                raise InnerRedispatchError(
+                    "INNER_REDISPATCH: amendment records no launch; omit dispatch arguments"
+                )
+            result = amend(
+                root=args.root,
+                guide=args.guide,
+                request=json.loads(args.amend_request.read_text()),
+            )
+            print(json.dumps(result, sort_keys=True))
+            return 0
+        if args.wave is None or not args.agent:
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: dispatch requires --wave and --agent"
+            )
         request = json.loads(args.request.read_text())
         brief: dict[str, Any] | None = None
         is_hunt = isinstance(request, Mapping) and request.get("kind") == "hunt"

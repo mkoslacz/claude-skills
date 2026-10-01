@@ -3293,7 +3293,7 @@ def generate_round(
     for closed_card, sibling in closed_norm.items():
         closes_via.setdefault(sibling, []).append(closed_card)
     named = [snapshot.get("agent") for snapshot in snapshots if snapshot.get("agent")]
-    if len(named) != len(set(named)) or set(named) != set(agents):
+    if set(named) != set(agents):
         raise RoundEvidenceError(
             "captures do not cover the card subset exactly once"
             if cards is not None
@@ -3417,9 +3417,34 @@ def generate_round(
         )
     # The existing consumer, not this generator, decides whether the union and
     # the delivered bytes are complete. Integration paths receive no exemption.
-    _, errors = normalize_ownership(manifests)
-    if errors:
-        raise RoundEvidenceError("; ".join(errors))
+    # Each receipt already passed one-owner normalization. Across repeated
+    # dispatches, overlapping paths are legal only for a proven delivery chain;
+    # distinct planned agents still cannot claim the same output. Keep the
+    # existing two-owner writer/integrator allowance unchanged.
+    claims: dict[str, list[int]] = {}
+    for index, manifest in enumerate(manifests):
+        for path in manifest["owned_paths"]:
+            claims.setdefault(path, []).append(index)
+    for path, claimants in claims.items():
+        if len(claimants) < 2 or (
+            len(claimants) == 2
+            and sum(manifests[i].get("role") == "integration" for i in claimants) == 1
+        ):
+            continue
+        for offset, left in enumerate(claimants):
+            for right in claimants[offset + 1 :]:
+                left_agent, right_agent = (
+                    snapshots[left].get("agent"),
+                    snapshots[right].get("agent"),
+                )
+                if (left_agent and right_agent and left_agent != right_agent) or not (
+                    _writer_precedes(root, receipts[left], receipts[right])
+                    or _writer_precedes(root, receipts[right], receipts[left])
+                ):
+                    raise RoundEvidenceError(
+                        f"ownership overlap: {path!r} is claimed by more than one worker: "
+                        + ", ".join(sorted(manifests[i]["owner"] for i in claimants))
+                    )
     validate_writer_provenance(root, receipts, admitted_head=admitted_head)
     result = {
         "manifest": {"workers": manifests},
@@ -3439,6 +3464,12 @@ def generate_round(
             key=lambda row: row["owner"],
         ),
     }
+    if agents:
+        collection_card_coverage(
+            result,
+            [card for agent in agents.values() for card in agent.cards],
+            root=root,
+        )
     if closed_norm:
         result["closed"] = closed_norm
     # OP-05 (round-17 package): the declaration is the one boundary source that came
@@ -3491,8 +3522,57 @@ def required_card_ids(cards: Sequence[str]) -> set[str]:
     return result
 
 
+def _writer_precedes(
+    root: Path, earlier: Mapping[str, Any], later: Mapping[str, Any]
+) -> bool:
+    """Prove delivery before the later base, including verbatim cherry-picks."""
+
+    def ancestor(before: str, after: str) -> bool:
+        result = subprocess.run(
+            ["git", "-C", str(root), "merge-base", "--is-ancestor", before, after],
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode not in {0, 1}:
+            raise RoundEvidenceError("cannot establish sequential writer ancestry")
+        return result.returncode == 0
+
+    base, head, next_base = (
+        earlier["expected_base"],
+        earlier["final_head"],
+        later["expected_base"],
+    )
+    if base == next_base or not ancestor(base, next_base):
+        return False
+    if ancestor(head, next_base):
+        return True
+
+    def delta(before: str, after: str) -> dict[str, tuple[str | None, str | None]]:
+        left, right = tree(root, before), tree(root, after)
+        return {
+            path: (left.get(path), right.get(path))
+            for path in left.keys() | right.keys()
+            if left.get(path) != right.get(path)
+        }
+
+    produced = delta(base, head)
+    matches = 0
+    for commit in (
+        git(root, "rev-list", "--ancestry-path", f"{base}..{next_base}")
+        .decode()
+        .splitlines()
+    ):
+        parents = git(root, "rev-list", "--parents", "-n", "1", commit).decode().split()
+        if len(parents) == 2 and delta(parents[1], commit) == produced:
+            matches += 1
+    return matches == 1
+
+
 def collection_card_coverage(
-    collected: Mapping[str, Any], required_cards: Sequence[str]
+    collected: Mapping[str, Any],
+    required_cards: Sequence[str],
+    *,
+    root: Path | None = None,
 ) -> None:
     """Bind all required cards to their collected, non-integration writers.
 
@@ -3526,7 +3606,7 @@ def collection_card_coverage(
     receipts = collected["receipts"]
     if {row["owner"] for row in receipts} != set(attribution):
         raise RoundEvidenceError("card manifest owners differ from terminal receipts")
-    covered: dict[str, str] = {}
+    covered: dict[str, list[Mapping[str, Any]]] = {}
     for receipt in receipts:
         owner = receipt["owner"]
         own = attribution[owner]
@@ -3539,12 +3619,21 @@ def collection_card_coverage(
         if owner in integration:
             continue
         for card in required_card_ids(own["cards"]):
-            if card in covered:
+            previous = covered.setdefault(card, [])
+            if any(
+                root is None
+                or not (
+                    _writer_precedes(root, before, receipt)
+                    or _writer_precedes(root, receipt, before)
+                )
+                for before in previous
+            ):
                 raise RoundEvidenceError(
                     f"card {card} is attributed to more than one writer: "
-                    f"{covered[card]!r}, {owner!r}"
+                    f"{[row['owner'] for row in previous]!r}, {owner!r}; "
+                    "sequential delivery before the next writer base is unproven"
                 )
-            covered[card] = owner
+            previous.append(receipt)
     missing = required - covered.keys()
     if missing:
         raise RoundEvidenceError("missing card receipts: " + ", ".join(sorted(missing)))
@@ -3573,7 +3662,7 @@ def collection_reaches(
         )
     validate_writer_provenance(root, collected["receipts"], admitted_head=head)
     if required_cards is not None:
-        collection_card_coverage(collected, required_cards)
+        collection_card_coverage(collected, required_cards, root=root)
     return list(writers)
 
 

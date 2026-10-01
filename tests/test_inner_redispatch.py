@@ -127,6 +127,187 @@ class RedispatchFixture(unittest.TestCase):
 
 
 class InnerRedispatchTests(RedispatchFixture):
+    def recovery_request(self) -> dict[str, object]:
+        directory = self.root / "docs/impl-guides"
+        directory.mkdir(parents=True)
+        self.guide = self.guide.rename(directory / "guide.md")
+        self.commit()
+        self.admit(self.request())
+        self.admit(self.request("repair", 1))
+        text = self.ledger.read_text()
+        self.ledger.write_text(
+            text.replace(
+                budget.HEADING,
+                "| Iter | Delivery round | Phase | Current guide |\n"
+                "|---|---|---|---|\n| 1 | 1 | implementation | `docs/impl-guides/guide.md` |\n\n"
+                + budget.HEADING,
+            )
+        )
+        report = self.root / "pending-impl-report-20261001-0800.md"
+        report.write_text(
+            "# Implementation\n\n**Source:** `docs/impl-guides/guide.md`, `none`\n\n"
+            "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            "| `docs/impl-guides/guide.md#IMPL-1` | failed | focused failure |\n"
+        )
+        self.commit()
+        native_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(native_dir.cleanup)
+        native = Path(native_dir.name) / "parent.jsonl"
+        native.write_text(
+            "\n".join(
+                json.dumps(row)
+                for row in [
+                    {"type": "session_meta", "payload": {"id": "parent"}},
+                    {
+                        "type": "response_item",
+                        "timestamp": "2026-10-01T06:51:05Z",
+                        "payload": {
+                            "id": "user-1",
+                            "role": "user",
+                            "type": "message",
+                            "content": [
+                                {
+                                    "type": "input_text",
+                                    "text": "Add two repair rounds and continue.",
+                                }
+                            ],
+                        },
+                    },
+                ]
+            )
+            + "\n"
+        )
+        return {
+            "record": "ledger.md",
+            "feedback": "initial",
+            "additional": 2,
+            "report": report.name + "@" + self.git("rev-parse", "HEAD"),
+            "native": str(native),
+            "message": "user-1",
+        }
+
+    def test_operator_grant_adds_two_cycles_without_rewriting_spent_cost_or_guide(
+        self,
+    ) -> None:
+        request = self.recovery_request()
+        old_rows = budget._rows(self.ledger.read_text())
+        old_guide = self.guide.read_bytes()
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "already spent"):
+            self.admit(self.request("repair", 2))
+        request_file = Path(str(request["native"])).parent / "grant.json"
+        request_file.write_text(json.dumps(request))
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            status = budget.main(
+                [
+                    "--root",
+                    str(self.root),
+                    "--guide",
+                    str(self.guide),
+                    "--amend-request",
+                    str(request_file),
+                ]
+            )
+        self.assertEqual(status, 0)
+        grant = json.loads(stdout.getvalue())
+        self.assertEqual(grant["effective_limit"], 3)
+        self.assertFalse(grant["reserved"])
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "commit the operator amendment"
+        ):
+            self.admit(self.request("repair", 2))
+        self.commit()
+        for cycle in (2, 3):
+            admitted = self.admit(self.request("repair", cycle))
+            self.assertEqual(admitted["limit"], 3)
+            self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+            self.commit()
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 3/3"):
+            self.admit(self.request("repair", 4))
+        self.assertEqual(budget._rows(self.ledger.read_text())[:2], old_rows)
+        self.assertEqual(
+            {row[2] for row in budget._rows(self.ledger.read_text())}, {"1"}
+        )
+        self.assertEqual(self.guide.read_bytes(), old_guide)
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "already used"):
+            budget.amend(root=self.root, guide=self.guide, request=request)
+
+    def test_extension_cannot_restart_planned_work_or_cross_verification(self) -> None:
+        request = self.recovery_request()
+        budget.amend(root=self.root, guide=self.guide, request=request)
+        self.commit()
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "cannot restart"):
+            self.admit(self.request(), wave=2, agents=("Agent 2",))
+        verification = (
+            self.root / "docs/impl-guides/pending-verify-report-20261001-0900.md"
+        )
+        verification.write_text(
+            "# Verification\n\n**Source:** `docs/impl-guides/guide.md`, `pending-impl-report-20261001-0800.md`, `none`\n"
+        )
+        self.commit()
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "already has a verification"
+        ):
+            self.admit(self.request("repair", 2))
+
+    def test_amendment_requires_original_user_and_exact_failed_report(self) -> None:
+        request = self.recovery_request()
+        original = self.ledger.read_bytes()
+        for change, message in (
+            ({"message": "unknown"}, "original native user"),
+            ({"additional": True}, "pending initial"),
+            ({"additional": 9}, "within 0 through 9"),
+            (
+                {
+                    "report": "docs/impl-guides/guide.md@"
+                    + self.git("rev-parse", "HEAD")
+                },
+                "failed implementation report",
+            ),
+            ({"feedback": "foreign.md"}, "pending initial"),
+        ):
+            with (
+                self.subTest(change=change),
+                self.assertRaisesRegex(budget.InnerRedispatchError, message),
+            ):
+                budget.amend(
+                    root=self.root, guide=self.guide, request={**request, **change}
+                )
+        native = Path(str(request["native"]))
+        native.write_text(
+            native.read_text().replace('"role": "user"', '"role": "assistant"')
+        )
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "original native user"
+        ):
+            budget.amend(root=self.root, guide=self.guide, request=request)
+        self.assertEqual(self.ledger.read_bytes(), original)
+
+    def test_extension_detects_removed_cost_and_cannot_refund_a_reserved_cycle(
+        self,
+    ) -> None:
+        request = self.recovery_request()
+        budget.amend(root=self.root, guide=self.guide, request=request)
+        self.commit()
+        reserved = self.request("repair", 2)
+        self.admit(reserved)
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "already reserved"):
+            self.admit(reserved)
+        self.ledger.write_text(self.git("show", "HEAD:ledger.md") + "\n")
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "indexed cost reservation"
+        ):
+            self.admit(self.request("repair", 2))
+        self.git("restore", "--source=HEAD", "--staged", "--worktree", "ledger.md")
+        text = self.ledger.read_text()
+        cost = budget._rows(text)[1]
+        self.ledger.write_text(text.replace("| " + " | ".join(cost) + " |\n", ""))
+        self.commit()
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "retained cost history"
+        ):
+            self.admit(self.request("repair", 2))
+
     def test_planned_waves_and_integration_do_not_consume_extra_cycles(self) -> None:
         self.assertEqual(self.admit(self.request())["used"], 0)
         self.assertEqual(

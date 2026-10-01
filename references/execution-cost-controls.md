@@ -65,6 +65,45 @@ readiness checks pass. Otherwise return `BLOCKED`, naming the cap and the missin
 condition. A local test failure is evidence for that handoff, not permission for an extra
 whole-scope dispatch. The delivery-round counter remains unchanged by this internal accounting.
 
+#### Explicit operator continuation
+
+An operator may explicitly add a finite number of internal cycles to a blocked initial
+attempt that has a committed failed implementation report and no verification. This is an
+exception authorized by the operator, never an agent's interpretation of a failed test.
+Keep the guide, package, delivery round and all spent reservations. Record the grant with:
+
+```bash
+python3 tools/inner_redispatch.py --root . --guide <same-guide> --amend-request <request.json>
+```
+
+The request has exactly these fields:
+
+```json
+{"record":"docs/cycle-state/<existing-ledger>.md","feedback":"initial","additional":2,"report":"docs/impl-guides/<failed-impl-report>.md@<full-commit>","native":"/absolute/path/to/original-codex-rollout.jsonl","message":"<original-user-message-id>"}
+```
+
+The command reads the original native user item, retains its visible quote and canonical
+SHA-256, and stages an append in the existing ledger's `## Operator budget amendments`
+table immediately before its cost section. Its prior-row count and digest bind the complete
+spent history. The caller must establish that the quoted instruction actually authorizes
+the requested number and scope; finding a user message does not prove that meaning.
+Commit the amendment before dispatch. The immutable guide limit and every old cost row stay
+unchanged; the effective bound is derived from committed grants and cannot exceed 9. For a
+spent limit 1, an added 2 admits consecutive repair cycles 2 and 3, never planned cycle 0 or
+cycle 4. Reservations still happen before launch and aborted launches remain spent.
+
+This route refuses an unspent cap, reused authorization, another guide/report, dirty amendment,
+changed cost prefix, non-user native item, or any verification of the initial attempt. It does
+not reopen completed delivery or reset a consumer's acceptance counter. If admission itself
+needs the authorized repair, record that bootstrap deviation and its allocation before writing;
+later command success cannot retroactively claim that its earlier launch passed admission.
+
+Sequential repairs keep every original card writer receipt. Admission accepts repeated card
+attribution only when Git proves the prior writer's output was delivered before the next
+writer's base, by ancestry or one exact verbatim cherry-pick (paths, before/after blobs and
+modes). Equal/concurrent bases and a prior writer whose output never landed remain refused.
+The complete writer union, card coverage and independent verdict checks still apply.
+
 #### Hunt dispatch
 
 A hunt is one reservation (`kind: hunt`) under one owner however many agents run inside it —
