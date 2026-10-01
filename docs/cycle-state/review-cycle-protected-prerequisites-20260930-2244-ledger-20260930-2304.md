@@ -34,8 +34,16 @@ verdict, protected launch, or closure is conferred by this authorization.
 
 Scope: supported operator amendment of the existing ledger; exact Git proof of sequential
 same-card writer delivery; correction of the recorded assertion classification, doc formatting
-and existing skill headroom failures; and the protected full-gate prerequisite investigation.
+and the protected full-gate prerequisite investigation. Correction to the earlier blocked
+report: the skill headroom line was a warning; `skill_payload_budget.py` exited 0.
+No payload ceiling or exemption is changed.
 No Claude launch/message, consumer mutation/full sweep, push, release, tag or deployment.
+
+## Operator budget amendments
+
+| Guide | Feedback | Previous limit | Additional | Effective limit | Prior cost rows | Prior cost SHA-256 | Pending report | Native record | User message | Message SHA-256 | Quote | Amendment event |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| docs/impl-guides/operator-findings-20260930-2244-protected-prerequisites-impl-guide-20260930-2244.md | initial | 1 | 2 | 3 | 2 | e4f8b42f8f28672fcdac1cbab93b82fce84bdba73b447f77c6a110aecc2fa16e | docs/impl-guides/protected-prerequisites-impl-report-20261001-0142.md@31cc84ea72ca573148951c06b417b0e4b2eaf86d | /Users/botmateusz/.codex/sessions/2026/09/30/rollout-2026-09-30T22-38-18-01a0f40a-1b3a-7da2-a915-524d3bc7b946.jsonl | msg_01a0f63b-210e-7b00-bbfe-c0c736e07d00 | e7c52af151b66e9a6d91d40984af9dd4033552e0cd5854fe7f90b68d762af312 | Dodaje 2 rundy i komtynuuj | operator:95ae2b1df5775701a077c78a24fca5fc15b959156eaee13e505fc633629f71cf |
 
 ## Internal dispatch cost
 
