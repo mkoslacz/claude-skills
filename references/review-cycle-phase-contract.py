@@ -3496,6 +3496,29 @@ class IterationSnapshot:
         )
 
 
+def validate_observation_targets(
+    *,
+    open_set: frozenset[str],
+    target_subset: frozenset[str],
+    prior_targets: frozenset[str],
+    held_target_ivs: frozenset[str] = frozenset(),
+    decision_closed: frozenset[str] = frozenset(),
+) -> None:
+    """The shared target-retention rule for prospective and replayed observations.
+
+    Callers obtain held IVs and typed decision closures through phase replay; an
+    IV's absence from the global set alone never releases it from this rule.
+    """
+    if not target_subset <= open_set:
+        raise ScopeViolation("target subset must be a subset of O(n)")
+    required = (open_set & prior_targets) | (held_target_ivs - decision_closed)
+    if not required <= target_subset:
+        raise ScopeViolation(
+            "ledger target subset must retain every still-open target ref; "
+            f"required {sorted(required)}"
+        )
+
+
 def _normalise_iteration_snapshot(
     snapshot: IterationSnapshot, *, boundary: str
 ) -> IterationSnapshot:
@@ -4576,14 +4599,13 @@ class DeliveryPhaseMachine:
             # its replan or a typed committed decision closure releases it (here,
             # or earlier at the verification or replan that omitted it), never
             # its mere absence from O(n).
-            required_target_subset = (
-                exact_snapshot.open_set & self.pointers.target_open_refs
-            ) | (frozenset(self.open_target_ivs) - decision_closed)
-            if not required_target_subset <= exact_snapshot.target_subset:
-                raise ScopeViolation(
-                    "ledger target subset must retain every still-open target ref; "
-                    f"required {sorted(required_target_subset)}"
-                )
+            validate_observation_targets(
+                open_set=exact_snapshot.open_set,
+                target_subset=exact_snapshot.target_subset,
+                prior_targets=self.pointers.target_open_refs,
+                held_target_ivs=frozenset(self.open_target_ivs),
+                decision_closed=decision_closed,
+            )
         return exact_snapshot
 
     def begin_implementation_attempt(

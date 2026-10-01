@@ -328,6 +328,68 @@ Print the exact identities in all four sets; counts never replace them. A legacy
 in `O(n-1)` remains visible and outside target planning. A newly entered legacy ref fires the scope
 gate before carding and ends the run as `blocked` unless the operator explicitly changes scope.
 
+The public `round_close.py observe` writer validates the proposed target subset before changing
+the ledger or retaining a snapshot. It uses the same executable target-retention rule as resume:
+every still-open member of the admitted target lineage remains present, including held target IVs
+until their typed closure evidence releases them. Omitting `--target-subset` is valid only when
+that required set is empty. Neither all globally open findings nor the current guide alone is a
+replacement for the cycle's admitted lineage.
+
+Observe and resume share one counted `finding_guard.py open` reader. A successful
+`open findings: 0 / N` with `N > 0` and a consistent empty table is a confirmed zero; a command
+failure, malformed summary/table, inconsistent row count or absent source findings refuses.
+Deleting the only source report is not a closure. Actual independently verified closure may move
+the recorded set from sixteen refs to zero and continue through the ordinary outcome admission.
+
+### Observation metadata correction
+
+An already committed observation with a completely omitted target subset can be repaired by
+`round_close.py correct-observation --root <repo> --ledger <absolute-ledger-path> --guide
+<current-guide> --verification <exact-current-head> --iter <original-iteration> --reason
+<explanation>`. This is a narrow correction of unchanged observation metadata: the original and
+preceding snapshots must have the same open set, no departure or entry, the same guide and a
+nonempty preceding target subset. The command derives that subset from the original committed
+state and validates the projected history through ordinary resume before writing.
+
+The command appends one typed `Observation metadata correction` evidence block to the existing
+Markdown ledger. It binds the original commit, ledger bytes, exact row and snapshots by SHA-256,
+records the reason and derived subset, and leaves every original row and snapshot byte intact.
+Resume validates raw digests/deltas before applying the correction in memory. Physical iteration
+identities remain the anchors for historical decisions; only the in-memory observation sequence
+can change. The correction creates no finding disposition, implementation, verification, measured
+progress, cost reset or successor Goal package. One ledger admits one such correction, never a
+chain of corrections.
+
+An adjacent historical row incorrectly appended solely to supply the omitted metadata may be
+identified with `--redundant-iter <next-original-iteration> --confirm-no-execution`. The latter is
+an explicit operator declaration that there was no separate implementation attempt, measurement
+or state change; obtain that decision on the retained evidence before invoking it. Also supply
+`--native <absolute-original-Codex-record> --message <user-message-id>`. The whole original user
+message, after whitespace normalization, must equal:
+
+```text
+Authorize observation metadata correction: {ledger-relative-path}; original {full-original-commit}; redundant {full-duplicate-commit}. I confirm no separate implementation attempt, measurement, or state change occurred between these observations.
+```
+
+An assistant message, an unrelated approval or a denial merely mentioning those identities cannot
+authorize suppression. The writer reads the native source and embeds only this bound user message
+and minimal session provenance in the ledger; committed replay validates that immutable proof
+without requiring the host-local native file. This is original runtime-source provenance, not a
+cryptographic signature. The declaration alone is insufficient: the tool also requires original
+committed observation provenance, a direct
+parent-child commit pair, exactly the ledger and redundant snapshot as the changed paths, identical
+cost/phase/guide/progress/gate cells, an otherwise unchanged ledger and an identical snapshot except
+for its observation number. It binds these proofs and the original provenance into the correction.
+Equal finding sets alone never permit suppression. Git cannot establish the absence of undocumented
+transient actions; uncertainty about a separate execution leaves the redundant row uncorrected.
+
+Without proven redundancy the original observation still counts toward STALL. Real failed attempts,
+new measurements, altered scope or closures without independent verification or typed decision
+evidence refuse. Round bounds, held IVs, recurrence, scope gates and independent-verdict admission
+remain those of ordinary replay. A projected real STALL remains BLOCKED; later history after it
+refuses. Commit the reviewed correction through the ordinary ledger gate before public resume.
+Never edit, delete or renumber the retained observation rows or snapshots.
+
 ## Projection and package-admission binding
 
 A merge is a presentation projection only. It preserves active native `OP-nn`, `IV-nn`, and

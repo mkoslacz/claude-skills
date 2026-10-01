@@ -44,3 +44,9 @@ of the new package. This is historical cost bootstrap only. Once current deliver
 use `round_close.py resume --root <repo> --guide <guide> --verification <exact-head> --ledger
 <absolute-ledger-path>` as described in `references/continuous-mode.md`; the accepted current chain,
 verified cards and spent rounds must survive. Never rerun bootstrap to repair active-cycle metadata.
+
+This package-successor route does not supersede ledger observations. An observation's missing
+target metadata uses the separate, evidence-bound correction procedure in
+`references/prototype-delivery-phase-machine.md`; it preserves the original package, rows,
+snapshots and spent attempts. Appending a second ordinary observation as a correction still
+counts toward STALL and is not that procedure.

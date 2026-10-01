@@ -51,7 +51,7 @@ from tools.worker_terminal_record import CommittedReport
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
 #: One `finding_guard.py open` row: the ref is the backticked fourth cell.
-OPEN_ROW = re.compile(r"^\|[^|]*\|[^|]*\|[^|]*\|\s*`([^`|]+)`\s*\|")
+OPEN_ROW = re.compile(r"\|[^|]+\|[^|]+\|[^|]+\|\s*`([^`|]+)`\s*\|[^|]+\|")
 LEDGER_HEADER = "| Iter |"
 STAGE_HEADER = "| Lifecycle (guide) |"
 STAGE_COLUMNS = ("Lifecycle (guide)", "impl", "impl-verify", "outcome-review")
@@ -975,7 +975,11 @@ def artifact_file(root: Path, value: str) -> Path:
 
 
 def open_refs(root: Path) -> tuple[str, ...]:
-    """Every open ref `finding_guard.py open` prints, in the order it prints them."""
+    """Read the guard's counted set, including an explicitly confirmed closure.
+
+    Both observation and replay consume this reader. Missing source findings or
+    malformed output cannot masquerade as the successful closure of a known set.
+    """
 
     stdout = run_step(
         "observe/open",
@@ -987,13 +991,51 @@ def open_refs(root: Path) -> tuple[str, ...]:
             str(root),
         ],
     )
-    refs = [
-        match.group(1)
-        for line in stdout.splitlines()
-        if (match := OPEN_ROW.match(line)) is not None and "#" in match.group(1)
-    ]
-    if not refs:
-        raise RoundCloseError("observe/open: the guard printed no open finding rows")
+    lines = stdout.splitlines()
+    summary = re.fullmatch(r"open findings: (\d+) / (\d+)", lines[0] if lines else "")
+    if summary is None or lines[1:3] != [
+        "| State | Emitted | Severity | Finding | Evidence |",
+        "|---|---|---|---|---|",
+    ]:
+        raise RoundCloseError(
+            "observe/open: missing or malformed counted finding table"
+        )
+    count, total = int(summary[1]), int(summary[2])
+    if total == 0 or count > total:
+        raise RoundCloseError(
+            "observe/open: no authoritative source findings or inconsistent open count"
+        )
+    refs: list[str] = []
+    footers: set[str] = set()
+    for line in lines[3:]:
+        footer = re.fullmatch(
+            r"(oldest open:|already closed: oldest closed) \d{4}-\d{2}-\d{2}; "
+            r"newest: \d{4}-\d{2}-\d{2}; (emitted|closed) on ([1-9]\d*) distinct days",
+            line,
+        )
+        if footer is not None:
+            opened_footer = footer[1] == "oldest open:"
+            available = count if opened_footer else total - count
+            if (
+                footer[1] in footers
+                or int(footer[3]) > available
+                or footer[2] != ("emitted" if opened_footer else "closed")
+            ):
+                raise RoundCloseError(
+                    "observe/open: inconsistent finding summary footer"
+                )
+            footers.add(footer[1])
+            continue
+        match = OPEN_ROW.fullmatch(line)
+        if footers or match is None or REF_TOKEN.fullmatch(match[1]) is None:
+            raise RoundCloseError(
+                "observe/open: malformed finding row or unexpected output"
+            )
+        refs.append(match[1])
+    if len(refs) != count or len(set(refs)) != count:
+        raise RoundCloseError(
+            "observe/open: finding rows disagree with counted summary"
+        )
     return tuple(dict.fromkeys(canonical_ref(ref) for ref in refs))
 
 
@@ -1051,8 +1093,20 @@ def observe(
             "`--previous` must name it. Only iteration 0 may carry "
             "`— (first observation)`, and a movement nobody measured is never it"
         )
+    if iteration:
+        _require_committed_lifecycle_corpus(
+            root.resolve(), boundary="observe: an observation"
+        )
     refs = open_refs(root.resolve())
     current = frozenset(canonical_ref(ref) for ref in refs)
+    exact_targets = frozenset(
+        canonical_ref(ref)
+        for ref in _phase_contract()._normalise_ref_set(
+            frozenset(target_subset), boundary="observe", label="target subset"
+        )
+    )
+    if len(exact_targets) != len(target_subset):
+        raise RoundCloseError("observe/lineage: target subset must be duplicate-free")
     digest = open_set_digest(current)
     if previous is None:
         prior: frozenset[str] | None = None
@@ -1080,7 +1134,7 @@ def observe(
         f"`{digest}` · {len(current)}",
         left_cell,
         entered_cell,
-        _ref_cell(list(target_subset)),
+        _ref_cell(sorted(exact_targets)),
         f"`{guide}`",
         round_cost,
         progress,
@@ -1100,6 +1154,9 @@ def observe(
                 f"observe/snapshot: `{retained}` already retains another open set "
                 f"(`{kept.get('digest')}`); an observation never rewrites one"
             )
+    _validate_observation_targets(
+        root=root.resolve(), ledger=ledger, cells=cells, current=current
+    )
     written = append_row(
         ledger, LEDGER_HEADER, cells, identity=0, step="observe/ledger"
     )
@@ -1124,6 +1181,105 @@ def observe(
         "snapshot": str(retained),
         "ledger": written,
     }
+
+
+def _observation_verification_head(root: Path, guide: str, text: str) -> str | None:
+    """Derive one committed guide-chain tip; ambiguity never selects a path."""
+    own: dict[str, tuple[str, str | None]] = {}
+    for path, report in _head_texts(root, LIFECYCLE_MARKDOWN).items():
+        if not CARD_VERIFICATION.search(_unfenced(report)):
+            continue
+        sources = _report_guide_links(report)
+        if not sources or canonical_ref(sources[0]) != canonical_ref(guide):
+            continue
+        own[canonical_ref(path)] = (path, _previous_head(report))
+    tips = set(own) - {previous for _, previous in own.values() if previous}
+    if len(tips) > 1 or (own and not tips):
+        raise RoundCloseError(
+            f"observe/lineage: {guide} has no unique committed verification-chain head"
+        )
+    if tips:
+        return own[tips.pop()][0]
+    sources = BACKTICKED.findall(_field(text, "Source") or "")
+    if len(sources) == 1 and "-verify-report-" in sources[0]:
+        return sources[0]  # a committed target-IV replan before its first attempt
+    return None
+
+
+def _validate_observation_targets(
+    *,
+    root: Path,
+    ledger: Path,
+    cells: tuple[str, ...],
+    current: frozenset[str],
+) -> None:
+    """Validate a prospective row through the same oracle before writing either file.
+
+    The first guide owns O(0)'s initial targets. Once verification exists, replay
+    the committed chain with this row held only in memory: this retains earlier
+    guide targets, dirty IV holds, typed decision closures, cost and terminators.
+    """
+    contract = _phase_contract()
+    iteration = int(cells[0])
+    guide = canonical_ref(cells[7].strip("`"))
+    file = artifact_file(root, guide)
+    text = file.read_text(encoding="utf-8")
+    artifact, _ = report_preflight._guard()._artifact_from_text(guide, text)
+    if artifact.errors or not artifact.cards:
+        raise RoundCloseError(
+            f"observe/lineage: {guide} must supply a readable guide with source refs"
+            + (": " + "; ".join(artifact.errors) if artifact.errors else "")
+        )
+    _, _, rows = _register_rows(
+        ledger.read_text(encoding="utf-8").splitlines(),
+        LEDGER_HEADER,
+        step="observe/lineage",
+    )
+    existing = [row for _, row in rows if row[0] == cells[0]]
+    if existing and existing != [list(cells)]:
+        raise RoundCloseError(
+            f"observe/ledger: O({iteration}) already exists with different metadata"
+        )
+    head = _observation_verification_head(root, guide, text)
+    if iteration and head is not None:
+        resume_machine(
+            root=root,
+            guide=guide,
+            verification=head,
+            ledger=ledger,
+            _prospective_observation=cells,
+            _prospective_open_set=current,
+        )
+        return
+    # Before a completed verification there are no machine-held IVs. Retain the
+    # initial guide's sources and every target of the preceding observation.
+    targets = frozenset(
+        canonical_ref(ref) for card in artifact.cards for ref in card.sources
+    )
+    if iteration == 0:
+        # Resume seeds bootstrap pointers with every initial guide source. Apply
+        # the oracle's same subset invariant before admitting those pointers.
+        contract.validate_observation_targets(
+            open_set=current, target_subset=targets, prior_targets=targets
+        )
+    if iteration:
+        previous = [row for _, row in rows if row[0] == str(iteration - 1)]
+        if len(previous) != 1 or canonical_ref(previous[0][7].strip("`")) != guide:
+            raise RoundCloseError(
+                "observe/lineage: an unverified guide cannot replace the preceding guide"
+            )
+        targets |= frozenset(canonical_ref(ref) for ref in _ledger_refs(previous[0][6]))
+    snapshot = contract.IterationSnapshot.derive(
+        iteration=0,
+        previous_open=None,
+        current_open=current,
+        target_subset=frozenset(canonical_ref(ref) for ref in _ledger_refs(cells[6])),
+    )
+    contract.validate_observation_targets(
+        open_set=snapshot.open_set,
+        target_subset=snapshot.target_subset,
+        prior_targets=targets,
+    )
 
 
 def _recorded_observation(ledger: Path, iteration: int) -> str | None:
@@ -2445,32 +2601,8 @@ def _row_commit(root: Path, head: str, *, ledger: str, iteration: int) -> str:
     )
 
 
-def _decision_closures(
-    contract: Any,
-    root: Path,
-    omitted: Iterable[str],
-    decided: Mapping[str, list[tuple[str, str]]],
-    analysis: Any,
-    *,
-    anchor: Callable[[str], str],
-    where: str,
-) -> tuple[Any, ...]:
-    """Typed closures for the held target IVs a committed artifact omits.
-
-    A held IV may leave only through a decision row the canonical reader admits.
-    It is read from a lifecycle corpus identical to HEAD, because an uncommitted
-    report can widen what that reader admits, and from a decision report that
-    already held its committed bytes at ``anchor(head)``: the commit that first
-    wrote the omitting observation row, verification or replan guide. A later
-    decision therefore never rewrites the history before it. An omitted IV no
-    decision closes gets no closure, and the oracle refuses it.
-    """
-    candidates = [
-        (ref, sorted(decided.get(analysis.canonical_finding(ref), ())))
-        for ref in sorted(omitted)
-    ]
-    if not any(reports for _, reports in candidates):
-        return ()
+def _require_committed_lifecycle_corpus(root: Path, *, boundary: str) -> None:
+    """The guard's input corpus must retain exactly its committed lifecycle bytes."""
     guard = report_preflight._guard()
     # `-z` keeps every path verbatim; a rename's source follows as its own entry.
     # A directory entry (an ignored directory, an untracked nested repository)
@@ -2511,9 +2643,38 @@ def _decision_closures(
     ]
     if uncommitted:
         raise RoundCloseError(
-            "resume: a decision closure is read only from a lifecycle corpus "
-            "identical to HEAD; uncommitted: " + ", ".join(sorted(uncommitted))
+            f"{boundary} is read only from a lifecycle corpus identical to HEAD; "
+            "uncommitted: " + ", ".join(sorted(uncommitted))
         )
+
+
+def _decision_closures(
+    contract: Any,
+    root: Path,
+    omitted: Iterable[str],
+    decided: Mapping[str, list[tuple[str, str]]],
+    analysis: Any,
+    *,
+    anchor: Callable[[str], str],
+    where: str,
+) -> tuple[Any, ...]:
+    """Typed closures for the held target IVs a committed artifact omits.
+
+    A held IV may leave only through a decision row the canonical reader admits.
+    It is read from a lifecycle corpus identical to HEAD, because an uncommitted
+    report can widen what that reader admits, and from a decision report that
+    already held its committed bytes at ``anchor(head)``: the commit that first
+    wrote the omitting observation row, verification or replan guide. A later
+    decision therefore never rewrites the history before it. An omitted IV no
+    decision closes gets no closure, and the oracle refuses it.
+    """
+    candidates = [
+        (ref, sorted(decided.get(analysis.canonical_finding(ref), ())))
+        for ref in sorted(omitted)
+    ]
+    if not any(reports for _, reports in candidates):
+        return ()
+    _require_committed_lifecycle_corpus(root, boundary="resume: a decision closure")
     if (
         git(root, "resume/decision-corpus", "rev-parse", "--is-shallow-repository")
         == "true"
@@ -3388,8 +3549,44 @@ def _admitted_repair_selection(machine: Any) -> frozenset[str]:
     return frozenset(machine.required_implementation_cards())
 
 
+def _prospective_ledger_text(
+    root: Path, ledger: Path, cells: tuple[str, ...] | None
+) -> str:
+    """Read committed history, permitting only this exact pending appended row.
+
+    This preserves observe's idempotent retry before commit without treating an
+    edited historical row, different metadata or other pending ledger bytes as
+    committed replay evidence.
+    """
+    path = ledger.resolve().relative_to(root).as_posix()
+    if cells is None:
+        return _committed_text(root, path)[1]
+    head = git(root, "observe/ledger", "rev-parse", "HEAD")
+    committed = _committed_blob(root, head, path, label="observe/ledger").decode(
+        "utf-8"
+    )
+    current = ledger.read_text(encoding="utf-8")
+    if current != committed:
+        lines = committed.splitlines()
+        _, end = _table_bounds(lines, LEDGER_HEADER, step="observe/ledger")
+        lines.insert(end, _row(cells, step="observe/ledger"))
+        if current != "\n".join(lines) + "\n":
+            raise RoundCloseError(
+                "observe/ledger: uncommitted ledger bytes differ from the exact "
+                "prospective observation appended to committed history"
+            )
+    return committed
+
+
 def resume_machine(
-    *, root: Path, guide: str, verification: str, ledger: Path
+    *,
+    root: Path,
+    guide: str,
+    verification: str,
+    ledger: Path,
+    _prospective_observation: tuple[str, ...] | None = None,
+    _prospective_open_set: frozenset[str] | None = None,
+    _prospective_correction: Mapping[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Reconstruct a committed Goal-package delivery through the oracle.
 
@@ -3445,7 +3642,7 @@ def resume_machine(
     cards = frozenset(card.key for card in artifact.cards)
     findings = frozenset(ref for card in artifact.cards for ref in card.sources)
     ledger_path = ledger.resolve().relative_to(root).as_posix()
-    _, ledger_text = _committed_text(root, ledger_path)
+    ledger_text = _prospective_ledger_text(root, ledger, _prospective_observation)
     if canonical_ref(
         (_package_field(ledger_text, "Cycle plan") or "").strip("`")
     ) != canonical_ref(parent):
@@ -3455,14 +3652,23 @@ def resume_machine(
     )
     if not rows:
         raise RoundCloseError("resume: ledger carries no bootstrap observation")
+    if _prospective_observation is not None:
+        candidate_row = list(_prospective_observation)
+        recorded = [row for _, row in rows if row[0] == candidate_row[0]]
+        if recorded:
+            if recorded != [candidate_row] or rows[-1][1] != candidate_row:
+                raise RoundCloseError(
+                    "observe/ledger: candidate iteration already exists"
+                )
+            _prospective_observation = None
+        else:
+            rows = [*rows, (-1, candidate_row)]
     baseline = _ledger_spent_rounds(ledger, rows[0][1])
-    spent = _ledger_spent_rounds(
-        ledger, _last_row(ledger, LEDGER_HEADER, step="resume/ledger")
-    )
+    spent = _ledger_spent_rounds(ledger, rows[-1][1])
     latest_row = dict(
         zip(
             _table_columns(ledger, LEDGER_HEADER, step="resume/ledger"),
-            _last_row(ledger, LEDGER_HEADER, step="resume/ledger"),
+            rows[-1][1],
             strict=True,
         )
     )
@@ -3474,7 +3680,11 @@ def resume_machine(
         raise RoundCloseError(
             "resume: ledger Current guide differs from requested guide"
         )
-    opened = frozenset(_open_refs_or_empty(root))
+    opened = (
+        frozenset(_open_refs_or_empty(root))
+        if _prospective_open_set is None
+        else _prospective_open_set
+    )
     analysis = guard.analyze(root)
     if analysis.errors:
         raise RoundCloseError(
@@ -3483,8 +3693,22 @@ def resume_machine(
     aliases = analysis.finding_aliases
     decided = _decisions_by_identity(analysis)
     observations = _resume_observations(ledger, rows, opened, aliases)
+    from tools import observation_correction
+
+    observations = observation_correction.project(
+        root=root,
+        ledger=ledger,
+        observations=observations,
+        prospective=_prospective_correction,
+    )
     rounds = [link[4] for segment in segments for link in segment.links]
-    if rounds != list(range(baseline + 1, spent + 1)):
+    completed = rounds[-1] if rounds else baseline
+    prospective = _prospective_observation is not None
+    if prospective and spent not in {completed, completed + 1}:
+        raise RoundCloseError(
+            "observe/lineage: observation must name the completed or next delivery round"
+        )
+    if rounds != list(range(baseline + 1, (completed if prospective else spent) + 1)):
         raise RoundCloseError(
             "resume: linked completed attempts do not cover ledger baseline + 1 through current cost"
         )
@@ -3582,7 +3806,10 @@ def resume_machine(
 
     def replay_observations(where: int, number: int) -> None:
         for observation in observations[1:]:
-            if observation["delivery_round"] != number or (
+            observation_round = observation["delivery_round"]
+            if prospective and observation_round == completed + 1:
+                observation_round = completed
+            if observation_round != number or (
                 len(segments) > 1 and index[observation["guide"]] != where
             ):
                 continue
@@ -3612,11 +3839,21 @@ def resume_machine(
                     frozenset(machine.open_target_ivs) - observation["open_set"],
                     decided,
                     analysis,
-                    anchor=partial(
-                        _row_commit,
-                        root,
-                        ledger=ledger_path,
-                        iteration=observation["iteration"],
+                    anchor=(
+                        (lambda head: head)
+                        if _prospective_observation is not None
+                        and observation.get(
+                            "original_iteration", observation["iteration"]
+                        )
+                        == int(_prospective_observation[0])
+                        else partial(
+                            _row_commit,
+                            root,
+                            ledger=ledger_path,
+                            iteration=observation.get(
+                                "original_iteration", observation["iteration"]
+                            ),
+                        )
                     ),
                     where=f"O({observation['iteration']})",
                 ),
@@ -3833,6 +4070,8 @@ def resume_machine(
         "open_historical_ivs": sorted(machine._open_historical_ivs()),
         "historical_iv_copies": dict(sorted(aliases.items())),
         "ledger_iteration": machine._last_ledger_iteration,
+        "raw_ledger_iteration": max(int(row[0]) for _, row in rows),
+        "next_observation_iteration": max(int(row[0]) for _, row in rows) + 1,
         "open_set_digest": open_set_digest(machine.pointers.global_open_set),
         "open_set_cardinality": len(machine.pointers.global_open_set),
         "historical_rounds": baseline,
@@ -3994,12 +4233,7 @@ def guard_card_states(root: Path, guide: str) -> dict[str, tuple[str, str, str]]
 
 
 def _open_refs_or_empty(root: Path) -> tuple[str, ...]:
-    try:
-        return open_refs(root)
-    except RoundCloseError as error:
-        if "printed no open finding rows" in str(error):
-            return ()
-        raise
+    return open_refs(root)
 
 
 def _closed_refs(root: Path) -> tuple[str, ...]:
@@ -5352,6 +5586,30 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
 
+    observation_fix = commands.add_parser(
+        "correct-observation",
+        help="append an original-state-proven target-metadata correction; never a new observation",
+    )
+    observation_fix.add_argument("--root", type=Path, default=Path.cwd())
+    observation_fix.add_argument("--ledger", type=Path, required=True)
+    observation_fix.add_argument("--guide", required=True)
+    observation_fix.add_argument("--verification", required=True)
+    observation_fix.add_argument("--iter", type=int, required=True)
+    observation_fix.add_argument("--redundant-iter", type=int)
+    observation_fix.add_argument("--reason", required=True)
+    observation_fix.add_argument(
+        "--native", type=Path, help="original native operator session record"
+    )
+    observation_fix.add_argument(
+        "--message",
+        help="original user message naming this ledger and both full commits",
+    )
+    observation_fix.add_argument(
+        "--confirm-no-execution",
+        action="store_true",
+        help="confirm the original duplicate had no separate attempt, measurement, or state change; requires immutable Git/provenance proof",
+    )
+
     progress = commands.add_parser("progress")
     progress.add_argument("--root", type=Path, default=Path.cwd())
     progress.add_argument("--guide", required=True, help="repository-relative guide")
@@ -5579,6 +5837,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             if rendered is not None:
                 result["progress_display"] = rendered["display"]
+        elif args.command == "correct-observation":
+            from tools import observation_correction
+
+            result = observation_correction.correct(
+                root=args.root,
+                ledger=args.ledger,
+                guide=args.guide,
+                verification=args.verification,
+                iteration=args.iter,
+                redundant_iteration=args.redundant_iter,
+                reason=args.reason,
+                confirm_no_execution=args.confirm_no_execution,
+                native=args.native,
+                message=args.message,
+            )
         elif args.command == "progress":
             result = render_progress(args.root, args.guide)
             if not args.json:

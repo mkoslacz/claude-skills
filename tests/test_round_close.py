@@ -373,6 +373,12 @@ class RoundCloseObserveTests(GitFixture):
         self.commit("one open finding")
         self.ledger = self.root / "ledger.md"
         self.ledger.write_text(LEDGER, encoding="utf-8")
+        # These arithmetic/register fixtures intentionally have no delivery guide.
+        # Public target-lineage admission is exercised with committed histories in
+        # test_observation_targets and test_observation_zero.
+        lineage = patch.object(subject, "_validate_observation_targets")
+        lineage.start()
+        self.addCleanup(lineage.stop)
 
     def write_report(self, name: str) -> None:
         (self.root / "docs" / "audits" / name).write_text(
@@ -3200,6 +3206,9 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         helper.setUp()
         self.addCleanup(helper.doCleanups)
         self.helper, self.root = helper, helper.root
+        admission = patch.object(subject, "validate_record_bytes", return_value=[])
+        admission.start()
+        self.addCleanup(admission.stop)
         self.iv = f"{helper.verification}#IV-01"
         self.op = f"{helper.fixture.SOURCE}#OP-02"
         scratch = tempfile.TemporaryDirectory()
@@ -3647,7 +3656,9 @@ Independent walk: IMPL-2 still has a gap.
         (self.root / ".gitignore").write_text("docs/audits/private/\n")
         self.helper.commit()
         self.decide(self.iv, path="docs/audits/private/operator-decisions-1200.md")
-        self.observe()
+        # Retain the legacy bad row as a fixture: public observe now refuses it
+        # before writing, while resume must still reject old committed history.
+        self.append_row({self.op}, {self.iv}, {self.op})
         self.helper.commit()
         self.assertEqual(
             "round close blocked: resume: a decision closure is read only from a "
@@ -7238,6 +7249,8 @@ class RoundCloseProgressTests(GitFixture):
             "implement",
             "--guide",
             self.GUIDE,
+            "--target-subset",
+            "docs/audits/review.md#OP-01",
             "--round-cost",
             "1",
             "--progress-render",

@@ -1,0 +1,289 @@
+"""Public observation admission retains authoritative cycle target lineage."""
+
+from __future__ import annotations
+
+import json
+import unittest
+from unittest.mock import patch
+
+from tests import test_round_close as fixture
+from tools import round_close as subject
+
+
+class ObservationTargetAdmissionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        helper = fixture.RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        self.helper, self.root = helper, helper.root
+        self.op = f"{helper.fixture.SOURCE}#OP-02"
+        self.iv = f"{helper.verification}#IV-01"
+        self.previous = self.root / "previous.json"
+        self.previous.write_text(json.dumps({"refs": sorted({self.op, self.iv})}))
+        admission = patch.object(subject, "validate_record_bytes", return_value=[])
+        admission.start()
+        self.addCleanup(admission.stop)
+
+    def arguments(self, *targets: str, delivery_round: int = 4) -> tuple[str, ...]:
+        return (
+            "observe",
+            "--root",
+            str(self.root),
+            "--ledger",
+            str(self.helper.ledger),
+            "--iter",
+            "2",
+            "--delivery-round",
+            str(delivery_round),
+            "--phase",
+            "verify",
+            "--guide",
+            self.helper.guide,
+            "--round-cost",
+            "0",
+            "--progress",
+            "independent reading",
+            "--gate",
+            "none",
+            "--terminator",
+            "continue",
+            "--previous",
+            str(self.previous),
+            *sum((("--target-subset", ref) for ref in targets), ()),
+        )
+
+    def retained(self) -> dict[str, bytes]:
+        return {
+            str(path.relative_to(self.root)): path.read_bytes()
+            for path in (self.root / subject.EVIDENCE_ROOT).rglob("*")
+            if path.is_file()
+        }
+
+    def refused_without_mutation(self, *targets: str) -> str:
+        ledger, snapshots = self.helper.ledger.read_bytes(), self.retained()
+        code, out, err = fixture.drive(*self.arguments(*targets))
+        self.assertEqual((1, ""), (code, out))
+        self.assertEqual(ledger, self.helper.ledger.read_bytes())
+        self.assertEqual(snapshots, self.retained())
+        return err
+
+    def test_omitted_or_incomplete_subset_refuses_before_any_write(self) -> None:
+        expected = (
+            "round close blocked: ledger target subset must retain every still-open "
+            f"target ref; required {sorted([self.op, self.iv])}\n"
+        )
+        for targets in ((), (self.op,), (self.iv,)):
+            with self.subTest(targets=targets):
+                self.assertEqual(expected, self.refused_without_mutation(*targets))
+
+    def test_initial_observation_cannot_bootstrap_already_closed_guide_sources(
+        self,
+    ) -> None:
+        ledger = self.root / "new-ledger.md"
+        ledger.write_text(
+            "**Cycle plan:** `none — standalone goal`\n\n" + fixture.LEDGER
+        )
+        argv = list(self.arguments(self.op, self.iv))
+        argv[argv.index("--ledger") + 1] = str(ledger)
+        argv[argv.index("--iter") + 1] = "0"
+        argv[argv.index("--delivery-round") + 1] = "0"
+        previous = argv.index("--previous")
+        del argv[previous : previous + 2]
+        for committed_bad_row in (False, True):
+            with self.subTest(committed_bad_row=committed_bad_row):
+                if committed_bad_row:
+                    # Fixture of the old writer's exact invalid O(0), preserved
+                    # as committed history. An idempotent retry must not bless it.
+                    with patch.object(subject, "_validate_observation_targets"):
+                        fixture.succeeds(self, *argv)
+                    self.helper.commit()
+                before, retained = ledger.read_bytes(), self.retained()
+                self.assertEqual(
+                    (
+                        1,
+                        "",
+                        "round close blocked: target subset must be a subset of O(n)\n",
+                    ),
+                    fixture.drive(*argv),
+                )
+                self.assertEqual(before, ledger.read_bytes())
+                self.assertEqual(retained, self.retained())
+
+    def test_exact_retry_does_not_bless_a_committed_row_with_missing_targets(
+        self,
+    ) -> None:
+        with patch.object(subject, "_validate_observation_targets"):
+            fixture.succeeds(self, *self.arguments())
+        self.helper.commit()
+        self.assertEqual(
+            "round close blocked: ledger target subset must retain every still-open "
+            f"target ref; required {sorted([self.op, self.iv])}\n",
+            self.refused_without_mutation(),
+        )
+
+    def test_malformed_and_duplicate_target_arguments_refuse_before_any_write(
+        self,
+    ) -> None:
+        for targets, expected in (
+            ((self.op, self.iv, "bogus"), "'bogus' is not one exact Markdown identity"),
+            (
+                (self.op, self.iv, self.iv),
+                "observe/lineage: target subset must be duplicate-free",
+            ),
+        ):
+            with self.subTest(targets=targets):
+                self.assertEqual(
+                    "round close blocked: " + expected + "\n",
+                    self.refused_without_mutation(*targets),
+                )
+
+    def test_complete_subset_records_one_observation_and_no_additional_attempt(
+        self,
+    ) -> None:
+        result = fixture.succeeds(self, *self.arguments(self.op, self.iv))
+        self.assertEqual(
+            (2, 4, [], []),
+            (
+                result["iteration"],
+                result["delivery_round"],
+                result["left"],
+                result["entered"],
+            ),
+        )
+        self.helper.commit()
+        _, resumed = self.helper.resume()
+        self.assertEqual(
+            (4, 2, [self.iv]),
+            (
+                resumed["spent_rounds"],
+                resumed["ledger_iteration"],
+                resumed["open_target_ivs"],
+            ),
+        )
+
+    def test_unrelated_global_open_findings_do_not_widen_the_target_subset(
+        self,
+    ) -> None:
+        name = "unrelated-report.md"
+        legacy = f"docs/audits/{name}#OP-01"
+        (self.root / "docs/audits" / name).write_text(fixture.REPORT.format(name=name))
+        text = self.helper.ledger.read_text()
+        baseline = {f"{self.helper.fixture.SOURCE}#OP-01", self.op}
+        for opened in (baseline, {self.op, self.iv}):
+            text = text.replace(
+                f"`{subject.open_set_digest(opened)}` · 2",
+                f"`{subject.open_set_digest(opened | {legacy})}` · 3",
+            )
+        self.helper.ledger.write_text(text)
+        self.previous.write_text(
+            json.dumps({"refs": sorted({self.op, self.iv, legacy})})
+        )
+        self.helper.commit()
+        result = fixture.succeeds(self, *self.arguments(self.op, self.iv))
+        self.assertEqual(3, result["cardinality"])
+        self.helper.commit()
+        machine, _ = self.helper.resume()
+        self.assertEqual(
+            frozenset({self.op, self.iv}), machine.pointers.target_open_refs
+        )
+        self.assertEqual(
+            frozenset({self.op, self.iv, legacy}), machine.pointers.global_open_set
+        )
+
+    def test_observation_during_next_implementation_keeps_previous_verified_lineage(
+        self,
+    ) -> None:
+        result = fixture.succeeds(
+            self, *self.arguments(self.op, self.iv, delivery_round=5)
+        )
+        self.assertEqual((2, 5), (result["iteration"], result["delivery_round"]))
+        self.helper.commit()
+        # A pre-verification observation is legal; public resume still requires
+        # the missing independent verdict before the next round becomes complete.
+        code, out, error = fixture.drive(
+            "resume",
+            "--root",
+            str(self.root),
+            "--guide",
+            self.helper.guide,
+            "--verification",
+            self.helper.verification,
+            "--ledger",
+            str(self.helper.ledger),
+        )
+        self.assertEqual((1, ""), (code, out))
+        self.assertEqual(
+            "round close blocked: resume: linked completed attempts do not cover "
+            "ledger baseline + 1 through current cost\n",
+            error,
+        )
+
+    def test_uncommitted_decision_cannot_release_a_held_iv(self) -> None:
+        decision = "docs/audits/operator-decisions-20260101-1200.md"
+        (self.root / decision).write_text(
+            fixture.decision_report(
+                self.iv, fixture.git(self.root, "rev-parse", "HEAD")
+            )
+        )
+        self.assertEqual(
+            "round close blocked: observe: an observation is read only from a "
+            "lifecycle corpus identical to HEAD; uncommitted: " + decision + "\n",
+            self.refused_without_mutation(self.op),
+        )
+
+    def test_uncommitted_lifecycle_inputs_cannot_change_the_observed_set(self) -> None:
+        for path in (
+            self.helper.verification,
+            self.helper.guide,
+            self.helper.fixture.SOURCE,
+        ):
+            with self.subTest(path=path):
+                file = self.root / path
+                before = file.read_bytes()
+                file.write_bytes(before + b"\nUncommitted reading change.\n")
+                self.assertEqual(
+                    "round close blocked: observe: an observation is read only from a "
+                    "lifecycle corpus identical to HEAD; uncommitted: " + path + "\n",
+                    self.refused_without_mutation(self.op, self.iv),
+                )
+                file.write_bytes(before)
+
+    def test_committed_typed_decision_releases_held_iv_without_refunding_cost(
+        self,
+    ) -> None:
+        decision = "docs/audits/operator-decisions-20260101-1200.md"
+        (self.root / decision).write_text(
+            fixture.decision_report(
+                self.iv, fixture.git(self.root, "rev-parse", "HEAD")
+            )
+        )
+        self.helper.commit()
+        result = fixture.succeeds(self, *self.arguments(self.op))
+        self.assertEqual(
+            ([self.iv], [], 4),
+            (result["left"], result["entered"], result["delivery_round"]),
+        )
+        self.helper.commit()
+        machine, resumed = self.helper.resume()
+        self.assertEqual(
+            (4, [], frozenset({self.op})),
+            (
+                resumed["spent_rounds"],
+                resumed["open_target_ivs"],
+                machine.pointers.target_open_refs,
+            ),
+        )
+
+    def test_a_held_iv_cannot_leave_only_because_it_is_missing_from_the_reading(
+        self,
+    ) -> None:
+        with patch.object(subject, "open_refs", return_value=(self.op,)):
+            self.assertEqual(
+                "round close blocked: ledger target subset must retain every still-open "
+                f"target ref; required {sorted([self.op, self.iv])}\n",
+                self.refused_without_mutation(self.op),
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

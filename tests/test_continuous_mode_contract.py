@@ -1618,10 +1618,16 @@ class ProgressStatusDisplayTests(unittest.TestCase):
             root = Path(directory)
             ledger_path = root / "ledger.md"
             ledger_path.write_text(ledger, encoding="utf-8")
-            with patch.object(
-                round_close,
-                "open_refs",
-                return_value=("docs/audits/source.md#OP-01",),
+            # This fixture owns the emitted progress cell. Real guide/corpus
+            # admission is exercised by test_observation_targets and _zero.
+            with (
+                patch.object(
+                    round_close,
+                    "open_refs",
+                    return_value=("docs/audits/source.md#OP-01",),
+                ),
+                patch.object(round_close, "_validate_observation_targets"),
+                patch.object(round_close, "_require_committed_lifecycle_corpus"),
             ):
                 first = round_close.observe(
                     root=root,
