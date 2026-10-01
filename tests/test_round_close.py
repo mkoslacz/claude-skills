@@ -4695,6 +4695,300 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         self.assertEqual((4, 5), (result["spent_rounds"], result["next_attempt"]))
 
 
+class InitialContinuationTests(GitFixture):
+    """Real Git grant/reservation history keeps one unverified delivery attempt."""
+
+    GUIDE = "docs/impl-guides/initial-impl-guide-20261001-0800.md"
+    OLD = "docs/impl-guides/initial-impl-report-20261001-0900.md"
+    NEW = "docs/impl-guides/initial-impl-report-20261001-1000.md"
+    CHECK = "docs/impl-guides/initial-verify-report-20261001-1100.md"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.root = self.root.resolve()
+        from tools import inner_redispatch
+
+        self.budget = inner_redispatch
+        (self.root / "docs/impl-guides").mkdir(parents=True)
+        (self.root / "docs/audits").mkdir(parents=True)
+        self.package = (
+            "**Goal doc:** `docs/impl-guides/goal.md`\n"
+            f"**First guide:** `{self.GUIDE}`\n"
+            "**Parent cycle:** `docs/impl-guides/cycle.md`\n"
+            "**Severity floor:** medium\n**Start profile:** default\n"
+        )
+        (self.root / "docs/audits/review.md").write_text(
+            REPORT.format(name="review.md")
+        )
+        (self.root / self.GUIDE).write_text(
+            "# Guide\n**Source:** `docs/audits/review.md`\n"
+            + self.package
+            + "\n### IMPL-1: Repair\n**Source:** `docs/audits/review.md#OP-01`\n"
+            "**Wave:** 1\n\n## Execution plan\n"
+            "### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream A: repair** — IMPL-1 — files: `src/a.py` — complexity: M — reasoning: high\n"
+            "\n## Handoff\n- Source: `docs/audits/review.md`\n"
+            "- Scope: `docs/audits/review.md#OP-01`\n- State: `planned`\n"
+            "- Evidence: `fixture`\n- Next: `none`\n"
+        )
+        for name in ("goal", "cycle"):
+            (self.root / f"docs/impl-guides/{name}.md").write_text(
+                f"# {name}\n"
+                + self.package
+                + "**Source reports:** `docs/audits/review.md`\n**Round bound:** 5\n"
+            )
+        self.ledger = self.root / "ledger.md"
+        self.ledger.write_text(
+            "# Iteration ledger\n**Cycle plan:** `docs/impl-guides/cycle.md`\n"
+        )
+        self.commit("package")
+        self.reserve(0)
+        self.reserve(1)
+        self.ledger.write_text(
+            self.ledger.read_text().replace(
+                self.budget.HEADING,
+                "| Iter | Delivery round | Phase | Current guide |\n"
+                f"|---|---|---|---|\n| 1 | 1 | implementation | `{self.GUIDE}` |\n\n"
+                + self.budget.HEADING,
+            )
+        )
+        self.old_result = self.commit("failed implementation")
+        (self.root / self.OLD).write_text(self.report(self.old_result, failed=True))
+        self.old_commit = self.commit("failed report")
+
+    def reserve(self, cycle: int) -> None:
+        self.budget.admit(
+            root=self.root,
+            guide=self.root / self.GUIDE,
+            wave=1,
+            agents=("Agent 1",),
+            reserve=True,
+            request={
+                "record": "ledger.md",
+                "feedback": "initial",
+                "kind": "planned" if cycle == 0 else "repair",
+                "cycle": cycle,
+                "dispatch": f"dispatch-{cycle}",
+            },
+        )
+
+    def report(self, result: str, *, failed: bool = False) -> str:
+        outcome = "failed" if failed else "implemented"
+        text = (
+            f"# Implementation\n**Delivery round:** 1 of 5\n"
+            f"**Source:** `{self.GUIDE}`, `none`\n"
+            + self.package
+            + f"\n## Summary\n- **Source guide:** `{self.GUIDE}`\n"
+            "- **Previous verification-chain head:** none\n"
+            f"- **Attempted card subset:** `{self.GUIDE}#IMPL-1`\n"
+            f"- **Result commit:** `{result}`\n\n"
+            "## Card results\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{self.GUIDE}#IMPL-1` | {outcome} | actual result `{result}` |\n"
+            f"\n## Handoff\n- Source: `{self.GUIDE}`\n"
+            f"- Scope: `{self.GUIDE}#IMPL-1`\n- State: `{outcome}`\n"
+            f"- Evidence: `{result}`\n- Next: `none`\n"
+        )
+        if not failed:
+            text += f"\n## Superseded report\n\nThis report supersedes `{self.OLD}` for the same delivery round and attempted card subset.\n"
+        return text
+
+    def grant(self, *, commit: bool = True, reserve: bool = True) -> str:
+        native = self.directory / "native.jsonl"
+        native.write_text(
+            json.dumps({"type": "session_meta", "payload": {"id": "fixture-parent"}})
+            + "\n"
+            + json.dumps(
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "id": "user-grant",
+                        "type": "message",
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "input_text",
+                                "text": "Add two internal repair cycles and continue.",
+                            }
+                        ],
+                    },
+                }
+            )
+            + "\n"
+        )
+        self.budget.amend(
+            root=self.root,
+            guide=self.root / self.GUIDE,
+            request={
+                "record": "ledger.md",
+                "feedback": "initial",
+                "additional": 2,
+                "report": f"{self.OLD}@{self.old_commit}",
+                "native": str(native),
+                "message": "user-grant",
+            },
+        )
+        if commit:
+            self.commit("operator amendment")
+            if reserve:
+                self.reserve(2)
+                self.commit("reserve continuation before writing")
+        return git(self.root, "rev-parse", "HEAD")
+
+    def continued(self) -> str:
+        self.grant()
+        (self.root / "src/a.py").write_text("repaired\n")
+        self.result = self.commit("continued implementation")
+        return self.report(self.result)
+
+    def errors(self, text: str) -> list[str]:
+        return report_preflight.chain_head_errors(
+            text, root=self.root, artifact_path=self.NEW
+        )
+
+    def verify(self) -> None:
+        (self.root / self.CHECK).write_text(
+            f"# Verification\n**Delivery round:** 1 of 5\n"
+            f"**Source:** `{self.GUIDE}`, `{self.NEW}`, `none`\n"
+            + self.package
+            + "**Previous verification-chain head:** none\n"
+            "## Card verification\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{self.GUIDE}#IMPL-1` | verified | independent reading |\n"
+            f"\n## Handoff\n- Source: `{self.GUIDE}`, `{self.NEW}`, `none`\n"
+            f"- Scope: `{self.GUIDE}#IMPL-1`\n- State: `verified`\n"
+            "- Evidence: `fixture`\n- Next: `none`\n"
+        )
+        self.commit("independent verification")
+
+    def test_public_preflight_progress_and_resume_reader_keep_one_attempt(self) -> None:
+        text = self.continued()
+        draft = self.directory / "draft.md"
+        draft.write_text(text)
+        code, out, err = drive(
+            "preflight",
+            "--root",
+            str(self.root),
+            "--draft",
+            str(draft),
+            "--artifact-path",
+            self.NEW,
+            "--role",
+            "implementation",
+        )
+        self.assertEqual(code, 0, out + err)
+        (self.root / self.NEW).write_text(text)
+        self.commit("continued report")
+        before = subject.render_progress(self.root, self.GUIDE)
+        self.assertEqual(
+            next(row for row in before["rows"] if row["level"] == "repair round")["of"],
+            "1",
+        )
+        self.verify()
+        self.assertEqual(self.errors(text), [])
+        self.assertEqual(
+            subject._attempt_report(
+                self.root, self.NEW, guide_id=self.GUIDE, previous=None
+            ),
+            (self.NEW, text),
+        )
+        after = subject.render_progress(self.root, self.GUIDE)
+        self.assertEqual(after["completed_current_rounds"], 1)
+        self.assertIn("1 done / 0 running", after["display"])
+        self.assertEqual((after["spent_rounds"], after["round_bound"]), (1, 5))
+
+    def test_no_grant_or_only_staged_grant_cannot_change_result(self) -> None:
+        (self.root / "src/a.py").write_text("without grant\n")
+        result = self.commit("unapproved result")
+        self.assertTrue(self.errors(self.report(result)))
+        self.grant(commit=False)
+        self.assertTrue(self.errors(self.report(result)))
+
+    def test_grant_without_reservation_and_unrelated_result_refuse(self) -> None:
+        result = self.grant(reserve=False)
+        self.assertIn(
+            "bounded dispatch reservation", self.errors(self.report(result))[0]
+        )
+        self.reserve(2)
+        self.commit("reservation")
+        self.assertTrue(self.errors(self.report(self.old_commit)))
+        unrelated = git(
+            self.root,
+            "commit-tree",
+            f"{self.old_result}^{{tree}}",
+            "-m",
+            "unrelated result",
+        )
+        self.assertIn("continuation-ancestry", self.errors(self.report(unrelated))[0])
+        self.assertTrue(self.errors(self.report("f" * 40)))
+
+    def test_identity_changes_and_equal_result_disguised_by_format_refuse(self) -> None:
+        text = self.continued()
+        for changed in (
+            text.replace("1 of 5", "2 of 5"),
+            text.replace("1 of 5", "1 of 6"),
+            text.replace("#IMPL-1", "#IMPL-2"),
+            text.replace(
+                "`none`", "`docs/impl-guides/prior-verify-report-20261001-0800.md`"
+            ),
+            text.replace("**Start profile:** default", "**Start profile:** deep"),
+            text.replace(
+                "**Goal doc:** `docs/impl-guides/goal.md`",
+                "**Goal doc:** `docs/impl-guides/other.md`",
+            ),
+            text.replace(f"`{self.result}`", self.old_result),
+        ):
+            with self.subTest(changed=changed.splitlines()[:9]):
+                self.assertTrue(self.errors(changed))
+
+    def test_verification_before_successor_blocks_but_future_one_does_not(self) -> None:
+        text = self.continued()
+        self.verify()
+        self.assertIn("existing guide verification", self.errors(text)[0])
+
+    def test_changed_cost_prefix_refuses(self) -> None:
+        text = self.continued()
+        original = self.ledger.read_text()
+        self.ledger.write_text(original.replace("dispatch-0", "erased-dispatch"))
+        self.commit("corrupted cost prefix")
+        self.assertTrue(self.errors(text))
+
+    def test_self_consistent_cost_row_cannot_exceed_the_finite_grant(self) -> None:
+        self.continued()
+        row = list(self.budget._rows(self.ledger.read_text())[-1][:-1])
+        row[3], row[7] = "4", "unauthorized-cycle-4"
+        event = (
+            "launch:"
+            + hashlib.sha256(
+                json.dumps(row, separators=(",", ":")).encode()
+            ).hexdigest()
+        )
+        self.ledger.write_text(
+            self.ledger.read_text() + "| " + " | ".join([*row, event]) + " |\n"
+        )
+        result = self.commit("self-consistent but unapproved reservation")
+        self.assertIn(
+            "bounded dispatch reservation", self.errors(self.report(result))[0]
+        )
+
+    def test_second_successor_and_unproven_resume_lineage_refuse(self) -> None:
+        text = self.continued()
+        (self.root / self.NEW).write_text(text)
+        self.commit("successor")
+        other = self.NEW.replace("1000", "1030")
+        self.assertIn(
+            "already superseded",
+            report_preflight.chain_head_errors(
+                text, root=self.root, artifact_path=other
+            )[0],
+        )
+        wrong = text.replace(f"`{self.result}`", f"`{self.old_commit}`")
+        (self.root / self.NEW).write_text(wrong)
+        self.commit("invalid successor rewrite")
+        with self.assertRaises(subject.RoundCloseError):
+            subject._attempt_report(
+                self.root, self.NEW, guide_id=self.GUIDE, previous=None
+            )
+
+
 class ChainHeadCorrectionTests(unittest.TestCase):
     """F-01: a replan's first-pass report named its execution feedback as its head.
 

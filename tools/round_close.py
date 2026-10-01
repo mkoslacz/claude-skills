@@ -2645,15 +2645,17 @@ def head_correction(old: str, new: str) -> bool:
     return bool(before) and before == after and SUPERSEDED_HEADING not in old
 
 
-def _head_texts(root: Path, patterns: Sequence[str]) -> dict[str, str]:
-    """Every report matching ``patterns`` in HEAD's own tree, read there.
+def _head_texts(
+    root: Path, patterns: Sequence[str], *, at: str = "HEAD"
+) -> dict[str, str]:
+    """Every report matching ``patterns`` in one committed tree, HEAD by default.
 
     A path staged but not committed is not history: it is neither listed nor
     read, as an untracked one is not; an unborn branch has none. One
     `cat-file --batch` reads them all.
     """
     probe = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "--verify", "-q", "HEAD^{commit}"],
+        ["git", "-C", str(root), "rev-parse", "--verify", "-q", f"{at}^{{commit}}"],
         capture_output=True,
         text=True,
         check=False,
@@ -2725,6 +2727,9 @@ def _attempt_report(
     """
     expected = [guide_id, canonical_ref(previous or "none")]
     path, text = _committed_text(root, named)
+    # A matching Source is not proof of a claimed continuation. Replay must
+    # validate its retained attempt lineage just as publication and progress do.
+    attempt_lineage(root, text, path)
     reports: dict[str, str] | None = None
     seen = {canonical_ref(path)}
     while [
@@ -3999,6 +4004,176 @@ def _report_texts(root: Path, paths: Sequence[str]) -> dict[str, str]:
     return {path: (root / path).read_text(encoding="utf-8") for path in paths}
 
 
+def _continued_initial_attempt(
+    root: Path, old: str, path: str, texts: Mapping[str, str]
+) -> bool:
+    """Prove a changed result through the existing committed operator grant.
+
+    This is the same unfinished INITIAL attempt, not a free implementation
+    round. History is measured at the successor's first write; a later real
+    verification must not invalidate the continuation it just verified.
+    """
+    from tools import inner_redispatch as budget
+
+    sources = BACKTICKED.findall(_field(texts[old], "Source") or "")
+    if len(sources) != 2 or sources[1] != "none":
+        return False
+    guide = sources[0]
+    try:
+        package = _resume_package_tuple(texts[old])
+        if package != _resume_package_tuple(texts[path]):
+            return False
+    except RoundCloseError:
+        return False
+    try:
+        ledgers = budget.cycle_ledgers(root, package["Parent cycle"])
+        if len(ledgers) != 1:
+            return False
+        ledger = ledgers[0]
+        head = git(root, "supersession/head", "rev-parse", "HEAD")
+        current = git(root, "supersession/ledger", "show", f"{head}:{ledger}")
+        grants = [
+            row
+            for row in budget._amendments(current)
+            if row[:2] == (guide, "initial") and row[7].rpartition("@")[0] == old
+        ]
+        if len(grants) != 1:
+            return False
+        grant = grants[0]
+        original_head = _require_sha(
+            grant[7].rpartition("@")[2], label="continuation original report commit"
+        )
+        if (
+            _committed_blob(root, original_head, old, label="supersession/original")
+            != texts[old].encode()
+        ):
+            raise RoundCloseError("continuation original report changed")
+        original, _ = report_preflight._guard()._artifact_from_text(old, texts[old])
+        if original.errors or not set(original.results.values()) & {
+            "failed",
+            "blocked",
+        }:
+            raise RoundCloseError("continuation requires a failed initial report")
+        guide_text = git(root, "supersession/guide", "show", f"{original_head}:{guide}")
+        if package != _resume_package_tuple(guide_text):
+            raise RoundCloseError("continuation report differs from its guide package")
+        bound = budget.limit_from_plan(guide_text)
+        committed = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
+        cutoff = head
+        if path in committed:
+            if committed[path] != texts[path]:
+                raise RoundCloseError(
+                    "continuation successor changed after publication"
+                )
+            cutoff = _adding_commit(root, head, path)
+            if (
+                _committed_blob(root, cutoff, path, label="supersession/first-write")
+                != texts[path].encode()
+            ):
+                raise RoundCloseError(
+                    "continuation successor was rewritten after its first write"
+                )
+        # A committed report is checked where it was first published, not against
+        # future verifications. Drafts use HEAD, before any verifier can launch.
+        for check in _head_texts(
+            root, VERIFICATION_REPORT_PATTERNS, at=cutoff
+        ).values():
+            if any(
+                canonical_ref(link) == canonical_ref(guide)
+                for link in _report_guide_links(check)
+            ):
+                raise RoundCloseError(
+                    "continuation follows an existing guide verification"
+                )
+        history = _first_write(root, cutoff, ledger)
+        grant_head: str | None = None
+        previous_rows: list[tuple[str, ...]] = []
+        previous_grants: list[tuple[str, ...]] = []
+        for commit, physical in history:
+            snapshot = git(
+                root, "supersession/ledger-history", "show", f"{commit}:{physical}"
+            )
+            rows, amendments = budget._rows(snapshot), budget._amendments(snapshot)
+            if (
+                rows[: len(previous_rows)] != previous_rows
+                or amendments[: len(previous_grants)] != previous_grants
+            ):
+                raise RoundCloseError("continuation changes retained dispatch history")
+            budget._effective_limit(snapshot, guide, "initial", bound)
+            if grant in amendments and grant_head is None:
+                grant_head = commit
+                if not budget._pending_implementation(snapshot, guide):
+                    raise RoundCloseError(
+                        "continuation grant is not for pending implementation"
+                    )
+            previous_rows, previous_grants = rows, amendments
+        if grant_head is None:
+            raise RoundCloseError(
+                "continuation grant was not committed before publication"
+            )
+        for check in _head_texts(
+            root, VERIFICATION_REPORT_PATTERNS, at=grant_head
+        ).values():
+            if any(
+                canonical_ref(link) == canonical_ref(guide)
+                for link in _report_guide_links(check)
+            ):
+                raise RoundCloseError(
+                    "continuation grant follows an existing guide verification"
+                )
+        current_rows = budget._rows(current)
+        if (
+            current_rows[: len(previous_rows)] != previous_rows
+            or budget._amendments(current)[: len(previous_grants)] != previous_grants
+        ):
+            raise RoundCloseError("continuation history was removed after publication")
+        results = [
+            _require_sha(
+                (_unquoted(_field(texts[item], RESULT_COMMIT_LABEL)) or ""),
+                label="continuation result commit",
+            )
+            for item in (old, path)
+        ]
+        if results[0] == results[1]:
+            raise RoundCloseError("continuation requires a distinct result commit")
+        for ancestor, descendant in (
+            (results[0], results[1]),
+            (original_head, grant_head),
+            (grant_head, results[1]),
+            (results[1], cutoff),
+        ):
+            git(
+                root,
+                "supersession/continuation-ancestry",
+                "merge-base",
+                "--is-ancestor",
+                ancestor,
+                descendant,
+            )
+        result_ledger = git(
+            root, "supersession/result-ledger", "show", f"{results[1]}:{ledger}"
+        )
+        result_rows = budget._rows(result_ledger)
+        effective = budget._effective_limit(result_ledger, guide, "initial", bound)
+        same = [row for row in result_rows if row[:2] == (guide, "initial")]
+        cycles = [int(row[3]) for row in same]
+        if (
+            grant not in budget._amendments(result_ledger)
+            or previous_rows[: len(result_rows)] != result_rows
+            or not cycles
+            or any(int(row[2]) != bound for row in same)
+            or cycles != sorted(cycles)
+            or set(cycles) != set(range(max(cycles) + 1))
+            or not int(grant[2]) < max(cycles) <= effective
+        ):
+            raise RoundCloseError(
+                "continuation result lacks its bounded dispatch reservation"
+            )
+        return True
+    except budget.InnerRedispatchError as error:
+        raise RoundCloseError(f"progress/supersession: {error}") from error
+
+
 def _same_attempt(
     old: str, path: str, texts: Mapping[str, str], *, root: Path | None = None
 ) -> None:
@@ -4009,6 +4184,8 @@ def _same_attempt(
     is a `head_correction`: the same bytes with only its previous
     verification-chain head corrected — with ``root``, to the head
     `expected_previous_head` reads for ``old``'s attempt, as resume requires.
+    A changed result needs the committed operator grant and bounded Git proof
+    of `_continued_initial_attempt`; it never changes that attempt's identity.
     """
 
     def cards(report: str) -> set[str]:
@@ -4048,7 +4225,6 @@ def _same_attempt(
     if (
         cards(old) != cards(path)
         or not cards(old)
-        or result(old) != result(path)
         or (not result(old) and (rounds[0] is None or rounds[1] is None))
         or (
             source(old) != source(path) and not head_correction(texts[old], texts[path])
@@ -4058,6 +4234,16 @@ def _same_attempt(
             and rounds[1] is not None
             and rounds[0].groups() != rounds[1].groups()
         )
+    ):
+        raise RoundCloseError(
+            f"progress/supersession: {path} changes the attempted cards, result commit or delivery round"
+        )
+    if result(old) != result(path) and not (
+        root is not None
+        and rounds[0] is not None
+        and rounds[1] is not None
+        and source(old) == source(path)
+        and _continued_initial_attempt(root, old, path, texts)
     ):
         raise RoundCloseError(
             f"progress/supersession: {path} changes the attempted cards, result commit or delivery round"

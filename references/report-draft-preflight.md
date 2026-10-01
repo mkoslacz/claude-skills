@@ -167,6 +167,18 @@ naming another head still refuses, and `correct-head` refuses an original alread
 Commit it through the target's own staged gate. The successor keeps the original's Handoff `Next`
 byte for byte; a later verification is given the successor, which the original's refusal names.
 
+The operator-authorized INITIAL continuation in `execution-cost-controls.md` also publishes a
+new minute-stamped implementation report with `## Superseded report` naming its exact failed
+predecessor. Only this proven continuation may change the result commit within the same attempt:
+the committed operator amendment must bind that predecessor's exact path and commit, preserve
+the complete dispatch-cost prefix, and authorize a reservation contained in the new descendant
+result. Source `(guide, none)`, attempted cards, delivery-round tuple and Goal-package identity
+stay unchanged. No verification may precede the grant or successor publication. History readers
+check the successor's first committed write, so later independent verification remains valid.
+Preflight, progress and resume validate the same lineage and count its effective report once;
+this adds no delivery round or new admission. Retain every original report and writer receipt,
+collect the complete union, and run ordinary before-verifier readiness on the new report.
+
 ## Evidence-only repair
 
 If a verifier confirmed the behavior but marked the card partial solely for missing recordings,
