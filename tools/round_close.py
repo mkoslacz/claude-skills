@@ -2648,27 +2648,81 @@ class _ClosingOutcomeReplay:
         self.used_owners: set[str] = set()
         self.consumed: set[str] = set()
         self.done: list[str] = []
+        self.recoveries: list[dict[str, Any]] = []
         self.previous_commit: str | None = None
 
     def replay(
-        self, machine: Any, *, current_cycle_cost: int, observation_commit: str | None
+        self,
+        machine: Any,
+        *,
+        current_cycle_cost: int,
+        observation_commit: str | None,
+        before_commit: str | None = None,
     ) -> None:
-        group = []
+        group: list[str] = []
+        head = machine.pointers.verification_chain_head
+        for path, text in _head_texts(
+            self.root,
+            ("docs/audits/*.md", "docs/plumbrule/audits/*.md"),
+        ).items():
+            if (
+                _unquoted(_field(text, "Mode")) == "not-read-recovery"
+                and canonical_ref(_unquoted(_field(text, "Closing report")) or "")
+                == head
+                and canonical_ref(path) not in self.named
+            ):
+                raise RoundCloseError(
+                    f"resume/outcome: committed recovery omitted from explicit replay: {path}"
+                )
+
+        def flush() -> None:
+            if group:
+                _replay_outcome_group(
+                    root=self.root,
+                    machine=machine,
+                    outcomes=group,
+                    current_cycle_cost=current_cycle_cost,
+                    observation_commit=observation_commit,
+                    history=self,
+                )
+                group.clear()
+
         while self.pending:
-            _, text = _committed_text(self.root, self.pending[0])
+            physical, text = _committed_text(self.root, self.pending[0])
             closing = _unquoted(_package_field(text, "Closing report"))
             if canonical_ref(closing or "") != machine.pointers.verification_chain_head:
                 break
-            group.append(self.pending.pop(0))
-        if group:
-            _replay_outcome_group(
-                root=self.root,
-                machine=machine,
-                outcomes=group,
-                current_cycle_cost=current_cycle_cost,
-                observation_commit=observation_commit,
-                history=self,
-            )
+            if before_commit is not None:
+                added = _adding_commit(
+                    self.root,
+                    git(self.root, "resume/head", "rev-parse", "HEAD"),
+                    physical,
+                )
+                if (
+                    added == before_commit
+                    or git(
+                        self.root,
+                        "resume/outcome-order",
+                        "merge-base",
+                        added,
+                        before_commit,
+                    )
+                    != added
+                ):
+                    break
+            path = self.pending.pop(0)
+            if _unquoted(_package_field(text, "Mode")) == "not-read-recovery":
+                flush()
+                _replay_not_read_recovery(
+                    root=self.root,
+                    machine=machine,
+                    path=path,
+                    observation_commit=observation_commit,
+                    history=self,
+                )
+            else:
+                group.append(path)
+        flush()
 
     def summary(self) -> dict[str, Any]:
         if self.pending:
@@ -2681,7 +2735,83 @@ class _ClosingOutcomeReplay:
             "replayed_outcomes": self.done,
             "outcome_evidence_paths": self.evidence_paths,
             "outcome_accounting": self.retained,
+            **({"outcome_recoveries": self.recoveries} if self.recoveries else {}),
         }
+
+
+def _replay_not_read_recovery(
+    *,
+    root: Path,
+    machine: Any,
+    path: str,
+    observation_commit: str | None,
+    history: _ClosingOutcomeReplay,
+) -> None:
+    """Consume one independently proved reading without inventing product work."""
+    from tools.outcome_measurement_recovery import validate_report
+
+    contract = _phase_contract()
+    physical, text = _committed_text(root, path)
+    added = _adding_commit(
+        root, git(root, "resume/head", "rev-parse", "HEAD"), physical
+    )
+    for previous in (observation_commit, history.previous_commit):
+        if previous is not None:
+            _require_history_order(
+                root, previous, added, where="outcome recovery publication", strict=True
+            )
+    try:
+        proof = validate_report(root, physical, text, publication_commit=added)
+        if proof.owner in history.used_owners:
+            raise ValueError("recovery needs a fresh independent owner")
+        if (
+            canonical_ref(proof.closing_report)
+            != machine.pointers.verification_chain_head
+        ):
+            raise ValueError("recovery closing report differs from reconstructed head")
+        for previous in (observation_commit, history.previous_commit):
+            if previous is not None:
+                _require_history_order(
+                    root,
+                    previous,
+                    proof.measurement_commit,
+                    where="outcome recovery measurement",
+                )
+        machine.finish_not_read_recovery(
+            evidence=contract.NotReadRecoveryEvidence(
+                report=canonical_ref(physical),
+                source_report=canonical_ref(proof.source_report),
+                exact_refs=frozenset(map(canonical_ref, proof.effect_refs)),
+                achieved_refs=frozenset(map(canonical_ref, proof.achieved_refs)),
+                original_classes=tuple(
+                    (canonical_ref(ref), classification)
+                    for ref, classification in proof.original_classes
+                ),
+                evidence_digest=proof.evidence_digest,
+                measurement_cost_seconds=proof.measurement_cost_seconds,
+                owner=proof.owner,
+            )
+        )
+    except (ValueError, contract.ContractViolation) as error:
+        raise RoundCloseError(f"resume/outcome recovery: {error}") from error
+    history.used_owners.add(proof.owner)
+    history.previous_commit = added
+    history.done.append(physical)
+    history.evidence_paths = sorted(
+        set(history.evidence_paths) | set(proof.evidence_paths)
+    )
+    history.recoveries.append(
+        {
+            "report": physical,
+            "source_report": proof.source_report,
+            "effect_refs": sorted(proof.effect_refs),
+            "achieved_refs": sorted(proof.achieved_refs),
+            "owner": proof.owner,
+            "measurement_commit": proof.measurement_commit,
+            "measurement_cost_seconds": proof.measurement_cost_seconds,
+            "evidence_digest": proof.evidence_digest,
+        }
+    )
 
 
 def replay_closing_outcomes(
@@ -2733,7 +2863,12 @@ def _replay_outcome_group(
             raise RoundCloseError(
                 f"resume/outcome: committed closing report omitted from explicit replay: {path}"
             )
-    machine.enter_outcome()
+    if machine.phase is _phase_contract().Phase.VERIFY_CLEAN:
+        machine.enter_outcome()
+    elif machine.phase is not _phase_contract().Phase.OUTCOME:
+        raise RoundCloseError(
+            "resume/outcome: ordinary report has no admitted outcome queue"
+        )
     head = git(root, "resume/head", "rev-parse", "HEAD")
     _, verification = _committed_text(root, machine.pointers.verification_chain_head)
     payload, errors = report_preflight.admission_payload(verification)
@@ -4395,6 +4530,25 @@ def resume_machine(
             ):
                 continue
             refuse_after_stop(f"O({observation['iteration']})")
+            if snapshot_history is not None:
+                next_observation_commit = snapshot_history[
+                    observation.get("original_iteration", observation["iteration"])
+                ][1]
+                if machine.phase in {
+                    contract.Phase.VERIFY_CLEAN,
+                    contract.Phase.OUTCOME,
+                    contract.Phase.EFFECT_PLAN,
+                } and not (
+                    machine.phase is contract.Phase.VERIFY_CLEAN
+                    and machine.pointers.target_open_refs & machine.target_findings
+                ):
+                    outcome_history.replay(
+                        machine,
+                        current_cycle_cost=number - baseline,
+                        observation_commit=observation_commit,
+                        before_commit=next_observation_commit,
+                    )
+                observation_commit = next_observation_commit
             snapshot = contract.IterationSnapshot.derive(
                 iteration=observation["iteration"],
                 previous_open=machine.pointers.global_open_set,
@@ -4408,27 +4562,27 @@ def resume_machine(
                 raise RoundCloseError(
                     "resume: ledger deltas differ from ordinary phase replay"
                 )
-            if snapshot_history is not None:
-                observation_commit = snapshot_history[
-                    observation.get("original_iteration", observation["iteration"])
-                ][1]
-                if (
-                    segments[where].source_outcome is not None
-                    and machine.pointers.verification_chain_head is not None
-                ):
-                    verification_commit = _adding_commit(
-                        root,
-                        history_head,
-                        artifact_file(root, machine.pointers.verification_chain_head)
-                        .relative_to(root)
-                        .as_posix(),
-                    )
-                    _require_history_order(
-                        root,
-                        verification_commit,
-                        observation_commit,
-                        where="effect verification/observation",
-                    )
+            if (
+                snapshot_history is not None
+                and segments[where].source_outcome is not None
+                and machine.pointers.verification_chain_head is not None
+            ):
+                verification_commit = _adding_commit(
+                    root,
+                    history_head,
+                    artifact_file(root, machine.pointers.verification_chain_head)
+                    .relative_to(root)
+                    .as_posix(),
+                )
+                assert (
+                    observation_commit is not None
+                )  # resolved from this snapshot above
+                _require_history_order(
+                    root,
+                    verification_commit,
+                    observation_commit,
+                    where="effect verification/observation",
+                )
             handover = machine.record_iteration(
                 snapshot,
                 entering_ref_accounting=_entering_accounting(

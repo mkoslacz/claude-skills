@@ -9413,6 +9413,197 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
         self.assertEqual(subject.target_findings, first_refs)
 
+    def not_read_batch(self) -> tuple[object, object]:
+        subject = machine()
+        self.make_clean(subject)
+        source = "docs/audits/outcome-review-unread-20261002-1200.md"
+        refs = frozenset({f"{source}#EFF-01", f"{source}#EFF-02"})
+        subject.begin_next_outcome(VERIFY_1)
+        subject.finish_outcome(
+            outcome_report=source,
+            emitted_effect_refs=tuple(sorted(refs)),
+            entering_ref_accounting=entering_accounting(*sorted(refs)),
+        )
+        evidence = CONTRACT.NotReadRecoveryEvidence(
+            report="docs/audits/outcome-review-recovery-20261002-1201.md",
+            source_report=source,
+            exact_refs=refs,
+            achieved_refs=refs,
+            evidence_digest="a" * 64,
+            measurement_cost_seconds=2.5,
+            owner="fresh-independent-owner",
+            original_classes=tuple((ref, "not read") for ref in sorted(refs)),
+        )
+        return subject, evidence
+
+    def test_not_read_recovery_closes_only_achieved_without_spending_a_round(
+        self,
+    ) -> None:
+        subject, evidence = self.not_read_batch()
+        before = subject.pointers
+        lineage = subject.terminal_target_lineage
+        iteration = subject._last_ledger_iteration
+        streak = subject._empty_left_streak
+        subject.finish_not_read_recovery(evidence=evidence)
+        self.assertEqual(subject.pointers.delivery_round, before.delivery_round)
+        self.assertEqual(subject.pointers.round_bound, before.round_bound)
+        self.assertEqual(subject.pointers.current_guide, before.current_guide)
+        self.assertEqual(subject.pointers.closure_guide, before.closure_guide)
+        self.assertEqual(
+            subject.pointers.latest_implementation_report,
+            before.latest_implementation_report,
+        )
+        self.assertEqual(
+            subject.pointers.verification_chain_head, before.verification_chain_head
+        )
+        self.assertEqual(subject.terminal_target_lineage, lineage)
+        self.assertEqual(subject._last_ledger_iteration, iteration)
+        self.assertEqual(subject._empty_left_streak, streak)
+        self.assertEqual(subject.pointers.global_left, evidence.achieved_refs)
+        self.assertFalse(subject.pointers.global_entered)
+        self.assertFalse(subject.pointers.target_open_refs)
+        self.assertTrue(subject.outcomes.empty)
+        self.assertIn(evidence.report, subject.terminal_report_inventory)
+        subject.declare_success()
+        self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
+
+    def test_not_read_recovery_miss_keeps_original_eff_for_ordinary_repair(
+        self,
+    ) -> None:
+        for achieved in (frozenset(), frozenset({1})):
+            with self.subTest(achieved=bool(achieved)):
+                subject, evidence = self.not_read_batch()
+                first = min(evidence.exact_refs)
+                evidence = replace(
+                    evidence,
+                    achieved_refs=frozenset({first}) if achieved else frozenset(),
+                )
+                subject.finish_not_read_recovery(evidence=evidence)
+                remaining = evidence.exact_refs - evidence.achieved_refs
+                self.assertEqual(subject.pointers.target_open_refs, remaining)
+                self.assertEqual(subject.phase, CONTRACT.Phase.EFFECT_PLAN)
+                batch = subject.outcomes.effect_pending[0]
+                self.assertEqual(batch.source_report, evidence.source_report)
+                self.assertEqual(frozenset(batch.refs), remaining)
+                with self.assertRaises(CONTRACT.TransitionViolation):
+                    subject.declare_success()
+                guide = "docs/impl-guides/ordinary-eff-repair.md"
+                card = f"{guide}#IMPL-01"
+                admit_effect_guide(
+                    subject,
+                    guide=guide,
+                    target_cards=frozenset({card}),
+                    invocation_interface_cards=frozenset(),
+                    card_sources={card: remaining},
+                )
+                self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
+                self.assertEqual(subject.pointers.delivery_round, 1)
+
+    def test_not_read_recovery_rejects_wrong_refs_classes_and_reuse_atomically(
+        self,
+    ) -> None:
+        subject, evidence = self.not_read_batch()
+        subset = frozenset({min(evidence.exact_refs)})
+        foreign_source = "docs/audits/outcome-review-foreign.md"
+        foreign = frozenset({f"{foreign_source}#EFF-01"})
+        wrong_source = replace(
+            evidence,
+            source_report=foreign_source,
+            exact_refs=foreign,
+            achieved_refs=foreign,
+            original_classes=tuple((ref, "not read") for ref in foreign),
+        )
+        partial = replace(
+            evidence,
+            exact_refs=subset,
+            achieved_refs=subset,
+            original_classes=tuple((ref, "not read") for ref in subset),
+        )
+        forged = replace(evidence)
+        object.__setattr__(
+            forged, "original_classes", tuple((ref, "A") for ref in evidence.exact_refs)
+        )
+        for bad in (wrong_source, partial, forged, types.SimpleNamespace()):
+            with self.subTest(evidence=bad):
+                before = copy.deepcopy(subject.__dict__)
+                with self.assertRaises(CONTRACT.ContractViolation):
+                    subject.finish_not_read_recovery(evidence=bad)
+                self.assertEqual(subject.__dict__, before)
+        subject.finish_not_read_recovery(
+            evidence=replace(evidence, achieved_refs=frozenset())
+        )
+        for reused in (
+            evidence,
+            replace(evidence, report="docs/audits/recovery-owner-reused.md"),
+            replace(
+                evidence,
+                report="docs/audits/recovery-proof-reused.md",
+                owner="new-owner",
+            ),
+        ):
+            before = copy.deepcopy(subject.__dict__)
+            with self.assertRaises(CONTRACT.EvidenceViolation):
+                subject.finish_not_read_recovery(evidence=reused)
+            self.assertEqual(subject.__dict__, before)
+
+    def test_not_read_recovery_evidence_rejects_malformed_class_cost_and_scope(
+        self,
+    ) -> None:
+        _, evidence = self.not_read_batch()
+        for fields in (
+            {"exact_refs": set(evidence.exact_refs)},
+            {"achieved_refs": set()},
+            {"achieved_refs": frozenset({f"{evidence.source_report}#EFF-99"})},
+            {"original_classes": ()},
+            {"original_classes": tuple((ref, "B") for ref in evidence.exact_refs)},
+            {"original_classes": (evidence.original_classes[0],) * 2},
+            {"original_classes": list(evidence.original_classes)},
+            {"evidence_digest": "not-a-digest"},
+            {"measurement_cost_seconds": -1},
+            {"measurement_cost_seconds": float("nan")},
+            {"measurement_cost_seconds": float("inf")},
+            {"measurement_cost_seconds": True},
+            {"owner": ""},
+            {"owner": " padded "},
+            {"report": evidence.source_report},
+        ):
+            with (
+                self.subTest(fields=fields),
+                self.assertRaises(CONTRACT.ContractViolation),
+            ):
+                replace(evidence, **fields)
+
+    def test_not_read_recovery_requires_effect_plan_and_respects_next_sibling(
+        self,
+    ) -> None:
+        subject, evidence = self.not_read_batch()
+        clean = machine()
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            clean.finish_not_read_recovery(evidence=evidence)
+        combined = self.combined_machine()
+        self.make_clean(combined)
+        combined.begin_next_outcome(VERIFY_1)
+        combined.finish_outcome(
+            outcome_report=evidence.source_report,
+            emitted_effect_refs=tuple(sorted(evidence.exact_refs)),
+            entering_ref_accounting=entering_accounting(*sorted(evidence.exact_refs)),
+        )
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            combined.finish_not_read_recovery(evidence=evidence)
+        sibling = "docs/audits/outcome-review-sibling.md"
+        ref = f"{sibling}#EFF-01"
+        combined.begin_next_outcome(VERIFY_1)
+        combined.finish_outcome(
+            outcome_report=sibling,
+            emitted_effect_refs=(ref,),
+            entering_ref_accounting=entering_accounting(ref),
+        )
+        combined.finish_not_read_recovery(evidence=evidence)
+        self.assertEqual(combined.phase, CONTRACT.Phase.EFFECT_PLAN)
+        self.assertEqual(combined.pointers.target_open_refs, frozenset({ref}))
+        self.assertEqual(combined.pointers.current_effect_source, sibling)
+        self.assertEqual(combined.outcomes.effect_pending[0].refs, (ref,))
+
     def test_outcome_rejects_missing_wrong_or_stale_closing_head(self) -> None:
         subject = machine()
         self.make_clean(subject)

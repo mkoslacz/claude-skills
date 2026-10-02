@@ -472,6 +472,16 @@ branch's ordinary implementation, verification and fresh outcome in order. Publi
 protected terminal owner share that reconstruction, including the original emission cost and
 authenticated observation corrections; neither can replace the branch with a success bootstrap.
 
+The constrained alternative is `finish_not_read_recovery` with immutable
+`NotReadRecoveryEvidence`, derived only from a validated committed recovery report. From
+`EFFECT_PLAN`, with all original roots complete, it accepts exactly the first queued batch when
+every original classification is `not read`. It preserves the original source and EFF identities,
+guide, verification, lineage, emission accounting and implementation budget. Only independently
+proved achieved refs leave the queue; misses and unavailable readings remain on that same branch.
+No implementation attempt or ledger observation is synthesized, and no stop counter resets.
+Public admission and proof requirements live in `references/outcome-measurement-recovery.md`.
+An empty queue still requires the ordinary independent Goal/global terminal assessment.
+
 EFF-plan admission receives one immutable guide/source/card map: every target card belongs to the
 proposed guide, maps only to the first queued outcome report's EFF rows, and the target-card union
 covers that exact batch. Invocation-interface cards remain a separately verified signature gate; they

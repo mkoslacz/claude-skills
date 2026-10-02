@@ -3856,7 +3856,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         )
         for required in (
             "`rejected`, `discharged` and `landed` are the whole vocabulary",
-            "Two closures, three words",
+            "Its three decision words do not grant ordinary outcome reports closure authority",
             "the work went in as a direct commit and the defect is measured gone",
             "`Delivery commit`, exactly one commit the checker resolves in this "
             "repository",

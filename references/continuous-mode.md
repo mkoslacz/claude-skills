@@ -127,6 +127,15 @@ implementation admission spends the next round once. Repeated read-only replay s
 The protected terminal owner uses this same reconstruction and still requires its independent
 Goal assessment and complete measurement evidence. A pending or unavailable effect is not success.
 
+An original `not read` effect with repaired external measurement infrastructure and unchanged product
+may instead use `references/outcome-measurement-recovery.md`. Append its validated committed
+`Mode: not-read-recovery` report to the same ordered `--outcome` arguments, retaining every original
+root and the original entering-ref accounting. Replay consumes it at its actual publication point,
+before any later genuine observation. It spends no implementation round and records its real reading
+cost separately. Off-target or invalid readings retain the original EFF for ordinary effect work;
+an achieved recovery removes only the proved refs. Neither outcome creates a synthetic observation,
+resets STALL/recurrence/bounds, or supplies the independent terminal verdict.
+
 A repair implementation report names its immutable `**Measurement repair supplement:**` path;
 the subsequent verification records `## Repair measurement verification` with `Adjudication`,
 `Outcome`, `Evidence` columns and `checked` per independently re-measured IV. Resume validates the

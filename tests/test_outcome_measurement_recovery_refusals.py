@@ -1,0 +1,446 @@
+"""Negative controls over one complete retained protected recovery history."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+import copy
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from tests.outcome_recovery_fixture import RecoveryFixture
+from tests.test_round_close import git
+from tools import outcome_measurement_recovery as recovery
+
+
+class OutcomeRecoveryRefusalTests(unittest.TestCase):
+    """One real native fixture serves read-only mutations; every file is restored."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.directory.cleanup)
+        base = Path(cls.directory.name).resolve()
+        root = base / "consumer"
+        root.mkdir()
+        cls.fixture = RecoveryFixture(root, base / "native")
+        _, draft = cls.fixture.report_draft()
+        cls.text = draft.read_text()
+        capsule = cls.text.split(recovery.HEADING, 1)[1].split("```json\n", 1)[1]
+        cls.proof = json.loads(capsule.split("```", 1)[0])
+        cls.spec = cls.proof["subject"]
+        cls.baseline = git(root, "rev-parse", "HEAD")
+
+    def setUp(self) -> None:
+        self.assertEqual(git(self.fixture.root, "rev-parse", "HEAD"), self.baseline)
+
+    def tearDown(self) -> None:
+        # This checkout belongs solely to this TemporaryDirectory fixture.
+        # Restoring its exact history keeps later refusals on their intended seam.
+        git(self.fixture.root, "reset", "--hard", self.baseline)
+
+    @contextmanager
+    def changed_file(self, path: Path, text: str | None):
+        before = path.read_bytes()
+        try:
+            if text is None:
+                path.unlink()
+            else:
+                path.write_text(text)
+            yield
+        finally:
+            path.write_bytes(before)
+
+    def validate(self, proof: dict | None = None):
+        text = (
+            self.text
+            if proof is None
+            else recovery.render_report(
+                self.fixture.root, self.fixture.recovered_report, proof
+            )
+        )
+        return recovery.validate_report(
+            self.fixture.root, self.fixture.recovered_report, text
+        )
+
+    def test_initial_a_b_c_and_mixed_batches_cannot_be_laundered_as_not_read(
+        self,
+    ) -> None:
+        fixture = self.fixture
+        original = (fixture.root / fixture.outcome).read_text()
+        for label in ("A", "B", "C", "mixed"):
+            with self.subTest(original_class=label):
+                path = f"docs/audits/outcome-review-initial-{label.lower()}-20260103-1200.md"
+                candidate = original.replace(fixture.outcome, path)
+                finding = next(
+                    line
+                    for line in candidate.splitlines()
+                    if line.startswith("| EFF-01 |")
+                )
+                if label == "mixed":
+                    extra = finding.replace("EFF-01", "EFF-02", 1).replace(
+                        "| not read |", "| A |", 1
+                    )
+                    candidate = candidate.replace(finding, finding + "\n" + extra)
+                    expected = next(
+                        line
+                        for line in candidate.splitlines()
+                        if line.startswith(f"| `{path}#EFF-01` |")
+                    )
+                    candidate = candidate.replace(
+                        expected, expected + "\n" + expected.replace("EFF-01", "EFF-02")
+                    ).replace("- Scope: `EFF-01`", "- Scope: `EFF-01, EFF-02`")
+                else:
+                    candidate = candidate.replace(
+                        finding, finding.replace("| not read |", f"| {label} |", 1)
+                    )
+                fixture.write(path, candidate)
+                fixture.commit("publish initial non-recovery classification " + label)
+                spec = copy.deepcopy(self.spec)
+                spec["source_report"] = path
+                spec["expected_base"] = git(fixture.root, "rev-parse", "HEAD")
+                spec["effect_refs"] = [f"{path}#EFF-01"]
+                if label == "mixed":
+                    spec["effect_refs"].append(f"{path}#EFF-02")
+                spec["outcomes"] = [
+                    path if item == fixture.outcome else item
+                    for item in spec["outcomes"]
+                ]
+                with self.assertRaisesRegex(
+                    ValueError, "entire unmixed not-read batch"
+                ):
+                    recovery._source_subject(fixture.root, spec, live=False)
+
+    def test_changed_published_class_reader_and_source_are_refused(self) -> None:
+        fixture = self.fixture
+        path = fixture.root / fixture.outcome
+        original = path.read_text()
+        finding = next(
+            line for line in original.splitlines() if line.startswith("| EFF-01 |")
+        )
+        changes = {
+            **{
+                label: original.replace(
+                    finding, finding.replace("| not read |", f"| {label} |", 1)
+                )
+                for label in ("A", "B", "C")
+            },
+            "observable": original.replace(
+                f"| `{fixture.effect}` | product marker |",
+                f"| `{fixture.effect}` | unrelated product property |",
+            ),
+            "reader": original.replace(
+                f"| `{fixture.effect}` | product marker | independent fixture read |",
+                f"| `{fixture.effect}` | product marker | different command |",
+            ),
+            "source": original.replace(fixture.sources[5], fixture.sources[0]),
+        }
+        try:
+            for label, changed in changes.items():
+                with self.subTest(tamper=label):
+                    path.write_text(changed)
+                    fixture.commit("alter published recovery source " + label)
+                    spec = copy.deepcopy(self.spec)
+                    spec["expected_base"] = git(fixture.root, "rev-parse", "HEAD")
+                    with self.assertRaisesRegex(
+                        ValueError, "original outcome changed after publication"
+                    ):
+                        recovery._source_subject(fixture.root, spec, live=False)
+        finally:
+            path.write_text(original)
+
+    def test_changed_underlying_source_observable_and_guide_scope_refuse(self) -> None:
+        fixture = self.fixture
+        for label, relative, before, after in (
+            (
+                "root effect",
+                fixture.sources[5],
+                "product marker",
+                "different observable",
+            ),
+            ("guide scope", fixture.guide, "src/product.py", "src/another.py"),
+        ):
+            with self.subTest(source=label):
+                path = fixture.root / relative
+                original = path.read_text()
+                changed = original.replace(before, after)
+                self.assertNotEqual(changed, original)
+                path.write_text(changed)
+                fixture.commit("alter frozen recovery input " + label)
+                spec = copy.deepcopy(self.spec)
+                spec["expected_base"] = git(fixture.root, "rev-parse", "HEAD")
+                with self.assertRaisesRegex(
+                    ValueError, "source lifecycle artifact changed after publication"
+                ):
+                    recovery._source_subject(fixture.root, spec, live=False)
+                git(fixture.root, "reset", "--hard", self.baseline)
+
+    def test_wrong_refs_stale_conformance_and_repair_provenance_refuse(self) -> None:
+        cases = (
+            (
+                "empty batch",
+                lambda spec: spec.update(effect_refs=[]),
+                "exact original batch",
+            ),
+            (
+                "duplicate ref",
+                lambda spec: spec.update(effect_refs=[self.fixture.effect] * 2),
+                "exact original batch",
+            ),
+            (
+                "wrong ref",
+                lambda spec: spec.update(
+                    effect_refs=[self.fixture.effect.replace("EFF-01", "EFF-99")]
+                ),
+                "exact original batch",
+            ),
+            (
+                "stale head",
+                lambda spec: spec.update(
+                    verification="docs/impl-guides/stale-verify-report-20260101-1200.md"
+                ),
+                "closing provenance differs",
+            ),
+            (
+                "missing repair",
+                lambda spec: spec["repair"].update(files={}),
+                "repair files missing",
+            ),
+            (
+                "false repair",
+                lambda spec: spec["repair"].update(files={"measurement.py": "0" * 64}),
+                "repair commit proof differs",
+            ),
+            (
+                "product repair",
+                lambda spec: spec["repair"].update(root=str(self.fixture.root)),
+                "repair must be external",
+            ),
+        )
+        for label, change, message in cases:
+            with self.subTest(refusal=label):
+                spec = copy.deepcopy(self.spec)
+                change(spec)
+                with self.assertRaisesRegex(ValueError, message):
+                    recovery._source_subject(self.fixture.root, spec, live=False)
+
+    def test_missing_failure_consent_and_native_authority_are_not_saved_by_capsule(
+        self,
+    ) -> None:
+        original_context = json.loads(
+            Path(self.spec["original"]["context"]).read_text()
+        )
+        evidence = Path(
+            original_context["protected_dispatch"]["envelope"]["protected_execution"][
+                "evidence_directory"
+            ]
+        )
+        files = (
+            Path(self.spec["original"]["native"]),
+            Path(self.spec["authorization"]["native"]),
+            evidence / "admission.json",
+            Path(self.proof["claim_path"]),
+        )
+        for path in files:
+            with (
+                self.subTest(missing=path.name),
+                self.changed_file(path, None),
+                self.assertRaises((ValueError, OSError)),
+            ):
+                self.validate()
+
+    @contextmanager
+    def changed_fresh_measurement(
+        self, *, record_change=None, return_change=None, event_change=None
+    ):
+        """Retain actual native event bytes, then reconcile the candidate capsule.
+
+        Changing both copies deliberately gets past mere capture equality. The
+        reader must still reject the wrong command/hash/owner or withhold closure
+        for an invalid measurement even when the child returned zero.
+        """
+        proof = copy.deepcopy(self.proof)
+        capture = proof["measurement"]
+        event = capture["event"]
+        returned = json.loads(event["payload"]["item"]["content_items"][0]["text"])
+        if record_change is not None:
+            record = json.loads(capture["text"])
+            record_change(record)
+            capture["text"] = recovery.round_close.canonical_json(record)
+            returned.update(
+                sha256=hashlib.sha256(capture["text"].encode()).hexdigest(),
+                evidence=record,
+                measurement_valid=record["measurement_valid"],
+            )
+        if return_change is not None:
+            return_change(returned)
+        event["payload"]["item"]["content_items"][0]["text"] = (
+            recovery.round_close.canonical_json(returned)
+        )
+        if event_change is not None:
+            event_change(event)
+        native = Path(capture["native"])
+        rows = [
+            json.loads(line) for line in native.read_text().splitlines() if line.strip()
+        ]
+        original_event = self.proof["measurement"]["event"]
+        self.assertEqual(rows.count(original_event), 1)
+        rows[rows.index(original_event)] = event
+        text = "".join(json.dumps(row) + "\n" for row in rows)
+        with self.changed_file(native, text):
+            yield proof
+
+    def test_fresh_native_command_digest_owner_and_validity_must_match(self) -> None:
+        cases = (
+            (
+                "command",
+                {
+                    "event_change": lambda event: event["payload"]["item"][
+                        "arguments"
+                    ].update(command=["false"])
+                },
+                "native measurement command differs",
+            ),
+            (
+                "digest",
+                {"return_change": lambda returned: returned.update(sha256="0" * 64)},
+                "native measurement digest differs",
+            ),
+            (
+                "owner",
+                {
+                    "record_change": lambda record: record.update(
+                        measurement_owner="another-reader"
+                    )
+                },
+                "measurement belongs to another owner",
+            ),
+            (
+                "validity",
+                {
+                    "return_change": lambda returned: returned.update(
+                        measurement_valid=False
+                    )
+                },
+                "native measurement validity differs",
+            ),
+        )
+        for label, change, message in cases:
+            with (
+                self.subTest(native=label),
+                self.changed_fresh_measurement(**change) as proof,
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                self.validate(proof)
+
+    def test_zero_exit_requires_clean_closeout_and_the_executed_native_command(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "unclean owner",
+                lambda record: record["owner_closeout"].update(clean=False),
+            ),
+            (
+                "live lease",
+                lambda record: record["owner_closeout"].update(lease_absent=False),
+            ),
+            (
+                "changed snapshot",
+                lambda record: record["snapshot_integrity"].update(unchanged=False),
+            ),
+            ("source drift", lambda record: record.update(source_unchanged=False)),
+            ("no native child", lambda record: record.update(native_command=None)),
+            (
+                "another native command",
+                lambda record: record.update(native_command=["false"]),
+            ),
+        )
+        for label, change in cases:
+            with (
+                self.subTest(measurement=label),
+                self.changed_fresh_measurement(record_change=change) as proof,
+            ):
+                self.assertEqual(
+                    json.loads(proof["measurement"]["text"])["measurement_result"][
+                        "returncode"
+                    ],
+                    0,
+                )
+                result = self.validate(proof)
+                self.assertEqual(result.achieved_refs, frozenset())
+                self.assertEqual(result.effect_refs, frozenset({self.fixture.effect}))
+
+    def test_original_owner_cannot_supply_the_fresh_native_measurement(self) -> None:
+        metadata = json.loads(self.fixture.context.read_text())
+        for owner in (self.fixture.old_owner, self.spec["orchestrator_owner"]):
+            with (
+                self.subTest(owner=owner),
+                self.assertRaisesRegex(
+                    ValueError, "reused or self-issued recovery owner"
+                ),
+            ):
+                recovery.RecoveryPolicy(metadata).authorize(
+                    owner,
+                    Path(self.proof["measurement"]["native"]),
+                    self.proof["claim"]["adjudication"],
+                    "forbidden-reuse",
+                )
+
+    def test_product_changes_before_publication_refuse_but_later_history_does_not(
+        self,
+    ) -> None:
+        fixture = self.fixture
+        product = fixture.root / "src/product.py"
+        original = product.read_text()
+        for committed in (False, True):
+            with self.subTest(before_publication_committed=committed):
+                product.write_text("marker = 'changed after measurement'\n")
+                if committed:
+                    fixture.commit("change product before publishing the reading")
+                with self.assertRaises(ValueError):
+                    self.validate()
+                git(fixture.root, "reset", "--hard", self.baseline)
+                self.assertEqual(product.read_text(), original)
+        fixture.write(fixture.recovered_report, self.text)
+        published = fixture.commit("publish the fresh reading at its measured subject")
+        product.write_text("marker = 'later unrelated delivery'\n")
+        fixture.commit("later product history does not rewrite a historical reading")
+        proof = self.validate()
+        self.assertEqual(proof.publication_commit, published)
+        self.assertEqual(proof.achieved_refs, frozenset({fixture.effect}))
+
+
+class OutcomeRecoveryInitialCompletenessTests(unittest.TestCase):
+    def test_unrelated_root_without_verified_card_coverage_refuses(self) -> None:
+        class IncompleteGuideFixture(RecoveryFixture):
+            def guide_text(self, cards, *, effect=False):
+                if not effect:
+                    cards = {**cards, 7: [self.ref(0, 1)]}
+                return super().guide_text(cards, effect=effect)
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            root = base / "consumer"
+            root.mkdir()
+            fixture = IncompleteGuideFixture(root, base / "native")
+            spec = {
+                "expected_base": git(root, "rev-parse", "HEAD"),
+                "source_report": fixture.outcome,
+                "verification": fixture.verification,
+                "effect_refs": [fixture.effect],
+                "guide": fixture.guide,
+                "outcomes": fixture.outcomes,
+                "ledger": "ledger.md",
+                "repair": fixture.repair,
+            }
+            with self.assertRaisesRegex(
+                ValueError, "original root findings lack clean verified card coverage"
+            ):
+                recovery._source_subject(root, spec, live=False)
+
+
+if __name__ == "__main__":
+    unittest.main()

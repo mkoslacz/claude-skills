@@ -12,8 +12,8 @@ disappear silently:
 - its identity is `{report path}#{stable ID}`;
 - an omitted finding remains open rather than becoming resolved;
 - every plan, attempt, and verification uses exact references;
-- only an independent `verified` outcome closes it, or an operator-confirmed decision row
-  (see `## Finding decisions`);
+- closure requires an independent `verified` outcome, an operator-confirmed decision row
+  (see `## Finding decisions`), or the constrained `not read` recovery below;
 - a committed lifecycle artifact is immutable — corrections create a new linked file.
   When it is itself the defect, see `references/committed-artifact-repair.md`.
 
@@ -22,8 +22,20 @@ every defect first. It also excludes `HAND-nn` conversion-review handoff-gap ide
 carry-forward is reviewer procedure until a dropped row triggers guard-vocabulary work
 (see `references/conversion-review-modes.md`).
 
-`## Expected effects` adds no closure: `verified` and a confirmed decision row remain the only two,
-and an unmet effect opens a new finding rather than mutating an earlier outcome.
+`## Expected effects` and ordinary outcome Measurements add no closure. An unmet effect opens a
+new finding rather than mutating an earlier outcome.
+
+### Recovering an unavailable outcome
+
+Only a committed `Mode: not-read-recovery` report validated by
+`tools/outcome_measurement_recovery.py` may close the exact original `not read` EFF through a fresh
+independent reading. The original protected failure, unchanged product and observable, relevant
+external infrastructure repair, native applicable permission, fresh owner and actual valid broker
+measurement are required. Ordinary outcomes and classes A/B/C gain no closure authority. A staged
+report is checked but closes nothing until committed. Missing native evidence refuses validation.
+When this exception applies, read `references/outcome-measurement-recovery.md`; canonical open/closed
+reading, queue replay and terminal assessment use the same accepted proof. No card, implementation
+attempt, replacement EFF, rewritten observation or budget reset is created.
 
 ## Action-rule enforcement
 
@@ -247,9 +259,9 @@ dimensions are omitted, never guessed.
 
 ## Finding decisions
 
-A decision row is the only closure outside an independent `verified` outcome: for a finding the
-operator decided against, or one whose work landed outside the cycle. Two closures, three words —
-the vocabulary widens, the closure count does not. Rows live under exactly this heading in a `docs/audits/`
+A decision row closes a finding the operator decided against, or one whose work landed outside
+the cycle. Its three decision words do not grant ordinary outcome reports closure authority.
+Rows live under exactly this heading in a `docs/audits/`
 report; the checker refuses the section elsewhere. Handoff Scope lists every ref they decide:
 
 ```markdown

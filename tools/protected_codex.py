@@ -88,6 +88,11 @@ class AdmissionBroker:
         self.thread_id: str | None = None
         self.native: Path | None = None
         self.admission: dict[str, Any] | None = None
+        self.recovery = None
+        if "outcome_measurement_recovery" in metadata:
+            from tools.outcome_measurement_recovery import RecoveryPolicy
+
+            self.recovery = RecoveryPolicy(metadata)
         self.collected = _collections(metadata)
         request = metadata["protected_dispatch"]
         self.cards = None
@@ -170,9 +175,34 @@ class AdmissionBroker:
                 if arguments:
                     raise ValueError("PROTECTED_ADMISSION_TAKES_NO_ARGUMENTS")
                 result = self.admit()
+            elif (
+                self.recovery is not None
+                and params.get("tool") == "plumbrule_recovery_authorize"
+            ):
+                if (
+                    self.admission is None
+                    or self.native is None
+                    or self.thread_id is None
+                ):
+                    raise ValueError("PROTECTED_ADMISSION_REQUIRED")
+                call_id = params.get("callId")
+                if not isinstance(call_id, str) or not call_id:
+                    raise ValueError("PROTECTED_NATIVE_CALL_ID_REQUIRED")
+                result = self.recovery.authorize(
+                    self.thread_id, self.native, arguments, call_id
+                )
             else:
                 if self.admission is None and arguments.get("action") != "save-report":
                     raise ValueError("PROTECTED_ADMISSION_REQUIRED")
+                if self.recovery is not None:
+                    action = arguments.get("action")
+                    if action == "run-measurement":
+                        assert self.thread_id is not None
+                        self.recovery.before_measurement(self.thread_id, arguments)
+                    elif action not in {"save-report", "audit"}:
+                        raise ValueError(
+                            "OUTCOME_RECOVERY_REQUIRES_EXACT_SINGLE_READING"
+                        )
                 result = self.workspace.handle(str(params.get("tool")), arguments)
             success = True
         except (ValueError, OSError, KeyError, TypeError) as error:
@@ -340,6 +370,11 @@ def launch(args: argparse.Namespace, argv: list[str]) -> int:
             catalogue=catalogue,
         )
         client.on_request = broker.request
+        dynamic_tools = [ADMISSION_TOOL, *DYNAMIC_TOOLS]
+        if broker.recovery is not None:
+            from tools.outcome_measurement_recovery import AUTHORIZE_SCHEMA
+
+            dynamic_tools.append(AUTHORIZE_SCHEMA)
         result, code = run_thread(
             client,
             cwd=root,
@@ -347,7 +382,7 @@ def launch(args: argparse.Namespace, argv: list[str]) -> int:
             effort=effort,
             sandbox="read-only",
             prompt=payload.decode(),
-            dynamic_tools=[ADMISSION_TOOL, *DYNAMIC_TOOLS],
+            dynamic_tools=dynamic_tools,
             on_started=broker.started,
         )
         bind_verifier_native(context, result)

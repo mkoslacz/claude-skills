@@ -234,6 +234,7 @@ LIFECYCLE_HEADINGS = frozenset(
         "## Finding projection",
         DECISION_HEADING,
         "## Expected effects",
+        "## Recovery evidence",
     }
 )
 
@@ -268,6 +269,11 @@ class Artifact:
     effect_row_cells: dict[str, int] = field(default_factory=dict)
     results: dict[str, str] = field(default_factory=dict)
     verifications: dict[str, str] = field(default_factory=dict)
+    # A recovery mode is only a candidate. The shared protected-evidence reader
+    # must accept it before its scope or committed achievements have authority.
+    not_read_recovery: bool = False
+    recovery_effect_refs: set[str] = field(default_factory=set)
+    accepted_recovery_closures: set[str] = field(default_factory=set)
     # Every strictly shaped `/start-impl` repair span of a verification report,
     # as (where, named card IDs). Carried rather than raised, for the reason
     # `effect_row_cells` is: only a caller that knows which reports are still
@@ -384,6 +390,15 @@ class Analysis:
             for artifact in self.artifacts
             if artifact.active
             for ref in artifact.decisions
+        }
+
+    @property
+    def accepted_recovery_closures(self) -> set[str]:
+        return {
+            self.canonical_finding(ref)
+            for artifact in self.artifacts
+            if artifact.active
+            for ref in artifact.accepted_recovery_closures
         }
 
 
@@ -1293,6 +1308,21 @@ def _parse_handoff(lines: list[str], artifact: Artifact) -> None:
         artifact.errors.append(f"incomplete Handoff; missing: {missing}")
 
 
+def _parse_recovery_mode(lines: list[str], artifact: Artifact) -> None:
+    """Recognise only the visible recovery contract, never an achieved row."""
+    modes = [
+        match.group(1).strip("` ")
+        for line in lines
+        if (match := re.fullmatch(r"(?:- )?\*\*Mode:\*\* (.+)", line))
+    ]
+    sections = lines.count("## Recovery evidence")
+    artifact.not_read_recovery = "not-read-recovery" in modes or bool(sections)
+    if artifact.not_read_recovery and (modes != ["not-read-recovery"] or sections != 1):
+        artifact.errors.append(
+            "not-read recovery requires one exact Mode and Recovery evidence section"
+        )
+
+
 SCOPE_OPEN_MARKER = re.compile(
     r"\b(?:"
     r"(?:consciously|deliberately|intentionally)\s+(?:left|kept|remain(?:s)?|stay(?:s)?)\s+open"
@@ -2164,6 +2194,7 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
         errors.append(f"{relative}: {swallowed}")
     lines = _drop_quoted(lines, quoted)
     _parse_handoff(lines, artifact)
+    _parse_recovery_mode(lines, artifact)
     artifact.scope_open_refs = _scope_open_refs(
         lines, artifact.handoff.get("Scope", "")
     )
@@ -2462,6 +2493,7 @@ def _is_zero_card_cycle_plan(artifact: Artifact) -> bool:
             artifact.effects,
             artifact.results,
             artifact.verifications,
+            artifact.not_read_recovery,
         )
     )
 
@@ -2615,9 +2647,14 @@ def _validate_scope(artifact: Artifact) -> list[str]:
             "## Finding decisions row",
             "## Finding decisions rows",
         ),
+        (
+            artifact.recovery_effect_refs,
+            "## Recovery evidence ref",
+            "## Recovery evidence refs",
+        ),
     ]
     expected_refs, role_singular, role_plural = next(
-        (role for role in roles if role[0]), roles[-1]
+        (role for role in roles if role[0]), roles[-2]
     )
     if bare != finding_ids:
         errors.append(
@@ -2865,6 +2902,84 @@ def _strip_decisions(artifact: Artifact, refused: Iterable[str]) -> None:
     artifact.decisions = [ref for ref in artifact.decisions if ref not in dropped]
 
 
+def _validate_recovery_artifacts(
+    root: Path, artifacts: list[Artifact], finding_keys: set[str]
+) -> list[str]:
+    """Admit only protected committed recovery closures; drafts validate only.
+
+    The shared reader deliberately does not call ``analyze`` or public resume.
+    Ordinary outcome measurements never reach this boundary.
+    """
+    candidates = [artifact for artifact in artifacts if artifact.not_read_recovery]
+    if not candidates:
+        return []
+    toolkit = str(Path(__file__).resolve().parents[1])
+    if toolkit not in sys.path:
+        sys.path.insert(0, toolkit)
+    from tools.outcome_measurement_recovery import validate_report
+
+    errors: list[str] = []
+    used_owners: set[str] = set()
+    used_digests: set[str] = set()
+    recovered: set[str] = set()
+    for artifact in candidates:
+        try:
+            if not artifact.active or artifact.errors:
+                raise ValueError("recovery requires an intact active report")
+            if any(
+                (
+                    artifact.findings,
+                    artifact.cards,
+                    artifact.projections,
+                    artifact.decisions,
+                    artifact.effects,
+                    artifact.results,
+                    artifact.verifications,
+                )
+            ):
+                raise ValueError(
+                    "recovery cannot create findings, cards or ordinary closures"
+                )
+            proof = validate_report(
+                root,
+                artifact.path,
+                (root / artifact.path).read_bytes().decode("utf-8"),
+                publication_commit=None,
+            )
+            refs = {_canonical_artifact_path(ref) for ref in proof.effect_refs}
+            achieved = {_canonical_artifact_path(ref) for ref in proof.achieved_refs}
+            source = _canonical_artifact_path(proof.source_report)
+            if (
+                not refs
+                or not refs <= finding_keys
+                or not achieved <= refs
+                or any(
+                    not ref.rpartition("#")[2].startswith("EFF-")
+                    or ref.rpartition("#")[0] != source
+                    for ref in refs
+                )
+            ):
+                raise ValueError("recovery must bind exact existing source EFF refs")
+            scope = artifact.handoff["Scope"]
+            if set(_extract_refs(scope)) != refs or _bare_ids(scope):
+                raise ValueError(
+                    "recovery Handoff Scope must equal its exact effect refs"
+                )
+            if proof.owner in used_owners or proof.evidence_digest in used_digests:
+                raise ValueError("recovery owner and evidence must not be reused")
+            if achieved & recovered:
+                raise ValueError("recovery must not close an already recovered EFF")
+            used_owners.add(proof.owner)
+            used_digests.add(proof.evidence_digest)
+            artifact.recovery_effect_refs = refs
+            if proof.publication_commit is not None:
+                artifact.accepted_recovery_closures = achieved
+                recovered.update(achieved)
+        except (OSError, UnicodeError, ValueError) as error:
+            errors.append(f"{artifact.path}: not-read recovery: {error}")
+    return errors
+
+
 def analyze(root: Path) -> Analysis:
     """Derive the whole lifecycle graph from the artifacts under `root`.
 
@@ -2908,7 +3023,7 @@ def analyze(root: Path) -> Analysis:
         + [
             f"{artifact.path}: {error}"
             for artifact in artifacts
-            if artifact.active or artifact.handoff
+            if artifact.active or artifact.handoff or artifact.not_read_recovery
             for error in artifact.errors
         ]
     )
@@ -2917,6 +3032,7 @@ def analyze(root: Path) -> Analysis:
         for artifact in active
         for finding in artifact.findings
     }
+    errors.extend(_validate_recovery_artifacts(root, artifacts, finding_keys))
     cards = {
         card.key: Card(card.key, tuple(identity(ref) for ref in card.sources))
         for artifact in active
@@ -3486,6 +3602,7 @@ def _artifact_from_text(path: str, content: str) -> tuple[Artifact, str]:
     lines = _drop_quoted(lines, quoted)
     artifact = Artifact(path)
     _parse_handoff(lines, artifact)
+    _parse_recovery_mode(lines, artifact)
     _parse_findings(lines, artifact)
     _parse_iv_carry(lines, artifact)
     _parse_cards(lines, artifact)
@@ -3519,6 +3636,7 @@ def _artifact_from_text(path: str, content: str) -> tuple[Artifact, str]:
             ("effects", bool(artifact.effects)),
             ("results", bool(artifact.results)),
             ("verifications", bool(artifact.verifications)),
+            ("not-read recovery", artifact.not_read_recovery),
             ("swallowed", bool(swallowed)),
         )
         if present
@@ -3566,7 +3684,9 @@ def _classify_lifecycle(
     has_cards = bool(artifact.cards)
     has_results = bool(artifact.results)
     has_verifications = bool(artifact.verifications)
-    has_decision_shape = bool(artifact.decisions or artifact.projections)
+    has_decision_shape = bool(
+        artifact.decisions or artifact.projections or artifact.not_read_recovery
+    )
     structural = sum((has_cards, has_results, has_verifications, has_decision_shape))
     if structural > 1:
         return (
@@ -3584,7 +3704,9 @@ def _classify_lifecycle(
         return (
             StagedRole.OUTCOME_DECISION_MERGE,
             shape,
-            "decision/projection shape in staged blob",
+            "not-read recovery shape in staged blob"
+            if artifact.not_read_recovery
+            else "decision/projection shape in staged blob",
         )
     named = _named_lifecycle_role(path)
     if named is not None and artifact.handoff:
@@ -4995,6 +5117,7 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
                 or artifact.effects
                 or artifact.results
                 or artifact.verifications
+                or artifact.not_read_recovery
             )
             and not artifact.active
         ):
@@ -5111,7 +5234,7 @@ def open_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
     attempt_evidence = derived.attempt_evidence
     verification_evidence = derived.verification_evidence
     rows: list[tuple[str, str, str]] = []
-    decided = analysis.decided
+    decided = analysis.decided | analysis.accepted_recovery_closures
     for finding in sorted(analysis.findings):
         if finding in decided:
             continue
@@ -5166,12 +5289,12 @@ def closed_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
     by_finding = derived.by_finding
     verifications = derived.verifications
     verification_evidence = derived.verification_evidence
-    decided = analysis.decided
+    decided = analysis.decided | analysis.accepted_recovery_closures
     deciding: dict[str, list[str]] = defaultdict(list)
     for artifact in analysis.artifacts:
         if not artifact.active:
             continue
-        for ref in artifact.decisions:
+        for ref in (*artifact.decisions, *artifact.accepted_recovery_closures):
             deciding[analysis.canonical_finding(ref)].append(artifact.path)
     rows: list[tuple[str, str, str]] = []
     for finding in sorted(analysis.findings):

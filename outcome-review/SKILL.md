@@ -52,8 +52,8 @@ work while the original ref stays closed on conformance.
 
 ## Boundary
 
-- **Nothing here closes anything.** The only closures are an independent `verified` outcome and an
-  operator-confirmed `rejected` decision row. Both stay exactly as they are.
+- **Ordinary Measurements close nothing.** Conformance verification and operator decisions retain
+  their lifecycle rules. Only the explicit protected `not read` recovery below may close its original EFF.
 - **No prior outcome is edited.** An unmet effect is a new `EFF-nn` row, never a mutated cell in a
   committed report. Committed lifecycle artifacts are immutable; a correction is a new linked file.
 - **Evidence stays separated from hypothesis**, the same discipline every review skill here uses. A
@@ -208,6 +208,14 @@ Each measured finding gets exactly one class. Three are the detection classes; `
 
 `achieved` is the only class with nothing to carry forward. `not read` emits a row because a missing
 observation is never evidence of success; its recommendation names what would produce the reading.
+
+If an external measurement-infrastructure repair makes an original protected `not read` observable
+available without changing the product, use `references/outcome-measurement-recovery.md` only after
+all original roots finish. Its public prepare/launch/collect path requires fresh independent evidence
+and applicable native permission. Do not invent an implementation card or attempt to obtain the
+reading. Keep the original EFF, source, observable, history and implementation cost. A valid off-target
+reading or invalid/unavailable measurement leaves that EFF open; only a validated committed recovery
+achievement closes it. A/B/C and intervening product changes use the ordinary implementation route.
 
 ### Step 5 — write the report
 
