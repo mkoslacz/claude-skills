@@ -158,14 +158,20 @@ class OutcomeMeasurementRecoveryTests(unittest.TestCase):
     def test_valid_miss_retains_original_effect_without_successor(self) -> None:
         fixture = self.fixture
         _, draft = fixture.report_draft(classification="off-target", positive=False)
-        proof = recovery.validate_report(
-            fixture.root, fixture.recovered_report, draft.read_text()
-        )
+        text = draft.read_text()
+        proof = recovery.validate_report(fixture.root, fixture.recovered_report, text)
         self.assertEqual(proof.achieved_refs, set())
         self.assertEqual(proof.effect_refs, {fixture.effect})
         self.assertEqual(proof.original_classes, ((fixture.effect, "not read"),))
-        self.assertNotIn("## Findings", draft.read_text())
-        self.assertIn(" | A | ", draft.read_text())
+        artifact, _ = report_preflight._guard()._artifact_from_text(
+            fixture.recovered_report, text
+        )
+        self.assertEqual(artifact.findings, [])
+        measurements = recovery._rows(text, "## Measurements", "| Finding |")
+        self.assertEqual(
+            [(row[0].strip("`"), row[1]) for row in measurements],
+            [(fixture.effect, "A")],
+        )
 
     def test_invalid_measurement_cannot_close_or_display_achieved(self) -> None:
         fixture = self.fixture
@@ -173,8 +179,11 @@ class OutcomeMeasurementRecoveryTests(unittest.TestCase):
         text = draft.read_text()
         proof = recovery.validate_report(fixture.root, fixture.recovered_report, text)
         self.assertEqual(proof.achieved_refs, set())
-        self.assertIn(f"| `{fixture.effect}` | not read |", text)
-        self.assertNotIn(f"| `{fixture.effect}` | achieved |", text)
+        measurements = recovery._rows(text, "## Measurements", "| Finding |")
+        self.assertEqual(
+            [(row[0].strip("`"), row[1]) for row in measurements],
+            [(fixture.effect, "not read")],
+        )
         self.assertEqual(proof.measurement_cost_seconds, 0.25)
 
     def test_native_consent_must_follow_failure_and_remain_unused(self) -> None:
