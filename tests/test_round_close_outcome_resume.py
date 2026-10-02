@@ -326,7 +326,29 @@ class OutcomeResumeTests(unittest.TestCase):
         self.assertEqual(result["outcome_pending"], [])
         self.assertEqual(result["open_set_cardinality"], 1)
         self.assertEqual((result["spent_rounds"], result["round_bound"]), (1, 2))
-        machine, _ = fixture.resume(second=True)
+        machine, summary = fixture.resume(second=True)
+        self.assertEqual(machine.pointers.entering_ref_accounting, ())
+        retained = summary["outcome_accounting"]["rows"]
+        self.assertEqual(len(retained), 1)
+        self.assertEqual(retained[0]["ref"], fixture.effect)
+        self.assertEqual(retained[0]["subject"], "product marker")
+        self.assertEqual(
+            (retained[0]["prior_cycle_count"], retained[0]["current_cycle_cost"]),
+            (0, 1),
+        )
+        self.assertEqual(
+            {proof["path"] for proof in retained[0]["provenance"]},
+            {fixture.outcome, fixture.guide, fixture.verification},
+        )
+        self.assertEqual(
+            {
+                field
+                for proof in retained[0]["provenance"]
+                for field in proof["supports"]
+            },
+            {"subject", "prior_cycle_count", "current_cycle_cost"},
+        )
+        self.assertEqual(result["outcome_accounting"], summary["outcome_accounting"])
         with self.assertRaisesRegex(
             subject._phase_contract().ContractViolation, "success|effect|queue"
         ):
@@ -392,7 +414,10 @@ class OutcomeResumeTests(unittest.TestCase):
         fixture.commit()
         status, _, error = fixture.cli()
         self.assertEqual(status, 1)
-        self.assertIn("changed since its committed first write", error)
+        self.assertEqual(
+            error,
+            "round close blocked: resume: O(1) changed since its committed first write\n",
+        )
 
     def test_snapshot_must_exist_at_original_observation_commit(self):
         class MissingSnapshot(OutcomeResumeFixture):

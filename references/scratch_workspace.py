@@ -347,14 +347,18 @@ def _measurement_child_exited(
     return observed is not None
 
 
-def _signal_measurement_group(process: subprocess.Popen[str], number: int) -> None:
+def _signal_measurement_group(
+    process: subprocess.Popen[str],
+    number: int,
+    capture: MeasurementCapture | None = None,
+) -> None:
     """Signal the still-reserved group; Darwin refuses signals to zombies."""
     try:
         os.killpg(process.pid, number)
     except ProcessLookupError:
         return
     except PermissionError:
-        if not _measurement_child_exited(process):
+        if not _measurement_child_exited(process, capture):
             raise
         observed = subprocess.run(
             ["/bin/ps", "-axo", "pgid=,stat="],
@@ -3784,7 +3788,10 @@ class ScratchWorkspace:
                             if received == signal.SIGINT
                             else SystemExit(128 + received)
                         )
+                    cleanup_count = len(capture.cleanup_errors)
                     self._stop_measurement(self._active_measurement, capture)
+                    if len(capture.cleanup_errors) != cleanup_count:
+                        raise capture.primary_error
                     self._active_measurement = None
                 try:
                     self.close()
@@ -4502,7 +4509,10 @@ class ScratchWorkspace:
 
     @staticmethod
     def _kill_child_group(
-        process: subprocess.Popen[str], *, drain: bool = True
+        process: subprocess.Popen[str],
+        *,
+        drain: bool = True,
+        capture: MeasurementCapture | None = None,
     ) -> None:
         """Kill a timed-out child's whole process group, reaping before draining.
 
@@ -4527,14 +4537,14 @@ class ScratchWorkspace:
             # before reaping the leader, so a recycled PID cannot select an
             # unrelated group. After a repeated cancellation, only close pipes.
             if process.returncode is None:
-                _signal_measurement_group(process, signal.SIGTERM)
+                _signal_measurement_group(process, signal.SIGTERM, capture)
                 deadline = time.monotonic() + CHILD_TERMINATION_GRACE_SECONDS
                 while (
-                    not _measurement_child_exited(process)
+                    not _measurement_child_exited(process, capture)
                     and time.monotonic() < deadline
                 ):
                     time.sleep(0.05)
-                _signal_measurement_group(process, signal.SIGKILL)
+                _signal_measurement_group(process, signal.SIGKILL, capture)
                 process.wait(timeout=CHILD_GROUP_REAP_SECONDS)
             for stream in (process.stdout, process.stderr):
                 if stream is not None:
@@ -4713,7 +4723,7 @@ class ScratchWorkspace:
         self, process: subprocess.Popen[str], capture: MeasurementCapture
     ) -> None:
         try:
-            self._kill_child_group(process, drain=False)
+            self._kill_child_group(process, drain=False, capture=capture)
         except BaseException as error:
             capture.cleanup_errors.append(error)
         finally:

@@ -2504,10 +2504,14 @@ def _historical_outcome_boundary(
 
 def _outcome_accounting(
     root: Path, supplied: Mapping[str, Any] | None, *, current_cycle_cost: int
-) -> tuple[dict[str, Any], list[str]]:
-    """Validate typed caller accounting against exact committed provenance bytes."""
+) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
+    """Retain cumulative accounting independently of transition-local pointers."""
+    retained: dict[str, Any] = {
+        "schema": "outcome-entering-ref-accounting-v1",
+        "rows": [],
+    }
     if supplied is None:
-        return {}, []
+        return {}, [], retained
     if (
         set(supplied) != {"schema", "rows"}
         or supplied["schema"] != "outcome-entering-ref-accounting-v1"
@@ -2540,6 +2544,7 @@ def _outcome_accounting(
         if ref in result:
             raise RoundCloseError("resume/outcome: duplicate entering-ref accounting")
         supported: set[str] = set()
+        provenance = []
         for proof in row["provenance"]:
             if (
                 not isinstance(proof, dict)
@@ -2564,6 +2569,14 @@ def _outcome_accounting(
                 )
             supported.update(proof["supports"])
             paths.add(physical)
+            provenance.append(
+                {
+                    "path": physical,
+                    "sha256": proof["sha256"],
+                    "supports": sorted(proof["supports"]),
+                    "reason": proof["reason"],
+                }
+            )
         if supported != fields:
             raise RoundCloseError("resume/outcome: incomplete accounting provenance")
         result[ref] = contract.EnteringRefAccounting(
@@ -2572,7 +2585,17 @@ def _outcome_accounting(
             prior_cycle_count=row["prior_cycle_count"],
             current_cycle_cost=row["current_cycle_cost"],
         )
-    return result, sorted(paths)
+        retained["rows"].append(
+            {
+                "ref": ref,
+                "subject": result[ref].subject,
+                "prior_cycle_count": result[ref].prior_cycle_count,
+                "current_cycle_cost": result[ref].current_cycle_cost,
+                "provenance": sorted(provenance, key=canonical_json),
+            }
+        )
+    retained["rows"].sort(key=lambda row: row["ref"])
+    return result, sorted(paths), retained
 
 
 def replay_closing_outcomes(
@@ -2585,7 +2608,7 @@ def replay_closing_outcomes(
     observation_commit: str | None,
 ) -> dict[str, Any]:
     """Replay independently admitted closing reports through the ordinary queue."""
-    typed, evidence_paths = _outcome_accounting(
+    typed, evidence_paths, retained = _outcome_accounting(
         root, accounting, current_cycle_cost=current_cycle_cost
     )
     if len(set(map(canonical_ref, outcomes))) != len(outcomes):
@@ -2593,7 +2616,11 @@ def replay_closing_outcomes(
     if not outcomes:
         if typed:
             raise RoundCloseError("resume/outcome: unused entering-ref accounting")
-        return {"replayed_outcomes": [], "outcome_evidence_paths": evidence_paths}
+        return {
+            "replayed_outcomes": [],
+            "outcome_evidence_paths": evidence_paths,
+            "outcome_accounting": retained,
+        }
     if machine.phase is _phase_contract().Phase.BLOCKED:
         raise RoundCloseError(
             f"resume: a {machine.terminal_reason} stop cannot consume closing outcomes"
@@ -2767,7 +2794,11 @@ def replay_closing_outcomes(
         done.append(physical)
     if consumed != typed.keys():
         raise RoundCloseError("resume/outcome: unused entering-ref accounting")
-    return {"replayed_outcomes": done, "outcome_evidence_paths": evidence_paths}
+    return {
+        "replayed_outcomes": done,
+        "outcome_evidence_paths": evidence_paths,
+        "outcome_accounting": retained,
+    }
 
 
 def _decisions_by_identity(analysis: Any) -> dict[str, list[tuple[str, str]]]:

@@ -1833,9 +1833,17 @@ class TerminalOwnerStallTests(unittest.TestCase):
     def test_a_stall_cannot_consume_closing_outcomes(self) -> None:
         self.observe(2, 3, bound=5)
         data = json.loads(self.context.read_text())
+        machine, _ = subject._subject(data)
+        self.assertEqual(
+            (machine.phase.value, machine.terminal_reason.value), ("blocked", "stall")
+        )
         data["terminal_owner"]["outcomes"] = [self.fixture.fixture.SOURCE]
         self.context.write_text(json.dumps(data))
-        with self.assertRaisesRegex(ValueError, "stall stop cannot consume closing"):
+        # This legacy fixture rewrites O(0). Outcome replay now validates its
+        # original snapshot first, so that stronger refusal precedes the stop.
+        with self.assertRaisesRegex(
+            ValueError, r"resume: O\(0\) changed since its committed first write"
+        ):
             subject.launch(self.context, socket="nonexistent")
         self.assertFalse((self.records / "calls.json").exists())
         self.assertFalse(self.output.exists())

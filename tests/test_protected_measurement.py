@@ -500,7 +500,7 @@ class ProtectedMeasurementTests(unittest.TestCase):
         children = []
         diagnostics = []
 
-        def refuse_after_drain(process, *, drain=True):
+        def refuse_after_drain(process, *, drain=True, capture=None):
             self.assertFalse(drain)
             children.append(process)
             self.assertEqual(os.read(process.stdout.fileno(), 1), b"")
@@ -536,7 +536,7 @@ class ProtectedMeasurementTests(unittest.TestCase):
                 ) as inspect,
             ):
                 try:
-                    original_stop(process, drain=False)
+                    original_stop(process, drain=False, capture=capture)
                 finally:
                     inspect.assert_called_once_with(
                         ps_command,
@@ -605,10 +605,10 @@ class ProtectedMeasurementTests(unittest.TestCase):
         original_stop = scratch.ScratchWorkspace._kill_child_group
         children = []
 
-        def refuse_after_stop(process, *, drain=True):
+        def refuse_after_stop(process, *, drain=True, capture=None):
             self.assertFalse(drain)
             children.append(process)
-            original_stop(process, drain=False)
+            original_stop(process, drain=False, capture=capture)
             raise scratch.ScratchWorkspaceSafetyError(
                 "injected post-timeout cleanup refusal"
             )
@@ -693,6 +693,128 @@ class ProtectedMeasurementTests(unittest.TestCase):
         self.assertEqual(capture.cleanup_errors, [])
 
     @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_signal_cleanup_failure_skips_returning_previous_handler(self) -> None:
+        self.workspace.mark_admitted()
+        command = [
+            sys.executable,
+            "-B",
+            "-c",
+            "import os,sys,time; print('signal-fault stdout',flush=True); "
+            "print('signal-fault stderr',file=sys.stderr,flush=True); "
+            "os.close(1); os.close(2); time.sleep(60)",
+        ]
+        original_stop = scratch.ScratchWorkspace._kill_child_group
+        original_exited = scratch._measurement_child_exited
+        original_handler = signal.getsignal(signal.SIGTERM)
+        children = []
+        old_calls = []
+        signalled = False
+
+        def previous(received, frame):
+            old_calls.append(received)
+
+        def interrupt_after_pipes(process, capture=None):
+            nonlocal signalled
+            exited = original_exited(process, capture)
+            if capture is not None and not signalled:
+                self.assertFalse(exited)
+                signalled = True
+                signal.raise_signal(signal.SIGTERM)
+            return exited
+
+        def refuse_once(process, *, drain=True, capture=None):
+            self.assertFalse(drain)
+            if not children:
+                children.append(process)
+                raise scratch.ScratchWorkspaceSafetyError(
+                    "injected signal cleanup refusal"
+                )
+            original_stop(process, drain=False, capture=capture)
+
+        signal.signal(signal.SIGTERM, previous)
+        try:
+            with (
+                mock.patch.object(
+                    scratch,
+                    "_measurement_child_exited",
+                    side_effect=interrupt_after_pipes,
+                ),
+                mock.patch.object(
+                    scratch.ScratchWorkspace,
+                    "_kill_child_group",
+                    side_effect=refuse_once,
+                ),
+                self.assertRaises(SystemExit) as interrupted,
+            ):
+                self.workspace.handle(
+                    TOOL_NAME,
+                    self.request(
+                        command,
+                        kind="reading",
+                        timeout=3,
+                        capabilities=["external-temporary-storage"],
+                    ),
+                )
+        finally:
+            signal.signal(signal.SIGTERM, original_handler)
+            for process in children:
+                original_stop(process, drain=False)
+        self.assertTrue(signalled)
+        self.assertEqual(old_calls, [])
+        self.assertEqual(interrupted.exception.code, 128 + signal.SIGTERM)
+        records = list(self.workspace.evidence_dir.glob("measurement-*.json"))
+        self.assertEqual(len(records), 1)
+        evidence = json.loads(records[0].read_text())
+        measured = evidence["measurement_result"]
+        self.assertEqual(measured["stdout"], "signal-fault stdout\n")
+        self.assertEqual(measured["stderr"], "signal-fault stderr\n")
+        self.assertIsNone(measured["returncode"])
+        self.assertEqual(measured["observed_returncode"], -signal.SIGTERM)
+        self.assertTrue(measured["interrupted"])
+        self.assertFalse(measured["timed_out"])
+        self.assertFalse(measured["output_limit_exceeded"])
+        self.assertEqual(
+            measured["primary_error"],
+            {"type": "SystemExit", "message": str(128 + signal.SIGTERM)},
+        )
+        self.assertEqual(
+            measured["cleanup_errors"],
+            [
+                {
+                    "type": "ScratchWorkspaceSafetyError",
+                    "message": "injected signal cleanup refusal",
+                }
+            ],
+        )
+        self.assertFalse(evidence["measurement_valid"])
+        self.assertEqual(evidence["command"], command)
+        self.assertEqual(evidence["native_command"], list(children[0].args))
+        self.assertEqual(
+            evidence["snapshot_integrity"],
+            {"unchanged": False, "head": None, "tracked_changes": None},
+        )
+        closeout = evidence["owner_closeout"]
+        self.assertTrue(closeout["clean"], closeout)
+        for field in (
+            "lease_absent",
+            "registration_absent",
+            "path_absent",
+            "resource_path_absent",
+        ):
+            self.assertTrue(closeout[field], closeout)
+        self.assertFalse(Path(closeout["path"]).exists())
+        self.assertFalse(Path(closeout["resource_path"]).exists())
+        self.assertTrue(scratch.audit_workspace(self.root).is_ok(assert_clean=True))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+        for path, value in self.protected_bytes.items():
+            self.assertEqual(path.read_bytes(), value, str(path))
+        self.assertEqual(len(children), 1)
+        self.assertEqual(children[0].returncode, -signal.SIGTERM)
+        self.assertTrue(children[0].stdout.closed)
+        self.assertTrue(children[0].stderr.closed)
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
     def test_output_limit_retains_prefix_and_primary_when_cleanup_also_fails(
         self,
     ) -> None:
@@ -706,7 +828,7 @@ class ProtectedMeasurementTests(unittest.TestCase):
         original_stop = scratch.ScratchWorkspace._kill_child_group
         children = []
 
-        def refuse(process, *, drain=True):
+        def refuse(process, *, drain=True, capture=None):
             self.assertFalse(drain)
             children.append(process)
             raise scratch.ScratchWorkspaceSafetyError(
@@ -750,6 +872,84 @@ class ProtectedMeasurementTests(unittest.TestCase):
         self.assertEqual(children[0].returncode, -signal.SIGTERM)
         self.assertTrue(children[0].stdout.closed)
         self.assertTrue(children[0].stderr.closed)
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_cleanup_observes_exited_leader_while_descendant_holds_pipes(self) -> None:
+        self.workspace.mark_admitted()
+        command = [
+            sys.executable,
+            "-B",
+            "-c",
+            "import subprocess,sys; "
+            "holder=subprocess.Popen([sys.executable,'-B','-c','import time; time.sleep(60)']); "
+            "print('exited-parent-stdout',flush=True); print(holder.pid,flush=True); "
+            "print('exited-parent-stderr',file=sys.stderr,flush=True); sys.exit(23)",
+        ]
+        original_stop = scratch.ScratchWorkspace._kill_child_group
+        children = []
+
+        def refuse_group(process, *, drain=True, capture=None):
+            self.assertFalse(drain)
+            children.append(process)
+            with mock.patch.object(
+                scratch.os,
+                "killpg",
+                side_effect=PermissionError("injected group signal refusal"),
+            ):
+                original_stop(process, drain=False, capture=capture)
+
+        try:
+            with mock.patch.object(
+                scratch.ScratchWorkspace, "_kill_child_group", side_effect=refuse_group
+            ):
+                result = self.workspace.handle(
+                    TOOL_NAME, self.request(command, kind="reading", timeout=3)
+                )
+        finally:
+            for process in children:
+                original_stop(process, drain=False)
+        evidence = self.assert_released(result)
+        measured = evidence["measurement_result"]
+        lines = measured["stdout"].splitlines()
+        self.assertEqual(len(lines), 2)
+        holder_pid = int(lines[1])
+        self.addCleanup(self.kill_test_child, holder_pid)
+        self.assertEqual(measured["stdout"], f"exited-parent-stdout\n{holder_pid}\n")
+        self.assertEqual(measured["stderr"], "exited-parent-stderr\n")
+        self.assertIsNone(result["exit_code"])
+        self.assertIsNone(measured["returncode"])
+        self.assertEqual(measured["observed_returncode"], 23)
+        self.assertTrue(measured["timed_out"])
+        self.assertEqual(measured["primary_error"]["type"], "TimeoutExpired")
+        self.assertEqual(len(measured["cleanup_errors"]), 1)
+        cleanup = measured["cleanup_errors"][0]
+        self.assertEqual(cleanup["type"], "MeasurementGroupCleanupError")
+        diagnostic = cleanup["diagnostic"]
+        self.assertEqual(diagnostic["pgid"], children[0].pid)
+        self.assertEqual(diagnostic["signal"], signal.SIGTERM)
+        self.assertEqual(
+            diagnostic["ps"]["command"], ["/bin/ps", "-axo", "pgid=,stat="]
+        )
+        self.assertEqual(diagnostic["ps"]["returncode"], 0)
+        self.assertTrue(diagnostic["live_group_rows"])
+        self.assertTrue(
+            all(
+                row["pgid"] == children[0].pid and not row["status"].startswith("Z")
+                for row in diagnostic["live_group_rows"]
+            )
+        )
+        self.assertFalse(evidence["measurement_valid"])
+        self.assertEqual(evidence["native_command"], list(children[0].args))
+        self.assertEqual(len(children), 1)
+        self.assertEqual(children[0].returncode, 23)
+        self.assertTrue(children[0].stdout.closed)
+        self.assertTrue(children[0].stderr.closed)
+        deadline = time.monotonic() + 2
+        while self.alive(holder_pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(
+            self.alive(holder_pid), "fixture pipe holder survived real cleanup"
+        )
 
     @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
     def test_signal_termination_is_interrupted_invalid_evidence(self) -> None:

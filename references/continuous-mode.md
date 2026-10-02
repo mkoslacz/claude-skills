@@ -104,7 +104,8 @@ consumes each protected closing outcome through `finish_outcome`, preserves its 
 accounting, and reconciles the resulting whole open set with the current canonical guard. Missing,
 changed or contradictory snapshots, admission, accounting or report order refuse. A later EFF
 never changes an old observation's digest and never requires a synthetic new `O(n)`.
-The output retains pending original roots and ordered effect branches. Original roots run first;
+The output retains pending original roots, ordered effect branches, and cumulative validated
+accounting with field provenance even after later roots finish. Original roots run first;
 draining roots while EFF remains reaches `EFFECT_PLAN`, not `SUCCESS`. Resume launches nothing.
 
 A repair implementation report names its immutable `**Measurement repair supplement:**` path;

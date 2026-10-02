@@ -442,12 +442,12 @@ finding responsible for its gap. Each new step needs a row; every shipped tool b
 | protected launch; broker evidence, probes, measurements | `<resolved-toolkit>/tools/protected_codex.py`, `<resolved-toolkit>/tools/protected_workspace.py`, `<resolved-toolkit>/tools/managed_measurement.py` |
 | assemble/check an editable report before publication; no semantic launch | `<resolved-toolkit>/tools/round_close.py draft` and `preflight`, backed by `<resolved-toolkit>/tools/report_preflight.py`, `<resolved-toolkit>/tools/pre_admission_report.py`, `<resolved-toolkit>/tools/reader_adjudications.py`, `<resolved-toolkit>/tools/reader_dependencies.py`; `references/runtime-execution.md` → `### Draft report preflight` |
 | integrate the round and render its implementation report | `<resolved-toolkit>/tools/round_close.py integrate` and `report` |
-| write stages and observations; correct metadata | `tools/round_close.py` stage-row/observe/correct-observation; `tools/observation_correction.py` |
+| stages, observations, corrections | `<resolved-toolkit>/tools/round_close.py` stage-row/observe/correct-observation; `<resolved-toolkit>/tools/observation_correction.py` |
 | render progress | `<resolved-toolkit>/tools/round_close.py progress` |
 | terminal owner and recovery | `<resolved-toolkit>/tools/round_close.py terminal`; `<resolved-toolkit>/tools/terminal_owner.py`, `<resolved-toolkit>/tools/terminal_recovery.py` |
 | bind the round's four behavioural judgments and comment decisions to the reviewed diff | `<resolved-toolkit>/tools/review_evidence.py` |
 | commit a writer's, the integrator's or the final wave's verbatim bytes past the source hook | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py --commit-index` |
-| retain the round's records and replay them on resume | `<resolved-toolkit>/tools/round_close.py retain` and `replay` |
+| retain/replay round records | `<resolved-toolkit>/tools/round_close.py retain` and `replay` |
 | render the eight-field compact projection | `<resolved-toolkit>/tools/durable_projection.py` |
 | re-record the context measurements at integration | `<resolved-toolkit>/tools/context_budget_rerecord.py` |
 | check the invocation-size budget after a `SKILL.md` edit | `<resolved-toolkit>/tools/skill_payload_budget.py` |

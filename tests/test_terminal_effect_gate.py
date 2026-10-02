@@ -206,10 +206,23 @@ class TerminalEffectGateTests(unittest.TestCase):
         self.assertFalse(result["product_success"])
         self.assertEqual((result["spent_rounds"], result["round_bound"]), (1, 2))
         ledger = self.native.output.read_text()
-        self.assertIn("operator gate", ledger)
+        self.assertEqual(
+            next(
+                line for line in ledger.splitlines() if line.startswith("stop_reason:")
+            ),
+            "stop_reason: operator gate",
+        )
         self.assertIn(self.fixture.sources[1], ledger)
         self.assertIn(self.fixture.effect, ledger)
-        self.assertIn("## Operator gate evidence", ledger)
+        ledger_gate = json.loads(
+            ledger.split("## Operator gate evidence\n\n```json\n", 1)[1].split(
+                "```", 1
+            )[0]
+        )
+        self.assertEqual(
+            ledger_gate["measurement"]["sha256"],
+            sha(self.fixture.root / self.fixture.measurement),
+        )
         self.assertIn(sha(self.fixture.root / self.fixture.measurement), ledger)
         self.assertEqual(
             self.fixture.ledger.read_bytes(), self.fixture.historical_bytes
@@ -243,6 +256,69 @@ class TerminalEffectGateTests(unittest.TestCase):
         self.assertEqual(
             self.fixture.ledger.read_bytes(), self.fixture.historical_bytes
         )
+        metadata = json.loads(self.context.read_text())
+        retained = metadata["protected_dispatch"]["envelope"]["outcome_accounting"]
+        self.assertEqual(retained["rows"][0]["ref"], self.fixture.effect)
+        self.assertIn(
+            round_close.canonical_json(retained), self.native.output.read_text()
+        )
+        retained_ledger = json.loads(
+            self.native.output.read_text()
+            .split("## Cumulative outcome accounting\n\n```json\n", 1)[1]
+            .split("```", 1)[0]
+        )
+        self.assertEqual(retained_ledger, retained)
+        for tamper in ("context", "envelope"):
+            with self.subTest(tamper=tamper):
+                altered = json.loads(json.dumps(metadata))
+                container = (
+                    altered["terminal_owner"]
+                    if tamper == "context"
+                    else altered["protected_dispatch"]["envelope"]
+                )
+                container["outcome_accounting"]["rows"][0]["subject"] = (
+                    "An unrelated claimed subject"
+                )
+                self.context.write_text(json.dumps(altered))
+                with self.assertRaisesRegex(
+                    ValueError, "instruction differs|cumulative outcome accounting"
+                ):
+                    subject.collect(self.context)
+        self.context.write_text(json.dumps(metadata))
+
+    def test_drained_root_accounting_values_and_proofs_bind_the_terminal_task(self):
+        self.fixture.add_outcome(second=True)
+        self.configure(second=True)
+        original = json.loads(self.context.read_text())
+        machine, summary = subject._subject(original)
+        self.assertEqual(machine.pointers.entering_ref_accounting, ())
+        task = subject.instruction(
+            machine, summary["operator_gate_evidence"], summary["outcome_accounting"]
+        )
+        for field, value in (
+            ("subject", "An unrelated claimed subject"),
+            ("prior_cycle_count", 987),
+            ("provenance", "An unsupported explanation"),
+        ):
+            with self.subTest(field=field):
+                altered = json.loads(json.dumps(original))
+                row = altered["terminal_owner"]["outcome_accounting"]["rows"][0]
+                if field == "provenance":
+                    row[field][0]["reason"] = value
+                else:
+                    row[field] = value
+                changed_machine, changed = subject._subject(altered)
+                self.assertEqual(changed_machine.pointers.entering_ref_accounting, ())
+                self.assertNotEqual(
+                    changed["outcome_accounting"], summary["outcome_accounting"]
+                )
+                changed_task = subject.instruction(
+                    changed_machine,
+                    changed["operator_gate_evidence"],
+                    changed["outcome_accounting"],
+                )
+                self.assertNotEqual(changed_task, task)
+                self.assertIn(str(value), changed_task)
 
     def test_arbitrary_stop_or_omitted_effect_cannot_launch(self):
         original = json.loads(self.context.read_text())
@@ -306,7 +382,15 @@ class TerminalEffectGateTests(unittest.TestCase):
         self.configure()
         status, _, error = self.public()
         self.assertEqual((status, error), (0, ""))
-        self.assertIn("Repair the toolkit", self.native.output.read_text())
+        ledger_gate = json.loads(
+            self.native.output.read_text()
+            .split("## Operator gate evidence\n\n```json\n", 1)[1]
+            .split("```", 1)[0]
+        )
+        self.assertEqual(
+            ledger_gate["subsequent_user_messages"][0]["payload"]["content"][0]["text"],
+            "Repair the toolkit; no further sweep is authorized.",
+        )
 
     def test_native_record_changing_during_read_cannot_bind_a_partial_transcript(self):
         from tools import codex_native

@@ -368,7 +368,9 @@ def validate_context(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
             "terminal owner: protected source inventory differs from replay"
         )
     if request["instruction"] != instruction(
-        machine, summary.get("operator_gate_evidence")
+        machine,
+        summary.get("operator_gate_evidence"),
+        summary.get("outcome_accounting"),
     ):
         raise ValueError(
             "terminal owner: instruction differs from the driver-owned task"
@@ -396,6 +398,12 @@ def validate_context(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     ):
         raise ValueError(
             "terminal owner: dispatch differs from the operator gate evidence"
+        )
+    accounting = summary.get("outcome_accounting")
+    expected_accounting = accounting if accounting and accounting["rows"] else None
+    if request["envelope"].get("outcome_accounting") != expected_accounting:
+        raise ValueError(
+            "terminal owner: dispatch differs from cumulative outcome accounting"
         )
     recovery = metadata.get("terminal_recovery")
     if request["envelope"].get("terminal_recovery") != recovery:
@@ -528,7 +536,11 @@ def _rows(value: Any, identities: tuple[str, ...]) -> tuple[dict[str, Any], ...]
     return tuple(value)
 
 
-def instruction(machine: Any, gate: dict[str, Any] | None = None) -> str:
+def instruction(
+    machine: Any,
+    gate: dict[str, Any] | None = None,
+    accounting: dict[str, Any] | None = None,
+) -> str:
     return (
         "Act as the independent final review-cycle terminal owner. Perform this assessment yourself; "
         "do not spawn, delegate to, or consult child agents. Read all bound originals; "
@@ -564,6 +576,16 @@ def instruction(machine: Any, gate: dict[str, Any] | None = None) -> str:
             + ", and reason as a nonempty string justifying these conclusions against the native messages. "
             "Do not run the command. " + round_close.canonical_json(gate) + "\n"
             if gate is not None
+            else ""
+        )
+        + (
+            "Cumulative emitted-effect accounting follows independently of the last transition's "
+            "entering_ref_accounting. Check each exact EFF subject and both cycle counts against every "
+            "bound per-field provenance original and its stated reasoning. Byte/digest agreement "
+            "proves identity, not that the stated subject or counts follow from those originals. "
+            "Refuse unsupported or contradictory accounting.\n"
+            + round_close.canonical_json(accounting)
+            if accounting and accounting["rows"]
             else ""
         )
         + str(machine.pointers.render())
@@ -1242,7 +1264,11 @@ def launch(
         "toolkit_root": str(round_close.TOOLKIT_ROOT),
         "expected_base": head,
         "source_paths": source_paths,
-        "instruction": instruction(machine, summary.get("operator_gate_evidence")),
+        "instruction": instruction(
+            machine,
+            summary.get("operator_gate_evidence"),
+            summary.get("outcome_accounting"),
+        ),
         "envelope": {
             "task_class": "verification",
             "authority": "final",
@@ -1254,6 +1280,9 @@ def launch(
             "sandbox": "read-only",
         },
     }
+    accounting = summary.get("outcome_accounting")
+    if accounting and accounting["rows"]:
+        metadata["protected_dispatch"]["envelope"]["outcome_accounting"] = accounting
     if "operator_gate_evidence" in summary:
         metadata["protected_dispatch"]["envelope"]["operator_gate_evidence"] = summary[
             "operator_gate_evidence"
@@ -1603,6 +1632,13 @@ def collect(context: Path) -> dict[str, Any]:
             + round_close.canonical_json(summary["operator_gate_evidence"])
             + "```\n"
             if "operator_gate_evidence" in summary
+            else ""
+        )
+        + (
+            "\n\n## Cumulative outcome accounting\n\n```json\n"
+            + round_close.canonical_json(summary["outcome_accounting"])
+            + "```\n"
+            if summary.get("outcome_accounting", {}).get("rows")
             else ""
         )
         + "\n\n## Independent terminal assessment\n\n"

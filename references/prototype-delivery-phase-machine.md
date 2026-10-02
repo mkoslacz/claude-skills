@@ -605,7 +605,10 @@ For a consumed one-measurement permission, `operator_gate` may name existing evi
 The driver checks committed bytes, original native question/reply, exact command, actual child
 start, protected measurement owner/base, outcome linkage and unchanged attempt accounting.
 It binds permission, consumption and subsequent native user messages into the protected task and
-published evidence. The fresh owner must independently assess whether this is a single-use
+published evidence. Cumulative outcome accounting and its field provenance remain bound to the
+instruction, envelope and terminal artifact after later roots finish; the owner must adjudicate
+those exact subject/cycle/cost inputs against their sources. The fresh owner must independently
+assess whether this is a single-use
 permission, whether it was consumed, and whether later messages extended it. Context text alone
 cannot establish an operator gate; changed evidence at collection refuses. An open EFF and this
 proved gate can support `BLOCKED` with the real cost, never a fabricated stall or bound.
