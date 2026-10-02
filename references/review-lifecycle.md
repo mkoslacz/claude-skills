@@ -22,20 +22,8 @@ every defect first. It also excludes `HAND-nn` conversion-review handoff-gap ide
 carry-forward is reviewer procedure until a dropped row triggers guard-vocabulary work
 (see `references/conversion-review-modes.md`).
 
-`## Expected effects` and ordinary outcome Measurements add no closure. An unmet effect opens a
-new finding rather than mutating an earlier outcome.
-
-### Recovering an unavailable outcome
-
-Only a committed `Mode: not-read-recovery` report validated by
-`tools/outcome_measurement_recovery.py` may close the exact original `not read` EFF through a fresh
-independent reading. The original protected failure, unchanged product and observable, relevant
-external infrastructure repair, native applicable permission, fresh owner and actual valid broker
-measurement are required. Ordinary outcomes and classes A/B/C gain no closure authority. A staged
-report is checked but closes nothing until committed. Missing native evidence refuses validation.
-When this exception applies, read `references/outcome-measurement-recovery.md`; canonical open/closed
-reading, queue replay and terminal assessment use the same accepted proof. No card, implementation
-attempt, replacement EFF, rewritten observation or budget reset is created.
+Ordinary Measurements add no closure. For recovery after external infrastructure repair with
+unchanged product, read `references/outcome-measurement-recovery.md`.
 
 ## Action-rule enforcement
 
