@@ -2797,8 +2797,13 @@ def _replay_not_read_recovery(
     history.used_owners.add(proof.owner)
     history.previous_commit = added
     history.done.append(physical)
+    # Protected terminal source packets carry Markdown originals. The recovery
+    # report embeds both complete measurements and binds the supplemental raw
+    # files; keep those raw paths in the recovery summary, not its source packet.
     history.evidence_paths = sorted(
-        set(history.evidence_paths) | set(proof.evidence_paths)
+        set(history.evidence_paths)
+        | {physical}
+        | {path for path in proof.evidence_paths if Path(path).suffix.lower() == ".md"}
     )
     history.recoveries.append(
         {
@@ -2810,6 +2815,7 @@ def _replay_not_read_recovery(
             "measurement_commit": proof.measurement_commit,
             "measurement_cost_seconds": proof.measurement_cost_seconds,
             "evidence_digest": proof.evidence_digest,
+            "evidence_paths": list(proof.evidence_paths),
         }
     )
 

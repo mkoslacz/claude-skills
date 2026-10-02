@@ -99,6 +99,12 @@ class OutcomeRecoveryConsumersTests(unittest.TestCase):
         self.assertEqual(
             summary["outcome_recoveries"][0]["measurement_cost_seconds"], 0.25
         )
+        self.assertIn(
+            fixture.failed_record,
+            summary["outcome_recoveries"][0]["evidence_paths"],
+        )
+        self.assertNotIn(fixture.failed_record, summary["outcome_evidence_paths"])
+        self.assertIn(fixture.recovered_report, summary["outcome_evidence_paths"])
         guard = report_preflight._guard()
         analysis = guard.analyze(fixture.root)
         self.assertEqual(analysis.errors, [])
@@ -252,6 +258,11 @@ class OutcomeRecoveryConsumersTests(unittest.TestCase):
             result, gate_state="success", next_action="none"
         )
         self.assertEqual(projection["target_refs_and_counts"]["count"], 17)
+        captured = json.loads(native.context.read_text())["protected_dispatch"][
+            "source_paths"
+        ]
+        self.assertIn(self.fixture.recovered_report, captured)
+        self.assertNotIn(self.fixture.failed_record, captured)
         self.assertEqual(terminal_owner.collect(native.context), result)
         self.assert_history()
 
