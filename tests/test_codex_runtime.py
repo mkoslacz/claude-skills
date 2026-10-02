@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -255,9 +256,12 @@ class FreshRuntimeTests(unittest.TestCase):
         ):
             with (
                 self.subTest(method=method),
-                closing(codex_runtime.FreshAppServer(self.binary, 0.2)) as client,
+                closing(codex_runtime.FreshAppServer(self.binary, 5)) as client,
             ):
                 client.initialize()
+                if method == "fixture/wait":
+                    # Bound the stalled request, not Python fixture startup.
+                    client.deadline = time.monotonic() + 0.2
                 with self.assertRaisesRegex(ValueError, error):
                     client.request(method, {})
         with self.assertRaisesRegex(ValueError, "CODEX_RUNTIME_BOUND"):

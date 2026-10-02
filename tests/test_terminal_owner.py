@@ -20,6 +20,7 @@ from tests.test_codex_runtime import codex_runtime_fixture
 from tests.test_launch_preconditions import launch_fixture
 from tests import test_round_close as round_tests
 from tests.test_round_close import git
+from tests.test_round_close_outcome_resume import OutcomeResumeFixture
 from tools import codex_runtime, round_close, round_evidence, terminal_owner as subject
 from tools.durable_projection import PROJECTION_FIELDS, project_artifact
 from tools.protected_runtime_record import canonical_json, validate_record_bytes
@@ -32,6 +33,27 @@ FIXTURE_COMPLETED_AT = "2099-01-01T00:00:02Z"
 BOUND_NEXT = (
     "Operator-approved continuation required; no implementation attempt admitted."
 )
+
+
+class CleanClosingFixture(OutcomeResumeFixture):
+    """Publish achieved roots after the fixture's genuine retained observations."""
+
+    def add_outcome(self, *, second: bool = False) -> None:
+        path, source = (
+            (self.second_outcome, self.sources[1])
+            if second
+            else (self.outcome, self.sources[0])
+        )
+        self.write(
+            path,
+            f"# Outcome review\n\n**Source report:** `{source}`\n"
+            f"**Closing report:** `{self.verification}`\n**Mode:** closing\n\n"
+            "## Measurements\n\n| Finding | Class | Observable | Value at emission | Value now | Read how |\n|---|---|---|---|---|---|\n"
+            f"| `{source}#OP-01` | achieved | fixture behavior | red | green | independent fixture read |\n"
+            + self.admission("outcome-second" if second else "outcome-first")
+            + self.handoff(source, "achieved"),
+        )
+        self.commit("publish fresh achieved closing outcome")
 
 
 def project_cli(root: Path, artifact: str, commit: str) -> subprocess.CompletedProcess:
@@ -788,46 +810,27 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         path.write_text(json.dumps(collected))
 
     def test_clean_closing_outcome_uses_same_real_transport_to_mint_success(self):
-        verify = self.root / self.fixture.verification
-        text = (
-            verify.read_text()
-            .replace("| partial |", "| verified |")
-            .replace("remaining product gap", "observed complete behavior")
+        repository = tempfile.TemporaryDirectory()
+        self.addCleanup(repository.cleanup)
+        fixture = CleanClosingFixture(Path(repository.name))
+        fixture.add_outcome(second=True)
+        self.fixture, self.root = fixture, fixture.root
+        ledger_before = fixture.ledger.read_bytes()
+        snapshots_before = {
+            path: path.read_bytes() for path in self.root.rglob("*open-refs-*.json")
+        }
+        fixture.write("fixture-terminal.txt", "Account-free clean terminal fixture.\n")
+        self.bind_context(
+            fixture,
+            {},
+            guide=fixture.guide,
+            verification=fixture.verification,
+            reports=(),
+            output="docs/impl-guides/first-guide-ledger-20260923-1200.md",
+            evidence=fixture.second_outcome,
         )
-        start, end = text.index("## Findings"), text.index("## Handoff")
-        text = text[:start] + text[end:]
-        text = text.replace(", IV-01", "").replace(
-            "- State: `partial`", "- State: `verified`"
-        )
-        verify.write_text(text)
-        source = self.fixture.fixture.SOURCE
-        ledger = self.fixture.ledger.read_text()
-        old = next(line for line in ledger.splitlines() if line.startswith("| 1 |"))
-        ledger = ledger.replace(
-            old,
-            f"| 1 | 4 | verify-complete | `{round_close.open_set_digest([])}` · 0 | `{source}#OP-01`, `{source}#OP-02` | none | none | `{self.fixture.guide}` | 1 | verified | none | none |",
-        )
-        self.fixture.ledger.write_text(ledger)
-        payload, _ = round_close.report_preflight.admission_payload(text)
-        admission = json.loads(payload)
-        for key in ("execution_owner", "verdict_owner", "no_history_run_id"):
-            admission["direct_launch_receipt"][key] = "independent-outcome-fixture"
-        outcome = "docs/audits/outcome-review-source-20260923-1100.md"
-        (self.root / outcome).write_text(
-            f"# Outcome review\n\n**Source report:** `{source}`\n**Closing report:** `{self.fixture.verification}`\n**Mode:** closing\n\n"
-            "## Measurements\n\n| Finding | Class | Observable | Value at emission | Value now | Read how |\n|---|---|---|---|---|---|\n"
-            + "".join(
-                f"| `{source}#OP-0{i}` | achieved | fixture behavior | red | green | independent fixture read |\n"
-                for i in (1, 2)
-            )
-            + "\n## Protected independent admission\n\n```json\n"
-            + canonical_json(admission)
-            + "\n```\n"
-            + f"\n## Handoff\n- Source: `{source}`\n- Scope: none\n- State: `achieved`\n- Evidence: `fixture`\n- Next: `none`\n"
-        )
-        self.fixture.commit()
         data = json.loads(self.context.read_text())
-        data["terminal_owner"]["outcomes"] = [outcome]
+        data["terminal_owner"]["outcomes"] = [fixture.outcome, fixture.second_outcome]
         self.context.write_text(json.dumps(data))
         self.refresh_head()
         self.result["state"] = "success"
@@ -845,7 +848,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             ],
             result["goal_handoff"].split(":"),
         )
-        self.assertEqual((4, 4), (result["spent_rounds"], result["round_bound"]))
+        self.assertEqual((1, 2), (result["spent_rounds"], result["round_bound"]))
         targets = self.assert_projected(
             result, gate_state="success", next_action="none"
         )["target_refs_and_counts"]
@@ -853,6 +856,10 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.assertGreater(targets["count"], 0)
         self.assertEqual((0, targets["count"]), (targets["open"], targets["closed"]))
         self.assertEqual(result, subject.collect(self.context))
+        self.assertEqual(fixture.ledger.read_bytes(), ledger_before)
+        self.assertEqual(
+            {path: path.read_bytes() for path in snapshots_before}, snapshots_before
+        )
 
     def test_a_committed_ledger_still_projects_after_its_writer_is_pruned(self):
         # An isolated writer's own commit reaches no ref once it is cherry-picked,
