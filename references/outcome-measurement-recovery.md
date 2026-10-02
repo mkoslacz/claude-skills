@@ -39,6 +39,10 @@ path and proposed repository destination. The outer owner timeout does not chang
 command or its bounds. Use the existing protected runtime capability policy; this producer currently
 uses the native Codex broker and requires that adapter's actual evidence.
 
+Preparation and protected admission both require the ordinary public replay to accept the exact
+ledger, first queued batch and bound original accounting without a stop. A caller-created context
+cannot replace that check. The broker's native authorization return retains its replay admission.
+
 The request names absolute `root`, `ledger`, `directory`, `original_context` and writer `collections`;
 repository-relative `guide`, `verification`, ordered `outcomes`, `original_outcome`, exact `effect_refs`
 and new report `output`; the unchanged `outcome_accounting` object; and actual `orchestrator_owner`.
@@ -51,6 +55,9 @@ non-product adjudication; declared product scopes
 remain unchanged even when their files are documentation. The producer derives the command from the
 original authenticated measurement, including its prerequisite wrapper. Read the emitted refusal;
 never fabricate an input to clear it.
+
+Provenance manifests bind each full Git diff by base, head, path, byte count and SHA-256. The owner
+reads those exact diffs on demand in bounded batches; the manifest is not a semantic substitute.
 
 The owner reviews the current native permission and activity capture before authorization. If that
 capture changed after preparation, the broker returns the new capture digest for review without

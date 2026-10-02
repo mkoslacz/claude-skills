@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import json
+import io
+from contextlib import redirect_stderr
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from tests.outcome_recovery_fixture import RecoveryFixture
+from tests.test_round_close import git
 from tools import (
     outcome_measurement_recovery as recovery,
     report_preflight,
+    context_packet,
     round_close,
 )
 
@@ -36,6 +40,72 @@ class PlumbruleRecoveryFixture(RecoveryFixture):
     )
 
 
+class StoppedRecoveryFixture(RecoveryFixture):
+    def add_root_outcome(self, index: int) -> None:
+        if index == 0:
+            self.record_observation(5, 1, set(), set(), set())
+            self.commit(
+                "second real unchanged observation derives STALL before closing outcomes"
+            )
+        super().add_root_outcome(index)
+
+
+def caller_context(fixture: RecoveryFixture) -> dict:
+    """Ordinary public input can be authored without using the prepare command."""
+    directory = fixture.records / "recovery"
+    directory.mkdir(exist_ok=True)
+    spec = {
+        "schema": recovery.SCHEMA,
+        "root": str(fixture.root),
+        "expected_base": git(fixture.root, "rev-parse", "HEAD"),
+        "guide": fixture.guide,
+        "verification": fixture.verification,
+        "ledger": "ledger.md",
+        "outcomes": fixture.outcomes,
+        "outcome_accounting": fixture.accounting,
+        "source_report": fixture.outcome,
+        "effect_refs": [fixture.effect],
+        "provenance_changes": [],
+        "original": {
+            "context": str(fixture.original_context),
+            "measurement": fixture.failed_record,
+            "native": fixture.original_native,
+            "call_id": "call-1",
+        },
+        "repair": fixture.repair,
+        "authorization": fixture.authorization,
+        "output": fixture.recovered_report,
+        "orchestrator_owner": "fixture-orchestrator",
+        "command": fixture.command,
+    }
+    subject = recovery._source_subject(fixture.root, spec, live=True)
+    spec["provenance_diffs"] = subject["provenance_diffs"]
+    spec["failed_capture"] = recovery._original_failure(fixture.root, spec, subject)
+    spec["authorized_capture"] = recovery._authorization(fixture.authorization)
+    return {
+        "task_class": "verification",
+        "execution_runtime": "codex",
+        "orchestrator_runtime": "codex",
+        "record": str(directory / "native.json"),
+        "calls": str(directory / "calls.json"),
+        "outcome_measurement_recovery": spec,
+        "protected_dispatch": {
+            "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
+            "root": str(fixture.root),
+            "toolkit_root": str(round_close.TOOLKIT_ROOT),
+            "expected_base": spec["expected_base"],
+            "source_paths": subject["inventory"],
+            "instruction": recovery.instruction(spec),
+            "envelope": {
+                "collections": [str(fixture.collection)],
+                "reasoning_tier": "high",
+                "start_profile": "default",
+                "outcome_measurement_recovery": spec,
+            },
+        },
+    }
+
+
 class OutcomeMeasurementRecoveryTests(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
@@ -49,6 +119,8 @@ class OutcomeMeasurementRecoveryTests(unittest.TestCase):
             == "test_public_reading_is_draft_then_immutable_committed_proof"
             else RecoveryFixture
         )
+        if self._testMethodName == "test_public_launch_cannot_bypass_derived_stall":
+            fixture_class = StoppedRecoveryFixture
         self.fixture = fixture_class(root, base / "native")
 
     def test_public_reading_is_draft_then_immutable_committed_proof(self) -> None:
@@ -184,6 +256,81 @@ class OutcomeMeasurementRecoveryTests(unittest.TestCase):
         fixture.report_draft()
         with self.assertRaisesRegex(ValueError, "already reserved or consumed"):
             fixture.prepare()
+
+    def test_public_launch_cannot_bypass_derived_stall(self) -> None:
+        fixture = self.fixture
+        with self.assertRaisesRegex(
+            ValueError, "stall stop cannot consume closing outcomes"
+        ):
+            fixture.prepare()
+        metadata = caller_context(fixture)
+        fixture.context.write_text(json.dumps(metadata))
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            status = fixture.dispatch()
+        self.assertNotEqual(status, 0)
+        self.assertIn("stall stop cannot consume closing outcomes", errors.getvalue())
+        self.assertFalse((fixture.records / "recovery/runtime/rollout.jsonl").exists())
+
+    def test_public_launch_cannot_bypass_malformed_observation(
+        self,
+    ) -> None:
+        fixture = self.fixture
+        metadata = fixture.prepare()
+        fixture.record_observation(5, 1, {fixture.effect}, set(), {fixture.effect})
+        head = fixture.commit(
+            "publish malformed observation delta at otherwise clean HEAD"
+        )
+        spec = metadata["outcome_measurement_recovery"]
+        spec["expected_base"] = head
+        spec["provenance_changes"] = [
+            "docs/cycle-state/evidence/round-1/ledger-open-refs-5.json"
+        ]
+        spec.pop("provenance_diffs")
+        subject = recovery._source_subject(fixture.root, spec, live=True)
+        spec["provenance_diffs"] = subject["provenance_diffs"]
+        request = metadata["protected_dispatch"]
+        request["expected_base"] = head
+        request["source_paths"] = subject["inventory"]
+        request["instruction"] = recovery.instruction(spec)
+        request["envelope"]["outcome_measurement_recovery"] = spec
+        fixture._collection(fixture.collection)
+        fixture.context.write_text(json.dumps(metadata))
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            status = fixture.dispatch()
+        self.assertNotEqual(status, 0)
+        self.assertIn(
+            "ledger deltas differ from retained observation snapshots",
+            errors.getvalue(),
+        )
+        self.assertFalse((fixture.records / "recovery/runtime/rollout.jsonl").exists())
+
+    def test_public_launch_cannot_change_original_outcome_accounting(self) -> None:
+        fixture = self.fixture
+        metadata = fixture.prepare()
+        spec = metadata["outcome_measurement_recovery"]
+        spec["outcome_accounting"]["rows"][0]["current_cycle_cost"] = 0
+        metadata["protected_dispatch"]["instruction"] = recovery.instruction(spec)
+        fixture.context.write_text(json.dumps(metadata))
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            status = fixture.dispatch()
+        self.assertNotEqual(status, 0)
+        self.assertIn("invalid subject/cycle/cost accounting", errors.getvalue())
+        self.assertFalse((fixture.records / "recovery/runtime/rollout.jsonl").exists())
+
+    def test_nested_repair_repository_is_not_external(self) -> None:
+        fixture = self.fixture
+        metadata = fixture.prepare()
+        nested = fixture.root / ".git" / "nested-infrastructure"
+        import shutil
+
+        shutil.copytree(fixture.repair["root"], nested)
+        spec = metadata["outcome_measurement_recovery"]
+        spec["repair"]["root"] = str(nested)
+        with self.assertRaisesRegex(ValueError, "repair must be external to product"):
+            recovery._source_subject(fixture.root, spec, live=True)
 
     def test_product_scope_change_is_not_measurement_recovery(self) -> None:
         fixture = self.fixture

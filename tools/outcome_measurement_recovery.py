@@ -704,18 +704,30 @@ def _source_subject(root: Path, spec: dict[str, Any], *, live: bool) -> dict[str
                 ),
                 "provenance exception is outside bounded metadata paths: " + path,
             )
-            provenance_diffs[path] = round_close.git(
-                root,
-                "outcome recovery/provenance",
-                "diff",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--full-index",
-                measured_commit,
-                commit,
-                "--",
-                path,
-            )
+            diff = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(root),
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--full-index",
+                    measured_commit,
+                    commit,
+                    "--",
+                    path,
+                ],
+                capture_output=True,
+                check=True,
+            ).stdout
+            provenance_diffs[path] = {
+                "base": measured_commit,
+                "head": commit,
+                "path": path,
+                "sha256": hashlib.sha256(diff).hexdigest(),
+                "bytes": len(diff),
+            }
             continue
         if path in cited or path == spec["ledger"]:
             continue
@@ -762,7 +774,7 @@ def _source_subject(root: Path, spec: dict[str, Any], *, live: bool) -> dict[str
     }
     _require(set(readings) == set(refs), "original effect readers are incomplete")
     _require(
-        Path(spec["repair"]["root"]).resolve() != root.resolve(),
+        not Path(spec["repair"]["root"]).resolve().is_relative_to(root.resolve()),
         "repair must be external to product",
     )
     _repair(spec["repair"], live=live)
@@ -923,7 +935,7 @@ def instruction(spec: dict[str, Any]) -> str:
     return (
         "Independently remeasure only the exact queued not-read effect batch. Read every bound original, "
         "the failed native measurement, external infrastructure repair and exact native operator input with "
-        "all subsequent user messages and native tool activity, including linked child evidence. The permission must be unconsumed; independently adjudicate permission_unused, and refuse missing relevant child evidence. Inspect the complete bound provenance_diffs: they must concern only toolkit, lifecycle or delivery context and make no product change. Preserve the original observable, Read how and product scope. "
+        "all subsequent user messages and native tool activity, including linked child evidence. The permission must be unconsumed; independently adjudicate permission_unused, and refuse missing relevant child evidence. The provenance_diffs manifest binds every complete diff by base/head/path/sha256/bytes. Read each full diff on demand in bounded batches using git -C ROOT diff --no-ext-diff --no-textconv --full-index BASE HEAD -- PATH; hashes are evidence bindings, not semantic summaries. Confirm every change concerns only toolkit, lifecycle or delivery context and makes no product change. Preserve the original observable, Read how and product scope. "
         "If and only if that evidence authorizes this one further reading, the repair addresses the infrastructure "
         "failure and no product work is needed, call plumbrule_recovery_authorize with your own reason and authority_sha256="
         + _digest(spec["authorized_capture"])
@@ -937,6 +949,48 @@ def instruction(spec: dict[str, Any]) -> str:
     )
 
 
+def _replay_admission(spec: dict[str, Any]) -> dict[str, str]:
+    """Native broker output proves this producer applied the ordinary replay gate."""
+    return {
+        "schema": "outcome-recovery-replay-admission-v1",
+        "subject_sha256": _digest(spec),
+        "outcome_accounting_sha256": _digest(spec["outcome_accounting"]),
+    }
+
+
+def _replay_eligibility(root: Path, spec: dict[str, Any]) -> None:
+    """The ordinary public replay owns eligibility, including every stop and delta."""
+    _require(
+        round_evidence._clean_head(root) == spec["expected_base"],
+        "live source differs from recovery measurement base",
+    )
+    machine, _ = round_close.resume_machine(
+        root=root,
+        guide=spec["guide"],
+        verification=spec["verification"],
+        ledger=root / spec["ledger"],
+        outcomes=spec["outcomes"],
+        outcome_accounting=spec["outcome_accounting"],
+    )
+    _require(
+        machine.terminal_reason is None
+        and machine.phase.value == "effect plan"
+        and machine.outcomes is not None
+        and machine.outcomes.effect_pending
+        and not machine.outcomes.root_pending,
+        "public replay does not admit recovery: all roots must complete and no stop may have fired",
+    )
+    assert machine.outcomes is not None
+    batch = machine.outcomes.effect_pending[0]
+    _require(
+        round_close.canonical_ref(batch.source_report)
+        == round_close.canonical_ref(spec["source_report"])
+        and set(batch.refs)
+        == {round_close.canonical_ref(ref) for ref in spec["effect_refs"]},
+        "not the full first queued effect batch",
+    )
+
+
 def validate_context(metadata: dict[str, Any], *, until: str | None = None) -> None:
     spec, request = (
         metadata["outcome_measurement_recovery"],
@@ -947,6 +1001,7 @@ def validate_context(metadata: dict[str, Any], *, until: str | None = None) -> N
         "unsupported recovery context",
     )
     root = Path(request["root"]).resolve()
+    _replay_eligibility(root, spec)
     subject = _source_subject(root, spec, live=True)
     failure = _original_failure(root, spec, subject)
     authorization = _authorization(spec["authorization"], until=until)
@@ -990,27 +1045,6 @@ def prepare(
 
     assert_external_paths(root, {"recovery": directory})
     _require(directory.is_dir(), "existing external output directory required")
-    machine, summary = round_close.resume_machine(
-        root=root,
-        guide=guide,
-        verification=verification,
-        ledger=ledger,
-        outcomes=outcomes,
-        outcome_accounting=outcome_accounting,
-    )
-    _require(
-        machine.phase.value == "effect plan"
-        and machine.outcomes.effect_pending
-        and not machine.outcomes.root_pending,
-        "all original roots must complete before recovery",
-    )
-    batch = machine.outcomes.effect_pending[0]
-    _require(
-        round_close.canonical_ref(batch.source_report)
-        == round_close.canonical_ref(original_outcome)
-        and set(batch.refs) == {round_close.canonical_ref(ref) for ref in effect_refs},
-        "not the full first queued effect batch",
-    )
     spec: dict[str, Any] = {
         "schema": SCHEMA,
         "root": str(root),
@@ -1019,6 +1053,7 @@ def prepare(
         "verification": verification,
         "ledger": ledger.resolve().relative_to(root).as_posix(),
         "outcomes": outcomes,
+        "outcome_accounting": _json(round_close.canonical_json(outcome_accounting)),
         "source_report": original_outcome,
         "effect_refs": [round_close.canonical_ref(ref) for ref in effect_refs],
         "provenance_changes": provenance_changes or [],
@@ -1028,6 +1063,7 @@ def prepare(
         "output": output,
         "orchestrator_owner": orchestrator_owner,
     }
+    _replay_eligibility(root, spec)
     old = _json(_blob(root, spec["expected_base"], original_measurement["measurement"]))
     spec["command"] = old["command"]
     subject = _source_subject(root, spec, live=True)
@@ -1127,6 +1163,7 @@ class RecoveryPolicy:
             "call_id": call_id,
             "adjudication": arguments,
             "authority_capture": authorization,
+            "replay_admission": _replay_admission(self.spec),
         }
         path = _claim_path(
             self.spec, self.spec["failed_capture"], self.spec["authorized_capture"]
@@ -1621,6 +1658,10 @@ def _validate_report(
         "reused owner or changed fresh native result",
     )
     claim = proof["claim"]
+    _require(
+        claim.get("replay_admission") == _replay_admission(spec),
+        "native ordinary replay admission missing or different",
+    )
     claim_path = _claim_path(spec, failure, authorization)
     _require(
         str(claim_path) == proof["claim_path"]
