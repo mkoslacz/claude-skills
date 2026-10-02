@@ -421,37 +421,39 @@ legitimate guide, not just a wasteful one.
 Every round step names a tool, a documented operator act, or `unowned — {finding ref}` for the
 finding responsible for its gap. Each new step needs a row; every shipped tool belongs to a step.
 
+`tools/` paths in this table are relative to `<resolved-toolkit>/`.
+
 | Step of a round | Performed by |
 |---|---|
 | read the open set and the parked branches | `references/finding_guard.py open` |
-| plan the opening code review, `full` only | `<resolved-toolkit>/tools/review_route_plan.py` |
-| resolve wave launch preconditions; a cardless rung | `<resolved-toolkit>/tools/launch_preconditions.py` |
-| declare the round's writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare` |
-| build and revalidate a worker brief's committed-bytes packet | `<resolved-toolkit>/tools/context_packet.py` |
-| render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare` and `tools/inner_redispatch.py` |
+| plan the opening code review, `full` only | `tools/review_route_plan.py` |
+| resolve wave launch preconditions; a cardless rung | `tools/launch_preconditions.py` |
+| declare the round's writers, cards and wave | `tools/round_evidence.py declare` |
+| build and revalidate a worker brief's committed-bytes packet | `tools/context_packet.py` |
+| render briefs; reserve cost | `tools/wave_driver.py prepare` and `tools/inner_redispatch.py` |
 | launch | Native: `tools/codex_native.py`; CLI/app-server: `tools/codex_wave.py` and `tools/codex_thread.py`; runtime/catalogue: `tools/codex_runtime.py`; writer checks: `tools/writer_checks.py` |
-| check launched tier against plan | `<resolved-toolkit>/tools/tier_honouring.py` |
-| normalize one terminal receipt per worker | `<resolved-toolkit>/tools/worker_terminal_record.py` |
-| close wave; record its gate exit status | `<resolved-toolkit>/tools/wave_driver.py close` and `<resolved-toolkit>/tools/codex_wave.py close` |
-| run the suite at the declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth read by `<resolved-toolkit>/tools/gate_depth.py`, host lock `<resolved-toolkit>/tools/host_gate_lock.py` |
-| run the staged-role gate over the round's own report | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py` |
-| measure a card's revert probe | `<resolved-toolkit>/tools/probe_runner.py` |
-| count module Git processes for a card reading | `<resolved-toolkit>/tools/git_spawn_census.py` |
-| capture integration head and collect admitted writer rows | `<resolved-toolkit>/tools/round_evidence.py` capture/collect/admitted-state; `<resolved-toolkit>/tools/protected_gate_evidence.py` snapshot/bind/read |
-| preflight verification; mint/validate protected admission | `<resolved-toolkit>/tools/protected_runtime_record.py` |
-| protected launch; broker evidence, probes, measurements | `<resolved-toolkit>/tools/protected_codex.py`, `<resolved-toolkit>/tools/protected_workspace.py`, `<resolved-toolkit>/tools/managed_measurement.py` |
-| on demand only: remeasure an eligible queued `not read` EFF after external infrastructure repair | `<resolved-toolkit>/tools/outcome_measurement_recovery.py` prepare/launch/collect; read `references/outcome-measurement-recovery.md` before use |
-| assemble/check an editable report before publication; no semantic launch | `<resolved-toolkit>/tools/round_close.py draft` and `preflight`, backed by `<resolved-toolkit>/tools/report_preflight.py`, `<resolved-toolkit>/tools/pre_admission_report.py`, `<resolved-toolkit>/tools/reader_adjudications.py`, `<resolved-toolkit>/tools/reader_dependencies.py`; `references/runtime-execution.md` → `### Draft report preflight` |
-| integrate the round and render its implementation report | `<resolved-toolkit>/tools/round_close.py integrate` and `report` |
-| stages, observations, corrections | `<resolved-toolkit>/tools/round_close.py` stage-row/observe/correct-observation; `<resolved-toolkit>/tools/observation_correction.py` |
-| render progress | `<resolved-toolkit>/tools/round_close.py progress` |
-| terminal owner and recovery | `<resolved-toolkit>/tools/round_close.py terminal`; `<resolved-toolkit>/tools/terminal_owner.py`, `<resolved-toolkit>/tools/terminal_recovery.py` |
-| bind the round's four behavioural judgments and comment decisions to the reviewed diff | `<resolved-toolkit>/tools/review_evidence.py` |
-| commit a writer's, the integrator's or the final wave's verbatim bytes past the source hook | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py --commit-index` |
-| retain/replay round records | `<resolved-toolkit>/tools/round_close.py retain` and `replay` |
-| render the eight-field compact projection | `<resolved-toolkit>/tools/durable_projection.py` |
-| re-record the context measurements at integration | `<resolved-toolkit>/tools/context_budget_rerecord.py` |
-| check the invocation-size budget after a `SKILL.md` edit | `<resolved-toolkit>/tools/skill_payload_budget.py` |
+| check launched tier against plan | `tools/tier_honouring.py` |
+| normalize one terminal receipt per worker | `tools/worker_terminal_record.py` |
+| close wave; record its gate exit status | `tools/wave_driver.py close` and `tools/codex_wave.py close` |
+| run the suite at the declared depth | `tools/concurrent_test_run.py`, depth read by `tools/gate_depth.py`, host lock `tools/host_gate_lock.py` |
+| run the staged-role gate over the round's own report | `tools/lifecycle_gate_dispatch.py` |
+| measure a card's revert probe | `tools/probe_runner.py` |
+| count module Git processes for a card reading | `tools/git_spawn_census.py` |
+| capture integration head and collect admitted writer rows | `tools/round_evidence.py` capture/collect/admitted-state; `tools/protected_gate_evidence.py` snapshot/bind/read |
+| preflight verification; mint/validate protected admission | `tools/protected_runtime_record.py` |
+| protected launch; broker evidence, probes, measurements | `tools/protected_codex.py`, `tools/protected_workspace.py`, `tools/managed_measurement.py` |
+| on demand only: remeasure an eligible queued `not read` EFF after external infrastructure repair | `tools/outcome_measurement_recovery.py` prepare/launch/collect; read `references/outcome-measurement-recovery.md` before use |
+| assemble/check an editable report before publication; no semantic launch | `tools/round_close.py draft` and `preflight`, backed by `tools/report_preflight.py`, `tools/pre_admission_report.py`, `tools/reader_adjudications.py`, `tools/reader_dependencies.py`; `references/runtime-execution.md` → `### Draft report preflight` |
+| integrate the round and render its implementation report | `tools/round_close.py integrate` and `report` |
+| stages, observations, corrections | `tools/round_close.py` stage-row/observe/correct-observation; `tools/observation_correction.py` |
+| render progress | `tools/round_close.py progress` |
+| terminal owner and recovery | `tools/round_close.py terminal`; `tools/terminal_owner.py`, `tools/terminal_recovery.py` |
+| bind the round's four behavioural judgments and comment decisions to the reviewed diff | `tools/review_evidence.py` |
+| commit a writer's, the integrator's or the final wave's verbatim bytes past the source hook | `tools/lifecycle_gate_dispatch.py --commit-index` |
+| retain/replay round records | `tools/round_close.py retain` and `replay` |
+| render the eight-field compact projection | `tools/durable_projection.py` |
+| re-record the context measurements at integration | `tools/context_budget_rerecord.py` |
+| check the invocation-size budget after a `SKILL.md` edit | `tools/skill_payload_budget.py` |
 | confirm a proposed decision row | operator act — only an operator-confirmed row closes a finding |
 | bump `version.txt` and `CHANGELOG.md` | operator act — the release sits outside every card's scope |
 | answer a fired operator gate | operator act — the loop stops and asks; it never decides |
