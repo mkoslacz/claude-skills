@@ -958,3 +958,64 @@ class EffectBranchResumeTests(unittest.TestCase):
                         "round close blocked: resume/outcome: report precedes its observation or prior outcome\n",
                     ),
                 )
+
+    def test_unsuperseded_effect_implementation_is_not_silently_omitted(self) -> None:
+        fixture = self.fixture
+        fixture.complete_effect_branch()
+        extra = "docs/impl-guides/effect-impl-report-20260101-1510.md"
+        fixture.write(extra, fixture.implementation_text(fixture.effect_guide, 2, (8,)))
+        fixture.commit("publish competing unsuperseded effect implementation")
+        status, out, err = fixture.cli()
+        self.assertEqual(
+            (status, out, err),
+            (
+                1,
+                "",
+                f"round close blocked: resume: effect chain omits an unsuperseded implementation report: {extra}\n",
+            ),
+        )
+
+    def test_parallel_effect_verification_is_not_silently_omitted(self) -> None:
+        fixture = self.fixture
+        fixture.complete_effect_branch()
+        extra = "docs/impl-guides/parallel-effect-reading.md"
+        fixture.write(
+            extra,
+            fixture.verification_text(
+                fixture.effect_guide, fixture.effect_impl, 2, (8,)
+            ).replace("verification-2", "parallel-independent-verifier"),
+        )
+        fixture.commit("publish independently owned parallel effect verification")
+        status, out, err = fixture.cli()
+        self.assertEqual(
+            (status, out, err),
+            (
+                1,
+                "",
+                f"round close blocked: resume: effect verification chain omits a committed report: {extra}\n",
+            ),
+        )
+
+    def test_explicit_same_attempt_effect_successor_keeps_cost_two(self) -> None:
+        fixture = self.fixture
+        fixture.complete_effect_branch()
+        successor = "docs/impl-guides/effect-impl-report-20260101-1510.md"
+        fixture.write(
+            successor,
+            (fixture.root / fixture.effect_impl).read_text()
+            + "\n## Superseded report\n\n"
+            + f"This report supersedes `{fixture.effect_impl}` for the same delivery round and attempted card subset.\n",
+        )
+        fixture.commit("publish explicit same-attempt report successor")
+        status, out, err = fixture.cli()
+        self.assertEqual((status, err), (0, ""))
+        result = json.loads(out)
+        self.assertEqual(
+            (
+                result["phase"],
+                result["spent_rounds"],
+                result["completed_current_rounds"],
+            ),
+            ("outcome", 2, 2),
+        )
+        self.assertEqual(result["effect_pending"], [])

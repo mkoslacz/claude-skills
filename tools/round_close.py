@@ -3881,6 +3881,8 @@ def _guide_segments(
                 raise RoundCloseError(
                     "resume: verification must name the exact current guide, implementation and previous head"
                 )
+        if predecessor is not None and predecessor[3] is not None:
+            _refuse_effect_report_forks(root, guide_id=guide_id, links=links)
         segments.append(
             _GuideSegment(
                 physical=physical,
@@ -3905,6 +3907,75 @@ def _guide_segments(
         physical, text = _committed_text(root, predecessor[2])
     segments.reverse()
     return segments
+
+
+def _refuse_effect_report_forks(
+    root: Path,
+    *,
+    guide_id: str,
+    links: Sequence[tuple[str, str, str, str, int]],
+) -> None:
+    """Every committed EFF-guide report must belong to its reconstructed chain.
+
+    An explicit, proven same-attempt supersession changes the report, not cost.
+    A parallel verification or an additional unsuperseded attempt is history the
+    selected head cannot omit, regardless of either report's file name.
+    """
+    texts = _head_texts(root, LIFECYCLE_MARKDOWN)
+    implementations: list[str] = []
+    verifications: set[str] = set()
+    for path, text in texts.items():
+        visible = "\n".join(report_preflight._visible(text))
+        is_implementation = CARD_RESULTS.search(visible) is not None
+        is_verification = CARD_VERIFICATION.search(visible) is not None
+        if not (is_implementation or is_verification):
+            continue
+        sources = [
+            BACKTICKED.findall(value)
+            for value in report_preflight.standalone_sources(text)
+        ]
+        own_source = any(
+            source and canonical_ref(source[0]) == guide_id for source in sources
+        )
+        own_card = any(
+            canonical_ref(ref.rpartition("#")[0]) == guide_id
+            for ref in CARD_REF_ROW.findall(visible)
+        )
+        if not (own_source or own_card):
+            continue
+        if (
+            is_implementation == is_verification
+            or len(sources) != 1
+            or not sources[0]
+            or canonical_ref(sources[0][0]) != guide_id
+        ):
+            raise RoundCloseError(
+                f"resume: effect report has ambiguous role or guide: {path}"
+            )
+        if is_implementation:
+            implementations.append(path)
+        else:
+            verifications.add(canonical_ref(path))
+    expected_verifications = {canonical_ref(link[0]) for link in links}
+    if verifications != expected_verifications:
+        raise RoundCloseError(
+            "resume: effect verification chain omits a committed report: "
+            + ", ".join(sorted(verifications - expected_verifications))
+        )
+    successors = _attempt_successors(implementations, texts, root=root)
+    effective = {
+        canonical_ref(path) for path in implementations if path not in successors
+    }
+    selected: set[str] = set()
+    for _, _, implementation, _, _ in links:
+        while implementation in successors:
+            implementation = successors[implementation]
+        selected.add(canonical_ref(implementation))
+    if effective != selected:
+        raise RoundCloseError(
+            "resume: effect chain omits an unsuperseded implementation report: "
+            + ", ".join(sorted(effective - selected))
+        )
 
 
 def _target_iv_replan(
