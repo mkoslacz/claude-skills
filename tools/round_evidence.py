@@ -2039,12 +2039,19 @@ def repair_preflight(
     cards: Sequence[str],
     *,
     recheck_readers: bool = True,
+    outcomes: Sequence[str] = (),
+    outcome_accounting: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Reconstruct and price the real attempt before any execution is dispatched."""
     from tools import round_close
 
     machine, state = round_close.resume_machine(
-        root=root, guide=guide, verification=verification, ledger=ledger
+        root=root,
+        guide=guide,
+        verification=verification,
+        ledger=ledger,
+        outcomes=outcomes,
+        outcome_accounting=outcome_accounting,
     )
     if state["stop_reason"] is not None:
         # The replay's own stop ends the cycle under its real reason, even
@@ -2090,6 +2097,11 @@ def repair_preflight(
             "verification": verification,
             "ledger": ledger.resolve().relative_to(root.resolve()).as_posix(),
             "supplement": supplement,
+            **(
+                {"outcomes": list(outcomes), "outcome_accounting": outcome_accounting}
+                if outcomes or outcome_accounting is not None
+                else {}
+            ),
         },
     }
 
@@ -2110,6 +2122,22 @@ def repair_dispatch_context(
         try:
             value = json.loads(context.read_text())
             inputs = value["inputs"]
+            outcome_inputs = {}
+            outcomes: list[str] = []
+            accounting: Mapping[str, Any] | None = None
+            if "outcomes" in inputs or "outcome_accounting" in inputs:
+                outcomes = inputs["outcomes"]
+                accounting = inputs["outcome_accounting"]
+                if (
+                    not isinstance(outcomes, list)
+                    or any(not isinstance(path, str) for path in outcomes)
+                    or (accounting is not None and not isinstance(accounting, dict))
+                ):
+                    raise ValueError("attempt context has invalid outcome evidence")
+                outcome_inputs = {
+                    "outcomes": outcomes,
+                    "outcome_accounting": accounting,
+                }
             if (
                 inputs
                 != {
@@ -2117,6 +2145,7 @@ def repair_dispatch_context(
                     "verification": verification,
                     "ledger": inputs["ledger"],
                     "supplement": supplement,
+                    **outcome_inputs,
                 }
                 or not value["launch_admitted"]
             ):
@@ -2137,6 +2166,8 @@ def repair_dispatch_context(
                 supplement,
                 attempt_cards,
                 recheck_readers=recheck_readers,
+                outcomes=outcomes,
+                outcome_accounting=accounting,
             )
             if not fresh["launch_admitted"]:
                 raise ValueError(f"attempt is no longer admitted: {fresh['reason']}")
@@ -3912,6 +3943,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     preflight.add_argument("--ledger", type=Path, required=True)
     preflight.add_argument("--supplement")
     preflight.add_argument("--cards", required=True)
+    preflight.add_argument(
+        "--outcome",
+        action="append",
+        default=[],
+        help="exact committed closing report, in queue order",
+    )
+    preflight.add_argument(
+        "--outcome-accounting",
+        type=Path,
+        help="provenance-bound entering-ref accounting JSON",
+    )
     for command in (declaration, collection, dry_run):
         command.add_argument(
             "--attempt-context",
@@ -4192,6 +4234,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.ledger,
                 args.supplement,
                 cards or [],
+                outcomes=args.outcome,
+                outcome_accounting=json.loads(args.outcome_accounting.read_text())
+                if args.outcome_accounting
+                else None,
             )
             if not result["launch_admitted"]:
                 print(canonical_json(result), end="")

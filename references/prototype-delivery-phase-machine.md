@@ -467,6 +467,10 @@ The public read-only reconstruction is `round_close.py resume` with ordered repe
 `references/continuous-mode.md` owns its input shape and historical-snapshot validation.
 Later EFF enters through `finish_outcome` after the authentic historical observations;
 neither a caller-supplied empty open set nor a new synthetic observation replaces that boundary.
+Committed EFF guide chains replay those outcomes before `accept_effect_guide`, then replay the
+branch's ordinary implementation, verification and fresh outcome in order. Public resume and the
+protected terminal owner share that reconstruction, including the original emission cost and
+authenticated observation corrections; neither can replace the branch with a success bootstrap.
 
 EFF-plan admission receives one immutable guide/source/card map: every target card belongs to the
 proposed guide, maps only to the first queued outcome report's EFF rows, and the target-card union
