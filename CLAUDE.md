@@ -461,6 +461,20 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 ## Current state
 
 - Version: `15.3.0`.
+- Ordinary measurement capture survives process-group and workspace cleanup failures. The broker
+  retains bounded streams, exact native argv, observed status and primary/cleanup failures separately;
+  unproved cleanup or an unperformed snapshot check still makes the reading invalid. Available
+  PGID/status diagnostics explain the refusal without weakening ownership or signal ordering.
+- Public `resume --outcome ... --outcome-accounting ...` reconstructs pre-outcome observations from
+  their own committed snapshot/row provenance, then replays protected closing outcomes and exact EFF
+  accounting through the phase oracle. It reconciles the complete result with the current guard;
+  history, spent attempts and original-root ordering remain unchanged. Missing outcomes, admission,
+  provenance or accounting refuse rather than producing another observation.
+- The protected terminal owner can assess a consumed one-measurement authorization with an open EFF.
+  Its exact permission, native question/reply and later user messages, consumed measurement and
+  outcome are bound into admission and terminal evidence. A fresh owner must adjudicate that the
+  permission was single-use, consumed and not extended; arbitrary context stop text cannot establish
+  `BLOCKED`. An open effect still forbids `SUCCESS`, regardless of remaining implementation budget.
 - Observation admission now validates target retention before writing, through the same oracle
   rule as resume; post-bootstrap findings must come from committed lifecycle bytes. Both paths
   accept counted, source-backed zero and refuse malformed or absent-source reads.

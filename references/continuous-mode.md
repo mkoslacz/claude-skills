@@ -68,7 +68,7 @@ independently admitted verification reports replay ordinary phase transitions th
 head. Each pair must name the same Goal package, guide, attempted set, prior head and delivery
 round; the chain must cover baseline + 1 through the ledger's current cost. The output preserves
 cumulative verified cards, dirty selection, open IVs and the next round, but does not launch or
-admit an attempt. It reconstructs prior open sets by reversing the committed exact left/entered
+admit an attempt. Without later outcome evidence it reconstructs prior open sets by reversing the committed exact left/entered
 deltas from the current guard reading, checks every recorded cardinality/digest (retaining legacy
 physical spelling for historical digest checks), and replays each observation through
 `record_iteration`. The next observation therefore keeps its ordinal and stall history. A report correction explicitly superseding an earlier report with the same
@@ -89,6 +89,23 @@ parenthesized annotations; Dashboard test totals, Handoff gate exit/stage count 
 Holistic audit must support them. Missing/malformed/contradictory evidence is a report-format
 refusal, distinct from a measured negative gate. Acceptance at-target counts do not replace test
 totals or require all product findings to be closed.
+
+After closing outcomes have been committed, repeat `--outcome <exact-report-path>` in original-root
+order. If they emit EFF, also pass `--outcome-accounting <external-json-path>` with schema
+`outcome-entering-ref-accounting-v1`: one row per exact emitted ref, its `subject`,
+`prior_cycle_count`, `current_cycle_cost`, and `provenance` entries naming a committed `path`,
+its `sha256`, supported fields in `supports`, and a nonempty `reason`. Counts are evidence inputs,
+never inferred from a fresh EFF ID; the current-cycle cost must match replayed implementation work.
+The accounting input is a retained invocation input, not another lifecycle state store.
+
+That path anchors historical observations to their original committed snapshots and first-write
+row provenance before reversing deltas and applying authenticated metadata corrections. It then
+consumes each protected closing outcome through `finish_outcome`, preserves its exact EFF and
+accounting, and reconciles the resulting whole open set with the current canonical guard. Missing,
+changed or contradictory snapshots, admission, accounting or report order refuse. A later EFF
+never changes an old observation's digest and never requires a synthetic new `O(n)`.
+The output retains pending original roots and ordered effect branches. Original roots run first;
+draining roots while EFF remains reaches `EFFECT_PLAN`, not `SUCCESS`. Resume launches nothing.
 
 A repair implementation report names its immutable `**Measurement repair supplement:**` path;
 the subsequent verification records `## Repair measurement verification` with `Adjudication`,

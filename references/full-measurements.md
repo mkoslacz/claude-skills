@@ -78,6 +78,13 @@ needed, and the protected source checkout remains read-only.
 
 The returned `protected-measurement-v1` evidence preserves the native exit status,
 stdout/stderr, admitted base, verifier identity, snapshot integrity and cleanup.
+Captured command evidence survives a later process-group cleanup refusal: native argv,
+bounded stdout/stderr and any actually observed termination status remain available in
+the host evidence and broker preview. Timeout, output-limit or interruption remains the
+primary failure beside the separate cleanup failure. Available PGID/status observations
+are diagnostics, never permission to signal a process whose ownership is unproved.
+Retained output does not make the measurement valid. Unobserved status and an unperformed
+snapshot check stay unknown; clean workspace removal does not prove process closeout.
 Record the command's own results, including failure or timeout; do not invent
 unittest totals for an acceptance JSONL or convert a reading into a mutation probe.
 This evidence is a fresh run, never a reusable `full-gate-run-v1` record. The owner

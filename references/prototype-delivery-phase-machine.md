@@ -462,6 +462,12 @@ replace a root or sibling branch. An achieved measurement removes that branch wi
 anything. No later batch can restore an already achieved effect. Every emitted EFF supplies its own
 subject, prior-cycle count, and current-cycle cost before it enters the snapshot.
 
+The public read-only reconstruction is `round_close.py resume` with ordered repeated
+`--outcome <committed-report>` arguments and `--outcome-accounting <json>` for emitted EFF.
+`references/continuous-mode.md` owns its input shape and historical-snapshot validation.
+Later EFF enters through `finish_outcome` after the authentic historical observations;
+neither a caller-supplied empty open set nor a new synthetic observation replaces that boundary.
+
 EFF-plan admission receives one immutable guide/source/card map: every target card belongs to the
 proposed guide, maps only to the first queued outcome report's EFF rows, and the target-card union
 covers that exact batch. Invocation-interface cards remain a separately verified signature gate; they
@@ -579,6 +585,33 @@ the current catalogue for Codex. Keep launch inputs outside the frozen target ch
   }
 }
 ```
+
+`outcomes` names the ordered committed closing reports. With emitted EFF, include
+`outcome_accounting` using the same object as public resume. Reconstruction preserves original
+roots before effect work and never turns a `not read` measurement into an achievement.
+
+For a consumed one-measurement permission, `operator_gate` may name existing evidence:
+
+```json
+{
+  "schema": "consumed-measurement-authorization-v1",
+  "authorization": {"path": "docs/cycle-state/evidence/authorization.json", "sha256": "<digest>"},
+  "measurement": {"path": "docs/cycle-state/evidence/measurement.json", "sha256": "<digest>"},
+  "outcome_report": "docs/audits/outcome-review-source-YYYYMMDD-HHMM.md",
+  "native": "/absolute/original-codex-record.jsonl"
+}
+```
+
+The driver checks committed bytes, original native question/reply, exact command, actual child
+start, protected measurement owner/base, outcome linkage and unchanged attempt accounting.
+It binds permission, consumption and subsequent native user messages into the protected task and
+published evidence. The fresh owner must independently assess whether this is a single-use
+permission, whether it was consumed, and whether later messages extended it. Context text alone
+cannot establish an operator gate; changed evidence at collection refuses. An open EFF and this
+proved gate can support `BLOCKED` with the real cost, never a fabricated stall or bound.
+This finite adapter supports consumed one-measurement authorizations; unrelated kinds of
+operator decisions require their own supported evidence route. Existing replayed stops remain
+valid. `SUCCESS` still requires achieved effects and an empty root/effect queue.
 
 For Claude Code set `orchestrator_runtime` to `claude` or `claude-code`, set `execution_runtime` to
 one of those aliases, and omit `catalogue`. `orchestrator_owner` is the real hosting Claude session

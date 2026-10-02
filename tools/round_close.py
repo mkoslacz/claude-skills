@@ -2474,6 +2474,302 @@ def _resume_observations(
     return ordered
 
 
+def _historical_outcome_boundary(
+    root: Path, ledger: Path, rows: Sequence[tuple[int, list[str]]]
+) -> tuple[frozenset[str], str]:
+    """Bind pre-outcome history to its own retained, committed observation."""
+    from tools import observation_correction
+
+    head = git(root, "resume/head", "rev-parse", "HEAD")
+    ledger_path = ledger.resolve().relative_to(root).as_posix()
+    snapshots = []
+    for _, row in rows:
+        commit = _row_commit(root, head, ledger=ledger_path, iteration=int(row[0]))
+        original = _blob_at(root, commit, ledger_path)
+        if original is None:
+            raise RoundCloseError(
+                "resume: observation has no committed ledger provenance"
+            )
+        original_rows = observation_correction._rows(original.decode())
+        if original_rows[int(row[0])][1] != row:
+            raise RoundCloseError(
+                f"resume: O({row[0]}) changed since its committed first write"
+            )
+        _, _, snapshot = observation_correction._snapshot(root, ledger, commit, row)
+        snapshots.append(
+            (frozenset(canonical_ref(ref) for ref in snapshot["refs"]), commit)
+        )
+    return snapshots[-1]
+
+
+def _outcome_accounting(
+    root: Path, supplied: Mapping[str, Any] | None, *, current_cycle_cost: int
+) -> tuple[dict[str, Any], list[str]]:
+    """Validate typed caller accounting against exact committed provenance bytes."""
+    if supplied is None:
+        return {}, []
+    if (
+        set(supplied) != {"schema", "rows"}
+        or supplied["schema"] != "outcome-entering-ref-accounting-v1"
+        or not isinstance(supplied["rows"], list)
+    ):
+        raise RoundCloseError("resume/outcome: unsupported entering-ref accounting")
+    fields = {"subject", "prior_cycle_count", "current_cycle_cost"}
+    result, paths = {}, set()
+    contract = _phase_contract()
+    for row in supplied["rows"]:
+        if (
+            not isinstance(row, dict)
+            or set(row) != fields | {"ref", "provenance"}
+            or not isinstance(row["ref"], str)
+            or not re.fullmatch(r".+\.md#EFF-[0-9]+", row["ref"])
+            or not isinstance(row["subject"], str)
+            or not row["subject"].strip()
+            or type(row["prior_cycle_count"]) is not int
+            or row["prior_cycle_count"] < 0
+            or type(row["current_cycle_cost"]) is not int
+            or row["current_cycle_cost"] != current_cycle_cost
+            or current_cycle_cost < 1
+            or not isinstance(row["provenance"], list)
+            or not row["provenance"]
+        ):
+            raise RoundCloseError(
+                "resume/outcome: invalid subject/cycle/cost accounting"
+            )
+        ref = canonical_ref(row["ref"])
+        if ref in result:
+            raise RoundCloseError("resume/outcome: duplicate entering-ref accounting")
+        supported: set[str] = set()
+        for proof in row["provenance"]:
+            if (
+                not isinstance(proof, dict)
+                or set(proof) != {"path", "sha256", "supports", "reason"}
+                or not isinstance(proof["path"], str)
+                or Path(proof["path"]).is_absolute()
+                or ".." in Path(proof["path"]).parts
+                or not isinstance(proof["sha256"], str)
+                or not isinstance(proof["supports"], list)
+                or not proof["supports"]
+                or any(not isinstance(field, str) for field in proof["supports"])
+                or len(set(proof["supports"])) != len(proof["supports"])
+                or not set(proof["supports"]) <= fields
+                or not isinstance(proof["reason"], str)
+                or not proof["reason"].strip()
+            ):
+                raise RoundCloseError("resume/outcome: invalid accounting provenance")
+            physical, text = _committed_text(root, proof["path"])
+            if hashlib.sha256(text.encode()).hexdigest() != proof["sha256"]:
+                raise RoundCloseError(
+                    "resume/outcome: accounting provenance digest differs"
+                )
+            supported.update(proof["supports"])
+            paths.add(physical)
+        if supported != fields:
+            raise RoundCloseError("resume/outcome: incomplete accounting provenance")
+        result[ref] = contract.EnteringRefAccounting(
+            ref=ref,
+            subject=row["subject"],
+            prior_cycle_count=row["prior_cycle_count"],
+            current_cycle_cost=row["current_cycle_cost"],
+        )
+    return result, sorted(paths)
+
+
+def replay_closing_outcomes(
+    *,
+    root: Path,
+    machine: Any,
+    outcomes: Sequence[str],
+    accounting: Mapping[str, Any] | None,
+    current_cycle_cost: int,
+    observation_commit: str | None,
+) -> dict[str, Any]:
+    """Replay independently admitted closing reports through the ordinary queue."""
+    typed, evidence_paths = _outcome_accounting(
+        root, accounting, current_cycle_cost=current_cycle_cost
+    )
+    if len(set(map(canonical_ref, outcomes))) != len(outcomes):
+        raise RoundCloseError("resume/outcome: duplicate outcome report")
+    if not outcomes:
+        if typed:
+            raise RoundCloseError("resume/outcome: unused entering-ref accounting")
+        return {"replayed_outcomes": [], "outcome_evidence_paths": evidence_paths}
+    if machine.phase is _phase_contract().Phase.BLOCKED:
+        raise RoundCloseError(
+            f"resume: a {machine.terminal_reason} stop cannot consume closing outcomes"
+        )
+    named = {canonical_ref(path) for path in outcomes}
+    for path, text in _head_texts(
+        root,
+        ("docs/audits/outcome-review*.md", "docs/plumbrule/audits/outcome-review*.md"),
+    ).items():
+        if (
+            _unquoted(_field(text, "Mode")) == "closing"
+            and canonical_ref(_unquoted(_field(text, "Closing report")) or "")
+            == machine.pointers.verification_chain_head
+            and canonical_ref(_unquoted(_field(text, "Source report")) or "")
+            in machine.pointers.root_sources
+            and canonical_ref(path) not in named
+        ):
+            raise RoundCloseError(
+                f"resume/outcome: committed closing report omitted from explicit replay: {path}"
+            )
+    machine.enter_outcome()
+    head = git(root, "resume/head", "rev-parse", "HEAD")
+    _, verification = _committed_text(root, machine.pointers.verification_chain_head)
+    payload, errors = report_preflight.admission_payload(verification)
+    if payload is None or errors:
+        raise RoundCloseError(
+            "resume/outcome: closing verification admission is missing"
+        )
+    used_owners = {json.loads(payload)["direct_launch_receipt"]["no_history_run_id"]}
+    consumed: set[str] = set()
+    done = []
+    previous_commit = observation_commit
+    guard = report_preflight._guard()
+    for path in outcomes:
+        physical, text = _committed_text(root, path)
+        added = _adding_commit(root, head, physical)
+        if previous_commit is not None and (
+            added == observation_commit
+            or git(root, "resume/outcome-order", "merge-base", previous_commit, added)
+            != previous_commit
+        ):
+            raise RoundCloseError(
+                "resume/outcome: report precedes its observation or prior outcome"
+            )
+        previous_commit = added
+        source = machine.begin_next_outcome(machine.pointers.verification_chain_head)
+        artifact, _ = guard._artifact_from_text(physical, text)
+        fields = {
+            key: _unquoted(_field(text, key))
+            for key in ("Source report", "Closing report", "Mode")
+        }
+        if (
+            fields["Mode"] != "closing"
+            or canonical_ref(fields["Source report"] or "") != source
+            or canonical_ref(fields["Closing report"] or "")
+            != machine.pointers.verification_chain_head
+            or artifact.errors
+            or any(
+                not re.fullmatch(r"EFF-\d+", finding) for finding in artifact.findings
+            )
+        ):
+            raise RoundCloseError(
+                "resume/outcome: closing source, head, mode or findings differ"
+            )
+        _, _, rows = _register_rows(
+            report_preflight._section(
+                report_preflight._visible(text), "## Measurements"
+            ),
+            "| Finding |",
+            step="resume/outcome-measurements",
+        )
+        measured = {}
+        for _, row in rows:
+            if (
+                len(row) < 6
+                or not all(row[:6])
+                or row[1].strip("* `") not in {"achieved", "A", "B", "C", "not read"}
+            ):
+                raise RoundCloseError(
+                    "resume/outcome: incomplete or unsupported measurement"
+                )
+            ref = canonical_ref(row[0].strip("`"))
+            if ref in measured:
+                raise RoundCloseError("resume/outcome: duplicate measured finding")
+            measured[ref] = row[1].strip("* `")
+        required = {
+            ref
+            for ref in machine.terminal_target_lineage
+            if ref.rpartition("#")[0] == source
+        }
+        if set(measured) != required:
+            raise RoundCloseError(
+                "resume/outcome: measurements must cover exactly the source findings"
+            )
+        outstanding = {
+            ref
+            for ref, classification in measured.items()
+            if classification != "achieved"
+        }
+        carried: set[str] = set()
+        emitted = tuple(
+            f"{canonical_ref(physical)}#{finding}" for finding in artifact.findings
+        )
+        if emitted:
+            _, _, findings = _register_rows(
+                report_preflight._section(
+                    report_preflight._visible(text), "## Findings"
+                ),
+                "| ID |",
+                step="resume/outcome-effects",
+            )
+            found = set()
+            for _, row in findings:
+                refs = (
+                    {canonical_ref(ref) for ref in BACKTICKED.findall(row[3])}
+                    if len(row) >= 7
+                    else set()
+                )
+                if (
+                    len(row) < 7
+                    or not all(row[:7])
+                    or row[0] not in artifact.findings
+                    or row[0] in found
+                    or not refs
+                    or not refs <= outstanding
+                    or refs & carried
+                    or any(measured[ref] != row[1].strip("* `") for ref in refs)
+                ):
+                    raise RoundCloseError(
+                        "resume/outcome: EFF mapping differs from non-achieved measurements"
+                    )
+                found.add(row[0])
+                carried.update(refs)
+            if found != set(artifact.findings):
+                raise RoundCloseError("resume/outcome: omitted EFF mapping")
+        if carried != outstanding or not set(emitted) <= typed.keys():
+            raise RoundCloseError(
+                "resume/outcome: omitted EFF or missing entering-ref accounting"
+            )
+        payload, errors = report_preflight.admission_payload(text)
+        if (
+            payload is None
+            or errors
+            or validate_record_bytes(
+                payload,
+                root=root,
+                committed=CommittedReport(path=physical, data=text.encode()),
+            )
+        ):
+            raise RoundCloseError(
+                "resume/outcome: protected independent admission is missing or invalid"
+            )
+        receipt = json.loads(payload)["direct_launch_receipt"]
+        owner = receipt["no_history_run_id"]
+        if (
+            owner in used_owners
+            or owner != receipt["execution_owner"]
+            or owner != receipt["verdict_owner"]
+        ):
+            raise RoundCloseError(
+                "resume/outcome: outcome needs a fresh independent owner"
+            )
+        used_owners.add(owner)
+        machine.finish_outcome(
+            outcome_report=canonical_ref(physical),
+            emitted_effect_refs=emitted,
+            entering_ref_accounting=tuple(typed[ref] for ref in emitted),
+            measured_refs=frozenset(measured),
+        )
+        consumed.update(emitted)
+        done.append(physical)
+    if consumed != typed.keys():
+        raise RoundCloseError("resume/outcome: unused entering-ref accounting")
+    return {"replayed_outcomes": done, "outcome_evidence_paths": evidence_paths}
+
+
 def _decisions_by_identity(analysis: Any) -> dict[str, list[tuple[str, str]]]:
     """Every decision row the canonical reader accepted: identity -> (report, word).
 
@@ -3584,6 +3880,8 @@ def resume_machine(
     guide: str,
     verification: str,
     ledger: Path,
+    outcomes: Sequence[str] = (),
+    outcome_accounting: Mapping[str, Any] | None = None,
     _prospective_observation: tuple[str, ...] | None = None,
     _prospective_open_set: frozenset[str] | None = None,
     _prospective_correction: Mapping[str, Any] | None = None,
@@ -3692,7 +3990,20 @@ def resume_machine(
         )
     aliases = analysis.finding_aliases
     decided = _decisions_by_identity(analysis)
-    observations = _resume_observations(ledger, rows, opened, aliases)
+    historical_opened = opened
+    observation_commit = None
+    if outcomes and any(
+        guard._artifact_from_text(*_committed_text(root, path))[0].findings
+        for path in outcomes
+    ):
+        if _prospective_observation is not None or _prospective_open_set is not None:
+            raise RoundCloseError(
+                "resume/outcome: closing history cannot use prospective observations"
+            )
+        historical_opened, observation_commit = _historical_outcome_boundary(
+            root, ledger, rows
+        )
+    observations = _resume_observations(ledger, rows, historical_opened, aliases)
     from tools import observation_correction
 
     observations = observation_correction.project(
@@ -4010,6 +4321,18 @@ def resume_machine(
                     f"{stopped[0].stop_reason} stop its place in the history cannot "
                     "be read"
                 )
+    outcome_summary = replay_closing_outcomes(
+        root=root,
+        machine=machine,
+        outcomes=outcomes,
+        accounting=outcome_accounting,
+        current_cycle_cost=len(rounds),
+        observation_commit=observation_commit,
+    )
+    if machine.pointers.global_open_set != opened:
+        raise RoundCloseError(
+            "resume/outcome: replay does not reconcile the current canonical open set"
+        )
     verified = sorted(
         card
         for card, outcome in machine.cumulative_outcomes.items()
@@ -4047,6 +4370,16 @@ def resume_machine(
     )
     return machine, {
         "schema": "round-close-resume-v1",
+        **outcome_summary,
+        "outcome_pending": list(machine.outcomes.root_pending),
+        "effect_pending": [
+            {
+                "branch_origin": item.branch_origin,
+                "source_report": item.source_report,
+                "refs": list(item.refs),
+            }
+            for item in machine.outcomes.effect_pending
+        ],
         "guide": guide,
         "phase": str(machine.phase),
         "stop_reason": str(stopped[0].stop_reason) if stopped else None,
@@ -4088,6 +4421,12 @@ def resume_machine(
             f"{str(stopped[0].stop_reason).upper()}: {stopped[0].next_action}; "
             "no further attempt is admitted"
             if stopped
+            else "continue the remaining original root outcomes before effect work"
+            if outcomes and machine.outcomes.root_pending
+            else "plan the remaining emitted effects; success is not established"
+            if outcomes and machine.outcomes.effect_pending
+            else "closing outcomes consumed; independent terminal assessment remains required"
+            if outcomes
             else "BOUND: no further attempt without an operator-approved budget"
             if spent >= bound
             else "target-IV replan required: admit a new guide sourcing this verification head"
@@ -4101,10 +4440,21 @@ def resume_machine(
 
 
 def resume(
-    *, root: Path, guide: str, verification: str, ledger: Path
+    *,
+    root: Path,
+    guide: str,
+    verification: str,
+    ledger: Path,
+    outcomes: Sequence[str] = (),
+    outcome_accounting: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     return resume_machine(
-        root=root, guide=guide, verification=verification, ledger=ledger
+        root=root,
+        guide=guide,
+        verification=verification,
+        ledger=ledger,
+        outcomes=outcomes,
+        outcome_accounting=outcome_accounting,
     )[1]
 
 
@@ -5633,6 +5983,17 @@ def _parser() -> argparse.ArgumentParser:
     continuation.add_argument("--guide", required=True)
     continuation.add_argument("--verification", required=True)
     continuation.add_argument("--ledger", type=Path, required=True)
+    continuation.add_argument(
+        "--outcome",
+        action="append",
+        default=[],
+        help="exact committed closing report, in queue order",
+    )
+    continuation.add_argument(
+        "--outcome-accounting",
+        type=Path,
+        help="provenance-bound entering-ref accounting JSON",
+    )
 
     correction = commands.add_parser(
         "correct-head",
@@ -5863,6 +6224,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 guide=args.guide,
                 verification=args.verification,
                 ledger=args.ledger,
+                outcomes=args.outcome,
+                outcome_accounting=json.loads(args.outcome_accounting.read_text())
+                if args.outcome_accounting
+                else None,
             )
         elif args.command == "correct-head":
             result = correct_head(

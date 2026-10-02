@@ -297,14 +297,54 @@ class MeasurementOutputLimitError(ScratchWorkspaceError):
         super().__init__(f"measurement output exceeded its {limit} byte bound")
 
 
-def _measurement_child_exited(process: subprocess.Popen[str]) -> bool:
+class MeasurementGroupCleanupError(ScratchWorkspaceSafetyError):
+    """The retained process-table observation refused group cleanup."""
+
+    def __init__(self, diagnostic: dict[str, Any]) -> None:
+        self.diagnostic = diagnostic
+        super().__init__("measurement process group could not be stopped")
+
+
+@dataclasses.dataclass
+class MeasurementCapture:
+    """Ephemeral observations; returncode needs a completed pre-cleanup reading.
+
+    observed_returncode may also be a later cleanup-induced termination. It
+    never substitutes for the command's missing completed reading.
+    """
+
+    command: list[str]
+    stdout: str = ""
+    stderr: str = ""
+    returncode: int | None = None
+    observed_returncode: int | None = None
+    primary_error: BaseException | None = None
+    cleanup_errors: list[BaseException] = dataclasses.field(default_factory=list)
+
+
+def _measurement_child_exited(
+    process: subprocess.Popen[str], capture: MeasurementCapture | None = None
+) -> bool:
     """Observe exit without reaping: its process-group identity stays reserved."""
     waitid = getattr(os, "waitid", None)
     if not callable(waitid):
         raise ScratchWorkspaceSafetyError("measurement process supervision unavailable")
-    return (
-        waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
-    )
+    observed = waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    if observed is not None and capture is not None:
+        if observed.si_pid != process.pid or observed.si_code not in (
+            os.CLD_EXITED,
+            os.CLD_KILLED,
+            os.CLD_DUMPED,
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "measurement child exit identity/status unproven"
+            )
+        capture.observed_returncode = (
+            observed.si_status
+            if observed.si_code == os.CLD_EXITED
+            else -observed.si_status
+        )
+    return observed is not None
 
 
 def _signal_measurement_group(process: subprocess.Popen[str], number: int) -> None:
@@ -323,21 +363,35 @@ def _signal_measurement_group(process: subprocess.Popen[str], number: int) -> No
             text=True,
             timeout=CHILD_GROUP_REAP_SECONDS,
         )
-        for line in observed.stdout.splitlines():
-            fields = line.split()
-            if (
-                len(fields) == 2
-                and fields[0] == str(process.pid)
-                and not fields[1].startswith("Z")
-            ):
-                raise ScratchWorkspaceSafetyError(
-                    "measurement process group could not be stopped"
-                ) from None
+        live_rows = [
+            {"pgid": int(fields[0]), "status": fields[1]}
+            for line in observed.stdout.splitlines()
+            if len(fields := line.split()) == 2
+            and fields[0] == str(process.pid)
+            and not fields[1].startswith("Z")
+        ]
+        if live_rows:
+            raise MeasurementGroupCleanupError(
+                {
+                    "pgid": process.pid,
+                    "signal": number,
+                    "live_group_rows": live_rows,
+                    "ps": {
+                        "command": list(observed.args),
+                        "returncode": observed.returncode,
+                        "stdout": observed.stdout,
+                        "stderr": observed.stderr,
+                    },
+                }
+            ) from None
 
 
 def _bounded_measurement_output(
-    process: subprocess.Popen[str], timeout: float, limit: int
-) -> tuple[str, str]:
+    process: subprocess.Popen[str],
+    timeout: float,
+    limit: int,
+    capture: MeasurementCapture,
+) -> None:
     """Drain both native pipes without an unbounded buffer or post-exit wait."""
     captured = [bytearray(), bytearray()]
     deadline = time.monotonic() + timeout
@@ -348,30 +402,36 @@ def _bounded_measurement_output(
             captured[1].decode("utf-8", errors="replace"),
         )
 
-    with selectors.DefaultSelector() as selector:
-        for index, stream in enumerate((process.stdout, process.stderr)):
-            if stream is not None:
-                selector.register(stream, selectors.EVENT_READ, index)
-        while selector.get_map():
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                stdout, stderr = decoded()
-                raise subprocess.TimeoutExpired(process.args, timeout, stdout, stderr)
-            for key, _ in selector.select(remaining):
-                room = limit - sum(map(len, captured))
-                chunk = os.read(key.fd, min(65536, room + 1))
-                if not chunk:
-                    selector.unregister(key.fileobj)
-                    continue
-                captured[key.data].extend(chunk[:room])
-                if len(chunk) > room:
-                    raise MeasurementOutputLimitError(limit, process.args, *decoded())
-        while not _measurement_child_exited(process):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise subprocess.TimeoutExpired(process.args, timeout, *decoded())
-            time.sleep(min(0.05, remaining))
-    return decoded()
+    try:
+        with selectors.DefaultSelector() as selector:
+            for index, stream in enumerate((process.stdout, process.stderr)):
+                if stream is not None:
+                    selector.register(stream, selectors.EVENT_READ, index)
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    stdout, stderr = decoded()
+                    raise subprocess.TimeoutExpired(
+                        process.args, timeout, stdout, stderr
+                    )
+                for key, _ in selector.select(remaining):
+                    room = limit - sum(map(len, captured))
+                    chunk = os.read(key.fd, min(65536, room + 1))
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        continue
+                    captured[key.data].extend(chunk[:room])
+                    if len(chunk) > room:
+                        raise MeasurementOutputLimitError(
+                            limit, process.args, *decoded()
+                        )
+            while not _measurement_child_exited(process, capture):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(process.args, timeout, *decoded())
+                time.sleep(min(0.05, remaining))
+    finally:
+        capture.stdout, capture.stderr = decoded()
 
 
 class CapacityAdmissionError(ScratchWorkspaceSafetyError):
@@ -3619,6 +3679,7 @@ class ScratchWorkspace:
         self._last_reset_duration_seconds = 0.0
         self._child_start_count = 0
         self._active_measurement: subprocess.Popen[str] | None = None
+        self.measurement_capture: MeasurementCapture | None = None
         self._closed = False
         self._entered = False
         self._previous_handlers: dict[int, Any] = {}
@@ -3694,6 +3755,10 @@ class ScratchWorkspace:
     def __exit__(self, _type: object, _value: object, _traceback: object) -> None:
         try:
             self.close()
+        except BaseException as error:
+            if self.measurement_capture is not None:
+                self.measurement_capture.cleanup_errors.append(error)
+            raise
         finally:
             try:
                 self._restore_signal_cleanup()
@@ -3711,12 +3776,21 @@ class ScratchWorkspace:
                 received: int, _frame: object, *, old: Any = previous
             ) -> None:
                 if self._active_measurement is not None:
-                    # Stop writers before removing their leased checkout. A
-                    # signal can interrupt the output drain while they run.
-                    self._kill_child_group(self._active_measurement, drain=False)
+                    capture = self.measurement_capture
+                    assert capture is not None
+                    if capture.primary_error is None:
+                        capture.primary_error = (
+                            KeyboardInterrupt()
+                            if received == signal.SIGINT
+                            else SystemExit(128 + received)
+                        )
+                    self._stop_measurement(self._active_measurement, capture)
                     self._active_measurement = None
-                with contextlib.suppress(Exception):
+                try:
                     self.close()
+                except Exception as error:
+                    if self.measurement_capture is not None:
+                        self.measurement_capture.cleanup_errors.append(error)
                 self._restore_signal_cleanup()
                 if received == signal.SIGINT:
                     raise KeyboardInterrupt
@@ -4557,18 +4631,17 @@ class ScratchWorkspace:
             self._child_start_count += 1
             if _measurement_output_bytes is not None:
                 self._active_measurement = process
+                self.measurement_capture = MeasurementCapture(list(child_command))
         except BaseException:
             with contextlib.suppress(Exception):
                 self.close()
             raise
+        if _measurement_output_bytes is not None:
+            return self._run_measurement(
+                process, child_timeout, _measurement_output_bytes, check
+            )
         try:
-            if _measurement_output_bytes is None:
-                stdout, stderr = process.communicate(timeout=child_timeout)
-            else:
-                stdout, stderr = _bounded_measurement_output(
-                    process, child_timeout, _measurement_output_bytes
-                )
-                self._kill_child_group(process, drain=False)
+            stdout, stderr = process.communicate(timeout=child_timeout)
         except subprocess.TimeoutExpired as error:
             self._kill_child_group(process, drain=_measurement_output_bytes is None)
             enforced = (
@@ -4607,6 +4680,45 @@ class ScratchWorkspace:
                     f"{completed.stderr.strip()}"
                 )
         return completed
+
+    def _run_measurement(
+        self, process: subprocess.Popen[str], timeout: float, limit: int, check: bool
+    ) -> subprocess.CompletedProcess[str]:
+        capture = self.measurement_capture
+        assert capture is not None
+        try:
+            _bounded_measurement_output(process, timeout, limit, capture)
+            capture.returncode = capture.observed_returncode
+        except BaseException as error:
+            if capture.primary_error is None:
+                capture.primary_error = error
+        finally:
+            self._stop_measurement(process, capture)
+            self._active_measurement = None
+        if capture.primary_error is not None:
+            raise capture.primary_error
+        if capture.cleanup_errors:
+            raise capture.cleanup_errors[0]
+        completed = subprocess.CompletedProcess(
+            capture.command, process.returncode, capture.stdout, capture.stderr
+        )
+        if check and completed.returncode:
+            raise ScratchWorkspaceError(
+                f"measurement child failed ({completed.returncode}): {' '.join(capture.command)}\n"
+                f"{completed.stderr.strip()}"
+            )
+        return completed
+
+    def _stop_measurement(
+        self, process: subprocess.Popen[str], capture: MeasurementCapture
+    ) -> None:
+        try:
+            self._kill_child_group(process, drain=False)
+        except BaseException as error:
+            capture.cleanup_errors.append(error)
+        finally:
+            if process.returncode is not None:
+                capture.observed_returncode = process.returncode
 
     def close(self) -> None:
         """Release only the exact registered lease and leave all ambiguity to audit."""

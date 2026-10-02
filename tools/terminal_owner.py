@@ -31,9 +31,7 @@ from tools.protected_runtime_record import (
     _instant,
     produce_record,
     produce_runtime_cost_receipt,
-    validate_record_bytes,
 )
-from tools.worker_terminal_record import CommittedReport
 
 ROLE = "review-cycle-terminal-owner-v1"
 RESULT = "review-cycle-terminal-result-v1"
@@ -61,26 +59,265 @@ def _digest(data: str) -> str:
     return hashlib.sha256(data.encode()).hexdigest()
 
 
+def _gate_blob(root: Path, path: str, head: str = "HEAD") -> bytes:
+    candidate = Path(path)
+    if (
+        candidate.is_absolute()
+        or ".." in candidate.parts
+        or ".git" in candidate.parts
+        or candidate.suffix != ".json"
+    ):
+        raise ValueError(
+            "terminal owner: gate evidence needs a repository-relative JSON path"
+        )
+    result = subprocess.run(
+        ["git", "-C", str(root), "show", f"{head}:{path}"],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode:
+        raise ValueError(
+            f"terminal owner: gate evidence {path} is unavailable at {head}"
+        )
+    return result.stdout
+
+
+def _gate_json(root: Path, descriptor: Any) -> tuple[str, dict[str, Any]]:
+    if (
+        not isinstance(descriptor, dict)
+        or set(descriptor) != {"path", "sha256"}
+        or not isinstance(descriptor["path"], str)
+        or Path(descriptor["path"]).is_absolute()
+        or ".." in Path(descriptor["path"]).parts
+    ):
+        raise ValueError("terminal owner: gate evidence needs exact path and SHA256")
+    file = round_close.artifact_file(root, descriptor["path"])
+    path = file.relative_to(root).as_posix()
+    blob = _gate_blob(root, path)
+    if blob != file.read_bytes() or round_close.git(
+        root, "terminal/gate-status", "status", "--porcelain", "--", path
+    ):
+        raise ValueError("terminal owner: gate evidence has uncommitted changes")
+    if hashlib.sha256(blob).hexdigest() != descriptor["sha256"]:
+        raise ValueError("terminal owner: committed gate evidence digest differs")
+    value = json.loads(blob)
+    if not isinstance(value, dict):
+        raise ValueError("terminal owner: gate evidence must be an object")
+    return path, value
+
+
+def _operator_gate(
+    root: Path, machine: Any, summary: dict[str, Any], spec: dict[str, Any]
+) -> dict[str, Any]:
+    """Prove consumption of one explicit measurement authorization, never grant one."""
+    from tools import codex_native
+
+    gate = spec["operator_gate"]
+    if (
+        not isinstance(gate, dict)
+        or set(gate)
+        != {"schema", "authorization", "measurement", "outcome_report", "native"}
+        or gate["schema"] != "consumed-measurement-authorization-v1"
+        or any(
+            not isinstance(gate[key], str) or not gate[key]
+            for key in ("outcome_report", "native")
+        )
+    ):
+        raise ValueError("terminal owner: unsupported operator gate evidence")
+    outcome = round_close.canonical_ref(gate["outcome_report"])
+    effect_refs = sorted(
+        ref
+        for ref in machine.pointers.target_open_refs
+        if ref.rpartition("#")[0] == outcome and "#EFF-" in ref
+    )
+    if not effect_refs or outcome not in {
+        round_close.canonical_ref(path) for path in summary.get("replayed_outcomes", [])
+    }:
+        raise ValueError("terminal owner: operator gate requires a replayed open EFF")
+    authorization_path, authorization = _gate_json(root, gate["authorization"])
+    measurement_path, measurement = _gate_json(root, gate["measurement"])
+    _, outcome_text = round_close._committed_text(root, gate["outcome_report"])
+    payload, errors = report_preflight.admission_payload(outcome_text)
+    if payload is None or errors:
+        raise ValueError("terminal owner: gate outcome has no protected admission")
+    admission = json.loads(payload)["direct_launch_receipt"]
+    source = round_close._unquoted(round_close._field(outcome_text, "Source report"))
+    question, reply = authorization.get("question"), authorization.get("user_reply")
+    if (
+        authorization.get("schema") != "operator-authorization-evidence-v1"
+        or not isinstance(question, dict)
+        or not isinstance(reply, dict)
+        or not isinstance(authorization.get("command"), str)
+        or not authorization["command"].strip()
+        or not isinstance(authorization.get("source_report"), str)
+        or any(
+            type(authorization.get(key)) is not int
+            for key in ("spent_implementation_attempts", "implementation_attempt_bound")
+        )
+        or not isinstance(authorization.get("source_head_before_authorization"), str)
+        or round_close.canonical_ref(authorization.get("source_report", ""))
+        != round_close.canonical_ref(source or "")
+        or authorization.get("spent_implementation_attempts") != summary["spent_rounds"]
+        or authorization.get("implementation_attempt_bound") != summary["round_bound"]
+        or not isinstance(question.get("text"), str)
+        or not re.search(
+            r"\b(exactly one additional|dokładnie jeden dodatkowy)\b",
+            question["text"],
+            re.IGNORECASE,
+        )
+        or str(reply.get("text", "")).strip().casefold()
+        not in {"zezwalam", "i authorize", "i approve", "yes"}
+    ):
+        raise ValueError(
+            "terminal owner: evidence does not authorize exactly one scoped measurement"
+        )
+    native_path = Path(gate["native"])
+    if not native_path.is_absolute():
+        raise ValueError(
+            "terminal owner: operator authorization needs an absolute native record"
+        )
+    native_digest = hashlib.sha256(native_path.read_bytes()).hexdigest()
+    records = codex_native.rows(native_path)
+    if hashlib.sha256(native_path.read_bytes()).hexdigest() != native_digest:
+        raise ValueError(
+            "terminal owner: native authorization changed while being read"
+        )
+    session = codex_native.meta(records)
+    if session["id"] != authorization.get("chat"):
+        raise ValueError(
+            "terminal owner: operator authorization native session differs"
+        )
+    positions = []
+    for claimed, role in ((question, "assistant"), (reply, "user")):
+        matches = [
+            (i, row)
+            for i, row in enumerate(records)
+            if row.get("type") == "response_item"
+            and isinstance(row.get("payload"), dict)
+            and row["payload"].get("id") == claimed.get("message_id")
+        ]
+        if len(matches) != 1:
+            raise ValueError(
+                "terminal owner: operator authorization needs unique native messages"
+            )
+        position, row = matches[0]
+        body = row["payload"]
+        parts = body.get("content", [])
+        if (
+            body.get("role") != role
+            or not isinstance(parts, list)
+            or not parts
+            or any(
+                not isinstance(part, dict)
+                or part.get("type") not in {"input_text", "output_text"}
+                or not isinstance(part.get("text"), str)
+                for part in parts
+            )
+            or "\n".join(part["text"] for part in parts) != claimed.get("text")
+            or row.get("timestamp") != claimed.get("timestamp")
+        ):
+            raise ValueError(
+                "terminal owner: operator authorization differs from native message"
+            )
+        positions.append(position)
+    if positions[0] >= positions[1] or any(
+        row.get("type") == "response_item"
+        and row.get("payload", {}).get("role") == "user"
+        for row in records[positions[0] + 1 : positions[1]]
+    ):
+        raise ValueError(
+            "terminal owner: intervening operator input breaks question/reply authorization"
+        )
+    authorized_blob = _gate_blob(root, authorization_path, admission["expected_base"])
+    if hashlib.sha256(authorized_blob).hexdigest() != gate["authorization"]["sha256"]:
+        raise ValueError(
+            "terminal owner: authorization was not present unchanged before the measurement"
+        )
+    command = measurement.get("command")
+    authorized_command = authorization["command"]
+    exact_command = command == shlex.split(authorized_command) or (
+        isinstance(command, list)
+        and len(command) == 3
+        and command[:2] == ["sh", "-c"]
+        and isinstance(command[2], str)
+        and command[2].splitlines()[-1:] == ["exec " + authorized_command]
+    )
+    if (
+        measurement.get("schema") != "protected-measurement-v1"
+        or type(measurement.get("child_start_count")) is not int
+        or measurement.get("child_start_count") != 1
+        or measurement.get("measurement_owner") != admission["no_history_run_id"]
+        or measurement.get("expected_base") != admission["expected_base"]
+        or not exact_command
+        or gate["measurement"]["sha256"] not in outcome_text
+        or not round_close._is_ancestor(
+            root,
+            authorization.get("source_head_before_authorization", ""),
+            admission["expected_base"],
+        )
+    ):
+        raise ValueError(
+            "terminal owner: consumed measurement does not bind the authorization and outcome"
+        )
+    proof = {
+        "schema": gate["schema"],
+        "outcome_report": outcome,
+        "effect_refs": effect_refs,
+        "authorization": {
+            "path": authorization_path,
+            "sha256": gate["authorization"]["sha256"],
+        },
+        "measurement": {
+            "path": measurement_path,
+            "sha256": gate["measurement"]["sha256"],
+        },
+        "native_session": session["id"],
+        "native_messages": [records[position] for position in positions],
+        "native_sha256": native_digest,
+        "subsequent_user_messages": [
+            row
+            for row in records[positions[1] + 1 :]
+            if row.get("type") == "response_item"
+            and row.get("payload", {}).get("role") == "user"
+        ],
+        "command": authorized_command,
+    }
+    machine.stop(
+        round_close._phase_contract().StopReason.OPERATOR_GATE,
+        triggering_evidence=(
+            f"{outcome}: {', '.join(effect_refs)}; exactly one measurement authorized by {authorization_path} "
+            f"was started in {measurement_path}; another execution requires a new operator decision."
+        ),
+        next_action="Obtain explicit operator authorization before another execution of: "
+        + authorized_command,
+    )
+    return proof
+
+
 def _subject(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
-    """Reconstruct only a replayed or proven bound stop, or a fully measured closing outcome."""
+    """Replay committed history, then derive success or an evidenced operator stop."""
     spec = metadata["terminal_owner"]
     if spec.get("schema") != ROLE:
         raise ValueError("terminal owner: unsupported role")
+    if "stop" in spec:
+        raise ValueError("terminal owner: a context stop is not operator gate evidence")
     root = Path(spec["root"]).resolve()
     machine, summary = round_close.resume_machine(
         root=root,
         guide=spec["guide"],
         verification=spec["verification"],
         ledger=root / spec["ledger"],
+        outcomes=spec.get("outcomes", ()),
+        outcome_accounting=spec.get("outcome_accounting"),
     )
     contract = round_close._phase_contract()
     if machine.phase is contract.Phase.BLOCKED:
-        # The replay's own terminator (a stall) is the terminal truth: attested
-        # with its real reason, never re-derived as BOUND or SUCCESS.
-        if spec.get("outcomes"):
+        if spec.get("outcomes") or spec.get("operator_gate"):
             raise ValueError(
                 f"terminal owner: a {machine.terminal_reason} stop cannot consume closing outcomes"
             )
+    elif spec.get("operator_gate") is not None:
+        summary["operator_gate_evidence"] = _operator_gate(root, machine, summary, spec)
     elif summary["spent_rounds"] >= summary["round_bound"] and (
         summary["dirty"] or machine.pointers.target_open_refs
     ):
@@ -92,83 +329,8 @@ def _subject(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
             next_action="Operator-approved continuation required; no implementation attempt admitted.",
         )
     else:
-        machine.enter_outcome()
-        _, verification_text = round_close._committed_text(root, spec["verification"])
-        verification_payload, _ = report_preflight.admission_payload(verification_text)
-        if verification_payload is None:
-            raise ValueError(
-                "terminal owner: current verification has no independent admission"
-            )
-        used_owners = {
-            json.loads(verification_payload)["direct_launch_receipt"][
-                "no_history_run_id"
-            ]
-        }
-        for path in spec.get("outcomes", []):
-            physical, text = round_close._committed_text(root, path)
-            source = machine.begin_next_outcome(
-                machine.pointers.verification_chain_head
-            )
-            guard = report_preflight._guard()
-            artifact, _ = guard._artifact_from_text(physical, text)
-            fields = {
-                key: round_close._unquoted(round_close._field(text, key))
-                for key in ("Source report", "Closing report", "Mode")
-            }
-            section = report_preflight._section(
-                report_preflight._visible(text), "## Measurements"
-            )
-            _, _, measurements = round_close._register_rows(
-                section, "| Finding |", step="terminal/outcome"
-            )
-            rows = [row for _, row in measurements]
-            required = {
-                ref
-                for ref in machine.terminal_target_lineage
-                if ref.rpartition("#")[0] == source
-            }
-            achieved = {
-                round_close.canonical_ref(row[0].strip("`"))
-                for row in rows
-                if len(row) >= 6 and row[1] == "achieved" and all(row[2:6])
-            }
-            if (
-                fields["Mode"] != "closing"
-                or round_close.canonical_ref(fields["Source report"] or "") != source
-                or round_close.canonical_ref(fields["Closing report"] or "")
-                != machine.pointers.verification_chain_head
-                or artifact.errors
-                or artifact.findings
-                or achieved != required
-                or len(rows) != len(required)
-            ):
-                raise ValueError(
-                    "terminal owner: closing outcome must independently measure every source finding as achieved"
-                )
-            payload, errors = report_preflight.admission_payload(text)
-            if payload is None or errors:
-                raise ValueError(
-                    "terminal owner: closing outcome has no protected independent admission"
-                )
-            # A closing outcome is committed history (``_committed_text``): its
-            # admission is read in the committed-report context.
-            if validate_record_bytes(
-                payload,
-                root=root,
-                committed=CommittedReport(path=physical, data=text.encode("utf-8")),
-            ):
-                raise ValueError("terminal owner: closing outcome admission is invalid")
-            outcome_owner = json.loads(payload)["direct_launch_receipt"][
-                "no_history_run_id"
-            ]
-            if outcome_owner in used_owners:
-                raise ValueError(
-                    "terminal owner: closing outcome must have its own fresh independent owner"
-                )
-            used_owners.add(outcome_owner)
-            machine.finish_outcome(
-                outcome_report=round_close.canonical_ref(path), emitted_effect_refs=()
-            )
+        if machine.phase is contract.Phase.VERIFY_CLEAN:
+            machine.enter_outcome()
         machine.declare_success()
     return machine, summary
 
@@ -183,6 +345,7 @@ def _source_paths(
             round_close.artifact_file(root, path).relative_to(root).as_posix()
             for path in machine.terminal_report_inventory
             | guides
+            | set(summary.get("outcome_evidence_paths", ()))
             | {
                 machine.terminal_package_context.goal_doc,
                 machine.pointers.current_guide,
@@ -204,7 +367,9 @@ def validate_context(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         raise ValueError(
             "terminal owner: protected source inventory differs from replay"
         )
-    if request["instruction"] != instruction(machine):
+    if request["instruction"] != instruction(
+        machine, summary.get("operator_gate_evidence")
+    ):
         raise ValueError(
             "terminal owner: instruction differs from the driver-owned task"
         )
@@ -226,6 +391,12 @@ def validate_context(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     )
     if not metadata.get("orchestrator_runtime"):
         raise ValueError("terminal owner: actual orchestrator runtime is required")
+    if request["envelope"].get("operator_gate_evidence") != summary.get(
+        "operator_gate_evidence"
+    ):
+        raise ValueError(
+            "terminal owner: dispatch differs from the operator gate evidence"
+        )
     recovery = metadata.get("terminal_recovery")
     if request["envelope"].get("terminal_recovery") != recovery:
         raise ValueError(
@@ -321,7 +492,7 @@ def _returned_result(text: str) -> dict[str, Any]:
 def _validated_result(result: Any) -> dict[str, Any]:
     if (
         not isinstance(result, dict)
-        or set(result)
+        or set(result) - {"operator_gate"}
         != {
             "schema",
             "state",
@@ -357,7 +528,7 @@ def _rows(value: Any, identities: tuple[str, ...]) -> tuple[dict[str, Any], ...]
     return tuple(value)
 
 
-def instruction(machine: Any) -> str:
+def instruction(machine: Any, gate: dict[str, Any] | None = None) -> str:
     return (
         "Act as the independent final review-cycle terminal owner. Perform this assessment yourself; "
         "do not spawn, delegate to, or consult child agents. Read all bound originals; "
@@ -380,6 +551,21 @@ def instruction(machine: Any) -> str:
         "never a nested object; unavailable telemetry stays unavailable. "
         "If the reconstructed terminal state is unsound, return an explanatory refusal instead of a result. "
         "Never author an attestation marker or Goal handoff. Derived phase snapshot follows:\n"
+        + (
+            "For the consumed measurement gate, read both exact committed JSON originals named below in full. "
+            "Compare their SHA256s; independently adjudicate that the native question and affirmative reply "
+            "authorize this exact source/command only once and that the recorded start consumed it. "
+            "A wording match or driver proof alone is not semantic permission evidence; refuse unrelated "
+            "or ambiguous scope or any evidence of later extension. Read every subsequent_user_messages item; "
+            "the driver does not decide their semantic scope. Return an additional operator_gate object with "
+            "exactly authorization_is_single_use=true, execution_consumed_authorization=true, "
+            "later_input_extends_authorization=false, evidence_sha256="
+            + repr(_digest(round_close.canonical_json(gate)))
+            + ", and reason as a nonempty string justifying these conclusions against the native messages. "
+            "Do not run the command. " + round_close.canonical_json(gate) + "\n"
+            if gate is not None
+            else ""
+        )
         + str(machine.pointers.render())
         + (
             "\n" + str(machine.blocked_handover.render())
@@ -426,6 +612,11 @@ def _bootstrap_commands(request: dict[str, Any]) -> dict[str, str]:
     root = Path(request["root"])
     protocol = Path(request["toolkit_root"]) / context_packet.PROTOCOL_PATH
     paths = [protocol, *(root / path for path in request["source_paths"])]
+    gate = request["envelope"].get("operator_gate_evidence")
+    if gate is not None:
+        paths.extend(
+            root / gate[key]["path"] for key in ("authorization", "measurement")
+        )
     if any(any(char in str(path) for char in "\n\r*?[]()") for path in paths):
         raise ValueError(
             "terminal owner: bootstrap path contains permission-rule metacharacters"
@@ -1051,7 +1242,7 @@ def launch(
         "toolkit_root": str(round_close.TOOLKIT_ROOT),
         "expected_base": head,
         "source_paths": source_paths,
-        "instruction": instruction(machine),
+        "instruction": instruction(machine, summary.get("operator_gate_evidence")),
         "envelope": {
             "task_class": "verification",
             "authority": "final",
@@ -1063,6 +1254,10 @@ def launch(
             "sandbox": "read-only",
         },
     }
+    if "operator_gate_evidence" in summary:
+        metadata["protected_dispatch"]["envelope"]["operator_gate_evidence"] = summary[
+            "operator_gate_evidence"
+        ]
     if recovery is not None:
         metadata["protected_dispatch"]["envelope"]["terminal_recovery"] = recovery
     if (
@@ -1247,6 +1442,34 @@ def collect(context: Path) -> dict[str, Any]:
         raise ValueError("terminal recovery: replacement reused the aborted owner")
     if owner_id == spec["orchestrator_owner"] or result["state"] != machine.phase.value:
         raise ValueError("terminal owner: self-issued or contradictory verdict")
+    gate = summary.get("operator_gate_evidence")
+    adjudication = result.get("operator_gate")
+    if gate is not None:
+        if (
+            not isinstance(adjudication, dict)
+            or set(adjudication)
+            != {
+                "authorization_is_single_use",
+                "execution_consumed_authorization",
+                "later_input_extends_authorization",
+                "evidence_sha256",
+                "reason",
+            }
+            or adjudication["authorization_is_single_use"] is not True
+            or adjudication["execution_consumed_authorization"] is not True
+            or adjudication["later_input_extends_authorization"] is not False
+            or adjudication["evidence_sha256"]
+            != _digest(round_close.canonical_json(gate))
+            or not isinstance(adjudication["reason"], str)
+            or not adjudication["reason"].strip()
+        ):
+            raise ValueError(
+                "terminal owner: missing or contradictory independent operator gate adjudication"
+            )
+    elif adjudication is not None:
+        raise ValueError(
+            "terminal owner: operator gate adjudication has no evidenced gate"
+        )
     envelope = request["envelope"]
     tier = (
         "standard"
@@ -1375,6 +1598,13 @@ def collect(context: Path) -> dict[str, Any]:
         + ", ".join(sorted(machine.pointers.target_open_refs))
         + "]\n\n## Report inventory\n\n| Report | SHA-256 |\n|---|---|\n"
         + inventory
+        + (
+            "\n\n## Operator gate evidence\n\n```json\n"
+            + round_close.canonical_json(summary["operator_gate_evidence"])
+            + "```\n"
+            if "operator_gate_evidence" in summary
+            else ""
+        )
         + "\n\n## Independent terminal assessment\n\n"
         + result["assessment"]
         + "\n\n## Native terminal result\n\n```json\n"

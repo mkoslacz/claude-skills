@@ -486,6 +486,272 @@ class ProtectedMeasurementTests(unittest.TestCase):
         self.assertTrue(evidence["snapshot_integrity"]["unchanged"])
 
     @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_drained_native_result_survives_group_cleanup_refusal(self) -> None:
+        self.workspace.mark_admitted()
+        command = [
+            sys.executable,
+            "-B",
+            "-c",
+            "import sys; print('{\"retained\":23}',flush=True); "
+            "print('retained stderr',file=sys.stderr,flush=True); sys.exit(23)",
+            "literal argument with spaces",
+        ]
+        original_stop = scratch.ScratchWorkspace._kill_child_group
+        children = []
+        diagnostics = []
+
+        def refuse_after_drain(process, *, drain=True):
+            self.assertFalse(drain)
+            children.append(process)
+            self.assertEqual(os.read(process.stdout.fileno(), 1), b"")
+            self.assertEqual(os.read(process.stderr.fileno(), 1), b"")
+            self.assertIsNone(process.returncode)
+            ps_command = ["/bin/ps", "-axo", "pgid=,stat="]
+            snapshot = f"{process.pid} Z\n{process.pid} S\n1 S\n"
+            diagnostics.append(
+                {
+                    "pgid": process.pid,
+                    "signal": signal.SIGTERM,
+                    "live_group_rows": [{"pgid": process.pid, "status": "S"}],
+                    "ps": {
+                        "command": ps_command,
+                        "returncode": 0,
+                        "stdout": snapshot,
+                        "stderr": "",
+                    },
+                }
+            )
+            with (
+                mock.patch.object(
+                    scratch.os,
+                    "killpg",
+                    side_effect=PermissionError("injected signal refusal"),
+                ),
+                mock.patch.object(
+                    scratch.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(
+                        ps_command, 0, snapshot, ""
+                    ),
+                ) as inspect,
+            ):
+                try:
+                    original_stop(process, drain=False)
+                finally:
+                    inspect.assert_called_once_with(
+                        ps_command,
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                        timeout=scratch.CHILD_GROUP_REAP_SECONDS,
+                    )
+
+        try:
+            with mock.patch.object(
+                scratch.ScratchWorkspace,
+                "_kill_child_group",
+                side_effect=refuse_after_drain,
+            ):
+                result = self.workspace.handle(
+                    TOOL_NAME, self.request(command, kind="reading")
+                )
+        finally:
+            for process in children:
+                original_stop(process, drain=False)
+        evidence = self.assert_released(result)
+        measured = evidence["measurement_result"]
+        self.assertEqual(measured["stdout"], '{"retained":23}\n')
+        self.assertEqual(measured["stderr"], "retained stderr\n")
+        self.assertEqual(measured["returncode"], 23)
+        self.assertEqual(measured["observed_returncode"], 23)
+        self.assertEqual(result["exit_code"], 23)
+        self.assertEqual(evidence["native_command"], list(children[0].args))
+        self.assertEqual(evidence["command"], command)
+        self.assertIsNone(measured["primary_error"])
+        self.assertEqual(
+            measured["cleanup_errors"],
+            [
+                {
+                    "type": "MeasurementGroupCleanupError",
+                    "message": "measurement process group could not be stopped",
+                    "diagnostic": diagnostics[0],
+                }
+            ],
+        )
+        self.assertFalse(measured["timed_out"])
+        self.assertFalse(measured["output_limit_exceeded"])
+        self.assertFalse(measured["interrupted"])
+        self.assertFalse(evidence["measurement_valid"])
+        self.assertFalse(result["measurement_valid"])
+        self.assertEqual(
+            evidence["snapshot_integrity"],
+            {"unchanged": False, "head": None, "tracked_changes": None},
+        )
+        self.assertEqual(len(children), 1)
+        self.assertEqual(children[0].returncode, 23)
+        self.assertTrue(children[0].stdout.closed)
+        self.assertTrue(children[0].stderr.closed)
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_timeout_and_partial_output_survive_group_cleanup_refusal(self) -> None:
+        self.workspace.mark_admitted()
+        command = [
+            sys.executable,
+            "-B",
+            "-c",
+            "import sys,time; print('timeout stdout',flush=True); "
+            "print('timeout stderr',file=sys.stderr,flush=True); time.sleep(60)",
+        ]
+        original_stop = scratch.ScratchWorkspace._kill_child_group
+        children = []
+
+        def refuse_after_stop(process, *, drain=True):
+            self.assertFalse(drain)
+            children.append(process)
+            original_stop(process, drain=False)
+            raise scratch.ScratchWorkspaceSafetyError(
+                "injected post-timeout cleanup refusal"
+            )
+
+        try:
+            with mock.patch.object(
+                scratch.ScratchWorkspace,
+                "_kill_child_group",
+                side_effect=refuse_after_stop,
+            ):
+                result = self.workspace.handle(
+                    TOOL_NAME, self.request(command, kind="reading", timeout=3)
+                )
+        finally:
+            for process in children:
+                original_stop(process, drain=False)
+        evidence = self.assert_released(result)
+        measured = evidence["measurement_result"]
+        self.assertEqual(measured["stdout"], "timeout stdout\n")
+        self.assertEqual(measured["stderr"], "timeout stderr\n")
+        self.assertTrue(measured["timed_out"])
+        self.assertFalse(measured["output_limit_exceeded"])
+        self.assertIsNone(measured["returncode"])
+        self.assertEqual(measured["observed_returncode"], -signal.SIGTERM)
+        self.assertEqual(measured["primary_error"]["type"], "TimeoutExpired")
+        self.assertEqual(
+            measured["cleanup_errors"],
+            [
+                {
+                    "type": "ScratchWorkspaceSafetyError",
+                    "message": "injected post-timeout cleanup refusal",
+                }
+            ],
+        )
+        self.assertEqual(evidence["native_command"], list(children[0].args))
+        self.assertFalse(evidence["measurement_valid"])
+        self.assertFalse(result["measurement_valid"])
+        self.assertEqual(len(children), 1)
+        self.assertEqual(children[0].returncode, -signal.SIGTERM)
+        self.assertTrue(children[0].stdout.closed)
+        self.assertTrue(children[0].stderr.closed)
+
+    def test_returning_previous_signal_handler_runs_after_measurement_cleanup(
+        self,
+    ) -> None:
+        workspace = scratch.ScratchWorkspace(
+            self.root, "worker:signal-order", ref=self.head
+        )
+        capture = scratch.MeasurementCapture(["fixture-child"])
+        workspace.measurement_capture = capture
+        workspace._active_measurement = mock.Mock(returncode=None)
+        order = []
+
+        def previous(received, frame):
+            self.assertEqual(received, signal.SIGTERM)
+            self.assertEqual(order, ["stop", "close"])
+            order.append("previous")
+
+        original_handler = signal.getsignal(signal.SIGTERM)
+        signal.signal(signal.SIGTERM, previous)
+        try:
+            workspace._install_signal_cleanup()
+            with (
+                mock.patch.object(
+                    workspace,
+                    "_kill_child_group",
+                    side_effect=lambda *args, **kwargs: order.append("stop"),
+                ),
+                mock.patch.object(
+                    workspace, "close", side_effect=lambda: order.append("close")
+                ),
+            ):
+                signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            self.assertIs(signal.getsignal(signal.SIGTERM), previous)
+        finally:
+            workspace._restore_signal_cleanup()
+            signal.signal(signal.SIGTERM, original_handler)
+        self.assertEqual(order, ["stop", "close", "previous"])
+        self.assertIsNone(workspace._active_measurement)
+        self.assertIsInstance(capture.primary_error, SystemExit)
+        self.assertEqual(capture.primary_error.code, 128 + signal.SIGTERM)
+        self.assertEqual(capture.cleanup_errors, [])
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
+    def test_output_limit_retains_prefix_and_primary_when_cleanup_also_fails(
+        self,
+    ) -> None:
+        self.workspace.mark_admitted()
+        command = [
+            sys.executable,
+            "-B",
+            "-c",
+            "import os,time; os.write(1,b'bounded-prefix-'+b'x'*4096); time.sleep(60)",
+        ]
+        original_stop = scratch.ScratchWorkspace._kill_child_group
+        children = []
+
+        def refuse(process, *, drain=True):
+            self.assertFalse(drain)
+            children.append(process)
+            raise scratch.ScratchWorkspaceSafetyError(
+                "cleanup refused before exit observation"
+            )
+
+        try:
+            with mock.patch.object(
+                scratch.ScratchWorkspace, "_kill_child_group", side_effect=refuse
+            ):
+                result = self.workspace.handle(
+                    TOOL_NAME,
+                    self.request(command, kind="reading", max_output_bytes=64),
+                )
+        finally:
+            for process in children:
+                original_stop(process, drain=False)
+        evidence = self.assert_released(result)
+        measured = evidence["measurement_result"]
+        self.assertEqual(measured["stdout"], "bounded-prefix-" + "x" * 49)
+        self.assertEqual(measured["stderr"], "")
+        self.assertIsNone(measured["returncode"])
+        self.assertIsNone(measured["observed_returncode"])
+        self.assertFalse(measured["timed_out"])
+        self.assertTrue(measured["output_limit_exceeded"])
+        self.assertEqual(
+            measured["primary_error"]["type"], "MeasurementOutputLimitError"
+        )
+        self.assertEqual(
+            measured["cleanup_errors"],
+            [
+                {
+                    "type": "ScratchWorkspaceSafetyError",
+                    "message": "cleanup refused before exit observation",
+                }
+            ],
+        )
+        self.assertFalse(evidence["measurement_valid"])
+        self.assertEqual(evidence["native_command"], list(children[0].args))
+        self.assertEqual(len(children), 1)
+        self.assertEqual(children[0].returncode, -signal.SIGTERM)
+        self.assertTrue(children[0].stdout.closed)
+        self.assertTrue(children[0].stderr.closed)
+
+    @unittest.skipUnless(sys.platform == "darwin", "actual macOS sandbox required")
     def test_signal_termination_is_interrupted_invalid_evidence(self) -> None:
         self.workspace.mark_admitted()
         for termination in (signal.SIGTERM, signal.SIGKILL):
@@ -636,6 +902,8 @@ class ProtectedMeasurementTests(unittest.TestCase):
             "-B",
             "-c",
             "import os,time; from pathlib import Path; "
+            "import sys; print('interrupted stdout',flush=True); "
+            "print('interrupted stderr',file=sys.stderr,flush=True); "
             "Path('measurement-ready').write_text(str(os.getpid())); time.sleep(60)",
         ]
         evidence_directory = self.base / "interrupted-evidence"
@@ -706,6 +974,18 @@ class ProtectedMeasurementTests(unittest.TestCase):
         evidence = json.loads(records[0].read_text())
         self.assertTrue(evidence["measurement_result"]["interrupted"])
         self.assertIsNone(evidence["measurement_result"]["returncode"])
+        self.assertEqual(
+            evidence["measurement_result"]["stdout"], "interrupted stdout\n"
+        )
+        self.assertEqual(
+            evidence["measurement_result"]["stderr"], "interrupted stderr\n"
+        )
+        self.assertEqual(
+            evidence["measurement_result"]["primary_error"]["type"], "SystemExit"
+        )
+        self.assertEqual(
+            evidence["measurement_result"]["observed_returncode"], -signal.SIGTERM
+        )
         self.assertFalse(evidence["measurement_valid"])
         self.assertTrue(evidence["owner_closeout"]["clean"])
         self.assertEqual(evidence["owner_closeout"]["path"], str(worktree))

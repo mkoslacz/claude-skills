@@ -27,6 +27,13 @@ class InterruptedMeasurement(BaseException):
         super().__init__(str(cause))
 
 
+def _error_record(error: BaseException) -> dict[str, Any]:
+    record: dict[str, Any] = {"type": type(error).__name__, "message": str(error)}
+    if isinstance(error, scratch.MeasurementGroupCleanupError):
+        record["diagnostic"] = error.diagnostic
+    return record
+
+
 def run_measurement(
     *,
     root: Path,
@@ -55,11 +62,14 @@ def run_measurement(
     started = time.monotonic()
     result: dict[str, Any] = {
         "returncode": None,
+        "observed_returncode": None,
         "stdout": "",
         "stderr": "",
         "timed_out": False,
         "output_limit_exceeded": False,
         "interrupted": False,
+        "primary_error": None,
+        "cleanup_errors": [],
     }
     integrity: dict[str, Any] = {
         "unchanged": False,
@@ -69,6 +79,7 @@ def run_measurement(
     errors: list[str] = []
     native_command: list[str] | None = None
     interruption: KeyboardInterrupt | SystemExit | None = None
+    caught: BaseException | None = None
     # Validate availability before allocation, just as the probe route does.
     sandbox = None
     try:
@@ -91,9 +102,6 @@ def run_measurement(
                 stdout=completed.stdout,
                 stderr=completed.stderr,
             )
-            if completed.returncode < 0:
-                result["interrupted"] = True
-                errors.append("MEASUREMENT_INTERRUPTED_BY_SIGNAL")
             path = workspace.checkout_path
             head = scratch._run_git(path, ["rev-parse", "HEAD"]).stdout.strip()
             changed = scratch._run_git(
@@ -107,27 +115,10 @@ def run_measurement(
             if not integrity["unchanged"]:
                 errors.append("MEASUREMENT_TRACKED_INPUTS_CHANGED")
     except (Exception, KeyboardInterrupt, SystemExit) as error:
+        caught = error
         if isinstance(error, (KeyboardInterrupt, SystemExit)):
             interruption = error
             result["interrupted"] = True
-        cause = error.__cause__
-        bounded = cause if isinstance(cause, subprocess.TimeoutExpired) else error
-        if isinstance(
-            bounded, (subprocess.TimeoutExpired, scratch.MeasurementOutputLimitError)
-        ):
-            if isinstance(bounded, subprocess.TimeoutExpired):
-                native_command = list(bounded.cmd)
-            else:
-                native_command = list(bounded.command)
-            result.update(
-                stdout=bounded.output or "",
-                stderr=bounded.stderr or "",
-                timed_out=isinstance(bounded, subprocess.TimeoutExpired),
-                output_limit_exceeded=isinstance(
-                    bounded, scratch.MeasurementOutputLimitError
-                ),
-            )
-        errors.append(f"{type(error).__name__}: {error}")
     finally:
         # Signal/exception cleanup is also owned by ScratchWorkspace.__exit__.
         # An ambiguous release remains an explicit failure, never a clean claim.
@@ -135,6 +126,44 @@ def run_measurement(
             workspace.close()
         except Exception as error:
             errors.append(f"measurement cleanup: {type(error).__name__}: {error}")
+            if workspace.measurement_capture is not None:
+                workspace.measurement_capture.cleanup_errors.append(error)
+    capture = workspace.measurement_capture
+    if capture is not None:
+        native_command = capture.command
+        primary = capture.primary_error
+        result.update(
+            returncode=capture.returncode,
+            observed_returncode=capture.observed_returncode,
+            stdout=capture.stdout,
+            stderr=capture.stderr,
+            timed_out=isinstance(primary, subprocess.TimeoutExpired),
+            output_limit_exceeded=isinstance(
+                primary, scratch.MeasurementOutputLimitError
+            ),
+            primary_error=_error_record(primary) if primary is not None else None,
+            cleanup_errors=[_error_record(error) for error in capture.cleanup_errors],
+        )
+        if isinstance(primary, (KeyboardInterrupt, SystemExit)):
+            interruption = primary
+            result["interrupted"] = True
+        if capture.returncode is not None and capture.returncode < 0:
+            result["interrupted"] = True
+            errors.append("MEASUREMENT_INTERRUPTED_BY_SIGNAL")
+        if primary is not None:
+            errors.append(f"{type(primary).__name__}: {primary}")
+        errors.extend(
+            f"measurement cleanup: {type(error).__name__}: {error}"
+            for error in capture.cleanup_errors
+        )
+        if caught is primary or any(
+            caught is error for error in capture.cleanup_errors
+        ):
+            caught = None
+    if caught is not None:
+        errors.append(f"{type(caught).__name__}: {caught}")
+        if result["primary_error"] is None:
+            result["primary_error"] = _error_record(caught)
     try:
         closeout = scratch._owner_closeout(workspace)
     except scratch.ScratchWorkspaceError as error:
