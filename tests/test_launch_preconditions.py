@@ -1090,6 +1090,47 @@ class CardlessRungTests(unittest.TestCase):
         self.assertEqual(low["arguments"]["model"], "claude-opus-5-5")
         self.assertEqual(low["arguments"]["effort"], "xhigh")
 
+    def test_model_only_judgment_uses_agent_alias_without_lowering_its_effort(
+        self,
+    ) -> None:
+        # Claude Code 2.1.283 AgentInput.model is an alias enum; Workflow's
+        # effort-carrying agent() accepts a full model identifier instead.
+        model, effort = _claude_combination(_live_contract(), "standard", 1)
+        for task_class, variant in (
+            ("planning", ("--variant", "default")),
+            ("semantic review", ()),
+        ):
+            with self.subTest(task_class=task_class):
+                record = self.resolve(
+                    task_class, "model", "--session-effort", effort, *variant
+                )
+                self.assertEqual(record["authority"], "final")
+                self.assertEqual(record["arguments"], {"model": "opus"})
+                self.assertEqual(record["resolved"], {"model": model, "effort": effort})
+                self.assertEqual(record["actual_pair"], record["resolved"])
+                self.assertEqual(record["inherited_effort"], effort)
+                self.assertEqual(record["actual_equals"], ["standard/promoted"])
+                workflow = self.resolve(task_class, "model,effort", *variant)
+                self.assertEqual(workflow["arguments"], record["resolved"])
+                for extra in ((), ("--accept-uplift", "cheaper")):
+                    with self.subTest(extra=extra):
+                        self.assertEqual(
+                            self.refuse(
+                                task_class,
+                                "model",
+                                "--session-effort",
+                                "low",
+                                *variant,
+                                *extra,
+                            ),
+                            f"RUNG_EFFORT_INHERITED: {task_class!r} resolves to "
+                            f"standard/promoted {model}/{effort}, but a model-only "
+                            f"call inherits the session effort: actual {model}/low "
+                            "is no calibrated rung, so it may be above or below the "
+                            "route, and a `final` route never runs below itself; "
+                            "launch on a call carrying the effort",
+                        )
+
     def test_unavailable_judgment_model_refuses_while_cheap_evidence_still_resolves(
         self,
     ) -> None:

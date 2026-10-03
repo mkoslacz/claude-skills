@@ -2405,9 +2405,11 @@ def resolve_cardless_rung(
             f"{arm.model!r} is not a canonical Claude runtime identifier",
         ) from error
     carries_effort = selectors == "model,effort"
-    # Protected admission binds the exact calibrated model; an alias could move
-    # independently of the floor between resolution and the native launch.
-    arguments = {"model": arm.model if authority == "final" else alias}
+    # Workflow can bind the exact model and effort for protected admission.
+    # Model-only Agent accepts tier aliases; its inherited effort is checked below.
+    arguments = {
+        "model": arm.model if authority == "final" and carries_effort else alias
+    }
     if arm.effort is not None and carries_effort:
         arguments["effort"] = arm.effort
     record: dict[str, Any] = {
