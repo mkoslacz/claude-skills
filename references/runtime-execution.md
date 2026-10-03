@@ -483,7 +483,7 @@ Never copy its recovery literal here.
 
 The **orchestrating runtime** hosts coordination, planning, integration and independent verification.
 The **execution runtime** implements a card. By default they are the same; `codex exec` is the
-measured alternative executor. Step 1 detects only the orchestrating runtime.
+measured alternative executor. Step 1 detects the orchestrating runtime and nothing else.
 
 Nothing here weakens the routing already in force. `## Task-class routing policy` gives
 `implementation` `advisory` authority with "verification closes", and `## Protected independent

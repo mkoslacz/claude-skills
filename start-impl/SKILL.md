@@ -37,7 +37,7 @@ Read `references/untrusted-content.md` before the first read of content you did 
 
 ## Delegated execution
 
-A delegate implements cards. Judgment owners follow
+A delegate implements cards. Planning, integration and gate judgment owners follow
 `references/runtime-execution.md` → `## Independent judgment routing`. An independent verifier
 reviews the work. Task class pins `--sandbox read-only` for questions/probes and
 `--sandbox workspace-write` for artifact production; neither admits the widest sandbox
