@@ -247,6 +247,9 @@ scratch inventory and execution, and require complete TAP summaries with every u
   profiles, workspace/recovery mechanics, retry rungs, and fail-closed fallback are owned solely by
   `references/runtime-execution.md`. Top-level entrypoints remain neutral pointers; live adapter
   enumeration wins, and no vendor/model/effort or retry matrix is duplicated here.
+- The coordinator may use a cheaper model; `runtime-execution.md`'s independent judgment route
+  selects same-runtime planning, review and verdict owners. Original requirements reach those
+  owners unchanged. Current launch checks apply that floor without rewriting historical evidence.
 - A Review Cycle owns one stable Goal package: exact Goal doc, First guide, Parent cycle, severity
   floor, and Start profile. The first guide and every IV/EFF/full replacement guide plus its
   implementation and verification reports copy that identity; a parent plan need not pre-name

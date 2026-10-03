@@ -482,12 +482,22 @@ class ExplicitLaunchSelectorTests(unittest.TestCase):
         # accepted_model refusal admission already gives.
         import json
 
+        from tools.launch_preconditions import resolve_cardless_rung
         from tools.protected_runtime_record import preflight_launch
 
-        runtime = collapsed(text("references/runtime-execution.md"))
+        contract = text("references/runtime-execution.md")
+        runtime = collapsed(contract)
         documented = re.search(r"`(\{\"launch_calls\": .*?\]\}\]\})`", runtime)
         assert documented is not None
         inventory = json.loads(documented[1])
+        call = inventory["launch_calls"][0]
+        resolution = resolve_cardless_rung(
+            contract,
+            task_class="semantic review",
+            runtime=call["runtime"],
+            selectors="model,effort",
+        )
+        call["parameters"] = resolution["resolved"]
         self.assertEqual("ready", preflight_launch(inventory)["status"])
         del inventory["launch_calls"][0]["parameters"]
         blocked = preflight_launch(inventory)

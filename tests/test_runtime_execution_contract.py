@@ -4335,6 +4335,7 @@ OPTIMIZATION_SHADOW_FRAGMENTS = (
     "Even a passing protected observation does not cut over the current default",
 )
 TASK_CLASSES = (
+    "coordination",
     "planning",
     "implementation",
     "mechanical evidence gathering",
@@ -4383,9 +4384,10 @@ def task_class_policy_defects(text: str) -> list[str]:
         defects.append("task-class table header is not canonical")
     names = tuple(row[0] for row in rows if len(row) == 2)
     if names != TASK_CLASSES:
-        defects.append("task-class rows are not the exact ordered eight-class set")
+        defects.append("task-class rows are not the exact ordered class set")
     cells = {row[0]: row[1] for row in rows if len(row) == 2}
     requirements = {
+        "coordination": ("`standard/default`", "`advisory`"),
         "planning": ("`standard/promoted`", "`final`", "`high`"),
         "implementation": ("card route", "`advisory`", "verification closes"),
         "mechanical evidence gathering": ("`economy`", "`evidence-only`"),
@@ -4408,7 +4410,7 @@ def task_class_policy_defects(text: str) -> list[str]:
         "synthesis/integration": (
             "`standard/promoted`",
             "`final`",
-            "preserve stronger parent/input",
+            "preserve stronger judged/input",
         ),
         "gates": (
             "economy runner",
@@ -4424,7 +4426,7 @@ def task_class_policy_defects(text: str) -> list[str]:
             if fragment not in cell
         )
     policy_fragments = (
-        "Never downshift a stronger parent/judged rung.",
+        "Never downshift a stronger judged rung.",
         "Economy never signs `clean`, `verified`, `achieved`, security, lifecycle "
         "closure, synthesis, or gate meaning.",
         "Duration/price never select a tier.",
@@ -4916,14 +4918,18 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                 self.assertIn("`standard/promoted`", cells[task_class])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_economy_cannot_become_a_protected_verdict_owner(self) -> None:
+    def test_coordination_and_evidence_cannot_become_protected_verdict_owners(
+        self,
+    ) -> None:
         reference = self.reference()
-        mutated = reference.replace(
-            "`economy`, `evidence-only`",
-            "`economy`, `final`",
-            1,
-        )
-        self.assertNotEqual(task_class_policy_defects(mutated), [])
+        for before, after in (
+            ("`standard/default`, `advisory`", "`standard/default`, `final`"),
+            ("`economy`, `evidence-only`", "`economy`, `final`"),
+        ):
+            with self.subTest(route=before):
+                mutated = reference.replace(before, after, 1)
+                self.assertNotEqual(mutated, reference)
+                self.assertNotEqual(task_class_policy_defects(mutated), [])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_wall_clock_waits_do_not_change_the_reasoning_floor(self) -> None:

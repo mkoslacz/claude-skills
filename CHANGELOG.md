@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [15.4.0] - 2026-10-03
+
+### Changed
+- Separate cheaper cycle coordination from planning, review, synthesis and final judgments.
+  Judgment owners receive original requirements and evidence; each new protected launch resolves
+  its own model and effort at the runtime's independent floor, regardless of the coordinator.
+- Preserve implementation tiering and historical evidence. New Codex judgment launches use the
+  Astra rung; Claude judgment launches retain the promoted Opus floor. Native and CLI dispatch
+  reject missing or weaker judgment coordinates before launching.
+
 ## [15.3.0] - 2026-09-25
 
 Evidence for every item: the

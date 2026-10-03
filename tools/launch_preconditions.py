@@ -46,7 +46,7 @@ import sys
 import tempfile
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -67,6 +67,10 @@ _ADVISORY_SECTION = re.compile(
 )
 _DELEGATED_CALIBRATION_SECTION = re.compile(
     r"^### Delegated Codex CLI calibration\b.*?(?=^### |^## |\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+_JUDGMENT_ROUTING_SECTION = re.compile(
+    r"^## Independent judgment routing[ \t]*$.*?(?=^## |\Z)",
     re.MULTILINE | re.DOTALL,
 )
 _MODEL_AT_EFFORT = re.compile(r"^\s*([A-Z][A-Za-z0-9.-]*)\s+at\b")
@@ -186,6 +190,73 @@ def _markdown_cells(line: str) -> tuple[str, ...] | None:
     if not stripped.startswith("|") or not stripped.endswith("|"):
         return None
     return tuple(cell.strip() for cell in stripped[1:-1].split("|"))
+
+
+def resolve_judgment_route(
+    runtime: str,
+    tier: str,
+    profile: str,
+    contract: str | None = None,
+) -> tuple[str, str]:
+    """Apply the independent judgment floor without inheriting a parent model.
+
+    Both the task's required rung and the runtime's Markdown floor constrain the
+    result. This resolves only protected judgment; implementation and mechanical
+    execution keep their own routes and never call this function.
+    """
+
+    def refuse(detail: str) -> ValueError:
+        return ValueError(f"JUDGMENT_ROUTE_UNRESOLVED: {detail}")
+
+    runtime = "claude-code" if runtime == "claude" else runtime
+    runtimes = {"claude-code", "codex"}
+    tiers = ("standard", "high")
+    profiles = ("default", "promoted")
+    if runtime not in runtimes or tier not in tiers or profile not in profiles:
+        raise refuse(f"invalid protected route {runtime!r} {tier!r}/{profile!r}")
+    if contract is None:
+        try:
+            contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
+        except OSError as error:
+            raise refuse("runtime contract is unreadable") from error
+    sections = _JUDGMENT_ROUTING_SECTION.findall(contract)
+    if len(sections) != 1:
+        raise refuse("runtime contract has no unique independent judgment section")
+    rows = [
+        cells
+        for line in sections[0].splitlines()
+        if (cells := _markdown_cells(line)) is not None
+    ]
+    if (
+        len(rows) < 2
+        or rows[0] != ("Runtime", "Minimum tier", "Minimum profile")
+        or len(rows[1]) != 3
+        or any(re.fullmatch(r":?-{3,}:?", cell) is None for cell in rows[1])
+    ):
+        raise refuse("independent judgment table header is invalid")
+    floors: dict[str, tuple[str, str]] = {}
+    for row in rows[2:]:
+        if len(row) != 3 or any(
+            re.fullmatch(r"`[a-z][a-z-]*`", cell) is None for cell in row
+        ):
+            raise refuse("independent judgment table row is invalid")
+        name, minimum_tier, minimum_profile = (cell[1:-1] for cell in row)
+        if (
+            name not in runtimes
+            or name in floors
+            or minimum_tier not in tiers
+            or minimum_profile not in profiles
+            or (minimum_tier, minimum_profile) == ("standard", "default")
+        ):
+            raise refuse("independent judgment table floor is invalid or ambiguous")
+        floors[name] = (minimum_tier, minimum_profile)
+    if floors.keys() != runtimes:
+        raise refuse("independent judgment table must name each runtime once")
+    return max(
+        (tier, profile),
+        floors[runtime],
+        key=lambda route: (tiers.index(route[0]), profiles.index(route[1])),
+    )
 
 
 def _calibration_model_ids(contract: str) -> tuple[str, ...]:
@@ -2217,6 +2288,11 @@ def resolve_cardless_rung(
         )
     routes = _task_class_routes(contract, task_class)
     route = _select_route(task_class, routes, variant)
+    if route.authority == "final":
+        tier, profile = resolve_judgment_route(
+            runtime, route.tier, route.profile, contract
+        )
+        route = replace(route, tier=tier, profile=profile)
     tier, profile, authority = route.tier, route.profile, route.authority
     chosen = (
         {"variant": route.variant, **({"condition": route.when} if route.when else {})}
@@ -2329,7 +2405,9 @@ def resolve_cardless_rung(
             f"{arm.model!r} is not a canonical Claude runtime identifier",
         ) from error
     carries_effort = selectors == "model,effort"
-    arguments = {"model": alias}
+    # Protected admission binds the exact calibrated model; an alias could move
+    # independently of the floor between resolution and the native launch.
+    arguments = {"model": arm.model if authority == "final" else alias}
     if arm.effort is not None and carries_effort:
         arguments["effort"] = arm.effort
     record: dict[str, Any] = {

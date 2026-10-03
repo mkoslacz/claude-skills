@@ -732,6 +732,43 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
                 subject._resolved_pair(metadata, promoted),
             )
 
+    def test_codex_terminal_uses_astra_for_both_package_profiles(self):
+        from tests.test_launch_preconditions import model_catalogue_fixture
+
+        metadata = json.loads(self.context.read_text())
+        Path(metadata["catalogue"]).write_text(json.dumps(model_catalogue_fixture()))
+        for profile in ("default", "promoted"):
+            with self.subTest(profile=profile):
+                machine = SimpleNamespace(
+                    terminal_package_context=SimpleNamespace(start_profile=profile)
+                )
+                model, effort = subject._resolved_pair(metadata, machine)
+                self.assertEqual("gpt-6-astra", model)
+                self.assertEqual("ultra", effort)
+
+    def test_historical_sol_terminal_remains_collectable_without_rewriting_evidence(
+        self,
+    ):
+        from tools import protected_codex
+
+        def old_floor(runtime, tier, profile, contract=None):
+            return tier, profile
+
+        with (
+            patch.object(subject, "resolve_judgment_route", old_floor),
+            patch.object(protected_codex, "resolve_judgment_route", old_floor),
+        ):
+            first, _ = self.dispatch()
+        metadata = json.loads(self.context.read_text())
+        self.assertEqual(
+            "gpt-6-sol", metadata["protected_dispatch"]["envelope"]["model"]
+        )
+        record = Path(metadata["record"])
+        original = record.read_bytes(), self.output.read_bytes()
+        second = subject.collect(self.context)
+        self.assertEqual(first["owner"], second["owner"])
+        self.assertEqual(original, (record.read_bytes(), self.output.read_bytes()))
+
     def test_actual_public_native_launch_collect_commit_and_resume_bound(self):
         result, server = self.dispatch()
         self.assertFalse(result["product_success"])

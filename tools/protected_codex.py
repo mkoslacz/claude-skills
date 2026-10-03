@@ -18,6 +18,7 @@ from tools.launch_preconditions import (
     record_launch,
     require_protected_launch_context,
     resolve_codex_pair,
+    resolve_judgment_route,
 )
 from tools.protected_runtime_record import produce_record
 
@@ -243,9 +244,7 @@ def protected_pair(
     profile = envelope.get("start_profile", "default")
     if tier not in {"standard", "high"} or profile not in {"default", "promoted"}:
         raise ValueError("PROTECTED_REASONING_FLOOR_INVALID")
-    floor: tuple[str, str] = (
-        ("standard", "promoted") if tier == "standard" else (str(tier), str(profile))
-    )
+    floor = resolve_judgment_route("codex", str(tier), str(profile))
     if supplied is None:
         return resolve_codex_pair(*floor, catalogue)
     # Availability is checked for the requested pair itself, never replaced by

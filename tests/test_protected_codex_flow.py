@@ -49,7 +49,7 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
             "--cd",
             str(self.root),
             "--model",
-            "gpt-6-sol",
+            "gpt-6-astra",
             "--effort",
             "ultra",
             "--log",
@@ -101,7 +101,7 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
         )
         self.assertEqual(
             {
-                "resolved_model": "gpt-6-sol",
+                "resolved_model": "gpt-6-astra",
                 "resolved_effort": "ultra",
                 "expected_base": self.metadata["protected_dispatch"]["expected_base"],
                 "no_history_run_id": "thread-fixture",
@@ -252,7 +252,7 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         self.assertFalse((self.binary.parent / "fresh-messages.jsonl").exists())
 
     def test_unavailable_required_pair_starts_no_thread(self):
-        self.args[self.args.index("gpt-6-sol")] = "gpt-missing"
+        self.args[self.args.index("gpt-6-astra")] = "gpt-missing"
         code, _, stderr = self.launch()
         self.assertEqual(1, code)
         failure = stderr.removeprefix("delegated thread blocked: ").partition(":")[0]
@@ -266,6 +266,60 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         self.assertEqual(
             [row for row in messages if row.get("method") == "thread/start"], []
         )
+        self.assertFalse(Path(self.metadata["calls"]).exists())
+
+    def test_automatic_judgment_owner_ignores_the_lower_requested_floor(self):
+        envelope = self.metadata["protected_dispatch"]["envelope"]
+        envelope.update(reasoning_tier="standard", start_profile="promoted")
+        self.context.write_text(json.dumps(self.metadata))
+        for flag in ("--model", "--effort"):
+            index = self.args.index(flag)
+            del self.args[index : index + 2]
+        code, stdout, stderr = self.launch()
+        self.assertEqual(0, code, stderr)
+        evidence = Path(json.loads(stdout.splitlines()[-1])["protected_evidence"])
+        admission = json.loads((evidence / "admission.json").read_text())
+        self.assertEqual("gpt-6-astra", admission["verifier_resolved_model"])
+        self.assertEqual("ultra", admission["verifier_resolved_effort"])
+
+    def test_explicit_sol_cannot_lower_the_judgment_floor(self):
+        self.args[self.args.index("gpt-6-astra")] = "gpt-6-sol"
+        code, _, stderr = self.launch()
+        self.assertEqual(1, code)
+        self.assertIn("PROTECTED_REASONING_FLOOR", stderr)
+        messages = (self.binary.parent / "fresh-messages.jsonl").read_text()
+        self.assertNotIn('"method": "thread/start"', messages)
+        self.assertFalse(Path(self.metadata["calls"]).exists())
+
+    def test_missing_astra_does_not_fall_back_to_available_sol(self):
+        pages = self.directory / "without-astra.json"
+        pages.write_text(
+            json.dumps(
+                [
+                    {
+                        "data": [
+                            {
+                                "model": "gpt-6-sol",
+                                "supportedReasoningEfforts": [
+                                    {"reasoningEffort": "ultra"}
+                                ],
+                            }
+                        ],
+                        "nextCursor": None,
+                    }
+                ]
+            )
+        )
+        for flag in ("--model", "--effort"):
+            index = self.args.index(flag)
+            del self.args[index : index + 2]
+        with patch.dict(os.environ, {"CODEX_FIXTURE_PAGES": str(pages)}):
+            code, _, stderr = self.launch()
+        self.assertEqual(1, code)
+        self.assertIn("DELEGATED_PAIR_UNRESOLVED", stderr)
+        self.assertIn("gpt-6-astra", stderr)
+        messages = (self.binary.parent / "fresh-messages.jsonl").read_text()
+        self.assertNotIn('"method": "thread/start"', messages)
         self.assertFalse(Path(self.metadata["calls"]).exists())
 
     def test_broker_refuses_cross_thread_and_caller_admission_objects(self):
@@ -312,7 +366,9 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
             "nextCursor": None,
         }
         with self.assertRaisesRegex(ValueError, "PAIR_INCOMPLETE"):
-            protected_codex.protected_pair(self.metadata, catalogue, "gpt-6-sol", None)
+            protected_codex.protected_pair(
+                self.metadata, catalogue, "gpt-6-astra", None
+            )
         with self.assertRaisesRegex(ValueError, "REASONING_FLOOR"):
             protected_codex.protected_pair(
                 self.metadata, catalogue, "gpt-6-luna", "max"

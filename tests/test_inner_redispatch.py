@@ -1005,7 +1005,8 @@ class InnerRedispatchTests(RedispatchFixture):
                     "id": "native-hunt",
                     "selected": True,
                     "command": ["agent"],
-                    "selectors": {"model": "explicit", "effort": "high"},
+                    "runtime": "claude-code",
+                    "selectors": {"model": "claude-opus-5-5", "effort": "max"},
                     "proves": list(REQUIRED_COORDINATES),
                 }
             ],
@@ -1091,7 +1092,8 @@ class InnerRedispatchTests(RedispatchFixture):
                     "id": "native-hunt",
                     "selected": True,
                     "command": ["agent"],
-                    "selectors": {"model": "explicit", "effort": "high"},
+                    "runtime": "claude-code",
+                    "selectors": {"model": "claude-opus-5-5", "effort": "max"},
                     "proves": list(REQUIRED_COORDINATES),
                 }
             ],
@@ -1151,7 +1153,8 @@ class InnerRedispatchTests(RedispatchFixture):
                         "id": "native",
                         "selected": True,
                         "command": ["agent"],
-                        "selectors": {"model": "explicit", "effort": "high"},
+                        "runtime": "claude-code",
+                        "selectors": {"model": "claude-opus-5-5", "effort": "max"},
                         "proves": list(REQUIRED_COORDINATES),
                     }
                 ],
@@ -1231,7 +1234,8 @@ class HuntBriefLaunchTests(RedispatchFixture):
                     "id": "native-hunt",
                     "selected": True,
                     "command": ["agent"],
-                    "selectors": {"model": "explicit", "effort": "high"},
+                    "runtime": "claude-code",
+                    "selectors": {"model": "claude-opus-5-5", "effort": "max"},
                     "proves": list(REQUIRED_COORDINATES),
                 }
             ],

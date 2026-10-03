@@ -23,8 +23,10 @@ from typing import Any
 from tools import context_packet, report_preflight, round_close, round_evidence
 from tools.launch_preconditions import (
     RUNTIME_EXECUTION_CONTRACT,
+    advisory_claude_column,
     require_protected_launch_context,
     resolve_codex_pair,
+    resolve_judgment_route,
 )
 from tools.protected_runtime_record import (
     ADAPTERS,
@@ -597,37 +599,51 @@ def instruction(
     )
 
 
-def _resolved_pair(metadata: dict[str, Any], machine: Any) -> tuple[str, str]:
+def _resolved_pair(
+    metadata: dict[str, Any], machine: Any, *, route: tuple[str, str] | None = None
+) -> tuple[str, str]:
+    """Resolve new launches at the judgment floor; explicit routes read old launches."""
     profile = machine.terminal_package_context.start_profile
     tier = "standard" if profile == "promoted" else "high"
     runtime = round_evidence.registered_runtime(metadata["execution_runtime"])
+    contract = RUNTIME_EXECUTION_CONTRACT.read_text()
+    tier, profile = route or resolve_judgment_route(
+        "codex" if runtime.runtime_family == "codex" else "claude-code",
+        tier,
+        profile,
+        contract=contract,
+    )
     if runtime.runtime_family == "codex":
         return resolve_codex_pair(
-            tier, profile, json.loads(Path(metadata["catalogue"]).read_text())
+            tier,
+            profile,
+            json.loads(Path(metadata["catalogue"]).read_text()),
+            contract=contract,
         )
-    # Only the two terminal floors are needed. Read their existing advisory
-    # cells, including the explicit canonical ID; never maintain an alias map.
-    contract = RUNTIME_EXECUTION_CONTRACT.read_text()
-    cells = {}
-    for line in contract.splitlines():
-        match = re.match(r"^\| `(high|standard)` \| (.*?) \|", line)
-        if match:
-            if match[1] in cells:
-                raise ValueError("terminal owner: ambiguous Claude advisory floor")
-            cells[match[1]] = match[2]
-    high = re.fullmatch(
-        r"(.+?) at `([^`]+)` .*?`(claude-[a-z]+-\d+(?:-\d+)*)`.*",
-        cells.get("high", "").split(" or ")[0],
-    )
-    if high is None:
+    rungs = advisory_claude_column(contract).get(tier, ())
+    index = 1 if profile == "promoted" else 0
+    if len(rungs) <= index or not rungs[index]:
         raise ValueError("terminal owner: unreadable Claude advisory floor")
-    if profile == "default":
-        return high[3], high[2]
-    arms = cells.get("standard", "").split("→")
-    promoted = re.match(r"\s*(.+?) at `([^`]+)`", arms[-1])
-    if len(arms) != 2 or promoted is None or promoted[1] != high[1]:
-        raise ValueError("terminal owner: unreadable promoted Claude floor")
-    return high[3], promoted[2]
+    arm = rungs[index][0]
+    if arm is None or arm.effort is None:
+        raise ValueError("terminal owner: unreadable Claude advisory floor")
+    return arm.model, arm.effort
+
+
+def _launched_pair_allowed(
+    metadata: dict[str, Any], machine: Any, pair: tuple[str, str]
+) -> bool:
+    """Read retained owners at their original floor, without applying new policy."""
+    profile = machine.terminal_package_context.start_profile
+    routes = [("standard", "promoted"), ("high", "default"), ("high", "promoted")]
+    minimum = ("standard", profile) if profile == "promoted" else ("high", profile)
+    for route in routes[routes.index(minimum) :]:
+        try:
+            if pair == _resolved_pair(metadata, machine, route=route):
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def _bootstrap_commands(request: dict[str, Any]) -> dict[str, str]:
@@ -1505,11 +1521,10 @@ def collect(context: Path) -> dict[str, Any]:
         if machine.terminal_package_context.start_profile == "promoted"
         else "high"
     )
-    pair = _resolved_pair(metadata, machine)
-    if (native["accepted_model"], native["accepted_effort"]) != pair or (
-        envelope["model"],
-        envelope["effort"],
-    ) != pair:
+    pair = (envelope["model"], envelope["effort"])
+    if (native["accepted_model"], native["accepted_effort"]) != pair or not (
+        _launched_pair_allowed(metadata, machine, pair)
+    ):
         raise ValueError(
             "terminal owner: native owner does not meet the protected reasoning floor"
         )

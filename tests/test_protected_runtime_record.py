@@ -407,7 +407,8 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     "id": "fresh-verifier",
                     "selected": True,
                     "command": ["verifier", "--model", "explicit", "--effort", "high"],
-                    "selectors": {"model": "accepted-model", "effort": "high"},
+                    "runtime": "claude-code",
+                    "selectors": {"model": "claude-opus-5-5", "effort": "xhigh"},
                     "proves": sorted(proves),
                 }
             ]
@@ -492,6 +493,128 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         result = preflight_launch(inventory)
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(result["handoff"]["launch_performed"], False)
+
+    def test_native_codex_judgment_uses_live_capabilities_and_refuses_weaker_pairs(
+        self,
+    ):
+        from tools import codex_native
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            parent = root / "parent.jsonl"
+            parent.write_text(
+                json.dumps(
+                    {"type": "session_meta", "payload": {"id": "cheap-coordinator"}}
+                )
+                + "\n"
+            )
+            children = root / "children"
+            children.mkdir()
+            catalogue = root / "capabilities.json"
+            capabilities = {
+                "schema": codex_native.SCHEMA,
+                "tool": codex_native.TOOL,
+                "selectors": ["model", "reasoning_effort"],
+                "fork_turns": "none",
+                "evidence": "parent-call-and-child-rollout",
+                "parent_record": str(parent),
+                "child_records": str(children),
+                "models": {
+                    "gpt-6-astra": ["high", "ultra"],
+                    "gpt-6-sol": ["high", "ultra"],
+                },
+            }
+            catalogue.write_text(json.dumps(capabilities))
+            inventory = self.inventory()
+            call = inventory["launch_calls"][0]  # type: ignore[index]
+            call.update(runtime="codex", catalogue=str(catalogue))
+            launches = []
+            for model, effort, accepted in (
+                ("gpt-6-astra", "ultra", True),
+                ("gpt-6-sol", "ultra", False),
+                ("gpt-6-astra", "high", False),
+            ):
+                with self.subTest(model=model, effort=effort):
+                    call["selectors"] = {"model": model, "effort": effort}
+                    if accepted:
+                        result = preflight_and_launch(inventory, launches.append)
+                        self.assertEqual("ready", result["status"])
+                    else:
+                        with self.assertRaisesRegex(
+                            ProtectedAdmissionError, "required floor"
+                        ):
+                            preflight_and_launch(inventory, launches.append)
+                    self.assertEqual(1, len(launches))
+            call["selectors"] = {"model": "gpt-6-astra", "effort": "ultra"}
+            del capabilities["models"]["gpt-6-astra"]
+            catalogue.write_text(json.dumps(capabilities))
+            with self.assertRaisesRegex(ProtectedAdmissionError, "unavailable"):
+                preflight_and_launch(inventory, launches.append)
+            del call["catalogue"]
+            with self.assertRaisesRegex(ProtectedAdmissionError, "live catalogue"):
+                preflight_and_launch(inventory, launches.append)
+            call["catalogue"] = str(catalogue)
+            for invalid in ("not JSON", "[]", '{"status":"ready","catalogue":null}'):
+                catalogue.write_text(invalid)
+                with self.assertRaisesRegex(ProtectedAdmissionError, "unreadable"):
+                    preflight_and_launch(inventory, launches.append)
+            self.assertEqual(1, len(launches))
+
+    def test_native_launch_requires_runtime_and_preserves_stronger_judged_floor(self):
+        inventory = self.inventory()
+        call = inventory["launch_calls"][0]  # type: ignore[index]
+        del call["runtime"]
+        launches = []
+        with self.assertRaisesRegex(ValueError, "JUDGMENT_ROUTE_UNRESOLVED"):
+            preflight_and_launch(inventory, launches.append)
+        inventory["execution_context"] = {
+            "execution_runtime": "claude-code",
+            "protected_dispatch": {
+                "envelope": {
+                    "required_reasoning_tier": "high",
+                    "start_profile": "default",
+                }
+            },
+        }
+        with self.assertRaisesRegex(
+            ProtectedAdmissionError, "required floor high/default"
+        ):
+            preflight_and_launch(inventory, launches.append)
+        self.assertEqual([], launches)
+        call["selectors"]["effort"] = "max"
+        with patch("tools.launch_preconditions.assert_verifier_readiness") as readiness:
+            self.assertEqual(
+                "ready", preflight_and_launch(inventory, launches.append)["status"]
+            )
+        readiness.assert_called_once_with(
+            inventory["execution_context"], reserve_hunt=True
+        )
+        self.assertEqual(1, len(launches))
+
+    def test_resolved_claude_arguments_are_admitted_without_alias_translation(self):
+        from tools.launch_preconditions import (
+            RUNTIME_EXECUTION_CONTRACT,
+            resolve_cardless_rung,
+        )
+
+        resolved = resolve_cardless_rung(
+            RUNTIME_EXECUTION_CONTRACT.read_text(),
+            task_class="semantic review",
+            runtime="claude-code",
+            selectors="model,effort",
+        )
+        inventory = self.inventory()
+        call = inventory["launch_calls"][0]  # type: ignore[index]
+        call["selectors"] = resolved["arguments"]
+        launches = []
+        self.assertEqual(
+            "ready", preflight_and_launch(inventory, launches.append)["status"]
+        )
+        self.assertEqual(1, len(launches))
+        call["selectors"] = {"model": "opus", "effort": resolved["arguments"]["effort"]}
+        with self.assertRaisesRegex(ProtectedAdmissionError, "required floor"):
+            preflight_and_launch(inventory, launches.append)
+        self.assertEqual(1, len(launches))
 
     # ------------------------------------------------------------------
     # native record shapes

@@ -43,9 +43,9 @@ Bad: writing out the full 30-line schema in the card
 
 ## Authorship and execution roles
 
-The guide is authored by the orchestrating session. A delegated runtime may execute cards from the
-committed guide, but it does not author the guide or its verification; those responsibilities stay
-with the orchestrating session and the independent verification session.
+The guide's same-runtime planning owner follows `references/runtime-execution.md` →
+`## Independent judgment routing`; a cheaper coordinator dispatches that owner with original
+requirements. A delegated execution runtime implements cards; independent verification is separate.
 
 Inherit adjudicated readers under `references/review-lifecycle.md#inherited-measurement-corrections`; preserve source requirements.
 A card inherits its original requirement's meaning and cardinality — for an IV card, those of the

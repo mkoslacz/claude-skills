@@ -1277,26 +1277,24 @@ class HandoverExclusionContractTests(unittest.TestCase):
 class ReviewCycleRoutingConsumptionTests(unittest.TestCase):
     """IMPL-07: Review Cycle points to the policy owner and does not recreate one."""
 
-    POLICY = "references/runtime-execution.md` → `## Task-class routing\npolicy"
-    CONSUMER = (
-        "This orchestrator defines no class rows,\nresolver, fallback/escalation, "
-        "vendor/model matrix, or routing state."
-    )
+    POLICY = "references/runtime-execution.md` → `## Task-class routing policy"
+    CONSUMER = "Keep model selection there"
 
     def defects(self, text: str) -> set[str]:
         defects: set[str] = set()
-        if self.POLICY not in text:
+        collapsed = " ".join(text.split())
+        if self.POLICY not in collapsed:
             defects.add("canonical policy citation")
-        if self.CONSUMER not in text:
+        if self.CONSUMER not in collapsed:
             defects.add("consumer-only declaration")
         if re.search(
-            r"(?im)^\|\s*(?:Task class|planning|implementation|mechanical evidence "
+            r"(?im)^\|\s*(?:Task class|coordination|planning|implementation|mechanical evidence "
             r"gathering|semantic review|independent verification|outcome measurement|"
             r"synthesis/integration|gates)\s*\|",
             text,
         ):
             defects.add("copied task-class matrix")
-        if text.count("resolver") != 1 or text.count("vendor/model matrix") != 1:
+        if "resolver" in text or "model matrix" in text:
             defects.add("local resolver or vendor matrix")
         if contains_vendor_model(text):
             defects.add("vendor model mapping")
@@ -1311,16 +1309,15 @@ class ReviewCycleRoutingConsumptionTests(unittest.TestCase):
         self,
     ) -> None:
         original = read(SKILL_PATH)
-        mutated = original.replace(
-            "## Input",
-            "| Task class | Minimum route, authority, capability |\n"
-            "|---|---|\n"
-            "| planning | local copy |\n\n"
-            "## Input",
-            1,
-        )
-        self.assertNotEqual(mutated, original)
-        self.assertEqual(self.defects(mutated), {"copied task-class matrix"})
+        for task_class in ("planning", "coordination"):
+            with self.subTest(task_class=task_class):
+                mutated = original.replace(
+                    "## Input",
+                    f"| {task_class} | local copy |\n\n## Input",
+                    1,
+                )
+                self.assertNotEqual(mutated, original)
+                self.assertEqual(self.defects(mutated), {"copied task-class matrix"})
         self.assertEqual(
             self.defects(read(SKILL_PATH)), set(), "byte-restored consumer probe"
         )

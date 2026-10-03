@@ -853,6 +853,113 @@ def _explicit_selector(call: Mapping[str, Any], coordinate: str) -> bool:
     return str(value).casefold() not in {"default", "inherited"}
 
 
+def _admit_judgment_pair(call: Mapping[str, Any], context: Mapping[str, Any]) -> None:
+    """Apply today's judgment floor only to a new native protected launch."""
+    from tools import codex_native
+    from tools.launch_preconditions import (
+        RUNTIME_EXECUTION_CONTRACT,
+        advisory_claude_column,
+        codex_preflight,
+        resolve_codex_pair,
+        resolve_judgment_route,
+    )
+
+    runtime = call.get("runtime", context.get("execution_runtime"))
+    if runtime == "claude":
+        runtime = "claude-code"
+    declared_runtime = context.get("execution_runtime", runtime)
+    if declared_runtime == "claude":
+        declared_runtime = "claude-code"
+    if runtime != declared_runtime:
+        raise ProtectedAdmissionError(
+            "protected judgment launch runtime differs from context"
+        )
+    dispatch = context.get("protected_dispatch", {})
+    envelope = dispatch.get("envelope", {}) if isinstance(dispatch, Mapping) else {}
+    if not isinstance(envelope, Mapping):
+        raise ProtectedAdmissionError("protected judgment launch envelope is malformed")
+    contract = RUNTIME_EXECUTION_CONTRACT.read_text()
+    floor = resolve_judgment_route(
+        runtime,
+        envelope.get(
+            "required_reasoning_tier", envelope.get("reasoning_tier", "standard")
+        ),
+        envelope.get("start_profile", "default"),
+        contract,
+    )
+    parameters = call.get(
+        "accepted_parameters", call.get("parameters", call.get("selectors", {}))
+    )
+    coordinates = tuple(
+        parameters.get(name, call.get(f"{name}_selector"))
+        if isinstance(parameters, Mapping)
+        else call.get(f"{name}_selector")
+        for name in ("model", "effort")
+    )
+    pair = str(coordinates[0]), str(coordinates[1])
+    named = (envelope.get("model"), envelope.get("effort"))
+    if any(named) and named != pair:
+        raise ProtectedAdmissionError(
+            "protected judgment launch differs from envelope pair"
+        )
+    routes = [("standard", "promoted"), ("high", "default"), ("high", "promoted")]
+    routes = routes[routes.index(floor) :]
+    allowed: list[tuple[str, str]] = []
+    if runtime == "claude-code":
+        column = advisory_claude_column(contract)
+        for tier, profile in routes:
+            rungs = column.get(tier, ())
+            index = 1 if profile == "promoted" else 0
+            if len(rungs) > index:
+                allowed.extend(
+                    (arm.model, effort)
+                    for arm in rungs[index]
+                    if arm is not None
+                    for effort in arm.efforts
+                )
+    else:
+        catalogue_path = call.get("catalogue", context.get("catalogue"))
+        if not isinstance(catalogue_path, str) or not catalogue_path:
+            raise ProtectedAdmissionError(
+                "protected judgment launch requires a live catalogue"
+            )
+        path = Path(catalogue_path)
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError) as error:
+            raise ProtectedAdmissionError(
+                "protected judgment launch catalogue is unreadable"
+            ) from error
+        if isinstance(data, Mapping) and data.get("schema") == codex_native.SCHEMA:
+            transport, catalogue = "native", codex_native.capabilities(path)
+        elif isinstance(data, Mapping) and data.get("status") == "ready":
+            listing = data.get("catalogue")
+            if not isinstance(listing, dict):
+                raise ProtectedAdmissionError(
+                    "protected judgment launch catalogue is unreadable"
+                )
+            transport, catalogue = "cli", listing
+            codex_preflight(str(data.get("version", "")), catalogue, *pair)
+        else:
+            raise ProtectedAdmissionError(
+                "protected judgment launch catalogue is unreadable"
+            )
+        for tier, profile in routes:
+            try:
+                allowed.append(
+                    resolve_codex_pair(
+                        tier, profile, catalogue, transport=transport, contract=contract
+                    )
+                )
+            except ValueError:
+                continue
+    if pair not in allowed:
+        raise ProtectedAdmissionError(
+            "protected judgment launch pair is unavailable or below the required floor "
+            f"{floor[0]}/{floor[1]}"
+        )
+
+
 def preflight_launch(
     inventory: object, *, selected_call: str | None = None, reserve_hunt: bool = False
 ) -> dict[str, Any]:
@@ -899,14 +1006,16 @@ def preflight_launch(
             chosen, coordinate
         ):
             return blocked_handoff(coordinate, call_text)
-    if isinstance(inventory, Mapping) and isinstance(
-        inventory.get("execution_context"), Mapping
-    ):
+    context = (
+        inventory.get("execution_context", {}) if isinstance(inventory, Mapping) else {}
+    )
+    if not isinstance(context, Mapping):
+        raise ProtectedAdmissionError("protected launch execution_context is malformed")
+    _admit_judgment_pair(chosen, context)
+    if context:
         from tools.launch_preconditions import assert_verifier_readiness
 
-        assert_verifier_readiness(
-            inventory["execution_context"], reserve_hunt=reserve_hunt
-        )
+        assert_verifier_readiness(context, reserve_hunt=reserve_hunt)
     route = PreflightRoute(str(call_id), call_text)
     return {
         "status": "ready",

@@ -37,13 +37,13 @@ Read `references/untrusted-content.md` before the first read of content you did 
 
 ## Delegated execution
 
-A delegated runtime executes assigned cards; the orchestrator authors the guide and an independent
-verifier reviews the work. Task class pins `--sandbox read-only` for questions/probes and
+A delegate implements cards. Judgment owners follow
+`references/runtime-execution.md` → `## Independent judgment routing`. An independent verifier
+reviews the work. Task class pins `--sandbox read-only` for questions/probes and
 `--sandbox workspace-write` for artifact production; neither admits the widest sandbox
-(`references/runtime-execution.md` `## Delegated execution`). Delegates never commit: linked
-worktree index locks are outside their writable sandbox. The orchestrator re-measures and commits
-returned work. A question-only delegate authors no artifact. Orchestrator implementation is not
-delegation and costs protected admission its writer evidence.
+(`references/runtime-execution.md` `## Delegated execution`). Delegates never commit: their sandbox
+excludes worktree index locks. The orchestrator re-measures and commits returned work.
+Question-only delegates author no artifacts. Orchestrator writes need writer evidence.
 
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the implementation report metadata.
 
@@ -185,14 +185,14 @@ Apply their mode and bounds to selected cards, sequential work and integration.
 The worker's half of these two rules lives in `references/worker-execution-protocol.md`, which every
 launched agent transports, digests and reads in full; do not restate that procedure here.
 
-**Think Before Coding — the orchestrator.** Before a wave launches, identify competing card
-interpretations and put them to the operator at an operator gate. Workers cannot escalate and
+**Think Before Coding — the orchestrator.** Before a wave launches, the planning owner identifies competing
+card interpretations; unresolved choices reach an operator gate. Workers cannot escalate and
 record remaining ambiguity as a deviation.
 
-**Goal-Driven Execution — the orchestrator.** Launch no agent whose success criteria you could not
-verify: the card's DoD, its exact test command, and the reading it records.
+**Goal-Driven Execution — the orchestrator.** Launch only with planning-owner approved criteria:
+the card's DoD, its exact test command, and the reading it records.
 
-These two rules bias toward caution over speed; for a trivial single-card run, use judgment.
+These rules bias toward caution over speed; for trivial work use judgment.
 
 **Rationale lives in gated artifacts, not comments — the writer rule.** Rationale explaining a
 decision belongs in the guide, the implementation report, or the decision row — the artifacts that
