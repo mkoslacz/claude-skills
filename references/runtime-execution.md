@@ -37,40 +37,15 @@ never downgrade; only equivalent mechanics may fall back.
 
 ## Independent judgment routing
 
-Every `final` action takes the maximum of its task-class/judged route and this runtime floor.
-Resolve it with `tools/launch_preconditions.py`'s `resolve_judgment_route`; the existing advisory
-table supplies model and effort. These are judgment floors, not implementation Start profiles.
-For a planner, run `launch_preconditions.py rung --task-class planning --variant default` with
-the runtime's selectors/catalogue (`--variant high` for redesign); pass its generated coordinates
-to the same-family launch. Verification/outcome keep their generated protected admission routes.
+Final owners use `resolve_judgment_route`: max(task-class/judged route, runtime floor).
 
 | Runtime | Minimum tier | Minimum profile |
 |---|---|---|
 | `claude-code` | `standard` | `promoted` |
 | `codex` | `high` | `promoted` |
 
-The coordinator may remain on the operator-selected model, including a newer cheaper model.
-Its model is neither a floor nor a default for children. Resolve every child by task class and
-pass explicit model and effort when supported. A newer model's availability alone proves no
-judgment capability; preserve the calibrated floor until it is deliberately updated.
-
-Coordination dispatches skills, checks paths and phase-machine results, waits, transports exact
-evidence, and commits approved bytes. Planning, scope/DoD interpretation, semantic review,
-mutation design, synthesis, gate interpretation and final verdicts belong to a judgment owner in
-the same runtime family. The main session may own such an action only when its observed model
-and effort meet that action's resolved floor; otherwise launch a role-specific owner. Delegate
-the expert stage, not the whole cycle. Missing capability blocks that stage without a cheaper
-substitute. Transporting a strong result does not promote subsequent coordination or mechanics.
-
-Give the owner original requirements, exact source paths and code/evidence, including omissions,
-failures and conflicting results; a coordinator's summary cannot replace or narrow them. The
-owner checks completeness as well as correctness. Return its artifact and verdict unchanged;
-semantic amendments return to that owner. Independent verification retains its no-history and
-writer-separation rules. Mechanical test/mutation execution may use an economy runner or script;
-the owner designs the discriminating check and interprets its result.
-
-Use existing launch records and reports for actual role/model/effort and cost. No new state store
-or global model switch is needed. This policy governs new launches, not historical evidence reads.
+When coordinating a cycle or preparing a final action, read `references/judgment-routing.md`
+for role handoffs, evidence completeness and current-launch inputs.
 
 ## Cycle economics receipt and admission
 
@@ -121,16 +96,11 @@ what an observation binds, and who may call a revision eligible. Skip it otherwi
 
 ### Delegation cost baseline (none recorded as of 2026-09-03)
 
-No delegation cost baseline exists: the A/B has never been run. It would be the same cards
-implemented twice from one base commit, once by the orchestrating runtime and once by a delegated
-execution runtime, in separate isolated workspaces, and it waits on one operator decision — whether
-a second run's spend at one base commit is authorized. A table of recorded absences stood here and
-was removed: a record carrying no data is not a baseline, and the guard now refuses one.
+No delegation cost baseline exists: the A/B has never been run. Compare the same cards and base
+in isolated workspaces only after the operator authorizes the paid repeat.
 
-**Single sample, not an A/B.** One read-only `codex exec` probe answered three one-line questions in
-118 s wall clock for 35,133 tokens, roughly 90 s of that an unrelated cache-warning detour taken
-after the answer was already in hand. One executor, one trivial task, no second side: a single
-observation, and it satisfies no reading that names a delta.
+**Single sample, not an A/B.** Three `codex exec` questions: 118 s, 35,133 tokens, roughly 90 s of
+cache-warning detour; it satisfies no reading that names a delta.
 
 ## Protected independent admission
 
@@ -334,11 +304,6 @@ a malformed inventory exits 1. Write the inventory outside the checkout, one ent
 "parameters": {"model": "<resolved model>", "effort": "<resolved effort>"},
 "proves": ["accepted_model", "accepted_effort", "no_history_run_id", "admitted_writer_owners",
 "writer_terminal_evidence"]}]}`; a call without both parameters is `blocked`.
-The selected call names its runtime (or uses `execution_context.execution_runtime`); Codex also
-names its live native/CLI capability file as `catalogue` on that call or execution context.
-Preflight checks the explicit pair against independent judgment routing before launch.
-The existing protected envelope carries any stronger judged tier/profile; transport and historical
-receipt validation remain separate from this current-launch policy.
 
 ### Protected dispatch payload
 
@@ -516,13 +481,9 @@ Never copy its recovery literal here.
 
 ## Orchestrating runtime and execution runtime
 
-Two runtimes, not one, and this file has until now described only the first. The **orchestrating
-runtime** hosts the coordinator and its judgment owners: it resolves routes, dispatches cards,
-integrates results and hosts independent verification. The **execution runtime** is the agent process that actually
-implements a card — the runtime a card is dispatched to. They are the same runtime by default and
-need not be: an orchestrating session may have a card implemented by an agent it launches in another
-runtime, `codex exec` being the one such executor measured on this toolkit today. Step 1 detects the
-orchestrating runtime and nothing else.
+The **orchestrating runtime** hosts coordination, planning, integration and independent verification.
+The **execution runtime** implements a card. By default they are the same; `codex exec` is the
+measured alternative executor. Step 1 detects only the orchestrating runtime.
 
 Nothing here weakens the routing already in force. `## Task-class routing policy` gives
 `implementation` `advisory` authority with "verification closes", and `## Protected independent
@@ -695,8 +656,7 @@ the same family. Five capability clauses, and no sixth:
 - **Verification never leaves the orchestrator's own runtime.**
 - **Review never leaves the orchestrator's own runtime.**
 
-Here own runtime means runtime family, not the coordinator's model or session. A same-family
-planning owner may author the guide; independent judgment routing above owns that separation.
+Own runtime means family; a same-family child may own planning or judgment.
 
 `RUNTIME_REGISTRY` in `tools/round_evidence.py` carries each runtime's adapter, family and routing
 properties; `admit_capability` reads execution plus the declared host. An **unregistered** name

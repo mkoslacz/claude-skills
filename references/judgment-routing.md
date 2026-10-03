@@ -1,0 +1,43 @@
+# Coordination and judgment owners
+
+Read when coordinating a cycle or preparing a final action. `runtime-execution.md` owns the
+role table, independent judgment floor and model calibration; this procedure adds no routes.
+
+Every `final` action takes the maximum of its task-class/judged route and this runtime floor.
+Resolve it with `tools/launch_preconditions.py`'s `resolve_judgment_route`; the existing advisory
+table supplies model and effort. These are judgment floors, not implementation Start profiles.
+For a planner, run `launch_preconditions.py rung --task-class planning --variant default` with
+the runtime's selectors/catalogue (`--variant high` for redesign); pass its generated coordinates
+to the same-family launch. Verification/outcome keep their generated protected admission routes.
+
+The coordinator may remain on the operator-selected model, including a newer cheaper model.
+Its model is neither a floor nor a default for children. Resolve every child by task class and
+pass explicit model and effort when supported. A newer model's availability alone proves no
+judgment capability; preserve the calibrated floor until it is deliberately updated.
+
+Coordination dispatches skills, checks paths and phase-machine results, waits, transports exact
+evidence, and commits approved bytes. Planning, scope/DoD interpretation, semantic review,
+mutation design, synthesis, gate interpretation and final verdicts belong to a judgment owner in
+the same runtime family. The main session may own such an action only when its observed model
+and effort meet that action's resolved floor; otherwise launch a role-specific owner. Delegate
+the expert stage, not the whole cycle. Missing capability blocks that stage without a cheaper
+substitute. Transporting a strong result does not promote subsequent coordination or mechanics.
+
+Give the owner original requirements, exact source paths and code/evidence, including omissions,
+failures and conflicting results; a coordinator's summary cannot replace or narrow them. The
+owner checks completeness as well as correctness. Return its artifact and verdict unchanged;
+semantic amendments return to that owner. Independent verification retains its no-history and
+writer-separation rules. Mechanical test/mutation execution may use an economy runner or script;
+the owner designs the discriminating check and interprets its result.
+
+Use existing launch records and reports for actual role/model/effort and cost. No new state store
+or global model switch is needed. This policy governs new launches, not historical evidence reads.
+
+## Native protected launch inputs
+
+The selected call names its runtime (or uses `execution_context.execution_runtime`); Codex also
+names its live native/CLI capability file as `catalogue` on that call or execution context.
+Preflight checks the explicit pair against independent judgment routing before launch.
+The existing protected envelope carries any stronger judged tier/profile; transport and historical
+receipt validation remain separate from this current-launch policy.
+

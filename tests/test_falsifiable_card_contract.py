@@ -1999,13 +1999,13 @@ class RoutingPolicyProbeContractTests(unittest.TestCase):
             not in cycle
         ):
             defects.add("canonical policy citation")
-        if "This orchestrator defines no class rows" not in cycle:
+        if "Keep model selection there" not in cycle:
             defects.add("consumer-only declaration")
         if re.search(r"(?im)^\|\s*Task class\s*\|", cycle_raw):
             defects.add("consumer-only policy")
-        if cycle_raw.count("resolver") != 1:
+        if "resolver" in cycle_raw:
             defects.add("local resolver")
-        if cycle_raw.count("routing state") != 1:
+        if "routing state" in cycle_raw:
             defects.add("routing state")
         if contains_vendor_model(cycle_raw):
             defects.add("vendor model mapping")
@@ -2066,15 +2066,15 @@ class RoutingPolicyProbeContractTests(unittest.TestCase):
             (
                 "text",
                 self.CYCLE,
-                "references/runtime-execution.md` → `## Task-class routing\npolicy",
+                "references/runtime-execution.md` → `## Task-class routing policy",
                 "references/runtime-execution.md` → `## Runtime notes",
                 "canonical policy citation",
             ),
             (
                 "text",
                 self.CYCLE,
-                "This orchestrator defines no class rows",
-                "This orchestrator defines class rows",
+                "Keep model selection there",
+                "Select models locally",
                 "consumer-only declaration",
             ),
             (
