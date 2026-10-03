@@ -40,4 +40,3 @@ names its live native/CLI capability file as `catalogue` on that call or executi
 Preflight checks the explicit pair against independent judgment routing before launch.
 The existing protected envelope carries any stronger judged tier/profile; transport and historical
 receipt validation remain separate from this current-launch policy.
-
