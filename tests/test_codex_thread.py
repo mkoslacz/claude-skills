@@ -476,7 +476,7 @@ class CodexThreadTests(unittest.TestCase):
             "--orchestrator-runtime",
             "codex",
             "--model",
-            "gpt-6-sol",
+            "gpt-6-astra",
             "--sandbox",
             "read-only",
             "--effort",
@@ -508,7 +508,7 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(binding["threadId"], "thread-fixture")
         self.assertEqual(binding["children"], [])
         launch = ADAPTERS["codex"].read_verifier(native)
-        self.assertEqual(launch["accepted_model"], "gpt-6-sol")
+        self.assertEqual(launch["accepted_model"], "gpt-6-astra")
         self.assertEqual(launch["accepted_effort"], "ultra")
         self.assertEqual(launch["no_history_run_id"], "thread-fixture")
         call = round_evidence.read_calls(self.directory / "verifier-calls.json")[0]
@@ -568,7 +568,7 @@ class CodexThreadTests(unittest.TestCase):
             "--orchestrator-runtime",
             "codex",
             "--model",
-            "gpt-6-sol",
+            "gpt-6-astra",
             "--sandbox",
             "read-only",
             "--effort",
@@ -596,7 +596,7 @@ class CodexThreadTests(unittest.TestCase):
         server.collect_catalogue.return_value = {
             "data": [
                 {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6-astra",
                     "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
                 }
             ],

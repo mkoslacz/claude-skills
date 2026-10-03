@@ -7725,7 +7725,7 @@ def runtime_tier_defects(
     return defects
 
 
-RUNTIME_ACTION_CONSUMERS: dict[str, dict[str, str] | None] = {
+RUNTIME_ACTION_CONSUMERS: dict[str, dict[str, str]] = {
     "impl-guide": {"planning": "final"},
     "start-impl": {
         "implementation": "advisory",
@@ -7758,9 +7758,8 @@ RUNTIME_ACTION_CONSUMERS: dict[str, dict[str, str] | None] = {
         "semantic review": "final",
         "synthesis/integration": "final",
     },
-    # The orchestrator asks the canonical policy to resolve each legal phase;
-    # it deliberately owns no local class/authority rows of its own.
-    "review-cycle": None,
+    # Coordination declares its authority; the shared policy resolves all routes.
+    "review-cycle": {"coordination": "advisory"},
 }
 
 
@@ -7784,15 +7783,6 @@ def runtime_action_consumer_defects(skills: dict[str, str]) -> dict[str, str]:
     defects: dict[str, str] = {}
     for skill, expected in RUNTIME_ACTION_CONSUMERS.items():
         text = skills.get(skill, "")
-        if expected is None:
-            collapsed = " ".join(text.split())
-            if (
-                "references/runtime-execution.md" not in text
-                or "## Task-class routing policy" not in collapsed
-                or "defines no class rows" not in collapsed
-            ):
-                defects[skill] = "orchestrator lost its consumer-only policy pointer"
-            continue
         declaration = runtime_action_declaration(text)
         if declaration is None:
             defects[skill] = "missing runtime action declaration"
@@ -7814,9 +7804,7 @@ class RuntimeActionConsumerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.skills = skill_texts()
 
-    def test_every_task_action_consumer_declares_authority_or_is_orchestrator_only(
-        self,
-    ) -> None:
+    def test_every_task_action_consumer_declares_authority(self) -> None:
         self.assertEqual(runtime_action_consumer_defects(self.skills), {})
 
     def test_the_consumer_union_covers_every_canonical_task_class(self) -> None:
@@ -7832,7 +7820,6 @@ class RuntimeActionConsumerTests(unittest.TestCase):
         declared = {
             task_class
             for expected in RUNTIME_ACTION_CONSUMERS.values()
-            if expected is not None
             for task_class in expected
         }
         self.assertEqual(declared, canonical)
@@ -7842,23 +7829,18 @@ class RuntimeActionConsumerTests(unittest.TestCase):
         for skill, expected in RUNTIME_ACTION_CONSUMERS.items():
             with self.subTest(skill=skill):
                 mutated = dict(self.skills)
-                if expected is None:
-                    mutated[skill] = mutated[skill].replace(
-                        "defines no class rows", "defines its own class rows", 1
-                    )
-                else:
-                    task_class, authority = next(iter(expected.items()))
-                    declaration = runtime_action_declaration(mutated[skill])
-                    self.assertIsNotNone(declaration)
-                    assert declaration is not None
-                    _pairs, body = declaration
-                    changed = body.replace(
-                        f"`{task_class}` / `{authority}`",
-                        f"`{task_class}` / `final-ish`",
-                        1,
-                    )
-                    self.assertNotEqual(changed, body)
-                    mutated[skill] = mutated[skill].replace(body, changed, 1)
+                task_class, authority = next(iter(expected.items()))
+                declaration = runtime_action_declaration(mutated[skill])
+                self.assertIsNotNone(declaration)
+                assert declaration is not None
+                _pairs, body = declaration
+                changed = body.replace(
+                    f"`{task_class}` / `{authority}`",
+                    f"`{task_class}` / `final-ish`",
+                    1,
+                )
+                self.assertNotEqual(changed, body)
+                mutated[skill] = mutated[skill].replace(body, changed, 1)
                 self.assertEqual(set(runtime_action_consumer_defects(mutated)), {skill})
 
         pointer_mutation = dict(self.skills)

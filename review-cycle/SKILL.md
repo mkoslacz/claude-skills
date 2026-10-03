@@ -54,9 +54,9 @@ explicit current-turn opt-in.
 **Future Review Cycle handover:** a request for a handover prompt belongs to `handover`; do not
 create a package, admission, gate run, or lifecycle artifact before the receiving session begins.
 
-When resolving execution, consume `references/runtime-execution.md` → `## Task-class routing policy` and
-`## Independent judgment routing`. Keep model selection there; `runtime profile` controls
-implementation starts only.
+**Runtime action declaration:** `coordination` / `advisory`. When resolving execution, consume
+`references/runtime-execution.md` → `## Task-class routing policy` and
+`## Independent judgment routing`. Keep model selection there.
 
 ## Input
 

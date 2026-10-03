@@ -467,7 +467,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `15.3.0`.
+- Version: `15.4.0`.
 - Ordinary measurement capture survives process-group and workspace cleanup failures. The broker
   retains bounded streams, exact native argv, observed status and primary/cleanup failures separately;
   unproved cleanup or an unperformed snapshot check still makes the reading invalid. Available

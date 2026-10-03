@@ -286,9 +286,20 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         self.args[self.args.index("gpt-6-astra")] = "gpt-6-sol"
         code, _, stderr = self.launch()
         self.assertEqual(1, code)
-        self.assertIn("PROTECTED_REASONING_FLOOR", stderr)
-        messages = (self.binary.parent / "fresh-messages.jsonl").read_text()
-        self.assertNotIn('"method": "thread/start"', messages)
+        self.assertEqual(
+            "delegated thread blocked: PROTECTED_REASONING_FLOOR: "
+            "requested owner is below the required calibrated pair\n",
+            stderr,
+        )
+        messages = [
+            json.loads(line)
+            for line in (self.binary.parent / "fresh-messages.jsonl")
+            .read_text()
+            .splitlines()
+        ]
+        self.assertEqual(
+            [row for row in messages if row.get("method") == "thread/start"], []
+        )
         self.assertFalse(Path(self.metadata["calls"]).exists())
 
     def test_missing_astra_does_not_fall_back_to_available_sol(self):
@@ -316,10 +327,20 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         with patch.dict(os.environ, {"CODEX_FIXTURE_PAGES": str(pages)}):
             code, _, stderr = self.launch()
         self.assertEqual(1, code)
-        self.assertIn("DELEGATED_PAIR_UNRESOLVED", stderr)
-        self.assertIn("gpt-6-astra", stderr)
-        messages = (self.binary.parent / "fresh-messages.jsonl").read_text()
-        self.assertNotIn('"method": "thread/start"', messages)
+        self.assertEqual(
+            "delegated thread blocked: DELEGATED_PAIR_UNRESOLVED: "
+            "advisory model 'gpt-6-astra' is not uniquely present in model/list\n",
+            stderr,
+        )
+        messages = [
+            json.loads(line)
+            for line in (self.binary.parent / "fresh-messages.jsonl")
+            .read_text()
+            .splitlines()
+        ]
+        self.assertEqual(
+            [row for row in messages if row.get("method") == "thread/start"], []
+        )
         self.assertFalse(Path(self.metadata["calls"]).exists())
 
     def test_broker_refuses_cross_thread_and_caller_admission_objects(self):

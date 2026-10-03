@@ -100,7 +100,7 @@ No delegation cost baseline exists: the A/B has never been run. Compare the same
 in isolated workspaces only after the operator authorizes the paid repeat.
 
 **Single sample, not an A/B.** Three `codex exec` questions: 118 s, 35,133 tokens, roughly 90 s of
-cache-warning detour; it satisfies no reading that names a delta.
+cache-warning detour: a single observation, and it satisfies no reading that names a delta.
 
 ## Protected independent admission
 
