@@ -588,14 +588,14 @@ class EconomyCardWaveTests(GitFixture):
         self.assertEqual(0, code, err)
         prepared = json.loads(out)
         self.assertEqual(
-            [("claude-sonnet-5", "low", "sonnet")] * 2,
+            [("claude-sonnet-5-5", "low", "sonnet")] * 2,
             [(a["model"], a["effort"], a["alias"]) for a in prepared["agents"]],
         )
         declared = json.loads(
             Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
         )["agents"]
         self.assertEqual(
-            [("claude-sonnet-5", "low", f"within-row alternative: {reason}")] * 2,
+            [("claude-sonnet-5-5", "low", f"within-row alternative: {reason}")] * 2,
             [
                 (
                     entry["declared_model"],
@@ -607,12 +607,12 @@ class EconomyCardWaveTests(GitFixture):
         )
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            self.honoured(prepared, "claude-sonnet-5", "low"),
+            self.honoured(prepared, "claude-sonnet-5-5", "low"),
         )
         # An effort-bearing model with no recorded effort is still half a pair.
         self.assertEqual(
             (tier_honouring.EXIT_MISMATCH, [tier_honouring.HALF_PAIR] * 2),
-            self.honoured(prepared, "claude-sonnet-5", None),
+            self.honoured(prepared, "claude-sonnet-5-5", None),
         )
 
     def test_an_operator_directive_launches_the_wave_at_its_named_pair(
@@ -889,7 +889,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 (agent["declared_model"], agent["declared_effort"])
                 for agent in resolution["agents"]
             ],
-            [("claude-sonnet-5", "xhigh"), ("claude-sonnet-5", "xhigh")],
+            [("claude-sonnet-5-5", "xhigh"), ("claude-sonnet-5-5", "xhigh")],
         )
 
     def test_each_agent_record_carries_a_canonical_model_and_an_effort(self) -> None:
@@ -933,7 +933,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             subject.resolve_launch_pair("economy", "default", toolkit=ROOT),
         )
         self.assertEqual(
-            ("claude-sonnet-5", "low"),
+            ("claude-sonnet-5-5", "low"),
             subject.resolve_launch_pair(
                 "economy", "default", toolkit=ROOT, alternative=True
             ),

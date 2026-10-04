@@ -7298,7 +7298,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         standard = next(row for row in rows if row[0] == "`standard`")
         expected_bindings = {
             "Claude family ($/MTok in/out)": (
-                ("default", "Sonnet 5 at `xhigh`"),
+                ("default", "Sonnet 5.5 at `xhigh`"),
                 ("promoted", "Opus 5.5 at `xhigh`"),
             ),
             "GPT-6 family ($/MTok in/out)": (
@@ -7342,7 +7342,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertEqual(
             claude,
             "Haiku 4.5 ($1/$5; `claude-haiku-4-5-20251001`) — **no `effort` parameter; "
-            "do not send effort** — or Sonnet 5 at `low`",
+            "do not send effort** — or Sonnet 5.5 at `low`",
         )
         self.assertEqual(codex, "Luna at its strongest accepted effort ($0.10/$0.50)")
         self.assertNotRegex(codex, r"`(?:low|medium|high|xhigh|max)`")
@@ -7469,7 +7469,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             ladders,
             {
                 "Claude": (
-                    "default Sonnet 5 `xhigh` → sole retry Opus 5.5 `xhigh`",
+                    "default Sonnet 5.5 `xhigh` → sole retry Opus 5.5 `xhigh`",
                     "promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 "
                     "`max`",
                 ),
@@ -7483,7 +7483,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         contradictory = reference.replace(
             "Codex: default Luna → sole retry Sol; promoted starts on Sol → sole "
             "retry high/Astra.",
-            "Claude: default Sonnet 5 `xhigh` → sole retry high/Opus 5.5 `max`; "
+            "Claude: default Sonnet 5.5 `xhigh` → sole retry high/Opus 5.5 `max`; "
             "promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 `max`. "
             "Codex: default Luna → sole retry Sol; promoted starts on Sol → sole "
             "retry high/Astra.",
@@ -7497,7 +7497,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         alternate_bullet = reference.replace(
             "- A runtime exposing neither family",
             "- Contradictory override: a Claude `standard/default` card may instead "
-            "be re-attempted with Sonnet 5 at `xhigh`.\n"
+            "be re-attempted with Sonnet 5.5 at `xhigh`.\n"
             "- A runtime exposing neither family",
             1,
         )
@@ -7509,7 +7509,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
 
         exception_paragraph = reference.replace(
             "\n## Step 3 — choose the workspace mode",
-            "\n### Exception\n\nClaude `standard/default` moves to Sonnet 5 at "
+            "\n### Exception\n\nClaude `standard/default` moves to Sonnet 5.5 at "
             "`xhigh` after an unsuccessful first attempt.\n\n"
             "## Step 3 — choose the workspace mode",
             1,

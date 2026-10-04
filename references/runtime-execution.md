@@ -870,9 +870,9 @@ Admission/mismatch rules apply. Explicit table efforts override the API default,
 
 | Tier | Claude family ($/MTok in/out) | GPT-6 family ($/MTok in/out) |
 |---|---|---|
-| `high` | Opus 5.5 at `max` ($4/$20; `claude-opus-5-5`) or Fable 5 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (`default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
-| `standard` | Sonnet 5 at `xhigh` (`default`; $2/$10) → Opus 5.5 at `xhigh` (`promoted`) | Luna at its strongest accepted effort (`default`; $0.10/$0.50) → Sol at its strongest accepted effort (`promoted`; $2/$10) |
-| `economy` | Haiku 4.5 ($1/$5; `claude-haiku-4-5-20251001`) — **no `effort` parameter; do not send effort** — or Sonnet 5 at `low` | Luna at its strongest accepted effort ($0.10/$0.50) |
+| `high` | Opus 5.5 at `max` ($4/$20; `claude-opus-5-5`) or Fable 5.1 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (`default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
+| `standard` | Sonnet 5.5 at `xhigh` (`default`; $2/$10) → Opus 5.5 at `xhigh` (`promoted`) | Luna at its strongest accepted effort (`default`; $0.10/$0.50) → Sol at its strongest accepted effort (`promoted`; $2/$10) |
+| `economy` | Haiku 4.5 ($1/$5; `claude-haiku-4-5-20251001`) — **no `effort` parameter; do not send effort** — or Sonnet 5.5 at `low` | Luna at its strongest accepted effort ($0.10/$0.50) |
 
 ### Delegated Codex CLI calibration (historical catalogue measured 2026-09-05; GPT-6 routing updated 2026-09-24)
 
@@ -893,7 +893,7 @@ effort token accepted at launch. A Codex in-session multi-agent launch may expos
 resolution rules, and the code-owned resolver, the grants and the evidence contract admit each
 child on the binding `## Delegated execution` states.
 
-- Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5 `xhigh` → sole
+- Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5.5 `xhigh` → sole
   retry Opus 5.5 `xhigh`; promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 `max`.
   Codex: default Luna → sole retry Sol; promoted starts on Sol → sole retry high/Astra.
 - GPT-6 effort values are read from the active Codex call or `model/list`; do not carry the 2026-09-05
@@ -903,7 +903,7 @@ child on the binding `## Delegated execution` states.
 - **Within a row, the first-listed combination is the default unless an ordered promoted rung is
   shown.** Pick another alternative only for a named reason and record it with the resolved
   combination. A prior `failed` attempt is evidence, not prediction: it selects the next calibrated
-  rung described above. At `high`, that buys `Fable 5 xhigh/high` over `Opus 5.5 max`; for Sol it
+  rung described above. At `high`, that buys `Fable 5.1 xhigh/high` over `Opus 5.5 max`; for Sol it
   buys the strongest accepted effort only when the initial call was constrained below it. A Sol
   call already at the strongest accepted effort promotes to Astra at its strongest accepted
   effort, the `high` row's own next calibrated rung. A failure at the top/Astra rung stays failed.
