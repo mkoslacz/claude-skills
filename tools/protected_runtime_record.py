@@ -872,6 +872,31 @@ def _explicit_selector(call: Mapping[str, Any], coordinate: str) -> bool:
     return str(value).casefold() not in {"default", "inherited"}
 
 
+def _judgment_floor(
+    runtime: str, envelope: Mapping[str, Any], contract: str
+) -> tuple[str, str]:
+    """The strongest route the envelope's judged tiers and Start profile resolve to.
+
+    The one derivation preflight and a new admission share, so neither can drift
+    from the other. It resolves under today's contract, never a retained one.
+    """
+    from tools.launch_preconditions import (
+        judgment_strength,
+        judgment_tiers,
+        resolve_judgment_route,
+    )
+
+    return max(
+        (
+            resolve_judgment_route(
+                runtime, tier, envelope.get("start_profile", "default"), contract
+            )
+            for tier in judgment_tiers(envelope, "standard")
+        ),
+        key=judgment_strength,
+    )
+
+
 def _admit_judgment_pair(call: Mapping[str, Any], context: Mapping[str, Any]) -> None:
     """Apply today's judgment floor only to a new native protected launch.
 
@@ -883,9 +908,6 @@ def _admit_judgment_pair(call: Mapping[str, Any], context: Mapping[str, Any]) ->
         RUNTIME_EXECUTION_CONTRACT,
         codex_preflight,
         judgment_pairs_at_or_above,
-        judgment_strength,
-        judgment_tiers,
-        resolve_judgment_route,
     )
 
     runtime = call.get("runtime", context.get("execution_runtime"))
@@ -907,15 +929,7 @@ def _admit_judgment_pair(call: Mapping[str, Any], context: Mapping[str, Any]) ->
         raise ProtectedAdmissionError("protected judgment launch envelope is malformed")
     contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
     try:
-        floor = max(
-            (
-                resolve_judgment_route(
-                    runtime, tier, envelope.get("start_profile", "default"), contract
-                )
-                for tier in judgment_tiers(envelope, "standard")
-            ),
-            key=judgment_strength,
-        )
+        floor = _judgment_floor(runtime, envelope, contract)
     except ValueError as error:
         raise JudgmentRefusal(str(error)) from error
     pair = (
@@ -2072,38 +2086,110 @@ def _captured_writer(row: object) -> dict[str, Any] | None:
     }
 
 
-def _require_claude_judgment_floor(model: str, effort: str) -> None:
-    """Refuse a new Claude admission whose native pair is below the judgment floor.
+def _judgment_catalogue(path: str) -> tuple[str, Mapping[str, Any]]:
+    """Read a Codex catalogue in any shape a launch records, with its transport.
 
-    The floor is the runtime's own (`standard/promoted`); preflight alone sees the
-    envelope, so a stronger judged tier is checked there. Only a `claude-*` identifier
-    is judged: it is what a Claude transcript records for a launched model, so any
-    other string names no ladder rung. Codex pairs are floored by `protected_pair`
-    before their thread exists, and retained owners are read at their original floor
-    by the terminal owner, which is why this check is Claude's alone.
+    A native capabilities file, the `status: ready` wrapper `codex-preflight` prints
+    and the raw `model/list` listing protected dispatch writes each name the one
+    transport their reader needs; preflight's own loader accepts the first two only.
+    """
+    from tools import codex_native
+
+    file = Path(path)
+    data = json.loads(file.read_text(encoding="utf-8"))
+    if not isinstance(data, Mapping):
+        raise ValueError("catalogue is not an object")
+    if data.get("schema") == codex_native.SCHEMA:
+        return "native", codex_native.capabilities(file)
+    if data.get("status") == "ready":
+        listing = data.get("catalogue")
+        if not isinstance(listing, Mapping):
+            raise ValueError("catalogue names no listing")
+        return "cli", listing
+    return "cli", data
+
+
+def _require_judgment_floor(
+    runtime: str,
+    model: str,
+    effort: str,
+    context: Mapping[str, Any],
+    calls_catalogue: object = None,
+) -> None:
+    """Refuse a new admission whose native pair is below the judgment floor.
+
+    The floor is the one `_admit_judgment_pair` derives from the dispatch envelope
+    in *context*, never below the runtime's own; an empty context is the runtime
+    floor. A Codex pair is judged against the live catalogue its launch recorded:
+    the context's, else the one on the launch's call row. Only a `claude-*`
+    identifier is judged on Claude: it is what a Claude transcript records for a
+    launched model, so any other string names no ladder rung. Retained owners are
+    read at their original floor by the terminal owner, never by this check.
     """
     from tools.launch_preconditions import (
         RUNTIME_EXECUTION_CONTRACT,
         judgment_pairs_at_or_above,
-        resolve_judgment_route,
     )
 
-    if not model.startswith("claude-"):
+    runtime = "claude-code" if runtime == "claude" else runtime
+    declared = context.get("execution_runtime")
+    if declared == "claude":
+        declared = "claude-code"
+    if declared is not None and declared != runtime:
+        raise ProtectedAdmissionError(
+            "new admission runtime differs from its launch context"
+        )
+    dispatch = context.get("protected_dispatch", {})
+    envelope = dispatch.get("envelope", {}) if isinstance(dispatch, Mapping) else {}
+    if not isinstance(envelope, Mapping):
+        raise ProtectedAdmissionError("protected judgment launch envelope is malformed")
+    named = (envelope.get("model"), envelope.get("effort"))
+    if any(named) and named != (model, effort):
+        raise ProtectedAdmissionError(
+            "native verifier pair differs from its launch envelope pair"
+        )
+    if runtime == "claude-code" and not model.startswith("claude-"):
         return
+    catalogue_path: str | None = None
+    if runtime == "codex":
+        recorded = context.get("catalogue") or calls_catalogue
+        if not isinstance(recorded, str) or not recorded:
+            raise ProtectedAdmissionError(
+                "new Codex admission names no catalogue: "
+                "pass --launch-context or --dispatch-calls"
+            )
+        catalogue_path = recorded
     try:
         contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
-        floor = resolve_judgment_route("claude-code", "standard", "default", contract)
-        allowed = judgment_pairs_at_or_above("claude-code", floor, contract)
+        floor = _judgment_floor(runtime, envelope, contract)
+        transport, catalogue = (
+            ("cli", None)
+            if catalogue_path is None
+            else _judgment_catalogue(catalogue_path)
+        )
+        allowed = judgment_pairs_at_or_above(
+            runtime, floor, contract, catalogue=catalogue, transport=transport
+        )
     except (OSError, ValueError) as error:
         raise ProtectedAdmissionError(
             f"protected judgment floor is unreadable: {error}"
         ) from error
     if (model, effort) not in allowed:
-        listed = ", ".join(f"{name}/{level}" for name, level in allowed)
+        listed = ", ".join(f"{name}/{level}" for name, level in allowed) or "none"
         raise ProtectedAdmissionError(
             f"native verifier pair {model}/{effort} is below the protected judgment "
             f"floor {floor[0]}/{floor[1]}: expected one of {listed}"
         )
+
+
+def _require_claude_judgment_floor(model: str, effort: str) -> None:
+    """The bare Claude reproduction check: the runtime's own floor, no launch context.
+
+    A `produce_record` call that names no `judgment_context` is the reproduction
+    path, so it applies no envelope and no Codex check; every new admission names
+    its context and goes through `_require_judgment_floor` itself.
+    """
+    _require_judgment_floor("claude-code", model, effort, {})
 
 
 def produce_record(
@@ -2114,6 +2200,7 @@ def produce_record(
     writer_runtime: str | Sequence[str] | None = None,
     writer_native_path: Path | Sequence[Path] | None = None,
     dispatch_calls_path: Path | None = None,
+    judgment_context: Mapping[str, Any] | None = None,
 ) -> str:
     """Produce canonical record bytes from native evidence and repo state.
 
@@ -2127,6 +2214,13 @@ def produce_record(
     Both arguments accept parallel sequences for mixed-runtime writers. Without
     native writer files, captured terminal receipts can supply the writer half;
     any remaining owner still needs the verifier file's native terminal evidence.
+
+    ``judgment_context`` marks a **new** admission: the protected launch context
+    (dispatch envelope, catalogue, execution runtime) the native pair is floored
+    against, before any record is built. Without it this is the reproduction of an
+    admission a launch already made, so it adds no envelope or Codex check and a
+    Claude pair meets only the runtime floor; a retained admission is read at its
+    original floor and must stay reproducible.
     """
 
     if "direct_launch_receipt" in admitted_state or "record" in admitted_state:
@@ -2206,7 +2300,7 @@ def produce_record(
         raise ProtectedAdmissionError(
             "native effort differs from admitted verifier effort"
         )
-    if adapter.runtime == "claude":
+    if judgment_context is None and adapter.runtime == "claude":
         _require_claude_judgment_floor(
             native["accepted_model"], native["accepted_effort"]
         )
@@ -2239,6 +2333,7 @@ def produce_record(
             rows[-1]["terminal_receipt"] = state_row["terminal_receipt"]
     owners = sorted(row["owner"] for row in rows)
     dispatch_binding = admitted_state.get("dispatch_payload_binding")
+    calls_catalogue: object = None
     if dispatch_calls_path is not None:
         from tools.round_evidence import read_calls
 
@@ -2260,6 +2355,15 @@ def produce_record(
                 "admitted-state and launch-record payload bindings differ"
             )
         dispatch_binding = recorded_binding
+        calls_catalogue = protected_calls[0].get("catalogue")
+    if judgment_context is not None:
+        _require_judgment_floor(
+            adapter.runtime,
+            native["accepted_model"],
+            native["accepted_effort"],
+            judgment_context,
+            calls_catalogue,
+        )
     record: dict[str, Any] = {
         "admission_started_at": admitted_state["admission_started_at"],
         "admitted_writer_rows": rows,
@@ -2318,6 +2422,7 @@ def emit_record(
     writer_runtime: str | Sequence[str] | None = None,
     writer_native_path: Path | Sequence[Path] | None = None,
     dispatch_calls_path: Path | None = None,
+    judgment_context: Mapping[str, Any] | None = None,
 ) -> str:
     """Compatibility name for the native producer entry point."""
 
@@ -2328,6 +2433,7 @@ def emit_record(
         writer_runtime=writer_runtime,
         writer_native_path=writer_native_path,
         dispatch_calls_path=dispatch_calls_path,
+        judgment_context=judgment_context,
     )
 
 
@@ -2388,6 +2494,13 @@ def _cli(argv: list[str] | None = None) -> int:
         type=Path,
         help="code-owned launch-call inventory carrying the sent payload binding",
     )
+    parser.add_argument(
+        "--launch-context",
+        type=Path,
+        help="protected launch context JSON (protected_dispatch.envelope, catalogue, "
+        "execution_runtime) the new admission is floored against; a historical "
+        "re-check uses --validate instead",
+    )
     args = parser.parse_args(argv)
     try:
         if args.preflight is not None:
@@ -2412,6 +2525,12 @@ def _cli(argv: list[str] | None = None) -> int:
         state = json.loads(args.state.read_text(encoding="utf-8"))
         if not isinstance(state, Mapping):
             raise ProtectedAdmissionError("admitted state is not an object")
+        context: Mapping[str, Any] = {}
+        if args.launch_context is not None:
+            loaded = json.loads(args.launch_context.read_text(encoding="utf-8"))
+            if not isinstance(loaded, Mapping):
+                raise ProtectedAdmissionError("launch context is not an object")
+            context = loaded
         print(
             produce_record(
                 args.runtime,
@@ -2420,6 +2539,7 @@ def _cli(argv: list[str] | None = None) -> int:
                 writer_runtime=args.writer_runtime,
                 writer_native_path=args.writer_native,
                 dispatch_calls_path=args.dispatch_calls,
+                judgment_context=context,
             ),
             end="",
         )

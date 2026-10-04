@@ -21,8 +21,10 @@ alone.
 
 from __future__ import annotations
 
+import ast
 import io
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -44,7 +46,9 @@ from tools.protected_runtime_record import (
     ADAPTERS,
     ClaudeNativeRecordAdapter,
     CodexNativeRecordAdapter,
+    JudgmentRefusal,
     ProtectedAdmissionError,
+    _admit_judgment_pair,
     _cli,
     _NativeRecordAdapter,
     canonical_json,
@@ -865,7 +869,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         )
         self.assertEqual(1, len(launches))
 
-    def claude_admission(self, model: str, effort: str) -> str:
+    def claude_admission(self, model: str, effort: str, **options: Any) -> str:
         """`produce_record` for a Claude verifier whose native record names *model*."""
 
         with tempfile.TemporaryDirectory() as directory:
@@ -886,7 +890,68 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 state,
                 writer_runtime="codex",
                 writer_native_path=writer,
+                **options,
             )
+
+    def codex_admission(self, model: str, effort: str, **options: Any) -> str:
+        """`produce_record` for a Codex verifier whose native record names *model*."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            native = self.write(
+                Path(directory),
+                "codex",
+                self.codex_native_records(model=model, effort=effort),
+            )
+            state = self.state(self.CODEX_SESSION_ID, self.CODEX_SESSION_ID)
+            state.update(verifier_resolved_model=model, verifier_resolved_effort=effort)
+            return produce_record("codex", native, state, **options)
+
+    def codex_catalogues(self, directory: Path) -> dict[str, Path]:
+        """The three shapes a launch records its live Codex catalogue in."""
+
+        from tools import codex_native
+
+        raw = directory / "model-list.json"
+        raw.write_text(json.dumps(model_catalogue_fixture()))
+        parent = directory / "parent.jsonl"
+        parent.write_text(
+            json.dumps({"type": "session_meta", "payload": {"id": "cheap-coordinator"}})
+            + "\n"
+        )
+        children = directory / "children"
+        children.mkdir()
+        native = directory / "capabilities.json"
+        native.write_text(
+            json.dumps(
+                {
+                    "schema": codex_native.SCHEMA,
+                    "tool": codex_native.TOOL,
+                    "selectors": ["model", "reasoning_effort"],
+                    "fork_turns": "none",
+                    "evidence": "parent-call-and-child-rollout",
+                    "parent_record": str(parent),
+                    "child_records": str(children),
+                    "models": {
+                        "gpt-6-astra": ["high", "ultra"],
+                        "gpt-6-sol": ["high", "ultra"],
+                    },
+                }
+            )
+        )
+        return {
+            "raw model/list": raw,
+            "ready wrapper": self.cli_catalogue(directory, "codex-cli 0.157.1"),
+            "native capabilities": native,
+        }
+
+    def refusal_of(
+        self, action: Any, kind: type[Exception] = ProtectedAdmissionError
+    ) -> Exception | None:
+        try:
+            action()
+        except kind as refusal:
+            return refusal
+        return None
 
     def test_a_new_claude_admission_below_the_judgment_floor_is_refused(self) -> None:
         # LCR-03: `produce_record` minted a canonical admission for a verifier whose
@@ -924,26 +989,531 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     + self.claude_allowed("standard/promoted"),
                 )
 
-    def test_a_codex_admission_is_floored_at_launch_not_by_the_producer(self) -> None:
-        # Codex pairs are floored by `protected_pair` before their thread exists, and
-        # a retained Sol owner is read at its original floor by the terminal owner,
-        # so the producer must keep minting a Sol record the way it always did.
+    def test_a_bare_codex_reproduction_applies_no_new_policy(self) -> None:
+        # `terminal_recovery` and `outcome_measurement_recovery` reproduce a retained
+        # admission through a bare call: a pre-15.4.0 Sol record must still mint and
+        # validate there, while the same native named as a new admission is refused.
         with tempfile.TemporaryDirectory() as directory:
-            native = self.write(
-                Path(directory),
-                "codex",
-                self.codex_native_records(model="gpt-6-sol", effort="ultra"),
-            )
-            state = self.state(self.CODEX_SESSION_ID, self.CODEX_SESSION_ID)
-            state.update(
-                verifier_resolved_model="gpt-6-sol", verifier_resolved_effort="ultra"
-            )
-            receipt = json.loads(produce_record("codex", native, state))[
-                "direct_launch_receipt"
-            ]
+            catalogue = Path(directory) / "models.json"
+            catalogue.write_text(json.dumps(model_catalogue_fixture()))
+            record = json.loads(self.codex_admission("gpt-6-sol", "ultra"))
+            with self.assertRaises(ProtectedAdmissionError):
+                self.codex_admission(
+                    "gpt-6-sol",
+                    "ultra",
+                    judgment_context={"catalogue": str(catalogue)},
+                )
+        receipt = record["direct_launch_receipt"]
         self.assertEqual(
             (receipt["accepted_model"], receipt["accepted_effort"]),
             ("gpt-6-sol", "ultra"),
+        )
+        self.assertEqual(validate_record(record, admitted_head=self.HEAD), [])
+
+    def test_a_new_codex_admission_below_the_judgment_floor_is_refused(self) -> None:
+        # LCR-03: a Codex verifier admitted through the self-declared preflight kept
+        # the gap the Claude check closed; a new admission is floored whichever shape
+        # its launch recorded the live catalogue in.
+        below = (
+            "native verifier pair {pair} is below the protected judgment floor "
+            "high/promoted: expected one of gpt-6-astra/ultra"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            for shape, catalogue in self.codex_catalogues(Path(directory)).items():
+                context = {"catalogue": str(catalogue), "execution_runtime": "codex"}
+                with self.subTest(shape=shape, minted="gpt-6-astra/ultra"):
+                    receipt = json.loads(
+                        self.codex_admission(
+                            "gpt-6-astra", "ultra", judgment_context=context
+                        )
+                    )["direct_launch_receipt"]
+                    self.assertEqual(
+                        (receipt["accepted_model"], receipt["accepted_effort"]),
+                        ("gpt-6-astra", "ultra"),
+                    )
+                for model, effort in (
+                    ("gpt-6-sol", "ultra"),
+                    ("gpt-6-astra", "high"),
+                ):
+                    with self.subTest(shape=shape, refused=f"{model}/{effort}"):
+                        with self.assertRaises(ProtectedAdmissionError) as refusal:
+                            self.codex_admission(
+                                model, effort, judgment_context=context
+                            )
+                        self.assertEqual(
+                            str(refusal.exception),
+                            below.format(pair=f"{model}/{effort}"),
+                        )
+
+    def test_a_new_codex_admission_reads_the_catalogue_its_launch_recorded(
+        self,
+    ) -> None:
+        # The launch's own call row names the live catalogue, so `--dispatch-calls`
+        # alone floors a Codex admission; a catalogue the context names wins over it.
+        missing = (
+            "new Codex admission names no catalogue: "
+            "pass --launch-context or --dispatch-calls"
+        )
+        sol = (
+            "native verifier pair gpt-6-sol/ultra is below the protected judgment "
+            "floor high/promoted: expected one of gpt-6-astra/ultra"
+        )
+        no_astra = (
+            "native verifier pair gpt-6-astra/ultra is below the protected judgment "
+            "floor high/promoted: expected one of none"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _, _, state, binding = self.protected_payload_fixture(root)
+            del state["dispatch_payload_binding"]
+            state["no_history_run_id"] = self.CODEX_SESSION_ID
+            state["writers"][0]["owner"] = self.CODEX_SESSION_ID
+            offered = root / "offered.json"
+            offered.write_text(json.dumps(model_catalogue_fixture()))
+            without_astra = model_catalogue_fixture()
+            without_astra["data"] = [
+                row for row in without_astra["data"] if row["model"] != "gpt-6-astra"
+            ]
+            narrowed = root / "narrowed.json"
+            narrowed.write_text(json.dumps(without_astra))
+            calls = root / "calls.json"
+            calls.write_text("[]\n", encoding="utf-8")
+
+            def admit(model: str, context: dict[str, str], row_catalogue: Path | None):
+                native = self.write(
+                    root,
+                    model,
+                    self.codex_native_records(model=model, effort="ultra"),
+                )
+                row: dict[str, Any] = {
+                    "provenance": "verification",
+                    "dispatch_payload_binding": binding,
+                }
+                if row_catalogue is not None:
+                    row["catalogue"] = str(row_catalogue)
+                with patch("tools.round_evidence.read_calls", return_value=[row]):
+                    return produce_record(
+                        "codex",
+                        native,
+                        {
+                            **state,
+                            "verifier_resolved_model": model,
+                            "verifier_resolved_effort": "ultra",
+                        },
+                        dispatch_calls_path=calls,
+                        judgment_context=context,
+                    )
+
+            for model, context, row_catalogue, refusal in (
+                ("gpt-6-astra", {}, offered, None),
+                ("gpt-6-sol", {}, offered, sol),
+                ("gpt-6-astra", {}, None, missing),
+                ("gpt-6-astra", {"catalogue": str(narrowed)}, offered, no_astra),
+                ("gpt-6-sol", {"catalogue": str(offered)}, narrowed, sol),
+            ):
+                with self.subTest(
+                    model=model, context=sorted(context), row=row_catalogue
+                ):
+                    if refusal is None:
+                        receipt = json.loads(admit(model, context, row_catalogue))[
+                            "direct_launch_receipt"
+                        ]
+                        self.assertEqual(receipt["accepted_model"], model)
+                    else:
+                        with self.assertRaises(ProtectedAdmissionError) as raised:
+                            admit(model, context, row_catalogue)
+                        self.assertEqual(str(raised.exception), refusal)
+
+    def test_a_new_admission_applies_the_envelopes_judged_tier(self) -> None:
+        # The runtime floor alone admits opus/xhigh; a card the envelope judges `high`
+        # does not, whichever tier field or Start profile says so.
+        for envelope in (
+            {"reasoning_tier": "high"},
+            {"required_reasoning_tier": "high"},
+            {"reasoning_tier": "high", "start_profile": "promoted"},
+        ):
+            context = {"protected_dispatch": {"envelope": envelope}}
+            with self.subTest(envelope=envelope, refused="claude-opus-5-5/xhigh"):
+                with self.assertRaises(ProtectedAdmissionError) as refusal:
+                    self.claude_admission(
+                        "claude-opus-5-5", "xhigh", judgment_context=context
+                    )
+                self.assertEqual(
+                    str(refusal.exception),
+                    "native verifier pair claude-opus-5-5/xhigh is below the "
+                    "protected judgment floor high/default: expected one of "
+                    + self.claude_allowed("high/default"),
+                )
+            with self.subTest(envelope=envelope, minted="claude-opus-5-5/max"):
+                receipt = json.loads(
+                    self.claude_admission(
+                        "claude-opus-5-5", "max", judgment_context=context
+                    )
+                )["direct_launch_receipt"]
+                self.assertEqual(
+                    (receipt["accepted_model"], receipt["accepted_effort"]),
+                    ("claude-opus-5-5", "max"),
+                )
+        receipt = json.loads(
+            self.claude_admission("claude-opus-5-5", "xhigh", judgment_context={})
+        )["direct_launch_receipt"]
+        self.assertEqual(receipt["accepted_effort"], "xhigh")
+
+    def test_the_new_admission_floor_agrees_with_admit_judgment_pair(self) -> None:
+        # One floor, two readers: for the same context and pair, `_admit_judgment_pair`
+        # (preflight) and a new admission admit or refuse together and name one floor.
+        # Compared directly rather than through `preflight_launch`, which also runs
+        # `assert_verifier_readiness` for a non-empty context.
+        def floor_named(refusal: Exception) -> str:
+            found = re.search(r"floor (\w+/\w+)", str(refusal))
+            assert found is not None, str(refusal)
+            return found.group(1)
+
+        def compare(call: dict[str, Any], context: dict[str, Any], admit: Any) -> None:
+            preflight = self.refusal_of(
+                lambda: _admit_judgment_pair(call, context), JudgmentRefusal
+            )
+            producer = self.refusal_of(admit)
+            self.assertEqual(preflight is None, producer is None)
+            if preflight is not None and producer is not None:
+                self.assertEqual(floor_named(preflight), floor_named(producer))
+
+        fable = _claude_combination(_live_contract(), "high", 0, 1)[0]
+        for envelope in (
+            {},
+            {"reasoning_tier": "high"},
+            {"required_reasoning_tier": "high"},
+            {"reasoning_tier": "high", "start_profile": "promoted"},
+            {"reasoning_tier": "standard", "required_reasoning_tier": "high"},
+        ):
+            context = {
+                "execution_runtime": "claude-code",
+                "protected_dispatch": {"envelope": envelope},
+            }
+            for model, effort in (
+                ("claude-opus-5-5", "xhigh"),
+                ("claude-opus-5-5", "max"),
+                ("claude-opus-5-5", "high"),
+                (fable, "high"),
+                ("claude-sonnet-5-5", "xhigh"),
+            ):
+                with self.subTest(envelope=envelope, pair=f"{model}/{effort}"):
+                    compare(
+                        {
+                            "runtime": "claude-code",
+                            "selectors": {"model": model, "effort": effort},
+                        },
+                        context,
+                        lambda model=model, effort=effort, context=context: (
+                            self.claude_admission(
+                                model, effort, judgment_context=context
+                            )
+                        ),
+                    )
+        with tempfile.TemporaryDirectory() as directory:
+            context = {
+                "execution_runtime": "codex",
+                "catalogue": str(
+                    self.cli_catalogue(Path(directory), "codex-cli 0.157.1")
+                ),
+            }
+            for model, effort in (
+                ("gpt-6-sol", "ultra"),
+                ("gpt-6-astra", "ultra"),
+                ("gpt-6-astra", "high"),
+                ("gpt-6-luna", "max"),
+            ):
+                with self.subTest(runtime="codex", pair=f"{model}/{effort}"):
+                    compare(
+                        {
+                            "runtime": "codex",
+                            "selectors": {"model": model, "effort": effort},
+                        },
+                        context,
+                        lambda model=model, effort=effort: self.codex_admission(
+                            model, effort, judgment_context=context
+                        ),
+                    )
+
+    def test_a_new_admission_refuses_another_runtime_or_a_different_envelope_pair(
+        self,
+    ) -> None:
+        mismatch = "new admission runtime differs from its launch context"
+        differs = "native verifier pair differs from its launch envelope pair"
+
+        def envelope(**named: str) -> dict[str, Any]:
+            return {"protected_dispatch": {"envelope": named}}
+
+        with tempfile.TemporaryDirectory() as directory:
+            catalogue = Path(directory) / "models.json"
+            catalogue.write_text(json.dumps(model_catalogue_fixture()))
+            for label, admit, expected in (
+                (
+                    "claude native, codex context",
+                    lambda: self.claude_admission(
+                        "claude-opus-5-5",
+                        "max",
+                        judgment_context={"execution_runtime": "codex"},
+                    ),
+                    mismatch,
+                ),
+                (
+                    "codex native, claude context",
+                    lambda: self.codex_admission(
+                        "gpt-6-astra",
+                        "ultra",
+                        judgment_context={
+                            "execution_runtime": "claude-code",
+                            "catalogue": str(catalogue),
+                        },
+                    ),
+                    mismatch,
+                ),
+                (
+                    "envelope names another pair",
+                    lambda: self.claude_admission(
+                        "claude-opus-5-5",
+                        "max",
+                        judgment_context=envelope(
+                            model="claude-opus-5-5", effort="xhigh"
+                        ),
+                    ),
+                    differs,
+                ),
+                (
+                    "envelope names another model only",
+                    lambda: self.claude_admission(
+                        "claude-opus-5-5",
+                        "max",
+                        judgment_context=envelope(model="claude-sonnet-5-5"),
+                    ),
+                    differs,
+                ),
+            ):
+                with self.subTest(refused=label):
+                    with self.assertRaises(ProtectedAdmissionError) as refusal:
+                        admit()
+                    self.assertEqual(str(refusal.exception), expected)
+            for label, context in (
+                ("claude", {"execution_runtime": "claude"}),
+                ("claude-code", {"execution_runtime": "claude-code"}),
+                (
+                    "the envelope's own pair",
+                    envelope(model="claude-opus-5-5", effort="max"),
+                ),
+            ):
+                with self.subTest(minted=label):
+                    receipt = json.loads(
+                        self.claude_admission(
+                            "claude-opus-5-5", "max", judgment_context=context
+                        )
+                    )["direct_launch_receipt"]
+                    self.assertEqual(receipt["accepted_effort"], "max")
+
+    def test_the_cli_floors_every_new_admission(self) -> None:
+        # LCR-03: the producer CLI is new production, so it floors even with no
+        # `--launch-context`: Codex then needs a catalogue, Claude meets the runtime
+        # floor, and a non-`claude-*` identifier is still not judged.
+        missing = (
+            "BLOCKED: new Codex admission names no catalogue: "
+            "pass --launch-context or --dispatch-calls"
+        )
+        sol = (
+            "BLOCKED: native verifier pair gpt-6-sol/ultra is below the protected "
+            "judgment floor high/promoted: expected one of gpt-6-astra/ultra"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state_path = root / "state.json"
+
+            def codex_argv(model: str) -> list[str]:
+                native = self.write(
+                    root,
+                    model,
+                    self.codex_native_records(model=model, effort="ultra"),
+                )
+                state = self.state(self.CODEX_SESSION_ID, self.CODEX_SESSION_ID)
+                state.update(
+                    verifier_resolved_model=model, verifier_resolved_effort="ultra"
+                )
+                state_path.write_text(json.dumps(state), encoding="utf-8")
+                return [
+                    "--runtime",
+                    "codex",
+                    "--native",
+                    str(native),
+                    "--state",
+                    str(state_path),
+                ]
+
+            def claude_argv(model: str, effort: str) -> list[str]:
+                verifier = self.write(
+                    root,
+                    "verifier",
+                    self.claude_native_records(model=model, effort=effort),
+                )
+                writer = self.write(
+                    root,
+                    "writer",
+                    self.codex_native_records(model="writer-model", effort="low"),
+                )
+                state = self.state(self.CLAUDE_AGENT_ID, self.CODEX_SESSION_ID)
+                state.update(
+                    verifier_resolved_model=model, verifier_resolved_effort=effort
+                )
+                state_path.write_text(json.dumps(state), encoding="utf-8")
+                return [
+                    "--runtime",
+                    "claude",
+                    "--native",
+                    str(verifier),
+                    "--writer-runtime",
+                    "codex",
+                    "--writer-native",
+                    str(writer),
+                    "--state",
+                    str(state_path),
+                ]
+
+            catalogue = root / "models.json"
+            catalogue.write_text(json.dumps(model_catalogue_fixture()))
+            codex_context = root / "codex-context.json"
+            codex_context.write_text(
+                json.dumps({"catalogue": str(catalogue), "execution_runtime": "codex"})
+            )
+            high_context = root / "high-context.json"
+            high_context.write_text(
+                json.dumps(
+                    {
+                        "execution_runtime": "claude-code",
+                        "protected_dispatch": {"envelope": {"reasoning_tier": "high"}},
+                    }
+                )
+            )
+            not_an_object = root / "list.json"
+            not_an_object.write_text("[]")
+            opus = (
+                "BLOCKED: native verifier pair claude-opus-5-5/xhigh is below the "
+                "protected judgment floor high/default: expected one of "
+                + self.claude_allowed("high/default")
+            )
+            for label, pair, context, expected in (
+                (
+                    "sol, no context",
+                    ("codex", "gpt-6-sol", "ultra"),
+                    None,
+                    (1, missing),
+                ),
+                (
+                    "sol, context",
+                    ("codex", "gpt-6-sol", "ultra"),
+                    codex_context,
+                    (1, sol),
+                ),
+                (
+                    "astra, no context",
+                    ("codex", "gpt-6-astra", "ultra"),
+                    None,
+                    (1, missing),
+                ),
+                (
+                    "astra, context",
+                    ("codex", "gpt-6-astra", "ultra"),
+                    codex_context,
+                    (0, ""),
+                ),
+                (
+                    "opus xhigh, runtime floor",
+                    ("claude", "claude-opus-5-5", "xhigh"),
+                    None,
+                    (0, ""),
+                ),
+                (
+                    "opus xhigh, high-judged context",
+                    ("claude", "claude-opus-5-5", "xhigh"),
+                    high_context,
+                    (1, opus),
+                ),
+                (
+                    "opus max, high-judged context",
+                    ("claude", "claude-opus-5-5", "max"),
+                    high_context,
+                    (0, ""),
+                ),
+                (
+                    "accepted-model, high-judged context",
+                    ("claude", "accepted-model", "high"),
+                    high_context,
+                    (0, ""),
+                ),
+                (
+                    "context is not an object",
+                    ("claude", "claude-opus-5-5", "max"),
+                    not_an_object,
+                    (1, "BLOCKED: launch context is not an object"),
+                ),
+            ):
+                with self.subTest(label):
+                    runtime, model, effort = pair
+                    argv = (
+                        codex_argv(model)
+                        if runtime == "codex"
+                        else claude_argv(model, effort)
+                    )
+                    if context is not None:
+                        argv += ["--launch-context", str(context)]
+                    status, _, err = self.run_cli(argv)
+                    self.assertEqual((status, err.strip()), expected)
+
+    def test_every_producer_call_site_is_classified_new_or_replay(self) -> None:
+        # LCR-03: the floor is opt-in through `judgment_context=`, so each production
+        # call of the producer is either a new admission that passes it or the
+        # reproduction of a retained one that must not. An unlisted site, or a listed
+        # one that moved to the other side, fails here by name.
+        sites: dict[str, bool] = {}
+
+        def visit(node: ast.AST, scope: list[str], relative: str) -> None:
+            for child in ast.iter_child_nodes(node):
+                if isinstance(
+                    child, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+                ):
+                    visit(child, [*scope, child.name], relative)
+                    continue
+                if isinstance(child, ast.Call):
+                    function = child.func
+                    name = (
+                        function.id
+                        if isinstance(function, ast.Name)
+                        else function.attr
+                        if isinstance(function, ast.Attribute)
+                        else None
+                    )
+                    if name in {"produce_record", "emit_record"}:
+                        key = f"{relative}::{'.'.join(scope)}"
+                        sites[key] = sites.get(key, True) and any(
+                            keyword.arg == "judgment_context"
+                            for keyword in child.keywords
+                        )
+                visit(child, scope, relative)
+
+        for pattern in ("tools/*.py", "references/*.py"):
+            for path in sorted(ROOT.glob(pattern)):
+                visit(
+                    ast.parse(path.read_text(encoding="utf-8")),
+                    [],
+                    path.relative_to(ROOT).as_posix(),
+                )
+        self.assertEqual(
+            sites,
+            {
+                "tools/outcome_measurement_recovery.py::_retained_admission": False,
+                "tools/outcome_measurement_recovery.py::collect": False,
+                "tools/protected_codex.py::AdmissionBroker.admit": True,
+                "tools/protected_runtime_record.py::_cli": True,
+                "tools/protected_runtime_record.py::emit_record": True,
+                "tools/terminal_owner.py::collect": False,
+                "tools/terminal_recovery.py::_aborted": False,
+            },
         )
 
     def test_the_judgment_floor_reads_the_runtime_contract_as_utf8(self) -> None:
@@ -2790,32 +3360,68 @@ class CapturedNativeRecordTests(unittest.TestCase):
     def test_cli_hands_the_captured_fixtures_across_runtimes_and_blocks_on_a_gap(
         self,
     ) -> None:
+        # The CLI is new production, so the captured `gpt-5.6-luna/xhigh` owner is
+        # refused beside a catalogue; the handover succeeds with the same rollout's
+        # coordinates rewritten to the pair the floor names.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            state_path = root / "state.json"
-            state_path.write_text(
-                json.dumps(
-                    self.state(
-                        model=self.CODEX_MODEL,
-                        started=self.CODEX_ISSUED,
-                        run_id=self.CODEX_SESSION_ID,
-                        owner=self.CLAUDE_AGENT_ID,
-                    )
-                ),
+            catalogue = root / "models.json"
+            catalogue.write_text(json.dumps(model_catalogue_fixture()))
+            context = root / "context.json"
+            context.write_text(
+                json.dumps({"catalogue": str(catalogue), "execution_runtime": "codex"})
+            )
+            astra = root / "codex-astra.jsonl"
+            captured = self.records(self.CODEX_NATIVE)
+            for line in captured:
+                if line["type"] == "turn_context":
+                    payload = line["payload"]
+                    settings = payload["collaboration_mode"]["settings"]
+                    payload["model"] = settings["model"] = "gpt-6-astra"
+                    payload["effort"] = settings["reasoning_effort"] = "ultra"
+            astra.write_text(
+                "".join(json.dumps(line) + "\n" for line in captured),
                 encoding="utf-8",
             )
-            argv = [
-                "--runtime",
-                "codex",
-                "--native",
-                str(self.CODEX_NATIVE),
-                "--writer-runtime",
-                "claude",
-                "--writer-native",
-                str(self.CLAUDE_NATIVE),
-                "--state",
-                str(state_path),
-            ]
+            state_path = root / "state.json"
+
+            def argv_for(native: Path, model: str, effort: str) -> list[str]:
+                state = self.state(
+                    model=model,
+                    started=self.CODEX_ISSUED,
+                    run_id=self.CODEX_SESSION_ID,
+                    owner=self.CLAUDE_AGENT_ID,
+                )
+                state["verifier_resolved_effort"] = effort
+                state_path.write_text(json.dumps(state), encoding="utf-8")
+                return [
+                    "--runtime",
+                    "codex",
+                    "--native",
+                    str(native),
+                    "--writer-runtime",
+                    "claude",
+                    "--writer-native",
+                    str(self.CLAUDE_NATIVE),
+                    "--state",
+                    str(state_path),
+                    "--launch-context",
+                    str(context),
+                ]
+
+            status, _, err = self.run_cli(
+                argv_for(self.CODEX_NATIVE, self.CODEX_MODEL, self.EFFORT)
+            )
+            self.assertEqual(
+                (status, err.strip()),
+                (
+                    1,
+                    f"BLOCKED: native verifier pair {self.CODEX_MODEL}/{self.EFFORT} "
+                    "is below the protected judgment floor high/promoted: expected "
+                    "one of gpt-6-astra/ultra",
+                ),
+            )
+            argv = argv_for(astra, "gpt-6-astra", "ultra")
             status, out, err = self.run_cli(argv)
             self.assertEqual((status, err), (0, ""))
             record = json.loads(out)
@@ -2826,7 +3432,7 @@ class CapturedNativeRecordTests(unittest.TestCase):
             self.assertEqual(
                 record["admitted_writer_rows"][0]["joined_at"], self.CLAUDE_JOINED
             )
-            self.assertEqual(record["verifier_resolved_model"], self.CODEX_MODEL)
+            self.assertEqual(record["verifier_resolved_model"], "gpt-6-astra")
             gaps = (
                 (
                     "--native",

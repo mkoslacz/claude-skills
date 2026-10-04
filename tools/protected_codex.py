@@ -159,6 +159,7 @@ class AdmissionBroker:
             self.native,
             state,
             dispatch_calls_path=Path(self.metadata["calls"]),
+            judgment_context=self.metadata,
         )
         self.workspace.mark_admitted(execution_owner=self.thread_id)
         self.workspace.save_evidence("admission.json", json.loads(record))

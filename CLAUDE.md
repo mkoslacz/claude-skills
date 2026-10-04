@@ -250,11 +250,16 @@ scratch inventory and execution, and require complete TAP summaries with every u
 - The coordinator may use a cheaper model; `runtime-execution.md`'s independent judgment route
   selects same-runtime planning, review and verdict owners. Original requirements reach those
   owners unchanged. Code enforces the floor in exactly four places: `protected_runtime_record.py
-  --preflight` blocks a below-floor call, `produce_record` refuses a new Claude admission whose
-  native `claude-*` pair is below it, `protected_codex.protected_pair` refuses a Codex owner
-  before its thread exists, and the terminal owner reads a retained owner at the floor it
-  launched under. Planning, synthesis, gate and inline main-session ownership stay an
-  instruction no executable checks (`review-lifecycle.md` `## Action-rule enforcement`,
+  --preflight` blocks a below-floor call; `produce_record` refuses every new admission (the
+  producer CLI and the Codex admission broker, both runtimes) below the floor
+  `_admit_judgment_pair` derives from the launch context it is handed, never below the
+  runtime's own, judging a Codex pair against the launch's live catalogue and leaving a
+  non-`claude-*` Claude identifier unjudged, while a bare call is the reproduction of a retained
+  admission and adds no envelope or Codex check (a reader pins which call sites are new);
+  `protected_codex.protected_pair` refuses a Codex owner before its thread exists; and the
+  terminal owner reads a retained owner at the floor it launched under. Planning, synthesis,
+  gate and inline main-session ownership stay an instruction no executable checks
+  (`review-lifecycle.md` `## Action-rule enforcement`,
   disposition 3). Historical evidence is never rewritten.
 - A Review Cycle owns one stable Goal package: exact Goal doc, First guide, Parent cycle, severity
   floor, and Start profile. The first guide and every IV/EFF/full replacement guide plus its

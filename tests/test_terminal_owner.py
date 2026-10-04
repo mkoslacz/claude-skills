@@ -749,14 +749,17 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
     def test_historical_sol_terminal_remains_collectable_without_rewriting_evidence(
         self,
     ):
-        from tools import protected_codex
+        from tools import launch_preconditions, protected_codex
 
         def old_floor(runtime, tier, profile, contract=None):
             return tier, profile
 
+        # The simulated pre-15.4.0 launch also meets the old floor in the broker's
+        # producer check, which derives its floor from `launch_preconditions` itself.
         with (
             patch.object(subject, "resolve_judgment_route", old_floor),
             patch.object(protected_codex, "resolve_judgment_route", old_floor),
+            patch.object(launch_preconditions, "resolve_judgment_route", old_floor),
         ):
             first, _ = self.dispatch()
         metadata = json.loads(self.context.read_text())
@@ -847,14 +850,16 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
                 subject._launched_pair_allowed(metadata, machine("default"), astra)
 
     def test_collect_refuses_an_owner_below_its_original_floor_naming_the_pair(self):
-        # LCR-12: the collect-level reading. The launch-time floor is bypassed here
-        # on purpose: only a retained or tampered owner can reach collect below it.
+        # LCR-12: the collect-level reading. The three launch-time floors (the resolved
+        # pair, `protected_pair` and the producer's admission check) are bypassed here
+        # on purpose: only a retained or tampered owner can reach collect below them.
         from tools import protected_codex
 
         luna = ("gpt-6-luna", "max")
         with (
             patch.object(subject, "_resolved_pair", return_value=luna),
             patch.object(protected_codex, "protected_pair", return_value=luna),
+            patch("tools.protected_runtime_record._require_judgment_floor"),
             self.assertRaises(ValueError) as refusal,
         ):
             self.dispatch()

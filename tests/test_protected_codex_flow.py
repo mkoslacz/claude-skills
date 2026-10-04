@@ -302,6 +302,37 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         )
         self.assertFalse(Path(self.metadata["calls"]).exists())
 
+    def test_the_admission_broker_refuses_a_pair_the_launch_floor_let_through(self):
+        # LCR-03: `protected_pair` floors the launch, but the broker is what mints the
+        # canonical admission, so it floors the native pair against the launch context
+        # itself. Here the launch floor is bypassed and a Sol owner reaches the broker.
+        with patch.object(
+            protected_codex, "protected_pair", return_value=("gpt-6-sol", "ultra")
+        ):
+            code, stdout, stderr = self.launch()
+        # Measured: the refusal is the admission tool's answer, not the launch's exit.
+        self.assertEqual((0, ""), (code, stderr))
+        launched = json.loads(stdout.splitlines()[-1])
+        self.assertFalse(launched["admission_established"])
+        self.assertFalse(
+            (Path(launched["protected_evidence"]) / "admission.json").exists()
+        )
+        messages = [
+            json.loads(line)
+            for line in (self.binary.parent / "fresh-messages.jsonl")
+            .read_text()
+            .splitlines()
+        ]
+        response = next(row for row in messages if row.get("id") == "tool-0")["result"]
+        self.assertFalse(response["success"], response)
+        self.assertEqual(
+            {
+                "error": "native verifier pair gpt-6-sol/ultra is below the protected "
+                "judgment floor high/promoted: expected one of gpt-6-astra/ultra"
+            },
+            json.loads(response["contentItems"][0]["text"]),
+        )
+
     def test_missing_astra_does_not_fall_back_to_available_sol(self):
         pages = self.directory / "without-astra.json"
         pages.write_text(

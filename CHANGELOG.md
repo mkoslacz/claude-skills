@@ -42,14 +42,21 @@ its [implementation guide](docs/impl-guides/latest-changes-review-20261004-0902-
   (`LCR-04`, `LCR-05`, `LCR-06`, `LCR-10`, `LCR-17`, `LCR-20`, `LCR-25`).
 
 ### What the judgment floor enforces
-- Enforced in code, for new launches: `--preflight` blocks a pair below the floor; `produce_record`
-  refuses a new Claude admission whose native `claude-*` pair is below the runtime floor
-  (`standard/promoted`; the envelope's stronger judged tier is checked at preflight, which sees it);
-  `protected_pair` refuses a Codex owner below `high/promoted` before its thread exists; the terminal
-  owner reads a retained owner at the floor its package profile implied when it launched.
+- Enforced in code, for new launches (`LCR-03`): `--preflight` blocks a pair below the floor;
+  `produce_record` refuses every new admission, from the producer CLI and the Codex admission
+  broker alike and for both runtimes, below the floor `_admit_judgment_pair` derives from the
+  launch context it is handed (the envelope's judged tiers and Start profile, never below the
+  runtime's own); a Codex pair is judged against the launch's live catalogue; `protected_pair`
+  refuses a Codex owner below `high/promoted` before its thread exists; the terminal owner reads a
+  retained owner at the floor its package profile implied when it launched.
+- A Codex producer CLI run now needs `--launch-context` or `--dispatch-calls` to name the live
+  catalogue, and `--launch-context` is what supplies the envelope's judged tier: without it the CLI
+  applies the runtime floor only.
 - Not enforced: planning, synthesis, gate and inline main-session ownership remain an instruction no
-  executable checks, and a native identifier that is not a `claude-*` model is not judged by
-  `produce_record`. Historical receipts validate exactly as before.
+  executable checks, and a native identifier that is not a `claude-*` model is not judged on Claude.
+  A bare in-process `produce_record` call is the reproduction of a retained admission and adds no
+  envelope or Codex check; a reader pins which production call sites pass `judgment_context=`.
+  Historical receipts validate exactly as before.
 
 ## [15.4.0] - 2026-10-03
 
