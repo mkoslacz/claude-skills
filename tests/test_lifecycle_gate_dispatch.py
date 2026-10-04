@@ -3017,7 +3017,7 @@ class InstalledToolkitRecipeSweepTests(unittest.TestCase):
             unresolved_recipes(text, self.executables),
         )
         index = mutated.index("`tools/protected_runtime_record.py`")
-        self.assertEqual(mutated.count("\n", 0, index) + 1, 105)
+        self.assertEqual(mutated.count("\n", 0, index) + 1, 106)
 
     def test_a_verb_in_an_unrelated_preceding_sentence_is_not_read(self) -> None:
         # The widening's own false-positive edge: the window stops at the sentence
