@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import functools
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -45,7 +46,7 @@ import subprocess
 import sys
 import tempfile
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -114,8 +115,12 @@ ADMISSION_MISSING = (
 )
 
 
-def _delegated_pair_unresolved(reason: str) -> ValueError:
-    return ValueError(f"DELEGATED_PAIR_UNRESOLVED: {reason}")
+class DelegatedPairUnresolved(ValueError):
+    """The advisory table or live catalogue offers no such pair: unavailable, not malformed."""
+
+
+def _delegated_pair_unresolved(reason: str) -> DelegatedPairUnresolved:
+    return DelegatedPairUnresolved(f"DELEGATED_PAIR_UNRESOLVED: {reason}")
 
 
 def parse_skip_declarations(
@@ -192,6 +197,54 @@ def _markdown_cells(line: str) -> tuple[str, ...] | None:
     return tuple(cell.strip() for cell in stripped[1:-1].split("|"))
 
 
+#: The judgment ladder, weakest first, derived from the two orderings it rests on. A
+#: floor admits its own rung and every stronger one; `standard/default` is no rung
+#: because the floor table refuses it as a minimum.
+JUDGMENT_TIERS = ("standard", "high")
+JUDGMENT_PROFILES = ("default", "promoted")
+JUDGMENT_LADDER = tuple(
+    route
+    for route in itertools.product(JUDGMENT_TIERS, JUDGMENT_PROFILES)
+    if route != ("standard", "default")
+)
+
+
+def judgment_strength(route: tuple[str, str]) -> tuple[int, int]:
+    """The one ordering of `tier/profile` routes every judgment consumer compares by."""
+
+    return JUDGMENT_TIERS.index(route[0]), JUDGMENT_PROFILES.index(route[1])
+
+
+def judgment_tiers(envelope: Mapping[str, Any], default: str) -> list[Any]:
+    """Every tier field a protected envelope names; its floor is the strongest of them."""
+
+    fields = ("required_reasoning_tier", "reasoning_tier")
+    return [envelope[field] for field in fields if field in envelope] or [default]
+
+
+def _calibrated_profile(runtime: str, tier: str, profile: str, contract: str) -> str:
+    """A `promoted` profile on the top tier the column lists once resolves to that rung.
+
+    The package Start profile picks a rung inside a tier. The top tier the runtime's
+    advisory column lists once (Claude `high`) has no second rung to start on and no
+    stronger tier above it, so the floor takes the rung it has instead of naming one no
+    launch can resolve. A lower tier lacking its promoted rung is never lowered: it
+    stays unresolved and the launch refuses. A contract with no readable advisory
+    column leaves the route as asked.
+    """
+
+    if profile != "promoted" or tier != JUDGMENT_TIERS[-1]:
+        return profile
+    try:
+        if runtime == "claude-code":
+            rungs = len(advisory_claude_column(contract).get(tier, ()))
+        else:
+            rungs = len(_advisory_codex_routes(contract).get(tier, ()))
+    except ValueError:
+        return profile
+    return "default" if rungs == 1 else profile
+
+
 def resolve_judgment_route(
     runtime: str,
     tier: str,
@@ -201,8 +254,9 @@ def resolve_judgment_route(
     """Apply the independent judgment floor without inheriting a parent model.
 
     Both the task's required rung and the runtime's Markdown floor constrain the
-    result. This resolves only protected judgment; implementation and mechanical
-    execution keep their own routes and never call this function.
+    result, which names only a rung the runtime's calibration column defines. This
+    resolves only protected judgment; implementation and mechanical execution keep
+    their own routes and never call this function.
     """
 
     def refuse(detail: str) -> ValueError:
@@ -210,9 +264,11 @@ def resolve_judgment_route(
 
     runtime = "claude-code" if runtime == "claude" else runtime
     runtimes = {"claude-code", "codex"}
-    tiers = ("standard", "high")
-    profiles = ("default", "promoted")
-    if runtime not in runtimes or tier not in tiers or profile not in profiles:
+    if (
+        runtime not in runtimes
+        or tier not in JUDGMENT_TIERS
+        or profile not in JUDGMENT_PROFILES
+    ):
         raise refuse(f"invalid protected route {runtime!r} {tier!r}/{profile!r}")
     if contract is None:
         try:
@@ -244,19 +300,16 @@ def resolve_judgment_route(
         if (
             name not in runtimes
             or name in floors
-            or minimum_tier not in tiers
-            or minimum_profile not in profiles
+            or minimum_tier not in JUDGMENT_TIERS
+            or minimum_profile not in JUDGMENT_PROFILES
             or (minimum_tier, minimum_profile) == ("standard", "default")
         ):
             raise refuse("independent judgment table floor is invalid or ambiguous")
         floors[name] = (minimum_tier, minimum_profile)
     if floors.keys() != runtimes:
         raise refuse("independent judgment table must name each runtime once")
-    return max(
-        (tier, profile),
-        floors[runtime],
-        key=lambda route: (tiers.index(route[0]), profiles.index(route[1])),
-    )
+    route = max((tier, profile), floors[runtime], key=judgment_strength)
+    return route[0], _calibrated_profile(runtime, *route, contract)
 
 
 def _calibration_model_ids(contract: str) -> tuple[str, ...]:
@@ -585,6 +638,63 @@ def resolve_codex_pair(
             f"advisory model {model!r} has no readable strongest effort"
         )
     return model, effort
+
+
+def judgment_pairs_at_or_above(
+    runtime: str,
+    floor: tuple[str, str],
+    contract: str,
+    *,
+    catalogue: Mapping[str, Any] | None = None,
+    transport: str = "cli",
+) -> list[tuple[str, str]]:
+    """Every launch pair the runtime's calibration offers at or above ``floor``.
+
+    The one ladder preflight, the Codex launch and the terminal owner share. The first
+    two pass today's resolved floor; the terminal owner passes the floor a retained
+    owner was launched under, so reading history never applies new policy. A Claude
+    rung lists every combination its advisory cell names; a Codex rung is the one pair
+    ``resolve_codex_pair`` resolves against the live ``catalogue``. A Codex rung the
+    catalogue cannot offer adds nothing, so the caller sees an empty set and refuses
+    naming the floor; any other failure propagates under its own name.
+    """
+
+    runtime = "claude-code" if runtime == "claude" else runtime
+    if floor not in JUDGMENT_LADDER:
+        raise ValueError(
+            f"JUDGMENT_ROUTE_UNRESOLVED: {floor[0]}/{floor[1]} is no judgment rung"
+        )
+    if runtime == "codex" and catalogue is None:
+        raise ValueError(
+            "JUDGMENT_ROUTE_UNRESOLVED: a Codex ladder needs its catalogue"
+        )
+    if runtime not in ("claude-code", "codex"):
+        raise ValueError(f"JUDGMENT_ROUTE_UNRESOLVED: invalid runtime {runtime!r}")
+    if runtime == "codex":
+        _advisory_codex_routes(contract)  # a corrupt table is not an unavailable rung
+    pairs: list[tuple[str, str]] = []
+    for tier, profile in JUDGMENT_LADDER[JUDGMENT_LADDER.index(floor) :]:
+        if runtime == "claude-code":
+            rungs = advisory_claude_column(contract).get(tier, ())
+            index = JUDGMENT_PROFILES.index(profile)
+            if len(rungs) > index:
+                pairs.extend(
+                    (arm.model, effort)
+                    for arm in rungs[index]
+                    if arm is not None
+                    for effort in arm.efforts
+                )
+            continue
+        assert catalogue is not None
+        try:
+            pairs.append(
+                resolve_codex_pair(
+                    tier, profile, catalogue, transport=transport, contract=contract
+                )
+            )
+        except DelegatedPairUnresolved:
+            continue
+    return pairs
 
 
 def argv_flag_value(argv: Sequence[str], flag: str) -> str | None:
@@ -2195,21 +2305,29 @@ def _task_class_routes(contract: str, task_class: str) -> tuple[ClassRoute, ...]
 
 
 def _select_route(
-    task_class: str, routes: Sequence[ClassRoute], variant: str | None
+    task_class: str,
+    routes: Sequence[ClassRoute],
+    variant: str | None,
+    floored: Callable[[ClassRoute], ClassRoute],
 ) -> ClassRoute:
     """The route this agent takes; a row naming several needs `--variant`.
 
     A role or a condition is the orchestrator's knowledge of the agent, never
     the resolver's guess: taking a row's first route would run an owner as its
-    runner, or an architecture redesign at the ordinary planning rung.
+    runner, or an architecture redesign at the ordinary planning rung. A refusal
+    offers each `final` route as ``floored`` maps it, so it is advertised at the
+    rung it will launch on, never at the pre-floor one.
     """
 
     if len(routes) == 1 and variant in (None, routes[0].variant):
         return routes[0]
+    advertised = [
+        floored(route) if route.authority == "final" else route for route in routes
+    ]
     offered = " or ".join(
-        f"--variant {route.variant} (`{route.tier}/{route.profile}`, "
-        f"`{route.authority}`" + (f", for {route.when})" if route.when else ")")
-        for route in routes
+        f"--variant {route.variant} (`{at.tier}/{at.profile}`, `{at.authority}`"
+        + (f", for {at.when})" if at.when else ")")
+        for route, at in zip(routes, advertised, strict=True)
     )
     if variant is None:
         raise _rung_refusal(
@@ -2287,12 +2405,16 @@ def resolve_cardless_rung(
             "RUNG_SELECTORS", f"expected one of {', '.join(RUNG_SELECTORS)}"
         )
     routes = _task_class_routes(contract, task_class)
-    route = _select_route(task_class, routes, variant)
-    if route.authority == "final":
+
+    def floored(candidate: ClassRoute) -> ClassRoute:
         tier, profile = resolve_judgment_route(
-            runtime, route.tier, route.profile, contract
+            runtime, candidate.tier, candidate.profile, contract
         )
-        route = replace(route, tier=tier, profile=profile)
+        return replace(candidate, tier=tier, profile=profile)
+
+    route = _select_route(task_class, routes, variant, floored)
+    if route.authority == "final":
+        route = floored(route)
     tier, profile, authority = route.tier, route.profile, route.authority
     chosen = (
         {"variant": route.variant, **({"condition": route.when} if route.when else {})}

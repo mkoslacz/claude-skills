@@ -249,7 +249,13 @@ scratch inventory and execution, and require complete TAP summaries with every u
   enumeration wins, and no vendor/model/effort or retry matrix is duplicated here.
 - The coordinator may use a cheaper model; `runtime-execution.md`'s independent judgment route
   selects same-runtime planning, review and verdict owners. Original requirements reach those
-  owners unchanged. Current launch checks apply that floor without rewriting historical evidence.
+  owners unchanged. Code enforces the floor in exactly four places: `protected_runtime_record.py
+  --preflight` blocks a below-floor call, `produce_record` refuses a new Claude admission whose
+  native `claude-*` pair is below it, `protected_codex.protected_pair` refuses a Codex owner
+  before its thread exists, and the terminal owner reads a retained owner at the floor it
+  launched under. Planning, synthesis, gate and inline main-session ownership stay an
+  instruction no executable checks (`review-lifecycle.md` `## Action-rule enforcement`,
+  disposition 3). Historical evidence is never rewritten.
 - A Review Cycle owns one stable Goal package: exact Goal doc, First guide, Parent cycle, severity
   floor, and Start profile. The first guide and every IV/EFF/full replacement guide plus its
   implementation and verification reports copy that identity; a parent plan need not pre-name
@@ -467,7 +473,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `15.4.0`.
+- Version: `15.4.1`.
 - Ordinary measurement capture survives process-group and workspace cleanup failures. The broker
   retains bounded streams, exact native argv, observed status and primary/cleanup failures separately;
   unproved cleanup or an unperformed snapshot check still makes the reading invalid. Available

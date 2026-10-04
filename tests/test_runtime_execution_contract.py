@@ -621,7 +621,7 @@ DELEGATED_GATE_CLAUSES = (
     ),
     (
         "whole-tree verdict owner",
-        "A delegated runtime does not take the whole-tree verdict; the orchestrator runs the integrated whole-tree gate outside the delegated sandbox and owns its verdict",
+        "A delegated runtime does not take the whole-tree verdict; the orchestrator runs the integrated whole-tree gate outside the delegated sandbox, and a gate owner resolved under `## Independent judgment routing` interprets it",
     ),
     (
         "unavailable gate disposition",
@@ -4387,7 +4387,11 @@ def task_class_policy_defects(text: str) -> list[str]:
         defects.append("task-class rows are not the exact ordered class set")
     cells = {row[0]: row[1] for row in rows if len(row) == 2}
     requirements = {
-        "coordination": ("`standard/default`", "`advisory`"),
+        "coordination": (
+            "`standard/default`",
+            "`advisory`",
+            "delegated coordination child",
+        ),
         "planning": ("`standard/promoted`", "`final`", "`high`"),
         "implementation": ("card route", "`advisory`", "verification closes"),
         "mechanical evidence gathering": ("`economy`", "`evidence-only`"),
@@ -4396,6 +4400,7 @@ def task_class_policy_defects(text: str) -> list[str]:
             "`final`",
             "seeded-defect miss",
             "fresh stronger review",
+            "operator gate",
         ),
         "independent verification": (
             "max(standard/promoted, strongest judged rung)",
@@ -4960,6 +4965,47 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         self.assertNotEqual(task_class_policy_defects(mutated), [])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_coordination_row_binds_a_delegated_child_not_the_main_session(
+        self,
+    ) -> None:
+        # LCR-18: the row's `standard/default` minimum contradicted a coordinator that
+        # may stay on the operator-selected model, which is a main session and no child.
+        reference = self.reference()
+        clause = "; binds a delegated coordination child, not the main session the operator chose"
+        self.assertEqual(task_class_policy_defects(reference), [])
+        self.assertEqual(reference.count(clause), 1)
+        self.assertEqual(
+            task_class_policy_defects(reference.replace(clause, "", 1)),
+            ["coordination missing delegated coordination child"],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject("prose-contract")
+    def test_a_top_rung_seeded_defect_miss_stops_at_an_operator_gate(self) -> None:
+        # LCR-11: Codex semantic review starts at Astra, the top rung, so "fresh
+        # stronger review" had nowhere to escalate. The row and the skill that runs the
+        # seeded-defect check both state the case, and the Claude path is unchanged.
+        reference = self.reference()
+        gate = ", or at the runtime's top rung an operator gate carrying the miss"
+        self.assertEqual(task_class_policy_defects(reference), [])
+        self.assertEqual(reference.count(gate), 1)
+        self.assertEqual(
+            task_class_policy_defects(reference.replace(gate, "", 1)),
+            ["semantic review missing operator gate"],
+        )
+        redo = (ROOT / "redo-code-review" / "SKILL.md").read_text(encoding="utf-8")
+        paragraph = " ".join(
+            next(part for part in redo.split("\n\n") if "seeded defect" in part).split()
+        )
+        self.assertIn("one fresh stronger semantic review", paragraph)
+        self.assertIn(
+            "When no stronger rung exists, the miss stops at an operator gate "
+            "carrying the recorded miss; never retry at the same rung or downgrade.",
+            paragraph,
+        )
+        self.assertIn("report `BLOCKED`", paragraph)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_measurement_waits_for_writers_and_serializes_same_tree_global_gates(
         self,
     ) -> None:
@@ -4997,6 +5043,154 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         self.assertNotEqual(top_level_runtime_pointer_defects(missing, agents), [])
         duplicated = agents + "\nstandard/default routes to Luna, then Sol.\n"
         self.assertNotEqual(top_level_runtime_pointer_defects(claude, duplicated), [])
+
+
+JUDGMENT_ROUTING_PATH = ROOT / "references" / "judgment-routing.md"
+#: Each obligation the handoff procedure binds, as the key terms one sentence keeps
+#: together: a reworded sentence that keeps them passes, a deleted one is named.
+JUDGMENT_ROUTING_OBLIGATIONS = (
+    (
+        "a coordinator's summary cannot replace or narrow the originals",
+        ("summary", "cannot replace or narrow"),
+    ),
+    (
+        "the owner's artifact and verdict return unchanged",
+        ("artifact and verdict", "unchanged"),
+    ),
+    (
+        "the main session owns a judgment action only at its resolved floor",
+        (
+            "main session",
+            "observed model and effort",
+            "resolved floor",
+            "role-specific owner",
+        ),
+    ),
+    (
+        "a missing capability blocks without a cheaper substitute",
+        ("missing capability blocks", "without a cheaper substitute"),
+    ),
+    (
+        "an owner's operator-gate question is relayed verbatim to the operator",
+        ("operator-gate question", "verbatim", "asks the operator"),
+    ),
+    (
+        "the operator-selected main-session coordinator is exempt from the "
+        "coordination row",
+        ("operator-selected", "main-session coordinator", "exempt", "coordination"),
+    ),
+)
+JUDGMENT_ROUTING_CITING_SKILLS = ("impl-guide", "start-impl", "review-cycle")
+JUDGMENT_ROUTING_CITATIONS = (
+    "## Independent judgment routing",
+    "references/judgment-routing.md",
+)
+
+
+def judgment_sentences(text: str) -> list[str]:
+    return re.split(r"(?<=[.!?])\s+", " ".join(text.split()))
+
+
+def judgment_routing_defects(text: str, skills: Mapping[str, str]) -> list[str]:
+    """Each judgment obligation or consumer citation the shipped text lost, by name."""
+
+    sentences = [sentence.lower() for sentence in judgment_sentences(text)]
+    defects = [
+        f"judgment-routing.md omits: {name}"
+        for name, terms in JUDGMENT_ROUTING_OBLIGATIONS
+        if not any(all(term in sentence for term in terms) for sentence in sentences)
+    ]
+    for skill, body in skills.items():
+        collapsed = " ".join(body.split())
+        defects.extend(
+            f"{skill}/SKILL.md omits the citation {citation!r}"
+            for citation in JUDGMENT_ROUTING_CITATIONS
+            if citation not in collapsed
+        )
+    return defects
+
+
+@assertion_subject("prose-contract")
+class JudgmentRoutingContractTests(unittest.TestCase):
+    """LCR-15: replacing judgment-routing.md with a stub passed 555 tests.
+
+    The handoff obligations and the three skills' citations of the judgment section are
+    contract text, so the text is the subject and each loss is named.
+    """
+
+    def shipped(self) -> tuple[str, dict[str, str]]:
+        return (
+            JUDGMENT_ROUTING_PATH.read_text(encoding="utf-8"),
+            {
+                skill: (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
+                for skill in JUDGMENT_ROUTING_CITING_SKILLS
+            },
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_shipped_obligations_and_citations_are_all_present(self) -> None:
+        self.assertEqual(judgment_routing_defects(*self.shipped()), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_stub_in_place_of_the_procedure_names_every_obligation(self) -> None:
+        _, skills = self.shipped()
+        stub = "# Coordination and judgment owners\n\nRead when coordinating a cycle.\n"
+        self.assertEqual(
+            judgment_routing_defects(stub, skills),
+            [
+                f"judgment-routing.md omits: {name}"
+                for name, _ in JUDGMENT_ROUTING_OBLIGATIONS
+            ],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_deleting_one_obligation_names_that_obligation_alone(self) -> None:
+        text, skills = self.shipped()
+        sentences = judgment_sentences(text)
+        for name, terms in JUDGMENT_ROUTING_OBLIGATIONS:
+            with self.subTest(obligation=name):
+                kept = [
+                    sentence
+                    for sentence in sentences
+                    if not all(term in sentence.lower() for term in terms)
+                ]
+                self.assertLess(len(kept), len(sentences))
+                self.assertEqual(
+                    judgment_routing_defects(" ".join(kept), skills),
+                    [f"judgment-routing.md omits: {name}"],
+                )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_reworded_obligation_that_keeps_its_terms_passes(self) -> None:
+        text, skills = self.shipped()
+        sentence = (
+            "Return its artifact and verdict unchanged; semantic amendments return to "
+            "that owner."
+        )
+        flat = " ".join(text.split())
+        self.assertEqual(flat.count(sentence), 1)
+        reworded = (
+            "The artifact and verdict come back unchanged, and a semantic amendment "
+            "goes to that owner."
+        )
+        self.assertEqual(
+            judgment_routing_defects(flat.replace(sentence, reworded), skills), []
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_skill_that_stops_citing_the_judgment_section_is_named(self) -> None:
+        text, skills = self.shipped()
+        for skill in JUDGMENT_ROUTING_CITING_SKILLS:
+            for citation in JUDGMENT_ROUTING_CITATIONS:
+                with self.subTest(skill=skill, citation=citation):
+                    mutated = dict(skills)
+                    mutated[skill] = " ".join(skills[skill].split()).replace(
+                        citation, ""
+                    )
+                    self.assertEqual(
+                        judgment_routing_defects(text, mutated),
+                        [f"{skill}/SKILL.md omits the citation {citation!r}"],
+                    )
 
 
 class DirectProtectedAdmissionRecordTests(unittest.TestCase):
@@ -8766,6 +8960,28 @@ class RuntimeExecutionContractTests(unittest.TestCase):
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_delegated_whole_tree_verdict_owner_is_independently_required(self) -> None:
         self.assert_delegated_gate_clause(1)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_whole_tree_gate_is_interpreted_by_the_resolved_gate_owner(
+        self,
+    ) -> None:
+        # LCR-19: "the orchestrator ... owns its verdict" gave gate interpretation to
+        # a coordinator that may be the cheaper model, against judgment-routing.md.
+        reference = self.runtime_reference()
+        label, _ = DELEGATED_GATE_CLAUSES[1]
+        resolved_owner = (
+            ", and a gate owner resolved under `## Independent judgment routing` "
+            "interprets it"
+        )
+        self.assertEqual(delegated_execution_defects(reference), [])
+        self.assertEqual(
+            delegated_execution_defects(
+                replace_one_normalized_phrase(
+                    reference, resolved_owner, " and owns its verdict"
+                )
+            ),
+            [f"the delegated-execution contract omits the {label}"],
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_delegated_unavailable_gate_disposition_is_independently_required(

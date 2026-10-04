@@ -13,8 +13,14 @@ from tools import context_packet, round_evidence
 from tools.codex_runtime import FreshAppServer, require_catalogue_runtime
 from tools.codex_thread import AppServer, bind_verifier_native, probe_argv, run_thread
 from tools.launch_preconditions import (
+    JUDGMENT_PROFILES,
+    JUDGMENT_TIERS,
     assert_verifier_readiness,
     codex_preflight,
+    judgment_pairs_at_or_above,
+    judgment_strength,
+    judgment_tiers,
+    read_runtime_contract,
     record_launch,
     require_protected_launch_context,
     resolve_codex_pair,
@@ -238,13 +244,17 @@ def protected_pair(
     if model is not None and all(named) and (model, effort) != named:
         raise ValueError("PROTECTED_PAIR_DISAGREES: launch differs from required owner")
     supplied = (model, effort) if model is not None else named if all(named) else None
-    tier = envelope.get(
-        "required_reasoning_tier", envelope.get("reasoning_tier", "high")
-    )
+    tiers = judgment_tiers(envelope, "high")
     profile = envelope.get("start_profile", "default")
-    if tier not in {"standard", "high"} or profile not in {"default", "promoted"}:
+    if (
+        any(tier not in JUDGMENT_TIERS for tier in tiers)
+        or profile not in JUDGMENT_PROFILES
+    ):
         raise ValueError("PROTECTED_REASONING_FLOOR_INVALID")
-    floor = resolve_judgment_route("codex", str(tier), str(profile))
+    floor = max(
+        (resolve_judgment_route("codex", str(tier), str(profile)) for tier in tiers),
+        key=judgment_strength,
+    )
     if supplied is None:
         return resolve_codex_pair(*floor, catalogue)
     # Availability is checked for the requested pair itself, never replaced by
@@ -255,13 +265,9 @@ def protected_pair(
         str(supplied[0]),
         str(supplied[1]),
     )
-    routes = [("standard", "promoted"), ("high", "default"), ("high", "promoted")]
-    allowed: list[tuple[str, str]] = []
-    for route in routes[routes.index(floor) :]:
-        try:
-            allowed.append(resolve_codex_pair(*route, catalogue))
-        except ValueError:
-            continue
+    allowed = judgment_pairs_at_or_above(
+        "codex", floor, read_runtime_contract(), catalogue=catalogue
+    )
     if supplied not in allowed:
         raise ValueError(
             "PROTECTED_REASONING_FLOOR: requested owner is below the required calibrated pair"

@@ -20,11 +20,11 @@ Steps 1–2 resolve each class's route, authority, and capability. `evidence-onl
 
 | Task class | Minimum route, authority, capability |
 |---|---|
-| coordination | `standard/default`, `advisory`; scheduling and exact evidence transport, no semantic verdict. |
+| coordination | `standard/default`, `advisory`; scheduling and exact evidence transport, no semantic verdict; binds a delegated coordination child, not the main session the operator chose. |
 | planning | `standard/promoted`, `final`; `high` for architecture/security/lifecycle redesign. |
 | implementation | card route, `advisory`; economy only for bounded mechanics; verification closes. |
 | mechanical evidence gathering | `economy`, `evidence-only`; preserve exact input/command/output/exit. |
-| semantic review | `standard/promoted`, `final`, domain-capable; seeded-defect miss requires fresh stronger review. |
+| semantic review | `standard/promoted`, `final`, domain-capable; seeded-defect miss requires fresh stronger review, or at the runtime's top rung an operator gate carrying the miss. |
 | independent verification | `max(standard/promoted, strongest judged rung)`, `final`, never economy. |
 | outcome measurement | `max(standard/promoted, strongest measured verification rung)`, `final`, never economy. |
 | synthesis/integration | `standard/promoted`, `final`; preserve stronger judged/input. |
@@ -641,7 +641,8 @@ by the harness independently of product correctness. Measured here:
 with `PermissionError: [Errno 1] Operation not permitted: 'ps'`; this is an instance of the denial,
 not a fixed list of exempt modules.
 A delegated runtime does not take the whole-tree verdict; the orchestrator runs the integrated
-whole-tree gate outside the delegated sandbox and owns its verdict.
+whole-tree gate outside the delegated sandbox, and a gate owner resolved under `## Independent
+judgment routing` interprets it.
 When a delegated gate is unavailable, report the refusal and its cause and continue; never convert
 an unavailable gate into a card outcome or silently ignore a failing gate. Report every command
 actually run and its exit status; the claim-set rule still requires the orchestrator to re-measure

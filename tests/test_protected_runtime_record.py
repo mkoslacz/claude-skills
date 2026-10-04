@@ -32,6 +32,12 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import tools.launch_preconditions as launch_preconditions
+from tests.test_launch_preconditions import (
+    _claude_combination,
+    _live_contract,
+    model_catalogue_fixture,
+)
 from tests.test_worker_terminal_record import PrunedWriterHistory, WriterHistory
 from tools import context_packet
 from tools.protected_runtime_record import (
@@ -55,6 +61,15 @@ from tools.protected_runtime_record import (
 from tools.worker_terminal_record import CommittedReport, committed_report_errors
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class _Utf8OnlyPath(Path):
+    """The contract path under a non-UTF-8 locale: a read must name its encoding."""
+
+    def read_text(self, encoding: str | None = None, errors: str | None = None) -> str:
+        if encoding != "utf-8":
+            raise AssertionError("the runtime contract was read without encoding=utf-8")
+        return super().read_text(encoding=encoding, errors=errors)
 
 
 class ProtectedRuntimeRecordTests(unittest.TestCase):
@@ -494,6 +509,48 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(result["handoff"]["launch_performed"], False)
 
+    def blocked(
+        self,
+        inventory: dict[str, object],
+        launches: list[object],
+        coordinate: str,
+        reason: str,
+    ) -> None:
+        """A refusal is the canonical blocked handoff with its reason, never a launch."""
+
+        before = len(launches)
+        result = preflight_and_launch(inventory, launches.append)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["handoff"]["schema"], "pre-admission-blocked-v1")
+        self.assertEqual(result["handoff"]["missing_admission_coordinate"], coordinate)
+        self.assertEqual(result["handoff"]["launch_performed"], False)
+        self.assertEqual(result["reason"], reason)
+        self.assertEqual(len(launches), before)
+
+    def below_floor(self, floor: str, pair: str, allowed: str) -> str:
+        return (
+            "protected judgment launch pair is unavailable or below the required "
+            f"floor {floor}: {pair} is not one of {allowed}"
+        )
+
+    def claude_allowed(self, floor: str) -> str:
+        """The pairs the live advisory table lists at or above *floor*, read by hand."""
+
+        contract = _live_contract()
+        standard_promoted = _claude_combination(contract, "standard", 1)
+        opus = _claude_combination(contract, "high", 0, 0)[0]
+        fable = _claude_combination(contract, "high", 0, 1)[0]
+        high = [f"{opus}/max", f"{fable}/xhigh", f"{fable}/high"]
+        if floor == "standard/promoted":
+            high.insert(0, "/".join(str(part) for part in standard_promoted))
+        return ", ".join(high)
+
+    def judged_context(self, **envelope: str) -> dict[str, object]:
+        return {
+            "execution_runtime": "claude-code",
+            "protected_dispatch": {"envelope": envelope},
+        }
+
     def test_native_codex_judgment_uses_live_capabilities_and_refuses_weaker_pairs(
         self,
     ):
@@ -528,58 +585,199 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             inventory = self.inventory()
             call = inventory["launch_calls"][0]  # type: ignore[index]
             call.update(runtime="codex", catalogue=str(catalogue))
-            launches = []
-            for model, effort, accepted in (
-                ("gpt-6-astra", "ultra", True),
-                ("gpt-6-sol", "ultra", False),
-                ("gpt-6-astra", "high", False),
+            launches: list[object] = []
+            astra = "gpt-6-astra/ultra"
+            for model, effort, coordinate in (
+                ("gpt-6-astra", "ultra", None),
+                ("gpt-6-sol", "ultra", "accepted_model"),
+                ("gpt-6-astra", "high", "accepted_effort"),
             ):
                 with self.subTest(model=model, effort=effort):
                     call["selectors"] = {"model": model, "effort": effort}
-                    if accepted:
+                    if coordinate is None:
                         result = preflight_and_launch(inventory, launches.append)
                         self.assertEqual("ready", result["status"])
+                        self.assertEqual(1, len(launches))
                     else:
-                        with self.assertRaisesRegex(
-                            ProtectedAdmissionError, "required floor"
-                        ):
-                            preflight_and_launch(inventory, launches.append)
-                    self.assertEqual(1, len(launches))
+                        self.blocked(
+                            inventory,
+                            launches,
+                            coordinate,
+                            self.below_floor(
+                                "high/promoted", f"{model}/{effort}", astra
+                            ),
+                        )
             call["selectors"] = {"model": "gpt-6-astra", "effort": "ultra"}
             del capabilities["models"]["gpt-6-astra"]
             catalogue.write_text(json.dumps(capabilities))
-            with self.assertRaisesRegex(ProtectedAdmissionError, "unavailable"):
-                preflight_and_launch(inventory, launches.append)
+            self.blocked(
+                inventory,
+                launches,
+                "accepted_model",
+                self.below_floor("high/promoted", astra, "none"),
+            )
             del call["catalogue"]
-            with self.assertRaisesRegex(ProtectedAdmissionError, "live catalogue"):
-                preflight_and_launch(inventory, launches.append)
+            self.blocked(
+                inventory,
+                launches,
+                "accepted_model",
+                "protected judgment launch requires a live catalogue: name "
+                "`catalogue` on the selected call or its execution_context",
+            )
             call["catalogue"] = str(catalogue)
             for invalid in ("not JSON", "[]", '{"status":"ready","catalogue":null}'):
                 catalogue.write_text(invalid)
-                with self.assertRaisesRegex(ProtectedAdmissionError, "unreadable"):
-                    preflight_and_launch(inventory, launches.append)
+                self.blocked(
+                    inventory,
+                    launches,
+                    "accepted_model",
+                    "protected judgment launch catalogue is unreadable",
+                )
             self.assertEqual(1, len(launches))
+
+    def cli_catalogue(self, directory: Path, version: str) -> Path:
+        """`codex-preflight` output: the CLI transport's live catalogue."""
+
+        path = directory / "codex-preflight.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "status": "ready",
+                    "version": version,
+                    "catalogue": model_catalogue_fixture(),
+                }
+            )
+        )
+        return path
+
+    def test_a_cli_catalogue_admits_astra_and_refuses_sol(self) -> None:
+        # LCR-07: the `status: ready` CLI-catalogue branch had no positive test, and
+        # a fail-open `allowed.append(pair)` there survived every suite.
+        with tempfile.TemporaryDirectory() as directory:
+            inventory = self.inventory()
+            call = inventory["launch_calls"][0]  # type: ignore[index]
+            call.update(
+                runtime="codex",
+                catalogue=str(self.cli_catalogue(Path(directory), "codex-cli 0.157.1")),
+            )
+            launches: list[object] = []
+            call["selectors"] = {"model": "gpt-6-astra", "effort": "ultra"}
+            self.assertEqual(
+                "ready", preflight_and_launch(inventory, launches.append)["status"]
+            )
+            self.assertEqual(1, len(launches))
+            call["selectors"] = {"model": "gpt-6-sol", "effort": "ultra"}
+            self.blocked(
+                inventory,
+                launches,
+                "accepted_model",
+                self.below_floor(
+                    "high/promoted", "gpt-6-sol/ultra", "gpt-6-astra/ultra"
+                ),
+            )
+
+    def test_a_cli_catalogue_the_launch_cannot_reach_blocks_on_the_codex_preflight(
+        self,
+    ) -> None:
+        # LCR-07: `codex_preflight` is the one check that sees an old CLI; without it
+        # the ladder alone admits the pair the table names.
+        minimum = ".".join(map(str, launch_preconditions.MINIMUM_CODEX_VERSION))
+        with tempfile.TemporaryDirectory() as directory:
+            inventory = self.inventory()
+            call = inventory["launch_calls"][0]  # type: ignore[index]
+            call.update(
+                runtime="codex",
+                catalogue=str(self.cli_catalogue(Path(directory), "codex-cli 0.1.0")),
+                selectors={"model": "gpt-6-astra", "effort": "ultra"},
+            )
+            self.blocked(
+                inventory,
+                [],
+                "accepted_model",
+                "DELEGATED_MODEL_UNREACHABLE: model 'gpt-6-astra' on codex-cli 0.1.0: "
+                f"requires codex-cli {minimum} or newer",
+            )
+
+    def test_a_call_and_a_context_naming_different_runtimes_block(self) -> None:
+        # LCR-07: the mismatch branch survived deleting it.
+        inventory = self.inventory()
+        inventory["execution_context"] = {"execution_runtime": "codex"}
+        self.blocked(
+            inventory,
+            [],
+            "accepted_model",
+            "protected judgment launch runtime differs from context",
+        )
+
+    def test_an_envelope_naming_another_pair_blocks_and_its_own_pair_is_admitted(
+        self,
+    ) -> None:
+        # LCR-07: the envelope-pair branch survived deleting it.
+        inventory = self.inventory()
+        launches: list[object] = []
+        inventory["execution_context"] = self.judged_context(
+            model="claude-opus-5-5", effort="max"
+        )
+        self.blocked(
+            inventory,
+            launches,
+            "accepted_model",
+            "protected judgment launch differs from envelope pair",
+        )
+        inventory["execution_context"] = self.judged_context(
+            model="claude-opus-5-5", effort="xhigh"
+        )
+        with patch("tools.launch_preconditions.assert_verifier_readiness"):
+            self.assertEqual(
+                "ready", preflight_and_launch(inventory, launches.append)["status"]
+            )
+
+    def test_a_malformed_envelope_or_context_is_a_malformed_inventory(self) -> None:
+        # LCR-07: both structural guards survived replacing their raise. Structure is
+        # not a judgment refusal: it stays an admission error, so the CLI exits 1.
+        for context, message in (
+            (
+                {
+                    "execution_runtime": "claude-code",
+                    "protected_dispatch": {"envelope": "not an object"},
+                },
+                "protected judgment launch envelope is malformed",
+            ),
+            ("not an object", "protected launch execution_context is malformed"),
+        ):
+            with self.subTest(message=message):
+                inventory = self.inventory()
+                inventory["execution_context"] = context
+                launches: list[object] = []
+                with self.assertRaises(ProtectedAdmissionError) as refusal:
+                    preflight_and_launch(inventory, launches.append)
+                self.assertEqual(type(refusal.exception), ProtectedAdmissionError)
+                self.assertEqual(str(refusal.exception), message)
+                self.assertEqual([], launches)
 
     def test_native_launch_requires_runtime_and_preserves_stronger_judged_floor(self):
         inventory = self.inventory()
         call = inventory["launch_calls"][0]  # type: ignore[index]
         del call["runtime"]
-        launches = []
-        with self.assertRaisesRegex(ValueError, "JUDGMENT_ROUTE_UNRESOLVED"):
-            preflight_and_launch(inventory, launches.append)
-        inventory["execution_context"] = {
-            "execution_runtime": "claude-code",
-            "protected_dispatch": {
-                "envelope": {
-                    "required_reasoning_tier": "high",
-                    "start_profile": "default",
-                }
-            },
-        }
-        with self.assertRaisesRegex(
-            ProtectedAdmissionError, "required floor high/default"
-        ):
-            preflight_and_launch(inventory, launches.append)
+        launches: list[object] = []
+        self.blocked(
+            inventory,
+            launches,
+            "accepted_model",
+            "JUDGMENT_ROUTE_UNRESOLVED: the selected call names no `runtime` and its "
+            "execution_context names no `execution_runtime`",
+        )
+        inventory["execution_context"] = self.judged_context(
+            required_reasoning_tier="high", start_profile="default"
+        )
+        self.blocked(
+            inventory,
+            launches,
+            "accepted_effort",
+            self.below_floor(
+                "high/default", "claude-opus-5-5/xhigh", self.claude_allowed("high")
+            ),
+        )
         self.assertEqual([], launches)
         call["selectors"]["effort"] = "max"
         with patch("tools.launch_preconditions.assert_verifier_readiness") as readiness:
@@ -591,6 +789,176 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         )
         self.assertEqual(1, len(launches))
 
+    def test_a_promoted_package_on_a_high_judged_card_admits_the_high_rung(
+        self,
+    ) -> None:
+        # LCR-01: the documented envelope `high` + `promoted` asked for a rung the
+        # Claude column lists once, refused every pair, and blocked every Claude
+        # verification of such a package.
+        fable = _claude_combination(_live_contract(), "high", 0, 1)[0]
+        inventory = self.inventory()
+        call = inventory["launch_calls"][0]  # type: ignore[index]
+        inventory["execution_context"] = self.judged_context(
+            required_reasoning_tier="high", start_profile="promoted"
+        )
+        launches: list[object] = []
+        with patch("tools.launch_preconditions.assert_verifier_readiness"):
+            for model, effort in (
+                ("claude-opus-5-5", "max"),
+                (fable, "xhigh"),
+                (fable, "high"),
+            ):
+                with self.subTest(model=model, effort=effort):
+                    call["selectors"] = {"model": model, "effort": effort}
+                    result = preflight_and_launch(inventory, launches.append)
+                    self.assertEqual("ready", result["status"])
+        self.assertEqual(3, len(launches))
+        call["selectors"] = {"model": "claude-opus-5-5", "effort": "xhigh"}
+        self.blocked(
+            inventory,
+            launches,
+            "accepted_effort",
+            self.below_floor(
+                "high/default", "claude-opus-5-5/xhigh", self.claude_allowed("high")
+            ),
+        )
+
+    def test_every_tier_field_an_envelope_names_raises_the_floor(self) -> None:
+        # LCR-09: `required_reasoning_tier` hid `reasoning_tier`, so a high judged
+        # envelope that required only `standard` admitted a pair below its own rung.
+        inventory = self.inventory()
+        call = inventory["launch_calls"][0]  # type: ignore[index]
+        inventory["execution_context"] = self.judged_context(
+            reasoning_tier="high",
+            required_reasoning_tier="standard",
+            start_profile="default",
+        )
+        launches: list[object] = []
+        self.blocked(
+            inventory,
+            launches,
+            "accepted_effort",
+            self.below_floor(
+                "high/default", "claude-opus-5-5/xhigh", self.claude_allowed("high")
+            ),
+        )
+        call["selectors"] = {"model": "claude-opus-5-5", "effort": "max"}
+        with patch("tools.launch_preconditions.assert_verifier_readiness"):
+            self.assertEqual(
+                "ready", preflight_and_launch(inventory, launches.append)["status"]
+            )
+
+    def test_a_null_parameter_beside_a_selector_is_read_as_the_selector(self) -> None:
+        # LCR-16: the selector check and the floor read the call differently, so a
+        # call naming the floor pair through `model_selector` was refused as below it.
+        inventory = self.inventory()
+        call = inventory["launch_calls"][0]  # type: ignore[index]
+        del call["selectors"]
+        call.update(
+            parameters={"model": None, "effort": None},
+            model_selector="claude-opus-5-5",
+            effort_selector="xhigh",
+        )
+        launches: list[object] = []
+        self.assertEqual(
+            "ready", preflight_and_launch(inventory, launches.append)["status"]
+        )
+        self.assertEqual(1, len(launches))
+
+    def claude_admission(self, model: str, effort: str) -> str:
+        """`produce_record` for a Claude verifier whose native record names *model*."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            verifier = self.write(
+                root, "v", self.claude_native_records(model=model, effort=effort)
+            )
+            writer = self.write(
+                root,
+                "w",
+                self.codex_native_records(model="writer-model", effort="low"),
+            )
+            state = self.state(self.CLAUDE_AGENT_ID, self.CODEX_SESSION_ID)
+            state.update(verifier_resolved_model=model, verifier_resolved_effort=effort)
+            return produce_record(
+                "claude",
+                verifier,
+                state,
+                writer_runtime="codex",
+                writer_native_path=writer,
+            )
+
+    def test_a_new_claude_admission_below_the_judgment_floor_is_refused(self) -> None:
+        # LCR-03: `produce_record` minted a canonical admission for a verifier whose
+        # native record said `claude-sonnet-5/xhigh`; only the self-declared preflight
+        # inventory knew the floor.
+        fable = _claude_combination(_live_contract(), "high", 0, 1)[0]
+        for model, effort in (
+            ("claude-opus-5-5", "xhigh"),
+            ("claude-opus-5-5", "max"),
+            (fable, "xhigh"),
+            (fable, "high"),
+            ("accepted-model", "high"),
+        ):
+            with self.subTest(minted=f"{model}/{effort}"):
+                receipt = json.loads(self.claude_admission(model, effort))[
+                    "direct_launch_receipt"
+                ]
+                self.assertEqual(
+                    (receipt["accepted_model"], receipt["accepted_effort"]),
+                    (model, effort),
+                )
+        for model, effort in (
+            ("claude-sonnet-5", "xhigh"),
+            ("claude-sonnet-5-5", "xhigh"),
+            ("claude-opus-5-5", "high"),
+            ("claude-haiku-4-5-20251001", "low"),
+        ):
+            with self.subTest(refused=f"{model}/{effort}"):
+                with self.assertRaises(ProtectedAdmissionError) as refusal:
+                    self.claude_admission(model, effort)
+                self.assertEqual(
+                    str(refusal.exception),
+                    f"native verifier pair {model}/{effort} is below the protected "
+                    "judgment floor standard/promoted: expected one of "
+                    + self.claude_allowed("standard/promoted"),
+                )
+
+    def test_a_codex_admission_is_floored_at_launch_not_by_the_producer(self) -> None:
+        # Codex pairs are floored by `protected_pair` before their thread exists, and
+        # a retained Sol owner is read at its original floor by the terminal owner,
+        # so the producer must keep minting a Sol record the way it always did.
+        with tempfile.TemporaryDirectory() as directory:
+            native = self.write(
+                Path(directory),
+                "codex",
+                self.codex_native_records(model="gpt-6-sol", effort="ultra"),
+            )
+            state = self.state(self.CODEX_SESSION_ID, self.CODEX_SESSION_ID)
+            state.update(
+                verifier_resolved_model="gpt-6-sol", verifier_resolved_effort="ultra"
+            )
+            receipt = json.loads(produce_record("codex", native, state))[
+                "direct_launch_receipt"
+            ]
+        self.assertEqual(
+            (receipt["accepted_model"], receipt["accepted_effort"]),
+            ("gpt-6-sol", "ultra"),
+        )
+
+    def test_the_judgment_floor_reads_the_runtime_contract_as_utf8(self) -> None:
+        # LCR-08: under a non-UTF-8 locale an encoding-less read decodes the table's
+        # arrows as mojibake and every promoted arm disappears.
+        live = launch_preconditions.RUNTIME_EXECUTION_CONTRACT
+        with patch.object(
+            launch_preconditions, "RUNTIME_EXECUTION_CONTRACT", _Utf8OnlyPath(live)
+        ):
+            self.assertEqual("ready", preflight_launch(self.inventory())["status"])
+            receipt = json.loads(self.claude_admission("claude-opus-5-5", "xhigh"))
+        self.assertEqual(
+            receipt["direct_launch_receipt"]["accepted_model"], "claude-opus-5-5"
+        )
+
     def test_resolved_claude_arguments_are_admitted_without_alias_translation(self):
         from tools.launch_preconditions import (
             RUNTIME_EXECUTION_CONTRACT,
@@ -598,7 +966,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         )
 
         resolved = resolve_cardless_rung(
-            RUNTIME_EXECUTION_CONTRACT.read_text(),
+            RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8"),
             task_class="semantic review",
             runtime="claude-code",
             selectors="model,effort",
@@ -606,15 +974,80 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         inventory = self.inventory()
         call = inventory["launch_calls"][0]  # type: ignore[index]
         call["selectors"] = resolved["arguments"]
-        launches = []
+        launches: list[object] = []
         self.assertEqual(
             "ready", preflight_and_launch(inventory, launches.append)["status"]
         )
         self.assertEqual(1, len(launches))
-        call["selectors"] = {"model": "opus", "effort": resolved["arguments"]["effort"]}
-        with self.assertRaisesRegex(ProtectedAdmissionError, "required floor"):
-            preflight_and_launch(inventory, launches.append)
+        effort = resolved["arguments"]["effort"]
+        call["selectors"] = {"model": "opus", "effort": effort}
+        self.blocked(
+            inventory,
+            launches,
+            "accepted_model",
+            self.below_floor(
+                "standard/promoted",
+                f"opus/{effort}",
+                self.claude_allowed("standard/promoted"),
+            ),
+        )
         self.assertEqual(1, len(launches))
+
+    def test_the_preflight_cli_prints_a_judgment_refusal_as_a_blocked_handoff(
+        self,
+    ) -> None:
+        # LCR-02: an inventory in the pre-15.4.0 shape, or a pair below the floor, died
+        # with a traceback or exited 1, where the documented contract exits 0 for
+        # `ready` and `blocked` alike and the reader reads `status`.
+        no_runtime = self.inventory()
+        del no_runtime["launch_calls"][0]["runtime"]  # type: ignore[index]
+        below = self.inventory()
+        below["launch_calls"][0]["selectors"] = {  # type: ignore[index]
+            "model": "claude-sonnet-5-5",
+            "effort": "xhigh",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            for label, inventory, reason in (
+                (
+                    "no-runtime",
+                    no_runtime,
+                    "JUDGMENT_ROUTE_UNRESOLVED: the selected call names no `runtime` "
+                    "and its execution_context names no `execution_runtime`",
+                ),
+                (
+                    "below-the-floor",
+                    below,
+                    self.below_floor(
+                        "standard/promoted",
+                        "claude-sonnet-5-5/xhigh",
+                        self.claude_allowed("standard/promoted"),
+                    ),
+                ),
+            ):
+                with self.subTest(label=label):
+                    path = Path(directory) / f"{label}.json"
+                    path.write_text(json.dumps(inventory))
+                    status, out, err = self.run_cli(["--preflight", str(path)])
+                    self.assertEqual((status, err), (0, ""))
+                    result = json.loads(out)
+                    self.assertEqual(result["status"], "blocked")
+                    self.assertEqual(
+                        result["handoff"]["receipt_producing_launch_call"],
+                        "verifier --model explicit --effort high",
+                    )
+                    self.assertEqual(result["reason"], reason)
+            # Only a judgment refusal of a well-formed inventory is blocked output.
+            malformed = Path(directory) / "malformed.json"
+            malformed.write_text(json.dumps({"launch_calls": 5}))
+            status, out, err = self.run_cli(["--preflight", str(malformed)])
+            self.assertEqual((status, out), (1, ""))
+            self.assertEqual(
+                err, "BLOCKED: launch inventory must contain launch_calls\n"
+            )
+            status, out, err = self.run_cli(
+                ["--preflight", str(Path(directory) / "absent.json")]
+            )
+            self.assertEqual((status, out), (1, ""))
 
     # ------------------------------------------------------------------
     # native record shapes
@@ -2159,7 +2592,11 @@ class CapturedNativeRecordTests(unittest.TestCase):
             run_id=self.CLAUDE_AGENT_ID,
             owner=self.CLAUDE_AGENT_ID,
         )
-        record = json.loads(produce_record("claude", self.CLAUDE_NATIVE, state))
+        # The capture predates the 15.4.0 judgment floor: its `claude-sonnet-5` pair is
+        # a retained historical owner, so reading its shape lifts the floor that only
+        # a new production applies. Validating the record never applies it.
+        with patch("tools.protected_runtime_record._require_claude_judgment_floor"):
+            record = json.loads(produce_record("claude", self.CLAUDE_NATIVE, state))
         self.assertEqual(
             validate_record(
                 record,
@@ -2172,6 +2609,23 @@ class CapturedNativeRecordTests(unittest.TestCase):
         )
         self.assertEqual(
             record["direct_launch_receipt"]["no_history_run_id"], self.CLAUDE_AGENT_ID
+        )
+
+    def test_a_new_admission_from_the_captured_sonnet_transcript_is_refused(
+        self,
+    ) -> None:
+        state = self.state(
+            model=self.CLAUDE_MODEL,
+            started=self.CLAUDE_ISSUED,
+            run_id=self.CLAUDE_AGENT_ID,
+            owner=self.CLAUDE_AGENT_ID,
+        )
+        with self.assertRaises(ProtectedAdmissionError) as refusal:
+            produce_record("claude", self.CLAUDE_NATIVE, state)
+        self.assertEqual(
+            str(refusal.exception).partition(": expected one of")[0],
+            f"native verifier pair {self.CLAUDE_MODEL}/{self.EFFORT} is below the "
+            "protected judgment floor standard/promoted",
         )
 
     def test_captured_claude_transcript_cut_at_a_tool_use_reads_blocked(self) -> None:

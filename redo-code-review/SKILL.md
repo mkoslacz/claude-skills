@@ -128,8 +128,10 @@ After this point comparison may annotate or add rows, but it may not erase a fre
 
 Before accepting a clean fresh result, check an orchestrator-held seeded defect through the same
 protected lens without revealing it in the worker brief. A miss invalidates `clean`, records the
-miss, and triggers one fresh stronger semantic review while the prior audit remains unread. If the
-protected capability is unavailable, report `BLOCKED`; never downgrade or continue to comparison.
+miss, and triggers one fresh stronger semantic review while the prior audit remains unread. When
+no stronger rung exists, the miss stops at an operator gate carrying the recorded miss; never retry
+at the same rung or downgrade. If the protected capability is unavailable, report `BLOCKED`; never
+downgrade or continue to comparison.
 
 ### Step 5: Read the previous audit and run protected comparison
 

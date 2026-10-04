@@ -769,6 +769,102 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.assertEqual(first["owner"], second["owner"])
         self.assertEqual(original, (record.read_bytes(), self.output.read_bytes()))
 
+    def retained_floor_fixture(self):
+        """Metadata, a machine per package profile, and the catalogue file they read."""
+
+        from tests.test_launch_preconditions import model_catalogue_fixture
+
+        metadata = json.loads(self.context.read_text())
+        Path(metadata["catalogue"]).write_text(json.dumps(model_catalogue_fixture()))
+
+        def machine(profile):
+            return SimpleNamespace(
+                terminal_package_context=SimpleNamespace(start_profile=profile)
+            )
+
+        return metadata, machine
+
+    def test_a_retained_owner_is_read_at_its_original_floor(self):
+        # LCR-12: `_launched_pair_allowed` replaced pair equality with a floor and no
+        # test fed it an owner below it, so `return True` survived both terminal suites.
+        metadata, machine = self.retained_floor_fixture()
+        claude = {**metadata, "execution_runtime": "claude"}
+        for runtime, profile, pair, expected in (
+            (metadata, "default", ("gpt-6-sol", "ultra"), True),
+            (metadata, "default", ("gpt-6-astra", "ultra"), True),
+            (metadata, "default", ("gpt-6-luna", "max"), False),
+            (metadata, "promoted", ("gpt-6-sol", "ultra"), True),
+            (metadata, "promoted", ("gpt-6-luna", "max"), False),
+            (metadata, "promoted", ("gpt-6-astra", "high"), False),
+            (claude, "default", ("claude-opus-5-5", "max"), True),
+            (claude, "default", ("claude-opus-5-5", "xhigh"), False),
+            (claude, "promoted", ("claude-opus-5-5", "xhigh"), True),
+            (claude, "promoted", ("claude-sonnet-5-5", "xhigh"), False),
+        ):
+            with self.subTest(
+                runtime=runtime["execution_runtime"], profile=profile, pair=pair
+            ):
+                self.assertEqual(
+                    expected,
+                    subject._launched_pair_allowed(runtime, machine(profile), pair),
+                )
+
+    def test_an_unreadable_floor_source_is_named_not_read_as_a_low_owner(self):
+        # LCR-23: a catalogue that is not JSON, or a contract with no advisory table,
+        # was reported as "does not meet the protected reasoning floor".
+        from tests.test_launch_preconditions import model_catalogue_fixture
+        from tools import launch_preconditions
+
+        metadata, machine = self.retained_floor_fixture()
+        catalogue = Path(metadata["catalogue"])
+        astra = ("gpt-6-astra", "ultra")
+        catalogue.write_text("{not json")
+        with self.assertRaises(json.JSONDecodeError):
+            subject._launched_pair_allowed(metadata, machine("default"), astra)
+        # A catalogue that is well-formed but cannot offer Astra leaves it out of the
+        # set; the refusal then names the pair and what was offered.
+        offered = model_catalogue_fixture()
+        offered["data"] = [
+            row for row in offered["data"] if row["model"] != "gpt-6-astra"
+        ]
+        catalogue.write_text(json.dumps(offered))
+        self.assertEqual(
+            [("gpt-6-sol", "ultra")],
+            subject._launch_floor_pairs(metadata, machine("default")),
+        )
+        self.assertFalse(
+            subject._launched_pair_allowed(metadata, machine("default"), astra)
+        )
+        garbled = self.records / "runtime.md"
+        garbled.write_text("not a runtime contract", encoding="utf-8")
+        claude = {**metadata, "execution_runtime": "claude"}
+        with patch.object(subject, "RUNTIME_EXECUTION_CONTRACT", garbled):
+            with self.assertRaises(launch_preconditions.AdvisoryTableError):
+                subject._launched_pair_allowed(
+                    claude, machine("default"), ("claude-opus-5-5", "max")
+                )
+            with self.assertRaises(launch_preconditions.DelegatedPairUnresolved):
+                subject._launched_pair_allowed(metadata, machine("default"), astra)
+
+    def test_collect_refuses_an_owner_below_its_original_floor_naming_the_pair(self):
+        # LCR-12: the collect-level reading. The launch-time floor is bypassed here
+        # on purpose: only a retained or tampered owner can reach collect below it.
+        from tools import protected_codex
+
+        luna = ("gpt-6-luna", "max")
+        with (
+            patch.object(subject, "_resolved_pair", return_value=luna),
+            patch.object(protected_codex, "protected_pair", return_value=luna),
+            self.assertRaises(ValueError) as refusal,
+        ):
+            self.dispatch()
+        self.assertEqual(
+            "terminal owner: native owner does not meet the protected reasoning "
+            "floor: launched gpt-6-luna/max, native gpt-6-luna/max, allowed "
+            "gpt-6-sol/ultra, gpt-6-astra/ultra",
+            str(refusal.exception),
+        )
+
     def test_actual_public_native_launch_collect_commit_and_resume_bound(self):
         result, server = self.dispatch()
         self.assertFalse(result["product_success"])

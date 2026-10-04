@@ -6,14 +6,17 @@ role table, independent judgment floor and model calibration; this procedure add
 Every `final` action takes the maximum of its task-class/judged route and this runtime floor.
 Resolve it with `tools/launch_preconditions.py`'s `resolve_judgment_route`; the existing advisory
 table supplies model and effort. These are judgment floors, not implementation Start profiles.
-For a planner, run `launch_preconditions.py rung --task-class planning --variant default` with
-the runtime's selectors/catalogue (`--variant high` for redesign); pass its generated coordinates
-to the same-family launch. Verification/outcome keep their generated protected admission routes.
+For a planner, run `launch_preconditions.py rung --task-class planning --variant default --runtime claude-code --selectors model,effort`
+(Codex: `--runtime codex --selectors model,effort --catalogue <live catalogue>`; `--variant high`
+for redesign) and pass its generated coordinates to the same-family launch.
+Verification/outcome keep their generated protected admission routes.
 
-The coordinator may remain on the operator-selected model, including a newer cheaper model.
-Its model is neither a floor nor a default for children. Resolve every child by task class and
-pass explicit model and effort when supported. A newer model's availability alone proves no
-judgment capability; preserve the calibrated floor until it is deliberately updated.
+The operator-selected main-session coordinator is exempt from the `coordination` row's minimum,
+which binds a delegated coordination child; it may remain on that model, including a newer cheaper
+one, and only coordination itself is exempt. Its model is neither a floor nor a default for
+children. Resolve every child by task class and pass explicit model and effort when supported. A
+newer model's availability alone proves no judgment capability; preserve the calibrated floor
+until it is deliberately updated.
 
 Coordination dispatches skills, checks paths and phase-machine results, waits, transports exact
 evidence, and commits approved bytes. Planning, scope/DoD interpretation, semantic review,

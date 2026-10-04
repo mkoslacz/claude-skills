@@ -5,6 +5,52 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [15.4.1] - 2026-10-04
+
+Evidence for every item: the review
+[`latest-changes-review-20261004-0902`](docs/audits/latest-changes-review-20261004-0902.md) and
+its [implementation guide](docs/impl-guides/latest-changes-review-20261004-0902-impl-guide-20261004-0953.md).
+
+### Fixed
+- A promoted package on a high judged Claude card no longer refuses every pair: the judgment floor
+  resolves only to a rung the runtime's advisory column defines, so Claude `high` with a promoted
+  profile takes its one `high` rung (Opus 5.5 `max`, Fable `xhigh`/`high`) (`LCR-01`). Every tier
+  field an envelope names raises the floor, in preflight and in `protected_pair` (`LCR-09`).
+- `protected_runtime_record.py --preflight` returns the canonical `pre-admission-blocked-v1`
+  handoff, with a `reason`, for a judgment refusal of a well-formed inventory instead of a traceback
+  or exit 1: a pair below the floor, a call or context naming no `runtime`, a Codex call naming no
+  `catalogue`, an unreadable catalogue (`LCR-02`). Malformed JSON or structure still exits 1.
+- One judgment ladder, `judgment_pairs_at_or_above` in `tools/launch_preconditions.py`, serves
+  preflight, the Codex launch and the terminal owner, which still reads a retained owner at the
+  floor it launched under. A call naming its pair through `model_selector` is read like its
+  `parameters` (`LCR-16`); a corrupt catalogue or advisory table propagates under its own name
+  instead of reading as a low owner, and a refusal names the pair and the allowed set (`LCR-23`);
+  `rung`'s variant refusal advertises the floor-resolved routes (`LCR-24`); the runtime contract is
+  read as UTF-8 at both remaining sites (`LCR-08`).
+- The `coordination` row binds a delegated coordination child, not the operator-selected main
+  session; the orchestrator runs the delegated whole-tree gate and the gate owner resolved under
+  `## Independent judgment routing` interprets it; `judgment-routing.md` documents the complete
+  `rung` command; a seeded-defect miss at a runtime's top rung stops at an operator gate carrying
+  the miss (`LCR-18`, `LCR-19`, `LCR-21`, `LCR-11`).
+- Tests now kill the six admission mutations, the terminal collect floor, the documented-inventory
+  rewrite and the Claude cardless floor, and a reader pins the judgment-routing obligations and the
+  three skills' citations of them (`LCR-07`, `LCR-12`, `LCR-13`, `LCR-14`, `LCR-15`).
+- The operator gate for competing card interpretations, launch criteria a launcher can verify and
+  the trimmed delegation facts are restored; every skill declaration names the judgment floor; the
+  judgment handoff sits on the measured path; change-entry source authoring routes to a judgment
+  owner; the commit hook and `--commit-index` refuse a staged version bump whose copies disagree
+  (`LCR-04`, `LCR-05`, `LCR-06`, `LCR-10`, `LCR-17`, `LCR-20`, `LCR-25`).
+
+### What the judgment floor enforces
+- Enforced in code, for new launches: `--preflight` blocks a pair below the floor; `produce_record`
+  refuses a new Claude admission whose native `claude-*` pair is below the runtime floor
+  (`standard/promoted`; the envelope's stronger judged tier is checked at preflight, which sees it);
+  `protected_pair` refuses a Codex owner below `high/promoted` before its thread exists; the terminal
+  owner reads a retained owner at the floor its package profile implied when it launched.
+- Not enforced: planning, synthesis, gate and inline main-session ownership remain an instruction no
+  executable checks, and a native identifier that is not a `claude-*` model is not judged by
+  `produce_record`. Historical receipts validate exactly as before.
+
 ## [15.4.0] - 2026-10-03
 
 ### Changed
@@ -14,6 +60,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Preserve implementation tiering and historical evidence. New Codex judgment launches use the
   Astra rung; Claude judgment launches retain the promoted Opus floor. Native and CLI dispatch
   reject missing or weaker judgment coordinates before launching.
+- Breaking for a 15.3.0 caller: `protected_runtime_record.py --preflight` inventories must now name
+  the selected call's `runtime` (or an `execution_context.execution_runtime`), and a Codex call or
+  context names the live `catalogue`; an inventory in the earlier shape is refused.
+- Breaking for a 15.3.0 caller: for a `final` route with `--selectors model,effort`,
+  `launch_preconditions.py rung` now emits the canonical `claude-opus-5-5` in its `arguments`
+  where it emitted the `opus` alias, and preflight requires that exact identifier.
 
 ## [15.3.0] - 2026-09-25
 

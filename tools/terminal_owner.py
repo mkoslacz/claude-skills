@@ -24,6 +24,7 @@ from tools import context_packet, report_preflight, round_close, round_evidence
 from tools.launch_preconditions import (
     RUNTIME_EXECUTION_CONTRACT,
     advisory_claude_column,
+    judgment_pairs_at_or_above,
     require_protected_launch_context,
     resolve_codex_pair,
     resolve_judgment_route,
@@ -599,15 +600,13 @@ def instruction(
     )
 
 
-def _resolved_pair(
-    metadata: dict[str, Any], machine: Any, *, route: tuple[str, str] | None = None
-) -> tuple[str, str]:
-    """Resolve new launches at the judgment floor; explicit routes read old launches."""
+def _resolved_pair(metadata: dict[str, Any], machine: Any) -> tuple[str, str]:
+    """Resolve a new launch at today's judgment floor."""
     profile = machine.terminal_package_context.start_profile
     tier = "standard" if profile == "promoted" else "high"
     runtime = round_evidence.registered_runtime(metadata["execution_runtime"])
-    contract = RUNTIME_EXECUTION_CONTRACT.read_text()
-    tier, profile = route or resolve_judgment_route(
+    contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
+    tier, profile = resolve_judgment_route(
         "codex" if runtime.runtime_family == "codex" else "claude-code",
         tier,
         profile,
@@ -630,20 +629,37 @@ def _resolved_pair(
     return arm.model, arm.effort
 
 
+def _launch_floor_pairs(
+    metadata: dict[str, Any], machine: Any
+) -> list[tuple[str, str]]:
+    """Every pair a retained owner may have launched on: its original floor and above.
+
+    The floor is the one the package profile implied when the owner launched, never
+    today's, so reading history applies no new policy. An unreadable catalogue or
+    contract propagates under its own name; a catalogue that merely cannot offer a
+    floor pair leaves that pair out of the set.
+    """
+    profile = machine.terminal_package_context.start_profile
+    minimum = ("standard", profile) if profile == "promoted" else ("high", profile)
+    codex = (
+        round_evidence.registered_runtime(metadata["execution_runtime"]).runtime_family
+        == "codex"
+    )
+    return judgment_pairs_at_or_above(
+        "codex" if codex else "claude-code",
+        minimum,
+        RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8"),
+        catalogue=json.loads(Path(metadata["catalogue"]).read_text())
+        if codex
+        else None,
+    )
+
+
 def _launched_pair_allowed(
     metadata: dict[str, Any], machine: Any, pair: tuple[str, str]
 ) -> bool:
     """Read retained owners at their original floor, without applying new policy."""
-    profile = machine.terminal_package_context.start_profile
-    routes = [("standard", "promoted"), ("high", "default"), ("high", "promoted")]
-    minimum = ("standard", profile) if profile == "promoted" else ("high", profile)
-    for route in routes[routes.index(minimum) :]:
-        try:
-            if pair == _resolved_pair(metadata, machine, route=route):
-                return True
-        except ValueError:
-            continue
-    return False
+    return pair in _launch_floor_pairs(metadata, machine)
 
 
 def _bootstrap_commands(request: dict[str, Any]) -> dict[str, str]:
@@ -1522,11 +1538,16 @@ def collect(context: Path) -> dict[str, Any]:
         else "high"
     )
     pair = (envelope["model"], envelope["effort"])
-    if (native["accepted_model"], native["accepted_effort"]) != pair or not (
-        _launched_pair_allowed(metadata, machine, pair)
-    ):
+    native_pair = (native["accepted_model"], native["accepted_effort"])
+    if native_pair != pair or not _launched_pair_allowed(metadata, machine, pair):
+        allowed = ", ".join(
+            f"{model}/{effort}"
+            for model, effort in _launch_floor_pairs(metadata, machine)
+        )
         raise ValueError(
-            "terminal owner: native owner does not meet the protected reasoning floor"
+            "terminal owner: native owner does not meet the protected reasoning floor: "
+            f"launched {pair[0]}/{pair[1]}, native {native_pair[0]}/{native_pair[1]}, "
+            f"allowed {allowed or 'none'}"
         )
     collected = [json.loads(Path(path).read_text()) for path in spec["collected"]]
     writers = round_evidence.collection_reaches(

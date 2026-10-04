@@ -133,6 +133,18 @@ class ProtectedAdmissionError(ValueError):
     """A native record, route, or canonical record failed closed."""
 
 
+class JudgmentRefusal(ProtectedAdmissionError):
+    """The judgment floor refuses a well-formed launch call: blocked, not malformed.
+
+    ``coordinate`` is the admission coordinate the refused pair cannot supply;
+    ``preflight_launch`` returns the refusal as the canonical blocked handoff.
+    """
+
+    def __init__(self, message: str, coordinate: str = "accepted_model") -> None:
+        super().__init__(message)
+        self.coordinate = coordinate
+
+
 class RuntimeCostReceiptError(ValueError):
     """A code-owned runtime cost receipt failed closed."""
 
@@ -832,6 +844,19 @@ def _proves(call: Mapping[str, Any], coordinate: str) -> bool:
     )
 
 
+def _selector_value(call: Mapping[str, Any], selector: str) -> object:
+    """The model or effort a call names: its parameters first, `{name}_selector` second."""
+
+    raw = call.get(
+        "accepted_parameters",
+        call.get("parameters", call.get("selectors", {})),
+    )
+    value: object = raw.get(selector) if isinstance(raw, Mapping) else None
+    if value is None:
+        value = call.get(f"{selector}_selector")
+    return value
+
+
 def _explicit_selector(call: Mapping[str, Any], coordinate: str) -> bool:
     """Require a selector accepted by the chosen call, not a runtime default."""
 
@@ -841,26 +866,25 @@ def _explicit_selector(call: Mapping[str, Any], coordinate: str) -> bool:
     }.get(coordinate)
     if selector is None:
         return True
-    raw = call.get(
-        "accepted_parameters",
-        call.get("parameters", call.get("selectors", {})),
-    )
-    value: object = raw.get(selector) if isinstance(raw, Mapping) else None
-    if value is None:
-        value = call.get(f"{selector}_selector")
+    value = _selector_value(call, selector)
     if not _text(value):
         return False
     return str(value).casefold() not in {"default", "inherited"}
 
 
 def _admit_judgment_pair(call: Mapping[str, Any], context: Mapping[str, Any]) -> None:
-    """Apply today's judgment floor only to a new native protected launch."""
+    """Apply today's judgment floor only to a new native protected launch.
+
+    A well-formed call the floor refuses raises :class:`JudgmentRefusal`; a
+    structurally malformed context or envelope stays a plain admission error.
+    """
     from tools import codex_native
     from tools.launch_preconditions import (
         RUNTIME_EXECUTION_CONTRACT,
-        advisory_claude_column,
         codex_preflight,
-        resolve_codex_pair,
+        judgment_pairs_at_or_above,
+        judgment_strength,
+        judgment_tiers,
         resolve_judgment_route,
     )
 
@@ -870,93 +894,90 @@ def _admit_judgment_pair(call: Mapping[str, Any], context: Mapping[str, Any]) ->
     declared_runtime = context.get("execution_runtime", runtime)
     if declared_runtime == "claude":
         declared_runtime = "claude-code"
-    if runtime != declared_runtime:
-        raise ProtectedAdmissionError(
-            "protected judgment launch runtime differs from context"
+    if not _text(runtime):
+        raise JudgmentRefusal(
+            "JUDGMENT_ROUTE_UNRESOLVED: the selected call names no `runtime` and its "
+            "execution_context names no `execution_runtime`"
         )
+    if runtime != declared_runtime:
+        raise JudgmentRefusal("protected judgment launch runtime differs from context")
     dispatch = context.get("protected_dispatch", {})
     envelope = dispatch.get("envelope", {}) if isinstance(dispatch, Mapping) else {}
     if not isinstance(envelope, Mapping):
         raise ProtectedAdmissionError("protected judgment launch envelope is malformed")
-    contract = RUNTIME_EXECUTION_CONTRACT.read_text()
-    floor = resolve_judgment_route(
-        runtime,
-        envelope.get(
-            "required_reasoning_tier", envelope.get("reasoning_tier", "standard")
-        ),
-        envelope.get("start_profile", "default"),
-        contract,
+    contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
+    try:
+        floor = max(
+            (
+                resolve_judgment_route(
+                    runtime, tier, envelope.get("start_profile", "default"), contract
+                )
+                for tier in judgment_tiers(envelope, "standard")
+            ),
+            key=judgment_strength,
+        )
+    except ValueError as error:
+        raise JudgmentRefusal(str(error)) from error
+    pair = (
+        str(_selector_value(call, "model")),
+        str(_selector_value(call, "effort")),
     )
-    parameters = call.get(
-        "accepted_parameters", call.get("parameters", call.get("selectors", {}))
-    )
-    coordinates = tuple(
-        parameters.get(name, call.get(f"{name}_selector"))
-        if isinstance(parameters, Mapping)
-        else call.get(f"{name}_selector")
-        for name in ("model", "effort")
-    )
-    pair = str(coordinates[0]), str(coordinates[1])
     named = (envelope.get("model"), envelope.get("effort"))
     if any(named) and named != pair:
-        raise ProtectedAdmissionError(
-            "protected judgment launch differs from envelope pair"
-        )
-    routes = [("standard", "promoted"), ("high", "default"), ("high", "promoted")]
-    routes = routes[routes.index(floor) :]
+        raise JudgmentRefusal("protected judgment launch differs from envelope pair")
     allowed: list[tuple[str, str]] = []
-    if runtime == "claude-code":
-        column = advisory_claude_column(contract)
-        for tier, profile in routes:
-            rungs = column.get(tier, ())
-            index = 1 if profile == "promoted" else 0
-            if len(rungs) > index:
-                allowed.extend(
-                    (arm.model, effort)
-                    for arm in rungs[index]
-                    if arm is not None
-                    for effort in arm.efforts
-                )
-    else:
+    transport = "cli"
+    catalogue: Mapping[str, Any] | None = None
+    if runtime != "claude-code":
         catalogue_path = call.get("catalogue", context.get("catalogue"))
         if not isinstance(catalogue_path, str) or not catalogue_path:
-            raise ProtectedAdmissionError(
-                "protected judgment launch requires a live catalogue"
+            raise JudgmentRefusal(
+                "protected judgment launch requires a live catalogue: name "
+                "`catalogue` on the selected call or its execution_context"
             )
         path = Path(catalogue_path)
         try:
             data = json.loads(path.read_text())
         except (OSError, ValueError) as error:
-            raise ProtectedAdmissionError(
+            raise JudgmentRefusal(
                 "protected judgment launch catalogue is unreadable"
             ) from error
         if isinstance(data, Mapping) and data.get("schema") == codex_native.SCHEMA:
-            transport, catalogue = "native", codex_native.capabilities(path)
+            try:
+                transport, catalogue = "native", codex_native.capabilities(path)
+            except ValueError as error:
+                raise JudgmentRefusal(
+                    f"protected judgment launch catalogue is unreadable: {error}"
+                ) from error
         elif isinstance(data, Mapping) and data.get("status") == "ready":
             listing = data.get("catalogue")
             if not isinstance(listing, dict):
-                raise ProtectedAdmissionError(
+                raise JudgmentRefusal(
                     "protected judgment launch catalogue is unreadable"
                 )
             transport, catalogue = "cli", listing
-            codex_preflight(str(data.get("version", "")), catalogue, *pair)
-        else:
-            raise ProtectedAdmissionError(
-                "protected judgment launch catalogue is unreadable"
-            )
-        for tier, profile in routes:
             try:
-                allowed.append(
-                    resolve_codex_pair(
-                        tier, profile, catalogue, transport=transport, contract=contract
-                    )
-                )
-            except ValueError:
-                continue
+                codex_preflight(str(data.get("version", "")), catalogue, *pair)
+            except ValueError as error:
+                raise JudgmentRefusal(str(error)) from error
+        else:
+            raise JudgmentRefusal("protected judgment launch catalogue is unreadable")
+    try:
+        allowed.extend(
+            judgment_pairs_at_or_above(
+                runtime, floor, contract, catalogue=catalogue, transport=transport
+            )
+        )
+    except ValueError as error:
+        raise JudgmentRefusal(str(error)) from error
     if pair not in allowed:
-        raise ProtectedAdmissionError(
+        listed = ", ".join(f"{model}/{effort}" for model, effort in allowed) or "none"
+        raise JudgmentRefusal(
             "protected judgment launch pair is unavailable or below the required floor "
-            f"{floor[0]}/{floor[1]}"
+            f"{floor[0]}/{floor[1]}: {pair[0]}/{pair[1]} is not one of {listed}",
+            "accepted_effort"
+            if any(model == pair[0] for model, _ in allowed)
+            else "accepted_model",
         )
 
 
@@ -966,7 +987,9 @@ def preflight_launch(
     """Select one capable call or return one canonical blocked handoff.
 
     Selection is explicit.  A model default, inherited effort, or generic agent
-    API never counts as evidence for a coordinate.
+    API never counts as evidence for a coordinate.  A well-formed call the
+    judgment floor refuses is blocked too, its handoff beside a ``reason``;
+    only a malformed inventory raises.
     """
 
     calls = _calls(inventory)
@@ -1011,7 +1034,13 @@ def preflight_launch(
     )
     if not isinstance(context, Mapping):
         raise ProtectedAdmissionError("protected launch execution_context is malformed")
-    _admit_judgment_pair(chosen, context)
+    try:
+        _admit_judgment_pair(chosen, context)
+    except JudgmentRefusal as refusal:
+        return {
+            **blocked_handoff(refusal.coordinate, call_text),
+            "reason": str(refusal),
+        }
     if context:
         from tools.launch_preconditions import assert_verifier_readiness
 
@@ -2043,6 +2072,40 @@ def _captured_writer(row: object) -> dict[str, Any] | None:
     }
 
 
+def _require_claude_judgment_floor(model: str, effort: str) -> None:
+    """Refuse a new Claude admission whose native pair is below the judgment floor.
+
+    The floor is the runtime's own (`standard/promoted`); preflight alone sees the
+    envelope, so a stronger judged tier is checked there. Only a `claude-*` identifier
+    is judged: it is what a Claude transcript records for a launched model, so any
+    other string names no ladder rung. Codex pairs are floored by `protected_pair`
+    before their thread exists, and retained owners are read at their original floor
+    by the terminal owner, which is why this check is Claude's alone.
+    """
+    from tools.launch_preconditions import (
+        RUNTIME_EXECUTION_CONTRACT,
+        judgment_pairs_at_or_above,
+        resolve_judgment_route,
+    )
+
+    if not model.startswith("claude-"):
+        return
+    try:
+        contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
+        floor = resolve_judgment_route("claude-code", "standard", "default", contract)
+        allowed = judgment_pairs_at_or_above("claude-code", floor, contract)
+    except (OSError, ValueError) as error:
+        raise ProtectedAdmissionError(
+            f"protected judgment floor is unreadable: {error}"
+        ) from error
+    if (model, effort) not in allowed:
+        listed = ", ".join(f"{name}/{level}" for name, level in allowed)
+        raise ProtectedAdmissionError(
+            f"native verifier pair {model}/{effort} is below the protected judgment "
+            f"floor {floor[0]}/{floor[1]}: expected one of {listed}"
+        )
+
+
 def produce_record(
     runtime: str,
     native_path: Path,
@@ -2142,6 +2205,10 @@ def produce_record(
     if native["accepted_effort"] != admitted_state["verifier_resolved_effort"]:
         raise ProtectedAdmissionError(
             "native effort differs from admitted verifier effort"
+        )
+    if adapter.runtime == "claude":
+        _require_claude_judgment_floor(
+            native["accepted_model"], native["accepted_effort"]
         )
     native_writers = {row["owner"]: row for row in writer_rows}
     rows: list[dict[str, Any]] = []

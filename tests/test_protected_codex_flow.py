@@ -394,3 +394,91 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
             protected_codex.protected_pair(
                 self.metadata, catalogue, "gpt-6-luna", "max"
             )
+
+    def test_every_envelope_route_resolves_astra_and_refuses_sol(self):
+        # LCR-09: the floor is the strongest of every tier field an envelope names,
+        # and whichever route names it, Codex judgment resolves Astra and not Sol.
+        def row(model):
+            return {
+                "model": model,
+                "supportedReasoningEfforts": [
+                    {"reasoningEffort": "high"},
+                    {"reasoningEffort": "ultra"},
+                ],
+            }
+
+        catalogue = {
+            "runtime": {"version": "codex-cli 0.157.1"},
+            "data": [row("gpt-6-astra"), row("gpt-6-sol")],
+            "nextCursor": None,
+        }
+        for fields in (
+            {"reasoning_tier": "standard", "start_profile": "default"},
+            {"reasoning_tier": "standard", "start_profile": "promoted"},
+            {"reasoning_tier": "high", "start_profile": "default"},
+            {"reasoning_tier": "high", "start_profile": "promoted"},
+            {
+                "reasoning_tier": "high",
+                "required_reasoning_tier": "standard",
+                "start_profile": "default",
+            },
+            {
+                "reasoning_tier": "standard",
+                "required_reasoning_tier": "high",
+                "start_profile": "promoted",
+            },
+        ):
+            metadata = json.loads(json.dumps(self.metadata))
+            envelope = metadata["protected_dispatch"]["envelope"]
+            for stale in (
+                "model",
+                "effort",
+                "reasoning_tier",
+                "required_reasoning_tier",
+                "start_profile",
+            ):
+                envelope.pop(stale, None)
+            envelope.update(fields)
+            with self.subTest(fields=fields):
+                astra = ("gpt-6-astra", "ultra")
+                self.assertEqual(
+                    astra,
+                    protected_codex.protected_pair(metadata, catalogue, None, None),
+                )
+                self.assertEqual(
+                    astra,
+                    protected_codex.protected_pair(
+                        metadata, catalogue, "gpt-6-astra", "ultra"
+                    ),
+                )
+                with self.assertRaisesRegex(ValueError, "PROTECTED_REASONING_FLOOR: "):
+                    protected_codex.protected_pair(
+                        metadata, catalogue, "gpt-6-sol", "ultra"
+                    )
+
+    def test_an_invalid_tier_field_refuses_whichever_field_carries_it(self):
+        catalogue = {
+            "runtime": {"version": "codex-cli 0.157.1"},
+            "data": [],
+            "nextCursor": None,
+        }
+        for fields in (
+            {"reasoning_tier": "economy"},
+            {"reasoning_tier": "high", "required_reasoning_tier": "economy"},
+            {"reasoning_tier": "high", "start_profile": "inherited"},
+        ):
+            metadata = json.loads(json.dumps(self.metadata))
+            envelope = metadata["protected_dispatch"]["envelope"]
+            for stale in (
+                "model",
+                "effort",
+                "required_reasoning_tier",
+                "start_profile",
+            ):
+                envelope.pop(stale, None)
+            envelope.update(fields)
+            with (
+                self.subTest(fields=fields),
+                self.assertRaisesRegex(ValueError, "PROTECTED_REASONING_FLOOR_INVALID"),
+            ):
+                protected_codex.protected_pair(metadata, catalogue, None, None)

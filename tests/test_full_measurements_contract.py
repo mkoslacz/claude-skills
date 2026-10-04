@@ -477,9 +477,11 @@ class ExplicitLaunchSelectorTests(unittest.TestCase):
     def test_the_documented_inventory_is_ready_and_blocks_without_its_selectors(
         self,
     ) -> None:
-        # Behavioural: the example the text gives passes the live preflight, and
-        # the same call without explicit model and effort, the DIX shape, is the
-        # accepted_model refusal admission already gives.
+        # Behavioural: the example the text gives passes the live preflight as
+        # written, only its two placeholders substituted, and the same call without
+        # explicit model and effort, the DIX shape, is the accepted_model refusal
+        # admission already gives. LCR-13: the documented `parameters` object is read,
+        # never overwritten, so a `default`/`inherited` example fails here.
         import json
 
         from tools.launch_preconditions import resolve_cardless_rung
@@ -489,15 +491,20 @@ class ExplicitLaunchSelectorTests(unittest.TestCase):
         runtime = collapsed(contract)
         documented = re.search(r"`(\{\"launch_calls\": .*?\]\}\]\})`", runtime)
         assert documented is not None
-        inventory = json.loads(documented[1])
-        call = inventory["launch_calls"][0]
+        literal = documented[1]
+        placeholders = ("<resolved model>", "<resolved effort>")
+        self.assertEqual([1, 1], [literal.count(name) for name in placeholders])
         resolution = resolve_cardless_rung(
             contract,
             task_class="semantic review",
-            runtime=call["runtime"],
+            runtime=json.loads(literal)["launch_calls"][0]["runtime"],
             selectors="model,effort",
-        )
-        call["parameters"] = resolution["resolved"]
+        )["resolved"]
+        for name, value in zip(
+            placeholders, (resolution["model"], resolution["effort"]), strict=True
+        ):
+            literal = literal.replace(name, value)
+        inventory = json.loads(literal)
         self.assertEqual("ready", preflight_launch(inventory)["status"])
         del inventory["launch_calls"][0]["parameters"]
         blocked = preflight_launch(inventory)

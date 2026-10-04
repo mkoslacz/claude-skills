@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
+
+from markdown_it import MarkdownIt
 
 import tools.launch_preconditions as launch_preconditions
 from tools import context_packet, round_close, round_evidence, wave_driver
@@ -336,7 +339,6 @@ class IndependentJudgmentRouteTests(unittest.TestCase):
         for runtime, tier, profile, expected in (
             ("claude", "standard", "default", ("standard", "promoted")),
             ("claude-code", "high", "default", ("high", "default")),
-            ("claude-code", "high", "promoted", ("high", "promoted")),
             ("codex", "standard", "default", ("high", "promoted")),
             ("codex", "high", "default", ("high", "promoted")),
         ):
@@ -347,6 +349,111 @@ class IndependentJudgmentRouteTests(unittest.TestCase):
                     ),
                     expected,
                 )
+
+    def test_a_promoted_profile_resolves_only_to_a_rung_the_column_defines(
+        self,
+    ) -> None:
+        # LCR-01: a promoted package on a high judged card asked Claude for
+        # `high/promoted`, a rung the Claude column lists once, so no pair resolved.
+        contract = _live_contract()
+        for runtime, tier, profile, expected in (
+            ("claude-code", "high", "promoted", ("high", "default")),
+            ("claude", "high", "promoted", ("high", "default")),
+            ("claude-code", "high", "default", ("high", "default")),
+            ("claude-code", "standard", "promoted", ("standard", "promoted")),
+            ("codex", "high", "promoted", ("high", "promoted")),
+        ):
+            with self.subTest(runtime=runtime, tier=tier, profile=profile):
+                self.assertEqual(
+                    launch_preconditions.resolve_judgment_route(
+                        runtime, tier, profile, contract
+                    ),
+                    expected,
+                )
+        # A lower tier lacking its promoted rung is never lowered to its default one,
+        # and a contract with no advisory column leaves the route as asked.
+        no_second_rung = _with_claude_cell(
+            contract, "standard", _claude_cell(contract, "standard").split(" → ")[0]
+        )
+        self.assertEqual(
+            launch_preconditions.resolve_judgment_route(
+                "claude-code", "standard", "promoted", no_second_rung
+            ),
+            ("standard", "promoted"),
+        )
+        self.assertEqual(
+            launch_preconditions.resolve_judgment_route(
+                "claude-code", "high", "promoted", self.CONTRACT
+            ),
+            ("high", "promoted"),
+        )
+
+    def test_the_ladder_is_one_ordering_and_one_set_of_pairs_per_floor(self) -> None:
+        contract = _live_contract()
+        pairs = launch_preconditions.judgment_pairs_at_or_above
+        standard_promoted = ("claude-opus-5-5", "xhigh")
+        fable = _claude_combination(contract, "high", 0, 1)[0]
+        high = [("claude-opus-5-5", "max"), (fable, "xhigh"), (fable, "high")]
+        self.assertEqual(
+            launch_preconditions.JUDGMENT_LADDER,
+            (("standard", "promoted"), ("high", "default"), ("high", "promoted")),
+        )
+        self.assertEqual(
+            list(launch_preconditions.JUDGMENT_LADDER),
+            sorted(
+                launch_preconditions.JUDGMENT_LADDER,
+                key=launch_preconditions.judgment_strength,
+            ),
+        )
+        self.assertEqual(
+            pairs("claude-code", ("standard", "promoted"), contract),
+            [standard_promoted, *high],
+        )
+        self.assertEqual(pairs("claude", ("high", "default"), contract), high)
+        self.assertEqual(pairs("claude-code", ("high", "promoted"), contract), [])
+        catalogue = model_catalogue_fixture()
+        self.assertEqual(
+            pairs("codex", ("high", "default"), contract, catalogue=catalogue),
+            [("gpt-6-sol", "ultra"), ("gpt-6-astra", "ultra")],
+        )
+        self.assertEqual(
+            pairs("codex", ("high", "promoted"), contract, catalogue=catalogue),
+            [("gpt-6-astra", "ultra")],
+        )
+        without_astra = {
+            **catalogue,
+            "data": [
+                row
+                for row in catalogue["data"]  # type: ignore[attr-defined]
+                if row["model"] != "gpt-6-astra"
+            ],
+        }
+        self.assertEqual(
+            pairs("codex", ("high", "promoted"), contract, catalogue=without_astra), []
+        )
+
+    def test_the_ladder_refuses_what_it_cannot_read_under_its_own_name(self) -> None:
+        contract = _live_contract()
+        pairs = launch_preconditions.judgment_pairs_at_or_above
+        for runtime, floor, kwargs, expected in (
+            ("claude-code", ("standard", "default"), {}, "no judgment rung"),
+            ("codex", ("high", "promoted"), {}, "needs its catalogue"),
+            ("gemini", ("high", "promoted"), {}, "invalid runtime 'gemini'"),
+        ):
+            with (
+                self.subTest(runtime=runtime, floor=floor),
+                self.assertRaisesRegex(ValueError, expected),
+            ):
+                pairs(runtime, floor, contract, **kwargs)
+        with self.assertRaises(launch_preconditions.AdvisoryTableError):
+            pairs("claude-code", ("high", "default"), self.CONTRACT)
+        with self.assertRaises(launch_preconditions.DelegatedPairUnresolved):
+            pairs(
+                "codex",
+                ("high", "promoted"),
+                self.CONTRACT,
+                catalogue=model_catalogue_fixture(),
+            )
 
     def test_floor_is_read_from_the_supplied_contract(self) -> None:
         changed = self.CONTRACT.replace(
@@ -774,6 +881,89 @@ class CardlessRungTests(unittest.TestCase):
                             ("standard", "promoted", "final"),
                         )
                         self.assertIsNone(record.get("variant"))
+
+    def test_a_codex_variant_refusal_names_the_floor_resolved_routes(self) -> None:
+        # LCR-24: both planning variants resolve to `high/promoted` on Codex, so the
+        # refusal advertises that rung and no longer the pre-floor `standard/promoted`.
+        contract = _live_contract()
+        for variant, expected in (
+            (
+                None,
+                "RUNG_VARIANT_REQUIRED: 'planning' names 2 routes by role or "
+                "condition; pass --variant default (`high/promoted`, `final`) or "
+                "--variant high (`high/promoted`, `final`, for "
+                "architecture/security/lifecycle redesign)",
+            ),
+            (
+                "owner",
+                "RUNG_VARIANT_UNKNOWN: 'planning' takes --variant default "
+                "(`high/promoted`, `final`) or --variant high (`high/promoted`, "
+                "`final`, for architecture/security/lifecycle redesign), not 'owner'",
+            ),
+        ):
+            with self.subTest(variant=variant):
+                with self.assertRaises(ValueError) as refusal:
+                    launch_preconditions.resolve_cardless_rung(
+                        contract,
+                        task_class="planning",
+                        runtime="codex",
+                        selectors="model,effort",
+                        variant=variant,
+                    )
+                self.assertEqual(str(refusal.exception), expected)
+
+    def test_a_claude_rung_applies_the_handed_judgment_floor(self) -> None:
+        # LCR-14: only Codex exercised the floor, so a recalibrated Claude floor would
+        # have silently missed every cardless planning, review and synthesis launch.
+        contract = _live_contract()
+        floor = "| `claude-code` | `standard` | `promoted` |"
+        handed = contract.replace(floor, "| `claude-code` | `high` | `default` |", 1)
+        self.assertNotEqual(handed, contract)
+
+        def resolved(text: str) -> tuple[str, str, str, str | None]:
+            record = launch_preconditions.resolve_cardless_rung(
+                text,
+                task_class="semantic review",
+                runtime="claude-code",
+                selectors="model,effort",
+            )
+            return (
+                record["tier"],
+                record["profile"],
+                record["resolved"]["model"],
+                record["resolved"]["effort"],
+            )
+
+        model, effort = _claude_combination(contract, "high")
+        self.assertEqual(resolved(handed), ("high", "default", model, effort))
+        standard, promoted = (
+            _claude_combination(contract, "standard", rung) for rung in (0, 1)
+        )
+        self.assertEqual(resolved(contract), ("standard", "promoted", *promoted))
+        self.assertNotEqual(standard, promoted)
+
+    def test_the_documented_planner_command_runs_as_written(self) -> None:
+        # LCR-21: the one rung command judgment-routing.md documents omitted the
+        # parser's required `--runtime` and `--selectors` and exited 2.
+        text = (ROOT / "references" / "judgment-routing.md").read_text(encoding="utf-8")
+        spans = [
+            child.content
+            for token in MarkdownIt().parse(text)
+            if token.type == "inline"
+            for child in token.children or []
+            if child.type == "code_inline"
+            and "launch_preconditions.py rung" in child.content
+        ]
+        self.assertEqual(len(spans), 1, spans)
+        argv = shlex.split(spans[0])
+        self.assertEqual(argv[:2], ["launch_preconditions.py", "rung"])
+        code, out, err = self.rung(*argv[2:])
+        self.assertEqual((code, err), (0, ""))
+        record = json.loads(out)
+        self.assertEqual(
+            (record["schema"], record["task_class"], record["variant"]),
+            ("cardless-rung-v1", "planning", "default"),
+        )
 
     def test_a_route_no_grammar_reads_is_refused_rather_than_dropped(self) -> None:
         contract = _live_contract()
