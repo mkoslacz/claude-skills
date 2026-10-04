@@ -19,6 +19,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -105,6 +106,19 @@ PACKAGE_SCRIPTS_ENVIRONMENT = "REFRESH_ALLOW_PACKAGE_SCRIPTS"
 CONSENT_HINT = (
     "pass --allow-project-gate or --allow-package-scripts, or set "
     f"{PROJECT_GATE_ENVIRONMENT}=1 or {PACKAGE_SCRIPTS_ENVIRONMENT}=1"
+)
+# LCR-25 (`docs/audits/latest-changes-review-20261004-0902.md#LCR-25`): the toolkit
+# version is one fact in three copies, and `tests/test_version_consistency.py` is its
+# reader. Held as literals here for the reason `GATE_SCOPE_ENVIRONMENT` is — a
+# toolkit-owned executable never imports a `tests` package — and
+# `tests/test_lifecycle_gate_dispatch.py` asserts these against that module's own
+# patterns and labels, so the two readers cannot drift apart silently.
+CHANGELOG_HEADING = re.compile(r"^## \[(\d+\.\d+\.\d+)\] - ", re.MULTILINE)
+CLAUDE_CURRENT_VERSION = re.compile(r"^- Version: `(\d+\.\d+\.\d+)`\.$", re.MULTILINE)
+VERSION_COPIES = (
+    ("version.txt", "version.txt", None),
+    ("CHANGELOG.md (newest entry)", "CHANGELOG.md", CHANGELOG_HEADING),
+    ("CLAUDE.md (Current state)", "CLAUDE.md", CLAUDE_CURRENT_VERSION),
 )
 
 
@@ -1513,6 +1527,57 @@ def staged_index_paths(root: Path) -> list[str]:
     return sorted(paths)
 
 
+def _version_copies(root: Path, revision: str) -> dict[str, str | None]:
+    """Each version copy as `revision` holds it (``""`` is the index), else ``None``.
+
+    Read through ``cat-file blob``, never ``show``: ``show`` runs a target's
+    configured textconv program, and the copy is only ever compared as text.
+    """
+
+    copies: dict[str, str | None] = {}
+    for label, path, pattern in VERSION_COPIES:
+        blob = _GUARD_MODULE._git(root, "cat-file", "blob", f"{revision}:./{path}")
+        if isinstance(blob, str):
+            raise DispatchRefused(blob)
+        if blob.returncode:
+            copies[label] = None
+        elif pattern is None:
+            copies[label] = blob.stdout.strip() or None
+        else:
+            match = pattern.search(blob.stdout)
+            copies[label] = match.group(1) if match else None
+    return copies
+
+
+def refuse_disagreeing_version_copies(root: Path, staged: Sequence[str]) -> None:
+    """Refuse an index whose version copies disagree, naming each copy's value.
+
+    LCR-25: five consecutive 15.4.0 commits reached `main` with `CLAUDE.md`'s
+    `Current state` behind `version.txt` and the changelog, because the hook
+    admitted a staged bump and the dispatcher's two admitted routes never see it.
+    The index is what would be committed, so it is read, not the working tree.
+    Nothing is checked unless one of the three copies is staged. The convention
+    belongs to a repository whose `HEAD` already carries all three readably; any
+    other repository is skipped, never refused. Within one that does, a copy the
+    index no longer carries readably is a disagreement, not a skip.
+    """
+
+    if not {path for _, path, _ in VERSION_COPIES} & set(staged):
+        return
+    if None in _version_copies(root, "HEAD").values():
+        return
+    copies = _version_copies(root, "")
+    if None not in copies.values() and len(set(copies.values())) == 1:
+        return
+    raise DispatchRefused(
+        "VERSION_COPIES_DISAGREE: "
+        + ", ".join(
+            f"{label} {version or '<absent or unreadable>'}"
+            for label, version in copies.items()
+        )
+    )
+
+
 def admitted_commit(
     root: Path, message_file: Path, *, declared_paths: Sequence[str]
 ) -> str:
@@ -1526,7 +1591,9 @@ def admitted_commit(
     set it claims to commit, the index is read back and must equal that set, and only
     then is the commit made through the guard's own Git, whose `core.hooksPath`
     override is structural. `git commit --no-verify` declares nothing and records
-    nothing; the returned HEAD is what the round record binds.
+    nothing; the returned HEAD is what the round record binds. The route runs no
+    gate and never reaches `hooks/pre-commit`, so it also refuses a staged set
+    whose version copies disagree.
     """
 
     root = root.resolve()
@@ -1543,6 +1610,7 @@ def admitted_commit(
             f"COMMIT_INDEX_MISMATCH: the index holds {staged!r}, not the declared "
             f"{declared!r}"
         )
+    refuse_disagreeing_version_copies(root, staged)
     result = _GUARD_MODULE._git(root, "commit", "-F", str(message_file.resolve()))
     if isinstance(result, str):
         raise DispatchRefused(result)
@@ -1609,6 +1677,15 @@ def main() -> int:
         ),
     )
     parser.add_argument(
+        "--check-version-copies",
+        action="store_true",
+        help=(
+            "refuse a staged index whose version.txt, newest CHANGELOG entry and "
+            "CLAUDE.md `Current state` disagree; `hooks/pre-commit` asks this when "
+            "one of them is staged, and it takes no other option"
+        ),
+    )
+    parser.add_argument(
         "--allow-project-gate",
         "--allow-package-scripts",
         dest="allow_project_gate",
@@ -1629,6 +1706,31 @@ def main() -> int:
     if not root.is_dir():
         print(f"dispatcher refused: --root {root} is not a directory", file=sys.stderr)
         return 1
+    if args.check_version_copies:
+        if (
+            args.paths
+            or args.execute
+            or args.then_commit
+            or args.commit_index
+            or args.observer_json
+            or args.allow_project_gate
+            or args.message_file is not None
+            or args.internal_python_integration
+            or args.internal_shell_integration
+            or args.internal_node_integration
+        ):
+            print(
+                "dispatcher refused: --check-version-copies takes no other option; "
+                "it reads the staged index and runs nothing",
+                file=sys.stderr,
+            )
+            return 1
+        try:
+            refuse_disagreeing_version_copies(root, staged_index_paths(root))
+        except DispatchRefused as error:
+            print(f"dispatcher refused: {error}", file=sys.stderr)
+            return 1
+        return 0
     if args.commit_index:
         if (
             args.execute

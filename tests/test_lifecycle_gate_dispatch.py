@@ -20,6 +20,12 @@ from unittest.mock import patch
 
 from references import finding_guard
 from tests.gate_scope import E2E_LEVEL, WHOLE_TREE_SCOPE, gate_scope, test_level
+from tests.test_version_consistency import (
+    CHANGELOG_HEADING,
+    CLAUDE_CURRENT_VERSION,
+    read_version_sources,
+    write_version_fixture,
+)
 from tools import lifecycle_gate_dispatch as dispatch
 
 
@@ -43,6 +49,27 @@ SOURCE_WITH_MARKER = """# Review
 - Evidence: `uncommitted`
 - Next: `/impl-guide docs/audits/review.md`
 """
+
+# LCR-25: the three copies of the toolkit version, spelled independently of the
+# dispatcher's own constants so a rename there reddens a test instead of moving it.
+VERSION_FILES = ("version.txt", "CHANGELOG.md", "CLAUDE.md")
+VERSION_LABELS = {
+    "version.txt": "version.txt",
+    "CHANGELOG.md": "CHANGELOG.md (newest entry)",
+    "CLAUDE.md": "CLAUDE.md (Current state)",
+}
+
+
+def version_copy(name: str, version: str) -> str:
+    """One copy's bytes at `version`, written by the version test's own fixture."""
+    with tempfile.TemporaryDirectory() as directory:
+        write_version_fixture(
+            Path(directory),
+            version_txt=version,
+            changelog_version=version,
+            claude_version=version,
+        )
+        return (Path(directory) / name).read_text(encoding="utf-8")
 
 
 @test_level(E2E_LEVEL)
@@ -320,6 +347,322 @@ class CycleStateHookTests(unittest.TestCase):
         )
         self.assertEqual(1, refused.returncode)
         self.assertIn(lifecycle, refused.stderr)
+
+    # --- LCR-25: the three version copies agree at commit time --------------------
+
+    def versioned_repository(self, version: str = "1.0.0") -> Path:
+        """A repository whose HEAD carries all three version copies at `version`."""
+        root = self.repository()
+        for name in VERSION_FILES:
+            (root / name).write_text(version_copy(name, version), encoding="utf-8")
+        self.git(root, "add", "--", *VERSION_FILES)
+        self.git(
+            root, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "versions"
+        )
+        return root
+
+    def stage_version_copies(self, root: Path, **versions: str) -> None:
+        """Write and stage each named copy (`version_txt`, `changelog`, `claude`)."""
+        names = {
+            "version_txt": "version.txt",
+            "changelog": "CHANGELOG.md",
+            "claude": "CLAUDE.md",
+        }
+        for key, version in versions.items():
+            name = names[key]
+            (root / name).write_text(version_copy(name, version), encoding="utf-8")
+            self.git(root, "add", "--", name)
+
+    def hook_commit(self, root: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(root), "commit", "-m", "version commit"],
+            capture_output=True,
+            text=True,
+        )
+
+    def checked_route(
+        self, root: Path, *flags: str
+    ) -> subprocess.CompletedProcess[str]:
+        message = self.scratch() / "message.txt"
+        message.write_text("chore: through the checked route\n", encoding="utf-8")
+        return subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools" / "lifecycle_gate_dispatch.py"),
+                "--root",
+                str(root),
+                *(flags or ("--commit-index", "--message-file", str(message))),
+            ],
+            capture_output=True,
+            text=True,
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_real_hook_refuses_a_staged_bump_whose_claude_copy_lags(self) -> None:
+        root = self.versioned_repository("1.0.0")
+        before = self.git(root, "rev-parse", "HEAD")
+        self.stage_version_copies(root, version_txt="1.0.1", changelog="1.0.1")
+        result = self.hook_commit(root)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        for fragment in (
+            "VERSION_COPIES_DISAGREE",
+            "version.txt 1.0.1",
+            "CHANGELOG.md (newest entry) 1.0.1",
+            "CLAUDE.md (Current state) 1.0.0",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, result.stderr)
+        self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+        self.assertEqual(
+            "CHANGELOG.md\nversion.txt",
+            self.git(root, "diff", "--cached", "--name-only"),
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_real_hook_refuses_each_version_copy_moved_alone(self) -> None:
+        # Every one of the three paths must wake the check: a path missing from the
+        # hook's own staged-path list would admit exactly the commit it exists for.
+        keys = {
+            "version.txt": "version_txt",
+            "CHANGELOG.md": "changelog",
+            "CLAUDE.md": "claude",
+        }
+        for name, key in keys.items():
+            with self.subTest(moved=name):
+                root = self.versioned_repository("1.0.0")
+                before = self.git(root, "rev-parse", "HEAD")
+                self.stage_version_copies(root, **{key: "2.0.0"})
+                result = self.hook_commit(root)
+                self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+                for other, label in VERSION_LABELS.items():
+                    expected = "2.0.0" if other == name else "1.0.0"
+                    self.assertIn(f"{label} {expected}", result.stderr)
+                self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_real_hook_commits_agreeing_and_untouched_version_sets_as_before(
+        self,
+    ) -> None:
+        root = self.versioned_repository("1.0.0")
+        before = self.git(root, "rev-parse", "HEAD")
+        # None of the three staged.
+        (root / "README.md").write_text("updated\n", encoding="utf-8")
+        self.git(root, "add", "README.md")
+        untouched = self.hook_commit(root)
+        self.assertEqual(0, untouched.returncode, untouched.stdout + untouched.stderr)
+        # All three staged at one new version.
+        self.stage_version_copies(
+            root, version_txt="1.0.1", changelog="1.0.1", claude="1.0.1"
+        )
+        agreeing = self.hook_commit(root)
+        self.assertEqual(0, agreeing.returncode, agreeing.stdout + agreeing.stderr)
+        # The check compares versions, not bytes: prose below the newest entry moves
+        # no version heading and is not refused.
+        (root / "CHANGELOG.md").write_text(
+            version_copy("CHANGELOG.md", "1.0.1")
+            + "\n- prose below the newest entry\n",
+            encoding="utf-8",
+        )
+        self.git(root, "add", "--", "CHANGELOG.md")
+        prose = self.hook_commit(root)
+        self.assertEqual(0, prose.returncode, prose.stdout + prose.stderr)
+        self.assertNotEqual(before, self.git(root, "rev-parse", "HEAD"))
+        self.assertEqual("", self.git(root, "status", "--porcelain"))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_real_hook_skips_a_repository_that_does_not_keep_the_three_copies(
+        self,
+    ) -> None:
+        bare = self.repository()
+        (bare / "CHANGELOG.md").write_text(
+            "## [1.2.3] - 2026-01-01\n", encoding="utf-8"
+        )
+        self.git(bare, "add", "--", "CHANGELOG.md")
+        lone = self.hook_commit(bare)
+        self.assertEqual(0, lone.returncode, lone.stdout + lone.stderr)
+        # HEAD holds two of the three readably: still not this repository's convention.
+        partial = self.repository()
+        (partial / "version.txt").write_text("1.0.0\n", encoding="utf-8")
+        (partial / "CHANGELOG.md").write_text(
+            version_copy("CHANGELOG.md", "1.0.0"), encoding="utf-8"
+        )
+        (partial / "CLAUDE.md").write_text("# no version line\n", encoding="utf-8")
+        self.git(partial, "add", "--", *VERSION_FILES)
+        self.git(
+            partial, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "partial"
+        )
+        (partial / "version.txt").write_text("9.9.9\n", encoding="utf-8")
+        self.git(partial, "add", "--", "version.txt")
+        bump = self.hook_commit(partial)
+        self.assertEqual(0, bump.returncode, bump.stdout + bump.stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_real_hook_refuses_a_copy_the_index_no_longer_reads(self) -> None:
+        label = VERSION_LABELS["CLAUDE.md"]
+        unreadable = f"{label} <absent or unreadable>"
+        root = self.versioned_repository("1.0.0")
+        # The trailing period is part of the line the version test reads.
+        (root / "CLAUDE.md").write_text(
+            version_copy("CLAUDE.md", "1.0.0").replace("`1.0.0`.", "`1.0.0`"),
+            encoding="utf-8",
+        )
+        self.git(root, "add", "--", "CLAUDE.md")
+        mangled = self.hook_commit(root)
+        self.assertEqual(1, mangled.returncode, mangled.stdout + mangled.stderr)
+        self.assertIn(unreadable, mangled.stderr)
+        self.git(root, "reset", "-q", "--hard", "HEAD")
+        self.git(root, "rm", "-q", "--", "CLAUDE.md")
+        removed = self.hook_commit(root)
+        self.assertEqual(1, removed.returncode, removed.stdout + removed.stderr)
+        self.assertIn(unreadable, removed.stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_real_hook_still_refuses_by_name_when_its_interpreter_cannot_import(
+        self,
+    ) -> None:
+        root = self.versioned_repository("1.0.0")
+        before = self.git(root, "rev-parse", "HEAD")
+        stub = self.scratch() / "python3"
+        stub.write_text(
+            "#!/bin/sh\necho 'ModuleNotFoundError: No module named markdown_it' >&2\n"
+            "exit 3\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        self.stage_version_copies(
+            root, version_txt="1.0.1", changelog="1.0.1", claude="1.0.1"
+        )
+        result = subprocess.run(
+            ["git", "-C", str(root), "commit", "-m", "agreeing bump"],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PLUMBRULE_PYTHON": str(stub)},
+        )
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        for fragment in (str(stub), "No module named markdown_it", "PLUMBRULE_PYTHON"):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, result.stderr)
+        self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_checked_route_refuses_disagreeing_copies_and_admits_agreeing_ones(
+        self,
+    ) -> None:
+        root = self.versioned_repository("1.0.0")
+        before = self.git(root, "rev-parse", "HEAD")
+        self.stage_version_copies(root, version_txt="1.0.1", changelog="1.0.1")
+        refused = self.checked_route(root)
+        self.assertEqual(1, refused.returncode, refused.stdout + refused.stderr)
+        self.assertEqual("", refused.stdout)
+        self.assertEqual(
+            "dispatcher refused: VERSION_COPIES_DISAGREE: version.txt 1.0.1, "
+            "CHANGELOG.md (newest entry) 1.0.1, CLAUDE.md (Current state) 1.0.0",
+            refused.stderr.strip(),
+        )
+        self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+        self.assertEqual(
+            ["CHANGELOG.md", "version.txt"], dispatch.staged_index_paths(root)
+        )
+        self.stage_version_copies(root, claude="1.0.1")
+        admitted = self.checked_route(root)
+        self.assertEqual(0, admitted.returncode, admitted.stdout + admitted.stderr)
+        head = self.git(root, "rev-parse", "HEAD")
+        self.assertEqual(
+            {
+                "schema": "admitted-commit-v1",
+                "head": head,
+                "paths": ["CHANGELOG.md", "CLAUDE.md", "version.txt"],
+            },
+            json.loads(admitted.stdout),
+        )
+        self.assertNotEqual(before, head)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_version_check_takes_no_other_option_and_runs_nothing(self) -> None:
+        root = self.versioned_repository("1.0.0")
+        before = self.git(root, "rev-parse", "HEAD")
+        self.stage_version_copies(root, version_txt="1.0.1")
+        for extra in (("--commit-index",), ("--execute",), ("--path", "version.txt")):
+            with self.subTest(extra=extra):
+                combined = self.checked_route(root, "--check-version-copies", *extra)
+                self.assertEqual(1, combined.returncode)
+                self.assertIn(
+                    "--check-version-copies takes no other option", combined.stderr
+                )
+        alone = self.checked_route(root, "--check-version-copies")
+        self.assertEqual(1, alone.returncode)
+        self.assertIn("VERSION_COPIES_DISAGREE", alone.stderr)
+        self.stage_version_copies(root, changelog="1.0.1", claude="1.0.1")
+        agreeing = self.checked_route(root, "--check-version-copies")
+        self.assertEqual(0, agreeing.returncode, agreeing.stdout + agreeing.stderr)
+        self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+
+
+@test_level(E2E_LEVEL)
+class VersionCopyReaderTests(unittest.TestCase):
+    """LCR-25: the dispatcher's copy of the version reader is bound to the test's own."""
+
+    def repository(self, **versions: str) -> Path:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        git = CycleStateHookTests.git
+        git(root, "init", "-q")
+        git(root, "config", "user.email", "test@example.invalid")
+        git(root, "config", "user.name", "Version test")
+        write_version_fixture(root, **versions)
+        git(root, "add", "--", *VERSION_FILES)
+        git(root, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "seed")
+        return root
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_dispatcher_reads_the_copies_the_way_the_version_test_does(
+        self,
+    ) -> None:
+        self.assertEqual(
+            (CHANGELOG_HEADING.pattern, CHANGELOG_HEADING.flags),
+            (dispatch.CHANGELOG_HEADING.pattern, dispatch.CHANGELOG_HEADING.flags),
+        )
+        self.assertEqual(
+            (CLAUDE_CURRENT_VERSION.pattern, CLAUDE_CURRENT_VERSION.flags),
+            (
+                dispatch.CLAUDE_CURRENT_VERSION.pattern,
+                dispatch.CLAUDE_CURRENT_VERSION.flags,
+            ),
+        )
+        self.assertEqual(
+            tuple(VERSION_LABELS.items()),
+            tuple((path, label) for label, path, _ in dispatch.VERSION_COPIES),
+        )
+        for versions in (
+            {
+                "version_txt": "1.2.3",
+                "changelog_version": "1.2.3",
+                "claude_version": "1.2.3",
+            },
+            {
+                "version_txt": "1.2.3",
+                "changelog_version": "9.9.9",
+                "claude_version": "1.2.3",
+            },
+        ):
+            with self.subTest(versions=versions):
+                root = self.repository(**versions)
+                self.assertEqual(
+                    read_version_sources(root), dispatch._version_copies(root, "HEAD")
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_wedged_git_refuses_rather_than_admits(self) -> None:
+        root = self.repository(
+            version_txt="1.0.0", changelog_version="1.0.0", claude_version="1.0.0"
+        )
+        with (
+            patch.object(dispatch._GUARD_MODULE, "_git", return_value="git timed out"),
+            self.assertRaises(dispatch.DispatchRefused) as refused,
+        ):
+            dispatch.refuse_disagreeing_version_copies(root, ["version.txt"])
+        self.assertEqual("git timed out", str(refused.exception))
 
 
 @test_level(E2E_LEVEL)

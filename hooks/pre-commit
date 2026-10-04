@@ -17,7 +17,9 @@
 # checkout carrying a copy — only the lifecycle shape guard runs, and says so.
 # The plan is derived by `PLUMBRULE_PYTHON`, else the `python3` on PATH; an
 # interpreter that cannot run the dispatcher refuses the commit by name rather
-# than admitting it blind.
+# than admitting it blind. A third class is refused by the same dispatcher: a
+# staged set whose version.txt, newest CHANGELOG entry and CLAUDE.md `Current
+# state` disagree (LCR-25); `--commit-index` runs that same check itself.
 
 set -euo pipefail
 
@@ -26,10 +28,14 @@ staged_paths="$(git -c core.fsmonitor=false -c core.hooksPath=/dev/null \
 [ -n "$staged_paths" ] || exit 0
 
 offending_paths=()
+version_staged=0
 while IFS= read -r path; do
   case "$path" in
     docs/audits/*.md|docs/impl-guides/*.md|docs/plumbrule/audits/*.md|docs/plumbrule/impl-guides/*.md|docs/cycle-state/*.md|docs/plumbrule/cycle-state/*.md)
       offending_paths+=("$path")
+      ;;
+    version.txt|CHANGELOG.md|CLAUDE.md)
+      version_staged=1
       ;;
   esac
 done <<< "$staged_paths"
@@ -97,6 +103,18 @@ if [ -n "$source_paths" ]; then
   echo "A verbatim writer or integrator commit takes --commit-index --message-file <message> instead." >&2
   echo "This guard is bypassed by --no-verify; a fresh clone has no hook until ./install.sh." >&2
   exit 1
+fi
+
+# Only a staged copy can move the version, so the dispatcher is asked only then. It
+# reads the index, never the working tree, and skips a repository that does not
+# keep all three copies.
+if ((version_staged)); then
+  if ! "$python" "$toolkit/tools/lifecycle_gate_dispatch.py" --root "$PWD" --check-version-copies; then
+    echo "pre-commit: the staged version copies do not agree (named above)." >&2
+    echo "Stage version.txt, the newest CHANGELOG.md entry and CLAUDE.md Current state at one version, or stage none of them." >&2
+    echo "This guard is bypassed by --no-verify; a fresh clone has no hook until ./install.sh." >&2
+    exit 1
+  fi
 fi
 
 exit 0
