@@ -1323,6 +1323,83 @@ class ReviewCycleRoutingConsumptionTests(unittest.TestCase):
         )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
+class SourceAuthoringJudgmentRoutingTests(unittest.TestCase):
+    """LCR-06: change-entry source authoring is dispatched to a judgment owner.
+
+    OP rows, severity and Expected effects are scope/DoD interpretation, so the
+    coordinator hands that authoring to the resolved judgment owner with the operator's
+    original request and keeps intake transport and operator gates.
+    """
+
+    NAMES = ("Independent judgment routing", "judgment-routing.md")
+    KEEPS = "keeps intake transport and operator gates"
+
+    @classmethod
+    def reading(cls, skill: str, brief: str, entry: str) -> dict[str, object]:
+        def names(text: str) -> bool:
+            return any(name in text for name in cls.NAMES)
+
+        paragraphs = [
+            paragraph
+            for paragraph in re.split(r"\n\s*\n", skill)
+            if "author the source report with" in paragraph
+        ]
+        return {
+            "source-authoring paragraph": [names(p) for p in paragraphs],
+            "paragraph keeps transport and gates": [
+                cls.KEEPS in " ".join(p.split()) for p in paragraphs
+            ],
+            "operator-brief/SKILL.md": names(brief),
+            "references/review-cycle-change-entry.md": names(entry),
+        }
+
+    def texts(self) -> dict[str, str]:
+        return {
+            "source-authoring paragraph": read(SKILL_PATH),
+            "operator-brief/SKILL.md": read(OPERATOR_BRIEF_PATH),
+            "references/review-cycle-change-entry.md": read(ENTRY_REFERENCE_PATH),
+        }
+
+    def read_all(self, texts: dict[str, str]) -> dict[str, object]:
+        return self.reading(
+            texts["source-authoring paragraph"],
+            texts["operator-brief/SKILL.md"],
+            texts["references/review-cycle-change-entry.md"],
+        )
+
+    def test_every_authoring_surface_routes_to_the_judgment_owner(self) -> None:
+        self.assertEqual(
+            self.read_all(self.texts()),
+            {
+                "source-authoring paragraph": [True],
+                "paragraph keeps transport and gates": [True],
+                "operator-brief/SKILL.md": True,
+                "references/review-cycle-change-entry.md": True,
+            },
+        )
+
+    def test_each_surface_is_load_bearing_alone(self) -> None:
+        expected = self.read_all(self.texts())
+        for surface in self.texts():
+            with self.subTest(surface=surface):
+                texts = self.texts()
+                for name in self.NAMES:
+                    texts[surface] = texts[surface].replace(name, "x")
+                observed = self.read_all(texts)
+                flipped = {key for key in expected if observed[key] != expected[key]}
+                self.assertEqual(flipped, {surface})
+
+    def test_dropping_the_coordinator_boundary_is_named(self) -> None:
+        texts = self.texts()
+        texts["source-authoring paragraph"] = " ".join(
+            texts["source-authoring paragraph"].split()
+        ).replace(self.KEEPS, "hands over everything")
+        self.assertEqual(
+            self.read_all(texts)["paragraph keeps transport and gates"], [False]
+        )
+
+
 SCHEDULING_HEADING = "## Scheduling the next invocations"
 SCHEDULING_REFERENCE_PATH = ROOT / "references" / "review-cycle-scheduling.md"
 PHASE_CONTRACT_PATH = ROOT / "references" / "review-cycle-phase-contract.py"

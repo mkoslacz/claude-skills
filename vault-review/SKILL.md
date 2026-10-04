@@ -18,7 +18,8 @@ description: >
 
 **Runtime action declarations:** `mechanical evidence gathering` / `evidence-only`; `semantic
 review` / `final`; `synthesis/integration` / `final`. Resolve routes and capabilities only through
-`references/runtime-execution.md` → `## Task-class routing policy`.
+`references/runtime-execution.md` → `## Task-class routing policy` and, for each `final`
+action, `## Independent judgment routing`.
 
 Follow `references/review-lifecycle.md`. Put every actionable item exactly once in `## Findings`,
 use stable `VAULT-nn` IDs, include every ID in Handoff Scope, and run the lossless check after saving.
@@ -168,9 +169,9 @@ Read only the files containing selected areas; all 20 areas means all five:
     - then vault/bot-workspace paths, `references/untrusted-content.md`, conventions, writer map,
       its vault-area file, SCAN/SAFETY rules, and output shape, never a protocol copy.
   Retain full-prefix plus complete originals rather than treating a packet as a vault authority.
-  When agents launch, resolve each semantic agent at `standard/promoted` or stronger through
+  When agents launch, resolve each semantic agent at the resolved judgment floor through
   `references/runtime-execution.md`. Smaller vaults or fewer than five selected areas run
-  sequentially at the same protected floor.
+  sequentially at that floor or delegate.
 - An economy action may run deterministic inventory/scans and retain exact logs only; it cannot
   rate an area or issue findings, clean/security, deduplication, root-cause, or final meaning.
   Protected synthesis reopens cross-area conflicts and owns those decisions and the report. Skip

@@ -15,7 +15,8 @@ description: >
 # Outcome Review — effect measurement against a closed finding
 
 **Runtime action declaration:** `outcome measurement` / `final`. Resolve its route and capability
-only through `references/runtime-execution.md` → `## Task-class routing policy`.
+only through `references/runtime-execution.md` → `## Task-class routing policy` and
+`## Independent judgment routing`.
 
 Follow `references/review-lifecycle.md`. Every row this skill emits goes in `## Findings` with an
 `EFF-nn` ID, carries one row in `## Expected effects`, and appears in Handoff Scope; run the

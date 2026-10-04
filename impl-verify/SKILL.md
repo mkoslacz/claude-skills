@@ -18,7 +18,8 @@ description: >
 # Implementation Verification
 
 **Runtime action declaration:** `independent verification` / `final`;
-`references/runtime-execution.md` → `## Task-class routing policy`.
+`references/runtime-execution.md` → `## Task-class routing policy` and
+`## Independent judgment routing`.
 
 Follow `references/review-lifecycle.md`. Verify every card, write the compact
 `## Card verification` table plus new `IV-nn` rows, include their exact refs in Handoff Scope, and

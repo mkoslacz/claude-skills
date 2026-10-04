@@ -29,7 +29,8 @@ Read `references/untrusted-content.md` before the first read of content you did 
 
 **Runtime action declarations:** `mechanical evidence gathering` / `evidence-only`; `semantic
 review` / `final`; `synthesis/integration` / `final`. Resolve routes and capabilities only through
-`references/runtime-execution.md` → `## Task-class routing policy`.
+`references/runtime-execution.md` → `## Task-class routing policy` and, for each `final`
+action, `## Independent judgment routing`.
 
 ## FRESH SESSION REQUIREMENT
 
@@ -105,9 +106,9 @@ cluster's checklist (the AI cluster records N/A when absent). Each launched agen
   `references/untrusted-content.md`, and requested finding shape, never a protocol copy.
 
 The volatile tail contains no prior-audit path, bytes, IDs, or candidate matches. When agents
-launch, resolve each semantic agent at `standard/promoted` or stronger via
+launch, resolve each semantic agent at the resolved judgment floor via
 `references/runtime-execution.md`. For area 17, run available quality scripts and report actual
-metrics. For smaller projects, review sequentially at the same protected floor. Skip an economy
+metrics. For smaller projects, review sequentially at that floor or delegate. Skip an economy
 pass when its stable-protocol plus evidence cost does not show a same-run saving.
 
 If quality scripts exist — follow the Fallback Hierarchy in `references/quality-feedback-loop.md` to determine what to run (mutation + coverage → coverage only → skip), then record metrics for the Additional Metrics table.
@@ -139,7 +140,7 @@ reports. A verify-report finding absent from the frozen set is recorded as a mis
 current work; it never retroactively makes the fresh pass clean.
 
 An economy comparison pass may propose candidate prior-ID matches as evidence only. Protected
-`standard/promoted` or stronger synthesis reopens the exact prior and current rows, adjudicates
+synthesis at the resolved judgment floor reopens the exact prior and current rows, adjudicates
 identity, security, deduplication, cross-cluster conflicts, and every status below, and owns the
 semantic report. A candidate match cannot delete or suppress a frozen current finding.
 

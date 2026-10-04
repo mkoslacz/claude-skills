@@ -58,8 +58,9 @@ C5, never an omission.
 - Ambiguity involving security/authentication/authorization/secrets, data/schema/migration, or
   build/CI/deploy/lockfile concerns also takes `FULL`, even when one cheaper cluster looks likely.
 - A semantic worker opens the exact sources in its row and its assigned checklist sections. The
-  protected `standard/promoted` or stronger synthesis reopens cross-cluster hotspots and owns
-  findings, clean/security meaning, deduplication, root-cause claims, and the final report.
+  protected synthesis at the resolved judgment floor reopens cross-cluster hotspots and owns
+  findings, clean/security meaning, deduplication, root-cause claims, and the final report; an
+  inline synthesis must meet that floor or be delegated.
 - An optional economy pass may collect only inventory, metrics, exact observations, and candidate
   prior IDs. It emits no finding, clean/security verdict, deduplication, root-cause conclusion, or
   lifecycle decision. If its stable-protocol plus evidence cost does not show a same-run saving,

@@ -16,7 +16,8 @@ description: >
 
 **Runtime action declarations:** `mechanical evidence gathering` / `evidence-only`; `semantic
 review` / `final`; `synthesis/integration` / `final`. Resolve routes and capabilities only through
-`references/runtime-execution.md` → `## Task-class routing policy`.
+`references/runtime-execution.md` → `## Task-class routing policy` and, for each `final`
+action, `## Independent judgment routing`.
 
 Follow `references/review-lifecycle.md`. Put every actionable item exactly once in `## Findings`,
 use stable `CR-nn` IDs, include every ID in Handoff Scope, and run the lossless check after saving.
@@ -96,8 +97,9 @@ to `/tests-review`, which owns this lens and its report.
       --toolkit-root <resolved-toolkit>`, validated before any volatile field;
     - then the expected base, full codebase source set, its checklist sections,
       `references/untrusted-content.md`, and requested findings table, never a protocol copy.
-  When agents launch, resolve every semantic agent at `standard/promoted` or stronger through
-  `references/runtime-execution.md`.
+  When agents launch, resolve every semantic agent at the resolved judgment floor through
+  `references/runtime-execution.md`; an inline main-session review or synthesis must meet that
+  floor or be delegated.
 - **Area 17 agent specifically:** must run quality scripts (if they exist) and report actual metrics (branch coverage %, mutation score %), not just verify config presence.
 - **Smaller projects (<10 source files):** review sequentially — agent overhead exceeds benefit.
 

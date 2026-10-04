@@ -16,7 +16,8 @@ description: >
 
 **Runtime action declarations:** `mechanical evidence gathering` / `evidence-only`; `semantic
 review` / `final`. Resolve routes and capabilities only through `references/runtime-execution.md` →
-`## Task-class routing policy`.
+`## Task-class routing policy` and, for each `final`
+action, `## Independent judgment routing`.
 
 Follow `references/review-lifecycle.md`. A clean quick review may remain chat-only. If it emits one
 or more actionable findings, persist them before answering so they cannot disappear with the chat.
@@ -130,9 +131,10 @@ to `/tests-review`, which owns this lens and its report.
 Apply that reference's **Code-lens source routing** to every changed source and retain the complete
 source-to-cluster rows ephemerally. An empty, unknown, or ambiguously sensitive assignment takes
 `FULL`; no changed source disappears because its lens is unclear. An economy pass may
-collect only the diff inventory and exact metrics. The `standard/promoted` or stronger protected
-reviewer reopens cross-cluster conflicts and alone owns findings, clean/security/root-cause
-meaning, deduplication, and the final result. Keep one protected review whenever a scout's
+collect only the diff inventory and exact metrics. The protected reviewer at the resolved
+judgment floor reopens cross-cluster conflicts and alone owns findings, clean/security/root-cause
+meaning, deduplication, and the final result; an inline review must meet that floor or be
+delegated. Keep one protected review whenever a scout's
 protocol-plus-evidence cost does not show a same-run saving.
 
 The routed plan is this review's own: a protected caller sends the exact current HEAD, complete

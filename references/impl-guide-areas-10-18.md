@@ -33,5 +33,10 @@ define admission ordering and both terminal routes.
     gate before allocating an operator-findings path, reading package-derived specification rows,
     or making cards.
 17. A pass emits the ordinary OP report first; package-only continues with that OP report, while
-    package-plus-reviews continues with that OP report and every exact `--source` report.
+    package-plus-reviews continues with that OP report and every exact `--source` report. For a
+    package-derived OP finding, use that emitted exact `OP-nn` as `**Source:**` and put every
+    implemented package trace on its own `**Specification refs:**` line in the exact
+    `package@commit::stable-ID` form. Never place a package ref in `Source:` or Handoff Scope. When a
+    card also implements an original review finding, retain its original exact `**Source:**` line
+    beside the OP source; do not substitute the package for that review identity.
 18. A stopped package gate creates no cards and does not fall back to planning only the optional reviews.

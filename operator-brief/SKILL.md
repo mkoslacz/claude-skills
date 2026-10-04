@@ -15,6 +15,12 @@ description: >
 
 # Operator Brief — specification authoring
 
+**Runtime action declaration:** `planning` / `final` for source-report authoring and promotion (OP
+rows, severity, Expected effects). Resolve its route and capability only through
+`references/runtime-execution.md` → `## Task-class routing policy` and
+`## Independent judgment routing`; editing and discussing the specification draft stay ordinary
+coordination.
+
 **Version display:** follow `references/version-display.md`; display target: the `**Toolkit
 version:**` line of the specification document this skill writes.
 

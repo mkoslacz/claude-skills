@@ -19,7 +19,9 @@ description: >
 # Implementation Guide Generator
 
 **Runtime action declaration:** `planning` / `final`. Resolve its route and capability only through
-`references/runtime-execution.md` → `## Task-class routing policy`.
+`references/runtime-execution.md` → `## Task-class routing policy`. Every `final` action also
+resolves through that file's `## Independent judgment routing`; `references/judgment-routing.md`
+carries its handoffs.
 
 Follow `references/review-lifecycle.md` for identities and the lossless check. Read
 `references/artifact-roots.md` before allocating a new lifecycle path, resolve both save directories
@@ -244,11 +246,8 @@ inside the smallest unit the step's key reads (one sentence, one paragraph), acr
 of one item (dedup control) and an input the requirement excludes (the author's own intention); a
 known counterexample is itself a DoD bullet.
 
-For a package-derived OP finding, use that emitted exact `OP-nn` as `**Source:**` and put every
-implemented package trace on its own `**Specification refs:**` line in the exact
-`package@commit::stable-ID` form. Never place a package ref in `Source:` or Handoff Scope. When a
-card also implements an original review finding, retain its original exact `**Source:**` line beside
-the OP source; do not substitute the package for that review identity.
+When a card implements a package-derived OP finding, follow Rule 17 in
+`references/impl-guide-areas-10-18.md`.
 
 A card whose fixture binds a Unix socket names, in its DoD, the bytes the kernel is handed measured
 against `sun_path` (104 bytes) and against the managed probe's contained temp root; a short relative

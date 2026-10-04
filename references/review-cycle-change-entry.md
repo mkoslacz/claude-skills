@@ -2,7 +2,8 @@
 
 Load this reference only after `review-cycle/SKILL.md` has selected `capability` or
 `direct-change`. The skill owns dispatch, execution mode, untrusted-content handling, scope gates,
-and termination. This file owns only source-report authoring for the selected route.
+and termination. This file owns only source-report authoring and plan-cost wording for the
+selected route.
 
 ## Route-specific inputs
 
@@ -50,6 +51,10 @@ implementation is required evidence. For `direct-change`, no reference evidence 
 5. Mint exactly one stable `OP-nn` row per independently verifiable requested
    outcome. Do not import a nearby report, inferred backlog, or pre-existing open ref.
 
+The coordinator dispatches items 4 and 5 — the OP rows, their severity and Expected effects — to
+the resolved judgment owner (`## Independent judgment routing`) with the operator's original request,
+never a summary of it; intake transport and operator gates stay with the coordinator.
+
 ## Required report shape
 
 The report is the ordinary source artifact `operator-brief` specifies, governed by
@@ -80,9 +85,15 @@ on top of that shape is:
   with one matching item per preview row and the exact report path.
 
 Before emitting the cycle plan, run the lifecycle check required by
-`references/review-lifecycle.md`. The new source report is the only source of the
+`references/review-lifecycle.md`, then commit the new source report. It is the only source of the
 first guide. The global open set remains visible as integrity evidence, but no legacy
 ref becomes a card unless the operator passes the scope gate.
+
+## Plan cost
+
+For either change entry, write the first resolved attempt cost in the cycle plan's `## Cost`
+section, the pre-implementation checkpoint for every dirty repair or later IV/EFF guide, never
+invented agent counts.
 
 ## Route examples
 

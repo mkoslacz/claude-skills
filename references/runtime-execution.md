@@ -96,11 +96,16 @@ what an observation binds, and who may call a revision eligible. Skip it otherwi
 
 ### Delegation cost baseline (none recorded as of 2026-09-03)
 
-No delegation cost baseline exists: the A/B has never been run. Compare the same cards and base
-in isolated workspaces only after the operator authorizes the paid repeat.
+No delegation cost baseline exists: the A/B has never been run. It would be the same cards
+implemented twice from one base commit, once by the orchestrating runtime and once by a delegated
+execution runtime, in separate isolated workspaces, and it waits on one operator decision — whether
+a second run's spend at one base commit is authorized. A table of recorded absences stood here and
+was removed: a record carrying no data is not a baseline, and the guard now refuses one.
 
-**Single sample, not an A/B.** Three `codex exec` questions: 118 s, 35,133 tokens, roughly 90 s of
-cache-warning detour: a single observation, and it satisfies no reading that names a delta.
+**Single sample, not an A/B.** One read-only `codex exec` probe answered three one-line questions in
+118 s wall clock for 35,133 tokens, roughly 90 s of that an unrelated cache-warning detour taken
+after the answer was already in hand. One executor, one trivial task, no second side: a single
+observation, and it satisfies no reading that names a delta.
 
 ## Protected independent admission
 

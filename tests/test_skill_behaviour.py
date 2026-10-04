@@ -4747,7 +4747,7 @@ def non_code_semantic_authority_defects(consumers: dict[str, str]) -> list[str]:
         "learn-project": (
             "exact raw observations only",
             "`injection_attempts[]`",
-            "semantic work at `standard/promoted` or stronger",
+            "semantic work at the resolved judgment floor",
             "Protected synthesis reopens contradictory source evidence",
             "alone owns reconciliation, security/injection meaning, promoted facts",
             "generated CLAUDE.md",
@@ -4757,7 +4757,7 @@ def non_code_semantic_authority_defects(consumers: dict[str, str]) -> list[str]:
             "exact logs only",
             "cannot rate an area or issue findings, clean/security, deduplication, root-cause",
             "Protected synthesis reopens cross-area conflicts and owns those decisions and the report",
-            "`standard/promoted` or stronger",
+            "at the resolved judgment floor",
             "no candidate route is a D2 cutover/default claim",
         ),
     }
@@ -4821,7 +4821,7 @@ def review_cluster_contract_defects(
     ):
         defects.append("sensitive ambiguity no longer routes to FULL")
     authority_phrases = (
-        "protected `standard/promoted` or stronger synthesis",
+        "protected synthesis at the resolved judgment floor",
         "reopens cross-cluster hotspots",
         "owns findings, clean/security meaning, deduplication, root-cause claims",
         "emits no finding, clean/security verdict, deduplication, root-cause conclusion",
@@ -4859,7 +4859,7 @@ def review_cluster_contract_defects(
         collapsed = " ".join(consumers[skill].split())
         if "Code-lens source routing" not in collapsed:
             defects.append(f"{skill} does not consume code-lens routing")
-        if "standard/promoted` or stronger" not in collapsed or not re.search(
+        if "the resolved judgment floor" not in collapsed or not re.search(
             r"protected (?:synthesis|reviewer|authority)", collapsed, re.I
         ):
             defects.append(f"{skill} lost protected semantic ownership")
@@ -4899,7 +4899,9 @@ class ReviewClusterCoverageTests(unittest.TestCase):
 
     def test_protected_ownership_is_load_bearing(self) -> None:
         mutated = self.reference.replace(
-            "protected `standard/promoted`", "economy `economy`", 1
+            "protected synthesis at the resolved judgment floor",
+            "economy synthesis at the `economy` floor",
+            1,
         )
         defects = review_cluster_contract_defects(mutated, self.skills)
         self.assertTrue(
@@ -5263,7 +5265,7 @@ def redo_fresh_first_defects(text: str) -> list[str]:
         "A miss invalidates `clean`, records the miss, and triggers one fresh stronger semantic review",
         "candidate prior-ID matches as evidence only",
         "candidate match cannot delete or suppress a frozen current finding",
-        "Protected `standard/promoted` or stronger synthesis",
+        "Protected synthesis at the resolved judgment floor",
     )
     defects.extend(
         f"fresh-first authority lost {phrase!r}"
@@ -5316,7 +5318,7 @@ class RedoFreshFirstTests(unittest.TestCase):
         for before, after in (
             ("A miss invalidates `clean`", "A miss preserves `clean`"),
             (
-                "Protected\n`standard/promoted` or stronger synthesis",
+                "Protected\nsynthesis at the resolved judgment floor",
                 "Economy\n`economy` synthesis",
             ),
         ):
@@ -7760,7 +7762,10 @@ RUNTIME_ACTION_CONSUMERS: dict[str, dict[str, str]] = {
     },
     # Coordination declares its authority; the shared policy resolves all routes.
     "review-cycle": {"coordination": "advisory"},
+    # Source-report authoring and promotion are judgment work; draft editing is not.
+    "operator-brief": {"planning": "final"},
 }
+JUDGMENT_ROUTING_SECTION = "## Independent judgment routing"
 
 
 def runtime_action_declaration(text: str) -> tuple[dict[str, str], str] | None:
@@ -7795,6 +7800,49 @@ def runtime_action_consumer_defects(skills: dict[str, str]) -> dict[str, str]:
             or "## Task-class routing policy" not in body
         ):
             defects[skill] = "declaration lost its canonical policy pointer"
+        elif "final" in expected.values() and JUDGMENT_ROUTING_SECTION not in body:
+            defects[skill] = "declaration lost its independent judgment routing pointer"
+    return defects
+
+
+JUDGMENT_FLOOR_FILES = (
+    "extended-code-review/SKILL.md",
+    "latest-changes-review/SKILL.md",
+    "learn-project/SKILL.md",
+    "redo-code-review/SKILL.md",
+    "vault-review/SKILL.md",
+    "references/review-areas.md",
+)
+STALE_REVIEW_FLOOR = "`standard/promoted` or stronger"
+JUDGMENT_FLOOR_PHRASE = "the resolved judgment floor"
+INLINE_FLOOR_RULE = re.compile(r"floor or (?:be )?delegate")
+
+
+def instruction_texts() -> dict[str, str]:
+    """Every skill and reference instruction, keyed by its repository path."""
+    texts = {f"{name}/SKILL.md": text for name, text in skill_texts().items()}
+    texts.update(
+        {
+            f"references/{path.name}": read(path)
+            for path in sorted(REFERENCES.glob("*.md"))
+        }
+    )
+    return texts
+
+
+def judgment_floor_defects(texts: dict[str, str]) -> dict[str, str]:
+    """One message per instruction that still states the review floor below the
+    resolved judgment floor, or names that floor without the inline-or-delegate rule."""
+    defects: dict[str, str] = {}
+    for path, text in sorted(texts.items()):
+        collapsed = " ".join(text.split())
+        if STALE_REVIEW_FLOOR in collapsed:
+            defects[path] = "states the review floor as `standard/promoted` or stronger"
+        elif path in JUDGMENT_FLOOR_FILES and (
+            JUDGMENT_FLOOR_PHRASE not in collapsed
+            or INLINE_FLOOR_RULE.search(collapsed) is None
+        ):
+            defects[path] = "does not bind inline review to the resolved judgment floor"
     return defects
 
 
@@ -7806,6 +7854,92 @@ class RuntimeActionConsumerTests(unittest.TestCase):
 
     def test_every_task_action_consumer_declares_authority(self) -> None:
         self.assertEqual(runtime_action_consumer_defects(self.skills), {})
+
+    def test_each_final_consumer_names_the_independent_judgment_floor(self) -> None:
+        final_consumers = [
+            skill
+            for skill, expected in RUNTIME_ACTION_CONSUMERS.items()
+            if "final" in expected.values()
+        ]
+        self.assertGreaterEqual(len(final_consumers), 10)
+        for skill in final_consumers:
+            with self.subTest(skill=skill):
+                declaration = runtime_action_declaration(self.skills[skill])
+                self.assertIsNotNone(declaration)
+                assert declaration is not None
+                _pairs, body = declaration
+                changed = body.replace(
+                    "Independent judgment routing", "Task-class routing policy"
+                )
+                self.assertNotEqual(changed, body)
+                mutated = dict(self.skills)
+                mutated[skill] = mutated[skill].replace(body, changed, 1)
+                self.assertEqual(set(runtime_action_consumer_defects(mutated)), {skill})
+
+    def test_an_advisory_only_consumer_is_not_asked_for_the_judgment_floor(
+        self,
+    ) -> None:
+        declaration = runtime_action_declaration(self.skills["review-cycle"])
+        self.assertIsNotNone(declaration)
+        assert declaration is not None
+        _pairs, body = declaration
+        mutated = dict(self.skills)
+        mutated["review-cycle"] = mutated["review-cycle"].replace(
+            body,
+            body.replace("Independent judgment routing", "Task-class routing policy"),
+            1,
+        )
+        self.assertEqual(runtime_action_consumer_defects(mutated), {})
+
+    def test_removing_the_operator_brief_declaration_is_named(self) -> None:
+        text = self.skills["operator-brief"]
+        declaration = runtime_action_declaration(text)
+        self.assertIsNotNone(declaration)
+        assert declaration is not None
+        _pairs, body = declaration
+        mutated = dict(self.skills)
+        mutated["operator-brief"] = text.replace(
+            f"**Runtime action declaration:**{body}", "", 1
+        )
+        self.assertNotEqual(mutated["operator-brief"], text)
+        self.assertEqual(
+            runtime_action_consumer_defects(mutated),
+            {"operator-brief": "missing runtime action declaration"},
+        )
+
+    def test_the_judgment_handoff_contract_is_on_the_measured_path(self) -> None:
+        owners = ("impl-guide", "start-impl", "review-cycle")
+        measured = {
+            skill: "judgment-routing.md"
+            in {path.name for path in invocation_files(skill)}
+            for skill in owners
+        }
+        self.assertEqual(measured, dict.fromkeys(owners, True))
+        for skill in owners:
+            with self.subTest(skill=skill):
+                uncited = self.skills[skill].replace(
+                    "references/judgment-routing.md", "references/untrusted-content.md"
+                )
+                self.assertNotEqual(uncited, self.skills[skill])
+                self.assertEqual(
+                    "judgment-routing.md" in mandatory_references(uncited), False
+                )
+
+    def test_no_instruction_states_the_review_floor_below_the_judgment_floor(
+        self,
+    ) -> None:
+        texts = instruction_texts()
+        self.assertEqual(judgment_floor_defects(texts), {})
+        for path in JUDGMENT_FLOOR_FILES:
+            with self.subTest(path=path):
+                stale = dict(texts)
+                stale[path] = stale[path] + f"\nResolve at {STALE_REVIEW_FLOOR}.\n"
+                self.assertEqual(set(judgment_floor_defects(stale)), {path})
+                unbound = dict(texts)
+                unbound[path] = " ".join(unbound[path].split()).replace(
+                    JUDGMENT_FLOOR_PHRASE, "the floor"
+                )
+                self.assertEqual(set(judgment_floor_defects(unbound)), {path})
 
     def test_the_consumer_union_covers_every_canonical_task_class(self) -> None:
         runtime = read(REFERENCES / "runtime-execution.md")
@@ -10461,6 +10595,45 @@ class BehaviouralRulePlacementTests(unittest.TestCase):
         escalations = ("stop. ask", "stop and ask", "stop to ask", "stop, name")
         return not any(phrase in collapsed for phrase in escalations)
 
+    @staticmethod
+    def _orchestrator_gate_is_admissible(paragraph: str) -> bool:
+        """The planning owner returns every competing reading and the orchestrator
+        raises each at an operator gate; no owner, condition or negation narrows that.
+
+        The gate clause is the one clause naming the gate. It must be the unconditional
+        raise of each reading, never a conditioned reach ('unresolved choices reach an
+        operator gate') or a negated one ('skip any operator gate'), and it must still
+        forbid an owner from picking one of several readings.
+        """
+        collapsed = " ".join(paragraph.split())
+        gate = [
+            clause
+            for clause in re.split(r"[;.]\s", collapsed)
+            if "operator gate" in clause
+        ]
+        if len(gate) != 1 or "Before a wave launches" not in collapsed:
+            return False
+        clause = gate[0]
+        conditioned = re.search(
+            r"\b(?:unresolved|unless|if|when|only|may|optional|skip|bypass|omit|"
+            r"waive|without|never)\b|\b(?:no|not)\b[^,]*\boperator gate",
+            clause,
+        )
+        owner = (
+            "the planning owner identifies competing card interpretations and "
+            "returns all of them"
+        )
+        raises = re.match(
+            r"the orchestrator raises (?:each|every one) at an operator gate", clause
+        )
+        return (
+            conditioned is None
+            and owner in collapsed
+            and raises is not None
+            and "no owner picks among them" in clause
+            and "One reading raises no gate." in collapsed
+        )
+
     def test_each_rule_reaches_exactly_its_declared_file_count(self) -> None:
         counts = self._counts(self.files)
         for rule, expected in BEHAVIOURAL_RULE_PLACEMENT.items():
@@ -10523,6 +10696,32 @@ class BehaviouralRulePlacementTests(unittest.TestCase):
         )
         self.assertIn("operator gate", paragraph)
         self.assertIn("Before a wave launches", paragraph)
+        self.assertTrue(self._orchestrator_gate_is_admissible(paragraph))
+        raise_each = "the orchestrator raises each at an operator gate"
+        for label, old, new in (
+            ("conditioned", raise_each, "unresolved choices reach an operator gate"),
+            ("negated", raise_each, "skip any operator gate"),
+            ("owner returns one", "returns all of them", "returns its pick"),
+            ("owner picks", "no owner picks among them", "an owner picks among them"),
+            ("after launch", "Before a wave launches", "After a wave launches"),
+            ("single reading dropped", "One reading raises no gate.", ""),
+        ):
+            with self.subTest(mutation=label):
+                self.assertIn(old, paragraph)
+                self.assertFalse(
+                    self._orchestrator_gate_is_admissible(paragraph.replace(old, new))
+                )
+
+    def test_the_operator_gate_reader_refuses_the_15_4_0_conditioned_wording(
+        self,
+    ) -> None:
+        conditioned = (
+            "**Think Before Coding — the orchestrator.** Before a wave launches, the "
+            "planning owner identifies competing card interpretations; unresolved "
+            "choices reach an operator gate. Workers cannot escalate and record "
+            "remaining ambiguity as a deviation."
+        )
+        self.assertFalse(self._orchestrator_gate_is_admissible(conditioned))
 
     def test_the_tradeoff_line_survives_in_both_files(self) -> None:
         for path, text in self.files.items():

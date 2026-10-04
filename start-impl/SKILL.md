@@ -17,7 +17,9 @@ description: >
 
 **Runtime action declarations:** `implementation` / `advisory`; `mechanical evidence gathering` /
 `evidence-only`; `synthesis/integration` / `final`; `gates` / `final`. Resolve routes and
-capabilities only through `references/runtime-execution.md` → `## Task-class routing policy`. A
+capabilities only through `references/runtime-execution.md` → `## Task-class routing policy`. Every
+`final` action also resolves through that file's `## Independent judgment routing`;
+`references/judgment-routing.md` carries its handoffs. A
 `mechanical evidence gathering` launch carries no card, so it is a read-only agent bound by
 `references/worker-execution-protocol.md` `## Read-only agent class` — it changes no files and
 commits nothing.
@@ -43,7 +45,8 @@ reviews the work. Task class pins `--sandbox read-only` for questions/probes and
 `--sandbox workspace-write` for artifact production; neither admits the widest sandbox
 (`references/runtime-execution.md` `## Delegated execution`). Delegates never commit: their sandbox
 excludes worktree index locks. The orchestrator re-measures and commits returned work.
-Question-only delegates author no artifacts. Orchestrator writes need writer evidence.
+Question-only delegates author no artifacts. Orchestrator implementation is not delegation and costs
+protected admission its writer evidence.
 
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the implementation report metadata.
 
@@ -186,11 +189,14 @@ The worker's half of these two rules lives in `references/worker-execution-proto
 launched agent transports, digests and reads in full; do not restate that procedure here.
 
 **Think Before Coding — the orchestrator.** Before a wave launches, the planning owner identifies competing
-card interpretations; unresolved choices reach an operator gate. Workers cannot escalate and
-record remaining ambiguity as a deviation.
+card interpretations and returns all of them; the orchestrator raises each at an operator gate, and
+no owner picks among them. One reading raises no gate. Workers cannot escalate and record remaining
+ambiguity as a deviation.
 
-**Goal-Driven Execution — the orchestrator.** Launch only with planning-owner approved criteria:
-the card's DoD, its exact test command, and the reading it records.
+**Goal-Driven Execution — the orchestrator.** Launch only with planning-owner approved criteria the
+orchestrator can verify: the card's DoD, its exact test command, and the reading it records. With no planning
+owner launched, the committed guide's cards are those approved criteria; launch one only for an
+unresolved interpretation, whose answer still goes to the operator.
 
 These rules bias toward caution over speed; for trivial work use judgment.
 
@@ -408,20 +414,8 @@ fallback as a launched worker.
 ## PROGRESS TRACKING
 
 After completing each card (or merged group), and again at every guide-execution-wave boundary, print:
-
-```
-IMPL-3 + IMPL-7 (merged — same root cause): Add input validation ✅
-  Root cause/Fix: no shared layer → one validator, 5 consumers migrated
-  DoD: 3/3 + 2/2 | Tests: 4 new, all passing | Files: exact paths
-  Warning: same separate two-occurrence pattern at exact paths
-  Walk: 5 bullets → 5 rows (2 match; 1 green-control gap; 1 cited, not covered; 1 unnameable) | 1 unnameable → deviations
-
-Progress: 5/7 done | Wave 1: 5/5 | Wave 2: 0/2
-✅ IMPL-1, IMPL-2, IMPL-4, IMPL-3+7
-⏳ IMPL-5, IMPL-6
-```
-
-Status: ✅ implemented/tests pass; 🔄 in progress; ⏳ waiting; ❌ failed; ⏸️ user-paused.
+the card entry and progress block that `references/start-impl-on-demand.md` → `## Progress display`
+shows (read it when one is due).
 
 ## AFTER ALL CARDS
 

@@ -26,8 +26,9 @@ substitute. Transporting a strong result does not promote subsequent coordinatio
 Give the owner original requirements, exact source paths and code/evidence, including omissions,
 failures and conflicting results; a coordinator's summary cannot replace or narrow them. The
 owner checks completeness as well as correctness. Return its artifact and verdict unchanged;
-semantic amendments return to that owner. Independent verification retains its no-history and
-writer-separation rules. Mechanical test/mutation execution may use an economy runner or script;
+semantic amendments return to that owner. An owner's operator-gate question returns verbatim to
+the coordinator, which stops and asks the operator. Independent verification retains its
+no-history and writer-separation rules. Mechanical test/mutation execution may use an economy runner or script;
 the owner designs the discriminating check and interprets its result.
 
 Use existing launch records and reports for actual role/model/effort and cost. No new state store

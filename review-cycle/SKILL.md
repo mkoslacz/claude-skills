@@ -56,7 +56,8 @@ create a package, admission, gate run, or lifecycle artifact before the receivin
 
 **Runtime action declaration:** `coordination` / `advisory`. When resolving execution, consume
 `references/runtime-execution.md` → `## Task-class routing policy` and
-`## Independent judgment routing`. Keep model selection there.
+`## Independent judgment routing`. Keep model selection there. Read
+`references/judgment-routing.md` for the coordinator's handoffs.
 
 ## Input
 
@@ -204,7 +205,9 @@ A named report or guide remains `delivery`.
 
 Before planning, author the source report with `operator-brief`, which owns the
 `{audit-directory}/operator-findings-YYYYMMDD-HHMM-{short-scope}.md` contract, its emission rules and
-its fenced template — one owner, cited rather than copied. Use this report as the first
+its fenced template — one owner, cited rather than copied. The coordinator dispatches that authoring
+to the resolved judgment owner (`## Independent judgment routing`) with the operator's original
+request and keeps intake transport and operator gates. Use this report as the first
 `/impl-guide` source; legacy refs remain integrity evidence outside scope until the scope gate passes.
 
 When either change entry is selected, read `references/review-cycle-change-entry.md` for authoring
@@ -402,8 +405,7 @@ No byte ceiling: floor and round bound constrain scope; caps can reject legitima
    branch and its lifecycle-commit count beside `O(0)`, empty explicitly; a parked ref is reported,
    not re-planned. Then compose exact invocations, terminators, gates, legacy boundary, attempt
    costs, and the mandatory `begin_implementation_attempt` preflight before each `/start-impl`.
-4. Validate the baseline with `git cat-file -t {SHA}` = `commit`; lossless-check and commit any new
-   change-entry source before planning.
+4. Validate the baseline with `git cat-file -t {SHA}` = `commit`.
 5. Invoke `/impl-guide ... --goal` in both modes and on every host with Parent cycle. Before
    emission or activation, pass package preflight under `references/goal-loop.md`; refusal leaves
    a draft and never permits bypassing replay.
@@ -609,9 +611,7 @@ runtime-profile preservation, checkpoints, every terminator; defer only paths no
 
 ## Cost
 Σ attempt costs: `Σ(2 + implementation_agents(round))` through `{bound}` rounds, plus exact guide
-and outcome sessions = `{total}`. For either change entry, write the first resolved attempt cost,
-the pre-implementation checkpoint for every dirty repair or later IV/EFF guide, never invented
-agent counts.
+and outcome sessions = `{total}`.
 
 ## Iteration ledger — one row per open-set observation, accumulated for one terminal artifact
 `Iter` is the `O(n)` observation, never the delivery-round counter.
