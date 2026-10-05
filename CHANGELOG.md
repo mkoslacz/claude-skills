@@ -40,6 +40,10 @@ its [implementation guide](docs/impl-guides/latest-changes-review-20261004-0902-
   judgment handoff sits on the measured path; change-entry source authoring routes to a judgment
   owner; the commit hook and `--commit-index` refuse a staged version bump whose copies disagree
   (`LCR-04`, `LCR-05`, `LCR-06`, `LCR-10`, `LCR-17`, `LCR-20`, `LCR-25`).
+- `python3 tools/context_packet.py protected-payload` no longer dies with `No module named 'tools'`
+  on an `/impl-verify` instruction: run as a script, it puts the repository root on `sys.path` like
+  its sibling CLIs, and a subprocess test pins it (`OP-01`, `OP-02` of
+  [`operator-findings-20261004-2047-protected-payload-script-path`](docs/audits/operator-findings-20261004-2047-protected-payload-script-path.md)).
 
 ### What the judgment floor enforces
 - Enforced in code, for new launches (`LCR-03`): `--preflight` blocks a pair below the floor;
