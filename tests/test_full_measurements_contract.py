@@ -481,10 +481,12 @@ class ExplicitLaunchSelectorTests(unittest.TestCase):
         # written, only its two placeholders substituted, and the same call without
         # explicit model and effort, the DIX shape, is the accepted_model refusal
         # admission already gives. LCR-13: the documented `parameters` object is read,
-        # never overwritten, so a `default`/`inherited` example fails here.
+        # never overwritten, so a `default`/`inherited` example fails here. OP-03: the
+        # model is the family alias the harness resolves to the newest release, filled
+        # from the rung's call arguments, never its canonical `resolved` id.
         import json
 
-        from tools.launch_preconditions import resolve_cardless_rung
+        from tools.launch_preconditions import claude_model, resolve_cardless_rung
         from tools.protected_runtime_record import preflight_launch
 
         contract = text("references/runtime-execution.md")
@@ -492,19 +494,25 @@ class ExplicitLaunchSelectorTests(unittest.TestCase):
         documented = re.search(r"`(\{\"launch_calls\": .*?\]\}\]\})`", runtime)
         assert documented is not None
         literal = documented[1]
-        placeholders = ("<resolved model>", "<resolved effort>")
+        placeholders = ("<family's alias>", "<resolved effort>")
         self.assertEqual([1, 1], [literal.count(name) for name in placeholders])
-        resolution = resolve_cardless_rung(
+        self.assertEqual([], re.findall(r"claude-(?!code\b)[\w.-]*", literal))
+        rung = resolve_cardless_rung(
             contract,
             task_class="semantic review",
             runtime=json.loads(literal)["launch_calls"][0]["runtime"],
             selectors="model,effort",
-        )["resolved"]
+        )
+        arguments = rung["arguments"]
         for name, value in zip(
-            placeholders, (resolution["model"], resolution["effort"]), strict=True
+            placeholders, (arguments["model"], arguments["effort"]), strict=True
         ):
             literal = literal.replace(name, value)
         inventory = json.loads(literal)
+        self.assertEqual(
+            claude_model(rung["resolved"]["model"]).family,
+            inventory["launch_calls"][0]["parameters"]["model"],
+        )
         self.assertEqual("ready", preflight_launch(inventory)["status"])
         del inventory["launch_calls"][0]["parameters"]
         blocked = preflight_launch(inventory)

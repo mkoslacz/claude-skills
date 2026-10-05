@@ -16,8 +16,9 @@ sources it plans — [`operator-findings-20261005-0917-delivery-followups`](docs
 ### Added
 - A model release needs no toolkit edit. A listed Claude identifier is its family's minimum, read by
   one ID reader and one at-or-above predicate in tier honouring, the operator-pair and cardless-rung
-  validators and the protected judgment floor; the protected launch and `rung` hand the family
-  alias so the newest model runs (`OP-01`, `OP-02`, `OP-03`). Codex resolves the newest
+  validators and the protected judgment floor. The documented protected inventory passes the
+  family alias, and `rung` hands it for cardless `final` routes, so the newest model runs
+  (`OP-01`, `OP-02`, `OP-03`). Codex resolves the newest
   `gpt-<version>-<line>` release the live catalogue offers at or above the calibrated one, on the
   CLI listing and the native catalogue alike (`OP-06`). The judgment floor is not lowered.
 - `wave_driver.py prepare --decisions <json>` and `codex_wave.py --decisions` render operator gate
