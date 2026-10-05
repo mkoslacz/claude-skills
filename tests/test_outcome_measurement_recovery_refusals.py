@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tests.outcome_recovery_fixture import RecoveryFixture
+from tests.outcome_recovery_fixture import PartialSourceFixture, RecoveryFixture
 from tests.test_round_close import git
 from tools import outcome_measurement_recovery as recovery
 
@@ -415,17 +415,27 @@ class OutcomeRecoveryRefusalTests(unittest.TestCase):
 
 class OutcomeRecoveryInitialCompletenessTests(unittest.TestCase):
     def test_unrelated_root_without_verified_card_coverage_refuses(self) -> None:
-        class IncompleteGuideFixture(RecoveryFixture):
-            def guide_text(self, cards, *, effect=False):
-                if not effect:
-                    cards = {**cards, 7: [self.ref(0, 1)]}
-                return super().guide_text(cards, effect=effect)
+        class IncompleteVerificationFixture(RecoveryFixture):
+            """Card 7 still selects `ref(0, 2)`, but its row is dropped from the
+            closing verification's own table — selected, yet never verified."""
+
+            def verification_text(self, guide, impl, delivery, cards, *, clean=True):
+                text = super().verification_text(
+                    guide, impl, delivery, cards, clean=clean
+                )
+                if delivery == 1:
+                    row = (
+                        f"| `{guide}#IMPL-7` | verified | independently read marker |\n"
+                    )
+                    assert text.count(row) == 1
+                    text = text.replace(row, "", 1)
+                return text
 
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory).resolve()
             root = base / "consumer"
             root.mkdir()
-            fixture = IncompleteGuideFixture(root, base / "native")
+            fixture = IncompleteVerificationFixture(root, base / "native")
             spec = {
                 "expected_base": git(root, "rev-parse", "HEAD"),
                 "source_report": fixture.outcome,
@@ -440,6 +450,182 @@ class OutcomeRecoveryInitialCompletenessTests(unittest.TestCase):
                 ValueError, "original root findings lack clean verified card coverage"
             ):
                 recovery._source_subject(root, spec, live=False)
+
+
+class PartialSourceEligibilityRefusalTests(unittest.TestCase):
+    """Root 2 (selected `OP-01`/`OP-03`, excluded `OP-02`) drives every
+    selected-subset refusal. Each variant bakes its mutation into root 2's
+    outcome report at its one and only commit, never a later edit — a later
+    edit would trip the unrelated "changed after publication" guard instead
+    of the selected-subset check this test means to exercise.
+    """
+
+    NORMAL_REASON = (
+        "Closed by an earlier operator `rejected` decision; the Goal's First "
+        "guide never sources it."
+    )
+    NORMAL_EVIDENCE = (
+        "docs/plumbrule/audits/operator-decisions-20260101-1300-root-rejections.md"
+    )
+
+    def build_fixture(self, mutate) -> PartialSourceFixture:
+        class Variant(PartialSourceFixture):
+            def add_root_outcome(self, index: int) -> None:
+                if index != 1:
+                    super().add_root_outcome(index)
+                    return
+                source, path = self.sources[1], self.root_outcomes[1]
+                text = self.outcome_text(
+                    source,
+                    path,
+                    self.verification,
+                    [self.ref(1, 1), self.ref(1, 3)],
+                    excluded={
+                        self.ref(1, 2): (
+                            PartialSourceEligibilityRefusalTests.NORMAL_REASON,
+                            PartialSourceEligibilityRefusalTests.NORMAL_EVIDENCE,
+                        )
+                    },
+                )
+                self.write(path, mutate(self, text))
+                self.commit("publish mutated root 2 outcome for a negative control")
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        base = Path(directory.name).resolve()
+        root = base / "consumer"
+        root.mkdir()
+        return Variant(root, base / "native")
+
+    @staticmethod
+    def spec_for(fixture: PartialSourceFixture, **overrides) -> dict:
+        spec = {
+            "expected_base": git(fixture.root, "rev-parse", "HEAD"),
+            "source_report": fixture.outcome,
+            "verification": fixture.verification,
+            "effect_refs": [fixture.effect],
+            "guide": fixture.guide,
+            "outcomes": fixture.outcomes,
+            "ledger": "ledger.md",
+            "repair": fixture.repair,
+        }
+        spec.update(overrides)
+        return spec
+
+    @staticmethod
+    def replaced(text: str, old: str, new: str) -> str:
+        assert old in text, f"fixture text missing expected substring: {old!r}"
+        return text.replace(old, new, 1)
+
+    def assert_refuses(self, mutate, message: str) -> None:
+        fixture = self.build_fixture(mutate)
+        with self.assertRaisesRegex(ValueError, message):
+            recovery._source_subject(fixture.root, self.spec_for(fixture), live=False)
+
+    def test_lost_selected_ref_refuses(self) -> None:
+        row = "| `docs/audits/root-2.md#OP-01` | achieved | product marker | absent | present | independent fixture read |\n"
+        self.assert_refuses(
+            lambda fx, text: self.replaced(text, row, ""),
+            "root outcome measurements are incomplete",
+        )
+
+    def test_measured_ref_the_guide_never_selected_refuses(self) -> None:
+        extra = "| `docs/audits/root-2.md#OP-02` | achieved | product marker | absent | present | independent fixture read |\n"
+        row = "| `docs/audits/root-2.md#OP-01` |"
+        self.assert_refuses(
+            lambda fx, text: self.replaced(text, row, extra + row),
+            "root outcome measurements are incomplete",
+        )
+
+    def test_duplicate_measurement_refuses(self) -> None:
+        row = "| `docs/audits/root-2.md#OP-01` | achieved | product marker | absent | present | independent fixture read |\n"
+        self.assert_refuses(
+            lambda fx, text: self.replaced(text, row, row + row),
+            "root outcome measurements contain a duplicate finding",
+        )
+
+    def test_missing_exclusion_refuses(self) -> None:
+        heading = (
+            "\n## Excluded from measurement\n\n| Finding | Reason | Evidence |\n"
+            "|---|---|---|\n| `docs/audits/root-2.md#OP-02` | "
+            f"{self.NORMAL_REASON} | `{self.NORMAL_EVIDENCE}` |\n"
+        )
+        self.assert_refuses(
+            lambda fx, text: self.replaced(text, heading, "\n"),
+            "root outcome excluded-from-measurement rows do not name exactly "
+            "the unselected findings",
+        )
+
+    def test_invented_exclusion_refuses(self) -> None:
+        self.assert_refuses(
+            lambda fx, text: self.replaced(
+                text, "root-2.md#OP-02` |", "root-2.md#OP-99` |"
+            ),
+            "root outcome excluded-from-measurement rows do not name exactly "
+            "the unselected findings",
+        )
+
+    def test_duplicate_exclusion_refuses(self) -> None:
+        row = (
+            "| `docs/audits/root-2.md#OP-02` | "
+            f"{self.NORMAL_REASON} | `{self.NORMAL_EVIDENCE}` |\n"
+        )
+        self.assert_refuses(
+            lambda fx, text: self.replaced(text, row, row + row),
+            "root outcome excluded-from-measurement rows do not name exactly "
+            "the unselected findings",
+        )
+
+    def test_blank_exclusion_reason_refuses(self) -> None:
+        row = (
+            "| `docs/audits/root-2.md#OP-02` | "
+            f"{self.NORMAL_REASON} | `{self.NORMAL_EVIDENCE}` |\n"
+        )
+        blanked = f"| `docs/audits/root-2.md#OP-02` |  | `{self.NORMAL_EVIDENCE}` |\n"
+        self.assert_refuses(
+            lambda fx, text: self.replaced(text, row, blanked),
+            "root outcome excluded-from-measurement rows do not name exactly "
+            "the unselected findings",
+        )
+
+    def test_selected_overlapping_exclusion_refuses(self) -> None:
+        self.assert_refuses(
+            lambda fx, text: self.replaced(
+                text, "root-2.md#OP-02` |", "root-2.md#OP-01` |"
+            ),
+            "root outcome excluded-from-measurement rows do not name exactly "
+            "the unselected findings",
+        )
+
+    def test_guide_selection_outside_goal_roots_refuses(self) -> None:
+        class OutsideScopeFixture(PartialSourceFixture):
+            def build_card_sources(self):
+                sources = super().build_card_sources()
+                outside = f"{self.verification}#OP-01"
+                sources[7] = [
+                    outside if ref == self.ref(0, 2) else ref for ref in sources[7]
+                ]
+                return sources
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        base = Path(directory.name).resolve()
+        root = base / "consumer"
+        root.mkdir()
+        fixture = OutsideScopeFixture(root, base / "native")
+        with self.assertRaisesRegex(
+            ValueError,
+            "guide card sources do not match the Goal's Source reports",
+        ):
+            recovery._source_subject(fixture.root, self.spec_for(fixture), live=False)
+
+    def test_recovery_guide_must_be_the_goals_first_guide(self) -> None:
+        fixture = self.build_fixture(lambda fx, text: text)
+        spec = self.spec_for(fixture, guide=fixture.verification)
+        with self.assertRaisesRegex(
+            ValueError, "recovery guide is not the Goal's First guide"
+        ):
+            recovery._source_subject(fixture.root, spec, live=False)
 
 
 if __name__ == "__main__":

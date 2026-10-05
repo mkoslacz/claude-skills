@@ -143,6 +143,16 @@ def _rows(text: str, heading: str, prefix: str) -> list[list[str]]:
     return [row for _, row in rows]
 
 
+EXCLUDED_HEADING = "## Excluded from measurement"
+
+
+def _excluded_rows(text: str) -> list[list[str]]:
+    """An absent section means none; a present one is read as an ordinary table."""
+    if EXCLUDED_HEADING not in report_preflight._visible(text):
+        return []
+    return _rows(text, EXCLUDED_HEADING, "| Finding |")
+
+
 def _admission(root: Path, path: str, text: str) -> dict[str, Any]:
     payload, errors = report_preflight.admission_payload(text)
     _require(payload is not None and not errors, "protected original admission missing")
@@ -575,6 +585,25 @@ def _source_subject(root: Path, spec: dict[str, Any], *, live: bool) -> dict[str
         len(outcomes) == len(roots) and len(set(outcomes)) == len(outcomes),
         "every original root outcome is required once",
     )
+    _require(
+        round_close.canonical_ref(spec["guide"])
+        == round_close.canonical_ref(_field(goal_text, "First guide")),
+        "recovery guide is not the Goal's First guide",
+    )
+    guide_artifact, _ = guard._artifact_from_text(
+        spec["guide"], _blob(root, commit, spec["guide"])
+    )
+    _require(not guide_artifact.errors, "recovery guide is malformed")
+    selected_refs = {
+        round_close.canonical_ref(ref)
+        for card in guide_artifact.cards
+        for ref in card.sources
+    }
+    _require(
+        {ref.rpartition("#")[0] for ref in selected_refs}
+        <= {round_close.canonical_ref(r) for r in roots},
+        "guide card sources do not match the Goal's Source reports",
+    )
     owners = {admission["direct_launch_receipt"]["no_history_run_id"]}
     first_effect = None
     inventory = {goal, closing, spec["guide"], source, *roots, *outcomes}
@@ -611,18 +640,46 @@ def _source_subject(root: Path, spec: dict[str, Any], *, live: bool) -> dict[str
         original_root, _ = guard._artifact_from_text(
             root_source, _blob(root, commit, root_source)
         )
-        original_root_refs.update(
+        root_canonical = round_close.canonical_ref(root_source)
+        root_findings = {
             round_close.canonical_ref(f"{root_source}#{ref}")
             for ref in original_root.findings
-        )
+        }
+        root_selected = {
+            ref for ref in selected_refs if ref.rpartition("#")[0] == root_canonical
+        }
+        original_root_refs.update(root_selected)
         measured = _rows(text, "## Measurements", "| Finding |")
+        measured_refs = [
+            round_close.canonical_ref(row[0].strip("` ")) for row in measured
+        ]
         _require(
-            {round_close.canonical_ref(row[0].strip("` ")) for row in measured}
-            == {
-                round_close.canonical_ref(f"{root_source}#{ref}")
-                for ref in original_root.findings
-            },
+            len(measured_refs) == len(set(measured_refs)),
+            "root outcome measurements contain a duplicate finding",
+        )
+        _require(
+            set(measured_refs) == root_selected,
             "root outcome measurements are incomplete",
+        )
+        excluded_here = [
+            row
+            for row in _excluded_rows(text)
+            if round_close.canonical_ref(row[0].strip("` ")).rpartition("#")[0]
+            == root_canonical
+        ]
+        excluded_refs = [
+            round_close.canonical_ref(row[0].strip("` ")) for row in excluded_here
+        ]
+        _require(
+            len(excluded_refs) == len(set(excluded_refs))
+            and set(excluded_refs) <= root_findings
+            and set(excluded_refs) == (root_findings - root_selected)
+            and all(
+                len(row) >= 3 and row[1].strip() and row[2].strip()
+                for row in excluded_here
+            ),
+            "root outcome excluded-from-measurement rows do not name exactly the "
+            "unselected findings",
         )
         if outcome.findings and first_effect is None:
             first_effect = path
@@ -630,9 +687,6 @@ def _source_subject(root: Path, spec: dict[str, Any], *, live: bool) -> dict[str
         round_close.canonical_ref(first_effect or "")
         == round_close.canonical_ref(source),
         "recovery is not the first queued effect batch",
-    )
-    guide_artifact, _ = guard._artifact_from_text(
-        spec["guide"], _blob(root, commit, spec["guide"])
     )
     verified_cards = {
         round_close.canonical_ref(card) for card in verified.verifications
@@ -644,7 +698,7 @@ def _source_subject(root: Path, spec: dict[str, Any], *, live: bool) -> dict[str
         for ref in card.sources
     }
     _require(
-        not guide_artifact.errors and original_root_refs <= covered_roots,
+        original_root_refs <= covered_roots,
         "original root findings lack clean verified card coverage",
     )
     # Product inputs include tests, configuration and documentation. Only named
