@@ -267,9 +267,9 @@ scratch inventory and execution, and require complete TAP summaries with every u
   `launch_preconditions.claude_model` is the one ID reader (a dated suffix is a snapshot, never a
   minor version) and `model_at_or_above` the one predicate that tier honouring, the operator-pair
   and cardless-rung validators and the protected floor (`floor_efforts`) apply; the protected
-  launch and `rung` hand the family alias, so the harness runs the newest model. Codex resolves the
-  newest `gpt-<version>-<line>` release the live catalogue offers at or above the calibrated one
-  (`codex_line_version`, `_newest_offered`). The 12 exact Codex grants in `.claude/settings.json`
+  launch and `rung` hand the family alias, so the harness runs the newest model. The Codex resolver
+  takes the newest release of each advisory line that the live catalogue offers at or above the
+  calibrated one (`codex_line_version`, `_newest_offered`). The 12 exact Codex grants in `.claude/settings.json`
   stay exact by operator decision (G-GRANTS A), so a new Codex ID still asks for permission once.
 - Operator gate answers and planning-owner criteria reach a writer only through
   `wave_driver.py prepare --decisions <json>` (or `codex_wave.py --decisions`): a JSON object of
