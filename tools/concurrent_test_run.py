@@ -441,10 +441,62 @@ def run_coverage(root: Path, *arguments: str) -> int:
     ).returncode
 
 
-def default_jobs() -> int:
-    """One process per available core."""
+def physical_cores() -> int | None:
+    """The host's physical core count, or `None` when this host cannot report it.
 
-    return os.cpu_count() or 1
+    A module child is CPU-heavy (it forks `git`, `node` and nested test runs), so
+    one per *logical* core runs twice as many on a hyperthreaded host as the
+    host has cores for, and the wall clock each is measured against then moves
+    with load (`docs/audits/tests-review-report-v2.md#CR-02`).
+    """
+
+    if sys.platform == "darwin":
+        try:
+            completed = subprocess.run(
+                ["sysctl", "-n", "hw.physicalcpu"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            return int(completed.stdout.strip()) if completed.returncode == 0 else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+    if sys.platform.startswith("linux"):
+        try:
+            text = Path("/proc/cpuinfo").read_text(encoding="utf-8")
+        except OSError:
+            return None
+        # One (physical id, core id) pair per core; a processor block without
+        # both fields (some ARM kernels) adds none, so the count stays unread.
+        cores: set[tuple[str, str]] = set()
+        for block in text.split("\n\n"):
+            fields = {
+                key.strip(): value.strip()
+                for key, _, value in (
+                    line.partition(":") for line in block.splitlines()
+                )
+            }
+            if "physical id" in fields and "core id" in fields:
+                cores.add((fields["physical id"], fields["core id"]))
+        return len(cores) or None
+    return None
+
+
+def default_jobs() -> int:
+    """One process per physical core, never more than the logical count.
+
+    A host whose physical count cannot be read gets half its logical count
+    (the usual two hardware threads per core): that stays at or under the
+    physical count on such a host, and never above the logical count anywhere.
+    `--jobs N` overrides this default; `--jobs 0` is still refused.
+    """
+
+    logical = os.cpu_count() or 1
+    physical = physical_cores()
+    if physical is None:
+        return max(1, logical // 2)
+    return max(1, min(physical, logical))
 
 
 def failing_records(output: str) -> list[str]:
@@ -554,7 +606,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--root", type=Path, default=Path(__file__).resolve().parents[1]
     )
-    parser.add_argument("--jobs", type=int, default=default_jobs())
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=None,
+        help="Modules run at once; defaults to `default_jobs()` (physical cores).",
+    )
     parser.add_argument("--timeout", type=float, default=MODULE_TIMEOUT_SECONDS)
     parser.add_argument("--depth", default="full")
     parser.add_argument(
@@ -570,6 +627,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
+    if args.jobs is None:
+        args.jobs = default_jobs()
     if args.jobs < 1:
         print(f"ERROR: --jobs {args.jobs} must be at least 1", file=sys.stderr)
         return 2

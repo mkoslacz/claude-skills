@@ -21,6 +21,7 @@ returns for one, and a fake cannot stand in for the fix being verified.
 from __future__ import annotations
 
 import fnmatch
+import importlib
 import io
 import os
 import re
@@ -33,7 +34,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from tests.gate_scope import E2E_LEVEL, test_level
+from tests.gate_scope import E2E_LEVEL, flatten_suite, test_level
 from tools import concurrent_test_run as runner
 
 
@@ -122,9 +123,12 @@ class ConcurrentRunnerHarness(unittest.TestCase):
         return root
 
     def drive(
-        self, root: Path, fake: FakeSubprocess, *extra: str
+        self, root: Path, fake: FakeSubprocess, *extra: str, jobs: str | None = "2"
     ) -> tuple[int, str, str]:
-        """Run `main()` with subprocesses faked, returning (code, stdout, stderr)."""
+        """Run `main()` with subprocesses faked, returning (code, stdout, stderr).
+
+        `jobs=None` leaves `--jobs` off the command line, so the default applies.
+        """
 
         out, err = io.StringIO(), io.StringIO()
         with (
@@ -137,7 +141,14 @@ class ConcurrentRunnerHarness(unittest.TestCase):
             redirect_stderr(err),
         ):
             code = runner.main(
-                ["--root", str(root), "--jobs", "2", "--timing-log", "", *extra]
+                [
+                    "--root",
+                    str(root),
+                    *(("--jobs", jobs) if jobs is not None else ()),
+                    "--timing-log",
+                    "",
+                    *extra,
+                ]
             )
         return code, out.getvalue(), err.getvalue()
 
@@ -283,6 +294,151 @@ class ChildContractTests(unittest.TestCase):
 
     def test_jobs_default_to_one_process_per_core(self) -> None:
         self.assertGreaterEqual(runner.default_jobs(), 1)
+
+
+CPUINFO_TWO_CORES = """processor\t: 0
+physical id\t: 0
+core id\t\t: 0
+
+processor\t: 1
+physical id\t: 0
+core id\t\t: 1
+
+processor\t: 2
+physical id\t: 0
+core id\t\t: 0
+
+processor\t: 3
+physical id\t: 0
+core id\t\t: 1
+"""
+
+
+class DefaultJobsTests(ConcurrentRunnerHarness):
+    """`CR-02`: the default job count is one per physical core, never oversubscribed.
+
+    The host reading is patched at both seams `default_jobs` reads — the logical
+    count (`os.cpu_count`) and the physical one (`physical_cores`) — so each
+    case names the host it stands for.
+    """
+
+    def jobs(self, *, logical: int | None, physical: int | None) -> int:
+        with (
+            mock.patch.object(runner.os, "cpu_count", return_value=logical),
+            mock.patch.object(runner, "physical_cores", return_value=physical),
+        ):
+            return runner.default_jobs()
+
+    def test_a_hyperthreaded_host_runs_one_job_per_physical_core(self) -> None:
+        self.assertEqual(self.jobs(logical=12, physical=6), 6)
+
+    def test_a_host_without_hyperthreading_keeps_every_core(self) -> None:
+        self.assertEqual(self.jobs(logical=8, physical=8), 8)
+
+    def test_a_physical_reading_above_the_logical_count_is_clamped_to_it(self) -> None:
+        self.assertEqual(self.jobs(logical=4, physical=16), 4)
+
+    def test_an_unreadable_physical_count_falls_back_below_the_logical_count(
+        self,
+    ) -> None:
+        self.assertEqual(self.jobs(logical=12, physical=None), 6)
+        self.assertEqual(self.jobs(logical=7, physical=None), 3)
+
+    def test_a_host_that_reports_no_cores_still_gets_one_job(self) -> None:
+        self.assertEqual(self.jobs(logical=None, physical=None), 1)
+        self.assertEqual(self.jobs(logical=1, physical=None), 1)
+        self.assertEqual(self.jobs(logical=None, physical=1), 1)
+
+    def test_macos_reads_the_physical_count_from_sysctl(self) -> None:
+        def reply(stdout: str, returncode: int = 0) -> mock.Mock:
+            return mock.Mock(
+                return_value=subprocess.CompletedProcess([], returncode, stdout, "")
+            )
+
+        with mock.patch.object(runner.sys, "platform", "darwin"):
+            with mock.patch.object(runner.subprocess, "run", reply("6\n")) as run:
+                self.assertEqual(runner.physical_cores(), 6)
+            self.assertEqual(run.call_args.args[0], ["sysctl", "-n", "hw.physicalcpu"])
+            with mock.patch.object(runner.subprocess, "run", reply("", 1)):
+                self.assertIsNone(runner.physical_cores())
+            with mock.patch.object(runner.subprocess, "run", reply("many\n")):
+                self.assertIsNone(runner.physical_cores())
+            with mock.patch.object(
+                runner.subprocess, "run", side_effect=FileNotFoundError("sysctl")
+            ):
+                self.assertIsNone(runner.physical_cores())
+
+    def test_linux_counts_distinct_physical_and_core_id_pairs(self) -> None:
+        with mock.patch.object(runner.sys, "platform", "linux"):
+            with mock.patch.object(
+                runner.Path, "read_text", return_value=CPUINFO_TWO_CORES
+            ):
+                self.assertEqual(runner.physical_cores(), 2)
+            with mock.patch.object(
+                runner.Path, "read_text", return_value="processor\t: 0\n\n"
+            ):
+                self.assertIsNone(runner.physical_cores())
+            with mock.patch.object(
+                runner.Path, "read_text", side_effect=FileNotFoundError("cpuinfo")
+            ):
+                self.assertIsNone(runner.physical_cores())
+
+    def test_an_unrecognised_platform_reports_no_physical_count(self) -> None:
+        with mock.patch.object(runner.sys, "platform", "win32"):
+            self.assertIsNone(runner.physical_cores())
+
+    def test_the_default_reaches_the_pool_and_an_explicit_jobs_still_wins(
+        self,
+    ) -> None:
+        root = self.make_root()
+        with (
+            mock.patch.object(runner, "default_jobs", return_value=7),
+            mock.patch.object(runner, "run_modules", wraps=runner.run_modules) as pool,
+        ):
+            self.drive(root, FakeSubprocess(), jobs=None)
+            self.drive(root, FakeSubprocess(), jobs="3")
+        self.assertEqual([call.kwargs["jobs"] for call in pool.call_args_list], [7, 3])
+
+    def test_the_per_module_bound_is_not_raised_to_make_the_default_fit(self) -> None:
+        root = self.make_root()
+        with (
+            mock.patch.object(runner, "default_jobs", return_value=2),
+            mock.patch.object(runner, "run_modules", wraps=runner.run_modules) as pool,
+        ):
+            self.drive(root, FakeSubprocess(), jobs=None)
+        self.assertEqual(runner.MODULE_TIMEOUT_SECONDS, 1800.0)
+        self.assertEqual(pool.call_args.kwargs["timeout"], 1800.0)
+
+
+#: The shards `IMPL-9` split off the four modules that outran the per-module bound.
+SPLIT_SHARDS = (
+    "tests.test_terminal_owner_2",
+    "tests.test_round_close_2",
+    "tests.test_round_close_outcome_recovery_2",
+    "tests.test_asystent_round18_flow_2",
+)
+
+
+class SplitShardCollectionTests(unittest.TestCase):
+    """`CR-02`: a shard split off a slow module runs only the tests it defines.
+
+    A TestCase imported by name into a shard is collected there as well, so the
+    split would run it twice and cost the wall clock it was made to save. Each
+    shard must instead reach the retained module's classes through the module.
+    """
+
+    def test_each_shard_collects_only_tests_defined_in_itself(self) -> None:
+        for name in SPLIT_SHARDS:
+            with self.subTest(shard=name):
+                collected = flatten_suite(
+                    unittest.TestLoader().loadTestsFromModule(
+                        importlib.import_module(name)
+                    )
+                )
+                self.assertTrue(collected, f"{name} collects no test at all")
+                self.assertEqual(
+                    sorted({type(test).__module__ for test in collected}), [name]
+                )
 
 
 class ChildRusageTests(unittest.TestCase):
