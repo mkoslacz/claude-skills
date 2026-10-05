@@ -28,6 +28,7 @@ from tools import (
     round_close,
     round_evidence,
 )
+from tools.launch_preconditions import resolve_codex_pair, resolve_judgment_route
 from tools.protected_runtime_record import ADAPTERS
 from tools.protected_workspace import ProtectedWorkspace
 from tools.worker_terminal_record import collect_receipts
@@ -213,8 +214,6 @@ class AsystentHistoricalOP16Tests(unittest.TestCase):
                     "capability": "independent verification",
                     "reasoning_tier": "high",
                     "start_profile": "default",
-                    "model": "gpt-6-sol",
-                    "effort": "ultra",
                     "sandbox": "read-only",
                     "collection": str(collection),
                 },
@@ -300,13 +299,11 @@ class AsystentHistoricalOP16Tests(unittest.TestCase):
                         ProtectedWorkspace, "readiness", return_value={"fixture": True}
                     ),
                 ):
+                    # No pair is typed: `protected_pair` resolves it through the
+                    # shipped judgment floor over the runtime's live catalogue.
                     argv = [
                         "--cd",
                         str(root),
-                        "--model",
-                        "gpt-6-sol",
-                        "--effort",
-                        "ultra",
                         "--sandbox",
                         "read-only",
                         "--task-class",
@@ -337,6 +334,23 @@ class AsystentHistoricalOP16Tests(unittest.TestCase):
                 os.chdir(previous)
             native_path = records / "native.json"
             native = ADAPTERS["codex"].read_verifier(native_path)
+            # The pair that ran is the one the shipped floor resolves for this request's
+            # tier and profile over the launch's own live catalogue, never one read
+            # back from the context's envelope, which `launch` fills with its result.
+            live = json.loads(
+                Path(json.loads(context.read_text())["catalogue"]).read_text()
+            )
+            self.assertEqual(
+                (native["accepted_model"], native["accepted_effort"]),
+                resolve_codex_pair(
+                    *resolve_judgment_route(
+                        "codex",
+                        request["envelope"]["reasoning_tier"],
+                        request["envelope"]["start_profile"],
+                    ),
+                    live,
+                ),
+            )
             state = {
                 "canonical_cwd": str(root),
                 "expected_base": PIN,
@@ -443,6 +457,15 @@ class AsystentHistoricalOP16Tests(unittest.TestCase):
                 / "docs/plumbrule/impl-guides/review-cycle-delivery-20260920-1531-ledger-20260923-1802.md"
             )
             new_ledger.write_bytes((root / LEDGER).read_bytes())
+            # `observe` reads only a lifecycle corpus identical to HEAD, as production
+            # commits the ledger between observations; the copy carries no finding row.
+            self.git(root, "add", "--", new_ledger.relative_to(root))
+            self.git(
+                root,
+                "commit",
+                "-qm",
+                "Synthetic ledger copy committed before the observation",
+            )
             observed = self.command(
                 sys.executable,
                 TOOLKIT / "tools/round_close.py",
