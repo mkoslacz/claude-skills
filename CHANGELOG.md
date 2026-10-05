@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [15.5.0] - 2026-10-05
+
+Evidence for every item: the projection [`merged-review-v8`](docs/audits/merged-review-v8.md), its
+[implementation guide](docs/impl-guides/merged-review-v8-impl-guide-20261005-1045.md), and the
+sources it plans — [`operator-findings-20261005-0917-delivery-followups`](docs/audits/operator-findings-20261005-0917-delivery-followups.md),
+[`tests-review-report-v2`](docs/audits/tests-review-report-v2.md) and `IV-01` of
+[`latest-changes-review-20261004-0902-verify-report-20261004-1951`](docs/impl-guides/latest-changes-review-20261004-0902-verify-report-20261004-1951.md).
+
+### Added
+- A model release needs no toolkit edit. A listed Claude identifier is its family's minimum, read by
+  one ID reader and one at-or-above predicate in tier honouring, the operator-pair and cardless-rung
+  validators and the protected judgment floor; the protected launch and `rung` hand the family
+  alias so the newest model runs (`OP-01`, `OP-02`, `OP-03`). Codex resolves the newest
+  `gpt-<version>-<line>` release the live catalogue offers at or above the calibrated one, on the
+  CLI listing and the native catalogue alike (`OP-06`). The judgment floor is not lowered.
+- `wave_driver.py prepare --decisions <json>` and `codex_wave.py --decisions` render operator gate
+  answers and approved criteria into the writer brief through one code-owned section bound by
+  digest, refusing a card outside the wave or the selection (`OP-04`).
+
+### Changed
+- `tools/concurrent_test_run.py` runs one job per physical core by default (half the logical count
+  when the physical count is unreadable); `--jobs` still overrides and the 1,800 s module bound is
+  unchanged. `tests.test_terminal_owner`, `tests.test_round_close`,
+  `tests.test_round_close_outcome_recovery` and `tests.test_asystent_round18_flow` are split by
+  measured cause into `_2` shards, keeping every test and assertion (`CR-02`).
+- The documented protected-admission producer invocations name `--launch-context` (`OP-05`).
+
+### Fixed
+- The report-reader sweeps of `tests.test_report_content_contract_2` derive the pre-admission legacy
+  set once and validate each verification report once per corpus state, keyed on root, HEAD, the
+  index, the staged subject and the corpus (`CR-01`).
+- `tests.test_asystent_historical_op16` launches its fresh verification at the floor-resolved Codex
+  pair and commits its copied ledger before `observe`, so the module passes again (`IV-01`).
+
 ## [15.4.1] - 2026-10-04
 
 Evidence for every item: the review

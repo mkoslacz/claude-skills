@@ -253,14 +253,32 @@ scratch inventory and execution, and require complete TAP summaries with every u
   --preflight` blocks a below-floor call; `produce_record` refuses every new admission (the
   producer CLI and the Codex admission broker, both runtimes) below the floor
   `_admit_judgment_pair` derives from the launch context it is handed, never below the
-  runtime's own, judging a Codex pair against the launch's live catalogue and leaving a
-  non-`claude-*` Claude identifier unjudged, while a bare call is the reproduction of a retained
-  admission and adds no envelope or Codex check (a reader pins which call sites are new);
+  runtime's own, judging a Codex pair against the launch's live catalogue, admitting a newer
+  release of a listed Claude family at a listed effort and refusing a floor family's alias as
+  native evidence (any other non-`claude-*` string stays unjudged), while a bare call is the
+  reproduction of a retained admission and adds no envelope or Codex check (a reader pins which
+  call sites are new);
   `protected_codex.protected_pair` refuses a Codex owner before its thread exists; and the
   terminal owner reads a retained owner at the floor it launched under. Planning, synthesis,
   gate and inline main-session ownership stay an instruction no executable checks
   (`review-lifecycle.md` `## Action-rule enforcement`,
   disposition 3). Historical evidence is never rewritten.
+- **A model release needs no toolkit edit.** A listed Claude identifier is its family's minimum:
+  `launch_preconditions.claude_model` is the one ID reader (a dated suffix is a snapshot, never a
+  minor version) and `model_at_or_above` the one predicate that tier honouring, the operator-pair
+  and cardless-rung validators and the protected floor (`floor_efforts`) apply; the protected
+  launch and `rung` hand the family alias, so the harness runs the newest model. Codex resolves the
+  newest `gpt-<version>-<line>` release the live catalogue offers at or above the calibrated one
+  (`codex_line_version`, `_newest_offered`). The 12 exact Codex grants in `.claude/settings.json`
+  stay exact by operator decision (G-GRANTS A), so a new Codex ID still asks for permission once.
+- Operator gate answers and planning-owner criteria reach a writer only through
+  `wave_driver.py prepare --decisions <json>` (or `codex_wave.py --decisions`): a JSON object of
+  card id to one-line strings, rendered as the brief's `## Operator decisions and approved
+  criteria` section and bound by digest in `writer_dispatch`. Never hand-edit a generated brief.
+- `tools/concurrent_test_run.py` defaults to one job per **physical** core (`physical_cores()`,
+  falling back to half the logical count); `--jobs` still overrides and the module bound stays
+  1,800 s. Slow modules are split by `TestCase` into `_2` shards that reach the original module by
+  attribute — importing a `TestCase` by name collects it twice (`SplitShardCollectionTests`).
 - A Review Cycle owns one stable Goal package: exact Goal doc, First guide, Parent cycle, severity
   floor, and Start profile. The first guide and every IV/EFF/full replacement guide plus its
   implementation and verification reports copy that identity; a parent plan need not pre-name
@@ -487,7 +505,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `15.4.1`.
+- Version: `15.5.0`.
 - Ordinary measurement capture survives process-group and workspace cleanup failures. The broker
   retains bounded streams, exact native argv, observed status and primary/cleanup failures separately;
   unproved cleanup or an unperformed snapshot check still makes the reading invalid. Available
