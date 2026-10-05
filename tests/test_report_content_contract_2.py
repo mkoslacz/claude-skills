@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import binascii
 import functools
+import hashlib
 import html
 import json
 import os
@@ -2057,7 +2058,62 @@ def direct_protected_admission_report_corpus(
     )
 
 
+def _report_state(
+    root: Path,
+) -> tuple[str, str, str, frozenset[str] | None, object] | None:
+    """The state the pre-admission readers read, as one memo key, or ``None``.
+
+    Resolved root, `HEAD`, a digest of the `git ls-files --stage` snapshot, the staged
+    subject `tracked_report_corpus` narrows to when `root` is this repository, and the
+    module's current `tracked_report_corpus` global, which a test injects its corpus
+    through. ``None`` when `HEAD` does not resolve: there is no token to key on, so the
+    caller derives uncached, as `paths_added_before` does.
+    """
+    head = git_output("rev-parse", "HEAD", root=root)
+    staged = git_bytes("ls-files", "--stage", "-z", root=root)
+    if head is None or not head.strip() or staged is None:
+        return None
+    resolved = root.resolve()
+    return (
+        str(resolved),
+        head.strip(),
+        hashlib.sha256(staged).hexdigest(),
+        staged_subject_paths() if resolved == ROOT.resolve() else None,
+        tracked_report_corpus,
+    )
+
+
+@functools.lru_cache(maxsize=16)
+def _pre_admission_coordinate_corpus_at(
+    root: str, head: str, index: str, subject: frozenset[str] | None, corpus: object
+) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]] | None:
+    """`_derive_pre_admission_coordinate_report_corpus` keyed on `_report_state`.
+
+    The state is the freshness token and is deliberately unread in the body. A
+    `SkipTest` raised by the derivation is never stored, and the value is a tuple of
+    tuples so that no caller can mutate what the next caller receives.
+    """
+    derived = _derive_pre_admission_coordinate_report_corpus(root=Path(root))
+    return None if derived is None else (tuple(derived[0]), tuple(derived[1]))
+
+
 def pre_admission_coordinate_report_corpus(
+    *, root: Path = ROOT
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]] | None:
+    """Blocked verification reports partitioned at the missing-coordinate rule commit.
+
+    The legacy set never changes within one `_report_state`, so a process derives it
+    once rather than once per report (`docs/audits/tests-review-report-v2.md#CR-01`).
+    Every caller receives its own lists.
+    """
+    state = _report_state(root)
+    if state is None:
+        return _derive_pre_admission_coordinate_report_corpus(root=root)
+    cached = _pre_admission_coordinate_corpus_at(*state)
+    return None if cached is None else (list(cached[0]), list(cached[1]))
+
+
+def _derive_pre_admission_coordinate_report_corpus(
     *, root: Path = ROOT
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]] | None:
     """Blocked verification reports partitioned at the missing-coordinate rule commit."""
@@ -2112,6 +2168,26 @@ def pre_admission_coordinate_report_errors(
     )
 
 
+@functools.lru_cache(maxsize=256)
+def _direct_admission_errors_at(
+    root: str,
+    head: str,
+    index: str,
+    subject: frozenset[str] | None,
+    corpus: object,
+    record: str,
+    text: str,
+) -> tuple[str, ...]:
+    """`_derive_direct_protected_admission_corpus_errors` keyed on `_report_state`.
+
+    The record path and its exact text complete the key; the state is a freshness token
+    unread in the body, and the value a tuple so that no caller can mutate it.
+    """
+    return tuple(
+        _derive_direct_protected_admission_corpus_errors(record, text, root=Path(root))
+    )
+
+
 def direct_protected_admission_corpus_errors(
     record: str,
     text: str,
@@ -2123,7 +2199,22 @@ def direct_protected_admission_corpus_errors(
     The corpus is the HEAD/index union, so each subject claims to be the report
     committed unchanged at HEAD; Git decides whether it is. A staged-new or
     staged-modified report fails that claim and is validated strictly.
+
+    The three report sweeps validate the same reports in one process, so the result is
+    memoised per `_report_state`, record and text. Every caller receives its own list.
     """
+    state = _report_state(root)
+    if state is None:
+        return _derive_direct_protected_admission_corpus_errors(record, text, root=root)
+    return list(_direct_admission_errors_at(*state, record, text))
+
+
+def _derive_direct_protected_admission_corpus_errors(
+    record: str,
+    text: str,
+    *,
+    root: Path = ROOT,
+) -> list[str]:
     errors = pre_admission_coordinate_report_errors(
         record,
         text,
@@ -3031,6 +3122,249 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                 ),
                 "a full-shaped but nonexistent Commit must fail at the staged corpus "
                 "boundary",
+            )
+
+    # The pre-admission memo (`docs/audits/tests-review-report-v2.md#CR-01`): every
+    # reading below compares exact values against an uncached derivation.
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_staged_subject_switch_returns_the_second_subjects_answer(self) -> None:
+        blocked = canonical_pre_admission_report()
+        subjects = (
+            "docs/impl-guides/first-verify-report-20990101-0000.md",
+            "docs/impl-guides/second-verify-report-20990101-0000.md",
+        )
+
+        def narrowed(boundary: str, **kwargs: object) -> object:
+            bound = staged_subject_paths() or frozenset()
+            return [], [(path, blocked) for path in sorted(bound)]
+
+        answers = []
+        with patch.dict(globals(), {"tracked_report_corpus": narrowed}):
+            for subject in subjects:
+                bound = {STAGED_SUBJECT_ENVIRONMENT: json.dumps([subject])}
+                with patch.dict(os.environ, bound):
+                    answers.append(
+                        (
+                            pre_admission_coordinate_report_corpus(),
+                            _derive_pre_admission_coordinate_report_corpus(),
+                        )
+                    )
+        for subject, (cached, uncached) in zip(subjects, answers, strict=True):
+            with self.subTest(subject=subject):
+                self.assertEqual(cached, ([], [(subject, blocked)]))
+                self.assertEqual(cached, uncached)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_legacy_memo_follows_root_head_and_index(self) -> None:
+        blocked = canonical_pre_admission_report()
+
+        def state_reading(boundary: str, *, root: Path, **kwargs: object) -> object:
+            head = _test_git(root, "rev-parse", "HEAD")
+            staged = _test_git(root, "ls-files").split()
+            return [], [(f"{root.name}@{head}:{','.join(staged)}", blocked)]
+
+        def check(change: str, root: Path, previous: object) -> object:
+            cached = pre_admission_coordinate_report_corpus(root=root)
+            with self.subTest(change=change):
+                self.assertEqual(
+                    cached, _derive_pre_admission_coordinate_report_corpus(root=root)
+                )
+                self.assertNotEqual(cached, previous)
+            return cached
+
+        with (
+            tempfile.TemporaryDirectory() as first,
+            tempfile.TemporaryDirectory() as second,
+            patch.dict(globals(), {"tracked_report_corpus": state_reading}),
+        ):
+            one, other = Path(first), Path(second)
+            _init_test_git_repository(one)
+            _init_test_git_repository(other)
+            answer = pre_admission_coordinate_report_corpus(root=one)
+            answer = check("root", other, answer)
+            answer = check("root back", one, answer)
+            _test_git(one, "commit", "-q", "--allow-empty", "-m", "move")
+            answer = check("HEAD", one, answer)
+            (one / "extra.txt").write_text("extra\n", encoding="utf-8")
+            _test_git(one, "add", "extra.txt")
+            check("index", one, answer)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_legacy_memo_derives_once_and_hands_each_caller_its_own_value(
+        self,
+    ) -> None:
+        blocked = canonical_pre_admission_report()
+        legacy = ("docs/impl-guides/legacy-verify-report-20260101-0000.md", blocked)
+        injected = ("docs/impl-guides/injected-verify-report-20260101-0000.md", blocked)
+        derived: list[str] = []
+
+        def counting(boundary: str, **kwargs: object) -> object:
+            derived.append(boundary)
+            return [], [legacy]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _init_test_git_repository(root)
+            with patch.dict(globals(), {"tracked_report_corpus": counting}):
+                first = pre_admission_coordinate_report_corpus(root=root)
+                assert first is not None
+                first[0].append(("appended", "by a caller"))
+                first[1].clear()
+                self.assertEqual(
+                    pre_admission_coordinate_report_corpus(root=root), ([], [legacy])
+                )
+            self.assertEqual(derived, [PRE_ADMISSION_COORDINATE_RULE_COMMIT])
+
+            # The same root, HEAD and index under another injected corpus never reads
+            # the first one's answer.
+            def other(boundary: str, **kwargs: object) -> object:
+                return [], [injected]
+
+            with patch.dict(globals(), {"tracked_report_corpus": other}):
+                self.assertEqual(
+                    pre_admission_coordinate_report_corpus(root=root), ([], [injected])
+                )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_skip_raised_inside_the_derivation_is_never_memoised(self) -> None:
+        derived: list[str] = []
+
+        def skipping_once(boundary: str, **kwargs: object) -> object:
+            derived.append(boundary)
+            if len(derived) == 1:
+                raise unittest.SkipTest("the staged subject names no report")
+            return [], []
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _init_test_git_repository(root)
+            with patch.dict(globals(), {"tracked_report_corpus": skipping_once}):
+                with self.assertRaises(unittest.SkipTest):
+                    pre_admission_coordinate_report_corpus(root=root)
+                for _ in range(2):
+                    self.assertEqual(
+                        pre_admission_coordinate_report_corpus(root=root), ([], [])
+                    )
+        self.assertEqual(derived, [PRE_ADMISSION_COORDINATE_RULE_COMMIT] * 2)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_admission_memo_follows_the_index_and_the_head(self) -> None:
+        blocked = canonical_pre_admission_report()
+        record = "docs/impl-guides/legacy-verify-report-20260101-0000.md"
+
+        def legacy_by_state(boundary: str, *, root: Path, **kwargs: object) -> object:
+            flagged = (
+                "legacy.flag" in _test_git(root, "ls-files").split()
+                or int(_test_git(root, "rev-list", "--count", "HEAD")) > 1
+            )
+            return [], [(record, blocked)] if flagged else []
+
+        def stage_flag(root: Path) -> None:
+            (root / "legacy.flag").write_text("flag\n", encoding="utf-8")
+            _test_git(root, "add", "legacy.flag")
+
+        def move_head(root: Path) -> None:
+            _test_git(root, "commit", "-q", "--allow-empty", "-m", "move")
+
+        for change, mutate in (("index", stage_flag), ("HEAD", move_head)):
+            with (
+                self.subTest(change=change),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                _init_test_git_repository(root)
+                with patch.dict(globals(), {"tracked_report_corpus": legacy_by_state}):
+                    before = direct_protected_admission_corpus_errors(
+                        record, blocked, root=root
+                    )
+                    mutate(root)
+                    after = direct_protected_admission_corpus_errors(
+                        record, blocked, root=root
+                    )
+                    uncached = _derive_direct_protected_admission_corpus_errors(
+                        record, blocked, root=root
+                    )
+                self.assertNotEqual(after, before)
+                self.assertEqual(after, uncached)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_admission_memo_validates_once_and_isolates_its_callers(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = _init_test_git_repository(root)
+            record = "docs/impl-guides/staged-verify-report-20990101-0000.md"
+            path = root / record
+            path.parent.mkdir(parents=True)
+            text = self.report(head=head)
+            path.write_text(text, encoding="utf-8")
+            _test_git(root, "add", record)
+            validated: list[object] = []
+            real = protected_runtime_record.validate_record
+
+            def counting(*args: object, **kwargs: object) -> list[str]:
+                validated.append(kwargs.get("admitted_head"))
+                return real(*args, **kwargs)
+
+            with patch.object(protected_runtime_record, "validate_record", counting):
+                first = direct_protected_admission_corpus_errors(
+                    record, text, root=root
+                )
+                first.append("appended by a caller")
+                self.assertEqual(
+                    bound_dispatch_report_errors(record, text, root=root),
+                    ["new direct report requires the native dispatch payload binding"],
+                )
+                self.assertEqual(
+                    direct_protected_admission_corpus_errors(record, text, root=root),
+                    [],
+                )
+                self.assertEqual(validated, [head])
+                _test_git(root, "commit", "-q", "-m", "report")
+                direct_protected_admission_corpus_errors(record, text, root=root)
+                self.assertEqual(validated, [head, head])
+                edited = text + "\n"
+                path.write_text(edited, encoding="utf-8")
+                _test_git(root, "add", record)
+                memoised = direct_protected_admission_corpus_errors(
+                    record, edited, root=root
+                )
+            self.assertEqual(
+                memoised,
+                _derive_direct_protected_admission_corpus_errors(
+                    record, edited, root=root
+                ),
+            )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_admission_memo_is_bypassed_when_head_does_not_resolve(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _test_git(root, "init", "-q")
+            self.assertIsNone(_report_state(root))
+            record = "docs/impl-guides/unborn-verify-report-20990101-0000.md"
+            text = self.report()
+            validated: list[object] = []
+            real = protected_runtime_record.validate_record
+
+            def counting(*args: object, **kwargs: object) -> list[str]:
+                validated.append(kwargs.get("admitted_head"))
+                return real(*args, **kwargs)
+
+            with patch.object(protected_runtime_record, "validate_record", counting):
+                answers = [
+                    direct_protected_admission_corpus_errors(record, text, root=root)
+                    for _ in range(2)
+                ]
+            self.assertEqual(validated, [self.HEAD, self.HEAD])
+            self.assertEqual(
+                answers,
+                [
+                    _derive_direct_protected_admission_corpus_errors(
+                        record, text, root=root
+                    )
+                ]
+                * 2,
             )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
