@@ -75,6 +75,11 @@ Derive the only admissible `--state` file with `python3
 <collection.json> --guide <guide> --cards <attempted IDs> --runtime <verifier runtime> --orchestrator-runtime <host runtime> --native
 <verifier record> --execution-owner <id> --verdict-owner <id> --output <state.json>`, then pass that output unchanged to
 `protected_runtime_record.py --state`; no writer row or verifier coordinate is hand-authored.
+The new admission is `python3 <resolved-toolkit>/tools/protected_runtime_record.py --runtime
+<verifier runtime> --native <verifier record> [--writer-runtime <runtime> --writer-native <record>
+...] --state <state.json> --launch-context <launch-context.json>`, the launch context
+`context_packet.py protected-payload --context` reads: its envelope sets the judgment floor, and a
+Codex run takes its `catalogue` from it.
 
 ## MUTATION-PROBE WORKSPACE
 

@@ -53,6 +53,8 @@ from tools import writer_checks
 from tools.launch_preconditions import (
     AdvisoryTableError,
     advisory_claude_column,
+    claude_model,
+    model_at_or_above,
     parse_skip_declarations,
 )
 
@@ -117,6 +119,17 @@ LAUNCH_ISOLATION = "worktree"
 #: cardless `rung` resolver; this driver keeps only its card-wave projection.
 RUNTIME_CONTRACT_RELATIVE = Path("references") / "runtime-execution.md"
 LAUNCH_PROFILE_ARMS = {"default": 0, "promoted": 1}
+
+#: The one code-owned slot an operator gate's answers and the planning owner's
+#: approved criteria reach a writer through (`OP-04`): rendered from `--decisions`
+#: and re-rendered by `validate_writer_call`, never inserted by hand.
+DECISIONS_HEADING = "## Operator decisions and approved criteria"
+DECISIONS_PRECEDENCE = (
+    "Each line is an operator gate answer or an approved criterion for the card it "
+    "names, quoted verbatim. A line refines its card and never narrows it: it "
+    "removes no Definition of Done bullet, test or owned file."
+)
+DECISIONS_NAME = "decisions.json"
 
 
 class WaveDriverError(ValueError):
@@ -464,14 +477,14 @@ def resolve_launch_pair(
 
 
 def harness_alias(model: str) -> str:
-    """The shorthand the launch tool is handed, derived from the canonical id."""
+    """The shorthand the launch tool is handed: the canonical id's family token."""
 
-    parts = model.split("-")
-    if len(parts) < 3 or parts[0] != "claude" or not parts[1]:
+    parsed = claude_model(model)
+    if parsed is None:
         raise WaveDriverError(
             f"WAVE_DRIVER_TIER: {model!r} is not a canonical Claude runtime identifier"
         )
-    return parts[1]
+    return parsed.family
 
 
 # --- prepare --------------------------------------------------------------------------
@@ -501,12 +514,103 @@ def writer_test_scope(agent: WaveAgent, brief: Path) -> dict[str, Any]:
     }
 
 
-def writer_dispatch(agent: WaveAgent, brief: Path, base: str) -> dict[str, Any]:
-    return {
+@dataclass(frozen=True)
+class Decisions:
+    """A validated decisions input: each selected card's ordered verbatim lines."""
+
+    path: Path
+    data: bytes
+    lines: Mapping[str, tuple[str, ...]]
+
+
+def decision_lines(
+    agent: WaveAgent, decisions: Mapping[str, Sequence[str]] | None
+) -> tuple[tuple[str, str], ...]:
+    """The agent's own selected cards' decision lines, each paired with its card."""
+
+    return tuple(
+        (card, line)
+        for card in agent.plan.cards
+        for line in (decisions or {}).get(card, ())
+    )
+
+
+def read_decisions(
+    path: Path,
+    guide: str,
+    wave: int,
+    cards: Sequence[str] | None,
+    *,
+    sha256: str | None = None,
+) -> Decisions:
+    """The one reader of a `--decisions` input, refusing by name before any write.
+
+    A JSON object maps a card id to an ordered, non-empty list of non-empty
+    one-line strings. A key outside the wave is refused first, then one of the
+    wave outside the selected cards. ``sha256`` is the digest a dispatched call
+    recorded: changed bytes are refused, never re-rendered.
+    """
+
+    def refuse(detail: str) -> WaveDriverError:
+        return WaveDriverError(f"WAVE_DRIVER_DECISIONS: {detail}")
+
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        raise refuse(f"cannot read {path}: {error}") from error
+    if sha256 is not None and hashlib.sha256(data).hexdigest() != sha256:
+        raise refuse(f"{path} differs from its recorded SHA-256")
+    try:
+        decided = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, RecursionError, ValueError) as error:
+        raise refuse(f"{path} is not UTF-8 JSON: {error}") from error
+    if not isinstance(decided, dict):
+        raise refuse(f"{path} is not a JSON object of card ids")
+    in_wave = [
+        card for agent in read_wave_agents(guide, wave) for card in agent.plan.cards
+    ]
+    selected = [
+        card
+        for agent in read_wave_agents(guide, wave, cards)
+        for card in agent.plan.cards
+    ]
+    for key in decided:
+        if key not in in_wave:
+            raise refuse(f"{key} is outside wave {wave}")
+    for key in decided:
+        if key not in selected:
+            raise refuse(f"{key} is outside the selected cards {', '.join(selected)}")
+    for key, lines in decided.items():
+        if (
+            not isinstance(lines, list)
+            or not lines
+            or any(
+                not isinstance(line, str)
+                or not line.strip()
+                or line.splitlines() != [line]
+                for line in lines
+            )
+        ):
+            raise refuse(f"{key} must map to non-empty one-line strings")
+    return Decisions(path, data, {key: tuple(lines) for key, lines in decided.items()})
+
+
+def writer_dispatch(
+    agent: WaveAgent, brief: Path, base: str, decisions: Decisions | None = None
+) -> dict[str, Any]:
+    """The call's dispatch; a decision-bearing agent's names its decisions input."""
+
+    dispatch: dict[str, Any] = {
         "base": base,
         "brief": str(brief.resolve()),
         "test_scope": writer_test_scope(agent, brief),
     }
+    if decisions is not None and decision_lines(agent, decisions.lines):
+        dispatch["decisions"] = {
+            "path": str(decisions.path.resolve()),
+            "sha256": hashlib.sha256(decisions.data).hexdigest(),
+        }
+    return dispatch
 
 
 def brief_instruction(path: str, digest: str, *, native: bool = False) -> str:
@@ -529,15 +633,26 @@ def validate_writer_call(
     cards: Sequence[str] | None = None,
     verification: Path | None = None,
 ) -> None:
-    """Admit generated bytes, never a prefix followed by arbitrary instructions."""
+    """Admit generated bytes, never a prefix followed by arbitrary instructions.
+
+    A decision-bearing call names its decisions input, which is re-read at its
+    recorded digest and re-rendered; no other member is admitted.
+    """
 
     dispatch = call.get("writer_dispatch")
-    if not isinstance(dispatch, dict) or set(dispatch) != {
+    if not isinstance(dispatch, dict) or set(dispatch) - {"decisions"} != {
         "base",
         "brief",
         "test_scope",
     }:
         raise WaveDriverError("WRITER_TEST_SCOPE: missing or malformed writer_dispatch")
+    member = dispatch.get("decisions")
+    if "decisions" in dispatch and (
+        not isinstance(member, dict)
+        or set(member) != {"path", "sha256"}
+        or not all(isinstance(value, str) for value in member.values())
+    ):
+        raise WaveDriverError("WRITER_TEST_SCOPE: malformed writer_dispatch decisions")
     base, brief = dispatch["base"], dispatch["brief"]
     if (
         not isinstance(base, str)
@@ -568,6 +683,11 @@ def validate_writer_call(
         workspace_mode="shared" if call.get("transport") == "native" else "isolated",
         native_declaration=Path(brief).parent.parent / tier.RESOLUTION_FILENAME,
         verification=verification,
+        decisions=read_decisions(
+            Path(member["path"]), guide, wave, cards, sha256=member["sha256"]
+        ).lines
+        if isinstance(member, dict)
+        else None,
     )
     try:
         actual = Path(brief).read_text(encoding="utf-8")
@@ -639,12 +759,14 @@ def render_brief(
     native_declaration: Path | None = None,
     verification: Path | None = None,
     toolkit: Path = TOOLKIT_ROOT,
+    decisions: Mapping[str, Sequence[str]] | None = None,
 ) -> str:
     """One agent's complete brief: stable prefix first, volatile task tail after.
 
     ``toolkit`` is the checkout whose tools the brief's startup commands name —
     the one that declares and admits the launch. ``brief`` is where this brief
-    is written; it names the launch's own writer-checks ledger.
+    is written; it names the launch's own writer-checks ledger. ``decisions``
+    renders only this agent's own lines; with none, the bytes are unchanged.
     """
 
     blocks = card_blocks(guide)
@@ -709,6 +831,13 @@ def render_brief(
             f"Verify SHA-256 `{hashlib.sha256(verification.read_bytes()).hexdigest()}`; STOP on mismatch. "
             "Repair only Your cards below using this exact independent feedback. "
             "Other cards in that report are not assigned to you.\n",
+        )
+    own = decision_lines(agent, decisions)
+    if own:
+        parts.insert(
+            -1,
+            f"{DECISIONS_HEADING}\n{DECISIONS_PRECEDENCE}\n"
+            + "".join(f"- {card}: {line}\n" for card, line in own),
         )
     parts.extend(blocks[card] for card in agent.plan.cards)
     hazards = hazards_section(guide)
@@ -860,13 +989,15 @@ def prepare(
     native_capabilities: Path | None = None,
     alternatives: Mapping[str, str] | None = None,
     operator_pair: tuple[str, str | None, str] | None = None,
+    decisions: Path | None = None,
 ) -> dict[str, Any]:
     """Render every artifact one launch consumes; launch nothing.
 
     ``alternatives`` maps a tier to the named reason its agents take the rung's
     second-listed combination; ``operator_pair`` is an operator directive
     ``(model, effort, reason)`` every agent of the wave launches at. Either
-    reason travels with the call and the declaration.
+    reason travels with the call and the declaration. ``decisions`` is refused
+    before anything is written, then copied into the run directory its calls name.
     """
 
     if FULL_SHA.fullmatch(base) is None:
@@ -901,6 +1032,9 @@ def prepare(
             root, guide_path, measurement_repairs, verification
         )
     agents = read_wave_agents(text, wave, cards)
+    decided = (
+        read_decisions(decisions, text, wave, cards) if decisions is not None else None
+    )
     assigned = {agent.plan.assigned_tier for agent in agents}
     unused = sorted(set(alternatives or {}) - assigned)
     if unused:
@@ -970,6 +1104,10 @@ def prepare(
     briefs.mkdir(parents=True, exist_ok=True)
     records = run_dir / RECORDS_DIRNAME
     records.mkdir(parents=True, exist_ok=True)
+    if decided is not None:
+        copy = run_dir / DECISIONS_NAME
+        copy.write_bytes(decided.data)
+        decided = replace(decided, path=copy)
     relative = (
         guide_path.relative_to(root) if guide_path.is_relative_to(root) else guide_path
     )
@@ -996,6 +1134,7 @@ def prepare(
                 native_declaration=run_dir / tier.RESOLUTION_FILENAME,
                 verification=root / verification if verification is not None else None,
                 toolkit=toolkit,
+                decisions=decided.lines if decided is not None else None,
             ),
             encoding="utf-8",
         )
@@ -1061,7 +1200,7 @@ def prepare(
                     "isolation": LAUNCH_ISOLATION,
                     "prompt": prompt,
                 },
-                "writer_dispatch": writer_dispatch(agent, brief_path, base),
+                "writer_dispatch": writer_dispatch(agent, brief_path, base, decided),
                 **({"resolution_reason": stated} if stated is not None else {}),
                 "launcher": {
                     "tool": LAUNCH_TOOL,
@@ -1597,6 +1736,14 @@ def _parser() -> argparse.ArgumentParser:
             "advisory Claude column lists, for the reason recorded with each call"
         ),
     )
+    render.add_argument(
+        "--decisions",
+        type=Path,
+        help=(
+            "JSON mapping a selected card id to its operator decisions and approved "
+            "criteria, one verbatim line each, rendered into its agent's brief"
+        ),
+    )
     render.add_argument("--json", action="store_true")
 
     closing = commands.add_parser("close")
@@ -1658,7 +1805,10 @@ def _alternatives(declared: Sequence[str]) -> dict[str, str]:
 
 
 def _pair_rungs(toolkit: Path, model: str, effort: str | None) -> list[tuple[int, int]]:
-    """`(tier, profile)` positions of every rung whose combination is this pair."""
+    """`(tier, profile)` positions of every rung whose combination is this pair.
+
+    A listed model is its family minimum, so a newer release sits where it does.
+    """
 
     try:
         column = advisory_claude_column(
@@ -1673,7 +1823,7 @@ def _pair_rungs(toolkit: Path, model: str, effort: str | None) -> list[tuple[int
         for position, alternatives in enumerate(rungs)
         for arm in alternatives
         if arm is not None
-        and arm.model == model
+        and model_at_or_above(model, arm.model)
         and (effort in arm.efforts if effort is not None else not arm.efforts)
     ]
 
@@ -1685,7 +1835,9 @@ def _operator_pair(
 
     The advisory Claude column is the only list of launchable pairs: a directive
     names one of them (`claude-opus-5-5:max`), or an effortless model with an
-    empty effort (`claude-haiku-4-5-20251001:`), never a pair the table lacks.
+    empty effort (`claude-haiku-4-5-20251001:`), never a pair the table lacks. A
+    listed model is its family minimum, so a newer release of it at a listed
+    effort is that combination.
     """
 
     if declared is None:
@@ -1702,15 +1854,13 @@ def _operator_pair(
         )
     except (OSError, AdvisoryTableError) as error:
         raise WaveDriverError(f"WAVE_DRIVER_TIER: {error}") from error
-    listed = {
-        (arm.model, candidate)
+    if not any(
+        model_at_or_above(model, arm.model) and effort in (arm.efforts or ("",))
         for rungs in column.values()
         for alternatives in rungs
         for arm in alternatives
         if arm is not None
-        for candidate in (arm.efforts or ("",))
-    }
-    if (model, effort) not in listed:
+    ):
         raise WaveDriverError(
             f"WAVE_DRIVER_TIER: {model}:{effort} is no combination the advisory "
             "Claude column lists"
@@ -1740,6 +1890,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 execution_budget=json.loads(args.execution_budget.read_text())
                 if args.execution_budget
                 else None,
+                decisions=args.decisions,
             )
             if args.json:
                 json.dump(result, sys.stdout, indent=2, sort_keys=True)

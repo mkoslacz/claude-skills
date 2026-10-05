@@ -80,6 +80,7 @@ from markdown_it import MarkdownIt
 from references import finding_guard, scratch_workspace
 from tests.gate_scope import (
     CORPUS_SWEEP_SCOPE,
+    PROSE_CONTRACT_SUBJECT,
     STAGED_ARTIFACT_SCOPE,
     STAGED_SUBJECT_ENVIRONMENT,
     WHOLE_TREE_SCOPE,
@@ -5891,6 +5892,158 @@ def repair_card_subset_defects(body: str) -> list[str]:
         for fragment in required
         if fragment not in flat
     ]
+
+
+# OP-03: the protected Claude launch passes the family alias plus an explicit effort,
+# the listed version is the family minimum, and admission floors the native record's
+# canonical id. The sentence lives beside the verifier launch instruction.
+PROTECTED_ALIAS_LAUNCH_SENTENCE = (
+    "A Claude launch passes the family alias plus an explicit listed effort; the "
+    "listed version is the family minimum, and admission floors the native record's "
+    "canonical ID."
+)
+PROTECTED_ALIAS_LAUNCH_DEFECT = (
+    "the direct protected-admission record omits the Claude family-alias launch"
+)
+
+
+def protected_alias_launch_defects(reference: str) -> list[str]:
+    """`### Direct protected-admission record` states the alias launch exactly once."""
+
+    body = " ".join(direct_protected_admission_body(reference).split())
+    if body.count(PROTECTED_ALIAS_LAUNCH_SENTENCE) == 1:
+        return []
+    return [PROTECTED_ALIAS_LAUNCH_DEFECT]
+
+
+# OP-05: every documented new-admission producer invocation names `--launch-context`
+# with the launch context it takes. A paragraph counts once when it names the producer
+# with `--state`, `--dispatch-calls` or `--native`; `--preflight` and `--validate`
+# owe no flag. Sections are cut at heading text exactly as OP-05's reading cuts them,
+# so a renamed heading raises rather than reading as an empty section.
+LAUNCH_CONTEXT_PRODUCER_SECTIONS = (
+    ("references/runtime-execution.md", "### Code-owned capability preflight"),
+    ("references/runtime-execution.md", "### Protected dispatch payload"),
+    ("references/runtime-execution.md", "### Direct protected-admission record"),
+    ("impl-verify/SKILL.md", "## FRESH SESSION REQUIREMENT"),
+)
+PRODUCER_INVOCATION = re.compile(r"--(?:state|dispatch-calls|native)\b")
+LAUNCH_CONTEXT_ARGUMENT = re.compile(r"--launch-context\s+<[^<>`]+>")
+
+
+def launch_context_producer_defects(texts: Mapping[str, str]) -> list[str]:
+    """Name each section holding a producer invocation without its launch context."""
+
+    defects: list[str] = []
+    counted = 0
+    for path, heading in LAUNCH_CONTEXT_PRODUCER_SECTIONS:
+        section = texts[path].split(f"\n{heading}\n", 1)[1]
+        for paragraph in re.split(r"\n#{2,3} ", section, maxsplit=1)[0].split("\n\n"):
+            if "protected_runtime_record.py" not in paragraph:
+                continue
+            if PRODUCER_INVOCATION.search(paragraph) is None:
+                continue
+            counted += 1
+            if LAUNCH_CONTEXT_ARGUMENT.search(paragraph) is None:
+                defects.append(
+                    f"{path} {heading} names a producer invocation without "
+                    "--launch-context"
+                )
+    if counted < 2:
+        defects.append(f"the named sections carry {counted} producer invocations")
+    return defects
+
+
+class ProtectedLaunchDocumentationTests(unittest.TestCase):
+    """OP-03 and OP-05: the protected Claude selector and the producer's context."""
+
+    def shipped(self) -> dict[str, str]:
+        return {
+            path: (ROOT / path).read_text(encoding="utf-8")
+            for path in sorted({path for path, _ in LAUNCH_CONTEXT_PRODUCER_SECTIONS})
+        }
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_protected_claude_launch_passes_the_family_alias(self) -> None:
+        reference = RUNTIME_REFERENCE.read_text(encoding="utf-8")
+        self.assertEqual(protected_alias_launch_defects(reference), [])
+        self.assertEqual(
+            protected_alias_launch_defects(
+                replace_one_normalized_phrase(
+                    reference, PROTECTED_ALIAS_LAUNCH_SENTENCE, ""
+                )
+            ),
+            [PROTECTED_ALIAS_LAUNCH_DEFECT],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_every_documented_producer_invocation_names_its_launch_context(
+        self,
+    ) -> None:
+        shipped = self.shipped()
+        self.assertEqual(launch_context_producer_defects(shipped), [])
+        for path, heading in (
+            ("impl-verify/SKILL.md", "## FRESH SESSION REQUIREMENT"),
+            ("references/runtime-execution.md", "### Protected dispatch payload"),
+        ):
+            with self.subTest(section=heading):
+                flagless = LAUNCH_CONTEXT_ARGUMENT.sub("", shipped[path])
+                self.assertEqual(
+                    launch_context_producer_defects({**shipped, path: flagless}),
+                    [
+                        f"{path} {heading} names a producer invocation without "
+                        "--launch-context"
+                    ],
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_reader_counts_producer_paragraphs_not_forms_or_mentions(
+        self,
+    ) -> None:
+        producer = "`<resolved-toolkit>/tools/protected_runtime_record.py"
+        context = " --launch-context <launch-context.json>"
+
+        def texts(dispatch: str, fresh: str) -> dict[str, str]:
+            return {
+                "references/runtime-execution.md": (
+                    "\n### Code-owned capability preflight\n\n"
+                    f"{producer} --preflight <inventory.json>`\n\n"
+                    f"### Protected dispatch payload\n\n{dispatch}\n\n"
+                    "### Direct protected-admission record\n\n"
+                    f"{producer} --validate <record>` re-reads it.\n\n## Next\n"
+                ),
+                "impl-verify/SKILL.md": (
+                    f"\n## FRESH SESSION REQUIREMENT\n\n{fresh}\n\n## Next\n"
+                ),
+            }
+
+        two_forms = (
+            f"{producer} --dispatch-calls <calls.json>{context}` or "
+            f"{producer} --state <state.json> --native <record>{context}`"
+        )
+        named = f"{producer} --state <state.json>{context}`"
+        self.assertEqual(launch_context_producer_defects(texts(two_forms, named)), [])
+        twice = f"{named}, again{context}."
+        self.assertEqual(launch_context_producer_defects(texts(named, twice)), [])
+        # The source's negative control: the flag named only outside the sections.
+        bare = f"{producer} --state <state.json>`"
+        outside = texts(bare, bare)
+        outside["impl-verify/SKILL.md"] += f"\n## MUTATION-PROBE WORKSPACE\n\n{named}\n"
+        self.assertEqual(
+            launch_context_producer_defects(outside),
+            [
+                "references/runtime-execution.md ### Protected dispatch payload names "
+                "a producer invocation without --launch-context",
+                "impl-verify/SKILL.md ## FRESH SESSION REQUIREMENT names a producer "
+                "invocation without --launch-context",
+            ],
+        )
+        self.assertEqual(
+            launch_context_producer_defects(texts("prose only", "prose only")),
+            ["the named sections carry 0 producer invocations"],
+        )
 
 
 class RepairCardSubsetDeclarationTests(unittest.TestCase):

@@ -15,7 +15,9 @@ resolved are each a refusal rather than a green row.
 Every model and effort literal in this module is synthetic (``model-a``,
 ``effort-1``).  That is not decoration: the tool must never know which pair
 belongs to which tier, and a fixture written in real coordinates would let an
-implementation that quietly grew a table keep passing.
+implementation that quietly grew a table keep passing.  The one exception is
+``FamilyMinimumTests``, whose subject is the canonical Claude identifier grammar
+itself; it maps no tier to any of its identifiers.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -888,6 +891,112 @@ class DeclaredResolutionTests(TierHonouringFixture):
             TIER._runtime_for(self.records / "other.jsonl", declaration, None),
             "not-a-registered-runtime",
         )
+
+
+class FamilyMinimumTests(TierHonouringFixture):
+    """OP-01: a declared Claude model is the minimum of its family.
+
+    `claude-sonnet-5-6` and `claude-haiku-4-6` are not yet released (B-05): a
+    launch on either agrees with no edit to any file, fixture or table.
+    """
+
+    def verdict(
+        self, declared: tuple[str, str | None], launched: tuple[str, str | None]
+    ) -> tuple[int, list[str]]:
+        plan = [
+            TIER.PlanAgent("Agent A", 1, ("IMPL-1",), "standard", "default", "standard")
+        ]
+        resolution = TIER.DeclaredResolution(
+            "Agent A", "a.jsonl", self.RUNTIME, "standard", "default", *declared, None
+        )
+        declaration = TIER.Declaration(
+            None, datetime(2026, 10, 4, 10, tzinfo=UTC), (resolution,), self.RUNTIME
+        )
+        record = TIER.LaunchRecord(
+            Path("a.jsonl"),
+            self.RUNTIME,
+            ("IMPL-1",),
+            None,
+            *launched,
+            "2026-10-04T10:05:00Z",
+        )
+        comparison = TIER.compare(plan, [record], declaration)
+        return comparison.exit_code, [row.verdict for row in comparison.rows]
+
+    def test_a_launch_agrees_only_at_or_above_the_declared_version(self) -> None:
+        pairs = (
+            ("claude-sonnet-5-5", "claude-sonnet-5-6"),
+            ("claude-sonnet-5", "claude-sonnet-5-5"),
+            ("claude-sonnet-5-5", "claude-sonnet-5-5"),
+            ("claude-sonnet-5-5", "claude-sonnet-5"),
+            ("claude-sonnet-4-6", "claude-sonnet-4-20250514"),
+            ("claude-sonnet-5-5", "claude-opus-5-5"),
+        )
+        self.assertEqual(
+            [self.verdict((d, "xhigh"), (m, "xhigh"))[0] for d, m in pairs],
+            [0, 0, 0, 1, 1, 1],
+        )
+        for declared, launched in (
+            (("claude-sonnet-5-5", "xhigh"), ("claude-sonnet-5-6", "max")),
+            (("claude-sonnet-5-5", "xhigh"), ("claude-sonnet-5-5[1m]", "xhigh")),
+            (("model-a", "effort-1"), ("model-b", "effort-1")),
+        ):
+            with self.subTest(declared=declared, launched=launched):
+                self.assertEqual(
+                    self.verdict(declared, launched), (TIER.EXIT_MISMATCH, ["mismatch"])
+                )
+        self.assertEqual(
+            self.verdict(("model-a", "effort-1"), ("model-a", "effort-1")),
+            (TIER.EXIT_OK, [TIER.AGREE]),
+        )
+
+    def test_a_newer_effortless_release_agrees_only_with_no_effort(self) -> None:
+        haiku = ("claude-haiku-4-5-20251001", None)
+        for launched, expected in (
+            (("claude-haiku-4-6", None), (TIER.EXIT_OK, [TIER.AGREE])),
+            (("claude-haiku-4-6", "low"), (TIER.EXIT_MISMATCH, [TIER.MISMATCH])),
+            (("claude-haiku-4", None), (TIER.EXIT_MISMATCH, [TIER.HALF_PAIR])),
+        ):
+            with self.subTest(launched=launched):
+                self.assertEqual(self.verdict(haiku, launched), expected)
+
+    def test_check_agrees_with_a_newer_launch_and_fails_an_older_one(self) -> None:
+        guide = self.write_guide(
+            wave(
+                1,
+                agent_line("Agent 1", "IMPL-1", "standard"),
+                agent_line("Agent 2", "IMPL-2", "standard"),
+            )
+        )
+        self.write_declaration(
+            [
+                self.declared(
+                    "Agent 1", "one", "standard", "claude-sonnet-5-5", "xhigh"
+                ),
+                self.declared(
+                    "Agent 2", "two", "standard", "claude-sonnet-5-5", "xhigh"
+                ),
+            ]
+        )
+        for launched, expected in (
+            ("claude-sonnet-5-6", (TIER.EXIT_OK, 2, 0)),
+            ("claude-sonnet-5", (TIER.EXIT_MISMATCH, 0, 2)),
+        ):
+            with self.subTest(launched=launched):
+                for stem in ("one", "two"):
+                    self.write_record(stem, model=launched, effort="xhigh")
+                status, out, _ = self.run_cli(
+                    "check",
+                    "--guide",
+                    str(guide),
+                    "--records",
+                    str(self.records),
+                    "--json",
+                )
+                counts = json.loads(out)["counts"]
+                self.assertEqual(
+                    (status, counts["agree"], counts["mismatch"]), expected
+                )
 
 
 class UnassignedAndRefusalTests(TierHonouringFixture):

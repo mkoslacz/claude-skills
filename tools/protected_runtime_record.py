@@ -897,6 +897,49 @@ def _judgment_floor(
     )
 
 
+def floor_efforts(
+    runtime: str, model: str, allowed: Sequence[tuple[str, str]]
+) -> list[str]:
+    """Every effort the judgment floor *allowed* lists for *model*.
+
+    The one membership test preflight, a new admission and the terminal owner
+    share. A Codex rung is an exact pair. A Claude pair is a listed family
+    minimum: *model* takes the efforts of each listed arm whose minimum it meets
+    through `model_at_or_above`, so one arm's effort never admits another family.
+    """
+    if runtime != "claude-code":
+        return [effort for listed, effort in allowed if listed == model]
+    from tools.launch_preconditions import model_at_or_above
+
+    return [effort for listed, effort in allowed if model_at_or_above(model, listed)]
+
+
+def _alias_efforts(alias: str, allowed: Sequence[tuple[str, str]]) -> list[str]:
+    """Every effort the floor lists on a Claude arm whose family token is *alias*.
+
+    The token is the listed canonical id's own family (`claude_model`), never a
+    typed alias list, so `Opus`, an unknown token or an off-floor family is none.
+    """
+    from tools.launch_preconditions import claude_model
+
+    return [
+        effort
+        for listed, effort in allowed
+        if (model := claude_model(listed)) is not None and model.family == alias
+    ]
+
+
+def _floor_listing(runtime: str, allowed: Sequence[tuple[str, str]]) -> str:
+    """The floor's pairs as a refusal names them; a Claude pair is a family minimum."""
+    listed = ", ".join(f"{model}/{effort}" for model, effort in allowed)
+    if runtime != "claude-code" or not listed:
+        return listed or "none"
+    return (
+        f"the family minimums {listed}, or a newer release of the same family at "
+        "that effort"
+    )
+
+
 def _admit_judgment_pair(call: Mapping[str, Any], context: Mapping[str, Any]) -> None:
     """Apply today's judgment floor only to a new native protected launch.
 
@@ -984,14 +1027,17 @@ def _admit_judgment_pair(call: Mapping[str, Any], context: Mapping[str, Any]) ->
         )
     except ValueError as error:
         raise JudgmentRefusal(str(error)) from error
-    if pair not in allowed:
-        listed = ", ".join(f"{model}/{effort}" for model, effort in allowed) or "none"
+    efforts = floor_efforts(runtime, pair[0], allowed)
+    if runtime == "claude-code":
+        # The family alias the harness resolves to the newest release; a new
+        # admission then floors the native record's canonical id.
+        efforts += _alias_efforts(pair[0], allowed)
+    if pair[1] not in efforts:
         raise JudgmentRefusal(
             "protected judgment launch pair is unavailable or below the required floor "
-            f"{floor[0]}/{floor[1]}: {pair[0]}/{pair[1]} is not one of {listed}",
-            "accepted_effort"
-            if any(model == pair[0] for model, _ in allowed)
-            else "accepted_model",
+            f"{floor[0]}/{floor[1]}: {pair[0]}/{pair[1]} is not one of "
+            f"{_floor_listing(runtime, allowed)}",
+            "accepted_effort" if efforts else "accepted_model",
         )
 
 
@@ -2123,8 +2169,9 @@ def _require_judgment_floor(
     floor. A Codex pair is judged against the live catalogue its launch recorded:
     the context's, else the one on the launch's call row. Only a `claude-*`
     identifier is judged on Claude: it is what a Claude transcript records for a
-    launched model, so any other string names no ladder rung. Retained owners are
-    read at their original floor by the terminal owner, never by this check.
+    launched model. A floor family's alias is therefore no launched model and is
+    refused; any other string names no ladder rung. Retained owners are read at
+    their original floor by the terminal owner, never by this check.
     """
     from tools.launch_preconditions import (
         RUNTIME_EXECUTION_CONTRACT,
@@ -2148,8 +2195,6 @@ def _require_judgment_floor(
         raise ProtectedAdmissionError(
             "native verifier pair differs from its launch envelope pair"
         )
-    if runtime == "claude-code" and not model.startswith("claude-"):
-        return
     catalogue_path: str | None = None
     if runtime == "codex":
         recorded = context.get("catalogue") or calls_catalogue
@@ -2174,11 +2219,18 @@ def _require_judgment_floor(
         raise ProtectedAdmissionError(
             f"protected judgment floor is unreadable: {error}"
         ) from error
-    if (model, effort) not in allowed:
-        listed = ", ".join(f"{name}/{level}" for name, level in allowed) or "none"
+    if runtime == "claude-code" and not model.startswith("claude-"):
+        if _alias_efforts(model, allowed):
+            raise ProtectedAdmissionError(
+                f"native verifier model {model} is a floor family's alias, not the "
+                "canonical identifier a Claude transcript records"
+            )
+        return
+    if effort not in floor_efforts(runtime, model, allowed):
         raise ProtectedAdmissionError(
             f"native verifier pair {model}/{effort} is below the protected judgment "
-            f"floor {floor[0]}/{floor[1]}: expected one of {listed}"
+            f"floor {floor[0]}/{floor[1]}: expected one of "
+            f"{_floor_listing(runtime, allowed)}"
         )
 
 

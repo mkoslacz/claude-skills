@@ -335,9 +335,11 @@ facts before judgment. For `plumbrule_workspace`, use `references/managed-probe-
 for measurements, `references/full-measurements.md`. Test actual sandbox/host powers before launch;
 refuse source/Git/toolkit outputs. Host owns publication; terminal owners use this route
 and require admission before publication.
-`tools/protected_runtime_record.py --dispatch-calls <calls.json>` copies that binding into a
-`direct-protected-admission-v2` record, and `--validate <record> --root <target>` re-reads every
-source row at `expected_base`, refusing a stale byte count or digest; a
+`tools/protected_runtime_record.py --dispatch-calls <calls.json> --launch-context
+<launch-context.json>` copies that binding into a `direct-protected-admission-v2` record floored by
+that same launch context; without the flag a Claude pair meets only the runtime floor, and a Codex
+run needs it or a `--dispatch-calls` row carrying `catalogue`. `--validate <record> --root
+<target>` re-reads every source row at `expected_base`, refusing a stale byte count or digest; a
 `direct-protected-admission-v1` record stays readable as `legacy-native-opaque` and gains no
 binding claim. The runtime's own stored message is ciphertext to this toolkit: no plaintext is
 reconstructed from it.
@@ -425,7 +427,9 @@ session, or in the other runtime, reads each side with that runtime's own adapte
 | Codex | `$CODEX_HOME/sessions/<YYYY>/<MM>/<DD>/rollout-*-<threadId>.jsonl`: every coordinate sits under `payload`, never at the top level â€” the `session_meta` record's `payload.session_id` is the run id, and a `turn_context` record's `payload.collaboration_mode.settings.model` (also mirrored at `payload.model`) and `payload.effort` are the accepted pair, with that record's `timestamp` the issue instant. | The same rollout JSONL's last `event_msg` whose `payload.type` is `task_complete` or `turn_aborted`; `turn_aborted` marks a writer that did not complete. A rollout is one session, so its `payload.session_id` is also the writer identity and the `session_meta` record's `timestamp` carries join time. |
 
 Launch the fresh verifier with explicit model and effort selectors accepted by that launch call, and
-retain its launch receipt. Pass both even where the call makes them optional. A configuration
+retain its launch receipt. Pass both even where the call makes them optional. A Claude launch
+passes the family alias plus an explicit listed effort; the listed version is the family minimum,
+and admission floors the native record's canonical ID. A configuration
 default, inherited session setting, implementation rung,
 or prose assertion never proves either verifier coordinate. If the runtime cannot expose the accepted
 model, effort, receipt, writer set, or any equality/timing/HEAD fact, the report is `BLOCKED` before
@@ -865,8 +869,8 @@ shared-directory path below or move the card into its own guide execution wave â
 This advisory names models. Step 2's enumerated values always win: use the strongest match,
 record degradation; revisit on new families.
 
-Opus 5.5 needs client v2.1.280+. Use its ID below or pin
-`ANTHROPIC_DEFAULT_OPUS_MODEL`; check the `opus` alias and native record against it.
+Opus 5.5 needs client v2.1.280+. Pass the `opus` alias or pin
+`ANTHROPIC_DEFAULT_OPUS_MODEL`; the native record must meet its ID below.
 Admission/mismatch rules apply. Explicit table efforts override the API default, `medium`.
 
 | Tier | Claude family ($/MTok in/out) | GPT-6 family ($/MTok in/out) |

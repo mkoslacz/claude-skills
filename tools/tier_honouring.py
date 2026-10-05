@@ -585,6 +585,22 @@ def _effortless(model: str) -> bool:
     return advisory_model_takes_no_effort(model)
 
 
+def _honours(declared: DeclaredResolution, record: LaunchRecord) -> bool:
+    """The launched pair keeps the declared effort and meets the declared model.
+
+    A declared model is its family minimum, read by the advisory column's one
+    family/version reader: the same id or a newer release of its family agrees.
+    """
+
+    from tools.launch_preconditions import model_at_or_above
+
+    return (
+        record.effort == declared.effort
+        and record.model is not None
+        and model_at_or_above(record.model, declared.model)
+    )
+
+
 def _declared_effort(entry: Mapping[str, Any], model: str, where: str) -> str | None:
     """A declared effort, or ``None`` stated for a model that takes none."""
 
@@ -961,7 +977,7 @@ def compare(
                     f"{record.label}: declared resolution is not earlier than the "
                     "launch it describes"
                 )
-            elif (declared.model, declared.effort) != (record.model, record.effort):
+            elif not _honours(declared, record):
                 row.verdict = MISMATCH
                 notes.append(
                     f"declared model={declared.model} effort={declared.effort}, "

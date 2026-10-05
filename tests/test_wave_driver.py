@@ -22,6 +22,7 @@ delegates reddens here.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -717,6 +718,76 @@ class EconomyCardWaveTests(GitFixture):
                     (2, "", expected),
                     self.prepare_economy(f"refused-{len(flag)}", "--alternative", flag),
                 )
+
+
+class FamilyMinimumPairTests(GitFixture):
+    """OP-01: a listed Claude model is its family minimum for an operator pair.
+
+    `claude-sonnet-5-6`, `claude-opus-5-6` and `claude-opus-6` are not yet
+    released (B-05): each is placed with no edit to any file, fixture or table.
+    """
+
+    def test_a_newer_release_sits_on_its_listed_minimums_rungs(self) -> None:
+        listed = subject._pair_rungs(ROOT, "claude-opus-5-5", "max")
+        self.assertEqual(listed, [(tier_honouring.TIER_WORDS.index("high"), 0)])
+        for model in ("claude-opus-5-6", "claude-opus-6"):
+            with self.subTest(model=model):
+                self.assertEqual(subject._pair_rungs(ROOT, model, "max"), listed)
+        self.assertEqual(subject._pair_rungs(ROOT, "claude-opus-5", "max"), [])
+
+    def test_the_operator_pair_admits_a_newer_release_and_refuses_the_rest(
+        self,
+    ) -> None:
+        self.assertEqual(
+            subject._operator_pair("claude-sonnet-5-6:xhigh=named", ROOT),
+            ("claude-sonnet-5-6", "xhigh", "named"),
+        )
+        for pair in ("sonnet:xhigh", "claude-sonnet-5:xhigh", "claude-sonnet-5-6:max"):
+            with self.subTest(pair=pair):
+                with self.assertRaises(subject.WaveDriverError) as refusal:
+                    subject._operator_pair(f"{pair}=named", ROOT)
+                self.assertEqual(
+                    str(refusal.exception),
+                    f"WAVE_DRIVER_TIER: {pair} is no combination the advisory "
+                    "Claude column lists",
+                )
+
+    def test_prepare_declares_a_newer_release_and_hands_the_harness_its_family(
+        self,
+    ) -> None:
+        code, out, err = drive(
+            "prepare",
+            GUIDE_PATH,
+            "1",
+            self.base,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--run-id",
+            "newer-release",
+            "--json",
+            "--operator-pair",
+            "claude-sonnet-5-6:xhigh=the newest Sonnet",
+        )
+        self.assertEqual(0, code, err)
+        prepared = json.loads(out)
+        self.assertEqual(
+            [("claude-sonnet-5-6", "xhigh", "sonnet")] * 2,
+            [(a["model"], a["effort"], a["alias"]) for a in prepared["agents"]],
+        )
+        declared = json.loads(
+            Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
+        )["agents"]
+        self.assertEqual(
+            [("claude-sonnet-5-6", "xhigh")] * 2,
+            [(entry["declared_model"], entry["declared_effort"]) for entry in declared],
+        )
+        honoured = EconomyCardWaveTests.honoured
+        self.assertEqual(
+            (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
+            honoured(self, prepared, "claude-sonnet-5-6", "xhigh"),
+        )
 
 
 class PrepareRendersOneBriefPerAgentTests(GitFixture):
@@ -1803,3 +1874,255 @@ class WriterTestScopeAdmissionTests(GitFixture):
             round_evidence.RoundEvidenceError, "requires writer_dispatch"
         ):
             round_evidence.read_calls(calls_path)
+
+
+class DecisionsSlotTests(GitFixture):
+    """`OP-04`: gate answers and approved criteria reach a writer through one slot.
+
+    `--decisions` renders them into a code-owned section the declaration
+    re-renders, so the bytes a writer reads are the bytes admission compared;
+    a hand-inserted section, a dropped or altered input, or a key outside the
+    selected cards is refused by name.
+    """
+
+    LINES = {
+        "IMPL-1": ["G-ALPHA: A (alpha-7f3a)"],
+        "IMPL-2": ["G-BETA: B (beta-7f3a)", "approved criterion two"],
+    }
+
+    def decisions(self, payload: object, name: str = "decisions.json") -> Path:
+        path = self.directory / name
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def prepare_with(
+        self, decisions: Path, *extra: str, run_id: str = "decided"
+    ) -> tuple[int, str, str]:
+        return drive(
+            "prepare",
+            GUIDE_PATH,
+            "1",
+            self.base,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--run-id",
+            run_id,
+            "--json",
+            "--decisions",
+            str(decisions),
+            *extra,
+        )
+
+    def validate(self, call: dict[str, Any]) -> None:
+        subject.validate_writer_call(self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, call)
+
+    def test_each_agent_is_rendered_only_its_own_lines_under_one_heading(
+        self,
+    ) -> None:
+        source = self.decisions(self.LINES)
+        code, out, err = self.prepare_with(source)
+        self.assertEqual(0, code, err)
+        prepared = json.loads(out)
+        # The real `round_evidence.py declare` admitted the decision-bearing bytes.
+        self.assertEqual(0, prepared["tier_resolution_exit"])
+        briefs = [
+            Path(agent["brief"]).read_text(encoding="utf-8")
+            for agent in prepared["agents"]
+        ]
+        self.assertEqual(
+            [
+                (
+                    brief.count("alpha-7f3a"),
+                    brief.count("beta-7f3a"),
+                    brief.count(subject.DECISIONS_HEADING),
+                    brief.count(subject.DECISIONS_PRECEDENCE),
+                )
+                for brief in briefs
+            ],
+            [(1, 0, 1, 1), (0, 1, 1, 1)],
+        )
+        self.assertEqual(
+            briefs[1].split(subject.DECISIONS_HEADING + "\n", 1)[1].split("\n\n")[0],
+            subject.DECISIONS_PRECEDENCE
+            + "\n- IMPL-2: G-BETA: B (beta-7f3a)\n- IMPL-2: approved criterion two",
+        )
+        run_dir = Path(prepared["run_dir"])
+        copy = run_dir / subject.DECISIONS_NAME
+        self.assertEqual(copy.read_bytes(), source.read_bytes())
+        calls = json.loads(Path(prepared["calls"]).read_text())
+        self.assertEqual(
+            [call["writer_dispatch"]["decisions"] for call in calls],
+            [
+                {
+                    "path": str(copy.resolve()),
+                    "sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                }
+            ]
+            * 2,
+        )
+        # `prepare` computes each brief's digest once: one per launch file.
+        for agent in prepared["agents"]:
+            digest = hashlib.sha256(Path(agent["brief"]).read_bytes()).hexdigest()
+            with self.subTest(agent=agent["name"]):
+                self.assertEqual(
+                    [
+                        (run_dir / name).read_text(encoding="utf-8").count(digest)
+                        for name in (
+                            subject.CALLS_NAME,
+                            subject.LAUNCH_INPUT_NAME,
+                            subject.LAUNCH_SCRIPT_NAME,
+                        )
+                    ],
+                    [1, 1, 1],
+                )
+
+    def test_an_agent_without_a_line_keeps_todays_bytes_and_dispatch_keys(
+        self,
+    ) -> None:
+        code, out, err = self.prepare_with(self.decisions({"IMPL-1": ["G: A"]}))
+        self.assertEqual(0, code, err)
+        calls = json.loads(Path(json.loads(out)["calls"]).read_text())
+        self.assertEqual(
+            [sorted(call["writer_dispatch"]) for call in calls],
+            [
+                ["base", "brief", "decisions", "test_scope"],
+                ["base", "brief", "test_scope"],
+            ],
+        )
+        # Admitted as a no-decision call: its bytes are today's render.
+        self.validate(calls[1])
+
+    def test_the_slot_sits_after_repair_feedback_and_before_the_cards(self) -> None:
+        feedback = self.root / "docs/impl-guides/verification.md"
+        feedback.write_text("# Independent feedback\n", encoding="utf-8")
+        agents = subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)
+
+        def render(
+            agent: subject.WaveAgent, decisions: dict[str, list[str]] | None = None
+        ) -> str:
+            return subject.render_brief(
+                guide_path=self.root / GUIDE_PATH,
+                guide=LAUNCHABLE_GUIDE,
+                wave=1,
+                base=self.base,
+                agent=agent,
+                prefix="PREFIX\n",
+                brief=self.directory / "brief.txt",
+                verification=feedback,
+                decisions=decisions,
+            )
+
+        decided = render(agents[1], {"IMPL-2": ["x"]})
+        order = [
+            decided.index(marker)
+            for marker in ("## Repair feedback", subject.DECISIONS_HEADING)
+        ]
+        order.append(decided.index("## Your cards"))
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(decided.count(subject.DECISIONS_HEADING), 1)
+        self.assertEqual(
+            decided.split(subject.DECISIONS_HEADING + "\n", 1)[1].split("\n\n")[0],
+            subject.DECISIONS_PRECEDENCE + "\n- IMPL-2: x",
+        )
+        self.assertEqual(render(agents[0], {"IMPL-2": ["x"]}), render(agents[0]))
+
+    def test_a_decision_bearing_call_without_or_beside_its_input_is_refused(
+        self,
+    ) -> None:
+        code, out, err = self.prepare_with(self.decisions(self.LINES))
+        self.assertEqual(0, code, err)
+        call = json.loads(Path(json.loads(out)["calls"]).read_text())[0]
+        self.validate(call)
+
+        def refused(mutate: Any) -> str:
+            mutated = json.loads(json.dumps(call))
+            mutate(mutated["writer_dispatch"])
+            with self.assertRaises(subject.WaveDriverError) as refusal:
+                self.validate(mutated)
+            return str(refusal.exception)
+
+        self.assertEqual(
+            refused(lambda dispatch: dispatch.pop("decisions")),
+            "WRITER_TEST_SCOPE: brief differs from generated instructions (prefix, "
+            "cards or suffix)",
+        )
+        self.assertEqual(
+            refused(lambda dispatch: dispatch.update(notes="x")),
+            "WRITER_TEST_SCOPE: missing or malformed writer_dispatch",
+        )
+        self.assertEqual(
+            refused(lambda dispatch: dispatch["decisions"].update(extra="x")),
+            "WRITER_TEST_SCOPE: malformed writer_dispatch decisions",
+        )
+        copy = Path(call["writer_dispatch"]["decisions"]["path"])
+        copy.write_text(json.dumps({"IMPL-1": ["a changed answer"]}), encoding="utf-8")
+        self.assertEqual(
+            refused(lambda dispatch: None),
+            f"WAVE_DRIVER_DECISIONS: {copy} differs from its recorded SHA-256",
+        )
+
+    def test_a_hand_inserted_section_in_a_no_decision_brief_is_refused(self) -> None:
+        record = self.prepare()
+        call = json.loads(Path(record["calls"]).read_text())[0]
+        brief = Path(call["writer_dispatch"]["brief"])
+        brief.write_text(
+            brief.read_text(encoding="utf-8").replace(
+                "## Your cards",
+                "## Operator decisions\n- IMPL-1: inserted by hand\n\n## Your cards",
+                1,
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaises(subject.WaveDriverError) as refusal:
+            self.validate(call)
+        self.assertEqual(
+            str(refusal.exception),
+            "WRITER_TEST_SCOPE: brief differs from generated instructions (prefix, "
+            "cards or suffix)",
+        )
+
+    def test_a_key_outside_the_selection_or_a_malformed_input_writes_nothing(
+        self,
+    ) -> None:
+        malformed = "must map to non-empty one-line strings"
+        cases: tuple[tuple[object, tuple[str, ...], str], ...] = (
+            (
+                {"IMPL-1": ["x"]},
+                ("--cards", "IMPL-2"),
+                "IMPL-1 is outside the selected cards IMPL-2",
+            ),
+            ({"IMPL-3": ["x"]}, (), "IMPL-3 is outside wave 1"),
+            # The wave is checked first, whatever the key order.
+            (
+                {"IMPL-1": ["x"], "IMPL-3": ["y"]},
+                ("--cards", "IMPL-2"),
+                "IMPL-3 is outside wave 1",
+            ),
+            ({"impl-1": ["x"]}, (), "impl-1 is outside wave 1"),
+            (["IMPL-1"], (), "is not a JSON object of card ids"),
+            ({"IMPL-1": "x"}, (), f"IMPL-1 {malformed}"),
+            ({"IMPL-1": []}, (), f"IMPL-1 {malformed}"),
+            ({"IMPL-1": [""]}, (), f"IMPL-1 {malformed}"),
+            ({"IMPL-1": ["   "]}, (), f"IMPL-1 {malformed}"),
+            ({"IMPL-1": [7]}, (), f"IMPL-1 {malformed}"),
+            ({"IMPL-1": ["one\ntwo"]}, (), f"IMPL-1 {malformed}"),
+        )
+        for index, (payload, extra, expected) in enumerate(cases):
+            with self.subTest(payload=payload, extra=extra):
+                code, out, err = self.prepare_with(
+                    self.decisions(payload, f"refused-{index}.json"),
+                    *extra,
+                    run_id=f"refused-{index}",
+                )
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("WAVE_DRIVER_DECISIONS: ", err)
+                self.assertIn(expected, err)
+                self.assertFalse((self.records_root / f"refused-{index}").exists())
+        unreadable = self.directory / "unreadable.json"
+        unreadable.write_text("{not json", encoding="utf-8")
+        code, _, err = self.prepare_with(unreadable, run_id="unreadable")
+        self.assertEqual(code, 2)
+        self.assertIn("is not UTF-8 JSON", err)
+        self.assertFalse(self.records_root.exists())

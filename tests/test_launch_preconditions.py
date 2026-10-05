@@ -246,6 +246,183 @@ class CodexPairResolverTests(unittest.TestCase):
                 )
 
 
+#: The nine identifiers the live Codex catalogue offered on 2026-10-05 (OP-06, E-61).
+LIVE_CODEX_IDS = (
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-reserve",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+    "gpt-5.5",
+    "codex-auto-review",
+)
+
+
+class CodexNewestLineReleaseTests(unittest.TestCase):
+    """OP-06: a calibrated Codex id is its line's minimum on both transports.
+
+    The newest offered release of the routed line at or above it is selected.
+    `gpt-6.1-sol`, `gpt-6.1-luna` and `gpt-7-astra` are not yet released (B-05).
+    """
+
+    NOT_OFFERED = (
+        "DELEGATED_PAIR_UNRESOLVED: advisory model 'gpt-6-sol' is not uniquely "
+        "present in model/list",
+        "DELEGATED_PAIR_UNRESOLVED: advisory model 'gpt-6-sol' has no accepted "
+        "effort on native transport",
+    )
+
+    @staticmethod
+    def catalogues(ids: tuple[str, ...]) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Today's shape of a CLI `model/list` and a native capabilities file."""
+
+        efforts = ["low", "high"]
+        cli = {
+            "data": [
+                {
+                    "model": model,
+                    "supportedReasoningEfforts": [
+                        {"reasoningEffort": effort} for effort in efforts
+                    ],
+                }
+                for model in ids
+            ],
+            "nextCursor": None,
+        }
+        native = {
+            "schema": "codex-native-capabilities-v1",
+            "models": {model: list(efforts) for model in ids},
+        }
+        return cli, native
+
+    def resolve(
+        self, tier: str, ids: tuple[str, ...], contract: str | None = None
+    ) -> tuple[str, str]:
+        """The id each transport selects at `tier/default`, or its named refusal."""
+
+        selected: list[str] = []
+        for transport, catalogue in zip(
+            ("cli", "native"), self.catalogues(ids), strict=True
+        ):
+            try:
+                model, effort = launch_preconditions.resolve_codex_pair(
+                    tier,
+                    "default",
+                    catalogue,
+                    transport=transport,
+                    contract=_live_contract() if contract is None else contract,
+                )
+            except launch_preconditions.DelegatedPairUnresolved as refusal:
+                selected.append(str(refusal))
+            else:
+                self.assertEqual(effort, "high", "the strongest accepted effort")
+                selected.append(model)
+        return selected[0], selected[1]
+
+    def test_the_newest_offered_release_of_the_routed_line_is_selected(self) -> None:
+        for tier, added, expected in (
+            ("high", "gpt-6.1-sol", "gpt-6.1-sol"),
+            ("standard", "gpt-6.1-luna", "gpt-6.1-luna"),
+            ("high", "gpt-6.9-sol", "gpt-6.9-sol"),
+        ):
+            with self.subTest(added=added):
+                self.assertEqual(
+                    self.resolve(tier, (*LIVE_CODEX_IDS, added)), (expected,) * 2
+                )
+        # Live today: `gpt-5.6-sol` beside `gpt-6-sol` is older, never selected.
+        self.assertEqual(self.resolve("high", LIVE_CODEX_IDS), ("gpt-6-sol",) * 2)
+
+    def test_the_resolver_selects_no_release_outside_the_line_or_below_it(
+        self,
+    ) -> None:
+        for label, ids in (
+            ("an older version", ("gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5")),
+            ("another line", ("gpt-7-terra", "gpt-6-luna", "codex-auto-review")),
+            ("outside the grammar", ("gpt-7-sol-mini", "gpt-reserve", "gpt-7.sol")),
+        ):
+            with self.subTest(never=label):
+                self.assertEqual(self.resolve("high", ids), self.NOT_OFFERED)
+        # A further token after the line is a variant, never the line's release.
+        self.assertEqual(
+            self.resolve("high", (*LIVE_CODEX_IDS, "gpt-7-sol-mini")),
+            ("gpt-6-sol",) * 2,
+        )
+        # A line the calibration lists no identifier for resolves nothing, even
+        # though the historical catalogue sentence names `gpt-5.6-terra`.
+        terra = _live_contract().replace("Luna at", "Terra at")
+        self.assertEqual(
+            self.resolve("economy", (*LIVE_CODEX_IDS, "gpt-7-terra"), terra),
+            (
+                "DELEGATED_PAIR_UNRESOLVED: delegated calibration names no unique "
+                "model for 'Terra'",
+            )
+            * 2,
+        )
+
+    def test_a_version_orders_numerically_component_by_component(self) -> None:
+        self.assertEqual(
+            self.resolve("high", (*LIVE_CODEX_IDS, "gpt-6.9-sol", "gpt-6.10-sol")),
+            ("gpt-6.10-sol",) * 2,
+        )
+        read = launch_preconditions.codex_line_version
+        ordered = ("gpt-5.6-sol", "gpt-6-sol", "gpt-6.1-sol", "gpt-7-sol")
+        self.assertEqual(
+            [read(model) for model in ordered],
+            [("sol", (5, 6)), ("sol", (6,)), ("sol", (6, 1)), ("sol", (7,))],
+        )
+        versions = [read(model)[1] for model in ordered]
+        self.assertEqual(versions, sorted(versions))
+        for model in ("gpt-7-sol-mini", "gpt-reserve", "gpt-5.5", "claude-opus-6"):
+            with self.subTest(model=model):
+                self.assertIsNone(read(model))
+
+    def test_the_protected_codex_floor_admits_only_the_newest_astra(self) -> None:
+        from tools import protected_codex
+
+        ids = (*LIVE_CODEX_IDS, "gpt-6.1-sol", "gpt-7-astra")
+        for transport, catalogue in zip(
+            ("cli", "native"), self.catalogues(ids), strict=True
+        ):
+            with self.subTest(transport=transport):
+                self.assertEqual(
+                    launch_preconditions.judgment_pairs_at_or_above(
+                        "codex",
+                        ("high", "promoted"),
+                        _live_contract(),
+                        catalogue=catalogue,
+                        transport=transport,
+                    ),
+                    [("gpt-7-astra", "high")],
+                )
+        catalogue = {
+            "runtime": {"version": "codex-cli 0.157.1"},
+            **self.catalogues(ids)[0],
+        }
+        metadata = {"protected_dispatch": {"envelope": {}}}
+        self.assertEqual(
+            protected_codex.protected_pair(metadata, catalogue, None, None),
+            ("gpt-7-astra", "high"),
+        )
+        for model in ("gpt-6-sol", "gpt-6.1-sol", "gpt-6-astra"):
+            with (
+                self.subTest(refused=model),
+                self.assertRaisesRegex(ValueError, "PROTECTED_REASONING_FLOOR: "),
+            ):
+                protected_codex.protected_pair(metadata, catalogue, model, "high")
+
+    def test_the_grants_and_the_judgment_ladder_stay_the_tables_own(self) -> None:
+        self.assertEqual(
+            launch_preconditions.codex_grant_models(),
+            ("gpt-6-astra", "gpt-6-sol", "gpt-6-luna"),
+        )
+        self.assertEqual(
+            launch_preconditions.resolve_judgment_route("codex", "high", "default"),
+            ("high", "promoted"),
+        )
+
+
 # --- the cardless rung ---------------------------------------------------------------
 #
 # Defect C (2026-09-28): three read-only Asystent evidence helpers were launched as
@@ -322,6 +499,84 @@ def _with_claude_cell(contract: str, tier: str, cell: str) -> str:
 
 def _alias(model: str) -> str:
     return model.split("-")[1]
+
+
+class ClaudeFamilyReaderTests(unittest.TestCase):
+    """OP-01: one family/version reader; a listed Claude model is a family minimum.
+
+    `claude-sonnet-5-6` and `claude-opus-6` are not-yet-released identifiers (B-05):
+    they are placed with no edit to any file, fixture or table.
+    """
+
+    def test_the_reader_parses_the_grammar_and_nothing_else(self) -> None:
+        reader = launch_preconditions.claude_model
+        for model, expected in (
+            ("claude-sonnet-4-20250514", ("sonnet", (4, 0), "20250514")),
+            ("claude-haiku-4-5-20251001", ("haiku", (4, 5), "20251001")),
+            ("claude-opus-6", ("opus", (6, 0), None)),
+            ("claude-opus-5-10", ("opus", (5, 10), None)),
+        ):
+            with self.subTest(model=model):
+                self.assertEqual(reader(model), expected)
+        for model in (
+            "sonnet",
+            "gpt-6-sol",
+            "claude-3-5-sonnet-20241022",
+            "claude-sonnet-5-5[1m]",
+            "claude-opus-5-5-mini",
+            "Claude-opus-5-5",
+        ):
+            with self.subTest(model=model):
+                self.assertIsNone(reader(model))
+
+    def test_a_model_meets_its_family_minimum_at_an_equal_or_newer_version(
+        self,
+    ) -> None:
+        meets = launch_preconditions.model_at_or_above
+        for model, minimum, expected in (
+            ("claude-sonnet-5-6", "claude-sonnet-5-5", True),
+            ("claude-opus-6", "claude-opus-5-5", True),
+            ("claude-opus-5-10", "claude-opus-5-9", True),
+            ("claude-haiku-4-5", "claude-haiku-4-5-20251001", True),
+            ("claude-sonnet-5", "claude-sonnet-5-5", False),
+            ("claude-sonnet-4-20250514", "claude-sonnet-4-6", False),
+            ("claude-opus-5-5", "claude-sonnet-5-5", False),
+            ("sonnet", "claude-sonnet-5-5", False),
+            ("claude-sonnet-5-5[1m]", "claude-sonnet-5-5", False),
+            ("gpt-6-sol", "gpt-6-sol", True),
+            ("gpt-6.1-sol", "gpt-6-sol", False),
+        ):
+            with self.subTest(model=model, minimum=minimum):
+                self.assertIs(meets(model, minimum), expected)
+
+    def test_the_cardless_rung_places_a_newer_release_where_its_minimum_sits(
+        self,
+    ) -> None:
+        from tools import tier_honouring
+
+        column = launch_preconditions.advisory_claude_column(_live_contract())
+        rungs = launch_preconditions._calibrated_rungs
+        listed = rungs(
+            column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5-5", "xhigh"
+        )
+        self.assertEqual(listed, ["standard/default"])
+        self.assertEqual(
+            rungs(column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5-6", "xhigh"),
+            listed,
+        )
+        self.assertEqual(
+            rungs(column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5", "xhigh"), []
+        )
+        self.assertEqual(
+            rungs(column, tier_honouring.PROFILE_WORDS, "claude-opus-6", "max"),
+            ["high/default"],
+        )
+
+    def test_a_newer_release_of_an_effortless_arm_takes_no_effort(self) -> None:
+        effortless = launch_preconditions.advisory_model_takes_no_effort
+        self.assertTrue(effortless("claude-haiku-4-6"))
+        self.assertFalse(effortless("claude-haiku-4"))
+        self.assertFalse(effortless("claude-opus-6"))
 
 
 class IndependentJudgmentRouteTests(unittest.TestCase):
@@ -702,7 +957,7 @@ class CardlessRungTests(unittest.TestCase):
             (
                 authority,
                 {"model": model, "effort": effort},
-                {"model": model, "effort": effort},
+                {"model": _alias(model), "effort": effort},
             ),
         )
         # A model-only call at the session's own effort lands on the same rung: no uplift.
@@ -848,7 +1103,7 @@ class CardlessRungTests(unittest.TestCase):
                             variant,
                             when,
                             {"model": model, "effort": effort},
-                            model if authority == "final" else _alias(model),
+                            _alias(model),
                         ),
                     )
         self.assertEqual(
@@ -1277,14 +1532,18 @@ class CardlessRungTests(unittest.TestCase):
             "semantic review", "model,effort", "--session-effort", "max"
         )
         self.assertEqual(low, high)
-        self.assertEqual(low["arguments"]["model"], "claude-opus-5-5")
-        self.assertEqual(low["arguments"]["effort"], "xhigh")
+        # OP-03 (G-RUNG b): the family alias, so the harness runs the newest release;
+        # `resolved` keeps the listed id that protected admission reads as a minimum.
+        self.assertEqual(low["arguments"], {"model": "opus", "effort": "xhigh"})
+        self.assertEqual(
+            low["resolved"], {"model": "claude-opus-5-5", "effort": "xhigh"}
+        )
 
     def test_model_only_judgment_uses_agent_alias_without_lowering_its_effort(
         self,
     ) -> None:
         # Claude Code 2.1.283 AgentInput.model is an alias enum; Workflow's
-        # effort-carrying agent() accepts a full model identifier instead.
+        # effort-carrying agent() is handed the same alias plus the effort (OP-03).
         model, effort = _claude_combination(_live_contract(), "standard", 1)
         for task_class, variant in (
             ("planning", ("--variant", "default")),
@@ -1301,7 +1560,10 @@ class CardlessRungTests(unittest.TestCase):
                 self.assertEqual(record["inherited_effort"], effort)
                 self.assertEqual(record["actual_equals"], ["standard/promoted"])
                 workflow = self.resolve(task_class, "model,effort", *variant)
-                self.assertEqual(workflow["arguments"], record["resolved"])
+                self.assertEqual(
+                    workflow["arguments"], {"model": "opus", "effort": effort}
+                )
+                self.assertEqual(workflow["resolved"], record["resolved"])
                 for extra in ((), ("--accept-uplift", "cheaper")):
                     with self.subTest(extra=extra):
                         self.assertEqual(

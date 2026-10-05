@@ -46,11 +46,11 @@ import subprocess
 import sys
 import tempfile
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 
 if __package__ in {None, ""}:  # `python3 tools/launch_preconditions.py`
@@ -76,6 +76,7 @@ _JUDGMENT_ROUTING_SECTION = re.compile(
 )
 _MODEL_AT_EFFORT = re.compile(r"^\s*([A-Z][A-Za-z0-9.-]*)\s+at\b")
 _CALIBRATION_MODEL_ID = re.compile(r"`(gpt-[A-Za-z0-9.-]+)`")
+_CODEX_MODEL_ID = re.compile(r"gpt-(\d+(?:\.\d+)*)-([a-z]+)")
 
 RUNTIME_EXECUTION_CONTRACT = (
     Path(__file__).resolve().parents[1] / "references/runtime-execution.md"
@@ -344,6 +345,43 @@ def _calibration_model_id(contract: str, family_prefix: str, display_name: str) 
     return matches[0]
 
 
+def codex_line_version(model: str) -> tuple[str, tuple[int, ...]] | None:
+    """Read `gpt-<version>-<line>` as its line and numeric version, or ``None``.
+
+    The version is dotted and orders by component (`5.6` < `6` < `6.1` < `7`);
+    exactly one line token follows it, so `gpt-7-sol-mini`, `gpt-reserve` and
+    `gpt-5.5` are releases of no line. Separate from the Claude reader.
+    """
+
+    match = _CODEX_MODEL_ID.fullmatch(model)
+    if match is None:
+        return None
+    version, line = match.groups()
+    return line, tuple(int(part) for part in version.split("."))
+
+
+def _newest_offered(minimum: str, offered: Iterable[object]) -> str:
+    """The highest-version offered release of *minimum*'s line at or above it.
+
+    *minimum* is the identifier the calibration binds the routed line to. With
+    no offered release qualifying, it is returned unchanged, so the caller's
+    exact lookup keeps its named refusal; an unreadable minimum is only itself.
+    """
+
+    floor = codex_line_version(minimum)
+    if floor is None:
+        return minimum
+    releases = [
+        (release[1], model)
+        for model in offered
+        if isinstance(model, str)
+        and (release := codex_line_version(model)) is not None
+        and release[0] == floor[0]
+        and release[1] >= floor[1]
+    ]
+    return max(releases)[1] if releases else minimum
+
+
 def _advisory_codex_routes(contract: str) -> dict[str, tuple[str, ...]]:
     """Read tier/model arms from the advisory table's named GPT family column."""
 
@@ -420,6 +458,12 @@ _CLAUDE_ARM = re.compile(r"([A-Z][A-Za-z]*)\s+(\d[\d.]*)")
 _CLAUDE_ARM_EFFORTS = re.compile(r"\s+at\s+(`[a-z]+`(?:/`[a-z]+`)*)")
 _CLAUDE_ALTERNATIVE = re.compile(r"\s+(?:—\s+)?or\s+(?=[A-Z])")
 _BACKTICKED = re.compile(r"`([^`]+)`")
+#: A dated snapshot (`-20251001`): an 8-digit final component, never a minor
+#: version, and it orders nothing. `_claude_arm` and `claude_model` share it.
+_CLAUDE_SNAPSHOT = r"-(\d{8})"
+_CLAUDE_MODEL_ID = re.compile(
+    rf"claude-([a-z]+)-(\d+)(?:-(?!\d{{8}}\Z)(\d+))?(?:{_CLAUDE_SNAPSHOT})?"
+)
 
 
 class AdvisoryTableError(ValueError):
@@ -463,7 +507,7 @@ def _claude_arm(text: str) -> ClaudeArm | None:
     if len(named) > 1 or (
         named
         and named[0] != model
-        and re.fullmatch(re.escape(model) + r"-\d{8}", named[0]) is None
+        and re.fullmatch(re.escape(model) + _CLAUDE_SNAPSHOT, named[0]) is None
     ):
         return None
     if named:
@@ -530,6 +574,49 @@ def advisory_claude_column(contract: str) -> dict[str, tuple[ClaudeRung, ...]]:
     return tiers
 
 
+class ClaudeModel(NamedTuple):
+    """A canonical Claude identifier read as its family, version and snapshot."""
+
+    family: str
+    version: tuple[int, int]
+    snapshot: str | None
+
+
+def claude_model(model: str) -> ClaudeModel | None:
+    """Read `claude-<line>-<major>[-<minor>][-<YYYYMMDD>]`, or ``None``.
+
+    The family is the line token; the version is ``(major, minor)`` as integers,
+    a missing minor reading 0; an 8-digit tail is the snapshot. Anything else --
+    an alias, `claude-3-5-sonnet-…`, a Codex id, a suffixed id -- has no identity.
+    """
+
+    match = _CLAUDE_MODEL_ID.fullmatch(model)
+    if match is None:
+        return None
+    family, major, minor, snapshot = match.groups()
+    return ClaudeModel(family, (int(major), int(minor or 0)), snapshot)
+
+
+def model_at_or_above(model: str, minimum: str) -> bool:
+    """Whether *model* meets a listed or declared *minimum* as its family minimum.
+
+    The one predicate every Claude agreement site reads: the identical string,
+    or a `claude_model` release of the same family at an equal or newer version.
+    A string outside that grammar agrees only when exactly equal, so a Codex
+    model or a fixture name keeps exact comparison; the effort stays the caller's.
+    """
+
+    if model == minimum:
+        return True
+    launched, listed = claude_model(model), claude_model(minimum)
+    return (
+        launched is not None
+        and listed is not None
+        and launched.family == listed.family
+        and launched.version >= listed.version
+    )
+
+
 def codex_grant_models() -> tuple[str, ...]:
     """Return the default plus every model named by the live advisory table."""
 
@@ -569,6 +656,8 @@ def resolve_codex_pair(
 
     ``contract`` is the runtime contract's text when the caller already holds
     it, so one resolution reads one table; omitted, the shipped file is read.
+    The calibrated identifier is its line's minimum: the newest release of that
+    line the catalogue offers at or above it is selected (`codex_line_version`).
     """
 
     if contract is None:
@@ -599,6 +688,8 @@ def resolve_codex_pair(
                 "native tool catalogue required; model/list is not native evidence"
             )
         models = catalogue.get("models")
+        if isinstance(models, Mapping):
+            model = _newest_offered(model, models)
         efforts = models.get(model) if isinstance(models, Mapping) else None
         if (
             not isinstance(efforts, list)
@@ -621,6 +712,7 @@ def resolve_codex_pair(
     rows = result.get("data")
     if not isinstance(rows, list) or any(not isinstance(row, Mapping) for row in rows):
         raise _delegated_pair_unresolved("model/list is unreadable")
+    model = _newest_offered(model, (row.get("model") for row in rows))
     matches = [row for row in rows if row.get("model") == model]
     if len(matches) != 1:
         raise _delegated_pair_unresolved(
@@ -657,6 +749,10 @@ def judgment_pairs_at_or_above(
     ``resolve_codex_pair`` resolves against the live ``catalogue``. A Codex rung the
     catalogue cannot offer adds nothing, so the caller sees an empty set and refuses
     naming the floor; any other failure propagates under its own name.
+
+    Each Claude pair is a listed family minimum: a caller admits a model through
+    `model_at_or_above` and an effort by equality, never by membership, so a
+    newer release of a listed family needs no table edit and no second parser.
     """
 
     runtime = "claude-code" if runtime == "claude" else runtime
@@ -2127,8 +2223,9 @@ def advisory_model_takes_no_effort(model: str, contract: str | None = None) -> b
     """Whether the advisory Claude column lists *model* only as taking no effort.
 
     The table's own mark is the only source, never a model list written here: a
-    model the column never names, or names with an effort anywhere, is not
-    effortless, so a missing effort on it stays missing information.
+    model no arm's family minimum covers, or covered by an arm with an effort
+    anywhere, is not effortless, so a missing effort on it stays missing
+    information. A newer release of an effortless arm is read as that arm.
     """
 
     try:
@@ -2145,7 +2242,7 @@ def advisory_model_takes_no_effort(model: str, contract: str | None = None) -> b
         for rungs in column.values()
         for alternatives in rungs
         for arm in alternatives
-        if arm is not None and arm.model == model
+        if arm is not None and model_at_or_above(model, arm.model)
     ]
     return bool(arms) and all(not arm.efforts for arm in arms)
 
@@ -2349,14 +2446,19 @@ def _calibrated_rungs(
     model: str,
     effort: str,
 ) -> list[str]:
-    """Every `tier/profile` rung listing `(model, effort)` among its combinations."""
+    """Every `tier/profile` rung listing `(model, effort)` among its combinations.
+
+    A listed model is its family minimum, so a newer release is placed where it is.
+    """
 
     return [
         f"{tier}/{profile}"
         for tier, rungs in column.items()
         for profile, alternatives in zip(profiles, rungs, strict=False)
         if any(
-            arm is not None and arm.model == model and effort in arm.efforts
+            arm is not None
+            and model_at_or_above(model, arm.model)
+            and effort in arm.efforts
             for arm in alternatives
         )
     ]
@@ -2527,11 +2629,11 @@ def resolve_cardless_rung(
             f"{arm.model!r} is not a canonical Claude runtime identifier",
         ) from error
     carries_effort = selectors == "model,effort"
-    # Workflow can bind the exact model and effort for protected admission.
-    # Model-only Agent accepts tier aliases; its inherited effort is checked below.
-    arguments = {
-        "model": arm.model if authority == "final" and carries_effort else alias
-    }
+    # Every call is handed the family alias, which the harness resolves to the
+    # newest release; `resolved` keeps the listed id, the family minimum protected
+    # admission floors the native record against. A model-only call's inherited
+    # effort is checked below.
+    arguments = {"model": alias}
     if arm.effort is not None and carries_effort:
         arguments["effort"] = arm.effort
     record: dict[str, Any] = {

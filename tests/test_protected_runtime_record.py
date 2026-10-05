@@ -51,6 +51,7 @@ from tools.protected_runtime_record import (
     _admit_judgment_pair,
     _cli,
     _NativeRecordAdapter,
+    _require_judgment_floor,
     canonical_json,
     dispatch_binding_status,
     emit_record,
@@ -549,6 +550,17 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             high.insert(0, "/".join(str(part) for part in standard_promoted))
         return ", ".join(high)
 
+    def claude_minimums(self, floor: str) -> str:
+        """A Claude refusal's listing: each listed pair read as a family minimum."""
+
+        return (
+            f"the family minimums {self.claude_allowed(floor)}, or a newer release "
+            "of the same family at that effort"
+        )
+
+    def claude_below_floor(self, floor: str, pair: str) -> str:
+        return self.below_floor(floor, pair, self.claude_minimums(floor))
+
     def judged_context(self, **envelope: str) -> dict[str, object]:
         return {
             "execution_runtime": "claude-code",
@@ -778,9 +790,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             inventory,
             launches,
             "accepted_effort",
-            self.below_floor(
-                "high/default", "claude-opus-5-5/xhigh", self.claude_allowed("high")
-            ),
+            self.claude_below_floor("high/default", "claude-opus-5-5/xhigh"),
         )
         self.assertEqual([], launches)
         call["selectors"]["effort"] = "max"
@@ -822,9 +832,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             inventory,
             launches,
             "accepted_effort",
-            self.below_floor(
-                "high/default", "claude-opus-5-5/xhigh", self.claude_allowed("high")
-            ),
+            self.claude_below_floor("high/default", "claude-opus-5-5/xhigh"),
         )
 
     def test_every_tier_field_an_envelope_names_raises_the_floor(self) -> None:
@@ -842,9 +850,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             inventory,
             launches,
             "accepted_effort",
-            self.below_floor(
-                "high/default", "claude-opus-5-5/xhigh", self.claude_allowed("high")
-            ),
+            self.claude_below_floor("high/default", "claude-opus-5-5/xhigh"),
         )
         call["selectors"] = {"model": "claude-opus-5-5", "effort": "max"}
         with patch("tools.launch_preconditions.assert_verifier_readiness"):
@@ -986,7 +992,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     str(refusal.exception),
                     f"native verifier pair {model}/{effort} is below the protected "
                     "judgment floor standard/promoted: expected one of "
-                    + self.claude_allowed("standard/promoted"),
+                    + self.claude_minimums("standard/promoted"),
                 )
 
     def test_a_bare_codex_reproduction_applies_no_new_policy(self) -> None:
@@ -1142,7 +1148,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     str(refusal.exception),
                     "native verifier pair claude-opus-5-5/xhigh is below the "
                     "protected judgment floor high/default: expected one of "
-                    + self.claude_allowed("high/default"),
+                    + self.claude_minimums("high/default"),
                 )
             with self.subTest(envelope=envelope, minted="claude-opus-5-5/max"):
                 receipt = json.loads(
@@ -1234,6 +1240,98 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                             model, effort, judgment_context=context
                         ),
                     )
+
+    def test_a_newer_claude_release_meets_its_family_minimum_at_all_three_sites(
+        self,
+    ) -> None:
+        # OP-02: preflight, a new admission and the terminal owner's retained read
+        # admitted a Claude pair only by exact membership, so the first launch on a
+        # newer Opus or Fable blocked protected verification. A listed pair is now a
+        # family minimum at its own effort; `claude-opus-5-6`, `claude-fable-5-2` and
+        # `claude-opus-6` are not yet released (B-05).
+        from types import SimpleNamespace
+
+        from tools import terminal_owner
+
+        retained = SimpleNamespace(
+            terminal_package_context=SimpleNamespace(start_profile="default")
+        )
+
+        def sites(model: str, effort: str, envelope: dict[str, str]) -> tuple[Any, ...]:
+            context = {
+                "execution_runtime": "claude-code",
+                "protected_dispatch": {"envelope": envelope},
+            }
+            call = {
+                "runtime": "claude-code",
+                "selectors": {"model": model, "effort": effort},
+            }
+            return (
+                self.refusal_of(
+                    lambda: _require_judgment_floor(
+                        "claude-code", model, effort, context
+                    )
+                )
+                is None,
+                self.refusal_of(
+                    lambda: _admit_judgment_pair(call, context), JudgmentRefusal
+                )
+                is None,
+                terminal_owner._launched_pair_allowed(
+                    {"execution_runtime": "claude-code"}, retained, (model, effort)
+                ),
+            )
+
+        high = {"required_reasoning_tier": "high"}
+        for envelope, model, effort, expected in (
+            ({}, "claude-opus-5-5", "max", True),
+            ({}, "claude-opus-5-6", "max", True),
+            ({}, "claude-fable-5-2", "high", True),
+            ({}, "claude-opus-6", "max", True),
+            ({}, "claude-opus-5", "max", False),
+            ({}, "claude-fable-5", "xhigh", False),
+            ({}, "claude-sonnet-5-6", "xhigh", False),
+            ({}, "claude-opus-5-6", "low", False),
+            # Known counterexample: `xhigh` is Fable's effort at high/default.
+            (high, "claude-opus-5-6", "xhigh", False),
+            (high, "claude-fable-5-2", "xhigh", True),
+        ):
+            with self.subTest(envelope=envelope, pair=f"{model}/{effort}"):
+                self.assertEqual(sites(model, effort, envelope), (expected,) * 3)
+
+    def test_a_claude_floor_refusal_names_its_coordinate_and_the_family_minimums(
+        self,
+    ) -> None:
+        inventory = self.inventory()
+        call = inventory["launch_calls"][0]  # type: ignore[index]
+        launches: list[object] = []
+        for model, effort, coordinate in (
+            ("claude-opus-5-6", "low", "accepted_effort"),
+            ("claude-sonnet-5-6", "xhigh", "accepted_model"),
+        ):
+            with self.subTest(pair=f"{model}/{effort}"):
+                call["selectors"] = {"model": model, "effort": effort}
+                self.blocked(
+                    inventory,
+                    launches,
+                    coordinate,
+                    self.claude_below_floor("standard/promoted", f"{model}/{effort}"),
+                )
+        # The envelope pair stays exact: a newer native release is not its pair.
+        with self.assertRaises(ProtectedAdmissionError) as refusal:
+            self.claude_admission(
+                "claude-opus-5-6",
+                "max",
+                judgment_context={
+                    "protected_dispatch": {
+                        "envelope": {"model": "claude-opus-5-5", "effort": "max"}
+                    }
+                },
+            )
+        self.assertEqual(
+            str(refusal.exception),
+            "native verifier pair differs from its launch envelope pair",
+        )
 
     def test_a_new_admission_refuses_another_runtime_or_a_different_envelope_pair(
         self,
@@ -1395,7 +1493,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             opus = (
                 "BLOCKED: native verifier pair claude-opus-5-5/xhigh is below the "
                 "protected judgment floor high/default: expected one of "
-                + self.claude_allowed("high/default")
+                + self.claude_minimums("high/default")
             )
             for label, pair, context, expected in (
                 (
@@ -1439,6 +1537,18 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     ("claude", "claude-opus-5-5", "max"),
                     high_context,
                     (0, ""),
+                ),
+                (
+                    "a newer opus at max, high-judged context",
+                    ("claude", "claude-opus-5-6", "max"),
+                    high_context,
+                    (0, ""),
+                ),
+                (
+                    "a newer opus at xhigh, high-judged context",
+                    ("claude", "claude-opus-5-6", "xhigh"),
+                    high_context,
+                    (1, opus.replace("claude-opus-5-5/xhigh", "claude-opus-5-6/xhigh")),
                 ),
                 (
                     "accepted-model, high-judged context",
@@ -1541,6 +1651,12 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             runtime="claude-code",
             selectors="model,effort",
         )
+        # OP-03 (G-RUNG b): the rung hands the family alias and preflight admits it
+        # as the selector of a floor-listed family at a listed effort. Nothing
+        # translates it: a new admission floors the native canonical id instead.
+        self.assertEqual(
+            resolved["arguments"]["model"], resolved["resolved"]["model"].split("-")[1]
+        )
         inventory = self.inventory()
         call = inventory["launch_calls"][0]  # type: ignore[index]
         call["selectors"] = resolved["arguments"]
@@ -1550,18 +1666,93 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         )
         self.assertEqual(1, len(launches))
         effort = resolved["arguments"]["effort"]
-        call["selectors"] = {"model": "opus", "effort": effort}
+        for model in ("sonnet", "Opus", "mythos"):
+            with self.subTest(model=model):
+                call["selectors"] = {"model": model, "effort": effort}
+                self.blocked(
+                    inventory,
+                    launches,
+                    "accepted_model",
+                    self.claude_below_floor("standard/promoted", f"{model}/{effort}"),
+                )
+        call["selectors"] = {"model": "opus", "effort": "low"}
         self.blocked(
             inventory,
             launches,
-            "accepted_model",
-            self.below_floor(
-                "standard/promoted",
-                f"opus/{effort}",
-                self.claude_allowed("standard/promoted"),
-            ),
+            "accepted_effort",
+            self.claude_below_floor("standard/promoted", "opus/low"),
         )
         self.assertEqual(1, len(launches))
+
+    def test_a_floor_family_alias_selects_a_launch_but_is_never_a_native_model(
+        self,
+    ) -> None:
+        # OP-03: preflight admits the family token of a floor-listed arm at a listed
+        # effort, read off the listed canonical id; a new admission refuses that
+        # token as native evidence instead of passing it unjudged.
+        def preflight(model: str, effort: str) -> Exception | None:
+            call = {
+                "runtime": "claude-code",
+                "selectors": {"model": model, "effort": effort},
+            }
+            return self.refusal_of(
+                lambda: _admit_judgment_pair(
+                    call, {"execution_runtime": "claude-code"}
+                ),
+                JudgmentRefusal,
+            )
+
+        for model, effort in (("opus", "max"), ("fable", "xhigh")):
+            with self.subTest(admitted=f"{model}/{effort}"):
+                self.assertIsNone(preflight(model, effort))
+        for model, effort in (
+            ("sonnet", "xhigh"),
+            ("opus", "low"),
+            ("mythos", "xhigh"),
+            ("Opus", "max"),
+        ):
+            with self.subTest(refused=f"{model}/{effort}"):
+                self.assertIsInstance(preflight(model, effort), JudgmentRefusal)
+        with self.assertRaises(ProtectedAdmissionError) as refusal:
+            _require_judgment_floor("claude-code", "opus", "max", {})
+        self.assertEqual(
+            str(refusal.exception),
+            "native verifier model opus is a floor family's alias, not the canonical "
+            "identifier a Claude transcript records",
+        )
+        self.assertIsNone(
+            _require_judgment_floor("claude-code", "accepted-model", "high", {})
+        )
+        # Nothing translates an alias: an envelope naming the canonical pair refuses.
+        with self.assertRaises(JudgmentRefusal) as differs:
+            _admit_judgment_pair(
+                {
+                    "runtime": "claude-code",
+                    "selectors": {"model": "opus", "effort": "max"},
+                },
+                self.judged_context(model="claude-opus-5-5", effort="max"),
+            )
+        self.assertEqual(
+            str(differs.exception),
+            "protected judgment launch differs from envelope pair",
+        )
+
+    def test_an_alias_selected_launch_is_admitted_on_its_native_canonical_id(
+        self,
+    ) -> None:
+        # OP-03 integration: preflight is `ready` for the alias; a new admission under
+        # the same (runtime-floor) context then admits a newer native release and
+        # refuses an older one. `claude-opus-5-6` is not yet released (B-05).
+        inventory = self.inventory()
+        call = inventory["launch_calls"][0]  # type: ignore[index]
+        call["selectors"] = {"model": "opus", "effort": "max"}
+        self.assertEqual("ready", preflight_launch(inventory)["status"])
+        record = json.loads(
+            self.claude_admission("claude-opus-5-6", "max", judgment_context={})
+        )
+        self.assertEqual(record["verifier_resolved_model"], "claude-opus-5-6")
+        with self.assertRaises(ProtectedAdmissionError):
+            self.claude_admission("claude-opus-5", "max", judgment_context={})
 
     def test_the_preflight_cli_prints_a_judgment_refusal_as_a_blocked_handoff(
         self,
@@ -1587,10 +1778,8 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 (
                     "below-the-floor",
                     below,
-                    self.below_floor(
-                        "standard/promoted",
-                        "claude-sonnet-5-5/xhigh",
-                        self.claude_allowed("standard/promoted"),
+                    self.claude_below_floor(
+                        "standard/promoted", "claude-sonnet-5-5/xhigh"
                     ),
                 ),
             ):

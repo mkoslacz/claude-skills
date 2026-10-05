@@ -669,6 +669,26 @@ class NativeFlowTests(unittest.TestCase):
             "round evidence blocked: native collection cards differ from declared writer scope",
         )
 
+    def test_native_prepare_renders_decisions_that_start_native_admits(self) -> None:
+        # OP-04: the native route takes the same code-owned slot through
+        # `prepare --native-capabilities --decisions`, and the writer's startup
+        # admission hashes exactly the decision-bearing brief that was declared.
+        decisions = self.directory / "decisions.json"
+        decisions.write_text(json.dumps({"IMPL-2": ["G-NATIVE: A (probe-native)"]}))
+        self.prepare(extra=("--decisions", str(decisions)))
+        bearing = [c for c in self.calls if "decisions" in c["writer_dispatch"]]
+        self.assertEqual([call["agent"] for call in bearing], ["Agent 2"])
+        brief = Path(bearing[0]["writer_dispatch"]["brief"]).read_text()
+        self.assertEqual(
+            (
+                brief.count("probe-native"),
+                brief.count(wave_driver.DECISIONS_HEADING),
+                brief.count("## Mandatory HEAD precondition"),
+            ),
+            (1, 1, 1),
+        )
+        self.start_writer(bearing[0])
+
     def test_promotions_keep_existing_resolver(self) -> None:
         self.setup_guide(["standard", "high"], "promoted")
         self.prepare()

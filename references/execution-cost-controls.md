@@ -172,12 +172,15 @@ integrated tree, outside the writer's sandbox, and records their exit status in 
 implementation report. That status is integration evidence, never a verification verdict.
 The runner never widens a sandbox and never executes a pending check itself.
 
-Transported writer calls carry `writer_dispatch` (base, brief path, test scope). The public
+Transported writer calls carry `writer_dispatch` (base, brief path, test scope, plus an optional
+`decisions` member naming a decision-bearing agent's decisions input and its SHA-256). The public
 `round_evidence.py declare` path and Codex wave preflight regenerate the entire brief and
 compare the actual launch prompt, so an appended override, altered scope, stale prefix or
 later native wrapper refuses before admission. Native generated wrappers bind the exact
 brief SHA-256 and require the worker to refuse changed bytes. Regenerate briefs for later
-repairs; never append a second task/test suffix or author launch prompts by hand.
+repairs; never append a second task/test suffix or author launch prompts by hand. Operator
+gate answers and approved criteria reach a writer only through `--decisions` on `wave_driver.py
+prepare` or `codex_wave.py`, rendered into the brief's code-owned section; never insert them by hand.
 
 ## Retained-evidence publication
 

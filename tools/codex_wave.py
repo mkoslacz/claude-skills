@@ -289,6 +289,19 @@ def _cut_worktree(root: Path, destination: Path, base: str) -> None:
         raise CodexWaveError(f"CODEX_WAVE_WORKTREE_DIRTY: {destination}")
 
 
+def _read_decisions(
+    decisions: Path | None, guide_text: str, wave: int, cards: Sequence[str] | None
+) -> wave_driver.Decisions | None:
+    """`wave_driver`'s one decisions reader, refusing before anything is written."""
+
+    if decisions is None:
+        return None
+    try:
+        return wave_driver.read_decisions(decisions, guide_text, wave, cards)
+    except wave_driver.WaveDriverError as error:
+        raise CodexWaveError(str(error)) from error
+
+
 def _read_prompts(
     prompt_files: Sequence[Path],
     agents: Sequence[WaveAgent],
@@ -299,6 +312,7 @@ def _read_prompts(
     base: str,
     cards: Sequence[str] | None = None,
     verification: Path | None = None,
+    decisions: wave_driver.Decisions | None = None,
 ) -> tuple[str, ...]:
     if len(prompt_files) != len(agents):
         raise CodexWaveError(
@@ -321,7 +335,7 @@ def _read_prompts(
         call = {
             "agent": agent.plan.name,
             "writer_dispatch": wave_driver.writer_dispatch(
-                rendered_agents[agent.plan.name], path, base
+                rendered_agents[agent.plan.name], path, base, decisions
             ),
             "argv": ["--prompt", prompt],
         }
@@ -380,6 +394,7 @@ def prepare_wave(
     measurement_repairs: str | None = None,
     attempt_context: Path | None = None,
     execution_budget: Mapping[str, Any] | None = None,
+    decisions: Path | None = None,
 ) -> PreparedWave:
     """Cut N worktrees and declare N exact app-server calls before dispatch."""
 
@@ -390,6 +405,7 @@ def prepare_wave(
         root, guide, cards, verification, measurement_repairs, attempt_context
     )
     wave_agents = read_wave_agents(guide_text, wave, cards)
+    decided = _read_decisions(decisions, guide_text, wave, cards)
     from tools import inner_redispatch
 
     inner_redispatch.admit(
@@ -409,6 +425,7 @@ def prepare_wave(
         base=base,
         cards=cards,
         verification=root / verification if verification is not None else None,
+        decisions=decided,
     )
     if sandbox not in {"read-only", "workspace-write"}:
         raise CodexWaveError(f"CODEX_WAVE_SANDBOX: unsupported sandbox {sandbox!r}")
@@ -497,6 +514,7 @@ def prepare_wave(
                 ),
                 prompt_files[len(calls)],
                 base,
+                decided,
             ),
             "runtime": "codex",
             "record": str(record),
@@ -738,6 +756,7 @@ def execute_wave(
     execution_budget: Mapping[str, Any] | None = None,
     admission_collections: Sequence[Path] = (),
     skip_declarations: Sequence[str] = (),
+    decisions: Path | None = None,
 ) -> dict[str, Any]:
     """Read one catalogue, prepare the whole wave, launch it, and summarize it."""
 
@@ -783,6 +802,7 @@ def execute_wave(
         base=base,
         cards=cards,
         verification=root / verification if verification is not None else None,
+        decisions=_read_decisions(decisions, guide_text, wave, cards),
     )
     from tools import inner_redispatch
 
@@ -811,6 +831,7 @@ def execute_wave(
         measurement_repairs=measurement_repairs,
         attempt_context=attempt_context,
         execution_budget=execution_budget,
+        decisions=decisions,
     )
     outcomes = launch_wave(prepared, socket_path=path, timeout=timeout)
     return {
@@ -1385,6 +1406,11 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         help="whole repair-preflight result; --cards remain worker scope",
     )
+    parser.add_argument(
+        "--decisions",
+        type=Path,
+        help="the decisions input `wave_driver.py prepare --decisions` rendered",
+    )
     parser.add_argument("--output", type=Path)
     return parser
 
@@ -1582,6 +1608,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             else None,
             admission_collections=args.admission_collection,
             skip_declarations=args.skip,
+            decisions=args.decisions,
         )
         if args.output is not None:
             _write_json(args.output, result)

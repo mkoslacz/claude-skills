@@ -3619,3 +3619,156 @@ class WriterPromptRefusalTests(unittest.TestCase):
             )
         catalogue.assert_not_called()
         worktree.assert_not_called()
+
+
+class DecisionsPromptTests(unittest.TestCase):
+    """`OP-04`: `--decisions` reaches the Codex CLI route through one reader.
+
+    `wave_driver.read_decisions` validates the input and `validate_writer_call`
+    re-renders the decision-bearing brief, so the prompt is admitted with the
+    input and refused without it, and a key outside the selected cards is
+    refused by name before any worktree, record or declaration exists.
+    """
+
+    def decision_bearing(self, fixture: WaveFixture) -> Path:
+        decisions = fixture.directory / "decisions.json"
+        decisions.write_text(
+            json.dumps({"IMPL-1": ["G-CODEX: A (probe-codex)"]}), encoding="utf-8"
+        )
+        guide = fixture.guide.read_text(encoding="utf-8")
+        fixture.prompts[0].write_text(
+            wave_driver.render_brief(
+                guide_path=fixture.guide,
+                guide=guide,
+                wave=1,
+                base=fixture.base,
+                agent=wave_driver.read_wave_agents(guide, 1)[0],
+                prefix=context_packet.full_worker_prefix().decode("utf-8"),
+                brief=fixture.prompts[0],
+                decisions=wave_driver.read_decisions(decisions, guide, 1, None).lines,
+            ),
+            encoding="utf-8",
+        )
+        return decisions
+
+    def prepare(self, fixture: WaveFixture, **options: Any) -> subject.PreparedWave:
+        return subject.prepare_wave(
+            execution_budget=fixture.budget(),
+            root=fixture.root,
+            guide=fixture.guide,
+            wave=1,
+            base=fixture.base,
+            catalogue=model_catalogue_fixture(),
+            records=fixture.records,
+            worktrees=fixture.worktrees,
+            **options,
+        )
+
+    def test_a_decision_bearing_prompt_is_admitted_only_with_its_decisions(
+        self,
+    ) -> None:
+        fixture = WaveFixture(self)
+        decisions = self.decision_bearing(fixture)
+        with self.assertRaisesRegex(
+            subject.CodexWaveError, "WRITER_TEST_SCOPE: brief differs"
+        ):
+            self.prepare(fixture, prompt_files=fixture.prompts[:2])
+        self.assertFalse(fixture.records.exists())
+        self.assertFalse(fixture.worktrees.exists())
+        prepared = self.prepare(
+            fixture, prompt_files=fixture.prompts[:2], decisions=decisions
+        )
+        calls = round_evidence.read_calls(prepared.calls)
+        self.assertEqual(
+            [sorted(call["writer_dispatch"]) for call in calls],
+            [
+                ["base", "brief", "decisions", "test_scope"],
+                ["base", "brief", "test_scope"],
+            ],
+        )
+        self.assertEqual(
+            calls[0]["writer_dispatch"]["decisions"],
+            {
+                "path": str(decisions.resolve()),
+                "sha256": hashlib.sha256(decisions.read_bytes()).hexdigest(),
+            },
+        )
+        context = json.loads(prepared.agents[0].context.read_text(encoding="utf-8"))
+        self.assertEqual(context["writer_dispatch"], calls[0]["writer_dispatch"])
+        self.assertTrue(prepared.declaration.is_file())
+
+    def test_a_key_outside_the_selection_is_refused_before_anything_is_written(
+        self,
+    ) -> None:
+        fixture = WaveFixture(self)
+        outside = fixture.directory / "outside.json"
+        outside.write_text(json.dumps({"IMPL-2": ["x"]}), encoding="utf-8")
+        refusal = "WAVE_DRIVER_DECISIONS: IMPL-2 is outside the selected cards IMPL-1"
+        with self.assertRaisesRegex(subject.CodexWaveError, refusal):
+            self.prepare(
+                fixture,
+                prompt_files=fixture.prompts[:1],
+                cards=["IMPL-1"],
+                decisions=outside,
+            )
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            redirect_stdout(out),
+            redirect_stderr(err),
+            patch.object(subject, "read_live_catalogue") as catalogue,
+        ):
+            code = subject.main(
+                [
+                    "--guide",
+                    str(fixture.guide),
+                    "--wave",
+                    "1",
+                    "--base",
+                    fixture.base,
+                    "--root",
+                    str(fixture.root),
+                    "--records",
+                    str(fixture.records),
+                    "--worktrees",
+                    str(fixture.worktrees),
+                    "--prompt-file",
+                    str(fixture.prompts[0]),
+                    "--cards",
+                    "IMPL-1",
+                    "--skip",
+                    "admission=fixture has no prior writers",
+                    "--execution-budget",
+                    str(fixture.budget_path()),
+                    "--decisions",
+                    str(outside),
+                ]
+            )
+        self.assertEqual(
+            (code, out.getvalue(), err.getvalue()),
+            (1, "", f"codex wave blocked: {refusal}\n"),
+        )
+        catalogue.assert_not_called()
+        self.assertFalse(fixture.records.exists())
+        self.assertFalse(fixture.worktrees.exists())
+
+    def test_a_hand_inserted_section_is_refused_by_the_prompt_reader(self) -> None:
+        fixture = WaveFixture(self)
+        guide = fixture.guide.read_text(encoding="utf-8")
+        path = fixture.prompts[1]
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(
+                "## Your cards",
+                "## Operator decisions\n- IMPL-2: inserted by hand\n\n## Your cards",
+                1,
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(subject.CodexWaveError, "WRITER_TEST_SCOPE"):
+            subject._read_prompts(
+                fixture.prompts[:2],
+                subject.read_wave_agents(guide, 1),
+                guide=fixture.guide,
+                guide_text=guide,
+                wave=1,
+                base=fixture.base,
+            )

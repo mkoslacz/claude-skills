@@ -32,6 +32,7 @@ from tools.launch_preconditions import (
 from tools.protected_runtime_record import (
     ADAPTERS,
     _instant,
+    floor_efforts,
     produce_record,
     produce_runtime_cost_receipt,
 )
@@ -629,6 +630,14 @@ def _resolved_pair(metadata: dict[str, Any], machine: Any) -> tuple[str, str]:
     return arm.model, arm.effort
 
 
+def _floor_runtime(metadata: dict[str, Any]) -> str:
+    """The judgment ladder's name for a retained owner's execution runtime."""
+    family = round_evidence.registered_runtime(
+        metadata["execution_runtime"]
+    ).runtime_family
+    return "codex" if family == "codex" else "claude-code"
+
+
 def _launch_floor_pairs(
     metadata: dict[str, Any], machine: Any
 ) -> list[tuple[str, str]]:
@@ -641,16 +650,13 @@ def _launch_floor_pairs(
     """
     profile = machine.terminal_package_context.start_profile
     minimum = ("standard", profile) if profile == "promoted" else ("high", profile)
-    codex = (
-        round_evidence.registered_runtime(metadata["execution_runtime"]).runtime_family
-        == "codex"
-    )
+    runtime = _floor_runtime(metadata)
     return judgment_pairs_at_or_above(
-        "codex" if codex else "claude-code",
+        runtime,
         minimum,
         RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8"),
         catalogue=json.loads(Path(metadata["catalogue"]).read_text())
-        if codex
+        if runtime == "codex"
         else None,
     )
 
@@ -658,8 +664,13 @@ def _launch_floor_pairs(
 def _launched_pair_allowed(
     metadata: dict[str, Any], machine: Any, pair: tuple[str, str]
 ) -> bool:
-    """Read retained owners at their original floor, without applying new policy."""
-    return pair in _launch_floor_pairs(metadata, machine)
+    """Read retained owners at their original floor, without applying new policy.
+
+    Membership is admission's own `floor_efforts`: a Claude pair is a family minimum.
+    """
+    return pair[1] in floor_efforts(
+        _floor_runtime(metadata), pair[0], _launch_floor_pairs(metadata, machine)
+    )
 
 
 def _bootstrap_commands(request: dict[str, Any]) -> dict[str, str]:
