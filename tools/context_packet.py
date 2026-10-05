@@ -23,6 +23,10 @@ from typing import Any, NoReturn
 from markdown_it import MarkdownIt
 from markdown_it.common.utils import normalizeReference
 
+# Script mode puts only `tools/` on `sys.path`; the /impl-verify and hunt-brief routes import `tools.` lazily.
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 
 SCHEMA_VERSION = 1
 PROTOCOL_PATH = "references/worker-execution-protocol.md"

@@ -297,6 +297,15 @@ scratch inventory and execution, and require complete TAP summaries with every u
   harness patches `sys.argv` and redirects stderr/stdout through context managers so no state leaks
   into the next test; `wedged_git("diff", …)` is the companion that times out only named git
   subcommands and passes every other call through.
+- A `tools/*.py` CLI that a documented route starts as `python3 tools/<name>.py` and that imports
+  `tools.`, `references.` or `tests.` anywhere, a lazy import inside a function included, carries the
+  module-level `if __package__ in {None, ""}: sys.path.insert(0, str(Path(__file__).resolve().parents[1]))`
+  its siblings use. Script mode puts only `tools/` on `sys.path`. Measured on 2026-10-04:
+  `context_packet.py protected-payload` crashed with `No module named 'tools'` on every
+  `/impl-verify` instruction. Every test imported the module in-process, and a test imports `tools`
+  from the repository root, so no test could see it. A CLI's own regression test therefore runs the
+  script as a real subprocess, with the repository root filtered out of `PYTHONPATH`. On this host,
+  `~/.zshenv` resets `PYTHONPATH`, so a `zsh`-run reading ignores an exported value.
 - A gate whose input includes the round's own artifacts is measured with those artifacts staged,
   never only before they exist on disk: a content-level gate reads tracked Markdown, so an unstaged
   report is invisible to it and a defect inside the report itself would ship uncaught. Stage the

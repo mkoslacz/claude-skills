@@ -5,8 +5,10 @@ import copy
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -1048,6 +1050,81 @@ class LosslessContextPacketTests(unittest.TestCase):
         )
         self.assertEqual(prompt.read_bytes(), expected)
         self.assertEqual(json.loads(binding.read_text()), expected_binding)
+
+    def test_protected_payload_script_runs_an_impl_verify_instruction(self) -> None:
+        toolkit = Path(__file__).resolve().parents[1]
+        guide = "docs/impl-guides/p-impl-guide-20260101-1000.md"
+        first, second = (
+            f"{guide.removesuffix('.md')}-impl-report-20260101-{stamp}.md"
+            for stamp in ("1100", "1210")
+        )
+        self.write(guide, "# Guide\n")
+        self.write(first, f"# Report\n**Source:** `{guide}`, `none`\n")
+        self.write(second, f"# Report\n**Source:** `{guide}`, `{first}`\n")
+        self.git("add", "--", guide, first, second)
+        self.git("commit", "-qm", "chain")
+        base = self.git("rev-parse", "HEAD").stdout.strip()
+        external = tempfile.TemporaryDirectory()
+        self.addCleanup(external.cleanup)
+        prompt = Path(external.name) / "protected-prompt.txt"
+        # Script mode must find `tools` by itself: an inherited path to the toolkit
+        # root, or an empty entry beside a root cwd, would mask the missing insertion.
+        environment = dict(os.environ)
+        environment.pop("PYTHONPATH", None)
+        kept = [
+            entry
+            for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep)
+            if entry and (toolkit / entry).resolve() != toolkit
+        ]
+        if kept:
+            environment["PYTHONPATH"] = os.pathsep.join(kept)
+
+        def run(report: str) -> subprocess.CompletedProcess[str]:
+            context = Path(external.name) / "protected-context.json"
+            context.write_text(
+                json.dumps(
+                    {
+                        "protected_dispatch": {
+                            **self.protected_request(),
+                            "expected_base": base,
+                            "source_paths": [guide, report],
+                            "instruction": f"/impl-verify {guide} {report}",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return subprocess.run(
+                [
+                    sys.executable,
+                    str(toolkit / "tools" / "context_packet.py"),
+                    "protected-payload",
+                    "--context",
+                    str(context),
+                    "--output",
+                    str(prompt),
+                    "--binding-output",
+                    str(Path(external.name) / "protected-binding.json"),
+                ],
+                cwd=toolkit,
+                env=environment,
+                capture_output=True,
+                text=True,
+            )
+
+        admitted = run(first)
+        self.assertEqual(admitted.returncode, 0, admitted.stderr)
+        self.assertEqual(
+            prompt.read_bytes().splitlines()[-1],
+            f"/impl-verify {guide} {first}".encode(),
+        )
+        refused = run(second)
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        report = json.loads(refused.stdout)
+        self.assertEqual(report["decision"], "blocked")
+        self.assertEqual(
+            report["reasons"][0].split(":", 1)[0], "PROTECTED_CHAIN_HEAD_INVALID"
+        )
 
     def test_on_demand_dispatch_preserves_manifest_and_full_protocol(self) -> None:
         legacy = self.protected_request()
