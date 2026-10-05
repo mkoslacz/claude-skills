@@ -306,7 +306,7 @@ Its CLI, `python3 <resolved-toolkit>/tools/protected_runtime_record.py --preflig
 a malformed inventory exits 1. Write the inventory outside the checkout, one entry per callable launch:
 `{"launch_calls": [{"id": "workflow-agent", "selected": true, "runtime": "claude-code",
 "command": "agent(prompt, {label, phase, model, effort})",
-"parameters": {"model": "<resolved model>", "effort": "<resolved effort>"},
+"parameters": {"model": "<family's alias>", "effort": "<resolved effort>"},
 "proves": ["accepted_model", "accepted_effort", "no_history_run_id", "admitted_writer_owners",
 "writer_terminal_evidence"]}]}`; a call without both parameters is `blocked`.
 
