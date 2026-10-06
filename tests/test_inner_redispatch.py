@@ -976,6 +976,170 @@ class InnerRedispatchTests(RedispatchFixture):
             "admitted verification replan",
         )
 
+    def eff_replan(
+        self,
+        *,
+        mode: str = "closing",
+        findings: tuple[str, ...] = ("EFF-01",),
+        card_source: str = "EFF-01",
+    ) -> tuple[Path, str, str]:
+        """An EFF replan guide, its sole-Source outcome report, and a decoy.
+
+        Returns the committed guide, the report that is its Source and a second
+        closing report that is not.
+        """
+        audits = self.root / "docs" / "plumbrule" / "audits"
+        folder = self.root / "docs" / "plumbrule" / "impl-guides"
+        audits.mkdir(parents=True, exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True)
+        rows = "".join(
+            f"| {finding} | not read | med. | `docs/impl-guides/old.md#IV-02` | "
+            "`docs/impl-guides/old-guide.md#IMPL-1` | problem | repair |\n"
+            for finding in findings
+        )
+
+        def report(name: str, report_mode: str) -> str:
+            (audits / name).write_text(
+                "# Outcome Review\n\n## Review moment\n\n"
+                f"- **Source report:** `docs/impl-guides/old.md`\n- **Mode:** {report_mode}\n"
+                "- **Closing report:** `docs/impl-guides/old.md`\n\n## Findings\n\n"
+                "| ID | Class | Severity | Closed finding | Card | Problem | Recommendation |\n"
+                "|----|-------|----------|----------------|------|---------|----------------|\n"
+                + rows
+                + (
+                    "\n## Recovery evidence\n\nmeasured\n"
+                    if report_mode == "not-read-recovery"
+                    else ""
+                )
+            )
+            return f"docs/plumbrule/audits/{name}"
+
+        source = report("outcome-review-a-20261002-1403.md", mode)
+        decoy = report("outcome-review-b-20261003-1403.md", "closing")
+        card = (
+            "## Cards\n\n### IMPL-1: repair\n\n"
+            f"**Source:** `{source}#{card_source}`\n\n#### Scope\n- Files: `a.py`\n\n"
+        )
+        guide = folder / "eff-guide.md"
+        guide.write_text(
+            f"**Source:** `{source}`\n"
+            + self.guide.read_text().replace(
+                "## Execution plan", card + "## Execution plan"
+            )
+        )
+        (self.root / "cycle.md").write_text(
+            "# Cycle\n\n**First guide:** `docs/impl-guides/old-guide.md`\n"
+        )
+        self.commit()
+        return guide, source, decoy
+
+    def eff_admit(
+        self, guide: Path, feedback: str, *, reserve: bool = True
+    ) -> dict[str, object]:
+        return budget.admit(
+            root=self.root,
+            guide=guide,
+            wave=1,
+            agents=["Agent 1"],
+            request=self.request(feedback=feedback),
+            reserve=reserve,
+        )
+
+    def test_an_eff_replan_guides_first_pass_is_fed_by_its_closing_outcome_source(
+        self,
+    ) -> None:
+        guide, source, _ = self.eff_replan()
+        admitted = self.eff_admit(guide, source, reserve=False)
+        self.assertEqual((admitted["used"], admitted["reserved"]), (0, False))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        reserved = self.eff_admit(guide, source)
+        self.assertEqual((reserved["used"], reserved["reserved"]), (0, True))
+        # The reserved row is the pending cost append that later reads accept.
+        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        # A second planned dispatch of the same guide and feedback is the
+        # ordinary repeated-wave refusal, not a new allowance.
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "repeated planned work"
+        ):
+            self.eff_admit(guide, source)
+        # After its first verification the guide's own head feeds later passes.
+        own = guide.with_name("eff-guide-verify-report-20261006-1400.md")
+        own.write_text(
+            "**Source:** `docs/plumbrule/impl-guides/eff-guide.md`, "
+            "`docs/plumbrule/impl-guides/eff-guide-impl-report-20261006-1300.md`, `none`"
+            "\n\n## Card verification\n\n| Card | Status |\n|---|---|\n"
+            "| docs/plumbrule/impl-guides/eff-guide.md#IMPL-1 | partial |\n"
+        )
+        self.commit()
+        head = own.relative_to(self.root).as_posix()
+        self.assertEqual(self.eff_admit(guide, head, reserve=False)["used"], 0)
+
+    def test_an_eff_replan_guide_refuses_every_other_feedback(self) -> None:
+        exact = "INNER_REDISPATCH: feedback is not this guide's exact verification head"
+        restart = "another guide cannot restart this cycle"
+        cases = {
+            "scoped": ({"mode": "scoped"}, exact),
+            "recovery": ({"mode": "not-read-recovery"}, exact),
+            "no EFF finding": ({"findings": ("OP-01",), "card_source": "OP-01"}, exact),
+            "non-EFF card source": ({"card_source": "OP-01"}, exact),
+            "report with duplicate finding rows": (
+                {"findings": ("EFF-01", "EFF-01")},
+                exact,
+            ),
+            "guide Source is another report": ({"decoy": True}, exact),
+            "initial": ({"initial": True}, restart),
+        }
+        for name, (options, refusal) in cases.items():
+            with self.subTest(name):
+                options = dict(options)
+                decoy, initial = (
+                    options.pop("decoy", False),
+                    options.pop("initial", False),
+                )
+                guide, source, other = self.eff_replan(**options)
+                if decoy:
+                    guide.write_text(
+                        guide.read_text().replace(
+                            f"**Source:** `{source}`\n", f"**Source:** `{other}`\n", 1
+                        )
+                    )
+                    self.commit()
+                with self.assertRaisesRegex(budget.InnerRedispatchError, refusal):
+                    self.eff_admit(guide, "initial" if initial else source)
+                self.assertEqual(self.git("status", "--porcelain"), "")
+                self.assertEqual(budget.pending_records(self.root), ())
+
+    def test_declare_takes_an_eff_replan_guides_source_as_first_pass_feedback(
+        self,
+    ) -> None:
+        guide, source, decoy = self.eff_replan()
+        call = {
+            "agent": "Agent 1",
+            "runtime": "claude",
+            "record": "worker.jsonl",
+            "arguments": {"model": "claude-opus-5", "effort": "medium"},
+            "execution_budget": self.request(feedback=decoy),
+        }
+        outputs = tempfile.TemporaryDirectory()
+        self.addCleanup(outputs.cleanup)
+        refused = Path(outputs.name) / "refused.json"
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError, "feedback differs"
+        ):
+            round_evidence.declare(guide, 1, [call], refused)
+        self.assertFalse(refused.exists())
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        call["execution_budget"] = self.request(feedback=source)
+        output = Path(outputs.name) / "declaration.json"
+        declared = round_evidence.declare(guide, 1, [call], output)
+        self.assertEqual(declared["agents"][0]["agent"], "Agent 1")
+        self.assertTrue(output.exists())
+        self.assertEqual(
+            [row[:2] for row in budget._rows(self.ledger.read_text())],
+            [("docs/plumbrule/impl-guides/eff-guide.md", source)],
+        )
+        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+
     def test_pending_exception_rejects_unrelated_bytes_and_forged_ownership(
         self,
     ) -> None:

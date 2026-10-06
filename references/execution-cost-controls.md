@@ -22,7 +22,10 @@ Before dispatch, supply `execution_budget` in the existing call/context; both wa
 ```
 
 `feedback` is the execution feedback: `initial` before the First guide's first verification; a
-target-IV replan guide's first pass is fed by its replan source verification; any later pass by
+target-IV replan guide's first pass is fed by its replan source verification; an EFF replan
+guide's first pass, which has no verification yet, by its sole `**Source:**`, the committed
+`**Mode:** closing` outcome report whose `EFF-nn` findings are every card's source (neither
+`scoped` nor `not-read-recovery` qualifies); any later pass by
 this guide's own exact verification head admitted by repair-preflight. It is never the report's
 previous verification-chain head (`report-draft-preflight.md`). `kind` is `planned`, `hunt`, `repair`, or
 `integration`; extra cycles start at 1. The request is launch input, not a state store.

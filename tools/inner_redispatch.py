@@ -466,6 +466,44 @@ def _feedback_source(sources: Sequence[str], feedback: object) -> bool:
     )
 
 
+def eff_replan_feedback(root: Path, guide: str, guide_text: str, feedback: str) -> bool:
+    """Whether *feedback* is the committed closing outcome that feeds an EFF replan guide.
+
+    That guide's sole Source is a closing outcome report, not a verification
+    report, and every card sources an `EFF-nn` finding the report emits. The
+    report is never the guide's own head: a later pass is fed by the guide's own
+    verification, exactly as for any guide.
+    """
+    from tools import round_close
+    from tools.report_preflight import _guard
+
+    if not _feedback_source(
+        round_close.BACKTICKED.findall(round_close._field(guide_text, "Source") or ""),
+        feedback,
+    ):
+        return False
+    text = _git(root, "show", f"HEAD:{feedback}", optional=True)
+    try:
+        if round_close._unquoted(round_close._package_field(text, "Mode")) != "closing":
+            return False
+    except round_close.RoundCloseError:
+        return False
+    guard = _guard()
+    report, _ = guard._artifact_from_text(feedback, text)
+    planned_guide, _ = guard._artifact_from_text(guide, guide_text)
+    emitted = {
+        f"{report.ref_path}#{finding}"
+        for finding in report.findings
+        if re.fullmatch(r"EFF-\d+", finding)
+    }
+    planned = {
+        round_close.canonical_ref(source)
+        for card in planned_guide.cards
+        for source in card.sources
+    }
+    return not report.errors and bool(planned) and planned <= emitted
+
+
 def _is_ledger(text: str) -> bool:
     return (
         re.search(r"^# [^\n]*\bledger\b", text, re.MULTILINE | re.IGNORECASE)
@@ -591,9 +629,12 @@ def admit(
     from tools import round_close
 
     # A guide's own verification head feeds its later passes; a target-IV
-    # replan guide's first pass is fed by its replan source instead.
+    # replan guide's first pass is fed by its replan source instead, and an EFF
+    # replan guide's by its closing outcome source (no verification to check).
     own_head = False
-    if feedback != "initial":
+    if feedback != "initial" and not eff_replan_feedback(
+        root, guide_path, guide_text, feedback
+    ):
         feedback_text = _git(root, "show", f"HEAD:{feedback}")
         source = round_close.BACKTICKED.findall(
             round_close._field(feedback_text, "Source") or ""
@@ -988,7 +1029,7 @@ def _pending_row_owner(
             return False
     elif guide not in original or not _mutable_standalone_record(record, original):
         return False
-    if row[1] != "initial":
+    if row[1] != "initial" and not eff_replan_feedback(root, guide, source, row[1]):
         from tools.report_preflight import _guard
         from tools import round_close
 

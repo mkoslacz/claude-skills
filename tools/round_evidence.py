@@ -2980,15 +2980,29 @@ def declare(
             "declaration output must be new in an existing directory before budget reservation"
         )
     try:
-        budget_required = inner_redispatch.requires_budget(
-            inner_redispatch.read_guide_identity(guide)
-        )
+        identity = inner_redispatch.read_guide_identity(guide)
+        budget_required = inner_redispatch.requires_budget(identity)
     except inner_redispatch.InnerRedispatchError as error:
         raise RoundEvidenceError(str(error)) from error
     if budget_request is not None or budget_required:
         root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
-        if isinstance(budget_request, Mapping) and budget_request.get("feedback") != (
-            verification or "initial"
+        # An EFF replan guide's first pass has no verification: its closing
+        # outcome Source feeds it, and `admit` validates that report in full.
+        eff_first_pass = (
+            verification is None
+            and isinstance(budget_request, Mapping)
+            and isinstance(budget_request.get("feedback"), str)
+            and inner_redispatch.eff_replan_feedback(
+                root,
+                guide.resolve().relative_to(root).as_posix(),
+                identity,
+                budget_request["feedback"],
+            )
+        )
+        if (
+            isinstance(budget_request, Mapping)
+            and budget_request.get("feedback") != (verification or "initial")
+            and not eff_first_pass
         ):
             raise RoundEvidenceError(
                 "INNER_REDISPATCH: feedback differs from the admitted attempt"
