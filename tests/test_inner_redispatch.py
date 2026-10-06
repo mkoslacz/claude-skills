@@ -186,6 +186,36 @@ class InnerRedispatchTests(RedispatchFixture):
             "message": "user-1",
         }
 
+    def test_a_trailing_observation_correction_keeps_its_bytes_beside_a_new_row(
+        self,
+    ) -> None:
+        # `observation_correction` appends its block after the cost table; a later
+        # reservation lands inside the table and leaves that block byte-identical.
+        self.admit(self.request())
+        self.commit()
+        correction = (
+            "\n" + budget.CORRECTION_HEADING + '\n\n```json\n{"iteration": 1}\n```\n'
+        )
+        self.ledger.write_text(self.ledger.read_text() + correction)
+        self.commit()
+        table = self.ledger.read_text()[: -len(correction)]
+        admitted = self.admit(self.request("repair", 1))
+        rows = budget._rows(self.ledger.read_text())
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(
+            self.ledger.read_text(),
+            table.rstrip() + "\n| " + " | ".join(rows[1]) + " |\n" + correction,
+        )
+        self.assertEqual(admitted["event"]["id"], rows[1][-1])
+        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        self.commit()
+        self.ledger.write_text(self.ledger.read_text() + "\n## Other notes\n\nprose\n")
+        self.commit()
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "cost section must end the execution record"
+        ):
+            self.admit(self.request(), wave=2, agents=("Agent 2",))
+
     def test_operator_grant_adds_two_cycles_without_rewriting_spent_cost_or_guide(
         self,
     ) -> None:

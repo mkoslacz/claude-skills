@@ -26,6 +26,9 @@ if __package__ in {None, ""}:
 DEFAULT_LIMIT = 1
 HEADING = "## Internal dispatch cost"
 AMENDMENT_HEADING = "## Operator budget amendments"
+# `tools/observation_correction.py` appends this code-owned block after the cost table;
+# it is the only section allowed to follow it.
+CORRECTION_HEADING = "## Observation metadata correction"
 AMENDMENT_COLUMNS = (
     "Guide",
     "Feedback",
@@ -173,6 +176,35 @@ def _rows(text: str) -> list[tuple[str, ...]]:
     if len({row[7] for row in rows}) != len(rows):
         raise InnerRedispatchError("INNER_REDISPATCH: repeated dispatch identity")
     return rows
+
+
+def _cost_tail(text: str) -> str:
+    """The bytes after the cost table: empty, or only observation-correction appendices."""
+    if HEADING not in text:
+        return ""
+    body = text.split(HEADING, 1)[1]
+    start = body.find("\n## ")
+    if start == -1:
+        return ""
+    tail = body[start:]
+    if any(
+        line.startswith("## ") and line != CORRECTION_HEADING
+        for line in tail.splitlines()
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: cost section must end the execution record"
+        )
+    return tail
+
+
+def _with_rows(head: str, rows: str, original: str) -> str:
+    """`head` (through the table) plus new rows, then `original`'s tail and its gap unchanged."""
+    tail = _cost_tail(original)
+    text = head.rstrip() + "\n" + rows
+    if not tail:
+        return text
+    table = original[: len(original) - len(tail)]
+    return text + table[len(table.rstrip()) + 1 :] + tail
 
 
 def _digest(value: object) -> str:
@@ -944,17 +976,15 @@ def admit(
                     + " | ".join("---" for _ in COLUMNS)
                     + " |\n"
                 )
-            # The code-owned section is last so an append cannot escape its table.
-            if "\n## " in text.split(HEADING, 1)[1]:
-                raise InnerRedispatchError(
-                    "INNER_REDISPATCH: cost section must end the execution record"
-                )
+            # The row is appended inside the table; only a code-owned correction
+            # appendix may follow it, and it stays byte-identical.
+            updated = _with_rows(text[: len(text) - len(_cost_tail(text))], row, text)
             stream.seek(0)
-            stream.write(text.rstrip() + "\n" + row)
+            stream.write(updated)
             stream.truncate()
             stream.flush()
             _git(root, "add", "--", record)
-            if _git(root, "show", f":{record}") != text.rstrip() + "\n" + row:
+            if _git(root, "show", f":{record}") != updated:
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: reservation changed while staging; launch refused"
                 )
@@ -1102,6 +1132,8 @@ def pending_records(root: Path, *, writer_paths: Sequence[str] = ()) -> tuple[st
             prefix = original.split(HEADING, 1)[0].rstrip()
             if current.split(HEADING, 1)[0].rstrip() != prefix:
                 continue
+            if _cost_tail(current) != _cost_tail(original):
+                continue
             expected = (
                 prefix
                 + "\n\n"
@@ -1112,7 +1144,11 @@ def pending_records(root: Path, *, writer_paths: Sequence[str] = ()) -> tuple[st
                 + " | ".join("---" for _ in COLUMNS)
                 + " |\n"
             )
-            expected += "".join("| " + " | ".join(row) + " |\n" for row in after)
+            expected = _with_rows(
+                expected,
+                "".join("| " + " | ".join(row) + " |\n" for row in after),
+                original,
+            )
             if current != expected:
                 continue
             staged = _git(root, "ls-files", "--stage", "--", path).split()
