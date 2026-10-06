@@ -11,15 +11,16 @@ exactly the first queued effect batch, and every original row in it must be `not
 and C, mixed or partial batches, changed product scope, changed observables and unverified intervening
 product changes refuse this route. Continue ordinary effect planning when product work is required.
 
-A root's source may be only partially selected by the Goal, including not selected at all. The
-recovery guide must be the Goal's `First guide`, and every card source's path must itself be one of
-the Goal's `Source reports` — a card sourcing an outside report refuses. Per root,
-a closing outcome's Measurements must equal exactly that root's selected refs (its card sources), not
-every source finding, and verified-card coverage is likewise required only of the selected refs. A
-root whose source has an unselected finding must carry it, once, in its own `## Excluded from
-measurement` table (columns Finding, Reason, Evidence, both non-empty), disjoint from the selected
-refs; an absent section means the source is fully selected. A row naming another root's finding is
-that root's own accounting and changes no verdict.
+A root's source may be only partially selected by the Goal. The recovery guide must be the Goal's
+`First guide`, and the selected subset's source paths must equal the Goal's `Source reports` exactly —
+a card sourcing an outside report refuses, and so does a Goal root none of whose findings any card
+selects. Per root, a closing outcome's Measurements must equal exactly that root's selected refs (its
+card sources), not every source finding, and verified-card coverage is likewise required only of the
+selected refs. A root whose source has an unselected finding must carry it, once, in its own
+`## Excluded from measurement` table (columns Finding, Reason, Evidence, both non-empty), disjoint
+from the selected refs; an absent section means the source is fully selected. A row naming another
+Goal root's finding is that root's own accounting and changes no verdict; a row naming a report that
+is not one of the Goal's `Source reports` at all refuses.
 
 Admission binds the exact original report and EFF refs, clean conformance chain, measurement source
 commit, authentic native failed protected measurement, pinned relevant external repair, and actual

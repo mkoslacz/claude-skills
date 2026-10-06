@@ -580,6 +580,7 @@ def _source_subject(root: Path, spec: dict[str, Any], *, live: bool) -> dict[str
             piece.strip("` ")
             for piece in _field(goal_text, "Source reports").split(",")
         ]
+    goal_roots = {round_close.canonical_ref(r) for r in roots}
     outcomes = spec["outcomes"]
     _require(
         len(outcomes) == len(roots) and len(set(outcomes)) == len(outcomes),
@@ -600,8 +601,7 @@ def _source_subject(root: Path, spec: dict[str, Any], *, live: bool) -> dict[str
         for ref in card.sources
     }
     _require(
-        {ref.rpartition("#")[0] for ref in selected_refs}
-        <= {round_close.canonical_ref(r) for r in roots},
+        {ref.rpartition("#")[0] for ref in selected_refs} == goal_roots,
         "guide card sources do not match the Goal's Source reports",
     )
     owners = {admission["direct_launch_receipt"]["no_history_run_id"]}
@@ -661,9 +661,10 @@ def _source_subject(root: Path, spec: dict[str, Any], *, live: bool) -> dict[str
             set(measured_refs) == root_selected,
             "root outcome measurements are incomplete",
         )
+        all_excluded = _excluded_rows(text)
         excluded_here = [
             row
-            for row in _excluded_rows(text)
+            for row in all_excluded
             if round_close.canonical_ref(row[0].strip("` ")).rpartition("#")[0]
             == root_canonical
         ]
@@ -677,6 +678,11 @@ def _source_subject(root: Path, spec: dict[str, Any], *, live: bool) -> dict[str
             and all(
                 len(row) >= 3 and row[1].strip() and row[2].strip()
                 for row in excluded_here
+            )
+            and all(
+                round_close.canonical_ref(row[0].strip("` ")).rpartition("#")[0]
+                in goal_roots
+                for row in all_excluded
             ),
             "root outcome excluded-from-measurement rows do not name exactly the "
             "unselected findings",

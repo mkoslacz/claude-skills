@@ -496,19 +496,23 @@ class PartialSourceFixture(RecoveryFixture):
     """Roots 2, 3 and 7 are only partially selected by the First guide's cards.
 
     Root 2 (index 1) keeps `OP-01`/`OP-03` selected and excludes `OP-02`. Root 3
-    (index 2) and root 7 (index 6) each have a single finding, so their only
-    possible partial selection is none at all. Root 7's own outcome also carries
-    one noise row naming root 2's excluded finding, which must change neither
-    verdict.
+    (index 2) and root 7 (index 6) each gain a second finding so the root keeps
+    one selected finding while its original one is excluded — OP-01 requires
+    every Goal root to have at least one finding the First guide selects. Root
+    7's own outcome also carries one noise row naming root 2's excluded
+    finding, which must change neither verdict.
     """
 
+    root_counts = (2, 3, 2, 2, 5, 2, 2)
     unselected = {1: (2,), 2: (1,), 6: (1,)}
 
     def build_card_sources(self) -> dict[int, list[str]]:
-        # Card 5 otherwise sources only root 3's one (unselected) finding;
-        # give it an already-selected fallback so it stays non-empty.
+        # Root 3's and root 7's original (now excluded) finding stays sourced
+        # by the same card as before; each card also sources that root's new
+        # second finding so the root itself stays selected.
         sources = super().build_card_sources()
-        sources[5] = [*sources[5], self.ref(0, 1)]
+        sources[5] = [*sources[5], self.ref(2, 2)]
+        sources[4] = [*sources[4], self.ref(6, 2)]
         return sources
 
     def foreign_excluded_rows(self, index: int) -> dict[str, tuple[str, str]]:

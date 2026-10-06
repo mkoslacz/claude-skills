@@ -619,6 +619,42 @@ class PartialSourceEligibilityRefusalTests(unittest.TestCase):
         ):
             recovery._source_subject(fixture.root, self.spec_for(fixture), live=False)
 
+    def test_goal_root_with_no_selected_finding_refuses(self) -> None:
+        class NoSelectionFixture(PartialSourceFixture):
+            def build_card_sources(self):
+                sources = super().build_card_sources()
+                # Root 3 (index 2) ends up with none of its findings selected:
+                # card 5 falls back to an already-selected ref instead.
+                sources[5] = [self.ref(0, 1)]
+                return sources
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        base = Path(directory.name).resolve()
+        root = base / "consumer"
+        root.mkdir()
+        fixture = NoSelectionFixture(root, base / "native")
+        with self.assertRaisesRegex(
+            ValueError,
+            "guide card sources do not match the Goal's Source reports",
+        ):
+            recovery._source_subject(fixture.root, self.spec_for(fixture), live=False)
+
+    def test_exclusion_row_outside_goal_roots_refuses(self) -> None:
+        row = (
+            "| `docs/audits/root-2.md#OP-02` | "
+            f"{self.NORMAL_REASON} | `{self.NORMAL_EVIDENCE}` |\n"
+        )
+        foreign = (
+            "| `docs/audits/outside-the-goal.md#OP-01` | "
+            f"{self.NORMAL_REASON} | `{self.NORMAL_EVIDENCE}` |\n"
+        )
+        self.assert_refuses(
+            lambda fx, text: self.replaced(text, row, row + foreign),
+            "root outcome excluded-from-measurement rows do not name exactly "
+            "the unselected findings",
+        )
+
     def test_recovery_guide_must_be_the_goals_first_guide(self) -> None:
         fixture = self.build_fixture(lambda fx, text: text)
         spec = self.spec_for(fixture, guide=fixture.verification)
