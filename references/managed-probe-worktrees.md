@@ -100,7 +100,10 @@ temp directory under the managed root. The helper rejects symlinked or
 Git-contained placement before the child starts, includes the complete resource
 in capacity admission and audit, records its device/inode in that same Git lease,
 and removes only that exact directory on normal teardown, rollback, and stale
-recovery. A path collision stays foreign. Generic probes cannot request or use this resource. Build
+recovery. A path collision stays foreign. A probe whose subject builds Git
+repositories under the temporary root may request it too, with `run-probes
+--capability external-temporary-storage`; capacity, audit and teardown follow
+exactly as for ordinary measurements. Build
 output may be untracked in the checkout; a change to tracked inputs or HEAD
 invalidates the measurement.
 

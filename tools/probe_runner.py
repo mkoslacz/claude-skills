@@ -90,10 +90,14 @@ than scored: an **empty** reddened set produced while the effective temporary
 root (`TMPDIR`, else `TMP`/`TEMP`, else `tempfile.gettempdir()`) resolves inside
 the probe root (`temp-root-contained:`). `references/scratch_workspace.py`'s
 child environment points all three of those variables at
-`<worktree>/.scratch-child-tmp`, because the checkout is the only root the
-sandbox profile makes writable, so an assertion about behaviour at a filesystem
-root *outside* a work tree cannot observe its own subject in there. It then
-reddens nothing, and an empty difference read as `mismatch` is indistinguishable
+`<worktree>/.scratch-child-tmp` by default, because the checkout is the only
+root the sandbox profile makes writable, so an assertion about behaviour at a
+filesystem root *outside* a work tree cannot observe its own subject in there.
+A probe whose own subject builds Git repositories under the temporary root may
+instead request `run-probes --capability external-temporary-storage`, which
+points those same variables at the lease-owned external root instead; that
+root sits outside the probe root by construction, so this containment check
+does not fire for it. It then reddens nothing, and an empty difference read as `mismatch` is indistinguishable
 from a mispredicted one. A prediction-free green control keeps its
 `green-control` verdict and carries the same sentence in its own `caveat` field
 instead — never in the `Reddened` cell, which the report contract requires to be
@@ -1687,11 +1691,14 @@ def temp_root_containment(root: Path) -> str:
     Read from the environment this process will hand the probe command, in the
     same order Python itself reads it: `TMPDIR`, then `TMP`/`TEMP`, then
     `tempfile.gettempdir()`. `references/scratch_workspace.py`'s
-    `_child_environment` sets all three to `<worktree>/.scratch-child-tmp`,
-    because the checkout is the only root the macOS sandbox profile makes
-    writable — so inside the managed child every `TemporaryDirectory()` a probed
-    test creates lands *within* a Git work tree, and an assertion about
-    behaviour outside one cannot observe its own subject.
+    `_child_environment` sets all three to `<worktree>/.scratch-child-tmp` by
+    default, because the checkout is the only root the macOS sandbox profile
+    makes writable — so inside the managed child every `TemporaryDirectory()` a
+    probed test creates lands *within* a Git work tree, and an assertion about
+    behaviour outside one cannot observe its own subject. A probe launched with
+    `run-probes --capability external-temporary-storage` instead receives the
+    lease-owned external root there, genuinely outside the checkout, so this
+    function reports no containment for it.
 
     Both sides are resolved before they are compared, for the same reason
     `containment_refusal` resolves them: a temporary root that is a symlink into

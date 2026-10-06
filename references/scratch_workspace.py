@@ -4409,8 +4409,9 @@ class ScratchWorkspace:
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["HOME"] = os.fspath(child_home)
         # Default probes and measurements keep every child `tempfile` call inside the checkout.
-        # An ordinary measurement with its explicit capability uses the separate lease-owned
-        # temp root; generic probes never receive that root. `tools/probe_runner.py` reads these
+        # An ordinary measurement, or a probe whose own subject requested
+        # `external-temporary-storage`, uses the separate lease-owned temp root instead; a probe
+        # that did not request it never receives that root. `tools/probe_runner.py` reads these
         # same selectors in order and refuses a contained temp-root observation by name.
         env["TMPDIR"] = os.fspath(child_temp)
         env["TMP"] = os.fspath(child_temp)
@@ -5960,6 +5961,7 @@ def _run_probes(
     overlay_from_diff: str | None = None,
     child_timeout: float = CHILD_PROBE_TIMEOUT_SECONDS,
     temporary_root: str | os.PathLike[str] | None = None,
+    capabilities: Sequence[str] = (),
     capacity_estimator: CapacityEstimator = _estimate_checkout_capacity,
     disk_usage_reader: DiskUsageReader = shutil.disk_usage,
     generated_specs: Mapping[str, bytes] | None = None,
@@ -6018,6 +6020,7 @@ def _run_probes(
             "source_root": source_root,
             "base_sha": base_sha,
             "owner": validated_owner if validated_owner is not None else owner,
+            "capabilities": list(capabilities),
             "limits": limits.as_dict(),
             "child_timeout_seconds": child_timeout,
             "specs": (
@@ -6192,6 +6195,7 @@ def _run_probes(
             ref=base_sha,
             capacity_limits=limits,
             temporary_root=temporary_root,
+            capabilities=capabilities,
             owned_paths=declared_paths,
             required_regular_paths=spec_paths,
             _probe_spec_requirements=spec_requirements,
@@ -6211,7 +6215,7 @@ def _run_probes(
         if identity is not None and validated_owner is not None:
             try:
                 closeout = _unallocated_owner_closeout(
-                    identity, validated_owner, temporary_root
+                    identity, validated_owner, temporary_root, capabilities
                 )
             except BaseException as closeout_error:
                 closeout = _unproven_owner_closeout(
@@ -6596,6 +6600,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             "non-ignored untracked file, unioned with each explicit --overlay"
         ),
     )
+    run_probes.add_argument(
+        "--capability",
+        choices=("external-temporary-storage",),
+        default=None,
+        help=(
+            "request a measurement capability for the managed child; a probe "
+            "whose subject builds Git repositories under the temporary root "
+            "may request external-temporary-storage (default: none)"
+        ),
+    )
     run_probes.add_argument("--max-live-owners", type=_positive_integer, required=True)
     run_probes.add_argument(
         "--max-managed-bytes", type=_positive_integer, required=True
@@ -6643,6 +6657,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             overlay_from_diff=args.overlay_from_diff,
             limits=limits,
             child_timeout=args.timeout,
+            capabilities=(args.capability,) if args.capability else (),
             generated_specs=generated_specs,
         )
         print(json.dumps(payload, sort_keys=True, separators=(",", ":")))

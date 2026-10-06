@@ -2629,7 +2629,9 @@ class ManagedSpecPackingTests(unittest.TestCase):
             }
         (self.repository / name).write_text(json.dumps(payload), encoding="utf-8")
 
-    def _run(self, specs: tuple[str, ...]) -> tuple[int, dict[str, Any]]:
+    def _run(
+        self, specs: tuple[str, ...], *, capabilities: Sequence[str] = ()
+    ) -> tuple[int, dict[str, Any]]:
         return _run_probes(
             repository=self.repository,
             ref=self.base_sha,
@@ -2640,6 +2642,7 @@ class ManagedSpecPackingTests(unittest.TestCase):
             temporary_root=self.platform_temp,
             capacity_estimator=self._estimate,
             disk_usage_reader=self._disk_usage,
+            capabilities=capabilities,
         )
 
     def test_each_safe_spec_gets_one_reset_and_validated_child_evidence(self) -> None:
@@ -2699,6 +2702,118 @@ class ManagedSpecPackingTests(unittest.TestCase):
         self.assertEqual(result["reddened"], [])
         self.assertEqual(result["caveat"], "")
         self.assertTrue(evidence["owner_closeout"]["clean"])
+
+    def test_external_temporary_storage_capability_lets_a_git_fixture_probe_observe(
+        self,
+    ) -> None:
+        """`IMPL-1`: `run-probes` can forward `external-temporary-storage`.
+
+        The probe subject's own test builds a Git repository under the effective
+        temporary root and only trusts what it reads back from there. Without the
+        capability that root is `<worktree>/.scratch-child-tmp` — inside the probe
+        root — so the fixture cannot tell the mutation happened and the plan is
+        refused as `temp-root-contained`, exactly like the sibling test above. With
+        `external-temporary-storage` the lease-owned root sits outside the probe
+        root, the fixture genuinely observes the mutation, and the run scores an
+        ordinary verdict with a clean, now-absent, external directory.
+        """
+        (self.repository / "test_capability_fixture.py").write_text(
+            "import subprocess\n"
+            "import tempfile\n"
+            "import unittest\n"
+            "from pathlib import Path\n\n"
+            "import target\n\n"
+            "class CapabilityFixtureTests(unittest.TestCase):\n"
+            "    def test_value_outside_a_nested_git_fixture(self):\n"
+            "        probe_root = Path.cwd().resolve()\n"
+            "        fixture_root = Path(\n"
+            "            tempfile.mkdtemp(prefix='probe-git-fixture-')\n"
+            "        ).resolve()\n"
+            "        subprocess.run(\n"
+            "            ['git', 'init', '-q', str(fixture_root)], check=True\n"
+            "        )\n"
+            "        subprocess.run(\n"
+            "            ['git', '-C', str(fixture_root), 'config', 'user.email',\n"
+            "             't@t.invalid'],\n"
+            "            check=True,\n"
+            "        )\n"
+            "        subprocess.run(\n"
+            "            ['git', '-C', str(fixture_root), 'config', 'user.name', 'T'],\n"
+            "            check=True,\n"
+            "        )\n"
+            "        marker = fixture_root / 'value.txt'\n"
+            "        marker.write_text(str(target.VALUE), encoding='utf-8')\n"
+            "        subprocess.run(\n"
+            "            ['git', '-C', str(fixture_root), 'add', '.'], check=True\n"
+            "        )\n"
+            "        subprocess.run(\n"
+            "            ['git', '-C', str(fixture_root), 'commit', '-qm', 'probe'],\n"
+            "            check=True,\n"
+            "        )\n"
+            "        contained = (\n"
+            "            fixture_root == probe_root or probe_root in fixture_root.parents\n"
+            "        )\n"
+            "        observed = (\n"
+            "            '1' if contained else marker.read_text(encoding='utf-8')\n"
+            "        )\n"
+            "        self.assertEqual(observed, '1')\n",
+            encoding="utf-8",
+        )
+        capability_probe = {
+            "probes": [
+                {
+                    "probe_id": "P1",
+                    "target_path": "target.py",
+                    "payload_old": "VALUE = 1\n",
+                    "payload_new": "VALUE = 2\n",
+                    "command": (
+                        f"{sys.executable} -m unittest -v test_capability_fixture"
+                    ),
+                    "predicted_reddened_tests": [
+                        "test_value_outside_a_nested_git_fixture"
+                    ],
+                }
+            ]
+        }
+        (self.repository / "capability-fixture.json").write_text(
+            json.dumps(capability_probe), encoding="utf-8"
+        )
+        self._git("-C", self.repository, "add", ".")
+        self._git("-C", self.repository, "commit", "-qm", "add capability fixture")
+        self.base_sha = self._git(
+            "-C", self.repository, "rev-parse", "HEAD"
+        ).stdout.strip()
+
+        refused_status, refused_evidence = self._run(("capability-fixture.json",))
+
+        self.assertEqual(refused_status, 1, refused_evidence)
+        refused_child = json.loads(refused_evidence["results"][0]["stdout"])
+        refused_result = refused_child["results"][0]
+        self.assertEqual(refused_result["verdict"], "refused", refused_result)
+        self.assertIn("temp-root-contained", refused_result["reasons"][0])
+        self.assertIn(".scratch-child-tmp", refused_result["reasons"][0])
+        self.assertEqual(refused_result["reddened"], [])
+        self.assertTrue(refused_evidence["owner_closeout"]["clean"])
+
+        scored_status, scored_evidence = self._run(
+            ("capability-fixture.json",),
+            capabilities=("external-temporary-storage",),
+        )
+
+        self.assertEqual(scored_status, 0, scored_evidence)
+        self.assertEqual(
+            scored_evidence["capabilities"], ["external-temporary-storage"]
+        )
+        scored_child = json.loads(scored_evidence["results"][0]["stdout"])
+        scored_result = scored_child["results"][0]
+        self.assertNotEqual(scored_result["verdict"], "refused", scored_result)
+        self.assertEqual(
+            scored_result["reddened"], ["test_value_outside_a_nested_git_fixture"]
+        )
+        closeout = scored_evidence["owner_closeout"]
+        self.assertTrue(closeout["clean"])
+        self.assertIsNotNone(closeout["resource_path"])
+        self.assertTrue(closeout["resource_path_absent"])
 
     def test_a_static_invalid_plan_refuses_before_allocation(self) -> None:
         payload = json.loads(
