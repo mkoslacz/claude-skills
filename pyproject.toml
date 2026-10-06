@@ -38,7 +38,7 @@ dependencies = [
 # next drift is meant to surface.
 dev = [
   "ruff==0.16.2",
-  "mypy==2.3.0",
+  "mypy==2.4.0",
   "coverage==7.15.4",
 ]
 
