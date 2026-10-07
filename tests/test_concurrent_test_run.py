@@ -410,11 +410,12 @@ class DefaultJobsTests(ConcurrentRunnerHarness):
         self.assertEqual(pool.call_args.kwargs["timeout"], 1800.0)
 
 
-#: The shards `IMPL-9` split off the four modules that outran the per-module bound.
+#: Shards split by TestCase from modules that outran the unchanged per-module bound.
 SPLIT_SHARDS = (
     "tests.test_terminal_owner_2",
     "tests.test_round_close_2",
     "tests.test_round_close_outcome_recovery_2",
+    "tests.test_round_close_outcome_recovery_3",
     "tests.test_asystent_round18_flow_2",
 )
 
