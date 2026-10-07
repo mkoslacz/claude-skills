@@ -395,6 +395,9 @@ def prepare_wave(
     attempt_context: Path | None = None,
     execution_budget: Mapping[str, Any] | None = None,
     decisions: Path | None = None,
+    executor_choice: str | None = None,
+    cycle_invocation: str | None = None,
+    orchestrator_runtime: str | None = None,
 ) -> PreparedWave:
     """Cut N worktrees and declare N exact app-server calls before dispatch."""
 
@@ -405,6 +408,24 @@ def prepare_wave(
         root, guide, cards, verification, measurement_repairs, attempt_context
     )
     wave_agents = read_wave_agents(guide_text, wave, cards)
+    from tools.delegated_routing import executor_choice_proof
+
+    executor_context = {
+        key: value
+        for key, value in {
+            "executor_choice": executor_choice,
+            "cycle_invocation": cycle_invocation,
+            "orchestrator_runtime": orchestrator_runtime,
+        }.items()
+        if value is not None
+    }
+    for agent in wave_agents:
+        assert agent.plan.assigned_tier is not None
+        executor_choice_proof(
+            guide=guide,
+            tier=agent.plan.assigned_tier,
+            call={"runtime": "codex", **executor_context},
+        )
     decided = _read_decisions(decisions, guide_text, wave, cards)
     from tools import inner_redispatch
 
@@ -504,6 +525,7 @@ def prepare_wave(
             str(context),
         )
         call = {
+            **executor_context,
             "agent": agent.plan.name,
             "execution_budget": execution_budget,
             "writer_dispatch": wave_driver.writer_dispatch(
@@ -534,6 +556,7 @@ def prepare_wave(
         _write_json(
             context,
             {
+                **executor_context,
                 "agent": agent.plan.name,
                 "execution_budget": execution_budget,
                 "writer_dispatch": call["writer_dispatch"],
@@ -757,6 +780,9 @@ def execute_wave(
     admission_collections: Sequence[Path] = (),
     skip_declarations: Sequence[str] = (),
     decisions: Path | None = None,
+    executor_choice: str | None = None,
+    cycle_invocation: str | None = None,
+    orchestrator_runtime: str | None = None,
 ) -> dict[str, Any]:
     """Read one catalogue, prepare the whole wave, launch it, and summarize it."""
 
@@ -832,6 +858,9 @@ def execute_wave(
         attempt_context=attempt_context,
         execution_budget=execution_budget,
         decisions=decisions,
+        executor_choice=executor_choice,
+        cycle_invocation=cycle_invocation,
+        orchestrator_runtime=orchestrator_runtime,
     )
     outcomes = launch_wave(prepared, socket_path=path, timeout=timeout)
     return {
@@ -1352,6 +1381,13 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--guide", type=Path, required=True)
     parser.add_argument("--execution-budget", type=Path)
+    parser.add_argument("--executor-choice", help="approved Markdown path#decision-id")
+    parser.add_argument(
+        "--cycle-invocation", help="identity of the active operator invocation"
+    )
+    parser.add_argument(
+        "--orchestrator-runtime", help="runtime hosting this invocation"
+    )
     parser.add_argument("--wave", type=int, required=True)
     parser.add_argument("--base", required=True)
     parser.add_argument("--root", type=Path, default=Path.cwd())
@@ -1609,6 +1645,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             admission_collections=args.admission_collection,
             skip_declarations=args.skip,
             decisions=args.decisions,
+            executor_choice=args.executor_choice,
+            cycle_invocation=args.cycle_invocation,
+            orchestrator_runtime=args.orchestrator_runtime,
         )
         if args.output is not None:
             _write_json(args.output, result)

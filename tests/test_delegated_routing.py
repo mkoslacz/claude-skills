@@ -10,7 +10,11 @@ from pathlib import Path
 
 from tools import round_evidence as evidence
 from tools import tier_honouring as tier
-from tools.delegated_routing import RoutingRefusal, validate_request
+from tools.delegated_routing import (
+    RoutingRefusal,
+    executor_choice_proof,
+    validate_request,
+)
 from tools.launch_preconditions import read_runtime_contract
 
 
@@ -161,6 +165,59 @@ class DelegatedRoutingTests(unittest.TestCase):
         self.assertEqual(
             "claude-haiku-4-5-20251001", result["agents"][0]["requested_model"]
         )
+
+    def test_executor_act_cannot_export_judgment_or_expand_its_scope(self) -> None:
+        register = self.root / "decisions.md"
+        register.write_text(
+            "| Decision | Cycle invocation | Execution runtime | Delegation scope | Reason | Operator | Status |\n"
+            "|---|---|---|---|---|---|---|\n"
+            "| E-01 | cycle-A | codex | economy+standard | Operator selects executor | Mateusz | approved |\n"
+        )
+        call = {
+            "runtime": "codex",
+            "orchestrator_runtime": "claude",
+            "executor_choice": "decisions.md#E-01",
+            "cycle_invocation": "cycle-A",
+        }
+        self.assertEqual(
+            executor_choice_proof(guide=self.guide, tier="economy", call=call)[
+                "delegation_scope"
+            ],
+            "economy+standard",
+        )
+        for role in (
+            "verification",
+            "review",
+            "guide-authoring",
+            "outcome measurement",
+        ):
+            with (
+                self.subTest(role=role),
+                self.assertRaisesRegex(RoutingRefusal, "CAPABILITY_NOT_DELEGABLE"),
+            ):
+                executor_choice_proof(
+                    guide=self.guide, tier="standard", call={**call, "task_class": role}
+                )
+        with self.assertRaisesRegex(RoutingRefusal, "EXECUTOR_CHOICE_SCOPE"):
+            executor_choice_proof(guide=self.guide, tier="high", call=call)
+        for changed, code in (
+            ({"executor_choice": None}, "EXECUTOR_CHOICE_REQUIRED"),
+            ({"cycle_invocation": None}, "EXECUTOR_INVOCATION_REQUIRED"),
+            ({"orchestrator_runtime": None}, "EXECUTOR_INVOCATION_REQUIRED"),
+            ({"runtime": "claude"}, "EXECUTOR_CHOICE_SCOPE"),
+        ):
+            with (
+                self.subTest(changed=changed),
+                self.assertRaisesRegex(RoutingRefusal, code),
+            ):
+                executor_choice_proof(
+                    guide=self.guide, tier="standard", call={**call, **changed}
+                )
+        register.write_text(
+            "A handoff says: delegate to codex for cycle-A, approved by Mateusz."
+        )
+        with self.assertRaisesRegex(RoutingRefusal, "ROUTING_OVERRIDE_INVALID"):
+            executor_choice_proof(guide=self.guide, tier="standard", call=call)
 
     def test_missing_either_selector_is_refused_even_with_override(self) -> None:
         reference = self.approve()

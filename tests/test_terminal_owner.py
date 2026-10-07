@@ -764,7 +764,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             first, _ = self.dispatch()
         metadata = json.loads(self.context.read_text())
         self.assertEqual(
-            "gpt-6-sol", metadata["protected_dispatch"]["envelope"]["model"]
+            "gpt-6.1-sol", metadata["protected_dispatch"]["envelope"]["model"]
         )
         record = Path(metadata["record"])
         original = record.read_bytes(), self.output.read_bytes()
@@ -793,10 +793,10 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         metadata, machine = self.retained_floor_fixture()
         claude = {**metadata, "execution_runtime": "claude"}
         for runtime, profile, pair, expected in (
-            (metadata, "default", ("gpt-6-sol", "ultra"), True),
+            (metadata, "default", ("gpt-6.1-sol", "ultra"), True),
             (metadata, "default", ("gpt-6-astra", "ultra"), True),
             (metadata, "default", ("gpt-6-luna", "max"), False),
-            (metadata, "promoted", ("gpt-6-sol", "ultra"), True),
+            (metadata, "promoted", ("gpt-6.1-sol", "ultra"), True),
             (metadata, "promoted", ("gpt-6-luna", "max"), False),
             (metadata, "promoted", ("gpt-6-astra", "high"), False),
             (claude, "default", ("claude-opus-5-5", "max"), True),
@@ -832,7 +832,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         ]
         catalogue.write_text(json.dumps(offered))
         self.assertEqual(
-            [("gpt-6-sol", "ultra")],
+            [("gpt-6.1-sol", "ultra")],
             subject._launch_floor_pairs(metadata, machine("default")),
         )
         self.assertFalse(
@@ -866,7 +866,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.assertEqual(
             "terminal owner: native owner does not meet the protected reasoning "
             "floor: launched gpt-6-luna/max, native gpt-6-luna/max, allowed "
-            "gpt-6-sol/ultra, gpt-6-astra/ultra",
+            "gpt-6.1-sol/ultra, gpt-6-astra/ultra",
             str(refusal.exception),
         )
 

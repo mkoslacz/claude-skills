@@ -404,16 +404,18 @@ IMPL_14_CEILING_WORDING = (
 # The lifetime clause, one fragment per source the choice is forbidden to be inherited
 # from. Deleting any single one of them reddens: a list that survives losing "a Goal
 # package" is a list nobody is checking.
-EXECUTOR_LIFETIME_CLAUSE = "**The choice lasts one invocation.**"
+EXECUTOR_LIFETIME_CLAUSE = "**The choice lasts one Review Cycle invocation.**"
 EXECUTOR_LIFETIME_FRAGMENTS = (
-    "named explicitly in the dispatching turn",
-    "never inherited",
+    "structured operator act",
+    "every `/start-impl` dispatch inside that invocation",
+    "Each dispatch cites the act and active invocation ID",
+    "never inherited by a new invocation",
     "not from a guide",
     "a Goal package",
     "`Start profile`",
-    "a previous guide execution wave",
-    "a Review Cycle `run` directive",
+    "a previous cycle",
     "never a change of executor",
+    "standalone `/start-impl` dispatch",
 )
 EXECUTOR_START_PROFILE_PROHIBITION = (
     "`Start profile` admits exactly `default` and `promoted`"
@@ -495,9 +497,8 @@ PARALLEL_DELEGATED_WAVE_SENTENCES = {
     ),
     "start-impl/SKILL.md": (
         "Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave "
-        "<N> --base <SHA> --prompt-file <brief>…`: it launches delegated agents in "
-        "parallel with one thread per agent, one worktree per agent, and one launch "
-        "context each; collection takes N+1 captures (N agents plus the orchestrator)."
+        "<N> --base <SHA> --prompt-file <brief>…`: parallel agents, each with one thread, "
+        "worktree and launch context; N+1 captures (agents plus orchestrator)."
     ),
 }
 DELEGATED_CLAIM_SET_RULE = (
@@ -688,7 +689,7 @@ DELEGATED_CATALOGUE_CLAUSES = (
         "That snapshot measured `gpt-6-astra`, but predates the GPT-6 Sol and Luna "
         "routes below; it does not establish their availability or accepted effort "
         "values in a later Codex CLI session. The current target identifiers are "
-        "`gpt-6-astra`, `gpt-6-sol`, and `gpt-6-luna`. Resolve each selected model "
+        "`gpt-6-astra`, `gpt-6.1-sol`, and `gpt-6-luna`. Resolve each selected model "
         "and effort against that dispatch's complete live `model/list`; an absent "
         "model or effort is a named refusal, not a fallback.",
     ),
@@ -7667,6 +7668,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("always win", body)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_economy_codex_row_is_runtime_neutral_and_keeps_both_tiers(self) -> None:
         reference = self.runtime_reference()
         heading = self.advisory_heading(reference)
@@ -7684,8 +7686,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "Haiku 4.5 ($1/$5; `claude-haiku-4-5-20251001`) — **no `effort` parameter; "
             "do not send effort** — or Sonnet 5.5 at `low`",
         )
-        self.assertEqual(codex, "Luna at its strongest accepted effort ($0.10/$0.50)")
-        self.assertNotRegex(codex, r"`(?:low|medium|high|xhigh|max)`")
+        self.assertEqual(
+            codex, "Luna at its strongest accepted effort (`max` measured; $0.10/$0.50)"
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_direct_admission_maps_both_runtimes_without_vendor_models(self) -> None:
@@ -7814,15 +7817,16 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     "`max`",
                 ),
                 "Codex": (
-                    "default Luna → sole retry Sol",
-                    "promoted starts on Sol → sole retry high/Astra",
+                    "default Luna → sole retry Sol 6.1 (also economy, advancing past the identical "
+                    "standard/default pair to standard/promoted)",
+                    "promoted starts on Sol 6.1 → sole retry high/Astra",
                 ),
             },
         )
 
         contradictory = reference.replace(
-            "Codex: default Luna → sole retry Sol; promoted starts on Sol → sole "
-            "retry high/Astra.",
+            "Codex: default Luna → sole retry Sol 6.1 (also economy, advancing past the identical\n"
+            "  standard/default pair to standard/promoted); promoted starts on Sol 6.1 → sole retry high/Astra.",
             "Claude: default Sonnet 5.5 `xhigh` → sole retry high/Opus 5.5 `max`; "
             "promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 `max`. "
             "Codex: default Luna → sole retry Sol; promoted starts on Sol → sole "
@@ -8064,6 +8068,26 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("structured operator act", reference)
         self.assertIn("strongest-judged-rung floor", reference)
         self.assertIn("even for a single-tier wave", reference)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_dispatch_skills_cite_binding_delegated_execution_sections(self) -> None:
+        required = (
+            "`references/runtime-execution.md`",
+            "`## Delegated routing authority`",
+            "`## Orchestrating runtime and execution runtime`",
+            "`## Delegated execution`",
+        )
+
+        def missing(text: str) -> list[str]:
+            return [citation for citation in required if citation not in text]
+
+        for skill in ("review-cycle", "start-impl"):
+            text = (ROOT / skill / "SKILL.md").read_text()
+            self.assertEqual(missing(text), [])
+            for citation in required:
+                with self.subTest(skill=skill, citation=citation):
+                    self.assertEqual(missing(text.replace(citation, "")), [citation])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_off_scale_effort_answer_is_named_and_never_folds_into_the_model(
@@ -8730,10 +8754,11 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertNotEqual(delegation_scope_defects(reworded), [])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_the_executor_choice_lasts_one_invocation_and_never_start_profile(
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_executor_choice_lasts_one_cycle_invocation_and_never_start_profile(
         self,
     ) -> None:
-        # IMPL-14 / OP-02, Q10: the option's lifetime is one invocation, which is the
+        # IMPL-14 / OP-02, Q10: the option lasts one cycle invocation, which is the
         # opposite of package identity. `Start profile` is hard-compared against
         # {"default", "promoted"} inside the three frozen dataclasses that also carry
         # Goal-package identity, so a third value there corrupts package agreement on

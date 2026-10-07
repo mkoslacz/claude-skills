@@ -26,8 +26,8 @@ class RoutingRefusal(ValueError):
     """A launch lacks the binding required by Delegated routing authority."""
 
 
-def decision(guide: Path, reference: str) -> dict[str, str]:
-    """Read exactly one approved routing row, never surrounding prose."""
+def _decision_row(guide: Path, reference: str, fields: set[str]) -> dict[str, str]:
+    """Read one approved operator act from the existing Markdown authority."""
     path_text, separator, identifier = reference.partition("#")
     root = next(
         (p for p in guide.resolve().parents if (p / ".git").exists()), guide.parent
@@ -64,35 +64,95 @@ def decision(guide: Path, reference: str) -> dict[str, str]:
                 row = dict(zip(headers, cells, strict=True))
                 if row.get("Decision") == identifier:
                     rows.append(row)
-    fields = {
-        "Decision",
-        "Guide",
-        "Cards",
-        "Roles",
-        "Model",
-        "Effort",
-        "Reason",
-        "Operator",
-        "Status",
-    }
+    fields = fields | {"Decision", "Reason", "Operator", "Status"}
     if len(rows) != 1 or any(not rows[0].get(key) for key in fields):
         raise RoutingRefusal(
             "ROUTING_OVERRIDE_INVALID: one complete structured decision row required"
         )
     row = rows[0]
-    if (
-        row["Status"] != "approved"
-        or (root / row["Guide"]).resolve() != guide.resolve()
-    ):
+    if row["Status"] != "approved":
+        raise RoutingRefusal("ROUTING_OVERRIDE_INVALID: operator approval required")
+    return {
+        **row,
+        "reference": reference,
+        "sha256": hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest(),
+    }
+
+
+def decision(guide: Path, reference: str) -> dict[str, str]:
+    """Read exactly one approved model/effort exception for this guide."""
+    row = _decision_row(
+        guide, reference, {"Guide", "Cards", "Roles", "Model", "Effort"}
+    )
+    root = next(
+        (p for p in guide.resolve().parents if (p / ".git").exists()), guide.parent
+    )
+    if (root / row["Guide"]).resolve() != guide.resolve():
         raise RoutingRefusal(
             "ROUTING_OVERRIDE_INVALID: approval or exact guide differs"
         )
     if not re.fullmatch(r"IMPL-\d+(?:,\s*IMPL-\d+)*", row["Cards"]):
         raise RoutingRefusal("ROUTING_OVERRIDE_INVALID: exact card ids required")
+    return row
+
+
+def executor_choice_proof(
+    *, guide: Path, tier: str, call: Mapping[str, Any]
+) -> dict[str, str] | None:
+    """Bind a cross-runtime writer to the operator's active cycle invocation.
+
+    Invocation identity comes from dispatch input, never from the row or package.
+    Legacy calls without a host declaration retain their native-runtime semantics.
+    """
+    from tools.round_evidence import registered_runtime
+
+    reference = call.get("executor_choice")
+    invocation = call.get("cycle_invocation")
+    host = call.get("orchestrator_runtime")
+    runtime = registered_runtime(call.get("runtime"))
+    cross_runtime = (
+        host is not None
+        and registered_runtime(host).runtime_family != runtime.runtime_family
+    )
+    if reference is None and invocation is None and not cross_runtime:
+        return None
+    if not isinstance(reference, str) or not reference:
+        raise RoutingRefusal(
+            "EXECUTOR_CHOICE_REQUIRED: cross-runtime dispatch needs a recorded operator act"
+        )
+    if not isinstance(invocation, str) or not invocation.strip() or host is None:
+        raise RoutingRefusal(
+            "EXECUTOR_INVOCATION_REQUIRED: active invocation and orchestrator runtime required"
+        )
+    row = _decision_row(
+        guide, reference, {"Cycle invocation", "Execution runtime", "Delegation scope"}
+    )
+    if row["Cycle invocation"] != invocation:
+        raise RoutingRefusal(
+            "EXECUTOR_INVOCATION_MISMATCH: a new cycle invocation needs a new operator act"
+        )
+    if registered_runtime(row["Execution runtime"]).name != runtime.name:
+        raise RoutingRefusal("EXECUTOR_CHOICE_SCOPE: execution runtime differs")
+    scope = row["Delegation scope"]
+    if scope not in {"economy+standard", "all"} or (
+        scope == "economy+standard" and tier not in {"economy", "standard"}
+    ):
+        raise RoutingRefusal(
+            "EXECUTOR_CHOICE_SCOPE: card tier is outside delegation scope"
+        )
+    role = call.get("task_class", "implementation")
+    if role != "implementation":
+        # Even an approved act cannot export independent judgment or authoring.
+        raise RoutingRefusal(
+            "CAPABILITY_NOT_DELEGABLE: executor choice covers implementation only"
+        )
     return {
-        **row,
         "reference": reference,
-        "sha256": hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest(),
+        "sha256": row["sha256"],
+        "cycle_invocation": invocation,
+        "orchestrator_runtime": str(host),
+        "execution_runtime": runtime.name,
+        "delegation_scope": scope,
     }
 
 

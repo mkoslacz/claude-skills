@@ -573,6 +573,78 @@ class WaveServer:
 
 
 class CodexWaveTests(unittest.TestCase):
+    def executor_act(self) -> WaveFixture:
+        fixture = WaveFixture(self)
+        (fixture.root / "decisions.md").write_text(
+            "| Decision | Cycle invocation | Execution runtime | Delegation scope | Reason | Operator | Status |\n"
+            "|---|---|---|---|---|---|---|\n"
+            "| E-01 | cycle-A | codex | all | Explicit cycle executor | Mateusz | approved |\n"
+        )
+        git(fixture.root, "add", "decisions.md")
+        git(fixture.root, "commit", "--quiet", "-m", "fixture operator act")
+        fixture.base = git(fixture.root, "rev-parse", "HEAD")
+        fixture.refresh_prompts()
+        return fixture
+
+    def cycle_dispatch(self, fixture: WaveFixture, wave: int, invocation: str):
+        return subject.prepare_wave(
+            root=fixture.root,
+            guide=fixture.guide,
+            wave=wave,
+            base=fixture.base,
+            catalogue=model_catalogue_fixture(),
+            records=fixture.records / str(wave),
+            worktrees=fixture.worktrees / str(wave),
+            prompt_files=fixture.prompts[:2] if wave == 1 else fixture.prompts[2:],
+            execution_budget=fixture.budget(),
+            executor_choice="decisions.md#E-01",
+            cycle_invocation=invocation,
+            orchestrator_runtime="claude",
+        )
+
+    def test_cycle_executor_act_admits_second_start_impl_in_same_invocation(self):
+        fixture = self.executor_act()
+        for wave in (1, 2):
+            prepared = self.cycle_dispatch(fixture, wave, "cycle-A")
+            calls = round_evidence.read_calls(prepared.calls)
+            declared = json.loads(prepared.declaration.read_text())
+            for call, entry in zip(calls, declared["agents"], strict=True):
+                self.assertEqual(call["executor_choice"], "decisions.md#E-01")
+                self.assertEqual(
+                    entry["executor_choice"]["cycle_invocation"], "cycle-A"
+                )
+                context = Path(call["argv"][call["argv"].index("--launch-context") + 1])
+                self.assertEqual(
+                    json.loads(context.read_text())["executor_choice"],
+                    "decisions.md#E-01",
+                )
+                self.assertEqual(
+                    json.loads(context.read_text())["orchestrator_runtime"], "claude"
+                )
+            declaration = tier_honouring.read_declaration(prepared.declaration)
+            self.assertIsNone(
+                tier_honouring._executor_directive(
+                    declaration.agents[0], declaration, fixture.guide
+                )
+            )
+
+        register = fixture.root / "decisions.md"
+        register.write_text(register.read_text().replace("cycle-A", "cycle-B"))
+        self.assertEqual(
+            tier_honouring._executor_directive(
+                declaration.agents[0], declaration, fixture.guide
+            ),
+            "EXECUTOR_CHOICE_INVALID: EXECUTOR_INVOCATION_MISMATCH: a new cycle invocation needs a new operator act",
+        )
+
+    def test_cycle_executor_act_refuses_new_invocation_without_new_act(self):
+        fixture = self.executor_act()
+        self.cycle_dispatch(fixture, 1, "cycle-A")
+        with self.assertRaisesRegex(ValueError, "EXECUTOR_INVOCATION_MISMATCH"):
+            self.cycle_dispatch(fixture, 2, "cycle-B")
+        self.assertFalse((fixture.records / "2").exists())
+        self.assertFalse((fixture.worktrees / "2").exists())
+
     def test_npm_launcher_keeps_installed_identity_separate_from_daemon(self) -> None:
         fixture = WaveFixture(self)
         npm = fixture.binary.with_name("codex.js")
@@ -1178,7 +1250,7 @@ class CodexWaveTests(unittest.TestCase):
         self.assertEqual(len(agents), 2)
         self.assertEqual(
             {(row["model"], row["effort"]) for row in agents},
-            {("gpt-6-sol", "ultra"), ("gpt-6-luna", "max")},
+            {("gpt-6.1-sol", "ultra"), ("gpt-6-luna", "max")},
         )
         self.assertEqual(len({row["worktree"] for row in agents}), 2)
         self.assertEqual(len({row["context"] for row in agents}), 2)
@@ -2017,7 +2089,9 @@ TOOLKIT_REFERENCES = (
 )
 #: The GPT-6 cell of the contract's `economy` row. Replacing it routes economy to Sol,
 #: so a contract carrying the replacement does not authorise the Luna collapse.
-ECONOMY_AT_LUNA = "| Luna at its strongest accepted effort ($0.10/$0.50) |"
+ECONOMY_AT_LUNA = (
+    "| Luna at its strongest accepted effort (`max` measured; $0.10/$0.50) |"
+)
 ECONOMY_AT_SOL = "| Sol at its strongest accepted effort ($2/$10) |"
 
 
@@ -2759,7 +2833,7 @@ class CodexWaveTierCalibrationTests(unittest.TestCase):
                             "mismatch",
                             refused(
                                 "the 2 candidate contracts disagree on economy/default: "
-                                f"{blob(economy_at_sol())[:12]}->gpt-6-sol/ultra, "
+                                f"{blob(economy_at_sol())[:12]}->gpt-6.1-sol/ultra, "
                                 f"{blob(contract)[:12]}->gpt-6-luna/max"
                             ),
                         ),
@@ -3102,7 +3176,7 @@ class CodexWaveTierCalibrationTests(unittest.TestCase):
                             "mismatch",
                             refused(
                                 "the 2 candidate contracts disagree on economy/default: "
-                                f"{blob(economy_at_sol())[:12]}->gpt-6-sol/ultra, "
+                                f"{blob(economy_at_sol())[:12]}->gpt-6.1-sol/ultra, "
                                 f"{blob(contract)[:12]}->gpt-6-luna/max"
                             ),
                         ),

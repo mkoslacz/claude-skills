@@ -58,7 +58,7 @@ class ProtectedCodexGuardTests(unittest.TestCase):
                 "root": str(self.root),
                 "expected_base": self.head,
                 "instruction": f"/impl-verify {self.guide} {self.report}",
-                "envelope": {"model": "gpt-6-sol", "effort": "ultra"},
+                "envelope": {"model": "gpt-6.1-sol", "effort": "ultra"},
             },
         }
         self.context.write_text(json.dumps(self.metadata))
@@ -85,7 +85,7 @@ class ProtectedCodexGuardTests(unittest.TestCase):
             prompt_file=None,
             payload_binding=None,
             timeout=10,
-            model="gpt-6-sol",
+            model="gpt-6.1-sol",
             effort="ultra",
         )
 
@@ -221,7 +221,7 @@ class ProtectedCodexGuardTests(unittest.TestCase):
         return {
             "no_history_run_id": "fresh-verifier",
             "expected_base": self.head,
-            "verifier_resolved_model": "gpt-6-sol",
+            "verifier_resolved_model": "gpt-6.1-sol",
             "verifier_resolved_effort": "ultra",
         }
 
@@ -372,7 +372,7 @@ class ProtectedCodexGuardTests(unittest.TestCase):
                     (protected_codex, "AdmissionBroker", broker),
                     (protected_codex, "FreshThreadServer", runtime),
                     (protected_codex, "require_catalogue_runtime", None),
-                    (protected_codex, "protected_pair", ("gpt-6-sol", "ultra")),
+                    (protected_codex, "protected_pair", ("gpt-6.1-sol", "ultra")),
                     (protected_codex, "codex_preflight", None),
                     (protected_codex, "record_launch", None),
                     (protected_codex, "bind_verifier_native", None),

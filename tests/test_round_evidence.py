@@ -573,7 +573,7 @@ class RoundEvidenceTests(unittest.TestCase):
                     "--cd",
                     ".",
                     "--model",
-                    "gpt-6-sol",
+                    "gpt-6.1-sol",
                     "-c",
                     "model_reasoning_effort=ultra",
                     "--sandbox",
@@ -592,7 +592,7 @@ class RoundEvidenceTests(unittest.TestCase):
         after = datetime.now(UTC)
         self.assertEqual(
             json.loads(output.read_text())["agents"][0]["resolution_reason"],
-            "resolved: gpt-6-sol/ultra from high/default",
+            "resolved: gpt-6.1-sol/ultra from high/default",
         )
         declaration = tier.read_declaration(output)
         self.assertLessEqual(before, declaration.declared_at)
@@ -606,7 +606,7 @@ class RoundEvidenceTests(unittest.TestCase):
                 "codex",
                 ("IMPL-1",),
                 None,
-                "gpt-6-sol",
+                "gpt-6.1-sol",
                 "ultra",
                 (declaration.declared_at + timedelta(seconds=offset)).isoformat(),
             )
@@ -667,7 +667,7 @@ class RoundEvidenceTests(unittest.TestCase):
         ):
             evidence.declare(path, 1, calls, output)
         preflight.assert_called_once_with(
-            "codex-cli 0.153.3", model_catalogue_fixture(), "gpt-6-sol", "ultra"
+            "codex-cli 0.153.3", model_catalogue_fixture(), "gpt-6.1-sol", "ultra"
         )
         self.assertFalse(output.exists())
 
@@ -1606,7 +1606,7 @@ class RoundEvidenceTests(unittest.TestCase):
                     {
                         "type": "turn_context",
                         "timestamp": started,
-                        "payload": {"model": "gpt-6-sol", "effort": "ultra"},
+                        "payload": {"model": "gpt-6.1-sol", "effort": "ultra"},
                     },
                     {"type": "event_msg", "payload": {"type": "task_complete"}},
                 )
@@ -1648,7 +1648,7 @@ class RoundEvidenceTests(unittest.TestCase):
             json.loads(produce_record("codex", verifier, state))[
                 "verifier_resolved_model"
             ],
-            "gpt-6-sol",
+            "gpt-6.1-sol",
         )
 
     def test_admitted_state_refuses_a_changed_receipt_projection(self) -> None:

@@ -594,7 +594,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 "child_records": str(children),
                 "models": {
                     "gpt-6-astra": ["high", "ultra"],
-                    "gpt-6-sol": ["high", "ultra"],
+                    "gpt-6.1-sol": ["high", "ultra"],
                 },
             }
             catalogue.write_text(json.dumps(capabilities))
@@ -605,7 +605,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             astra = "gpt-6-astra/ultra"
             for model, effort, coordinate in (
                 ("gpt-6-astra", "ultra", None),
-                ("gpt-6-sol", "ultra", "accepted_model"),
+                ("gpt-6.1-sol", "ultra", "accepted_model"),
                 ("gpt-6-astra", "high", "accepted_effort"),
             ):
                 with self.subTest(model=model, effort=effort):
@@ -682,13 +682,13 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 "ready", preflight_and_launch(inventory, launches.append)["status"]
             )
             self.assertEqual(1, len(launches))
-            call["selectors"] = {"model": "gpt-6-sol", "effort": "ultra"}
+            call["selectors"] = {"model": "gpt-6.1-sol", "effort": "ultra"}
             self.blocked(
                 inventory,
                 launches,
                 "accepted_model",
                 self.below_floor(
-                    "high/promoted", "gpt-6-sol/ultra", "gpt-6-astra/ultra"
+                    "high/promoted", "gpt-6.1-sol/ultra", "gpt-6-astra/ultra"
                 ),
             )
 
@@ -939,7 +939,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     "child_records": str(children),
                     "models": {
                         "gpt-6-astra": ["high", "ultra"],
-                        "gpt-6-sol": ["high", "ultra"],
+                        "gpt-6.1-sol": ["high", "ultra"],
                     },
                 }
             )
@@ -1002,17 +1002,17 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             catalogue = Path(directory) / "models.json"
             catalogue.write_text(json.dumps(model_catalogue_fixture()))
-            record = json.loads(self.codex_admission("gpt-6-sol", "ultra"))
+            record = json.loads(self.codex_admission("gpt-6.1-sol", "ultra"))
             with self.assertRaises(ProtectedAdmissionError):
                 self.codex_admission(
-                    "gpt-6-sol",
+                    "gpt-6.1-sol",
                     "ultra",
                     judgment_context={"catalogue": str(catalogue)},
                 )
         receipt = record["direct_launch_receipt"]
         self.assertEqual(
             (receipt["accepted_model"], receipt["accepted_effort"]),
-            ("gpt-6-sol", "ultra"),
+            ("gpt-6.1-sol", "ultra"),
         )
         self.assertEqual(validate_record(record, admitted_head=self.HEAD), [])
 
@@ -1038,7 +1038,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                         ("gpt-6-astra", "ultra"),
                     )
                 for model, effort in (
-                    ("gpt-6-sol", "ultra"),
+                    ("gpt-6.1-sol", "ultra"),
                     ("gpt-6-astra", "high"),
                 ):
                     with self.subTest(shape=shape, refused=f"{model}/{effort}"):
@@ -1061,7 +1061,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             "pass --launch-context or --dispatch-calls"
         )
         sol = (
-            "native verifier pair gpt-6-sol/ultra is below the protected judgment "
+            "native verifier pair gpt-6.1-sol/ultra is below the protected judgment "
             "floor high/promoted: expected one of gpt-6-astra/ultra"
         )
         no_astra = (
@@ -1112,10 +1112,10 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
 
             for model, context, row_catalogue, refusal in (
                 ("gpt-6-astra", {}, offered, None),
-                ("gpt-6-sol", {}, offered, sol),
+                ("gpt-6.1-sol", {}, offered, sol),
                 ("gpt-6-astra", {}, None, missing),
                 ("gpt-6-astra", {"catalogue": str(narrowed)}, offered, no_astra),
-                ("gpt-6-sol", {"catalogue": str(offered)}, narrowed, sol),
+                ("gpt-6.1-sol", {"catalogue": str(offered)}, narrowed, sol),
             ):
                 with self.subTest(
                     model=model, context=sorted(context), row=row_catalogue
@@ -1224,7 +1224,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 ),
             }
             for model, effort in (
-                ("gpt-6-sol", "ultra"),
+                ("gpt-6.1-sol", "ultra"),
                 ("gpt-6-astra", "ultra"),
                 ("gpt-6-astra", "high"),
                 ("gpt-6-luna", "max"),
@@ -1417,7 +1417,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             "pass --launch-context or --dispatch-calls"
         )
         sol = (
-            "BLOCKED: native verifier pair gpt-6-sol/ultra is below the protected "
+            "BLOCKED: native verifier pair gpt-6.1-sol/ultra is below the protected "
             "judgment floor high/promoted: expected one of gpt-6-astra/ultra"
         )
         with tempfile.TemporaryDirectory() as directory:
@@ -1498,13 +1498,13 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             for label, pair, context, expected in (
                 (
                     "sol, no context",
-                    ("codex", "gpt-6-sol", "ultra"),
+                    ("codex", "gpt-6.1-sol", "ultra"),
                     None,
                     (1, missing),
                 ),
                 (
                     "sol, context",
-                    ("codex", "gpt-6-sol", "ultra"),
+                    ("codex", "gpt-6.1-sol", "ultra"),
                     codex_context,
                     (1, sol),
                 ),

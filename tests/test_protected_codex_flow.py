@@ -283,7 +283,7 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         self.assertEqual("ultra", admission["verifier_resolved_effort"])
 
     def test_explicit_sol_cannot_lower_the_judgment_floor(self):
-        self.args[self.args.index("gpt-6-astra")] = "gpt-6-sol"
+        self.args[self.args.index("gpt-6-astra")] = "gpt-6.1-sol"
         code, _, stderr = self.launch()
         self.assertEqual(1, code)
         self.assertEqual(
@@ -307,7 +307,7 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         # canonical admission, so it floors the native pair against the launch context
         # itself. Here the launch floor is bypassed and a Sol owner reaches the broker.
         with patch.object(
-            protected_codex, "protected_pair", return_value=("gpt-6-sol", "ultra")
+            protected_codex, "protected_pair", return_value=("gpt-6.1-sol", "ultra")
         ):
             code, stdout, stderr = self.launch()
         # Measured: the refusal is the admission tool's answer, not the launch's exit.
@@ -327,7 +327,7 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         self.assertFalse(response["success"], response)
         self.assertEqual(
             {
-                "error": "native verifier pair gpt-6-sol/ultra is below the protected "
+                "error": "native verifier pair gpt-6.1-sol/ultra is below the protected "
                 "judgment floor high/promoted: expected one of gpt-6-astra/ultra"
             },
             json.loads(response["contentItems"][0]["text"]),
@@ -341,7 +341,7 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
                     {
                         "data": [
                             {
-                                "model": "gpt-6-sol",
+                                "model": "gpt-6.1-sol",
                                 "supportedReasoningEfforts": [
                                     {"reasoningEffort": "ultra"}
                                 ],
@@ -440,7 +440,7 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
 
         catalogue = {
             "runtime": {"version": "codex-cli 0.157.1"},
-            "data": [row("gpt-6-astra"), row("gpt-6-sol")],
+            "data": [row("gpt-6-astra"), row("gpt-6.1-sol")],
             "nextCursor": None,
         }
         for fields in (
@@ -484,7 +484,7 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
                 )
                 with self.assertRaisesRegex(ValueError, "PROTECTED_REASONING_FLOOR: "):
                     protected_codex.protected_pair(
-                        metadata, catalogue, "gpt-6-sol", "ultra"
+                        metadata, catalogue, "gpt-6.1-sol", "ultra"
                     )
 
     def test_an_invalid_tier_field_refuses_whichever_field_carries_it(self):

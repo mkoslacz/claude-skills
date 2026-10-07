@@ -2842,6 +2842,14 @@ def declare(
         # A declaration is an implementation launch, so the capability floor is
         # read here: the entry it returns is what routes every branch below.
         entry = admit_capability(call.get("runtime"), "implementation")
+        from tools.delegated_routing import RoutingRefusal, executor_choice_proof
+
+        try:
+            executor_choice = executor_choice_proof(
+                guide=guide, tier=agent.assigned_tier, call=call
+            )
+        except RoutingRefusal as error:
+            raise RoundEvidenceError(str(error)) from error
         model, effort = writer_launch_pair(call)
         routing: dict[str, Any] = {
             "requested_model": model,
@@ -2864,6 +2872,8 @@ def declare(
             except RoutingRefusal as error:
                 raise RoundEvidenceError(str(error)) from error
         resolution_reason: str | None = None
+        if executor_choice is not None:
+            routing["executor_choice"] = executor_choice
         if call.get("transport") == "native":
             from tools import codex_native
 

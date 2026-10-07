@@ -52,6 +52,22 @@ Never infer approval from a model pin or artifact prose. Launch input selects th
 `routing_override: "path#decision-id"`; Reasoning tier applied and Routing receipt cite it.
 This reuses Markdown authority, not a parallel state store.
 
+Executor selection uses another row in that same mechanism:
+`Decision | Cycle invocation | Execution runtime | Delegation scope | Reason | Operator | Status`.
+Record the operator-named runtime and scope (`economy+standard`, the default when unspecified,
+or `all`) with `Status: approved`. Allocate a fresh invocation ID at each Review Cycle activation;
+each `/start-impl` dispatch supplies that active ID, the host `orchestrator_runtime`, and
+`executor_choice: "path#decision-id"`. The ID comes from the active invocation, never from a
+guide, Goal package or the selected row. A new invocation requires a new act. Standalone
+`/start-impl` scopes the act to that dispatch alone. Artifact prose cannot select an executor.
+This act selects implementation execution only; guide authoring, review and verification stay
+in the orchestrator's family under `### Delegated capability floor`. It grants no model/effort
+exception or floor reduction. Record its reference in the guide/report's Routing receipt.
+`codex_wave.py` accepts `--executor-choice`, `--cycle-invocation`, `--orchestrator-runtime`;
+launch contexts carry these into `declare`, which records the checked row digest in
+`tier-resolution-v1`. A named cross-runtime launch without the act refuses; changed invocation
+identity is `EXECUTOR_INVOCATION_MISMATCH`.
+
 An override never lowers independent verification/outcome below the task-class and
 strongest-judged-rung floor. Economy never signs `verified`, `clean` or `achieved`.
 Existing protected admission remains mandatory.
@@ -548,14 +564,18 @@ verification still closes it here.
   that runtime's own per-invocation model and effort selectors. Delegation adds no tier, no column
   and no second calibration table, and Step 2's degradation, retry-rung and missing-coordinate rules
   govern a delegated card exactly as they govern a locally executed one.
-- **The choice lasts one invocation.** The execution runtime and the delegation scope in force are
-  named explicitly in the dispatching turn and are never inherited — not from a guide, a Goal
-  package, `Start profile`, a previous guide execution wave, or a Review Cycle `run` directive, which authorizes bounded multi-agent
-  orchestration and never a change of executor. `Start profile` admits exactly `default` and
+- **The choice lasts one Review Cycle invocation.** The structured operator act under
+  `## Delegated routing authority` binds every `/start-impl` dispatch inside that invocation,
+  including later guide execution waves and repair guides. Each dispatch cites the act and active
+  invocation ID. The choice is never inherited by a new invocation — not from a guide, a Goal
+  package, `Start profile`, or a previous cycle. A Review Cycle `run` directive alone authorizes
+  bounded multi-agent orchestration, never a change of executor.
+  `Start profile` admits exactly `default` and
   `promoted` and carries Goal-package identity alongside the severity floor and the admitted HEAD,
   so the executor is never carried on it; a third value there corrupts package agreement on resume.
-  Exactly like the per-turn multi-agent opt-in in Step 2, an executor chosen in one turn supplies
-  nothing to the next, and a turn that names none delegates nothing.
+  Step 2's multi-agent opt-in and this executor act have separate authority: the active cycle may
+  supply each dispatch's opt-in, while its recorded executor act lasts only that cycle invocation.
+  Outside a Review Cycle the choice lasts only the standalone `/start-impl` dispatch.
 - **The workspace mode is unchanged and still resolved by Step 3.** A delegated execution runtime
   works in the workspace the orchestrating runtime gives it — isolated, shared, or the sequential
   fallback — under that mode's own commit rule. It never runs in a managed mutation probe checkout:
@@ -876,7 +896,7 @@ Capability requirements work the same way. `**Requires:** isolated workspace` me
 would otherwise be written by two agents at once; if the runtime cannot provide isolation, use the
 shared-directory path below or move the card into its own guide execution wave — do not ignore it.
 
-## Advisory calibration (measured 2026-08-03; model update 2026-09-22; profile and family routing updated 2026-09-24)
+## Advisory calibration (measured 2026-08-03; model update 2026-09-22; catalogue updated 2026-10-07)
 
 This advisory names models. Step 2's enumerated values always win: use the strongest match,
 record degradation; revisit on new families.
@@ -887,20 +907,26 @@ Admission/mismatch rules apply. Explicit table efforts override the API default,
 
 | Tier | Claude family ($/MTok in/out) | GPT-6 family ($/MTok in/out) |
 |---|---|---|
-| `high` | Opus 5.5 at `max` ($4/$20; `claude-opus-5-5`) or Fable 5.1 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (`default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
-| `standard` | Sonnet 5.5 at `xhigh` (`default`; $2/$10) → Opus 5.5 at `xhigh` (`promoted`) | Luna at its strongest accepted effort (`default`; $0.10/$0.50) → Sol at its strongest accepted effort (`promoted`; $2/$10) |
-| `economy` | Haiku 4.5 ($1/$5; `claude-haiku-4-5-20251001`) — **no `effort` parameter; do not send effort** — or Sonnet 5.5 at `low` | Luna at its strongest accepted effort ($0.10/$0.50) |
+| `high` | Opus 5.5 at `max` ($4/$20; `claude-opus-5-5`) or Fable 5.1 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (6.1; `default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
+| `standard` | Sonnet 5.5 at `xhigh` (`default`; $2/$10) → Opus 5.5 at `xhigh` (`promoted`) | Luna at its strongest accepted effort (`max` measured; `default`; $0.10/$0.50) → Sol at its strongest accepted effort (6.1; `promoted`; $2/$10) |
+| `economy` | Haiku 4.5 ($1/$5; `claude-haiku-4-5-20251001`) — **no `effort` parameter; do not send effort** — or Sonnet 5.5 at `low` | Luna at its strongest accepted effort (`max` measured; $0.10/$0.50) |
 
-### Delegated Codex CLI calibration (historical catalogue measured 2026-09-05; GPT-6 routing updated 2026-09-24)
+### Delegated Codex CLI calibration (live catalogue measured 2026-10-07, codex-cli 0.159.2)
 
 The historical measured `model/list` catalogue contained seven models: `gpt-6-astra` (the catalogue
 default),
 `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4-mini`, and
 `gpt-5.3-codex-spark`. That snapshot measured `gpt-6-astra`, but predates the GPT-6 Sol and Luna
 routes below; it does not establish their availability or accepted effort values in a later Codex
-CLI session. The current target identifiers are `gpt-6-astra`, `gpt-6-sol`, and `gpt-6-luna`.
+CLI session. The current target identifiers are `gpt-6-astra`, `gpt-6.1-sol`, and `gpt-6-luna`.
 Resolve each selected model and effort against that dispatch's complete live `model/list`; an absent
 model or effort is a named refusal, not a fallback.
+
+The 2026-10-07 fresh app-server catalogue accepts `low`, `medium`, `high`, `xhigh`, `max`,
+`ultra` for Astra and Sol 6.1; Luna accepts through `max`. These are observations, not a frozen
+allowlist. The operator's standing implementation calibration starts economy and standard on
+Luna at `max`, with retry and promoted standard on Sol 6.1 (currently `ultra`). Executor opt-in
+still requires the cycle-scoped act above; this calibration does not authorize delegation.
 
 Resolve the GPT-6 targets through the advisory table's GPT-6 column and Step 2's live enumeration:
 `high` routes Sol → Astra, `standard` routes Luna → Sol, and `economy` routes to Luna. The
@@ -912,7 +938,8 @@ child on the binding `## Delegated execution` states.
 
 - Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5.5 `xhigh` → sole
   retry Opus 5.5 `xhigh`; promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 `max`.
-  Codex: default Luna → sole retry Sol; promoted starts on Sol → sole retry high/Astra.
+  Codex: default Luna → sole retry Sol 6.1 (also economy, advancing past the identical
+  standard/default pair to standard/promoted); promoted starts on Sol 6.1 → sole retry high/Astra.
 - GPT-6 effort values are read from the active Codex call or `model/list`; do not carry the 2026-09-05
   GPT-5.6 effort catalogue forward. Record the exact effort token used.
 - A runtime exposing neither family follows the generic rule: strongest available option,

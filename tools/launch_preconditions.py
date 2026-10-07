@@ -329,14 +329,20 @@ def _calibration_model_id(contract: str, family_prefix: str, display_name: str) 
 
     The table header names the model family (`GPT-6`) and its cells name variants
     (`Sol`, `Astra`). Restrict the identifier lookup to that family so a retained
-    historical catalogue entry such as `gpt-5.6-sol` cannot shadow `gpt-6-sol`.
+    historical catalogue entry such as `gpt-5.6-sol` cannot shadow `gpt-6.1-sol`.
+    Minor releases belong to the same major family as its column header.
     """
 
     suffix = display_name.casefold()
+    family_version = tuple(
+        int(part) for part in family_prefix.removeprefix("gpt-").split(".")
+    )
     matches = [
         model
         for model in _calibration_model_ids(contract)
-        if model.startswith(f"{family_prefix}-") and model.rsplit("-", 1)[-1] == suffix
+        if (parsed := codex_line_version(model)) is not None
+        and parsed[1][: len(family_version)] == family_version
+        and parsed[0] == suffix
     ]
     if len(matches) != 1:
         raise _delegated_pair_unresolved(
@@ -2128,8 +2134,14 @@ def record_launch(
         call["agent"] = metadata["agent"]
         call["writer_dispatch"] = metadata.get("writer_dispatch")
         call["execution_budget"] = metadata.get("execution_budget")
-        if "routing_override" in metadata:
-            call["routing_override"] = metadata["routing_override"]
+        for field in (
+            "routing_override",
+            "executor_choice",
+            "cycle_invocation",
+            "orchestrator_runtime",
+        ):
+            if field in metadata:
+                call[field] = metadata[field]
     if degradation_reason is not None:
         call["degradation_reason"] = degradation_reason
         launcher["degradation_reason"] = degradation_reason

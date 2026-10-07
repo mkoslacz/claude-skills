@@ -782,6 +782,41 @@ def _colliding(rows: Sequence[Row]) -> set[int]:
     }
 
 
+def _executor_directive(
+    declared: DeclaredResolution, declaration: Declaration, guide: Path | None
+) -> str | None:
+    """Recheck a recorded executor act against its launch input and Markdown row."""
+    from tools.delegated_routing import executor_choice_proof
+
+    try:
+        if declaration.path is None:
+            raise ValueError("declaration has no path")
+        calls = json.loads(
+            (declaration.path.parent / LAUNCH_CALLS_FILENAME).read_text()
+        )
+        named = [
+            call
+            for call in calls
+            if isinstance(call, Mapping)
+            and call.get("agent") == declared.agent
+            and Path(str(call.get("record"))).name == Path(declared.record).name
+        ]
+        if len(named) != 1:
+            raise ValueError("launch input is not unique")
+        if guide is None and declaration.guide is None:
+            raise ValueError("declaration has no guide")
+        proof = executor_choice_proof(
+            guide=guide or Path(str(declaration.guide)),
+            tier=declared.assigned_tier,
+            call=named[0],
+        )
+        if proof != declared.entry["executor_choice"]:
+            raise ValueError("decision binding changed or missing")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return f"EXECUTOR_CHOICE_INVALID: {error}"
+    return None
+
+
 def _operator_directive(
     record: LaunchRecord,
     declared: DeclaredResolution,
@@ -1062,6 +1097,17 @@ def compare(
             if refused is None:
                 directed.add(len(rows))
             else:
+                row.notes = (*row.notes, refused)
+                row.verdict = REFUSED
+                refusals.append(refused)
+        if (
+            row.verdict == AGREE
+            and declared is not None
+            and declaration is not None
+            and declared.entry.get("executor_choice") is not None
+        ):
+            refused = _executor_directive(declared, declaration, guide)
+            if refused is not None:
                 row.notes = (*row.notes, refused)
                 row.verdict = REFUSED
                 refusals.append(refused)

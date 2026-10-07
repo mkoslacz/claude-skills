@@ -61,6 +61,7 @@ def model_catalogue_fixture() -> dict[str, object]:
     return {
         "data": [
             row("gpt-6-astra", full),
+            row("gpt-6.1-sol", full),
             row("gpt-6-sol", full),
             row("gpt-6-luna", through_max),
             row("gpt-5.6-sol", full),
@@ -95,7 +96,7 @@ def _expected_pair_from_table(
     model = next(
         item["model"]
         for item in data
-        if item["model"].startswith(f"{family.casefold()}-")
+        if re.match(rf"{re.escape(family.casefold())}(?:\.\d+)*-", item["model"])
         and item["model"].rsplit("-", 1)[-1] == display_name.casefold()
     )
     model_row = next(item for item in data if item["model"] == model)
@@ -112,14 +113,36 @@ class ModuleContractTests(unittest.TestCase):
 
 
 class CodexPairResolverTests(unittest.TestCase):
+    def test_sol_61_minimum_refuses_older_sol_on_both_transports(self) -> None:
+        for transport, catalogue in zip(
+            ("cli", "native"),
+            CodexNewestLineReleaseTests.catalogues(("gpt-6-sol",)),
+            strict=True,
+        ):
+            with (
+                self.subTest(transport=transport),
+                self.assertRaisesRegex(
+                    ValueError, "DELEGATED_PAIR_UNRESOLVED.*gpt-6.1-sol"
+                ),
+            ):
+                launch_preconditions.resolve_codex_pair(
+                    "high", "default", catalogue, transport=transport
+                )
+        self.assertEqual(
+            launch_preconditions.resolve_codex_pair(
+                "high", "default", model_catalogue_fixture()
+            ),
+            ("gpt-6.1-sol", "ultra"),
+        )
+
     def test_every_tier_profile_pair_is_read_from_the_advisory_table(self) -> None:
         catalogue = model_catalogue_fixture()
         contract = launch_preconditions.RUNTIME_EXECUTION_CONTRACT.read_text()
         cases = (
-            ("high", "default", ("gpt-6-sol", "ultra")),
+            ("high", "default", ("gpt-6.1-sol", "ultra")),
             ("high", "promoted", ("gpt-6-astra", "ultra")),
             ("standard", "default", ("gpt-6-luna", "max")),
-            ("standard", "promoted", ("gpt-6-sol", "ultra")),
+            ("standard", "promoted", ("gpt-6.1-sol", "ultra")),
             ("economy", "default", ("gpt-6-luna", "max")),
         )
         for tier, profile, expected in cases:
@@ -137,18 +160,18 @@ class CodexPairResolverTests(unittest.TestCase):
         catalogue = model_catalogue_fixture()
         data = catalogue["data"]
         assert isinstance(data, list)
-        sol = next(row for row in data if row["model"] == "gpt-6-sol")
+        sol = next(row for row in data if row["model"] == "gpt-6.1-sol")
         sol["supportedReasoningEfforts"] = sol["supportedReasoningEfforts"][:-1]
         self.assertEqual(
             launch_preconditions.resolve_codex_pair("high", "default", catalogue),
-            ("gpt-6-sol", "max"),
+            ("gpt-6.1-sol", "max"),
         )
 
     def test_a_table_model_absent_from_the_catalogue_refuses_by_name(self) -> None:
         catalogue = model_catalogue_fixture()
         data = catalogue["data"]
         assert isinstance(data, list)
-        catalogue["data"] = [row for row in data if row["model"] != "gpt-6-sol"]
+        catalogue["data"] = [row for row in data if row["model"] != "gpt-6.1-sol"]
         with self.assertRaisesRegex(ValueError, "DELEGATED_PAIR_UNRESOLVED.*sol"):
             launch_preconditions.resolve_codex_pair("high", "default", catalogue)
 
@@ -161,7 +184,7 @@ class CodexPairResolverTests(unittest.TestCase):
             launch_preconditions.resolve_codex_pair("high", "promoted", catalogue)
         self.assertEqual(
             launch_preconditions.resolve_codex_pair("high", "default", catalogue),
-            ("gpt-6-sol", "ultra"),
+            ("gpt-6.1-sol", "ultra"),
         )
 
     def test_the_probe_task_class_resolves_the_economy_row(self) -> None:
@@ -246,10 +269,10 @@ class CodexPairResolverTests(unittest.TestCase):
                 )
 
 
-#: The nine identifiers the live Codex catalogue offered on 2026-10-05 (OP-06, E-61).
+#: Catalogue-shaped fixture updated to the 2026-10-07 Sol minimum.
 LIVE_CODEX_IDS = (
     "gpt-6-astra",
-    "gpt-6-sol",
+    "gpt-6.1-sol",
     "gpt-6-luna",
     "gpt-reserve",
     "gpt-5.6-sol",
@@ -264,13 +287,13 @@ class CodexNewestLineReleaseTests(unittest.TestCase):
     """OP-06: a calibrated Codex id is its line's minimum on both transports.
 
     The newest offered release of the routed line at or above it is selected.
-    `gpt-6.1-sol`, `gpt-6.1-luna` and `gpt-7-astra` are not yet released (B-05).
+    Future same-line versions are synthetic; no availability claim is made.
     """
 
     NOT_OFFERED = (
-        "DELEGATED_PAIR_UNRESOLVED: advisory model 'gpt-6-sol' is not uniquely "
+        "DELEGATED_PAIR_UNRESOLVED: advisory model 'gpt-6.1-sol' is not uniquely "
         "present in model/list",
-        "DELEGATED_PAIR_UNRESOLVED: advisory model 'gpt-6-sol' has no accepted "
+        "DELEGATED_PAIR_UNRESOLVED: advisory model 'gpt-6.1-sol' has no accepted "
         "effort on native transport",
     )
 
@@ -323,7 +346,7 @@ class CodexNewestLineReleaseTests(unittest.TestCase):
 
     def test_the_newest_offered_release_of_the_routed_line_is_selected(self) -> None:
         for tier, added, expected in (
-            ("high", "gpt-6.1-sol", "gpt-6.1-sol"),
+            ("high", "gpt-6.2-sol", "gpt-6.2-sol"),
             ("standard", "gpt-6.1-luna", "gpt-6.1-luna"),
             ("high", "gpt-6.9-sol", "gpt-6.9-sol"),
         ):
@@ -331,8 +354,8 @@ class CodexNewestLineReleaseTests(unittest.TestCase):
                 self.assertEqual(
                     self.resolve(tier, (*LIVE_CODEX_IDS, added)), (expected,) * 2
                 )
-        # Live today: `gpt-5.6-sol` beside `gpt-6-sol` is older, never selected.
-        self.assertEqual(self.resolve("high", LIVE_CODEX_IDS), ("gpt-6-sol",) * 2)
+        # Live today: `gpt-5.6-sol` beside `gpt-6.1-sol` is older, never selected.
+        self.assertEqual(self.resolve("high", LIVE_CODEX_IDS), ("gpt-6.1-sol",) * 2)
 
     def test_the_resolver_selects_no_release_outside_the_line_or_below_it(
         self,
@@ -347,7 +370,7 @@ class CodexNewestLineReleaseTests(unittest.TestCase):
         # A further token after the line is a variant, never the line's release.
         self.assertEqual(
             self.resolve("high", (*LIVE_CODEX_IDS, "gpt-7-sol-mini")),
-            ("gpt-6-sol",) * 2,
+            ("gpt-6.1-sol",) * 2,
         )
         # A line the calibration lists no identifier for resolves nothing, even
         # though the historical catalogue sentence names `gpt-5.6-terra`.
@@ -381,7 +404,7 @@ class CodexNewestLineReleaseTests(unittest.TestCase):
     def test_the_protected_codex_floor_admits_only_the_newest_astra(self) -> None:
         from tools import protected_codex
 
-        ids = (*LIVE_CODEX_IDS, "gpt-6.1-sol", "gpt-7-astra")
+        ids = (*LIVE_CODEX_IDS, "gpt-6-sol", "gpt-7-astra")
         for transport, catalogue in zip(
             ("cli", "native"), self.catalogues(ids), strict=True
         ):
@@ -415,7 +438,7 @@ class CodexNewestLineReleaseTests(unittest.TestCase):
     def test_the_grants_and_the_judgment_ladder_stay_the_tables_own(self) -> None:
         self.assertEqual(
             launch_preconditions.codex_grant_models(),
-            ("gpt-6-astra", "gpt-6-sol", "gpt-6-luna"),
+            ("gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"),
         )
         self.assertEqual(
             launch_preconditions.resolve_judgment_route("codex", "high", "default"),
@@ -520,7 +543,7 @@ class ClaudeFamilyReaderTests(unittest.TestCase):
                 self.assertEqual(reader(model), expected)
         for model in (
             "sonnet",
-            "gpt-6-sol",
+            "gpt-6.1-sol",
             "claude-3-5-sonnet-20241022",
             "claude-sonnet-5-5[1m]",
             "claude-opus-5-5-mini",
@@ -543,7 +566,7 @@ class ClaudeFamilyReaderTests(unittest.TestCase):
             ("claude-opus-5-5", "claude-sonnet-5-5", False),
             ("sonnet", "claude-sonnet-5-5", False),
             ("claude-sonnet-5-5[1m]", "claude-sonnet-5-5", False),
-            ("gpt-6-sol", "gpt-6-sol", True),
+            ("gpt-6.1-sol", "gpt-6.1-sol", True),
             ("gpt-6.1-sol", "gpt-6-sol", False),
         ):
             with self.subTest(model=model, minimum=minimum):
@@ -669,7 +692,7 @@ class IndependentJudgmentRouteTests(unittest.TestCase):
         catalogue = model_catalogue_fixture()
         self.assertEqual(
             pairs("codex", ("high", "default"), contract, catalogue=catalogue),
-            [("gpt-6-sol", "ultra"), ("gpt-6-astra", "ultra")],
+            [("gpt-6.1-sol", "ultra"), ("gpt-6-astra", "ultra")],
         )
         self.assertEqual(
             pairs("codex", ("high", "promoted"), contract, catalogue=catalogue),
@@ -1290,7 +1313,7 @@ class CardlessRungTests(unittest.TestCase):
         catalogue_data = model_catalogue_fixture()
         with tempfile.TemporaryDirectory() as directory:
             catalogue = self.codex_catalogue(directory)
-            for contract, promoted in ((live, "gpt-6-astra"), (handed, "gpt-6-sol")):
+            for contract, promoted in ((live, "gpt-6-astra"), (handed, "gpt-6.1-sol")):
                 with self.subTest(promoted=promoted):
                     record = launch_preconditions.resolve_cardless_rung(
                         contract,
@@ -1351,7 +1374,7 @@ class CardlessRungTests(unittest.TestCase):
                             )
         # Omitting the contract still reads the shipped file.
         self.assertEqual(
-            "gpt-6-sol",
+            "gpt-6.1-sol",
             launch_preconditions.resolve_codex_pair(
                 "standard", "promoted", catalogue_data
             )[0],
@@ -1539,7 +1562,7 @@ class CardlessRungTests(unittest.TestCase):
                     runtime="codex",
                     selectors="model,effort",
                     catalogue=catalogue,
-                    operator_pair="gpt-6-sol:ultra",
+                    operator_pair="gpt-6.1-sol:ultra",
                     reason="same cheap model as the coordinating parent",
                 )
 
@@ -2368,7 +2391,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         base = [
             "exec",
             "--model",
-            "gpt-6-sol",
+            "gpt-6.1-sol",
             "--sandbox",
             "read-only",
             "-c",
@@ -2561,7 +2584,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             sys.executable,
             str(ROOT / "tools/codex_thread.py"),
             "--model",
-            "gpt-6-sol",
+            "gpt-6.1-sol",
             "--effort",
             "ultra",
         ]
@@ -2660,7 +2683,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
                     sys.executable,
                     str(ROOT / "tools/codex_thread.py"),
                     "--model",
-                    "gpt-6-sol",
+                    "gpt-6.1-sol",
                     "--effort",
                     "ultra",
                 ],
@@ -2744,14 +2767,33 @@ class ManagedCodexLauncherTests(unittest.TestCase):
     def test_exec_records_exact_dispatched_argv_and_declares_before_dispatch(
         self,
     ) -> None:
+        self.exec_records()
+
+    def test_exec_preserves_and_revalidates_cycle_executor_context(self) -> None:
+        self.exec_records(executor_act=True)
+
+    def exec_records(self, *, executor_act: bool = False) -> None:
         from tools import round_evidence
 
+        if executor_act:
+            (self.directory / "decisions.md").write_text(
+                "| Decision | Cycle invocation | Execution runtime | Delegation scope | Reason | Operator | Status |\n"
+                "|---|---|---|---|---|---|---|\n"
+                "| E-01 | cycle-A | codex | all | Explicit executor | Mateusz | approved |\n"
+            )
+            metadata = json.loads(self.context.read_text())
+            metadata.update(
+                executor_choice="decisions.md#E-01",
+                cycle_invocation="cycle-A",
+                orchestrator_runtime="claude",
+            )
+            self.context.write_text(json.dumps(metadata))
         command = [
             "exec",
             "--cd",
             ".",
             "--model",
-            "gpt-6-sol",
+            "gpt-6.1-sol",
             "--sandbox",
             "workspace-write",
             "-c",
@@ -2775,13 +2817,19 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         self.assertEqual(executed, [str(self.binary), *command])
         self.assertEqual(call["argv"], executed)
         declaration = json.loads((self.directory / "tier-resolution.json").read_text())
+        if executor_act:
+            self.assertEqual(call["cycle_invocation"], "cycle-A")
+            self.assertEqual(
+                declaration["agents"][0]["executor_choice"]["reference"],
+                "decisions.md#E-01",
+            )
         self.assertEqual(declaration["agents"][0]["launcher"]["argv"], executed)
         self.assertEqual(
             declaration["agents"][0]["launcher"]["version"], "codex-cli 0.153.4"
         )
         self.assertEqual(
             declaration["agents"][0]["resolution_reason"],
-            "resolved: gpt-6-sol/ultra from high/default",
+            "resolved: gpt-6.1-sol/ultra from high/default",
         )
         # The exec route declares the same typed evidence the app-server route
         # does: `declare` owns it, whichever launcher called it. The prompt here is
@@ -2794,7 +2842,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
                 "schema": launch_preconditions.CODEX_LAUNCH_CALIBRATION_SCHEMA,
                 "tier": "high",
                 "profile": "default",
-                "model": "gpt-6-sol",
+                "model": "gpt-6.1-sol",
                 "effort": "ultra",
                 "contract_blob": launch_preconditions.git_blob_oid(
                     launch_preconditions.RUNTIME_EXECUTION_CONTRACT.read_bytes()
@@ -2864,7 +2912,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             "--cd",
             ".",
             "--model",
-            "gpt-6-sol",
+            "gpt-6.1-sol",
             "--sandbox",
             "workspace-write",
             "--effort",
@@ -2915,7 +2963,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
                     "--cd",
                     ".",
                     "--model",
-                    "gpt-6-sol",
+                    "gpt-6.1-sol",
                     "--sandbox",
                     "workspace-write",
                     "--effort",

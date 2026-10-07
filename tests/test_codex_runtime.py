@@ -39,7 +39,7 @@ root = pathlib.Path(__file__).resolve().parent
 rollout = root / "rollout.jsonl"
 trace = root / "fresh-messages.jsonl"
 page_path = os.environ.get("CODEX_FIXTURE_PAGES")
-pages = json.loads(pathlib.Path(page_path).read_text()) if page_path else [{"data": [{"model":model,"supportedReasoningEfforts":[{"reasoningEffort":effort} for effort in (["low","medium","high","xhigh","max"] if model.endswith("luna") else ["low","medium","high","xhigh","max","ultra"])]} for model in ["gpt-6-sol","gpt-6-luna","gpt-6-astra"]],"nextCursor":None}]
+pages = json.loads(pathlib.Path(page_path).read_text()) if page_path else [{"data": [{"model":model,"supportedReasoningEfforts":[{"reasoningEffort":effort} for effort in (["low","medium","high","xhigh","max"] if model.endswith("luna") else ["low","medium","high","xhigh","max","ultra"])]} for model in ["gpt-6.1-sol","gpt-6-luna","gpt-6-astra"]],"nextCursor":None}]
 thread = {"id":"thread-fixture", "path":str(rollout), "status":{"type":"idle"}}
 def send(value):
     print(json.dumps(value), flush=True)
@@ -220,7 +220,7 @@ class FreshRuntimeTests(unittest.TestCase):
                 ):
                     codex_runtime.require_catalogue_runtime(catalogue, mutation)
             launch_preconditions.codex_preflight(
-                identity["version"], catalogue, "gpt-6-sol", "ultra"
+                identity["version"], catalogue, "gpt-6.1-sol", "ultra"
             )
             for pair in (("missing", "max"), ("gpt-6-luna", "ultra")):
                 with self.assertRaisesRegex(ValueError, "DELEGATED_MODEL_UNREACHABLE"):
@@ -393,7 +393,7 @@ class CodexPreflightCLITests(unittest.TestCase):
         self.environment.pop("CODEX_FIXTURE_PAGES", None)
         self.environment.pop("CODEX_FIXTURE_SERVER_VERSION", None)
 
-    def run_cli(self, catalogue=None, *, model="gpt-6-sol", effort="ultra"):
+    def run_cli(self, catalogue=None, *, model="gpt-6.1-sol", effort="ultra"):
         command = [
             sys.executable,
             str(Path(launch_preconditions.__file__)),
@@ -429,7 +429,7 @@ class CodexPreflightCLITests(unittest.TestCase):
                     str(self.binary.resolve()), output["runtime"]["binary"]
                 )
                 self.assertIn(
-                    "gpt-6-sol", [row["model"] for row in output["catalogue"]["data"]]
+                    "gpt-6.1-sol", [row["model"] for row in output["catalogue"]["data"]]
                 )
                 codex_runtime.require_catalogue_runtime(
                     output["catalogue"], output["runtime"]

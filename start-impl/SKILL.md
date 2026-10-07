@@ -209,14 +209,15 @@ are re-read and gated — never in a comment block no gate reads again.
 **Follow the execution plan from the impl-guide**, including parallel workstream counts.
 
 **Resolve the runtime first.** Follow `references/runtime-execution.md`: enumerate launch calls,
-map tiers to its model/effort options and select workspace mode. It owns
-isolation, shared-directory ownership, HEAD recovery, and report evidence. Consult its dated advisory calibration only after live enumeration; never send `effort` to a
+resolve tier pairs, workspace mode, ownership, HEAD recovery and report evidence. Consult its advisory calibration after live enumeration; never send `effort` to a
 model that rejects it. Step 2 chooses between multiple calls, and an active Review Cycle `run`
 supplies its turn-scoped opt-in. Never claim isolation the runtime does not provide.
 
 **State your own resolved model and effort before launching**, beside runtime and workspace mode;
 interpret that session pair under `references/runtime-execution.md` → `## Delegated routing authority`.
-Use that same authority for each launch below and for the report's Reasoning tier applied / Routing receipt.
+Apply it to each launch and the report's Reasoning tier applied / Routing receipt.
+Carry the cycle act per `## Orchestrating runtime and execution runtime`; for delegation scope,
+executor-column pair, sandbox and commit ownership, apply `## Delegated execution` there.
 
 ### How to launch a guide execution wave
 
@@ -239,7 +240,7 @@ writers. Repairs also take `--cards`, `--verification`, `--measurement-repairs`,
 
 For CLI/app-server:
 
-Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> --base <SHA> --prompt-file <brief>…`: it launches delegated agents in parallel with one thread per agent, one worktree per agent, and one launch context each; collection takes N+1 captures (N agents plus the orchestrator).
+Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> --base <SHA> --prompt-file <brief>…`: parallel agents, each with one thread, worktree and launch context; N+1 captures (agents plus orchestrator). Supply the executor act's flags from Delegated routing authority.
 
 1. Identify the workstreams in that wave, and **state the guide execution wave's place in the whole
    plan before launching anything** — cards done of total, wave N of M, and this wave's agents with

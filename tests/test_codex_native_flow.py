@@ -79,7 +79,7 @@ class NativeFlowTests(unittest.TestCase):
                     "child_records": str(self.native_dir),
                     "models": {
                         "gpt-6-luna": ["low", "max"],
-                        "gpt-6-sol": ["high", "ultra"],
+                        "gpt-6.1-sol": ["high", "ultra"],
                         "gpt-6-astra": ["high", "ultra"],
                     },
                 }
@@ -311,7 +311,7 @@ class NativeFlowTests(unittest.TestCase):
                 (c["arguments"]["model"], c["arguments"]["reasoning_effort"])
                 for c in self.calls
             ],
-            [("gpt-6-luna", "max"), ("gpt-6-luna", "max"), ("gpt-6-sol", "ultra")],
+            [("gpt-6-luna", "max"), ("gpt-6-luna", "max"), ("gpt-6.1-sol", "ultra")],
         )
         self.assertEqual(len(inner_redispatch._rows(self.ledger.read_text())), 1)
         for i, call in enumerate(self.calls, 1):
@@ -434,7 +434,7 @@ class NativeFlowTests(unittest.TestCase):
                 {
                     "type": "turn_context",
                     "timestamp": instant(),
-                    "payload": {"model": "gpt-6-sol", "effort": "ultra"},
+                    "payload": {"model": "gpt-6.1-sol", "effort": "ultra"},
                 },
             ],
         )
@@ -466,7 +466,7 @@ class NativeFlowTests(unittest.TestCase):
         admitted = json.loads(
             produce_record("codex", verifier, json.loads(state_file.read_text()))
         )
-        self.assertEqual(admitted["verifier_resolved_model"], "gpt-6-sol")
+        self.assertEqual(admitted["verifier_resolved_model"], "gpt-6.1-sol")
 
     def test_multicard_repair_preserves_exact_scope_and_feedback_through_collection(
         self,
@@ -693,7 +693,8 @@ class NativeFlowTests(unittest.TestCase):
         self.setup_guide(["standard", "high"], "promoted")
         self.prepare()
         self.assertEqual(
-            [c["arguments"]["model"] for c in self.calls], ["gpt-6-sol", "gpt-6-sol"]
+            [c["arguments"]["model"] for c in self.calls],
+            ["gpt-6.1-sol", "gpt-6.1-sol"],
         )
 
     def test_native_pairs_read_the_contract_of_the_named_toolkit(self) -> None:
@@ -707,7 +708,7 @@ class NativeFlowTests(unittest.TestCase):
             shutil.copytree(source / part, toolkit / part, symlinks=True)
         contract = toolkit / "references" / "runtime-execution.md"
         text = contract.read_text(encoding="utf-8")
-        luna = "| Luna at its strongest accepted effort ($0.10/$0.50) |"
+        luna = "| Luna at its strongest accepted effort (`max` measured; $0.10/$0.50) |"
         self.assertEqual(1, text.count(luna))
         contract.write_text(
             text.replace(luna, "| Sol at its strongest accepted effort ($2/$10) |"),
@@ -717,7 +718,7 @@ class NativeFlowTests(unittest.TestCase):
         self.prepare(extra=("--toolkit", str(toolkit)))
         declared = json.loads(self.declaration.read_text())["agents"]
         self.assertEqual(
-            (["gpt-6-sol"], ["gpt-6-sol"]),
+            (["gpt-6.1-sol"], ["gpt-6.1-sol"]),
             (
                 [c["arguments"]["model"] for c in self.calls],
                 [entry["declared_model"] for entry in declared],
@@ -903,7 +904,7 @@ class NativeFlowTests(unittest.TestCase):
         original = json.loads(self.capabilities.read_text())
         original_ledger = self.ledger.read_bytes()
         for name, mutate in (
-            ("missing-model", lambda c: c["models"].pop("gpt-6-sol")),
+            ("missing-model", lambda c: c["models"].pop("gpt-6.1-sol")),
             (
                 "legacy-is-not-alias",
                 lambda c: c.update(models={"gpt-5.6-luna": ["max"]}),
