@@ -35,12 +35,12 @@ For repair, cumulative verification, multiple sources, or effects, **MUST** disp
 
 ## What this skill produces
 
-Emit plan, OP source for changes, first guide, goal-doc and Goal condition. `run` executes verification/outcome/IV/EFF; `plan-only` stops with the package.
-Derive state read-only; no registry or cache.
+Emit plan, first guide, goal-doc, Goal condition; changes add OP source. `run` executes verification/outcome/IV/EFF; `plan-only` stops with the package.
+Derive state; no registry or cache.
 
 ## Execution ownership and pause boundary
 
-When a brief names a model or dispatch begins, apply `references/runtime-execution.md` →
+When a brief names a model or at dispatch, apply `references/runtime-execution.md` →
 `## Delegated routing authority`.
 
 A target plus requested outcomes or an actionable named delivery artifact defaults to `run`; do not ask for another prompt.
@@ -56,9 +56,9 @@ explicit current-turn opt-in.
 **Future Review Cycle handover:** handover prompts use `handover`; do not
 create a package, admission, gate run, or lifecycle artifact before the receiving session begins.
 
-**Runtime action declaration:** `coordination` / `advisory`. When resolving execution, use `references/runtime-execution.md` →
-`## Task-class routing policy` and `## Independent judgment routing`, then
-`references/judgment-routing.md` for handoffs.
+**Runtime action declaration:** `coordination` / `advisory`. When resolving execution, use
+`references/runtime-execution.md` → `## Task-class routing policy` and `## Independent judgment routing`. Keep model selection there.
+Read `references/judgment-routing.md` for handoffs.
 
 ## Input
 
@@ -428,18 +428,18 @@ Every shipped tool needs a step.
 | read open set and parked branches | `references/finding_guard.py open` |
 | plan opening code review, `full` only | `<resolved-toolkit>/tools/review_route_plan.py` |
 | resolve wave launch preconditions; a cardless rung | `<resolved-toolkit>/tools/launch_preconditions.py` |
-| declare the round's writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare` |
-| build/revalidate each worker brief's committed-bytes packet | `<resolved-toolkit>/tools/context_packet.py` |
+| declare writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare`, via `tools/delegated_routing.py` |
+| build/revalidate committed worker packets | `<resolved-toolkit>/tools/context_packet.py` |
 | render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare` and `tools/inner_redispatch.py` |
 | launch | Native: `tools/codex_native.py`; CLI/app-server: `tools/codex_wave.py` and `tools/codex_thread.py`; runtime/catalogue: `tools/codex_runtime.py`; writer checks: `tools/writer_checks.py` |
 | check launch tier against plan | `<resolved-toolkit>/tools/tier_honouring.py` |
 | normalize one terminal receipt per worker | `<resolved-toolkit>/tools/worker_terminal_record.py` |
 | close wave; record gate exit status | `<resolved-toolkit>/tools/wave_driver.py close` and `<resolved-toolkit>/tools/codex_wave.py close` |
 | run suite at declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth: `<resolved-toolkit>/tools/gate_depth.py`, host lock `<resolved-toolkit>/tools/host_gate_lock.py` |
-| run staged-role gate on the round's own report | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py` |
+| gate the round's report by staged role | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py` |
 | measure a card's revert probe | `<resolved-toolkit>/tools/probe_runner.py` |
 | count module Git processes for a card reading | `<resolved-toolkit>/tools/git_spawn_census.py` |
-| capture integration HEAD; collect admitted writer rows | `<resolved-toolkit>/tools/round_evidence.py` capture/collect/admitted-state; `<resolved-toolkit>/tools/protected_gate_evidence.py` snapshot/bind/read |
+| capture integration HEAD; collect admitted writers | `<resolved-toolkit>/tools/round_evidence.py` capture/collect/admitted-state; `<resolved-toolkit>/tools/protected_gate_evidence.py` snapshot/bind/read |
 | preflight verification; mint/validate protected admission | `<resolved-toolkit>/tools/protected_runtime_record.py` |
 | protected launch; broker evidence, probes, measurements | `<resolved-toolkit>/tools/protected_codex.py`, `<resolved-toolkit>/tools/protected_workspace.py`, `<resolved-toolkit>/tools/managed_measurement.py` |
 | on demand: remeasure eligible queued `not read` EFFs after external infrastructure repair | `<resolved-toolkit>/tools/outcome_measurement_recovery.py` prepare/launch/collect; first read `references/outcome-measurement-recovery.md` |

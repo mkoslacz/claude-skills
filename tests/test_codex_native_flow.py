@@ -1218,7 +1218,7 @@ class NativeFlowTests(unittest.TestCase):
                 ),
                 (
                     tier_honouring.EXIT_MISMATCH,
-                    "tier honouring: Agent 1 (economy) and Agent 2 (standard) both "
+                    "tier honouring: ROUTING_TIER_COLLAPSE: Agent 1 (economy) and Agent 2 (standard) both "
                     "launched at model=gpt-6-luna effort=max\n"
                     "tier honouring: the plan names 2 distinct tiers across these "
                     "agents and their launch records carry 1 distinct model/effort "

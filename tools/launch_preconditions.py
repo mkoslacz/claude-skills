@@ -2128,6 +2128,8 @@ def record_launch(
         call["agent"] = metadata["agent"]
         call["writer_dispatch"] = metadata.get("writer_dispatch")
         call["execution_budget"] = metadata.get("execution_budget")
+        if "routing_override" in metadata:
+            call["routing_override"] = metadata["routing_override"]
     if degradation_reason is not None:
         call["degradation_reason"] = degradation_reason
         launcher["degradation_reason"] = degradation_reason

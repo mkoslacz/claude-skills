@@ -2819,6 +2819,14 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             (self.directory / "writer-brief.txt").read_text(),
         ]
         reason = "grant absent for sol"
+        (self.directory / "decisions.md").write_text(
+            "| Decision | Guide | Cards | Roles | Model | Effort | Reason | Operator | Status |\n"
+            "|---|---|---|---|---|---|---|---|---|\n"
+            "| D-01 | guide.md | IMPL-3 | implementation | gpt-6-astra | xhigh | grant absent for sol | Mateusz | approved |\n"
+        )
+        metadata = json.loads(self.context.read_text())
+        metadata["routing_override"] = "decisions.md#D-01"
+        self.context.write_text(json.dumps(metadata))
         result = subprocess.run(
             [
                 str(ROOT / "tools/codex"),
@@ -2837,6 +2845,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         self.assertEqual(executed, [str(self.binary), *command])
         call = round_evidence.read_calls(self.directory / "calls.json")[0]
         self.assertEqual(call["degradation_reason"], reason)
+        self.assertEqual(call["routing_override"], "decisions.md#D-01")
         declaration = json.loads((self.directory / "tier-resolution.json").read_text())
         self.assertEqual(
             declaration["agents"][0]["resolution_reason"], f"degraded: {reason}"

@@ -8268,10 +8268,10 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_start_impl_states_its_own_resolved_tier_before_launching(self) -> None:
-        # P. The orchestrating session's own effort is the effort half of every agent a
-        # call without an effort parameter launches, so the executor must resolve and
-        # state it — and cite the rule rather than restate it (IV-01, …-2104).
+        # P. State the session's coordinates while keeping delegated routing bound
+        # to its own authority, rather than inheriting that session pair.
         executor = " ".join(
             (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
         )
@@ -9298,6 +9298,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_launch_call_is_chosen_by_rule_and_recorded(self) -> None:
         # C. Enumerating the calls is worthless if the choice between them is silent:
         # Step 2 carries the three-branch rule, including the branch that asks for

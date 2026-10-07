@@ -469,7 +469,7 @@ class ExplicitLaunchSelectorTests(unittest.TestCase):
             "`python3 <resolved-toolkit>/tools/protected_runtime_record.py --preflight "
             "<inventory.json> [--selected-call <id>]`, prints that result and exits 0 for "
             "`ready` and `blocked` alike: read `status`; a malformed inventory exits 1.",
-            "A protected verdict owner inherits neither coordinate.",
+            "An omitted model or effort (silent inheritance) is `ROUTING_EXPLICIT_PAIR_REQUIRED`, a refusal,",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, runtime)

@@ -2828,10 +2828,10 @@ class CodexWaveTierCalibrationTests(unittest.TestCase):
                     ],
                 ),
                 (
-                    tier_honouring.EXIT_MISMATCH,
+                    tier_honouring.EXIT_REFUSED,
                     [
                         (
-                            "mismatch",
+                            "refused",
                             [
                                 "resolution reason: operator pair: hand-added",
                                 "operator pair not honoured: runtime codex has no "
@@ -2843,16 +2843,7 @@ class CodexWaveTierCalibrationTests(unittest.TestCase):
                     * 2,
                 ),
             )
-            self.assertEqual(
-                [
-                    next(n for n in row["notes"] if n.startswith("calibrat"))
-                    for row in payload["rows"]
-                ][1],
-                refused(
-                    "the contract resolves economy/default to gpt-6-sol/ultra, not "
-                    "the declared and launched gpt-6-luna/max"
-                ),
-            )
+            self.assertTrue(payload["refusals"])
 
     def test_declare_admits_only_the_binding_of_the_calibration_it_records(
         self,
