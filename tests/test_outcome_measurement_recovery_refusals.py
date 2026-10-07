@@ -419,9 +419,9 @@ class OutcomeRecoveryInitialCompletenessTests(unittest.TestCase):
             """Card 7 still selects `ref(0, 2)`, but its row is dropped from the
             closing verification's own table — selected, yet never verified."""
 
-            def verification_text(self, guide, impl, delivery, cards, *, clean=True):
+            def verification_text(self, guide, impl, delivery, cards, **options):
                 text = super().verification_text(
-                    guide, impl, delivery, cards, clean=clean
+                    guide, impl, delivery, cards, **options
                 )
                 if delivery == 1:
                     row = (
