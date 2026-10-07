@@ -309,8 +309,69 @@ class DelegatedRoutingTests(unittest.TestCase):
             "2099-01-01T00:00:00Z",
         )
         path = self.root / "decisions.md"
-        path.write_text(path.read_text() + "\nChanged after declaration\n")
+        path.write_text(path.read_text() + "\nUnrelated register prose\n")
+        self.assertIsNone(
+            tier._operator_directive(record, declaration.agents[0], declaration)
+        )
+        path.write_text(
+            path.read_text().replace("Controlled comparison", "Changed reason")
+        )
         self.assertEqual(
             tier._operator_directive(record, declaration.agents[0], declaration),
             "operator pair not honoured: ROUTING_OVERRIDE_INVALID: decision binding changed or missing",
         )
+
+    def test_alternative_failure_advances_but_top_alternative_cannot_retry_itself(
+        self,
+    ) -> None:
+        from tests.test_tier_honouring import native_records
+
+        for assigned, card, previous_pair, next_pair, admitted in (
+            (
+                "economy",
+                "IMPL-1",
+                ("claude-sonnet-5-5", "low"),
+                ("claude-sonnet-5-5", "xhigh"),
+                True,
+            ),
+            (
+                "high",
+                "IMPL-3",
+                ("claude-fable-5-1", "xhigh"),
+                ("claude-fable-5-1", "xhigh"),
+                False,
+            ),
+        ):
+            record = self.root / f"{assigned}-alternative.jsonl"
+            record.write_text(
+                "\n".join(
+                    json.dumps(row)
+                    for row in native_records(
+                        model=previous_pair[0], effort=previous_pair[1]
+                    )
+                )
+            )
+            record.with_suffix(".meta.json").write_text(
+                json.dumps({"description": card})
+            )
+            call = {
+                "runtime": "claude",
+                "arguments": {"model": next_pair[0], "effort": next_pair[1]},
+                "routing_retry": {
+                    "record": str(record),
+                    "reason": "bounded test failed",
+                },
+            }
+            with self.subTest(tier=assigned):
+                if admitted:
+                    self.assertEqual(
+                        self.request(call, assigned=assigned, card=card)[
+                            "requested_effort"
+                        ],
+                        next_pair[1],
+                    )
+                else:
+                    with self.assertRaisesRegex(
+                        RoutingRefusal, "ROUTING_RUNG_MISMATCH"
+                    ):
+                        self.request(call, assigned=assigned, card=card)

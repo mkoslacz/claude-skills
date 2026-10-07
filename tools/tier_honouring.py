@@ -101,7 +101,7 @@ from tools.protected_runtime_record import (  # noqa: E402
 #:           "requested_model": "<explicit launch model>",
 #:           "requested_effort": "<explicit launch effort; null only for an effortless model>",
 #:           "task_class": "<card role; default implementation>",
-#:           "routing_override": {"reference": "<path#decision-id>", "sha256": "<decision file digest>"},
+#:           "routing_override": {"reference": "<path#decision-id>", "sha256": "<decision row digest>"},
 #:           "routing_retry": {"record": "<failed starting-rung launch>", "reason": "<failure>"},
 #:           "resolution_reason": "<optional; why an uplift was resolved>"
 #:         }

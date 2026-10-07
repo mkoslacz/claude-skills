@@ -7,6 +7,7 @@ launch evidence only references and fingerprints that row; it owns no decisions.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -88,7 +89,11 @@ def decision(guide: Path, reference: str) -> dict[str, str]:
         )
     if not re.fullmatch(r"IMPL-\d+(?:,\s*IMPL-\d+)*", row["Cards"]):
         raise RoutingRefusal("ROUTING_OVERRIDE_INVALID: exact card ids required")
-    return {**row, "reference": reference, "sha256": hashlib.sha256(raw).hexdigest()}
+    return {
+        **row,
+        "reference": reference,
+        "sha256": hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest(),
+    }
 
 
 def validate_request(
@@ -127,11 +132,17 @@ def validate_request(
     position = tiers.PROFILE_WORDS.index(route_profile)
     arms = column[route_tier][position]
 
-    def matches(arm: Any) -> bool:
+    def matches(
+        arm: Any, selected_model: str = model, selected_effort: str | None = effort
+    ) -> bool:
         return (
             arm is not None
-            and model_at_or_above(model, arm.model)
-            and (effort in arm.efforts if effort is not None else not arm.efforts)
+            and model_at_or_above(selected_model, arm.model)
+            and (
+                selected_effort in arm.efforts
+                if selected_effort is not None
+                else not arm.efforts
+            )
         )
 
     placed = [
@@ -183,12 +194,9 @@ def validate_request(
                 "ROUTING_RETRY_INVALID: failed record and reason required"
             )
         previous = tiers.read_record(Path(retry["record"]), str(call["runtime"]))
-        first = arms[0]
         if (
-            first is None
-            or previous.model is None
-            or not model_at_or_above(previous.model, first.model)
-            or previous.effort != first.effort
+            previous.model is None
+            or not any(matches(arm, previous.model, previous.effort) for arm in arms)
             or set(previous.cards) != set(cards)
         ):
             raise RoutingRefusal(
@@ -201,7 +209,11 @@ def validate_request(
             next_tier = tiers.TIER_WORDS[tiers.TIER_WORDS.index(route_tier) + 1]
             arms = column[next_tier][0][:1]
         else:
-            arms = arms[1:2]
+            arms = tuple(
+                arm
+                for arm in arms[1:2]
+                if not matches(arm, previous.model, previous.effort)
+            )
         proof["routing_retry"] = dict(retry)
     elif (
         isinstance(reason, str)
