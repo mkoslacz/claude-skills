@@ -3748,8 +3748,14 @@ def _guide_links(
     package: Mapping[str, str],
     roots: tuple[str, ...],
     bound: int,
+    effect_source: tuple[str, ...] = (),
 ) -> list[tuple[str, str, str, str, int]]:
-    """Walk one guide's committed verification chain back from ``head``."""
+    """Walk one guide's committed verification chain back from ``head``.
+
+    A report's ``Source reports`` is the Goal's roots, or, for an EFF replan
+    guide only, that guide's own Source (``effect_source``).
+    """
+    accepted = (roots, effect_source) if effect_source else (roots,)
     chain: list[tuple[str, str, str, str, int]] = []
     seen: set[str] = set()
     current: str | None = head
@@ -3787,7 +3793,7 @@ def _guide_links(
                 and tuple(
                     canonical_ref(ref) for ref in BACKTICKED.findall(declared_roots)
                 )
-                != roots
+                not in accepted
             ):
                 raise RoundCloseError(
                     "resume: report Source reports differ from Goal roots"
@@ -4017,6 +4023,11 @@ def _guide_segments(
                     package=package,
                     roots=roots,
                     bound=bound,
+                    effect_source=(
+                        ()
+                        if predecessor is None or predecessor[3] is None
+                        else (canonical_ref(predecessor[3]),)
+                    ),
                 )
             else:
                 raise RoundCloseError(
