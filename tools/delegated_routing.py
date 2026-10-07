@@ -96,6 +96,38 @@ def decision(guide: Path, reference: str) -> dict[str, str]:
     }
 
 
+def override_proof(
+    *,
+    guide: Path,
+    cards: Sequence[str],
+    role: str,
+    model: str,
+    effort: str | None,
+    reference: object,
+) -> dict[str, str]:
+    """Bind an explicitly requested exception to the operator's exact Markdown row."""
+    from tools import tier_honouring as tiers
+
+    if reference is None:
+        raise RoutingRefusal(
+            "ROUTING_OVERRIDE_REQUIRED: off-route launch needs a recorded operator decision"
+        )
+    if not isinstance(reference, str):
+        raise RoutingRefusal("ROUTING_OVERRIDE_INVALID: expected path#decision-id")
+    row = decision(guide, reference)
+    selected = {tiers.normalise_card(c.strip()) for c in row["Cards"].split(",")}
+    guide_cards = {c for a in tiers.read_plan(guide.read_text()) for c in a.cards}
+    if (
+        not set(cards) <= selected <= guide_cards
+        or role not in [r.strip() for r in row["Roles"].split(",")]
+        or (row["Model"], row["Effort"]) != (model, effort or "none")
+    ):
+        raise RoutingRefusal(
+            "ROUTING_OVERRIDE_SCOPE: cards, role or requested pair differs"
+        )
+    return {"reference": reference, "sha256": row["sha256"]}
+
+
 def validate_request(
     *,
     guide: Path,
@@ -163,20 +195,14 @@ def validate_request(
     }
     override = call.get("routing_override")
     if override is not None:
-        if not isinstance(override, str):
-            raise RoutingRefusal("ROUTING_OVERRIDE_INVALID: expected path#decision-id")
-        row = decision(guide, override)
-        selected = {tiers.normalise_card(c.strip()) for c in row["Cards"].split(",")}
-        guide_cards = {c for a in tiers.read_plan(guide.read_text()) for c in a.cards}
-        if (
-            not set(cards) <= selected <= guide_cards
-            or role not in [r.strip() for r in row["Roles"].split(",")]
-            or (row["Model"], row["Effort"]) != (model, effort or "none")
-        ):
-            raise RoutingRefusal(
-                "ROUTING_OVERRIDE_SCOPE: cards, role or requested pair differs"
-            )
-        proof["routing_override"] = {"reference": override, "sha256": row["sha256"]}
+        proof["routing_override"] = override_proof(
+            guide=guide,
+            cards=cards,
+            role=role,
+            model=model,
+            effort=effort,
+            reference=override,
+        )
         return proof
     reason = call.get("resolution_reason", "")
     if isinstance(reason, str) and reason.startswith(tiers.OPERATOR_PAIR_REASON):

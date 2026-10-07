@@ -671,7 +671,7 @@ class RoundEvidenceTests(unittest.TestCase):
         )
         self.assertFalse(output.exists())
 
-    def test_an_explicit_degradation_records_the_executed_pair_and_reason(self) -> None:
+    def test_codex_degradation_requires_a_structured_override(self) -> None:
         directory = Path(self.directory.name)
         path = directory / "guide.md"
         path.write_text(guide(("Agent 1", "IMPL-1", "a.py")))
@@ -701,7 +701,17 @@ class RoundEvidenceTests(unittest.TestCase):
         with patch.object(
             evidence, "installed_codex_version", return_value="codex-cli 0.153.3"
         ):
+            with self.assertRaisesRegex(ValueError, "ROUTING_OVERRIDE_REQUIRED"):
+                evidence.declare(path, 1, calls, output)
+            self.assertFalse(output.exists())
+            (directory / "decisions.md").write_text(
+                "| Decision | Guide | Cards | Roles | Model | Effort | Reason | Operator | Status |\n"
+                "|---|---|---|---|---|---|---|---|---|\n"
+                "| D-01 | guide.md | IMPL-1 | implementation | gpt-6-astra | xhigh | grant absent for sol | Mateusz | approved |\n"
+            )
+            calls[0]["routing_override"] = "decisions.md#D-01"
             result = evidence.declare(path, 1, calls, output)
+        (directory / "calls.json").write_text(json.dumps(calls))
         declared = result["agents"][0]
         self.assertEqual(
             (declared["declared_model"], declared["declared_effort"]),
@@ -723,6 +733,7 @@ class RoundEvidenceTests(unittest.TestCase):
                 )
             ],
             declaration,
+            guide=path,
         )
         self.assertEqual(comparison.exit_code, tier.EXIT_OK)
         self.assertEqual(comparison.rows[0].verdict, tier.AGREE)

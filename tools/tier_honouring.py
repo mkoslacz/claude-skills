@@ -798,7 +798,8 @@ def _operator_directive(
     """
 
     prefix = "operator pair not honoured: "
-    if not operator_pair_route(record.runtime):
+    structured = declared.entry.get("routing_override") is not None
+    if not operator_pair_route(record.runtime) and not structured:
         return (
             prefix + f"runtime {record.runtime} has no operator-pair launch route, "
             "so the declared reason grants nothing"
@@ -824,7 +825,7 @@ def _operator_directive(
         )
     call = named[0]
     stated = call.get("resolution_reason")
-    if stated != declared.reason:
+    if not structured and stated != declared.reason:
         return prefix + "the launch call does not carry the declared reason"
     arguments = call.get("arguments")
     launched = (
@@ -832,22 +833,41 @@ def _operator_directive(
         if isinstance(arguments, Mapping)
         else None
     )
+    if structured:
+        from tools.round_evidence import RoundEvidenceError, writer_launch_pair
+
+        try:
+            launched = writer_launch_pair(call)
+        except (RoundEvidenceError, ValueError) as error:
+            return prefix + str(error)
     if launched != (declared.model, declared.effort):
         return prefix + "the launch call's pair is not the declared pair"
-    from tools.delegated_routing import RoutingRefusal, validate_request
+    from tools.delegated_routing import RoutingRefusal, override_proof, validate_request
     from tools.launch_preconditions import read_runtime_contract
 
     try:
-        proof = validate_request(
-            guide=guide or Path(str(declaration.guide)),
-            cards=record.cards if cards is None else cards,
-            tier=declared.assigned_tier,
-            profile=declared.start_profile,
-            model=declared.model,
-            effort=declared.effort,
-            call=call,
-            contract=read_runtime_contract(),
-        )
+        if not operator_pair_route(record.runtime):
+            proof = {
+                "routing_override": override_proof(
+                    guide=guide or Path(str(declaration.guide)),
+                    cards=record.cards if cards is None else cards,
+                    role="implementation",
+                    model=declared.model,
+                    effort=declared.effort,
+                    reference=call.get("routing_override"),
+                )
+            }
+        else:
+            proof = validate_request(
+                guide=guide or Path(str(declaration.guide)),
+                cards=record.cards if cards is None else cards,
+                tier=declared.assigned_tier,
+                profile=declared.start_profile,
+                model=declared.model,
+                effort=declared.effort,
+                call=call,
+                contract=read_runtime_contract(),
+            )
         if not proof.get("routing_override") or proof[
             "routing_override"
         ] != declared.entry.get("routing_override"):

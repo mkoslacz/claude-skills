@@ -2928,6 +2928,19 @@ def declare(
                     f"{agent.assigned_tier}/{agent.start_profile}"
                 )
             else:
+                from tools.delegated_routing import RoutingRefusal, override_proof
+
+                try:
+                    routing["routing_override"] = override_proof(
+                        guide=guide,
+                        cards=agent.cards,
+                        role="implementation",
+                        model=model,
+                        effort=effort,
+                        reference=call.get("routing_override"),
+                    )
+                except RoutingRefusal as error:
+                    raise RoundEvidenceError(str(error)) from error
                 codex_preflight(version, catalogue, model, effort)
                 resolution_reason = f"degraded: {reason}"
         stated = call.get("resolution_reason")
