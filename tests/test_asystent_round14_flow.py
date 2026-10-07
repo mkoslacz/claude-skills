@@ -65,8 +65,8 @@ def synthetic_writer_call(
         "runtime": "claude",
         "record": "synthetic-only.jsonl",
         "arguments": {
-            "model": "claude-opus-5",
-            "effort": "high",
+            "model": "claude-sonnet-5-5",
+            "effort": "xhigh",
             "isolation": "worktree",
             "prompt": wave_driver.brief_instruction(
                 str(brief.resolve()), hashlib.sha256(brief.read_bytes()).hexdigest()

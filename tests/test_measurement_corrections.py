@@ -395,7 +395,7 @@ class DirtyRepairMeasurementTests(unittest.TestCase):
                     "agent": "Agent 1",
                     "runtime": "claude",
                     "record": "reader.jsonl",
-                    "arguments": {"model": "claude-opus-5", "effort": "medium"},
+                    "arguments": {"model": "claude-opus-5-5", "effort": "max"},
                 }
             ],
             output,

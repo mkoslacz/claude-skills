@@ -580,7 +580,7 @@ class InnerRedispatchTests(RedispatchFixture):
             "agent": "Agent 1",
             "runtime": "claude",
             "record": "worker.jsonl",
-            "arguments": {"model": "claude-opus-5", "effort": "medium"},
+            "arguments": {"model": "claude-opus-5-5", "effort": "max"},
             "execution_budget": self.request("repair", 1),
         }
         round_evidence.declare(self.guide, 1, [call], self.root / "declaration.json")
@@ -594,7 +594,7 @@ class InnerRedispatchTests(RedispatchFixture):
             "agent": "Agent 1",
             "runtime": "claude",
             "record": "worker.jsonl",
-            "arguments": {"model": "claude-opus-5", "effort": "medium"},
+            "arguments": {"model": "claude-opus-5-5", "effort": "max"},
         }
         for req, pattern in (
             (None, "needs exact execution_budget"),
@@ -1147,7 +1147,7 @@ class InnerRedispatchTests(RedispatchFixture):
             "agent": "Agent 1",
             "runtime": "claude",
             "record": "worker.jsonl",
-            "arguments": {"model": "claude-opus-5", "effort": "medium"},
+            "arguments": {"model": "claude-opus-5-5", "effort": "max"},
             "execution_budget": self.request(feedback=decoy),
         }
         outputs = tempfile.TemporaryDirectory()
@@ -1243,7 +1243,7 @@ class InnerRedispatchTests(RedispatchFixture):
             "agent": "Agent 1",
             "runtime": "claude",
             "record": "worker.jsonl",
-            "arguments": {"model": "claude-opus-5", "effort": "medium"},
+            "arguments": {"model": "claude-opus-5-5", "effort": "max"},
             "execution_budget": self.request("repair", 1),
         }
         round_evidence.declare(self.guide, 1, [call], self.root / "first.json")
