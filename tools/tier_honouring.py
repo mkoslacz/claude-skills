@@ -21,9 +21,9 @@ table:
    records the pair it resolved each agent's assigned tier to.  The record is
    compared against what the launch record then carried.  The tool never has to
    know which pair is right for a tier -- only that the pair launched is the
-   pair resolved. This detects a changed pair against the declaration, not an
-   unpinned invocation: a pair inherited from user config can agree too. The
-   launcher and its recorded argv establish explicit pinning separately.
+   pair resolved. New declarations also retain the requested selectors, validated before launch
+   under Delegated routing authority. Historical native records alone cannot
+   establish explicit pinning; the actual launch arguments supply that evidence.
 2. **Against the plan's own distinctions.**  A plan naming *k* distinct tiers
    across a set of agents whose launch records collapse to fewer than *k*
    distinct pairs cannot be honouring them all, and any two agents carrying
@@ -98,12 +98,18 @@ from tools.protected_runtime_record import (  # noqa: E402
 #:           "start_profile": "<one of PROFILE_WORDS>",
 #:           "declared_model": "<what the launcher resolved, before launching>",
 #:           "declared_effort": "<what the launcher resolved, before launching>",
+#:           "requested_model": "<explicit launch model>",
+#:           "requested_effort": "<explicit launch effort; null only for an effortless model>",
+#:           "task_class": "<card role; default implementation>",
+#:           "routing_override": {"reference": "<path#decision-id>", "sha256": "<decision file digest>"},
+#:           "routing_retry": {"record": "<failed starting-rung launch>", "reason": "<failure>"},
 #:           "resolution_reason": "<optional; why an uplift was resolved>"
 #:         }
 #:       ]
 #:     }
 #:
-#: Every field but the three marked optional is required, and a cardless agent
+#: Override/retry fields occur only when used; requested coordinates are emitted
+#: by every new declaration (historical records remain readable). A cardless agent
 #: is deliberately unrepresentable here: it has no assigned tier to resolve.
 RESOLUTION_SCHEMA = "tier-resolution-v1"
 RESOLUTION_FILENAME = "tier-resolution.json"
@@ -780,12 +786,14 @@ def _operator_directive(
     record: LaunchRecord,
     declared: DeclaredResolution,
     declaration: Declaration,
+    guide: Path | None = None,
+    cards: tuple[str, ...] | None = None,
 ) -> str | None:
     """Why a declared operator pair is not honoured, or ``None`` when it is.
 
     The directive is bound to the launch: the runtime's launcher must be one that
-    carries a whole-wave operator pair, and the launch call the declaration's
-    record names must itself state the identical reason at the declared pair.
+    carries an operator pair, and the launch call the declaration's record names
+    must bind the approved structured decision at that requested pair.
     A reason present only in the declaration is text, and text grants nothing.
     """
 
@@ -816,7 +824,7 @@ def _operator_directive(
         )
     call = named[0]
     stated = call.get("resolution_reason")
-    if not isinstance(stated, str) or stated.strip() != declared.reason:
+    if stated != declared.reason:
         return prefix + "the launch call does not carry the declared reason"
     arguments = call.get("arguments")
     launched = (
@@ -826,6 +834,28 @@ def _operator_directive(
     )
     if launched != (declared.model, declared.effort):
         return prefix + "the launch call's pair is not the declared pair"
+    from tools.delegated_routing import RoutingRefusal, validate_request
+    from tools.launch_preconditions import read_runtime_contract
+
+    try:
+        proof = validate_request(
+            guide=guide or Path(str(declaration.guide)),
+            cards=record.cards if cards is None else cards,
+            tier=declared.assigned_tier,
+            profile=declared.start_profile,
+            model=declared.model,
+            effort=declared.effort,
+            call=call,
+            contract=read_runtime_contract(),
+        )
+        if not proof.get("routing_override") or proof[
+            "routing_override"
+        ] != declared.entry.get("routing_override"):
+            return (
+                prefix + "ROUTING_OVERRIDE_INVALID: decision binding changed or missing"
+            )
+    except (RoutingRefusal, OSError) as error:
+        return prefix + str(error)
     return None
 
 
@@ -867,7 +897,7 @@ def _collapse_mismatches(
                 continue
             flagged.update({index, other_index})
             findings.append(
-                f"{row.agent} ({row.assigned_tier}) and {other.agent} "
+                f"ROUTING_TIER_COLLAPSE: {row.agent} ({row.assigned_tier}) and {other.agent} "
                 f"({other.assigned_tier}) both launched at "
                 f"model={row.model} effort={row.effort}"
             )
@@ -1001,13 +1031,20 @@ def compare(
             row.verdict == AGREE
             and declared is not None
             and declaration is not None
-            and (declared.reason or "").startswith(OPERATOR_PAIR_REASON)
+            and (
+                declared.entry.get("routing_override") is not None
+                or (declared.reason or "").startswith(OPERATOR_PAIR_REASON)
+            )
         ):
-            refused = _operator_directive(record, declared, declaration)
+            refused = _operator_directive(
+                record, declared, declaration, guide, agent.cards if agent else None
+            )
             if refused is None:
                 directed.add(len(rows))
             else:
                 row.notes = (*row.notes, refused)
+                row.verdict = REFUSED
+                refusals.append(refused)
         rows.append(row)
         bound.append((record, declared, agent))
 

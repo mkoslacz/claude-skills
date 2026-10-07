@@ -87,6 +87,8 @@ Read `references/untrusted-content.md` before the first read of either report â€
 
 ## Fresh session requirement
 
+Resolve the launch under `references/runtime-execution.md` â†’ `## Delegated routing authority`.
+
 **Run this skill through a freshly launched sub-agent**, never the session that implemented or
 verified the work. Its launch call carries explicit model and effort selectors that call accepts and
 retains the launch receipt; an inline top-level session cannot satisfy this requirement, because the

@@ -40,6 +40,8 @@ Read `references/untrusted-content.md` before the first read of content you did 
 
 ## FRESH SESSION REQUIREMENT
 
+Resolve the launch under `references/runtime-execution.md` → `## Delegated routing authority`.
+
 **Run this skill through a freshly launched sub-agent**, never the implementation session. Its launch
 call carries explicit model and effort selectors that call accepts and retains the launch receipt;
 an inline top-level session cannot satisfy this requirement. Standalone, warn about same-session

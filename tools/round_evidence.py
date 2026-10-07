@@ -2406,7 +2406,9 @@ def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
 
     model, effort = writer_launch_pair(call)
     if effort is None:
-        raise RoundEvidenceError("launch call has no explicit model/effort pair")
+        raise RoundEvidenceError(
+            "ROUTING_EXPLICIT_PAIR_REQUIRED: launch call has no explicit model/effort pair"
+        )
     return model, effort
 
 
@@ -2499,7 +2501,9 @@ def writer_launch_pair(call: Mapping[str, Any]) -> tuple[str, str | None]:
         if isinstance(pair[0], str) and advisory_model_takes_no_effort(pair[0]):
             return pair[0], None
     if any(not isinstance(value, str) or not value for value in pair):
-        raise RoundEvidenceError("launch call has no explicit model/effort pair")
+        raise RoundEvidenceError(
+            "ROUTING_EXPLICIT_PAIR_REQUIRED: launch call has no explicit model/effort pair"
+        )
     return str(pair[0]), str(pair[1])
 
 
@@ -2839,6 +2843,26 @@ def declare(
         # read here: the entry it returns is what routes every branch below.
         entry = admit_capability(call.get("runtime"), "implementation")
         model, effort = writer_launch_pair(call)
+        routing: dict[str, Any] = {
+            "requested_model": model,
+            "requested_effort": effort,
+        }
+        if entry.runtime_family == "claude":
+            from tools.delegated_routing import RoutingRefusal, validate_request
+
+            try:
+                routing = validate_request(
+                    guide=guide,
+                    cards=agent.cards,
+                    tier=agent.assigned_tier,
+                    profile=agent.start_profile,
+                    model=model,
+                    effort=effort,
+                    call=call,
+                    contract=contract_text or read_runtime_contract(),
+                )
+            except RoutingRefusal as error:
+                raise RoundEvidenceError(str(error)) from error
         resolution_reason: str | None = None
         if call.get("transport") == "native":
             from tools import codex_native
@@ -2924,6 +2948,7 @@ def declare(
                 "start_profile": agent.start_profile,
                 "declared_model": model,
                 "declared_effort": effort,
+                **routing,
                 **(
                     {"resolution_reason": resolution_reason}
                     if resolution_reason is not None

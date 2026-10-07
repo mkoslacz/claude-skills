@@ -235,6 +235,16 @@ class GitFixture(unittest.TestCase):
         self.base = git(self.root, "rev-parse", "HEAD")
         self.records_root = self.directory / "runs"
 
+    def routing_approval(
+        self, model: str = "claude-opus-5-5", effort: str = "max"
+    ) -> str:
+        (self.root / "decisions.md").write_text(
+            "| Decision | Guide | Cards | Roles | Model | Effort | Reason | Operator | Status |\n"
+            "|---|---|---|---|---|---|---|---|---|\n"
+            f"| D-01 | {GUIDE_PATH} | IMPL-1, IMPL-2 | implementation | {model} | {effort} | Controlled comparison | Mateusz | approved |\n"
+        )
+        return "decisions.md#D-01"
+
     def prepare(
         self, wave: int = 1, run_id: str = "run-1", guide: str = GUIDE_PATH
     ) -> dict[str, Any]:
@@ -368,6 +378,8 @@ class MixedTierWaveTests(GitFixture):
             "--json",
             "--operator-pair",
             "claude-opus-5-5:max=every agent at Opus/max",
+            "--routing-override",
+            self.routing_approval(),
         )
         self.assertEqual(0, code, err)
         prepared = json.loads(out)
@@ -621,7 +633,11 @@ class EconomyCardWaveTests(GitFixture):
     ) -> None:
         reason = "the operator's every-agent Opus/max directive"
         code, out, err = self.prepare_economy(
-            "operator-pair", "--operator-pair", f"claude-opus-5-5:max={reason}"
+            "operator-pair",
+            "--operator-pair",
+            f"claude-opus-5-5:max={reason}",
+            "--routing-override",
+            self.routing_approval(),
         )
         self.assertEqual(0, code, err)
         prepared = json.loads(out)
@@ -683,7 +699,8 @@ class EconomyCardWaveTests(GitFixture):
         with self.assertRaises(round_evidence.RoundEvidenceError) as refusal:
             round_evidence.writer_launch_pair(call)
         self.assertEqual(
-            "launch call has no explicit model/effort pair", str(refusal.exception)
+            "ROUTING_EXPLICIT_PAIR_REQUIRED: launch call has no explicit model/effort pair",
+            str(refusal.exception),
         )
         self.assertEqual(
             (self.HAIKU, None),
@@ -769,6 +786,8 @@ class FamilyMinimumPairTests(GitFixture):
             "--json",
             "--operator-pair",
             "claude-sonnet-5-6:xhigh=the newest Sonnet",
+            "--routing-override",
+            self.routing_approval("claude-sonnet-5-6", "xhigh"),
         )
         self.assertEqual(0, code, err)
         prepared = json.loads(out)

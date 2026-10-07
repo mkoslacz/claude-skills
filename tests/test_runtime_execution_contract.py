@@ -1505,13 +1505,6 @@ CARDLESS_READ_ONLY_ROUTE = (
 CARDLESS_CLASS_KEYING = (
     "The rule keys on the task class and never on whether the agent mutates anything"
 )
-INHERITED_RUNG_RECORDED = (
-    "the rung every such agent inherits is **recorded as a resolution** in the "
-    "implementation report"
-)
-INHERITED_EFFORT_CLAUSE = (
-    "**An inherited effort is a resolution decision, not a degradation.**"
-)
 # Defect C: the cardless-rung clause names the executable that performs its
 # resolution, as `tools/<module>.py <subcommand>` right after "**before launch**".
 CARDLESS_RUNG_POINTER = re.compile(
@@ -8059,23 +8052,18 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                 )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_the_inherited_effort_is_a_resolution_the_orchestrator_owns(self) -> None:
-        # P. The rule, its carve-out, where the value comes from (OP-01), what happens
-        # when it cannot be observed, and the prohibition that keeps a missing effort
-        # from being repaired with a different model (OP-03).
-        reference = " ".join(self.runtime_reference().split())
-        self.assertIn(
-            "An inherited effort is a resolution decision, not a degradation.",
-            reference,
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_delegated_routing_authority_refuses_inheritance(self) -> None:
+        reference = " ".join(
+            section_body(
+                self.runtime_reference(), "## Delegated routing authority"
+            ).split()
         )
-        self.assertIn(
-            "one that rejects `effort` never acquires an implied value", reference
-        )
-        self.assertIn("the one the session is actually running at", reference)
-        self.assertIn("~/.claude/settings.json", reference)
-        self.assertIn("**ask the operator** before launching", reference)
-        self.assertIn("stays missing and is recorded", reference)
-        self.assertIn("never licenses substituting a different model", reference)
+        self.assertIn("only the orchestrating session", reference)
+        self.assertIn("ROUTING_EXPLICIT_PAIR_REQUIRED", reference)
+        self.assertIn("structured operator act", reference)
+        self.assertIn("strongest-judged-rung floor", reference)
+        self.assertIn("even for a single-tier wave", reference)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_off_scale_effort_answer_is_named_and_never_folds_into_the_model(
@@ -8109,30 +8097,19 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                 )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_the_effort_coordinate_resolves_per_card_or_states_its_fallback(
-        self,
-    ) -> None:
-        # P. Both Step 2 effort rules, and both halves of the second one — the
-        # single-tier exemption `start-impl`'s copy silently lost, and the off-table
-        # outcome that keeps an unexpressible tier a stated result rather than a stop.
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_effort_resolution_cites_the_binding_authority(self) -> None:
         step_two = " ".join(
             section_body(self.runtime_reference(), STEP_TWO_HEADING).split()
         )
         self.assertIn(
-            "A call that accepts a per-agent effort resolves the effort from the "
-            "card's tier",
+            "A call that accepts a per-agent effort resolves the effort from the card's tier",
             step_two,
         )
         self.assertIn(
-            "Never a model picked per card against an effort picked per guide execution wave",
-            step_two,
+            "[Delegated routing authority](#delegated-routing-authority)", step_two
         )
-        self.assertIn(
-            "One session-wide effort is a constraint to check, not a default to accept.",
-            step_two,
-        )
-        self.assertIn("a single-tier guide execution wave needs no check", step_two)
-        self.assertIn("name which cards resolve off-table and to what", step_two)
+        self.assertNotIn("running off-table is an outcome", step_two)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_failed_card_escalates_one_step_and_the_report_records_it(self) -> None:
@@ -8249,7 +8226,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertGreater(downward_hits, 0, "Step 2 owes at least one downward clause")
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_the_report_records_both_coordinates_and_which_was_inherited(self) -> None:
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_report_records_requested_coordinates_and_decision_refs(self) -> None:
         # P. The adapter states the obligation; `start-impl`'s template is where it is
         # actually filled in, so both must ask for the same two named coordinates. The
         # template is selected by its role marker, not by position.
@@ -8258,15 +8236,13 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertIn("resolved to a **named model and a named effort**", record)
         self.assertIn(
-            "whether that effort was per-agent or inherited — never the word "
-            '"inherited" alone',
+            "requested coordinates and decision refs per [Delegated routing authority]",
             record,
         )
         template = self.implementation_report_template()
         self.assertIn("the model and effort it resolved to — both named", template)
-        self.assertIn('never the word "inherited" on its own', template)
         self.assertIn(
-            "whether that effort was per-agent or came from the orchestrating session",
+            "requested coordinates and any decision ref under Delegated routing authority",
             template,
         )
         # IMPL-8 (…-0837): the record *heading* above is already guarded elsewhere —
@@ -8302,8 +8278,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(
             "**State your own resolved model and effort before launching**", executor
         )
-        self.assertIn("run the pre-launch session-wide-effort check", executor)
-        self.assertIn("`references/runtime-execution.md` Step 2", executor)
+        self.assertIn("`## Delegated routing authority`", executor)
+        self.assertIn("`references/runtime-execution.md`", executor)
         # IMPL-8 (…-0837): the other unguarded line the 2140 round added to make a
         # citation resolve — the failed-vs-impossible distinction under "When you're
         # stuck" that keeps an impossible card from ever escalating and a merely
@@ -9271,20 +9247,13 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_an_inherited_rung_is_recorded_as_a_resolution(self) -> None:
-        # IMPL-11. The rung half is given the treatment the effort half already had:
-        # where the chosen call cannot carry a per-agent rung, what every agent
-        # inherits is written down as a resolution rather than passing as a default.
-        # The existing inherited-effort clause is asserted beside it, because the new
-        # rule is only meaningful as its sibling — rewording the rung clause into a
-        # default reddens here while that clause stays untouched.
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_cardless_missing_selectors_use_the_same_authority(self) -> None:
         step_two = " ".join(
             section_body(self.runtime_reference(), STEP_TWO_HEADING).split()
         )
-        self.assertIn(INHERITED_EFFORT_CLAUSE, step_two)
-        self.assertIn(INHERITED_RUNG_RECORDED, step_two)
         self.assertIn(
-            "exactly as the inherited effort one coordinate over already is", step_two
+            "Missing selectors follow [Delegated routing authority]", step_two
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -9343,8 +9312,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             step_two,
         )
         self.assertIn(
-            "the guide execution wave is single-tier → proceed on the simpler call and "
-            "**ask for nothing**",
+            "the guide execution wave is single-tier → apply [Delegated routing authority]",
             step_two,
         )
         self.assertIn("The opt-in is per turn", step_two)
@@ -10970,7 +10938,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         if sweeping_the_whole_corpus():
             self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
         wording = re.compile(
-            r"inherited effort is a resolution decision|the effort half of every agent",
+            r"An omitted model or effort \(silent inheritance\) is",
             re.IGNORECASE,
         )
         homes = sorted(

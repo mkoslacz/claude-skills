@@ -548,12 +548,26 @@ class OperatorDirectiveTests(TierHonouringFixture):
             for row in json.loads(out)["rows"]
         ]
 
-    def test_the_directive_the_launch_call_carried_exempts_the_collapse(
+    def test_a_plain_directive_in_the_launch_call_still_requires_a_decision(
         self,
     ) -> None:
         guide = self.collapsed_round()
         self.write_calls()
-        self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])] * 2))
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [
+                    (
+                        TIER.REFUSED,
+                        [
+                            "operator pair not honoured: ROUTING_OVERRIDE_REQUIRED: an operator-pair reason is not a decision"
+                        ],
+                    )
+                ]
+                * 2,
+            ),
+        )
 
     def test_a_directive_only_the_declaration_states_grants_nothing(self) -> None:
         guide = self.collapsed_round()
@@ -582,9 +596,8 @@ class OperatorDirectiveTests(TierHonouringFixture):
                 self.assertEqual(
                     self.reading(guide),
                     (
-                        TIER.EXIT_MISMATCH,
-                        [(TIER.MISMATCH, [f"operator pair not honoured: {reason}"])]
-                        * 2,
+                        TIER.EXIT_REFUSED,
+                        [(TIER.REFUSED, [f"operator pair not honoured: {reason}"])] * 2,
                     ),
                 )
 
@@ -600,10 +613,10 @@ class OperatorDirectiveTests(TierHonouringFixture):
                 self.assertEqual(
                     self.reading(guide),
                     (
-                        TIER.EXIT_MISMATCH,
+                        TIER.EXIT_REFUSED,
                         [
                             (
-                                TIER.MISMATCH,
+                                TIER.REFUSED,
                                 [
                                     "operator pair not honoured: no readable "
                                     "calls.json beside the declaration"
@@ -646,18 +659,15 @@ class OperatorDirectiveTests(TierHonouringFixture):
         self.assertEqual(
             (status, [(row["verdict"], row["notes"][1:]) for row in rows]),
             (
-                TIER.EXIT_MISMATCH,
+                TIER.EXIT_REFUSED,
                 [
                     (
-                        TIER.MISMATCH,
+                        TIER.REFUSED,
                         [
                             f"operator pair not honoured: runtime {runtime} has no "
                             "operator-pair launch route, so the declared reason "
                             "grants nothing",
-                            "calibration refused: the declaration entry carries no "
-                            "launcher",
-                            "the plan's tiers collapse to fewer distinct model/effort "
-                            "pairs",
+                            "the plan's tiers collapse to fewer distinct model/effort pairs",
                         ],
                     )
                 ]
@@ -1543,8 +1553,10 @@ class DelegatedPreflightTests(unittest.TestCase):
         import tools.tier_honouring as subject
 
         doc = " ".join(subject.__doc__.split())
-        self.assertIn("detects a changed pair against the declaration", doc)
-        self.assertIn("a pair inherited from user config can agree too", doc)
+        self.assertIn(
+            "Historical native records alone cannot establish explicit pinning", doc
+        )
+        self.assertIn("actual launch arguments supply that evidence", doc)
 
 
 if __name__ == "__main__":  # pragma: no cover - direct invocation

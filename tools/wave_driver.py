@@ -948,7 +948,8 @@ def render_launch_script(
         ],
     }
     return (
-        "export const meta = "
+        "// Routing: references/runtime-execution.md#delegated-routing-authority\n"
+        + "export const meta = "
         + json.dumps(meta, indent=2)
         + ";\n\n"
         + "// Every agent is handed its brief BY PATH and reads it as its first\n"
@@ -989,6 +990,7 @@ def prepare(
     native_capabilities: Path | None = None,
     alternatives: Mapping[str, str] | None = None,
     operator_pair: tuple[str, str | None, str] | None = None,
+    routing_override: str | None = None,
     decisions: Path | None = None,
 ) -> dict[str, Any]:
     """Render every artifact one launch consumes; launch nothing.
@@ -1055,6 +1057,30 @@ def prepare(
                     f"{operator_pair[1] or ''} would launch {agent.label} below its "
                     f"{agent.plan.assigned_tier}/{agent.plan.start_profile} rung"
                 )
+        from tools.delegated_routing import RoutingRefusal, validate_request
+
+        if routing_override is None:
+            raise WaveDriverError(
+                "ROUTING_OVERRIDE_REQUIRED: --operator-pair needs --routing-override path#decision-id"
+            )
+        for agent in agents:
+            try:
+                validate_request(
+                    guide=guide_path,
+                    cards=agent.plan.cards,
+                    tier=str(agent.plan.assigned_tier),
+                    profile=agent.plan.start_profile,
+                    model=operator_pair[0],
+                    effort=operator_pair[1],
+                    call={"routing_override": routing_override},
+                    contract=(toolkit / RUNTIME_CONTRACT_RELATIVE).read_text(),
+                )
+            except RoutingRefusal as error:
+                raise WaveDriverError(str(error)) from error
+    elif routing_override is not None:
+        raise WaveDriverError(
+            "ROUTING_OVERRIDE_INVALID: --routing-override requires --operator-pair"
+        )
 
     native = None
     native_pairs: dict[str, tuple[str, str]] = {}
@@ -1202,6 +1228,11 @@ def prepare(
                 },
                 "writer_dispatch": writer_dispatch(agent, brief_path, base, decided),
                 **({"resolution_reason": stated} if stated is not None else {}),
+                **(
+                    {"routing_override": routing_override}
+                    if routing_override is not None
+                    else {}
+                ),
                 "launcher": {
                     "tool": LAUNCH_TOOL,
                     "alias_passed_to_the_harness": model
@@ -1737,6 +1768,10 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     render.add_argument(
+        "--routing-override",
+        help="approved guide/report/decision-register row path#decision-id; runtime-execution.md#delegated-routing-authority",
+    )
+    render.add_argument(
         "--decisions",
         type=Path,
         help=(
@@ -1887,6 +1922,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 native_capabilities=args.native_capabilities,
                 alternatives=_alternatives(args.alternative),
                 operator_pair=_operator_pair(args.operator_pair, args.toolkit),
+                routing_override=args.routing_override,
                 execution_budget=json.loads(args.execution_budget.read_text())
                 if args.execution_budget
                 else None,

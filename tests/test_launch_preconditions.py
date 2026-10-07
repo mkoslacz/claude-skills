@@ -866,71 +866,29 @@ class CardlessRungTests(unittest.TestCase):
         )
 
     def test_the_asystent_helper_launch_refuses_as_an_uplift(self) -> None:
-        contract = _live_contract()
-        model, effort = _claude_combination(contract, "economy", 0, 1)
-        # The regression's premise, read from the table: the pair the helpers ran is
-        # the calibrated standard/default pair.
-        self.assertEqual(
-            _claude_combination(contract, "standard"), (model, ASYSTENT_SESSION_EFFORT)
-        )
-        launch = (
-            "--alternative",
-            "--reason",
-            "cheaper than the session model",
-            "--session-effort",
-            ASYSTENT_SESSION_EFFORT,
-        )
-        self.assertEqual(
-            self.refuse(EVIDENCE_CLASS, "model", *launch),
-            f"RUNG_UPLIFT: {EVIDENCE_CLASS!r} resolves to economy/default "
-            f"{model}/{effort}, but a model-only call inherits the session effort: "
-            f"actual {model}/{ASYSTENT_SESSION_EFFORT} equals standard/default, a "
-            "stronger calibrated rung; launch on a call carrying the effort, or pass "
-            "--accept-uplift REASON",
-        )
-        record = self.resolve(
-            EVIDENCE_CLASS, "model", *launch, "--accept-uplift", "spent work, disclosed"
-        )
-        self.assertEqual(
-            {
-                key: record[key]
-                for key in sorted(record)
-                if key
-                not in {
-                    "schema",
-                    "task_class",
-                    "authority",
-                    "tier",
-                    "profile",
-                    "runtime",
-                    "selectors",
-                    "source",
-                }
-            },
-            {
-                "actual_equals": ["standard/default"],
-                "actual_pair": {"model": model, "effort": ASYSTENT_SESSION_EFFORT},
-                "alternative": True,
-                "arguments": {"model": _alias(model)},
-                "inherited_effort": ASYSTENT_SESSION_EFFORT,
-                "interface_limitation": "the launch call carries no effort selector",
-                "reason": "cheaper than the session model",
-                "resolved": {"model": model, "effort": effort},
-                "uplift_accepted": "spent work, disclosed",
-            },
-        )
+        for session in ("low", "xhigh", "max"):
+            for accepted in ((), ("--accept-uplift", "operator directive")):
+                with self.subTest(session=session, accepted=accepted):
+                    self.assertEqual(
+                        self.refuse(
+                            EVIDENCE_CLASS,
+                            "model",
+                            "--alternative",
+                            "--reason",
+                            "named",
+                            "--session-effort",
+                            session,
+                            *accepted,
+                        ),
+                        "ROUTING_EXPLICIT_PAIR_REQUIRED: the launch call carries no effort selector; use an explicit per-agent effort",
+                    )
 
     def test_an_effort_bearing_arm_on_a_model_only_call_needs_the_live_effort(
         self,
     ) -> None:
-        contract = _live_contract()
-        model, effort = _claude_combination(contract, "economy", 0, 1)
         self.assertEqual(
             self.refuse(EVIDENCE_CLASS, "model", "--alternative", "--reason", "named"),
-            f"RUNG_EFFORT_UNCARRIED: {model} resolves at `{effort}`, but the launch "
-            "call carries no effort selector; pass the session's live effort as "
-            "--session-effort (ask the operator when it cannot be observed) or launch "
-            "on a call carrying an effort",
+            "ROUTING_EXPLICIT_PAIR_REQUIRED: the launch call carries no effort selector; use an explicit per-agent effort",
         )
 
     def test_an_effort_carrying_call_launches_the_alternative_exactly(self) -> None:
@@ -960,25 +918,9 @@ class CardlessRungTests(unittest.TestCase):
                 {"model": _alias(model), "effort": effort},
             ),
         )
-        # A model-only call at the session's own effort lands on the same rung: no uplift.
-        inherited = self.resolve(
-            "semantic review", "model", "--session-effort", str(effort)
-        )
         self.assertEqual(
-            (inherited["actual_equals"], inherited.get("uplift_accepted")),
-            ([f"{tier}/{profile}"], None),
-        )
-        # One effort higher is the high/default pair, which is an uplift.
-        high_model, high_effort = _claude_combination(contract, "high")
-        self.assertEqual(high_model, model)
-        self.assertEqual(
-            self.refuse(
-                "semantic review", "model", "--session-effort", str(high_effort)
-            ),
-            f"RUNG_UPLIFT: 'semantic review' resolves to {tier}/{profile} "
-            f"{model}/{effort}, but a model-only call inherits the session effort: "
-            f"actual {model}/{high_effort} equals high/default, a stronger calibrated "
-            "rung; launch on a call carrying the effort, or pass --accept-uplift REASON",
+            self.refuse("semantic review", "model", "--session-effort", str(effort)),
+            "ROUTING_EXPLICIT_PAIR_REQUIRED: the launch call carries no effort selector; use an explicit per-agent effort",
         )
 
     def test_protected_and_card_classes_refuse_naming_their_owners(self) -> None:
@@ -1542,46 +1484,21 @@ class CardlessRungTests(unittest.TestCase):
     def test_model_only_judgment_uses_agent_alias_without_lowering_its_effort(
         self,
     ) -> None:
-        # Claude Code 2.1.283 AgentInput.model is an alias enum; Workflow's
-        # effort-carrying agent() is handed the same alias plus the effort (OP-03).
-        model, effort = _claude_combination(_live_contract(), "standard", 1)
         for task_class, variant in (
             ("planning", ("--variant", "default")),
             ("semantic review", ()),
         ):
             with self.subTest(task_class=task_class):
-                record = self.resolve(
-                    task_class, "model", "--session-effort", effort, *variant
+                self.assertEqual(
+                    self.refuse(
+                        task_class, "model", "--session-effort", "xhigh", *variant
+                    ),
+                    "ROUTING_EXPLICIT_PAIR_REQUIRED: the launch call carries no effort selector; use an explicit per-agent effort",
                 )
-                self.assertEqual(record["authority"], "final")
-                self.assertEqual(record["arguments"], {"model": "opus"})
-                self.assertEqual(record["resolved"], {"model": model, "effort": effort})
-                self.assertEqual(record["actual_pair"], record["resolved"])
-                self.assertEqual(record["inherited_effort"], effort)
-                self.assertEqual(record["actual_equals"], ["standard/promoted"])
                 workflow = self.resolve(task_class, "model,effort", *variant)
                 self.assertEqual(
-                    workflow["arguments"], {"model": "opus", "effort": effort}
+                    workflow["arguments"], {"model": "opus", "effort": "xhigh"}
                 )
-                self.assertEqual(workflow["resolved"], record["resolved"])
-                for extra in ((), ("--accept-uplift", "cheaper")):
-                    with self.subTest(extra=extra):
-                        self.assertEqual(
-                            self.refuse(
-                                task_class,
-                                "model",
-                                "--session-effort",
-                                "low",
-                                *variant,
-                                *extra,
-                            ),
-                            f"RUNG_EFFORT_INHERITED: {task_class!r} resolves to "
-                            f"standard/promoted {model}/{effort}, but a model-only "
-                            f"call inherits the session effort: actual {model}/low "
-                            "is no calibrated rung, so it may be above or below the "
-                            "route, and a `final` route never runs below itself; "
-                            "launch on a call carrying the effort",
-                        )
 
     def test_unavailable_judgment_model_refuses_while_cheap_evidence_still_resolves(
         self,
@@ -1626,57 +1543,24 @@ class CardlessRungTests(unittest.TestCase):
                     reason="same cheap model as the coordinating parent",
                 )
 
-    def test_an_inherited_effort_no_rung_places_is_refused_by_authority(
-        self,
-    ) -> None:
-        contract = _live_contract()
-        model, effort = _claude_combination(contract, "economy", 0, 1)
-        # The DIX directive's `max` on the Sonnet arm: `actual_equals` below reads
-        # that no calibrated rung places it.
-        launch = (
-            "--alternative",
-            "--reason",
-            "cheap helper",
-            "--session-effort",
-            "max",
-        )
-        self.assertEqual(
-            self.refuse(EVIDENCE_CLASS, "model", *launch),
-            f"RUNG_EFFORT_INHERITED: {EVIDENCE_CLASS!r} resolves to economy/default "
-            f"{model}/{effort}, but a model-only call inherits the session effort: "
-            f"actual {model}/max is no calibrated rung, so it may be above or below "
-            "the route; launch on a call carrying the effort, or pass "
-            "--accept-uplift REASON",
-        )
-        record = self.resolve(
-            EVIDENCE_CLASS, "model", *launch, "--accept-uplift", "operator directive"
-        )
-        self.assertEqual(
-            (
-                record["actual_pair"],
-                record["actual_equals"],
-                record["inherited_accepted"],
-                record.get("uplift_accepted"),
-            ),
-            ({"model": model, "effort": "max"}, [], "operator directive", None),
-        )
-        # A `final` route is never run below itself, whatever is accepted.
-        review_model, review_effort = _claude_combination(contract, "standard", 1)
-        expected = (
-            "RUNG_EFFORT_INHERITED: 'semantic review' resolves to standard/promoted "
-            f"{review_model}/{review_effort}, but a model-only call inherits the "
-            f"session effort: actual {review_model}/low is no calibrated rung, so it "
-            "may be above or below the route, and a `final` route never runs below "
-            "itself; launch on a call carrying the effort"
-        )
-        for extra in ((), ("--accept-uplift", "cheaper")):
-            with self.subTest(extra=extra):
-                self.assertEqual(
-                    self.refuse(
-                        "semantic review", "model", "--session-effort", "low", *extra
-                    ),
-                    expected,
-                )
+    def test_an_inherited_effort_no_rung_places_is_refused_by_authority(self) -> None:
+        for role in (EVIDENCE_CLASS, "semantic review"):
+            alternative = (
+                ("--alternative", "--reason", "named") if role == EVIDENCE_CLASS else ()
+            )
+            for extra in ((), ("--accept-uplift", "operator directive")):
+                with self.subTest(role=role, extra=extra):
+                    self.assertEqual(
+                        self.refuse(
+                            role,
+                            "model",
+                            "--session-effort",
+                            "low",
+                            *alternative,
+                            *extra,
+                        ),
+                        "ROUTING_EXPLICIT_PAIR_REQUIRED: the launch call carries no effort selector; use an explicit per-agent effort",
+                    )
 
     def test_an_inherited_effort_on_a_weaker_rung_is_always_refused(self) -> None:
         contract = _live_contract()
@@ -1688,12 +1572,7 @@ class CardlessRungTests(unittest.TestCase):
         raised = contract.replace(
             evidence, evidence.replace("`economy`", "`standard`", 1), 1
         )
-        expected = (
-            f"RUNG_EFFORT_BELOW: {EVIDENCE_CLASS!r} resolves to standard/default "
-            f"{model}/{effort}, but a model-only call inherits the session effort: "
-            f"actual {model}/{weak_effort} equals economy/default, a weaker "
-            "calibrated rung; launch on a call carrying the effort"
-        )
+        expected = "ROUTING_EXPLICIT_PAIR_REQUIRED: the launch call carries no effort selector; use an explicit per-agent effort"
         with tempfile.TemporaryDirectory() as directory:
             copy = Path(directory) / "runtime-execution.md"
             copy.write_text(raised, encoding="utf-8")

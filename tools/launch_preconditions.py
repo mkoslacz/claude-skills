@@ -2485,12 +2485,9 @@ def resolve_cardless_rung(
     ``catalogue`` names. A row naming several routes resolves the one
     ``variant`` selects.
 
-    ``selectors`` is what Step 1's live enumeration found the chosen launch call
-    carrying.  Where it carries no effort and the resolved model takes one, the
-    agent inherits the orchestrating session's live effort: that pair is named and
-    matched against the calibrated rungs. A stronger rung is refused unless the
-    uplift is accepted with a reason; a weaker one is always refused; a pair no
-    rung places is refused, and only a non-`final` launch may accept it by name.
+    ``selectors`` is what Step 1's live enumeration found. Delegated routing
+    authority refuses an effort-bearing model on a model-only interface; a
+    session value or an accepted uplift cannot substitute for a selector.
     """
 
     from tools import tier_honouring, wave_driver
@@ -2596,7 +2593,6 @@ def resolve_cardless_rung(
             f"the advisory Claude column names no {profile!r} rung for tier {tier!r}",
         )
     alternatives = rungs[profiles.index(profile)]
-    baseline = [f"{tier}/{profile}"]
     if operator_pair is not None:
         model, separator, effort = operator_pair.rpartition(":")
         if not separator or not model or not effort:
@@ -2606,7 +2602,6 @@ def resolve_cardless_rung(
         arm: ClaudeArm | None = ClaudeArm(model, (effort,))
         placed = _calibrated_rungs(column, profiles, model, effort)
         meets_route(placed, f"{model}/{effort}")
-        baseline = placed or baseline
     else:
         index = 1 if alternative else 0
         if len(alternatives) <= index:
@@ -2655,67 +2650,10 @@ def resolve_cardless_rung(
         record["alternative"] = True
     if arm.effort is None or carries_effort:
         return record
-    if session_effort is None or not session_effort.strip():
-        raise _rung_refusal(
-            "RUNG_EFFORT_UNCARRIED",
-            f"{arm.model} resolves at `{arm.effort}`, but {INTERFACE_LIMITATION}; "
-            "pass the session's live effort as --session-effort (ask the operator "
-            "when it cannot be observed) or launch on a call carrying an effort",
-        )
-    actual = _calibrated_rungs(column, profiles, arm.model, session_effort)
-    floor = max(strength(rung) for rung in baseline)
-    stronger = [label for label in actual if strength(label) > floor]
-    record.update(
-        interface_limitation=INTERFACE_LIMITATION,
-        inherited_effort=session_effort,
-        actual_pair={"model": arm.model, "effort": session_effort},
-        actual_equals=actual,
+    raise _rung_refusal(
+        "ROUTING_EXPLICIT_PAIR_REQUIRED",
+        "the launch call carries no effort selector; use an explicit per-agent effort",
     )
-    if stronger:
-        if accept_uplift is None:
-            raise _rung_refusal(
-                "RUNG_UPLIFT",
-                f"{task_class!r} resolves to {', '.join(baseline)} "
-                f"{arm.model}/{arm.effort}, but a model-only call inherits the "
-                f"session effort: actual {arm.model}/{session_effort} equals "
-                f"{', '.join(stronger)}, a stronger calibrated rung; launch on a "
-                "call carrying the effort, or pass --accept-uplift REASON",
-            )
-        record["uplift_accepted"] = accept_uplift
-    elif session_effort == arm.effort or any(
-        strength(label) == floor for label in actual
-    ):
-        pass
-    elif weaker := [label for label in actual if strength(label) < floor]:
-        raise _rung_refusal(
-            "RUNG_EFFORT_BELOW",
-            f"{task_class!r} resolves to {', '.join(baseline)} "
-            f"{arm.model}/{arm.effort}, but a model-only call inherits the session "
-            f"effort: actual {arm.model}/{session_effort} equals {', '.join(weaker)}, "
-            "a weaker calibrated rung; launch on a call carrying the effort",
-        )
-    else:
-        # No calibrated rung places this pair, so the resolver cannot tell an
-        # uplift from a launch below its route. A `final` route never runs below
-        # itself; an evidence-only or advisory launch signs nothing, so its
-        # operator may accept the inherited pair by name.
-        if authority == "final" or accept_uplift is None:
-            remedy = (
-                ", and a `final` route never runs below itself; launch on a call "
-                "carrying the effort"
-                if authority == "final"
-                else "; launch on a call carrying the effort, or pass "
-                "--accept-uplift REASON"
-            )
-            raise _rung_refusal(
-                "RUNG_EFFORT_INHERITED",
-                f"{task_class!r} resolves to {', '.join(baseline)} "
-                f"{arm.model}/{arm.effort}, but a model-only call inherits the "
-                f"session effort: actual {arm.model}/{session_effort} is no "
-                f"calibrated rung, so it may be above or below the route{remedy}",
-            )
-        record["inherited_accepted"] = accept_uplift
-    return record
 
 
 def _codex_rung(
