@@ -683,27 +683,17 @@ DELEGATED_LAUNCH_ROUTE_CLAUSES = (
 DELEGATED_CATALOGUE_CLAUSES = (
     (
         "historical seven-model catalogue and current targets",
-        "The historical measured `model/list` catalogue contained seven models: "
-        "`gpt-6-astra` (the catalogue default), `gpt-5.6-sol`, `gpt-5.6-terra`, "
-        "`gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4-mini`, and `gpt-5.3-codex-spark`. "
-        "That snapshot measured `gpt-6-astra`, but predates the GPT-6 Sol and Luna "
-        "routes below; it does not establish their availability or accepted effort "
-        "values in a later Codex CLI session. The current target identifiers are "
-        "`gpt-6-astra`, `gpt-6.1-sol`, and `gpt-6-luna`. Resolve each selected model "
-        "and effort against that dispatch's complete live `model/list`; an absent "
-        "model or effort is a named refusal, not a fallback.",
+        "The historical 2026-09-05 catalogue listed `gpt-6-astra` (the catalogue default), "
+        "`gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4-mini`, and "
+        "`gpt-5.3-codex-spark`. It proves no current availability. Targets are `gpt-6-astra`, "
+        "`gpt-6.1-sol`, `gpt-6-luna`; resolve both coordinates against each dispatch's "
+        "complete live `model/list`. An absent model or effort is a named refusal, never a fallback.",
     ),
     (
         "GPT-6 advisory routing",
-        "Resolve the GPT-6 targets through the advisory table's GPT-6 column and "
-        "Step 2's live enumeration: `high` routes Sol → Astra, `standard` routes Luna "
-        "→ Sol, and `economy` routes to Luna. The catalogue-default label on Astra "
-        "does not override that table. The round record carries the exact effort "
-        "token accepted at launch. A Codex in-session multi-agent launch may expose "
-        "child `model` and `reasoning` selectors per sub-task; use those coordinates "
-        "only through Step 2's live capability and resolution rules, and the "
-        "code-owned resolver, the grants and the evidence contract admit each child "
-        "on the binding `## Delegated execution` states.",
+        "The GPT-6 column governs routes, never the catalogue-default label. Record the exact accepted "
+        "effort. Codex child `model` and `reasoning` selectors follow Step 2's live capability resolution; "
+        "the resolver, grants and evidence contract admit each child under `## Delegated execution`.",
     ),
 )
 DELEGATED_SINGLE_MODEL_PREMISE = re.compile(

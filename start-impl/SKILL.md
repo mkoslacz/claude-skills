@@ -39,13 +39,9 @@ Read `references/untrusted-content.md` before the first read of content you did 
 
 ## Delegated execution
 
-A delegate implements cards. Planning, integration and gate judgment owners follow
-`references/runtime-execution.md` → `## Independent judgment routing`. An independent verifier
-reviews the work. Task class pins `--sandbox read-only` for questions/probes and
-`--sandbox workspace-write` for artifact production; neither admits the widest sandbox
-(`references/runtime-execution.md` `## Delegated execution`). Delegates never commit: their sandbox
-excludes worktree index locks. The orchestrator re-measures and commits returned work.
-Question-only delegates author no artifacts. Orchestrator implementation is not delegation and costs
+For delegate scope, task-class sandbox and commit ownership, apply `references/runtime-execution.md`
+→ `## Delegated execution`; planning, integration and gate judgment follow its
+`## Independent judgment routing`. Orchestrator implementation is not delegation and costs
 protected admission its writer evidence.
 
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the implementation report metadata.
