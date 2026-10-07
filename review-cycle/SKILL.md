@@ -35,12 +35,12 @@ For repair, cumulative verification, multiple sources, or effects, **MUST** disp
 
 ## What this skill produces
 
-Emit the plan (OP source for changes), first guide, goal-doc and Goal condition. `run` executes verification/outcome/IV/EFF; `plan-only` stops with the package.
-Derive state read-only, without a registry or cache.
+Emit plan, OP source for changes, first guide, goal-doc and Goal condition. `run` executes verification/outcome/IV/EFF; `plan-only` stops with the package.
+Derive state read-only; no registry or cache.
 
 ## Execution ownership and pause boundary
 
-Read brief model instructions and dispatch execution under `references/runtime-execution.md` →
+When a brief names a model or dispatch begins, apply `references/runtime-execution.md` →
 `## Delegated routing authority`.
 
 A target plus requested outcomes or an actionable named delivery artifact defaults to `run`; do not ask for another prompt.
@@ -53,10 +53,10 @@ below ask for product/scope/lifecycle decisions; pre-package intake gates and ru
 retain their cited owners. An unavailable independent executor ends `BLOCKED`. Review-to-re-audit needs
 explicit current-turn opt-in.
 
-**Future Review Cycle handover:** handover prompts belong to `handover`; do not
+**Future Review Cycle handover:** handover prompts use `handover`; do not
 create a package, admission, gate run, or lifecycle artifact before the receiving session begins.
 
-**Runtime action declaration:** `coordination` / `advisory`. Read `references/runtime-execution.md` →
+**Runtime action declaration:** `coordination` / `advisory`. When resolving execution, use `references/runtime-execution.md` →
 `## Task-class routing policy` and `## Independent judgment routing`, then
 `references/judgment-routing.md` for handoffs.
 
