@@ -427,7 +427,7 @@ judgment; a formatting refusal stays with that author and does not launch anothe
 - **Start profile:** {exact package profile}
 - **Previous verification-chain head:** {exact verification-report path | none}
 - **Attempted cards:** {exact guide path#IMPL-ID refs from the implementation report}
-- **Source reports:** {paths}
+- **Source reports:** {the Goal's exact root paths for an in-loop report; an EFF replan guide's own Source instead; exact paths, never `none`, otherwise}
 - **Reviewer:** Claude (impl-verify skill)
 - **Toolkit version:** {version from version.txt}
 - **Reasoning tier applied:** {verifier's final tier/profile/model/effort rung and final implementing

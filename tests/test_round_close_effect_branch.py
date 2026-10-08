@@ -17,6 +17,11 @@ from tools import round_evidence
 from tools.protected_runtime_record import canonical_json
 
 
+SOURCE_REPORTS_REFUSAL = (
+    "round close blocked: resume: report Source reports differ from Goal roots\n"
+)
+
+
 class EffectBranchFixture(OutcomeResumeFixture):
     """Seven roots, sixteen refs and a real corrected observation Git history."""
 
@@ -36,6 +41,10 @@ class EffectBranchFixture(OutcomeResumeFixture):
     # First guide's cards never source. Empty by default — every finding of
     # every root is selected, matching every other existing fixture/test.
     unselected: dict[int, tuple[int, ...]] = {}
+
+    # Hook: `Source reports` the First guide's implementation and verification
+    # declare; None omits the field, as every other fixture does.
+    first_source_reports: tuple[str, ...] | None = None
 
     def __init__(self, root: Path, *, roots_to_publish: int = 7) -> None:
         root = root.resolve()
@@ -125,7 +134,12 @@ class EffectBranchFixture(OutcomeResumeFixture):
         self.appendix = ""
         self.record_observation(0, 0, set(self.refs), set(), set(self.refs))
         self.base = self.commit("initial seven-root package")
-        self.write(self.impl, self.implementation_text(self.guide, 1, range(1, 8)))
+        self.write(
+            self.impl,
+            self.implementation_text(
+                self.guide, 1, range(1, 8), source_reports=self.first_source_reports
+            ),
+        )
         self.record_observation(1, 1, set(self.refs), set(), set())
         self.original = self.commit("attempt one with omitted target metadata")
         self.record_observation(2, 1, set(self.refs), set(), set(self.refs))
@@ -134,7 +148,13 @@ class EffectBranchFixture(OutcomeResumeFixture):
         self.redundant = self.commit("supply missing metadata only")
         self.write(
             self.verification,
-            self.verification_text(self.guide, self.impl, 1, range(1, 8)),
+            self.verification_text(
+                self.guide,
+                self.impl,
+                1,
+                range(1, 8),
+                source_reports=self.first_source_reports,
+            ),
         )
         self.record_observation(3, 1, set(), set(self.refs), set())
         self.commit("independent clean verification closes sixteen refs")
@@ -274,10 +294,28 @@ class EffectBranchFixture(OutcomeResumeFixture):
             )
         )
 
-    def implementation_text(self, guide: str, delivery: int, cards) -> str:
+    @staticmethod
+    def source_reports_line(source_reports: tuple[str, ...] | None) -> str:
+        if source_reports is None:
+            return ""
+        return (
+            "**Source reports:** "
+            + ", ".join(f"`{source}`" for source in source_reports)
+            + "\n"
+        )
+
+    def implementation_text(
+        self,
+        guide: str,
+        delivery: int,
+        cards,
+        *,
+        source_reports: tuple[str, ...] | None = None,
+    ) -> str:
         return (
             f"# Implementation report\n**Delivery round:** {delivery} of 2\n**Source:** `{guide}`, `none`\n"
             + self.package
+            + self.source_reports_line(source_reports)
             + "\n## Card results\n| Card | Outcome | Evidence |\n|---|---|---|\n"
             + "".join(
                 f"| `{guide}#IMPL-{number}` | implemented | marker retention change |\n"
@@ -291,12 +329,20 @@ class EffectBranchFixture(OutcomeResumeFixture):
         )
 
     def verification_text(
-        self, guide: str, impl: str, delivery: int, cards, *, clean: bool = True
+        self,
+        guide: str,
+        impl: str,
+        delivery: int,
+        cards,
+        *,
+        clean: bool = True,
+        source_reports: tuple[str, ...] | None = None,
     ) -> str:
         verdict = "verified" if clean else "partial"
         return (
             f"# Verification\n**Delivery round:** {delivery} of 2\n**Source:** `{guide}`, `{impl}`, `none`\n"
             + self.package
+            + self.source_reports_line(source_reports)
             + "**Previous verification-chain head:** `none`\n"
             "\n## Global checks\n| Check | Outcome | Evidence |\n|---|---|---|\n"
             "| full regression | PASS | `python3 -m unittest` exit 0; tests 2/2 |\n"
@@ -481,20 +527,34 @@ class EffectBranchFixture(OutcomeResumeFixture):
         self.write(self.effect_guide, self.guide_text({8: [self.effect]}, effect=True))
         self.commit("plan only the queued EFF branch")
 
-    def add_effect_attempt(self) -> None:
+    def add_effect_attempt(
+        self, *, source_reports: tuple[str, ...] | None = None
+    ) -> None:
         self.write("src/product.py", "marker = 'retained'\n")
         self.write(
-            self.effect_impl, self.implementation_text(self.effect_guide, 2, (8,))
+            self.effect_impl,
+            self.implementation_text(
+                self.effect_guide, 2, (8,), source_reports=source_reports
+            ),
         )
         self.base = self.commit("attempt two implements marker retention")
 
     def add_effect_verification(
-        self, *, clean: bool = True, observe: bool = True
+        self,
+        *,
+        clean: bool = True,
+        observe: bool = True,
+        source_reports: tuple[str, ...] | None = None,
     ) -> None:
         self.write(
             self.effect_verification,
             self.verification_text(
-                self.effect_guide, self.effect_impl, 2, (8,), clean=clean
+                self.effect_guide,
+                self.effect_impl,
+                2,
+                (8,),
+                clean=clean,
+                source_reports=source_reports,
             ),
         )
         if observe:
@@ -558,10 +618,12 @@ class EffectBranchFixture(OutcomeResumeFixture):
                 }
             )
 
-    def complete_effect_branch(self) -> None:
+    def complete_effect_branch(
+        self, *, source_reports: tuple[str, ...] | None = None
+    ) -> None:
         self.add_effect_guide()
-        self.add_effect_attempt()
-        self.add_effect_verification()
+        self.add_effect_attempt(source_reports=source_reports)
+        self.add_effect_verification(source_reports=source_reports)
         self.add_effect_outcome()
 
     def cli(
@@ -621,6 +683,12 @@ class EffectBranchFixture(OutcomeResumeFixture):
         with redirect_stdout(out), redirect_stderr(err):
             status = round_evidence.main(argv)
         return status, out.getvalue(), err.getvalue()
+
+
+class FirstGuideEffectSourceFixture(EffectBranchFixture):
+    """Only a replan guide's reports may name its EFF source; this First guide's do."""
+
+    first_source_reports = (EffectBranchFixture.outcome,)
 
 
 class EffectBranchResumeTests(unittest.TestCase):
@@ -1103,3 +1171,50 @@ class EffectBranchResumeTests(unittest.TestCase):
             ("outcome", 2, 2),
         )
         self.assertEqual(result["effect_pending"], [])
+
+    def test_effect_guide_reports_accept_their_own_source_or_the_goal_roots(
+        self,
+    ) -> None:
+        for label, declared in (
+            ("the guide's own EFF source", (EffectBranchFixture.outcome,)),
+            ("the Goal roots", EffectBranchFixture.sources),
+        ):
+            with self.subTest(label), tempfile.TemporaryDirectory() as directory:
+                fixture = EffectBranchFixture(Path(directory))
+                fixture.complete_effect_branch(source_reports=declared)
+                status, out, err = fixture.cli()
+                self.assertEqual((status, err), (0, ""))
+                state = json.loads(out)
+                self.assertEqual(
+                    (
+                        state["spent_rounds"],
+                        state["effect_pending"],
+                        state["replayed_outcomes"],
+                    ),
+                    (2, [], fixture.all_outcomes),
+                )
+
+    def test_effect_guide_reports_refuse_every_other_source_reports(self) -> None:
+        for label, declared in (
+            ("an unrelated report", (EffectBranchFixture.root_outcomes[0],)),
+            (
+                "its own source and a root",
+                (EffectBranchFixture.outcome, EffectBranchFixture.sources[0]),
+            ),
+        ):
+            with self.subTest(label), tempfile.TemporaryDirectory() as directory:
+                fixture = EffectBranchFixture(Path(directory))
+                fixture.complete_effect_branch(source_reports=declared)
+                self.assertEqual(
+                    fixture.cli(),
+                    (1, "", SOURCE_REPORTS_REFUSAL),
+                )
+
+    def test_first_guide_reports_cannot_declare_an_effect_source(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = FirstGuideEffectSourceFixture(Path(directory))
+            self.assertEqual(
+                fixture.cli(guide=fixture.guide), (1, "", SOURCE_REPORTS_REFUSAL)
+            )
+            fixture.add_effect_guide()
+            self.assertEqual(fixture.cli(), (1, "", SOURCE_REPORTS_REFUSAL))

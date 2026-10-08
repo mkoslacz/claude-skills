@@ -106,6 +106,47 @@ class TerminalEffectBranchTests(unittest.TestCase):
         self.assertEqual(error, f"round close blocked: {expected}\n")
         self.assertFalse(self.native.output.exists())
 
+    def assert_terminal_stop_with_replayed_outcomes(self, reason: str) -> None:
+        self.native.result.update(
+            state="blocked",
+            assessment=f"Fixture only: replay derived {reason}; no product success.",
+            business_criteria=[
+                {
+                    "id": "BC-1",
+                    "passed": False,
+                    "evidence": self.fixture.effect_outcome,
+                }
+            ],
+        )
+        status, lines, error = self.public()
+        self.assertEqual((status, error), (0, ""))
+        results = [
+            json.loads(line)
+            for line in lines
+            if line.startswith("{")
+            and json.loads(line).get("schema") == "round-close-terminal-v1"
+        ]
+        self.assertEqual(len(results), 1)
+        result = results[0]
+        self.assertEqual(
+            ("blocked", reason, False),
+            (result["state"], result["stop_reason"], result["product_success"]),
+        )
+        metadata = json.loads(self.context.read_text())
+        _machine, summary = terminal_owner._subject(metadata)
+        self.assertEqual(
+            summary["replayed_outcomes"], metadata["terminal_owner"]["outcomes"]
+        )
+        self.assertEqual(summary["replayed_outcomes"], self.fixture.all_outcomes)
+        self.assertEqual(
+            metadata["protected_dispatch"]["envelope"]["outcome_accounting"],
+            summary["outcome_accounting"],
+        )
+        self.assertLessEqual(
+            set(summary["replayed_outcomes"]),
+            set(metadata["protected_dispatch"]["source_paths"]),
+        )
+
     def resumed_branch(self):
         fixture = self.fixture
         return round_close.resume_machine(
@@ -257,9 +298,7 @@ class TerminalEffectBranchTests(unittest.TestCase):
         self.assertEqual(machine.pointers.target_open_refs, {self.fixture.effect})
         self.assertEqual(machine.phase.value, "blocked")
         self.assertEqual(machine.terminal_reason.value, "stall")
-        self.assert_refused(
-            "terminal owner: a stall stop cannot consume closing outcomes"
-        )
+        self.assert_terminal_stop_with_replayed_outcomes("stall")
 
     def test_unavailable_effect_outcome_cannot_become_success(self):
         self.fixture.add_effect_guide()
@@ -275,7 +314,21 @@ class TerminalEffectBranchTests(unittest.TestCase):
             machine.pointers.target_open_refs,
             {self.fixture.effect_outcome + "#EFF-01"},
         )
-        self.assert_refused("terminal owner: BOUND cannot consume closing outcomes")
+        self.assert_terminal_stop_with_replayed_outcomes("round bound")
+
+    def test_operator_gate_on_a_derived_stall_is_still_refused(self):
+        self.fixture.add_effect_guide()
+        self.fixture.add_effect_attempt()
+        self.fixture.add_effect_verification(clean=False)
+        self.bind()
+        metadata = json.loads(self.context.read_text())
+        metadata["terminal_owner"]["operator_gate"] = {
+            "schema": "consumed-measurement-authorization-v1"
+        }
+        self.context.write_text(json.dumps(metadata))
+        self.assert_refused(
+            "terminal owner: a stall stop cannot consume operator gate evidence"
+        )
 
     def test_complete_effect_branch_still_requires_the_goal_criterion(self):
         self.fixture.complete_effect_branch()

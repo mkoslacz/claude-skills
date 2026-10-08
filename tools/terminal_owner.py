@@ -315,8 +315,15 @@ def _subject(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         outcome_accounting=spec.get("outcome_accounting"),
     )
     contract = round_close._phase_contract()
+    outcomes = spec.get("outcomes", ())
+    outcomes_replayed = summary.get("replayed_outcomes", ()) == outcomes
     if machine.phase is contract.Phase.BLOCKED:
-        if spec.get("outcomes") or spec.get("operator_gate"):
+        if spec.get("operator_gate") is not None:
+            raise ValueError(
+                f"terminal owner: a {machine.terminal_reason} stop cannot consume "
+                "operator gate evidence"
+            )
+        if outcomes and not outcomes_replayed:
             raise ValueError(
                 f"terminal owner: a {machine.terminal_reason} stop cannot consume closing outcomes"
             )
@@ -325,7 +332,7 @@ def _subject(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     elif summary["spent_rounds"] >= summary["round_bound"] and (
         summary["dirty"] or machine.pointers.target_open_refs
     ):
-        if spec.get("outcomes"):
+        if outcomes and not outcomes_replayed:
             raise ValueError("terminal owner: BOUND cannot consume closing outcomes")
         machine.stop(
             contract.StopReason.BOUND,
