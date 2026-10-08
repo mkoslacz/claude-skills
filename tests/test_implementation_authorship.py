@@ -136,9 +136,9 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             stream.write(json.dumps({"type": "assistant", "message": "signed"}) + "\n")
         self.assertEqual(subject.errors(self.signed, recheck_native=True), [])
         native.write_text(native.read_text().replace("xhigh", "low"))
-        self.assertIn(
-            "REPORT_LAUNCH_MISMATCH",
-            "; ".join(subject.errors(self.signed, recheck_native=True)),
+        self.assertEqual(
+            subject.errors(self.signed, recheck_native=True),
+            ["REPORT_LAUNCH_MISMATCH: native launch coordinates changed"],
         )
 
     def test_unsigned_decisions_and_same_session_signer_are_refused(self):
@@ -270,8 +270,13 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         with patch.object(round_close, "run_step") as run:
             with self.assertRaisesRegex(round_close.RoundCloseError, "preflight"):
                 round_close.report_author(**options)
-            self.assertNotIn(
-                "report/finding-guard", [call.args[0] for call in run.call_args_list]
+            self.assertEqual(
+                [
+                    call
+                    for call in run.call_args_list
+                    if call.args[0] == "report/finding-guard"
+                ],
+                [],
             )
 
     def test_staged_gate_reads_unsigned_index_blob_not_signed_worktree(self):

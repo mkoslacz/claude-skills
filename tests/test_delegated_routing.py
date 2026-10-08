@@ -384,7 +384,7 @@ class DelegatedRoutingTests(unittest.TestCase):
             (
                 "economy",
                 "IMPL-1",
-                ("claude-sonnet-5-5", "low"),
+                ("claude-sonnet-5-5", "medium"),
                 ("claude-sonnet-5-5", "xhigh"),
                 True,
             ),
