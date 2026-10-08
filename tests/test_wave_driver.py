@@ -249,12 +249,14 @@ class GitFixture(unittest.TestCase):
     def routing_approval(
         self, model: str = "claude-opus-5-5", effort: str = "max"
     ) -> str:
-        (self.root / "decisions.md").write_text(
+        register = self.root / "docs" / "cycle-state" / "decisions.md"
+        register.parent.mkdir(parents=True, exist_ok=True)
+        register.write_text(
             "| Decision | Guide | Cards | Roles | Model | Effort | Reason | Operator | Status |\n"
             "|---|---|---|---|---|---|---|---|---|\n"
             f"| D-01 | {GUIDE_PATH} | IMPL-1, IMPL-2 | implementation | {model} | {effort} | Controlled comparison | Mateusz | approved |\n"
         )
-        return "decisions.md#D-01"
+        return "docs/cycle-state/decisions.md#D-01"
 
     def prepare(
         self, wave: int = 1, run_id: str = "run-1", guide: str = GUIDE_PATH

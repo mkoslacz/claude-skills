@@ -2847,6 +2847,12 @@ def declare(
         call = next(call for call in calls if call["agent"] == agent.name)
         if agent.assigned_tier is None or not agent.cards:
             raise RoundEvidenceError("agent has no single assigned tier or cards")
+        # A writer call is an implementation launch; a role label chooses no rung.
+        role = call.get("task_class", "implementation")
+        if role != "implementation":
+            raise RoundEvidenceError(
+                f"ROUTING_ROLE_INVALID: a writer call is an implementation launch, not {role!r}"
+            )
         calibration: dict[str, str] | None = None
         # A declaration is an implementation launch, so the capability floor is
         # read here: the entry it returns is what routes every branch below.
@@ -2935,7 +2941,41 @@ def declare(
                 )
             codex_preflight(version, catalogue, resolved_model, resolved_effort)
             reason = launch_degradation_reason(call)
-            if (model, effort) == (resolved_model, resolved_effort):
+            if call.get("routing_retry") is not None:
+                from tools.delegated_routing import RoutingRefusal, codex_retry
+
+                try:
+                    rung_tier, rung_profile, *retried = codex_retry(
+                        tier=agent.assigned_tier,
+                        profile=agent.start_profile,
+                        cards=agent.cards,
+                        retry=call["routing_retry"],
+                        catalogue=catalogue,
+                        contract=contract_text,
+                    )
+                except RoutingRefusal as error:
+                    raise RoundEvidenceError(str(error)) from error
+                if [model, effort] != retried:
+                    raise RoundEvidenceError(
+                        f"ROUTING_RUNG_MISMATCH: a failed {agent.assigned_tier}/"
+                        f"{agent.start_profile} launch retries once on "
+                        f"{'/'.join(retried)}, not {model}/{effort}"
+                    )
+                codex_preflight(version, catalogue, model, effort)
+                routing["routing_retry"] = dict(call["routing_retry"])
+                resolution_reason = (
+                    f"retry: {model}/{effort} from {rung_tier}/{rung_profile} after "
+                    f"a failed {agent.assigned_tier}/{agent.start_profile} launch"
+                )
+                calibration = codex_launch_calibration(
+                    tier=rung_tier,
+                    profile=rung_profile,
+                    model=model,
+                    effort=effort,
+                    contract=contract_text,
+                    catalogue=catalogue_bytes,
+                )
+            elif (model, effort) == (resolved_model, resolved_effort):
                 resolution_reason = (
                     f"resolved: {model}/{effort} from "
                     f"{agent.assigned_tier}/{agent.start_profile}"

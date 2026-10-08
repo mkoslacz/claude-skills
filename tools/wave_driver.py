@@ -402,17 +402,14 @@ def advisory_claude_routes(
 ) -> dict[str, tuple[tuple[str, str | None], ...]]:
     """Each tier's ordered `(model, effort)` arms, read from the contract itself.
 
-    The model half is the canonical transcript identifier the Claude adapter
-    reads — `claude-opus-5-5`, never the `opus` alias the launch tool is handed —
-    because `tools/round_evidence.py::launch_pair` refuses an alias outright and
-    keeps no translation table.
+    The model half is the canonical identifier (`claude-opus-5-5`) a launch passes
+    and the Claude adapter reads; no alias is ever launched, and
+    `tools/round_evidence.py::launch_pair` refuses one outright.
 
     This is a card-wave projection of the shared column: each rung's first-listed
     arm, stopping at the first one the column's grammar cannot read.  An arm the
-    table marks as taking no effort (the `economy` row's Haiku) carries ``None``:
-    that absence is the model's own interface, carried through prepare, the
-    launch arguments, the declaration and the tier comparison, never an effort
-    left out.
+    table marked as taking no effort would carry ``None``; no listed arm does, and
+    only enumeration evidence proves a launched model effortless.
     """
 
     try:
@@ -917,6 +914,18 @@ def render_brief(
     return text
 
 
+#: The Workflow tool refuses, before any agent starts, a script that reads a clock
+#: or a random source, so no generated script does: the orchestrator passes the
+#: launch instant as the Workflow argument `launchedAt` (epoch milliseconds), and
+#: each pipeline compares it with its model evidence's expiry once, before it starts.
+LAUNCH_INSTANT_SCRIPT = (
+    '// Launch with Workflow args {"launchedAt": <epoch milliseconds at launch>}.\n'
+    'const launchedAt = typeof args === "object" && args !== null ? args.launchedAt : undefined;\n'
+    'if (!Number.isFinite(launchedAt)) throw new Error("WORKFLOW_LAUNCH_INSTANT_REQUIRED: '
+    'pass args.launchedAt in epoch milliseconds");\n'
+)
+
+
 def render_launch_script(
     *, guide: Path, wave: int, agents: Sequence[Mapping[str, Any]]
 ) -> str:
@@ -974,10 +983,11 @@ def render_launch_script(
         + "const AGENTS = "
         + json.dumps(entries, indent=2)
         + ";\n\n"
+        + LAUNCH_INSTANT_SCRIPT
         + f'phase("Wave {wave}");\n'
         + "const reports = await parallel(\n"
         + "  AGENTS.map((entry) => () => {\n"
-        + '    if (Date.now() >= entry.modelEvidenceExpiresAt) throw new Error("CLAUDE_MODEL_EVIDENCE_STALE: prepare again before launch");\n'
+        + '    if (launchedAt >= entry.modelEvidenceExpiresAt) throw new Error("CLAUDE_MODEL_EVIDENCE_STALE: prepare again before launch");\n'
         + "    return agent(entry.prompt, {\n"
         + "      label: entry.label,\n"
         + "      model: entry.model,\n"
@@ -1016,6 +1026,7 @@ def prepare(
     orchestrator_runtime: str | None = None,
     codex_network_access: bool = False,
     codex_writable_roots: Sequence[str] = (),
+    routing_retries: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Render every artifact one launch consumes; launch nothing.
 
@@ -1024,6 +1035,8 @@ def prepare(
     ``(model, effort, reason)`` every agent of the wave launches at. Either
     reason travels with the call and the declaration. ``decisions`` is refused
     before anything is written, then copied into the run directory its calls name.
+    ``routing_retries`` maps a delegated Codex agent to its failed starting-rung
+    record and reason, which admit exactly its next calibrated rung, once.
     """
 
     if FULL_SHA.fullmatch(base) is None:
@@ -1098,6 +1111,13 @@ def prepare(
     elif codex_network_access or codex_writable_roots:
         raise WaveDriverError(
             "EXECUTOR_CHOICE_REQUIRED: executor settings require the cycle act"
+        )
+    retries = dict(routing_retries or {})
+    if set(retries) - delegated:
+        raise WaveDriverError(
+            "WAVE_DRIVER_RETRY: --routing-retries names "
+            f"{', '.join(sorted(set(retries) - delegated))}, no delegated Codex agent "
+            "of this wave"
         )
     decided = (
         read_decisions(decisions, text, wave, cards) if decisions is not None else None
@@ -1363,6 +1383,7 @@ def prepare(
                 runtime=codex_runtime,
                 context=executor_context,
                 dispatch=writer_dispatch(agent, brief_path, base, decided),
+                retry=retries.get(agent.plan.name),
             )
             spec_path = Path(call["workflow_executor"])
             stages = workflow_codex.stages(
@@ -1636,9 +1657,11 @@ def close(
         raise WaveDriverError(
             f"WAVE_DRIVER_RUN: {run_id} declares wave {declared.get('wave')}, not {wave}"
         )
-    from tools.workflow_codex import close_receipts
+    from tools.workflow_codex import close_receipts, write_close_record
 
     delegated_receipts = close_receipts(declared)
+    if delegated_receipts:
+        write_close_record(run_dir, delegated_receipts)
     base = str(declared["base"])
     guide = str(declared["guide"])
     worktrees = inputs.worktrees or root / ".claude" / "worktrees"
@@ -1935,6 +1958,14 @@ def _parser() -> argparse.ArgumentParser:
             "criteria, one verbatim line each, rendered into its agent's brief"
         ),
     )
+    render.add_argument(
+        "--routing-retries",
+        type=Path,
+        help=(
+            "JSON mapping a delegated Codex agent to {record, reason}: its failed "
+            "starting-rung launch, retried once on the next calibrated rung"
+        ),
+    )
     render.add_argument("--json", action="store_true")
 
     closing = commands.add_parser("close")
@@ -2025,10 +2056,10 @@ def _operator_pair(
     """`MODEL:EFFORT=REASON`, admitted only as a combination the column lists.
 
     The advisory Claude column is the only list of launchable pairs: a directive
-    names one of them (`claude-opus-5-5:max`), or an effortless model with an
-    empty effort (`claude-haiku-4-5-20251001:`), never a pair the table lacks. A
-    listed model is its family minimum, so a newer release of it at a listed
-    effort is that combination.
+    names one of them (`claude-opus-5-5:max`), or an empty effort only for an arm
+    the column marks as taking none, never a pair the table lacks. A listed model
+    is its family minimum, so a newer release of it at a listed effort is that
+    combination.
     """
 
     if declared is None:
@@ -2063,6 +2094,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         if args.command == "prepare":
+            from tools.delegated_routing import read_routing_retries
+
             result = prepare(
                 root=args.root.resolve(),
                 guide=args.guide,
@@ -2090,6 +2123,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 orchestrator_runtime=args.orchestrator_runtime,
                 codex_network_access=args.codex_network_access,
                 codex_writable_roots=args.codex_writable_root,
+                routing_retries=read_routing_retries(args.routing_retries)
+                if args.routing_retries
+                else None,
             )
             if args.json:
                 json.dump(result, sys.stdout, indent=2, sort_keys=True)

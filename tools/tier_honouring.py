@@ -803,38 +803,77 @@ def _colliding(rows: Sequence[Row]) -> set[int]:
     }
 
 
+def _launch_call(
+    declared: DeclaredResolution, declaration: Declaration
+) -> Mapping[str, Any]:
+    """The one launch call beside the declaration that names this agent's record."""
+    if declaration.path is None:
+        raise ValueError("declaration has no path")
+    calls = json.loads((declaration.path.parent / LAUNCH_CALLS_FILENAME).read_text())
+    named = [
+        call
+        for call in calls
+        if isinstance(call, Mapping)
+        and call.get("agent") == declared.agent
+        and Path(str(call.get("record"))).name == Path(declared.record).name
+    ]
+    if len(named) != 1:
+        raise ValueError("launch input is not unique")
+    return named[0]
+
+
 def _executor_directive(
-    declared: DeclaredResolution, declaration: Declaration, guide: Path | None
+    declared: DeclaredResolution,
+    declaration: Declaration,
+    guide: Path | None,
+    record: Path | None = None,
 ) -> str | None:
-    """Recheck a recorded executor act against its launch input and Markdown row."""
+    """Recheck a recorded executor act against its launch input, record and row."""
     from tools.delegated_routing import executor_choice_proof
 
     try:
-        if declaration.path is None:
-            raise ValueError("declaration has no path")
-        calls = json.loads(
-            (declaration.path.parent / LAUNCH_CALLS_FILENAME).read_text()
-        )
-        named = [
-            call
-            for call in calls
-            if isinstance(call, Mapping)
-            and call.get("agent") == declared.agent
-            and Path(str(call.get("record"))).name == Path(declared.record).name
-        ]
-        if len(named) != 1:
-            raise ValueError("launch input is not unique")
+        call = _launch_call(declared, declaration)
         if guide is None and declaration.guide is None:
             raise ValueError("declaration has no guide")
         proof = executor_choice_proof(
             guide=guide or Path(str(declaration.guide)),
             tier=declared.assigned_tier,
-            call=named[0],
+            call=call,
+            record=record,
         )
         if proof != declared.entry["executor_choice"]:
             raise ValueError("decision binding changed or missing")
     except (OSError, ValueError, KeyError, TypeError) as error:
         return f"EXECUTOR_CHOICE_INVALID: {error}"
+    return None
+
+
+def _retry_directive(
+    declared: DeclaredResolution,
+    declaration: Declaration,
+    guide: Path | None,
+    cards: Sequence[str],
+) -> str | None:
+    """Re-read a recorded failure-ladder retry, or say why it no longer holds."""
+    from tools.delegated_routing import recheck_retry
+    from tools.launch_preconditions import read_runtime_contract
+
+    try:
+        call = _launch_call(declared, declaration)
+        if call.get("routing_retry") != declared.entry["routing_retry"]:
+            raise ValueError("retry binding changed or missing")
+        recheck_retry(
+            guide=guide or Path(str(declaration.guide)),
+            cards=cards,
+            tier=declared.assigned_tier,
+            profile=declared.start_profile,
+            model=declared.model,
+            effort=declared.effort,
+            call=call,
+            contract=read_runtime_contract(),
+        )
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return f"routing retry not honoured: {error}"
     return None
 
 
@@ -1135,9 +1174,27 @@ def compare(
             row.verdict == AGREE
             and declared is not None
             and declaration is not None
+            and declared.entry.get("routing_retry") is not None
+        ):
+            refused = _retry_directive(
+                declared,
+                declaration,
+                guide,
+                agent.cards if agent is not None else record.cards,
+            )
+            if refused is None:
+                directed.add(len(rows))
+            else:
+                row.notes = (*row.notes, refused)
+                row.verdict = REFUSED
+                refusals.append(refused)
+        if (
+            row.verdict == AGREE
+            and declared is not None
+            and declaration is not None
             and declared.entry.get("executor_choice") is not None
         ):
-            refused = _executor_directive(declared, declaration, guide)
+            refused = _executor_directive(declared, declaration, guide, record.path)
             if refused is not None:
                 row.notes = (*row.notes, refused)
                 row.verdict = REFUSED

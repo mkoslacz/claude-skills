@@ -26,16 +26,39 @@ class RoutingRefusal(ValueError):
     """A launch lacks the binding required by Delegated routing authority."""
 
 
-def _decision_row(guide: Path, reference: str, fields: set[str]) -> dict[str, str]:
-    """Read one approved operator act from the existing Markdown authority."""
+#: Where an act or override row is authority: a lifecycle decision register,
+#: guide or report. `CLAUDE.md`, `AGENTS.md` and handovers are instructions or
+#: notes, never a recorded operator decision.
+_DECISION_LOCATION = re.compile(
+    r"docs/(?:plumbrule/)?(?:audits|impl-guides|cycle-state)/.+"
+)
+
+
+def _repository_root(anchor: Path) -> Path:
+    """The nearest directory at or above *anchor* holding `.git`, else its own."""
+    start = anchor.resolve()
+    if not start.is_dir():
+        start = start.parent
+    return next((p for p in (start, *start.parents) if (p / ".git").exists()), start)
+
+
+def _decision_row(anchor: Path, reference: str, fields: set[str]) -> dict[str, str]:
+    """Read one approved operator act from the existing Markdown authority.
+
+    *anchor* is the guide, or a directory, inside the repository *reference* names.
+    """
     path_text, separator, identifier = reference.partition("#")
-    root = next(
-        (p for p in guide.resolve().parents if (p / ".git").exists()), guide.parent
-    )
+    root = _repository_root(anchor)
     path = (root / path_text).resolve()
     if not separator or not identifier or not path.is_relative_to(root.resolve()):
         raise RoutingRefusal(
             "ROUTING_OVERRIDE_INVALID: expected repository path#decision-id"
+        )
+    relative = path.relative_to(root.resolve()).as_posix()
+    if _DECISION_LOCATION.fullmatch(relative) is None:
+        raise RoutingRefusal(
+            f"ROUTING_OVERRIDE_INVALID: {relative} is no decision register, guide or "
+            "report under the audit, implementation-guide or cycle-state directory"
         )
     try:
         raw = path.read_bytes()
@@ -84,10 +107,7 @@ def decision(guide: Path, reference: str) -> dict[str, str]:
     row = _decision_row(
         guide, reference, {"Guide", "Cards", "Roles", "Model", "Effort"}
     )
-    root = next(
-        (p for p in guide.resolve().parents if (p / ".git").exists()), guide.parent
-    )
-    if (root / row["Guide"]).resolve() != guide.resolve():
+    if (_repository_root(guide) / row["Guide"]).resolve() != guide.resolve():
         raise RoutingRefusal(
             "ROUTING_OVERRIDE_INVALID: approval or exact guide differs"
         )
@@ -96,13 +116,67 @@ def decision(guide: Path, reference: str) -> dict[str, str]:
     return row
 
 
+def launch_session(record: Path) -> tuple[str, str] | None:
+    """The `(runtime family, session)` a native launch record names, or ``None``.
+
+    A Claude Workflow record carries its parent conversation's `sessionId`; a
+    Codex child rollout names its parent thread. The dispatch passes neither, and
+    a record naming neither (a top-level Codex thread) proves no session.
+    """
+    from tools import protected_runtime_record as native
+
+    try:
+        records = native._records(record)
+        sessions = {row.get("sessionId") for row in records if "sessionId" in row}
+        if sessions:
+            (session,) = sessions
+            if not isinstance(session, str) or not session:
+                raise ValueError("sessionId is empty")
+            return "claude", session
+        parent, _ = native._codex_child_lineage(
+            native._codex_bound_rollouts(records)[0]
+        )
+    except ValueError as error:
+        raise RoutingRefusal(
+            f"EXECUTOR_SESSION_UNREADABLE: {record.name} names no single session: {error}"
+        ) from error
+    return ("codex", parent) if parent else None
+
+
+def _act_session(cell: str, host: str) -> tuple[str, str]:
+    """The act's `<runtime>:<session id>`, whose runtime is the host's family."""
+    from tools.round_evidence import registered_runtime
+
+    runtime, separator, session = cell.partition(":")
+    try:
+        family = registered_runtime(runtime).runtime_family
+    except ValueError:
+        family = None
+    if (
+        not separator
+        or not session
+        or family != registered_runtime(host).runtime_family
+    ):
+        raise RoutingRefusal(
+            "EXECUTOR_INVOCATION_INVALID: Cycle invocation must name the host runtime "
+            f"and its session as <runtime>:<session id>, not {cell!r}"
+        )
+    return family, session
+
+
 def executor_choice_proof(
-    *, guide: Path, tier: str, call: Mapping[str, Any]
+    *,
+    guide: Path,
+    tier: str,
+    call: Mapping[str, Any],
+    record: Path | None = None,
 ) -> dict[str, str] | None:
     """Bind a cross-runtime writer to the operator's active cycle invocation.
 
-    Invocation identity comes from dispatch input, never from the row or package.
-    Legacy calls without a host declaration retain their native-runtime semantics.
+    Invocation identity comes from dispatch input, never from the row or package,
+    and *record*, the launch's native record once it exists, decides the session
+    whatever invocation the dispatch passes. Legacy calls without a host
+    declaration retain their native-runtime semantics.
     """
     from tools.round_evidence import registered_runtime
 
@@ -127,9 +201,17 @@ def executor_choice_proof(
     row = _decision_row(
         guide, reference, {"Cycle invocation", "Execution runtime", "Delegation scope"}
     )
+    act = _act_session(row["Cycle invocation"], str(host))
     if row["Cycle invocation"] != invocation:
         raise RoutingRefusal(
             "EXECUTOR_INVOCATION_MISMATCH: a new cycle invocation needs a new operator act"
+        )
+    launched = launch_session(record) if record is not None else None
+    if launched is not None and launched != act:
+        raise RoutingRefusal(
+            f"EXECUTOR_INVOCATION_MISMATCH: the launch record belongs to session "
+            f"{':'.join(launched)}, not the act's {row['Cycle invocation']}; a new "
+            "cycle invocation needs a new operator act"
         )
     if registered_runtime(row["Execution runtime"]).name != runtime.name:
         raise RoutingRefusal("EXECUTOR_CHOICE_SCOPE: execution runtime differs")
@@ -186,6 +268,143 @@ def override_proof(
             "ROUTING_OVERRIDE_SCOPE: cards, role or requested pair differs"
         )
     return {"reference": reference, "sha256": row["sha256"]}
+
+
+def cardless_override_proof(
+    *, anchor: Path, task_class: str, model: str, effort: str | None, reference: object
+) -> dict[str, str]:
+    """Bind a cardless agent's operator pair to an approved row whose Cards is `none`."""
+    if reference is None:
+        raise RoutingRefusal(
+            "ROUTING_OVERRIDE_REQUIRED: --operator-pair needs --routing-override "
+            "path#decision-id; a reason is not a decision"
+        )
+    if not isinstance(reference, str):
+        raise RoutingRefusal("ROUTING_OVERRIDE_INVALID: expected path#decision-id")
+    row = _decision_row(anchor, reference, {"Cards", "Roles", "Model", "Effort"})
+    if (
+        row["Cards"] != "none"
+        or task_class not in [r.strip() for r in row["Roles"].split(",")]
+        or (row["Model"], row["Effort"]) != (model, effort or "none")
+    ):
+        raise RoutingRefusal(
+            "ROUTING_OVERRIDE_SCOPE: cardless act, task class or requested pair differs"
+        )
+    return {"reference": reference, "sha256": row["sha256"]}
+
+
+def read_routing_retries(path: Path) -> dict[str, dict[str, str]]:
+    """`--routing-retries`: a JSON object of agent name to `{record, reason}`."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise RoutingRefusal(f"ROUTING_RETRY_INVALID: {error}") from error
+    if not isinstance(payload, dict) or not all(
+        isinstance(retry, dict) for retry in payload.values()
+    ):
+        raise RoutingRefusal(
+            "ROUTING_RETRY_INVALID: expected an object of agent name to {record, reason}"
+        )
+    return payload
+
+
+def codex_retry(
+    *,
+    tier: str,
+    profile: str,
+    cards: Sequence[str],
+    retry: object,
+    catalogue: Mapping[str, Any],
+    contract: str | None = None,
+) -> tuple[str, str, str, str]:
+    """The one rung a failed Codex starting-rung launch admits: tier, profile, pair.
+
+    The `routing_retry` schema `validate_request` reads for Claude: the failed
+    record must be this card's own starting-rung launch, and only the next
+    calibrated rung whose pair differs is admitted; the top rung has none.
+    """
+    from tools import tier_honouring as tiers
+    from tools.launch_preconditions import resolve_codex_pair
+
+    if (
+        not isinstance(retry, Mapping)
+        or not retry.get("reason")
+        or not retry.get("record")
+    ):
+        raise RoutingRefusal("ROUTING_RETRY_INVALID: failed record and reason required")
+
+    def pair(rung_tier: str, rung_profile: str) -> tuple[str, str] | None:
+        try:
+            return resolve_codex_pair(
+                rung_tier, rung_profile, catalogue, contract=contract
+            )
+        except ValueError:
+            return None
+
+    start = pair(tier, profile)
+    try:
+        previous = tiers.read_record(Path(str(retry["record"])), "codex")
+    except ValueError as error:
+        raise RoutingRefusal(f"ROUTING_RETRY_INVALID: {error}") from error
+    if (
+        start is None
+        or (previous.model, previous.effort) != start
+        or set(previous.cards) != set(cards)
+    ):
+        raise RoutingRefusal(
+            "ROUTING_RETRY_INVALID: prior launch is not this card's starting rung"
+        )
+    ladder = [(t, p) for t in tiers.TIER_WORDS for p in tiers.PROFILE_WORDS]
+    for rung in ladder[ladder.index((tier, profile)) + 1 :]:
+        following = pair(*rung)
+        if following is not None and following != start:
+            return (*rung, *following)
+    raise RoutingRefusal(
+        f"ROUTING_RETRY_INVALID: {tier}/{profile} is the top Codex rung; its failure stays failed"
+    )
+
+
+def recheck_retry(
+    *,
+    guide: Path,
+    cards: Sequence[str],
+    tier: str,
+    profile: str,
+    model: str,
+    effort: str | None,
+    call: Mapping[str, Any],
+    contract: str,
+) -> None:
+    """Re-read a recorded `routing_retry` against its launch call's own runtime."""
+    from tools.round_evidence import registered_runtime
+
+    retry = call.get("routing_retry")
+    if registered_runtime(call.get("runtime")).catalogue_probe is None:
+        proof = validate_request(
+            guide=guide,
+            cards=cards,
+            tier=tier,
+            profile=profile,
+            model=model,
+            effort=effort,
+            call=call,
+            contract=contract,
+        )
+        retried = proof.get("routing_retry") == retry
+    else:
+        *_, retried_model, retried_effort = codex_retry(
+            tier=tier,
+            profile=profile,
+            cards=cards,
+            retry=retry,
+            catalogue=json.loads(Path(call["catalogue"]).read_text()),
+            contract=contract,
+        )
+        retried = (retried_model, retried_effort) == (model, effort)
+    if not retried:
+        raise RoutingRefusal(
+            "ROUTING_RETRY_INVALID: the declared pair is not the retry rung"
+        )
 
 
 def validate_request(

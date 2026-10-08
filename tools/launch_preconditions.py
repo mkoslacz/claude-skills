@@ -456,8 +456,8 @@ def _advisory_codex_routes(contract: str) -> dict[str, tuple[str, ...]]:
 #: `tools/wave_driver.py::advisory_claude_routes` projects card-wave launch pairs
 #: from it, and `rung` below resolves a cardless agent's launch from it.  One arm of
 #: a cell is a family and its version, then either the efforts it is read at or the
-#: contract's own mark that the model takes no effort at all — the `economy` row's
-#: first-listed arm, which both readers carry with no effort half.
+#: contract's own mark that the model takes no effort at all.  No listed arm carries
+#: that mark today, and only enumeration evidence proves a launched model effortless.
 CLAUDE_COLUMN = "claude family"
 EFFORTLESS_ARM_MARK = "no `effort` parameter"
 _CLAUDE_ARM = re.compile(r"([A-Z][A-Za-z]*)\s+(\d[\d.]*)")
@@ -531,8 +531,8 @@ def advisory_claude_column(contract: str) -> dict[str, tuple[ClaudeRung, ...]]:
 
     A cell's `→` separates ordered rungs (the `default` rung, then the `promoted`
     one); an `or` inside a rung separates within-row alternatives.  The model half
-    is the canonical transcript identifier (`claude-opus-5-5`), never the alias a
-    launch tool is handed.
+    is the canonical identifier (`claude-opus-5-5`) a launch passes; no alias is
+    ever launched.
     """
 
     sections = _ADVISORY_SECTION.findall(contract)
@@ -2849,7 +2849,7 @@ def _rung_main(argv: list[str]) -> int:
     override.add_argument(
         "--operator-pair",
         metavar="MODEL:EFFORT",
-        help="record an explicit operator directive instead of the contract's pair",
+        help="launch the pair an approved --routing-override row names",
     )
     override.add_argument(
         "--alternative",
@@ -2857,6 +2857,15 @@ def _rung_main(argv: list[str]) -> int:
         help="launch the rung's second-listed combination instead of its first",
     )
     parser.add_argument("--reason", help="why --operator-pair or --alternative is used")
+    parser.add_argument(
+        "--routing-override",
+        metavar="PATH#DECISION",
+        help=(
+            "the approved decision row (Cards `none`, Roles naming the task class) "
+            "that authorizes --operator-pair, relative to the working directory's "
+            "repository"
+        ),
+    )
     parser.add_argument(
         "--accept-uplift",
         metavar="REASON",
@@ -2882,6 +2891,21 @@ def _rung_main(argv: list[str]) -> int:
             catalogue=args.catalogue,
             claude_probes=args.claude_probes,
         )
+        if args.operator_pair is not None:
+            # A reason is text; only an approved cardless decision row is authority.
+            from tools.delegated_routing import cardless_override_proof
+
+            record["routing_override"] = cardless_override_proof(
+                anchor=Path.cwd(),
+                task_class=args.task_class,
+                model=record["resolved"]["model"],
+                effort=record["resolved"]["effort"],
+                reference=args.routing_override,
+            )
+        elif args.routing_override is not None:
+            raise ValueError(
+                "ROUTING_OVERRIDE_INVALID: --routing-override requires --operator-pair"
+            )
     except OSError as error:
         print(f"RUNG_UNPARSEABLE: {error}", file=sys.stderr)
         return 1

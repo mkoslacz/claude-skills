@@ -708,12 +708,14 @@ class RoundEvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ROUTING_OVERRIDE_REQUIRED"):
                 evidence.declare(path, 1, calls, output)
             self.assertFalse(output.exists())
-            (directory / "decisions.md").write_text(
+            register = directory / "docs" / "cycle-state" / "decisions.md"
+            register.parent.mkdir(parents=True)
+            register.write_text(
                 "| Decision | Guide | Cards | Roles | Model | Effort | Reason | Operator | Status |\n"
                 "|---|---|---|---|---|---|---|---|---|\n"
                 "| D-01 | guide.md | IMPL-1 | implementation | gpt-6-astra | xhigh | grant absent for sol | Mateusz | approved |\n"
             )
-            calls[0]["routing_override"] = "decisions.md#D-01"
+            calls[0]["routing_override"] = "docs/cycle-state/decisions.md#D-01"
             result = evidence.declare(path, 1, calls, output)
         (directory / "calls.json").write_text(json.dumps(calls))
         declared = result["agents"][0]
@@ -741,6 +743,230 @@ class RoundEvidenceTests(unittest.TestCase):
         )
         self.assertEqual(comparison.exit_code, tier.EXIT_OK)
         self.assertEqual(comparison.rows[0].verdict, tier.AGREE)
+
+    def test_a_failed_luna_card_retries_once_on_sol_61(self) -> None:
+        directory = Path(self.directory.name)
+        path = directory / "guide.md"
+        path.write_text(
+            guide(("Agent 1", "IMPL-1", "a.py")).replace(
+                "reasoning: high", "reasoning: standard"
+            )
+        )
+        catalogue = directory / "models.json"
+        catalogue.write_text(json.dumps(model_catalogue_fixture()))
+
+        def failed(model: str, effort: str) -> str:
+            """The card's own launch record at *model*/*effort*, which failed."""
+            record = directory / f"failed-{model}.jsonl"
+            record.write_text(
+                "\n".join(
+                    json.dumps(row)
+                    for row in (
+                        {
+                            "type": "session_meta",
+                            "timestamp": "2026-10-08T10:00:00Z",
+                            "payload": {"id": f"thread-{model}"},
+                        },
+                        {
+                            "type": "turn_context",
+                            "timestamp": "2026-10-08T10:00:01Z",
+                            "payload": {
+                                "turn_id": "t",
+                                "model": model,
+                                "effort": effort,
+                            },
+                        },
+                        {"type": "event_msg", "payload": {"type": "task_complete"}},
+                    )
+                )
+            )
+            record.with_suffix(".meta.json").write_text(
+                json.dumps({"description": "IMPL-1"})
+            )
+            return str(record)
+
+        def call(model: str, effort: str, retry: object, name: str) -> dict:
+            launch = {
+                "agent": "Agent 1",
+                "runtime": "codex",
+                "record": f"{name}.jsonl",
+                "catalogue": str(catalogue),
+                "argv": [
+                    "codex",
+                    "exec",
+                    "--model",
+                    model,
+                    "-c",
+                    f"model_reasoning_effort={effort}",
+                ],
+            }
+            if retry is not None:
+                launch["routing_retry"] = retry
+            return launch
+
+        def declare(launch: dict, name: str) -> dict:
+            with patch.object(
+                evidence, "installed_codex_version", return_value="codex-cli 0.153.3"
+            ):
+                return evidence.declare(path, 1, [launch], directory / f"{name}.json")
+
+        retry = {
+            "record": failed("gpt-6-luna", "max"),
+            "reason": "targeted test failed",
+        }
+        launch = call("gpt-6.1-sol", "ultra", retry, "retry")
+        entry = declare(launch, "retry")["agents"][0]
+        self.assertEqual(
+            (
+                entry["declared_model"],
+                entry["declared_effort"],
+                entry["routing_retry"],
+                entry["resolution_reason"],
+                (entry["calibration"]["tier"], entry["calibration"]["profile"]),
+            ),
+            (
+                "gpt-6.1-sol",
+                "ultra",
+                retry,
+                "retry: gpt-6.1-sol/ultra from standard/promoted after a failed "
+                "standard/default launch",
+                ("standard", "promoted"),
+            ),
+        )
+        # The tier check re-reads the recorded retry from the launch input.
+        declaration = tier.read_declaration(directory / "retry.json")
+
+        def verdict(retried: dict) -> str:
+            (directory / "calls.json").write_text(json.dumps([retried]))
+            launched = tier.LaunchRecord(
+                Path("retry.jsonl"),
+                "codex",
+                ("IMPL-1",),
+                None,
+                "gpt-6.1-sol",
+                "ultra",
+                (declaration.declared_at + timedelta(seconds=1)).isoformat(),
+            )
+            return (
+                tier.compare(
+                    tier.read_plan(path.read_text()),
+                    [launched],
+                    declaration,
+                    guide=path,
+                )
+                .rows[0]
+                .verdict
+            )
+
+        sol = failed("gpt-6.1-sol", "ultra")
+        self.assertEqual(verdict(launch), tier.AGREE)
+        self.assertEqual(
+            verdict({**launch, "routing_retry": {**retry, "record": sol}}), tier.REFUSED
+        )
+        for name, refused, refusal in (
+            (
+                "skipped",
+                call("gpt-6-astra", "ultra", retry, "skipped"),
+                "ROUTING_RUNG_MISMATCH: a failed standard/default launch retries once "
+                "on gpt-6.1-sol/ultra, not gpt-6-astra/ultra",
+            ),
+            (
+                "second",
+                call(
+                    "gpt-6-astra", "ultra", {"record": sol, "reason": "again"}, "second"
+                ),
+                "ROUTING_RETRY_INVALID: prior launch is not this card's starting rung",
+            ),
+            (
+                "unrecorded",
+                call("gpt-6.1-sol", "ultra", {"reason": "no evidence"}, "unrecorded"),
+                "ROUTING_RETRY_INVALID: failed record and reason required",
+            ),
+            (
+                "unretried",
+                call("gpt-6.1-sol", "ultra", None, "unretried"),
+                "DELEGATED_PAIR_DISAGREES: executed gpt-6.1-sol/ultra differs from "
+                "resolved gpt-6-luna/max for standard/default",
+            ),
+        ):
+            with (
+                self.subTest(name),
+                self.assertRaises(evidence.RoundEvidenceError) as raised,
+            ):
+                declare(refused, name)
+            self.assertEqual(
+                (str(raised.exception), (directory / f"{name}.json").exists()),
+                (refusal, False),
+            )
+
+    def test_a_retry_from_the_top_codex_rung_stays_failed(self) -> None:
+        from tools.delegated_routing import RoutingRefusal, codex_retry
+
+        directory = Path(self.directory.name)
+        record = directory / "failed-astra.jsonl"
+        record.write_text(
+            "\n".join(
+                json.dumps(row)
+                for row in (
+                    {
+                        "type": "session_meta",
+                        "timestamp": "2026-10-08T10:00:00Z",
+                        "payload": {"id": "thread-astra"},
+                    },
+                    {
+                        "type": "turn_context",
+                        "timestamp": "2026-10-08T10:00:01Z",
+                        "payload": {
+                            "turn_id": "t",
+                            "model": "gpt-6-astra",
+                            "effort": "ultra",
+                        },
+                    },
+                )
+            )
+        )
+        record.with_suffix(".meta.json").write_text(
+            json.dumps({"description": "IMPL-1"})
+        )
+        retry = {"record": str(record), "reason": "targeted test failed"}
+        with self.assertRaises(RoutingRefusal) as raised:
+            codex_retry(
+                tier="high",
+                profile="promoted",
+                cards=["IMPL-1"],
+                retry=retry,
+                catalogue=model_catalogue_fixture(),
+            )
+        self.assertEqual(
+            str(raised.exception),
+            "ROUTING_RETRY_INVALID: high/promoted is the top Codex rung; its failure "
+            "stays failed",
+        )
+        # Every lower rung retries on the next pair that differs from its own.
+        expected = {
+            ("economy", "default"): ("standard", "promoted", "gpt-6.1-sol", "ultra"),
+            ("standard", "default"): ("standard", "promoted", "gpt-6.1-sol", "ultra"),
+            ("standard", "promoted"): ("high", "promoted", "gpt-6-astra", "ultra"),
+            ("high", "default"): ("high", "promoted", "gpt-6-astra", "ultra"),
+        }
+        for (tier_word, profile), following in expected.items():
+            start = resolve_codex_pair(tier_word, profile, model_catalogue_fixture())
+            rows = json.loads(record.read_text().splitlines()[1])
+            rows["payload"].update(model=start[0], effort=start[1])
+            record.write_text(
+                record.read_text().splitlines()[0] + "\n" + json.dumps(rows)
+            )
+            with self.subTest(rung=f"{tier_word}/{profile}"):
+                self.assertEqual(
+                    codex_retry(
+                        tier=tier_word,
+                        profile=profile,
+                        cards=["IMPL-1"],
+                        retry=retry,
+                        catalogue=model_catalogue_fixture(),
+                    ),
+                    following,
+                )
 
     def test_launch_pair_requires_explicit_coordinates_and_supports_native_calls(
         self,

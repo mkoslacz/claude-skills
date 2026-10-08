@@ -234,16 +234,36 @@ def expires_at(evidence: Mapping[str, Any]) -> float:
     )
 
 
+def _rejected(evidence: object) -> tuple[set[str], set[str]]:
+    """Identifiers every probe rejected: (catalogue-listed, probe-only).
+
+    Read only after :func:`models` validated the evidence; a cache rejects nothing.
+    """
+    if not isinstance(evidence, Mapping) or evidence.get("kind") != "probes":
+        return set(), set()
+    payload = evidence["payload"]
+    probes = payload["probes"]
+    rejected = {p["model"] for p in probes} - {
+        p["model"] for p in probes if p["accepted"]
+    }
+    listed = rejected & set(payload["candidates"])
+    return listed, rejected - listed
+
+
 def newest(model: str, evidence: object, *, at: float | None = None) -> str:
     from tools.launch_preconditions import claude_model
 
     canonical(model)
     minimum = claude_model(model)
     assert minimum is not None
+    enumerated = models(evidence, at=at)
+    # A rejected probe of an identifier no catalogue lists proves no release.
+    _, probe_only = _rejected(evidence)
     candidates = [
         (parsed.version, parsed.snapshot or "", candidate)
-        for candidate in models(evidence, at=at)
-        if (parsed := claude_model(candidate)) is not None
+        for candidate in enumerated
+        if candidate not in probe_only
+        and (parsed := claude_model(candidate)) is not None
         and parsed.family == minimum.family
     ]
     if not candidates:
@@ -262,9 +282,12 @@ def require_pair(
     canonical(model)
     selected = newest(model, evidence, at=at)
     if selected != model:
-        raise ModelRefusal(
-            f"CLAUDE_MODEL_NOT_NEWEST: {model} is older than enumerated {selected}"
+        named = (
+            f"catalogue-listed {selected}, which its probe rejected"
+            if selected in _rejected(evidence)[0]
+            else f"enumerated {selected}"
         )
+        raise ModelRefusal(f"CLAUDE_MODEL_NOT_NEWEST: {model} is older than {named}")
     if effort not in models(evidence, at=at)[model]:
         raise ModelRefusal(
             f"CLAUDE_EFFORT_NOT_ENUMERATED: {model} does not admit {effort!r}"

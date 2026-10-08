@@ -13,7 +13,7 @@ import sys
 import tempfile
 import unittest
 import tomllib
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -865,6 +865,29 @@ class CardlessRungTests(unittest.TestCase):
         self.assertEqual((code, out), (1, ""), "a refusal prints nothing on stdout")
         return err.removesuffix("\n")
 
+    def cardless_row(
+        self,
+        roles: str,
+        model: str,
+        effort: str,
+        *,
+        cards: str = "none",
+        status: str = "approved",
+    ) -> tuple[Path, tuple[str, str]]:
+        """A repository whose register holds one decision row, and the flag naming it."""
+
+        repository = Path(tempfile.mkdtemp(dir=self.catalogue_home))
+        (repository / ".git").mkdir()
+        register = repository / "docs/cycle-state/decisions.md"
+        register.parent.mkdir(parents=True)
+        register.write_text(
+            "| Decision | Cards | Roles | Model | Effort | Reason | Operator | Status |\n"
+            "|---|---|---|---|---|---|---|---|\n"
+            f"| D-01 | {cards} | {roles} | {model} | {effort} | Controlled comparison "
+            f"| Mateusz | {status} |\n"
+        )
+        return repository, ("--routing-override", "docs/cycle-state/decisions.md#D-01")
+
     def test_an_evidence_helper_resolves_newest_haiku_with_explicit_low_effort(
         self,
     ) -> None:
@@ -1223,15 +1246,18 @@ class CardlessRungTests(unittest.TestCase):
         high_model, high_effort = _claude_combination(contract, "high")
         standard_model, standard_effort = _claude_combination(contract, "standard")
         directive = ("--reason", "architecture redesign")
-        record = self.resolve(
-            "planning",
-            "model,effort",
-            "--variant",
-            "high",
-            "--operator-pair",
-            f"{high_model}:{high_effort}",
-            *directive,
-        )
+        repository, override = self.cardless_row("planning", high_model, high_effort)
+        with chdir(repository):
+            record = self.resolve(
+                "planning",
+                "model,effort",
+                "--variant",
+                "high",
+                "--operator-pair",
+                f"{high_model}:{high_effort}",
+                *directive,
+                *override,
+            )
         self.assertEqual(
             (record["source"], record["tier"], record["resolved"]),
             ("operator", "high", {"model": high_model, "effort": high_effort}),
@@ -1264,16 +1290,21 @@ class CardlessRungTests(unittest.TestCase):
         )
         # A non-final route records the operator's pair either way.
         economy_model, economy_effort = _claude_combination(contract, "economy", 0, 1)
-        self.assertEqual(
-            self.resolve(
-                EVIDENCE_CLASS,
-                "model,effort",
-                "--operator-pair",
-                f"{economy_model}:{economy_effort}",
-                *directive,
-            )["source"],
-            "operator",
+        repository, override = self.cardless_row(
+            EVIDENCE_CLASS, economy_model, economy_effort
         )
+        with chdir(repository):
+            self.assertEqual(
+                self.resolve(
+                    EVIDENCE_CLASS,
+                    "model,effort",
+                    "--operator-pair",
+                    f"{economy_model}:{economy_effort}",
+                    *directive,
+                    *override,
+                )["source"],
+                "operator",
+            )
 
     def codex_catalogue(self, directory: str) -> Path:
         path = Path(directory) / "codex-preflight.json"
@@ -1608,18 +1639,54 @@ class CardlessRungTests(unittest.TestCase):
                             expected,
                         )
 
-    def test_an_operator_pair_is_recorded_rather_than_refused(self) -> None:
+    def test_a_free_text_operator_pair_needs_a_decision_row(self) -> None:
         contract = _live_contract()
         tier, profile, authority = _routing_row(contract, EVIDENCE_CLASS)
-        resolved = self.resolve(
-            EVIDENCE_CLASS,
-            "model,effort",
-            "--operator-pair",
-            "claude-opus-5-5:max",
-            "--reason",
-            DIX_DIRECTIVE,
+        pair = ("--operator-pair", "claude-opus-5-5:max", "--reason", DIX_DIRECTIVE)
+        self.assertEqual(
+            self.refuse(EVIDENCE_CLASS, "model,effort", *pair),
+            "ROUTING_OVERRIDE_REQUIRED: --operator-pair needs --routing-override "
+            "path#decision-id; a reason is not a decision",
         )
+        scope = (
+            "ROUTING_OVERRIDE_SCOPE: cardless act, task class or requested pair differs"
+        )
+        for row, refusal in (
+            ({"roles": "semantic review"}, scope),
+            ({"cards": "IMPL-1"}, scope),
+            ({"effort": "xhigh"}, scope),
+            (
+                {"status": "pending"},
+                "ROUTING_OVERRIDE_INVALID: operator approval required",
+            ),
+        ):
+            fields = {
+                "roles": EVIDENCE_CLASS,
+                "model": "claude-opus-5-5",
+                "effort": "max",
+                **row,
+            }
+            repository, override = self.cardless_row(**fields)
+            with self.subTest(row=row), chdir(repository):
+                self.assertEqual(
+                    self.refuse(EVIDENCE_CLASS, "model,effort", *pair, *override),
+                    refusal,
+                )
+        repository, override = self.cardless_row(
+            f"semantic review, {EVIDENCE_CLASS}", "claude-opus-5-5", "max"
+        )
+        with chdir(repository):
+            resolved = self.resolve(EVIDENCE_CLASS, "model,effort", *pair, *override)
+            self.assertEqual(
+                self.refuse(EVIDENCE_CLASS, "model,effort", *override),
+                "ROUTING_OVERRIDE_INVALID: --routing-override requires --operator-pair",
+            )
         self.assertEqual(resolved.pop("model_evidence")["kind"], "cache")
+        bound = resolved.pop("routing_override")
+        self.assertEqual(
+            (bound["reference"], len(bound["sha256"])),
+            ("docs/cycle-state/decisions.md#D-01", 64),
+        )
         self.assertEqual(
             resolved,
             {
@@ -2777,16 +2844,19 @@ class ManagedCodexLauncherTests(unittest.TestCase):
     def exec_records(self, *, executor_act: bool = False) -> None:
         from tools import round_evidence
 
+        invocation = "claude-code:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
         if executor_act:
-            (self.directory / "decisions.md").write_text(
+            register = self.directory / "docs/cycle-state/decisions.md"
+            register.parent.mkdir(parents=True)
+            register.write_text(
                 "| Decision | Cycle invocation | Execution runtime | Delegation scope | Reason | Operator | Status |\n"
                 "|---|---|---|---|---|---|---|\n"
-                "| E-01 | cycle-A | codex | all | Explicit executor | Mateusz | approved |\n"
+                f"| E-01 | {invocation} | codex | all | Explicit executor | Mateusz | approved |\n"
             )
             metadata = json.loads(self.context.read_text())
             metadata.update(
-                executor_choice="decisions.md#E-01",
-                cycle_invocation="cycle-A",
+                executor_choice="docs/cycle-state/decisions.md#E-01",
+                cycle_invocation=invocation,
                 orchestrator_runtime="claude",
             )
             self.context.write_text(json.dumps(metadata))
@@ -2820,10 +2890,10 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         self.assertEqual(call["argv"], executed)
         declaration = json.loads((self.directory / "tier-resolution.json").read_text())
         if executor_act:
-            self.assertEqual(call["cycle_invocation"], "cycle-A")
+            self.assertEqual(call["cycle_invocation"], invocation)
             self.assertEqual(
                 declaration["agents"][0]["executor_choice"]["reference"],
-                "decisions.md#E-01",
+                "docs/cycle-state/decisions.md#E-01",
             )
         self.assertEqual(declaration["agents"][0]["launcher"]["argv"], executed)
         self.assertEqual(
@@ -2869,13 +2939,15 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             (self.directory / "writer-brief.txt").read_text(),
         ]
         reason = "grant absent for sol"
-        (self.directory / "decisions.md").write_text(
+        register = self.directory / "docs/cycle-state/decisions.md"
+        register.parent.mkdir(parents=True)
+        register.write_text(
             "| Decision | Guide | Cards | Roles | Model | Effort | Reason | Operator | Status |\n"
             "|---|---|---|---|---|---|---|---|---|\n"
             "| D-01 | guide.md | IMPL-3 | implementation | gpt-6-astra | xhigh | grant absent for sol | Mateusz | approved |\n"
         )
         metadata = json.loads(self.context.read_text())
-        metadata["routing_override"] = "decisions.md#D-01"
+        metadata["routing_override"] = "docs/cycle-state/decisions.md#D-01"
         self.context.write_text(json.dumps(metadata))
         result = subprocess.run(
             [
@@ -2895,7 +2967,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         self.assertEqual(executed, [str(self.binary), *command])
         call = round_evidence.read_calls(self.directory / "calls.json")[0]
         self.assertEqual(call["degradation_reason"], reason)
-        self.assertEqual(call["routing_override"], "decisions.md#D-01")
+        self.assertEqual(call["routing_override"], "docs/cycle-state/decisions.md#D-01")
         declaration = json.loads((self.directory / "tier-resolution.json").read_text())
         self.assertEqual(
             declaration["agents"][0]["resolution_reason"], f"degraded: {reason}"

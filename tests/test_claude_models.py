@@ -187,6 +187,47 @@ class ClaudeModelResolutionTests(unittest.TestCase):
             ):
                 subject.capture(self.cache, self.probes(**change), now=self.now)
 
+    def test_a_probe_only_rejected_candidate_never_blocks_its_family(self) -> None:
+        def probe(model: str, accepted: bool) -> str:
+            return json.dumps(
+                {
+                    "model": model,
+                    "recorded_model": model,
+                    "effort": "low",
+                    "recorded_effort": "low",
+                    "observed_at": self.now,
+                    "accepted": accepted,
+                    "output": f"agent recorded {model} effort=low",
+                }
+            )
+
+        path = self.root / "probes.jsonl"
+        path.write_text(
+            probe("claude-haiku-5-5", True) + "\n" + probe("claude-haiku-6", False)
+        )
+        self.expire()
+        proof = subject.capture(self.cache, path, now=self.now)
+        self.assertEqual(proof["kind"], "probes")
+        self.assertEqual(subject.newest("claude-haiku-5-5", proof), "claude-haiku-5-5")
+        self.assertIsNone(subject.require_pair("claude-haiku-5-5", "low", proof))
+        self.assertEqual(
+            subject.resolve("claude-haiku-5-5", "low", proof),
+            ("claude-haiku-5-5", "low"),
+        )
+        write_cache(self.cache, now=self.now, extra={"claude-haiku-6": ["low"]})
+        self.expire()
+        listed = subject.capture(self.cache, path, now=self.now)
+        with self.assertRaisesRegex(
+            subject.ModelRefusal,
+            "CLAUDE_MODEL_NOT_NEWEST: claude-haiku-5-5 is older than catalogue-listed "
+            "claude-haiku-6, which its probe rejected",
+        ):
+            subject.require_pair("claude-haiku-5-5", "low", listed)
+        with self.assertRaisesRegex(
+            subject.ModelRefusal, "CLAUDE_EFFORT_NOT_ENUMERATED: claude-haiku-6"
+        ):
+            subject.resolve("claude-haiku-5-5", "low", listed)
+
     def test_alias_in_tier_resolution_is_refused(self) -> None:
         path = self.root / "tier-resolution.json"
         payload = {
@@ -263,7 +304,7 @@ class ClaudeModelResolutionTests(unittest.TestCase):
             ),
         ):
             program = (
-                f"Date.now = () => {at}; let calls = []; const phase = () => {{}}; "
+                f"const args = {{launchedAt: {at}}}; let calls = []; const phase = () => {{}}; "
                 "const parallel = fs => Promise.all(fs.map(f => f())); "
                 "const agent = (prompt, options) => { calls.push({model:options.model, effort:options.effort}); }; "
                 "try { await (async () => {"
