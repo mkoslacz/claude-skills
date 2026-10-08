@@ -5,3 +5,10 @@
 | Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 0 | 0 | package | `6f526a81c7497ec966d0020999969f4ac34f79979c011cb37e791284b4c05007` · 62 | — (first observation) | — (first observation) | `docs/audits/operator-findings-20261008-2231-routing-binding-repair.md#OP-01`, `docs/audits/operator-findings-20261008-2231-routing-binding-repair.md#OP-02`, `docs/audits/operator-findings-20261008-2231-routing-binding-repair.md#OP-03`, `docs/audits/operator-findings-20261008-2231-routing-binding-repair.md#OP-04`, `docs/audits/operator-findings-20261008-2231-routing-binding-repair.md#OP-05`, `docs/audits/operator-findings-20261008-2231-routing-binding-repair.md#OP-06`, `docs/audits/operator-findings-20261008-2231-routing-binding-repair.md#OP-07`, `docs/audits/operator-findings-20261008-2231-routing-binding-repair.md#OP-08`, `docs/audits/operator-findings-20261008-2231-routing-binding-repair.md#OP-09`, `docs/audits/operator-findings-20261008-2231-routing-binding-repair.md#OP-10` | `docs/impl-guides/operator-findings-20261008-2231-routing-binding-repair-impl-guide-20261008-2231.md` | 0 | **ELI5:** cycle ledger opened; delivery round 1 of 10 not launched | none | none |
+
+## Internal dispatch cost
+
+| Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| docs/impl-guides/operator-findings-20261008-2231-routing-binding-repair-impl-guide-20261008-2231.md | initial | 1 | 0 | planned | 1 | Agent 1 | attempt1-wave1 | launch:52e9114fbead7fdebecbb55e4e16589ff950be58b76609cd196a1eea8c12074d |
+| docs/impl-guides/operator-findings-20261008-2231-routing-binding-repair-impl-guide-20261008-2231.md | initial | 1 | 1 | repair | 1 | Agent 1 | attempt1-wave1-repair1 | launch:3705f582fcce436375e42d98bd16588b8a5a31f289deb87c69aadcf0f329b448 |
