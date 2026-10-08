@@ -1218,6 +1218,14 @@ class RoundCloseReportCommandTests(GitFixture):
         return base
 
     def write_facts(self, facts: dict[str, Any]) -> Path:
+        from tests.report_authorship_fixture import signed_authorship
+
+        try:
+            rendered = subject.render_report(self.template, self.guide, facts)
+        except subject.RoundCloseError:
+            pass  # The producer must still name the original malformed-facts defect.
+        else:
+            facts["authorship"] = signed_authorship(rendered, self.directory, self.base)
         path = self.directory / "facts.json"
         path.write_text(json.dumps(facts), encoding="utf-8")
         return path
@@ -1267,6 +1275,24 @@ class RoundCloseReportCommandTests(GitFixture):
             git(self.root, "status", "--porcelain"),
             "a refused gate must leave nothing staged",
         )
+
+    def test_unsigned_implementation_facts_cannot_bypass_authorship_with_a_role_label(
+        self,
+    ) -> None:
+        for label in ("implementation", "verification"):
+            with self.subTest(label=label):
+                path = self.write_facts(self.facts(role=label))
+                facts = json.loads(path.read_text())
+                del facts["authorship"]["signer"]
+                del facts["authorship"]["decisions"]
+                del facts["authorship"]["admission"]
+                path.write_text(json.dumps(facts))
+                with self.assertRaisesRegex(
+                    subject.RoundCloseError, "REPORT_UNSIGNED_DRAFT"
+                ):
+                    self.call(path)
+                self.assertFalse(self.output.exists())
+                self.assertEqual("", git(self.root, "status", "--porcelain"))
 
     def test_a_second_attempt_after_a_refusal_is_not_blocked_by_the_first(
         self,

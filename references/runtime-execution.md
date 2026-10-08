@@ -23,7 +23,7 @@ Steps 1–2 resolve each class's route, authority, and capability. `evidence-onl
 | coordination | `standard/default`, `advisory`; scheduling and exact evidence transport, no semantic verdict; binds a delegated coordination child, not the main session the operator chose. |
 | planning | `standard/promoted`, `final`; `high` for architecture/security/lifecycle redesign. |
 | implementation | card route, `advisory`; economy only for bounded mechanics; verification closes. |
-| mechanical evidence gathering | `economy`, `evidence-only`; preserve exact input/command/output/exit. |
+| mechanical evidence gathering | `economy`, `evidence-only`; preserve exact input/command/output/exit; [report drafting](#implementation-report-authorship). |
 | semantic review | `standard/promoted`, `final`, domain-capable; seeded-defect miss requires fresh stronger review, or at the runtime's top rung an operator gate carrying the miss. |
 | independent verification | `max(standard/promoted, strongest judged rung)`, `final`, never economy. |
 | outcome measurement | `max(standard/promoted, strongest measured verification rung)`, `final`, never economy. |
@@ -84,6 +84,19 @@ Final owners use `resolve_judgment_route`: max(task-class/judged route, runtime 
 
 When coordinating a cycle or preparing a final action, read `references/judgment-routing.md`
 for role handoffs, evidence completeness and current-launch inputs.
+
+## Implementation report authorship
+
+The evidence-only drafter assembles a complete draft from durable wave/workstream records,
+integrator readings, gate logs and Git. Identities, outcomes and deviations remain proposals. Use the calibrated economy
+alternative and recorded reason below. Then pass `round_close.py preflight` and
+`finding_guard.py check`. A short, fresh final synthesis/integration signer checks cited evidence,
+corrects transcription and decides outcomes, deviations, warnings and Handoff State, at its
+runtime judgment floor.
+
+`round_close.py report-route` resolves through `claude_models.py`; `report-author` records native
+launch receipts. Its signer mode requires explicit decisions and runs both checks before binding
+authored bytes and outcomes. Report/staged-role admission refuses unsigned drafts.
 
 ## Cycle economics receipt and admission
 
@@ -760,13 +773,10 @@ If detection stays ambiguous after (1), **ask the user one question** and record
 implementation report. Never guess a capability — a wrong guess is discovered only after agents
 have written to the wrong place.
 
-**A concluded absence asks the same question, not a shorter one.** A session that concludes that
-this runtime exposes no launch call at all is not ambiguous, so it never reaches the branch above:
-it asks that same one question **before** recording the conclusion, and quotes in the
-implementation report the enumeration that returned nothing. The two branches are not the same
-risk. An ambiguous detection is discovered by whoever acts on it; a wrong negative is never
-discovered at all, because a silently serialized guide execution wave still finishes and still
-reports success.
+**A concluded absence asks the same question, not a shorter one.** A session that exposes no launch
+call at all is not ambiguous. It asks that same one question **before** recording the conclusion
+and quotes in the implementation report the enumeration that returned nothing: a wrong negative
+is never discovered at all when a serialized wave reports success.
 
 ## Step 2 — map the reasoning tier
 
@@ -845,16 +855,13 @@ Rules:
   with the degradation stated; the answer is never folded into the model half. Resolve and name
   the model independently, then apply [Delegated routing authority](#delegated-routing-authority).
 - **A rung resolves per launched agent, from that agent's task class, whether or not a card names
-  it.** Every rule above resolves the tier of a card; a review, research or evidence fan-out
-  carries no card at all, and the orchestrator still owes each agent in it a resolution it
-  performs **before launch** via `tools/launch_preconditions.py rung`. Read the agent's class off
-  `## Task-class routing policy` and resolve that row: a read-only enumeration or
+  it.** A review, research or evidence fan-out carries no card at all; resolve each agent
+  **before launch** via `tools/launch_preconditions.py rung` under
+  `## Task-class routing policy`: a read-only enumeration or
   evidence-gathering agent is `mechanical evidence gathering`, so it resolves to `economy`,
-  `evidence-only`. The rule keys on the task class and never on whether the agent mutates
-  anything — a cardless agent whose class is `independent verification` or `outcome measurement`
-  resolves above `economy` under those rows' standing "never economy" even though it writes
-  nothing, and a cardless agent of any other class resolves from its own row rather than falling
-  to `economy` because it happens to be read-only. Missing selectors follow
+  `evidence-only`. The rule keys on the task class and never on whether the agent mutates anything:
+  a cardless agent whose class is `independent verification` or `outcome measurement` resolves
+  above `economy`; every other class also follows its own row. Missing selectors follow
   [Delegated routing authority](#delegated-routing-authority).
 - A tier that cannot be mapped **degrades to the strongest available option** and the degradation is
   recorded in the implementation report. A missing tier never fails the guide execution wave. This
@@ -877,10 +884,9 @@ Rules:
   boundary, `tools/tier_honouring.py` compares that declared record against each agent's own launch
   record; a difference **stops the wave**, naming the agent, its assigned tier, and both resolved
   coordinates. A guide execution wave whose recorded resolution and launch records agree integrates
-  with no additional ceremony, and a deliberately uplifted bundle whose reason is recorded (the
+  with no additional ceremony; a deliberately uplifted bundle whose reason is recorded (the
   mixed-tier-agent rule above) is not a mismatch: that agent's assigned tier is the resolved one.
-  This stays matrix-free — the pair a tier resolves to is still enumerated at run time; what is new
-  is that the resolution is written down before launch and checked after it.
+  This stays matrix-free: enumerate at run time, record before launch, check afterward.
 
 Capability requirements work the same way. `**Requires:** isolated workspace` means the card's files
 would otherwise be written by two agents at once; if the runtime cannot provide isolation, use the
@@ -900,7 +906,9 @@ models and unmeasured efforts are named refusals, including under overrides.
 |---|---|---|
 | `high` | Opus 5.5 at `max` ($4/$20; `claude-opus-5-5`) or Fable 5.1 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (6.1; `default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
 | `standard` | Sonnet 5.5 at `xhigh` (`claude-sonnet-5-5`; `default`; $2/$10) → Opus 5.5 at `xhigh` (`promoted`) | Luna at its strongest accepted effort (`max` measured; `default`; $0.10/$0.50) → Sol at its strongest accepted effort (6.1; `promoted`; $2/$10) |
-| `economy` | Haiku 5.5 at `low` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` | Luna at its strongest accepted effort (`max` measured; $0.10/$0.50) |
+| `economy` | Haiku 5.5 at `low` (`claude-haiku-5-5`) or Sonnet 5.5 at `medium` (`claude-sonnet-5-5`; report drafter) | Luna at its strongest accepted effort (`max` measured; $0.10/$0.50) |
+
+**Report drafter reason:** Mateusz, 2026-10-08 chose Sonnet medium: Haiku launchers returned early; Haiku 5.5 ignored exact-output instructions. Summary, guide#IMPL references, Card walk, Probe verdicts and repair fields need reliable transcription.
 
 ### Delegated Codex CLI calibration (live catalogue measured 2026-10-07, codex-cli 0.159.2)
 
@@ -962,18 +970,15 @@ staged re-run makes that checkout's index its measurement state, so two `/impl-v
 share one checkout: give each an isolated workspace or run them sequentially. State that choice in
 the dispatch brief.
 
-A launched agent inherits none of the orchestrator's environment knowledge. Its brief carries how
-to resolve the required toolchain on `PATH`, each mandated gate's measured wall clock, and any
-explicit command bound needed above the harness default; otherwise the agent re-derives them
-before running a gate. A bound-kill is not a gate failure.
+A launched agent inherits none of the orchestrator's environment knowledge. Supply the
+required toolchain on `PATH`, each mandated gate's measured wall clock and bounds above the harness
+default, or the agent must re-derive them before gates. A bound-kill is not a gate failure.
 
 ## Isolated workspace
 
-Each agent gets its own checkout, so agents may share file scope. The worktree must be provisioned at
-the expected base before launch. A provisioning harness may otherwise cut it from a stale
-remote tracking ref — measured at 30 of 54 agents in one session — while the guide names a newer
-local commit. Because the delegated sandbox cannot update linked-worktree Git administration, that
-mismatch is a provisioning defect the worker reports blocked, never a recovery it attempts.
+Each agent gets its own checkout and may share file scope. Provision the expected base before
+launch: a stale remote tracking ref (30 of 54 agents measured) is a provisioning defect. The
+delegated sandbox cannot update linked-worktree Git administration; the worker reports blocked, never a recovery it attempts.
 
 Every agent prompt must carry the `## Mandatory HEAD precondition` block below and both verbatim
 blocks of this section — first the exact-base stop rule, phrased for the agent that runs it, then the
@@ -1117,14 +1122,9 @@ directory-redirection flag (`-C`), so every command handed to an agent is plain 
    The worker runs no repository-state recovery command and discards no work.
    The orchestrator provisions expected HEAD before retrying a mismatch.
 
-Why mandatory, not just detected: in the 2026-08-02 attempt two of three agents sat at
-`8c86eae` — a lineage-era commit missing the guide and `references/finding_guard.py` — and noticed
-only because they looked. On 2026-08-17 it recurred and three of four workstreams wasted 547,175
-subagent tokens. The 2026-09-09 linked-worktree measurement pinned in
-`tests/test_runtime_execution_contract.py` then showed every candidate state-changing command
-refused on Git-administration locks under the delegated sandbox. Exact-base provisioning therefore
-belongs before launch; a stale base produces plausible work against the wrong code and cannot be
-repaired safely by the writer.
+Stale bases: `8c86eae` on 2026-08-02; 547,175 subagent tokens wasted on 2026-08-17.
+The 2026-09-09 linked-worktree measurement in `tests/test_runtime_execution_contract.py` refused
+state-changing commands on Git-administration locks. Provision the exact base before launch.
 
 ## What the implementation report and verification report must record
 

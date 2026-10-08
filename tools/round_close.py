@@ -43,7 +43,7 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import context_packet, report_preflight
+from tools import context_packet, implementation_authorship, report_preflight
 from tools.protected_runtime_record import validate_record_bytes
 from tools.reader_dependencies import checked_dependencies
 from tools.worker_terminal_record import CommittedReport
@@ -576,7 +576,10 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
     )
     for heading in sections:
         lines.extend(["", f"## {heading}", "", str(bodies[heading]).rstrip("\n")])
-    return "\n".join(lines).rstrip("\n") + "\n"
+    rendered = "\n".join(lines).rstrip("\n") + "\n"
+    if "authorship" in facts:
+        rendered = implementation_authorship.embed(rendered, facts["authorship"])
+    return rendered
 
 
 def _section_body_lines(lines: Sequence[str], heading: str) -> list[str]:
@@ -772,6 +775,15 @@ def report(
             "is merged",
             file=sys.stderr,
         )
+    report_role = (
+        facts.get("role")
+        if facts.get("schema") == report_preflight.SCHEMA
+        else "implementation"
+    )
+    if report_role == "implementation":
+        errors = implementation_authorship.errors(rendered, recheck_native=True)
+        if errors:
+            raise RoundCloseError("report/authorship: " + "; ".join(errors))
     _write_exclusive(output, rendered, step="report/write")
     git(root, "report/stage", "add", "--", relative)
     try:
@@ -810,6 +822,91 @@ def report(
             capture_owner if forwarded else INTEGRATION_CAPTURE_OWNER
         ),
     }
+
+
+def report_author(
+    *,
+    role: str,
+    resolution: Path,
+    native: Path,
+    root: Path,
+    draft: Path | None = None,
+    artifact_path: str | None = None,
+    decisions: Path | None = None,
+) -> dict[str, Any]:
+    """Record native authorship; only the signer admits and binds report decisions."""
+    author = implementation_authorship.record_author(
+        role, json.loads(resolution.read_text()), native
+    )
+    if role == "drafter":
+        if any(value is not None for value in (draft, artifact_path, decisions)):
+            raise RoundCloseError(
+                "REPORT_UNSIGNED_DECISIONS: drafter records no final decisions"
+            )
+        return {"schema": implementation_authorship.SCHEMA, "drafter": author}
+    if draft is None or artifact_path is None or decisions is None:
+        raise RoundCloseError(
+            "REPORT_SIGNER_DECISIONS: signer needs draft, artifact-path and decisions"
+        )
+    root = root.resolve()
+    target = root / artifact_path
+    if target.is_symlink() or not target.resolve().is_relative_to(root):
+        raise RoundCloseError("report/sign: artifact path is not contained in root")
+    text = draft.read_text(encoding="utf-8")
+    errors = report_preflight.draft_errors(
+        text, artifact_path=artifact_path, role="implementation", root=root
+    ) + implementation_authorship.errors(
+        text, require_signer=False, recheck_native=True
+    )
+    if errors:
+        raise RoundCloseError("report/preflight: " + "; ".join(errors))
+    if (
+        subprocess.run(
+            ["git", "cat-file", "-e", f"HEAD:{artifact_path}"],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    ):
+        raise RoundCloseError("report/sign: cannot sign or edit an immutable report")
+    created = not target.exists()
+    if not created and target.read_text(encoding="utf-8") != text:
+        raise RoundCloseError("report/sign: target differs from the draft")
+    if created:
+        _write_exclusive(target, text, step="report/sign-draft")
+    try:
+        # Check the exact candidate in the repository, not a detached scratch copy.
+        run_step(
+            "report/finding-guard",
+            [
+                _python(),
+                str(TOOLKIT_ROOT / "references/finding_guard.py"),
+                "check",
+                "--root",
+                str(root),
+                "--base",
+                "HEAD",
+            ],
+        )
+    finally:
+        if created:
+            target.unlink()
+    admission = {
+        "head": git(root, "report/sign-head", "rev-parse", "HEAD").strip(),
+        "preflight": 0,
+        "finding_guard": 0,
+        "report_sha256": implementation_authorship.content_digest(text),
+    }
+    rendered = implementation_authorship.sign(
+        text,
+        author=author,
+        decisions=json.loads(decisions.read_text()),
+        admission=admission,
+    )
+    result = implementation_authorship.payload(rendered)
+    assert result is not None
+    return result
 
 
 def _register_rows(
@@ -6323,6 +6420,31 @@ def _parser() -> argparse.ArgumentParser:
         help="owner of the wave's integration capture; one owner per collection",
     )
 
+    route = commands.add_parser(
+        "report-route", help="resolve the drafter or final signer before launch"
+    )
+    route.add_argument("--role", choices=implementation_authorship.ROLES, required=True)
+    route.add_argument("--runtime", choices=("claude-code", "codex"), required=True)
+    route.add_argument("--catalogue", type=Path)
+    route.add_argument("--claude-probes", type=Path)
+    author = commands.add_parser(
+        "report-author",
+        help="emit the report's authorship JSON; signer runs mechanical admission",
+    )
+    author.add_argument(
+        "--role", choices=implementation_authorship.ROLES, required=True
+    )
+    author.add_argument("--resolution", type=Path, required=True)
+    author.add_argument("--native", type=Path, required=True)
+    author.add_argument("--root", type=Path, default=Path.cwd())
+    author.add_argument("--draft", type=Path)
+    author.add_argument("--artifact-path")
+    author.add_argument(
+        "--decisions",
+        type=Path,
+        help="signer's JSON: signer_run_id, report_sha256, exact card_outcomes map",
+    )
+
     rendered = commands.add_parser("report")
     rendered.add_argument("--root", type=Path, default=Path.cwd())
     rendered.add_argument(
@@ -6598,6 +6720,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                 capture_base=args.capture_base,
                 capture_output=args.capture_output,
                 capture_owner=args.capture_owner,
+            )
+        elif args.command == "report-route":
+            result = implementation_authorship.resolve_route(
+                args.role,
+                args.runtime,
+                catalogue=args.catalogue,
+                probes=args.claude_probes,
+            )
+        elif args.command == "report-author":
+            result = report_author(
+                role=args.role,
+                resolution=args.resolution,
+                native=args.native,
+                root=args.root,
+                draft=args.draft,
+                artifact_path=args.artifact_path,
+                decisions=args.decisions,
             )
         elif args.command == "report":
             result = report(

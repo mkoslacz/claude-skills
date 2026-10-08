@@ -448,6 +448,8 @@ Classify major/minor/patch and ask approval. If approved, update manifest/displa
 
 ### Implementation report
 
+Follow `references/runtime-execution.md` → Implementation report authorship.
+
 Save as `{implementation-guide-directory}/{scope-stem}-impl-report-YYYYMMDD-HHMM.md`. A basename is capped at
 **229 bytes** (`NAME_MAX` 255 minus the 26-byte `.tmp.<pid>.<hash>` editor sibling the write goes
 through) and this suffix costs 26 of them; when the stem leaves less room than that, refuse to mint

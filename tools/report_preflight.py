@@ -947,6 +947,10 @@ def draft_errors(
         errors.extend(repair_invocation_errors(artifact, artifact_path, root))
     if role == "implementation":
         errors.extend(full_gate_run_errors(text, root))
+        from tools import implementation_authorship
+
+        if implementation_authorship._sections(text, implementation_authorship.HEADING):
+            errors.extend(implementation_authorship.errors(text, require_signer=False))
     # Source/decision templates permit descriptive provenance. Only delivery
     # reports define the repeated exact-path tuple checked here.
     if role in {"implementation", "verification", "outcome"} and not pre_admission:
@@ -1478,6 +1482,14 @@ def render_draft(
     rendered = "\n".join(lines) + "\n"
     if cost_payload is not None:
         rendered = _bind_cost_digest(rendered, cost_payload)
+    if "authorship" in facts:
+        from tools import implementation_authorship
+
+        if role != "implementation":
+            raise DraftError(
+                "implementation authorship belongs only to implementation reports"
+            )
+        rendered = implementation_authorship.embed(rendered, facts["authorship"])
     errors = draft_errors(
         rendered,
         artifact_path=artifact_path,
