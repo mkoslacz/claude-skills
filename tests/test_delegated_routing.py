@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.claude_model_fixture import evidence as model_evidence
 from tools import round_evidence as evidence
 from tools import tier_honouring as tier
 from tools.delegated_routing import (
@@ -38,12 +39,13 @@ class DelegatedRoutingTests(unittest.TestCase):
             {
                 "agent": f"Agent {i}",
                 "runtime": "claude",
+                "model_evidence": model_evidence(),
                 "record": f"agent-{i}.jsonl",
                 "arguments": {"model": model, "effort": effort},
             }
             for i, (model, effort) in enumerate(
                 [
-                    ("claude-haiku-4-5-20251001", None),
+                    ("claude-haiku-5-5", "low"),
                     ("claude-sonnet-5-5", "xhigh"),
                     ("claude-opus-5-5", "max"),
                 ],
@@ -132,9 +134,7 @@ class DelegatedRoutingTests(unittest.TestCase):
             "semantic review",
         ):
             with self.subTest(role=role):
-                self.approve(
-                    role=role, model="claude-haiku-4-5-20251001", effort="none"
-                )
+                self.approve(role=role, model="claude-haiku-5-5", effort="low")
                 call = {
                     **self.calls[0],
                     "routing_override": reference,
@@ -156,15 +156,12 @@ class DelegatedRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(RoutingRefusal, "ROUTING_VERIFICATION_FLOOR"):
             self.request(call, assigned="high", card="IMPL-3")
 
-    def test_normal_routes_keep_explicit_coordinates_and_haiku_exception(self) -> None:
-        del self.calls[0]["arguments"]["effort"]
+    def test_normal_routes_keep_explicit_coordinates_and_newest_haiku(self) -> None:
         result = self.declare(self.calls)
         self.assertEqual(
-            [None, "xhigh", "max"], [a["requested_effort"] for a in result["agents"]]
+            ["low", "xhigh", "max"], [a["requested_effort"] for a in result["agents"]]
         )
-        self.assertEqual(
-            "claude-haiku-4-5-20251001", result["agents"][0]["requested_model"]
-        )
+        self.assertEqual("claude-haiku-5-5", result["agents"][0]["requested_model"])
 
     def test_executor_act_cannot_export_judgment_or_expand_its_scope(self) -> None:
         register = self.root / "decisions.md"
@@ -413,6 +410,7 @@ class DelegatedRoutingTests(unittest.TestCase):
             )
             call = {
                 "runtime": "claude",
+                "model_evidence": model_evidence(),
                 "arguments": {"model": next_pair[0], "effort": next_pair[1]},
                 "routing_retry": {
                     "record": str(record),

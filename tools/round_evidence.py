@@ -2498,8 +2498,17 @@ def writer_launch_pair(call: Mapping[str, Any]) -> tuple[str, str | None]:
     if entry.pair_source == "arguments" and pair[1] is None:
         from tools.launch_preconditions import advisory_model_takes_no_effort
 
-        if isinstance(pair[0], str) and advisory_model_takes_no_effort(pair[0]):
-            return pair[0], None
+        if isinstance(pair[0], str):
+            if "model_evidence" in call:
+                from tools.claude_models import models as observed_models
+
+                try:
+                    if observed_models(call["model_evidence"]).get(pair[0]) == (None,):
+                        return pair[0], None
+                except ValueError as error:
+                    raise RoundEvidenceError(str(error)) from error
+            elif advisory_model_takes_no_effort(pair[0]):
+                return pair[0], None
     if any(not isinstance(value, str) or not value for value in pair):
         raise RoundEvidenceError(
             "ROUTING_EXPLICIT_PAIR_REQUIRED: launch call has no explicit model/effort pair"
@@ -2870,6 +2879,15 @@ def declare(
                     contract=contract_text or read_runtime_contract(),
                 )
             except RoutingRefusal as error:
+                raise RoundEvidenceError(str(error)) from error
+            from tools import claude_models
+            import time
+
+            try:
+                proof = call.get("model_evidence")
+                claude_models.require_pair(model, effort, proof, at=time.time() * 1000)
+                routing["model_evidence"] = proof
+            except ValueError as error:
                 raise RoundEvidenceError(str(error)) from error
         resolution_reason: str | None = None
         if executor_choice is not None:

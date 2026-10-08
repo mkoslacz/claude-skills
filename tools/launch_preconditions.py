@@ -29,7 +29,7 @@ compute the offending set, report it sorted, and let its size speak for itself.
 The `rung` subcommand is the Claude twin of the Codex probe resolver: it turns a
 cardless agent's task class into exact launch arguments before launch, reading the
 class row of `## Task-class routing policy` and the advisory Claude column, and
-names the effort a model-only launch call inherits instead of passing it silently.
+refuses an effort-bearing model on an interface without an explicit effort selector.
 """
 
 from __future__ import annotations
@@ -2234,13 +2234,7 @@ def codex_launcher_main(argv: list[str] | None = None) -> int:
 
 
 def advisory_model_takes_no_effort(model: str, contract: str | None = None) -> bool:
-    """Whether the advisory Claude column lists *model* only as taking no effort.
-
-    The table's own mark is the only source, never a model list written here: a
-    model no arm's family minimum covers, or covered by an arm with an effort
-    anywhere, is not effortless, so a missing effort on it stays missing
-    information. A newer release of an effortless arm is read as that arm.
-    """
+    """Read an exact historical model's no-effort mark, never inherit it by family."""
 
     try:
         text = (
@@ -2256,7 +2250,7 @@ def advisory_model_takes_no_effort(model: str, contract: str | None = None) -> b
         for rungs in column.values()
         for alternatives in rungs
         for arm in alternatives
-        if arm is not None and model_at_or_above(model, arm.model)
+        if arm is not None and model == arm.model
     ]
     return bool(arms) and all(not arm.efforts for arm in arms)
 
@@ -2491,6 +2485,7 @@ def resolve_cardless_rung(
     accept_uplift: str | None = None,
     variant: str | None = None,
     catalogue: Path | None = None,
+    claude_probes: Path | None = None,
 ) -> dict[str, Any]:
     """The `cardless-rung-v1` record, or a `ValueError` naming the refusal.
 
@@ -2504,7 +2499,7 @@ def resolve_cardless_rung(
     session value or an accepted uplift cannot substitute for a selector.
     """
 
-    from tools import tier_honouring, wave_driver
+    from tools import tier_honouring, claude_models
 
     if runtime not in (RUNG_RUNTIME, CODEX_RUNG_RUNTIME):
         raise _rung_refusal(
@@ -2630,21 +2625,24 @@ def resolve_cardless_rung(
             f"the {tier}/{profile} combination names neither an effort nor "
             f"{EFFORTLESS_ARM_MARK!r}",
         )
-    try:
-        alias = wave_driver.harness_alias(arm.model)
-    except ValueError as error:
-        raise _rung_refusal(
-            "RUNG_OPERATOR_PAIR",
-            f"{arm.model!r} is not a canonical Claude runtime identifier",
-        ) from error
+    claude_models.canonical(arm.model)
     carries_effort = selectors == "model,effort"
-    # Every call is handed the family alias, which the harness resolves to the
-    # newest release; `resolved` keeps the listed id, the family minimum protected
-    # admission floors the native record against. A model-only call's inherited
-    # effort is checked below.
-    arguments = {"model": alias}
-    if arm.effort is not None and carries_effort:
-        arguments["effort"] = arm.effort
+    if arm.effort is not None and not carries_effort:
+        raise _rung_refusal(
+            "ROUTING_EXPLICIT_PAIR_REQUIRED",
+            "the launch call carries no effort selector; use an explicit per-agent effort",
+        )
+    evidence = claude_models.capture(catalogue, claude_probes)
+    if operator_pair is not None:
+        claude_models.require_pair(arm.model, arm.effort, evidence)
+        resolved_model, resolved_effort = arm.model, arm.effort
+    else:
+        resolved_model, resolved_effort = claude_models.resolve(
+            arm.model, arm.effort, evidence
+        )
+    arguments = {"model": resolved_model}
+    if resolved_effort is not None:
+        arguments["effort"] = resolved_effort
     record: dict[str, Any] = {
         "schema": CARDLESS_RUNG_SCHEMA,
         "task_class": task_class,
@@ -2654,7 +2652,8 @@ def resolve_cardless_rung(
         "runtime": runtime,
         "selectors": selectors.split(","),
         "source": "contract" if operator_pair is None else "operator",
-        "resolved": {"model": arm.model, "effort": arm.effort},
+        "resolved": {"model": resolved_model, "effort": resolved_effort},
+        "model_evidence": evidence,
         "arguments": arguments,
         **chosen,
     }
@@ -2824,10 +2823,7 @@ def _rung_main(argv: list[str]) -> int:
     parser.add_argument(
         "--catalogue",
         type=Path,
-        help=(
-            "codex only: `codex-preflight` output or native spawn_agent "
-            "capabilities the pair is resolved against"
-        ),
+        help=("Claude Code cache JSON, or Codex preflight/native capabilities"),
     )
     parser.add_argument(
         "--selectors",
@@ -2861,6 +2857,7 @@ def _rung_main(argv: list[str]) -> int:
             "a non-final launch one no calibrated rung places"
         ),
     )
+    parser.add_argument("--claude-probes", type=Path)
     args = parser.parse_args(argv)
     try:
         record = resolve_cardless_rung(
@@ -2875,6 +2872,7 @@ def _rung_main(argv: list[str]) -> int:
             accept_uplift=args.accept_uplift,
             variant=args.variant,
             catalogue=args.catalogue,
+            claude_probes=args.claude_probes,
         )
     except OSError as error:
         print(f"RUNG_UNPARSEABLE: {error}", file=sys.stderr)
@@ -3179,6 +3177,33 @@ def main(argv: list[str] | None = None) -> int:
         breaches += 1
 
     return 1 if breaches else 0
+
+
+def validate_resolution_model(
+    runtime: object, entry: Mapping[str, Any], *, at: float | None = None
+) -> None:
+    """Check retained runtime evidence without consulting today's host catalogue."""
+    if runtime not in {None, "claude", "claude-code"}:
+        return
+    from tools import claude_models
+
+    model = entry.get("declared_model")
+    if model in {"haiku", "sonnet", "opus", "fable"}:
+        claude_models.canonical(model)
+    if "model_evidence" in entry:
+        claude_models.require_pair(
+            str(model), entry.get("declared_effort"), entry["model_evidence"], at=at
+        )
+
+
+def resolution_takes_no_effort(entry: Mapping[str, Any]) -> bool:
+    from tools import claude_models
+
+    if "model_evidence" not in entry:
+        return False
+    return claude_models.models(entry["model_evidence"]).get(
+        str(entry.get("declared_model"))
+    ) == (None,)
 
 
 if __name__ == "__main__":

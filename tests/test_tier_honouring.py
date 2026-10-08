@@ -960,10 +960,12 @@ class FamilyMinimumTests(TierHonouringFixture):
             (TIER.EXIT_OK, [TIER.AGREE]),
         )
 
-    def test_a_newer_effortless_release_agrees_only_with_no_effort(self) -> None:
+    def test_a_newer_release_without_measured_effort_is_not_assumed_effortless(
+        self,
+    ) -> None:
         haiku = ("claude-haiku-4-5-20251001", None)
         for launched, expected in (
-            (("claude-haiku-4-6", None), (TIER.EXIT_OK, [TIER.AGREE])),
+            (("claude-haiku-4-6", None), (TIER.EXIT_MISMATCH, [TIER.HALF_PAIR])),
             (("claude-haiku-4-6", "low"), (TIER.EXIT_MISMATCH, [TIER.MISMATCH])),
             (("claude-haiku-4", None), (TIER.EXIT_MISMATCH, [TIER.HALF_PAIR])),
         ):
@@ -1067,9 +1069,11 @@ class UnassignedAndRefusalTests(TierHonouringFixture):
 
     def test_half_pair_fails_check_without_borrowing_declared_effort(self) -> None:
         guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
-        self.write_record("one", model="opus", effort=None, description="IMPL-1")
+        self.write_record(
+            "one", model="claude-opus-5-5", effort=None, description="IMPL-1"
+        )
         self.write_declaration(
-            [self.declared("Agent 1", "one", "high", "opus", "xhigh")]
+            [self.declared("Agent 1", "one", "high", "claude-opus-5-5", "xhigh")]
         )
         status, out, err = self.run_cli(
             "check", "--guide", str(guide), "--records", str(self.records), "--json"
@@ -1077,7 +1081,7 @@ class UnassignedAndRefusalTests(TierHonouringFixture):
         row = json.loads(out)["rows"][0]
         self.assertEqual(status, 1, err)
         self.assertEqual(row["verdict"], "half-pair")
-        self.assertEqual(row["resolved_model"], "opus")
+        self.assertEqual(row["resolved_model"], "claude-opus-5-5")
         self.assertEqual(row["declared_effort"], "xhigh")
         self.assertIsNone(row["resolved_effort"])
         self.assertEqual(json.loads(out)["counts"]["half-pair"], 1)

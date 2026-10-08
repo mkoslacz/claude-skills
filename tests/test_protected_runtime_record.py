@@ -41,6 +41,7 @@ from tests.test_launch_preconditions import (
     model_catalogue_fixture,
 )
 from tests.test_worker_terminal_record import PrunedWriterHistory, WriterHistory
+from tests.claude_model_fixture import evidence as model_evidence, write_cache
 from tools import context_packet
 from tools.protected_runtime_record import (
     ADAPTERS,
@@ -428,6 +429,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     "selected": True,
                     "command": ["verifier", "--model", "explicit", "--effort", "high"],
                     "runtime": "claude-code",
+                    "model_evidence": model_evidence(),
                     "selectors": {"model": "claude-opus-5-5", "effort": "xhigh"},
                     "proves": sorted(proves),
                 }
@@ -1207,6 +1209,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     compare(
                         {
                             "runtime": "claude-code",
+                            "model_evidence": model_evidence(),
                             "selectors": {"model": model, "effort": effort},
                         },
                         context,
@@ -1264,6 +1267,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             }
             call = {
                 "runtime": "claude-code",
+                "model_evidence": model_evidence(extra={model: [effort]}),
                 "selectors": {"model": model, "effort": effort},
             }
             return (
@@ -1645,18 +1649,15 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             resolve_cardless_rung,
         )
 
-        resolved = resolve_cardless_rung(
-            RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8"),
-            task_class="semantic review",
-            runtime="claude-code",
-            selectors="model,effort",
-        )
-        # OP-03 (G-RUNG b): the rung hands the family alias and preflight admits it
-        # as the selector of a floor-listed family at a listed effort. Nothing
-        # translates it: a new admission floors the native canonical id instead.
-        self.assertEqual(
-            resolved["arguments"]["model"], resolved["resolved"]["model"].split("-")[1]
-        )
+        with tempfile.TemporaryDirectory() as directory:
+            resolved = resolve_cardless_rung(
+                RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8"),
+                task_class="semantic review",
+                runtime="claude-code",
+                selectors="model,effort",
+                catalogue=write_cache(Path(directory) / "models.json"),
+            )
+        self.assertEqual(resolved["arguments"]["model"], resolved["resolved"]["model"])
         inventory = self.inventory()
         call = inventory["launch_calls"][0]  # type: ignore[index]
         call["selectors"] = resolved["arguments"]
@@ -1666,25 +1667,17 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         )
         self.assertEqual(1, len(launches))
         effort = resolved["arguments"]["effort"]
-        for model in ("sonnet", "Opus", "mythos"):
+        for model in ("haiku", "sonnet", "opus", "Opus", "mythos"):
             with self.subTest(model=model):
                 call["selectors"] = {"model": model, "effort": effort}
-                self.blocked(
-                    inventory,
-                    launches,
-                    "accepted_model",
-                    self.claude_below_floor("standard/promoted", f"{model}/{effort}"),
+                result = preflight_and_launch(inventory, launches.append)
+                self.assertEqual(result["status"], "blocked")
+                self.assertEqual(
+                    result["reason"].split(":", 1)[0], "CLAUDE_MODEL_ALIAS_REFUSED"
                 )
-        call["selectors"] = {"model": "opus", "effort": "low"}
-        self.blocked(
-            inventory,
-            launches,
-            "accepted_effort",
-            self.claude_below_floor("standard/promoted", "opus/low"),
-        )
         self.assertEqual(1, len(launches))
 
-    def test_a_floor_family_alias_selects_a_launch_but_is_never_a_native_model(
+    def test_a_floor_family_alias_is_never_admitted_for_launch_or_native_evidence(
         self,
     ) -> None:
         # OP-03: preflight admits the family token of a floor-listed arm at a listed
@@ -1693,6 +1686,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         def preflight(model: str, effort: str) -> Exception | None:
             call = {
                 "runtime": "claude-code",
+                "model_evidence": model_evidence(),
                 "selectors": {"model": model, "effort": effort},
             }
             return self.refusal_of(
@@ -1704,7 +1698,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
 
         for model, effort in (("opus", "max"), ("fable", "xhigh")):
             with self.subTest(admitted=f"{model}/{effort}"):
-                self.assertIsNone(preflight(model, effort))
+                self.assertIsInstance(preflight(model, effort), JudgmentRefusal)
         for model, effort in (
             ("sonnet", "xhigh"),
             ("opus", "low"),
@@ -1728,6 +1722,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             _admit_judgment_pair(
                 {
                     "runtime": "claude-code",
+                    "model_evidence": model_evidence(),
                     "selectors": {"model": "opus", "effort": "max"},
                 },
                 self.judged_context(model="claude-opus-5-5", effort="max"),
@@ -1745,7 +1740,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         # refuses an older one. `claude-opus-5-6` is not yet released (B-05).
         inventory = self.inventory()
         call = inventory["launch_calls"][0]  # type: ignore[index]
-        call["selectors"] = {"model": "opus", "effort": "max"}
+        call["selectors"] = {"model": "claude-opus-5-5", "effort": "max"}
         self.assertEqual("ready", preflight_launch(inventory)["status"])
         record = json.loads(
             self.claude_admission("claude-opus-5-6", "max", judgment_context={})

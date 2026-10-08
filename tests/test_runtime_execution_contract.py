@@ -4001,6 +4001,14 @@ def ordered_profile_rungs(cell: str) -> list[tuple[str | None, str]]:
     return rungs
 
 
+CLAUDE_MODEL_RESOLUTION_PARAGRAPH = (
+    "Claude launches use canonical IDs, never aliases. `tools/claude_models.py` resolves newest-in-family "
+    "and per-model efforts from fresh `~/.claude/cache/model-catalog`, else recorded candidate JSONL "
+    "probes (`--claude-probes`); retain evidence in launch input/resolution. Missing evidence, older "
+    "models and unmeasured efforts are named refusals, including under overrides."
+)
+
+
 def standard_retry_ladders(
     reference: str,
 ) -> tuple[dict[str, tuple[str, str]], list[str]]:
@@ -4018,6 +4026,10 @@ def standard_retry_ladders(
     advisory = sections[0]
     advisory_non_table = "\n".join(
         line for line in advisory.splitlines() if not line.lstrip().startswith("|")
+    )
+    # Exclude only the exact availability rule, never arbitrary non-ladder prose.
+    advisory_non_table = " ".join(advisory_non_table.split()).replace(
+        CLAUDE_MODEL_RESOLUTION_PARAGRAPH, "", 1
     )
     if len(re.findall(r"\bClaude\b", advisory_non_table, re.IGNORECASE)) != 1:
         defects.append(
@@ -5878,26 +5890,21 @@ def repair_card_subset_defects(body: str) -> list[str]:
     ]
 
 
-# OP-03: the protected Claude launch passes the family alias plus an explicit effort,
-# the listed version is the family minimum, and admission floors the native record's
-# canonical id. The sentence lives beside the verifier launch instruction.
-PROTECTED_ALIAS_LAUNCH_SENTENCE = (
-    "A Claude launch passes the family alias plus an explicit listed effort; the "
-    "listed version is the family minimum, and admission floors the native record's "
-    "canonical ID."
+# New launches cite the one canonical-model owner and retain its evidence.
+PROTECTED_MODEL_LAUNCH_SENTENCE = (
+    "Pass both even where optional; resolve via `## Advisory calibration` "
+    "and retain its `model_evidence` on the selected call."
 )
-PROTECTED_ALIAS_LAUNCH_DEFECT = (
-    "the direct protected-admission record omits the Claude family-alias launch"
+PROTECTED_MODEL_LAUNCH_DEFECT = (
+    "protected launch omits its canonical resolution/evidence citation"
 )
 
 
-def protected_alias_launch_defects(reference: str) -> list[str]:
-    """`### Direct protected-admission record` states the alias launch exactly once."""
-
+def protected_model_launch_defects(reference: str) -> list[str]:
     body = " ".join(direct_protected_admission_body(reference).split())
-    if body.count(PROTECTED_ALIAS_LAUNCH_SENTENCE) == 1:
+    if body.count(PROTECTED_MODEL_LAUNCH_SENTENCE) == 1:
         return []
-    return [PROTECTED_ALIAS_LAUNCH_DEFECT]
+    return [PROTECTED_MODEL_LAUNCH_DEFECT]
 
 
 # OP-05: every documented new-admission producer invocation names `--launch-context`
@@ -5949,16 +5956,18 @@ class ProtectedLaunchDocumentationTests(unittest.TestCase):
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
-    def test_the_protected_claude_launch_passes_the_family_alias(self) -> None:
+    def test_the_protected_launch_cites_canonical_resolution_and_retains_evidence(
+        self,
+    ) -> None:
         reference = RUNTIME_REFERENCE.read_text(encoding="utf-8")
-        self.assertEqual(protected_alias_launch_defects(reference), [])
+        self.assertEqual(protected_model_launch_defects(reference), [])
         self.assertEqual(
-            protected_alias_launch_defects(
+            protected_model_launch_defects(
                 replace_one_normalized_phrase(
-                    reference, PROTECTED_ALIAS_LAUNCH_SENTENCE, ""
+                    reference, PROTECTED_MODEL_LAUNCH_SENTENCE, ""
                 )
             ),
-            [PROTECTED_ALIAS_LAUNCH_DEFECT],
+            [PROTECTED_MODEL_LAUNCH_DEFECT],
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -7623,7 +7632,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         collapsed_body = " ".join(body.split())
         self.assertIn("Claude family", body)
         self.assertIn("GPT-6 family", body)
-        self.assertIn("no `effort` parameter; do not send effort", body)
+        self.assertIn("Haiku 5.5 at `low` (`claude-haiku-5-5`)", body)
         header, rows = markdown_table(body, "Tier")
         self.assertEqual(len(rows), 3, rows)
         standard = next(row for row in rows if row[0] == "`standard`")
@@ -7673,8 +7682,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         codex = economy[header.index("GPT-6 family ($/MTok in/out)")]
         self.assertEqual(
             claude,
-            "Haiku 4.5 ($1/$5; `claude-haiku-4-5-20251001`) — **no `effort` parameter; "
-            "do not send effort** — or Sonnet 5.5 at `low`",
+            "Haiku 5.5 at `low` (`claude-haiku-5-5`) or Sonnet 5.5 at `low`",
         )
         self.assertEqual(
             codex, "Luna at its strongest accepted effort (`max` measured; $0.10/$0.50)"
@@ -9293,18 +9301,24 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         task_class, tier, authority = re.findall(r"`([^`]+)`", CARDLESS_READ_ONLY_ROUTE)
         resolver = importlib.import_module(f"tools.{module_name}")
         out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = resolver.main(
-                [
-                    subcommand,
-                    "--task-class",
-                    task_class,
-                    "--runtime",
-                    "claude-code",
-                    "--selectors",
-                    "model",
-                ]
-            )
+        from tests.claude_model_fixture import write_cache
+
+        with tempfile.TemporaryDirectory() as directory:
+            catalogue = write_cache(Path(directory) / "catalogue.json")
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = resolver.main(
+                    [
+                        subcommand,
+                        "--task-class",
+                        task_class,
+                        "--runtime",
+                        "claude-code",
+                        "--selectors",
+                        "model,effort",
+                        "--catalogue",
+                        str(catalogue),
+                    ]
+                )
         self.assertEqual((code, err.getvalue()), (0, ""))
         record = json.loads(out.getvalue())
         self.assertEqual(

@@ -1,0 +1,312 @@
+"""Real cache parsing and recorded-probe admission, including the stale-alias incident."""
+
+from __future__ import annotations
+
+import copy
+import json
+import io
+from contextlib import redirect_stdout, redirect_stderr
+import tempfile
+import subprocess
+import shutil
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tests.claude_model_fixture import evidence, write_cache
+from tools import claude_models as subject
+from tools import tier_honouring, wave_driver
+
+
+class ClaudeModelResolutionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.now = 1_000_000.0
+        self.cache = write_cache(self.root / "catalogue.json", now=self.now)
+        self.proof = subject.capture(self.cache, now=self.now)
+
+    def test_alias_haiku_as_resolved_model_is_refused(self) -> None:
+        for alias in ("haiku", "sonnet", "opus"):
+            with (
+                self.subTest(alias=alias),
+                self.assertRaisesRegex(
+                    subject.ModelRefusal, "CLAUDE_MODEL_ALIAS_REFUSED"
+                ),
+            ):
+                subject.require_pair(alias, "low", self.proof)
+
+    def test_old_haiku_is_refused_when_55_is_enumerated(self) -> None:
+        with self.assertRaisesRegex(subject.ModelRefusal, "CLAUDE_MODEL_NOT_NEWEST"):
+            subject.require_pair("claude-haiku-4-5-20251001", None, self.proof)
+        self.assertEqual(
+            subject.newest("claude-haiku-4-5-20251001", self.proof), "claude-haiku-5-5"
+        )
+
+    def test_haiku_55_with_explicit_measured_effort_is_admitted(self) -> None:
+        for effort in ("low", "medium", "high", "xhigh", "max"):
+            with self.subTest(effort=effort):
+                self.assertIsNone(
+                    subject.require_pair("claude-haiku-5-5", effort, self.proof)
+                )
+        for effort in (None, "ultra"):
+            with (
+                self.subTest(effort=effort),
+                self.assertRaisesRegex(
+                    subject.ModelRefusal, "CLAUDE_EFFORT_NOT_ENUMERATED"
+                ),
+            ):
+                subject.require_pair("claude-haiku-5-5", effort, self.proof)
+
+    def test_sonnet_alias_resolving_to_5_is_refused_when_55_is_enumerated(self) -> None:
+        for model, reason in (
+            ("sonnet", "CLAUDE_MODEL_ALIAS_REFUSED"),
+            ("claude-sonnet-5", "CLAUDE_MODEL_NOT_NEWEST"),
+        ):
+            with (
+                self.subTest(model=model),
+                self.assertRaisesRegex(subject.ModelRefusal, reason),
+            ):
+                subject.require_pair(model, "xhigh", self.proof)
+        self.assertEqual(
+            subject.resolve("claude-sonnet-5", "xhigh", self.proof),
+            ("claude-sonnet-5-5", "xhigh"),
+        )
+
+    def test_newer_family_release_uses_its_own_efforts(self) -> None:
+        proof = evidence(now=self.now, extra={"claude-haiku-6": ["medium"]})
+        with self.assertRaisesRegex(
+            subject.ModelRefusal, "CLAUDE_EFFORT_NOT_ENUMERATED"
+        ):
+            subject.resolve("claude-haiku-5-5", "low", proof)
+        self.assertEqual(
+            subject.resolve("claude-haiku-5-5", "medium", proof),
+            ("claude-haiku-6", "medium"),
+        )
+        with self.assertRaisesRegex(subject.ModelRefusal, "CLAUDE_MODEL_UNAVAILABLE"):
+            subject.newest("claude-opus-7", proof)
+        with self.assertRaisesRegex(subject.ModelRefusal, "CLAUDE_MODEL_UNAVAILABLE"):
+            subject.newest("claude-unknown-5", proof)
+
+    def probes(self, **changes: object) -> Path:
+        row = {
+            "model": "claude-haiku-5-5",
+            "recorded_model": "claude-haiku-5-5",
+            "effort": "low",
+            "recorded_effort": "low",
+            "observed_at": self.now,
+            "accepted": True,
+            "output": "agent recorded claude-haiku-5-5 effort=low",
+            **changes,
+        }
+        path = self.root / "probes.jsonl"
+        path.write_text(json.dumps(row) + "\n")
+        return path
+
+    def expire(self) -> None:
+        cache = json.loads(self.cache.read_text())
+        cache["staleAt"] = self.now
+        self.cache.write_text(json.dumps(cache))
+
+    def test_fresh_cache_precedes_probes_and_is_retained_with_digest(self) -> None:
+        proof = subject.capture(self.cache, self.probes(accepted=False), now=self.now)
+        self.assertEqual(proof["kind"], "cache")
+        proof["payload"]["staleAt"] += 1
+        with self.assertRaisesRegex(
+            subject.ModelRefusal, "CLAUDE_MODEL_EVIDENCE_CHANGED"
+        ):
+            subject.models(proof)
+        with patch.object(Path, "home", return_value=self.root):
+            path = write_cache(
+                self.root / ".claude/cache/model-catalog/fresh.json", now=self.now
+            )
+            self.assertEqual(
+                subject.capture(now=self.now)["source"], str(path.resolve())
+            )
+
+    def test_stale_cache_requires_fresh_recorded_candidate_probes(self) -> None:
+        self.expire()
+        with self.assertRaisesRegex(
+            subject.ModelRefusal, "CLAUDE_MODEL_EVIDENCE_REQUIRED"
+        ):
+            subject.capture(self.cache, now=self.now)
+        proof = subject.capture(self.cache, self.probes(), now=self.now)
+        self.assertEqual(proof["kind"], "probes")
+        self.assertIsNone(subject.require_pair("claude-haiku-5-5", "low", proof))
+        with self.assertRaisesRegex(subject.ModelRefusal, "CLAUDE_PROBE_STALE"):
+            subject.models(proof, at=self.now + subject.PROBE_LIFETIME_MS)
+        self.assertIsNone(subject.require_pair("claude-haiku-5-5", "low", proof))
+
+    def test_old_only_probe_cannot_hide_newer_candidate_in_stale_cache(self) -> None:
+        self.expire()
+        proof = subject.capture(
+            self.cache,
+            self.probes(
+                model="claude-haiku-4-5-20251001",
+                recorded_model="claude-haiku-4-5-20251001",
+                effort=None,
+                recorded_effort=None,
+                no_effort=True,
+            ),
+            now=self.now,
+        )
+        with self.assertRaisesRegex(subject.ModelRefusal, "CLAUDE_MODEL_NOT_NEWEST"):
+            subject.require_pair("claude-haiku-4-5-20251001", None, proof)
+        with self.assertRaisesRegex(
+            subject.ModelRefusal, "CLAUDE_EFFORT_NOT_ENUMERATED"
+        ):
+            subject.require_pair("claude-haiku-5-5", "low", proof)
+
+    def test_rejected_or_mismatching_probe_never_admits_the_pair(self) -> None:
+        self.expire()
+        proof = subject.capture(self.cache, self.probes(accepted=False), now=self.now)
+        with self.assertRaisesRegex(
+            subject.ModelRefusal, "CLAUDE_EFFORT_NOT_ENUMERATED"
+        ):
+            subject.require_pair("claude-haiku-5-5", "low", proof)
+        with self.assertRaisesRegex(
+            subject.ModelRefusal, "CLAUDE_PROBE_MODEL_MISMATCH"
+        ):
+            subject.capture(
+                self.cache,
+                self.probes(recorded_model="claude-haiku-4-5-20251001"),
+                now=self.now,
+            )
+        for change in (
+            {"effort": ""},
+            {"output": "line\nline"},
+            {"accepted": "yes"},
+            {"observed_at": True},
+        ):
+            with (
+                self.subTest(change=change),
+                self.assertRaisesRegex(
+                    subject.ModelRefusal, "CLAUDE_MODEL_EVIDENCE_INVALID"
+                ),
+            ):
+                subject.capture(self.cache, self.probes(**change), now=self.now)
+
+    def test_alias_in_tier_resolution_is_refused(self) -> None:
+        path = self.root / "tier-resolution.json"
+        payload = {
+            "schema": "tier-resolution-v1",
+            "runtime": "claude",
+            "declared_at": "2026-10-08T08:00:00Z",
+            "agents": [
+                {
+                    "agent": "Agent 1",
+                    "record": "a.jsonl",
+                    "assigned_tier": "economy",
+                    "start_profile": "default",
+                    "declared_model": "haiku",
+                    "declared_effort": "low",
+                }
+            ],
+        }
+        path.write_text(json.dumps(payload))
+        with self.assertRaisesRegex(
+            tier_honouring.TierHonouringError, "CLAUDE_MODEL_ALIAS_REFUSED"
+        ):
+            tier_honouring.read_declaration(path)
+
+    def test_probe_requires_the_measured_effort_and_no_effort_is_not_inheritance(
+        self,
+    ) -> None:
+        self.expire()
+        for changes, reason in (
+            ({"recorded_effort": "high"}, "CLAUDE_PROBE_EFFORT_MISMATCH"),
+            ({"effort": None, "recorded_effort": None}, "CLAUDE_PROBE_EFFORT_UNPROVEN"),
+        ):
+            with (
+                self.subTest(changes=changes),
+                self.assertRaisesRegex(subject.ModelRefusal, reason),
+            ):
+                subject.capture(self.cache, self.probes(**changes), now=self.now)
+
+    def test_cli_emits_retained_evidence_or_a_named_refusal(self) -> None:
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            patch.object(subject.time, "time", return_value=self.now / 1000),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            self.assertEqual(subject.main(["--catalogue", str(self.cache)]), 0)
+            self.assertEqual(json.loads(out.getvalue())["schema"], subject.SCHEMA)
+            self.expire()
+            self.assertEqual(subject.main(["--catalogue", str(self.cache)]), 1)
+        self.assertTrue(err.getvalue().startswith("CLAUDE_MODEL_EVIDENCE_REQUIRED:"))
+
+    def test_workflow_refuses_expired_evidence_before_calling_agent(self) -> None:
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Workflow script needs Node")
+        script = wave_driver.render_launch_script(
+            guide=Path("guide.md"),
+            wave=1,
+            agents=[
+                {
+                    "label": "Agent 1",
+                    "brief": "brief.md",
+                    "prompt": "read brief.md",
+                    "model": "claude-haiku-5-5",
+                    "effort": "low",
+                    "model_evidence": self.proof,
+                }
+            ],
+        ).replace("export const meta", "const meta")
+        for at, expected in (
+            (self.now, {"model": "claude-haiku-5-5", "effort": "low"}),
+            (
+                subject.expires_at(self.proof),
+                "CLAUDE_MODEL_EVIDENCE_STALE: prepare again before launch",
+            ),
+        ):
+            program = (
+                f"Date.now = () => {at}; let calls = []; const phase = () => {{}}; "
+                "const parallel = fs => Promise.all(fs.map(f => f())); "
+                "const agent = (prompt, options) => { calls.push({model:options.model, effort:options.effort}); }; "
+                "try { await (async () => {"
+                + script
+                + "})(); console.log(JSON.stringify(calls[0])); } "
+                "catch(e) { console.log(JSON.stringify(e.message)); if(calls.length) process.exit(2); }"
+            )
+            result = subprocess.run(
+                [node, "--input-type=module"],
+                input=program,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(json.loads(result.stdout), expected)
+
+    def test_malformed_and_expired_evidence_are_named_refusals(self) -> None:
+        with self.assertRaisesRegex(
+            subject.ModelRefusal, "CLAUDE_MODEL_EVIDENCE_REQUIRED"
+        ):
+            subject.models(None)
+        for change, reason in (
+            ({"resolved_at": self.now + 1}, "CLAUDE_MODEL_EVIDENCE_INVALID"),
+            ({"kind": "unknown"}, "CLAUDE_MODEL_EVIDENCE_INVALID"),
+        ):
+            with (
+                self.subTest(change=change),
+                self.assertRaisesRegex(subject.ModelRefusal, reason),
+            ):
+                subject.models({**self.proof, **change}, at=self.now)
+        with self.assertRaisesRegex(subject.ModelRefusal, "CLAUDE_CATALOGUE_STALE"):
+            subject.models(self.proof, at=self.now + 3_600_000)
+        for change in ({"version": 3}, {"catalog": {}}, {"fetchedAt": "yesterday"}):
+            payload = {**copy.deepcopy(self.proof["payload"]), **change}
+            self.cache.write_text(json.dumps(payload))
+            with (
+                self.subTest(change=change),
+                self.assertRaisesRegex(
+                    subject.ModelRefusal, "CLAUDE_MODEL_EVIDENCE_REQUIRED"
+                ),
+            ):
+                subject.capture(self.cache, now=self.now)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -46,7 +46,7 @@ An exception requires a deliberate **structured operator act** before launch in 
 Markdown decision register, guide or report:
 `Decision | Guide | Cards | Roles | Model | Effort | Reason | Operator | Status`.
 Require exact guide path, card IDs, task-class roles and model/effort, reason, operator and
-`approved` status; `none` is only for a table-marked no-effort model. Launch input selects
+`approved` status; `none` is only for an enumeration-proven no-effort model. Launch input selects
 `routing_override: "path#decision-id"`; Reasoning tier applied and Routing receipt cite it.
 Neither prose nor launch evidence grants approval; there is no parallel state store.
 
@@ -66,7 +66,7 @@ floor. Economy never signs `verified`, `clean` or `achieved`; protected admissio
 
 Every launch records **requested model and effort** separately from observed values.
 An omitted model or effort (silent inheritance) is `ROUTING_EXPLICIT_PAIR_REQUIRED`, a refusal,
-even for a single-tier wave; only table-marked no-effort models omit effort.
+even for a single-tier wave; only enumeration-proven no-effort models omit effort.
 Mixed-tier collapse refuses unless a structured override or live calibration proves it.
 
 `round_evidence.py declare` checks requests and binds approved row digests in `tier-resolution-v1`;
@@ -465,10 +465,9 @@ session, or in the other runtime, reads each side with that runtime's own adapte
 | Codex | `$CODEX_HOME/sessions/<YYYY>/<MM>/<DD>/rollout-*-<threadId>.jsonl`: every coordinate sits under `payload`, never at the top level — the `session_meta` record's `payload.session_id` is the run id, and a `turn_context` record's `payload.collaboration_mode.settings.model` (also mirrored at `payload.model`) and `payload.effort` are the accepted pair, with that record's `timestamp` the issue instant. | The same rollout JSONL's last `event_msg` whose `payload.type` is `task_complete` or `turn_aborted`; `turn_aborted` marks a writer that did not complete. A rollout is one session, so its `payload.session_id` is also the writer identity and the `session_meta` record's `timestamp` carries join time. |
 
 Launch the fresh verifier with explicit model and effort selectors accepted by that launch call, and
-retain its launch receipt. Pass both even where the call makes them optional. A Claude launch
-passes the family alias plus an explicit listed effort; the listed version is the family minimum,
-and admission floors the native record's canonical ID. A configuration
-default, inherited session setting, implementation rung,
+retain its launch receipt. Pass both even where optional; resolve via `## Advisory calibration`
+and retain its `model_evidence` on the selected call. A configuration default, inherited session
+setting, implementation rung,
 or prose assertion never proves either verifier coordinate. If the runtime cannot expose the accepted
 model, effort, receipt, writer set, or any equality/timing/HEAD fact, the report is `BLOCKED` before
 semantic verification; it does not infer or degrade the missing value.
@@ -879,20 +878,21 @@ Capability requirements work the same way. `**Requires:** isolated workspace` me
 would otherwise be written by two agents at once; if the runtime cannot provide isolation, use the
 shared-directory path below or move the card into its own guide execution wave — do not ignore it.
 
-## Advisory calibration (measured 2026-08-03; model update 2026-09-22; catalogue updated 2026-10-07)
+## Advisory calibration (measured 2026-08-03; model update 2026-09-22; catalogue updated 2026-10-08)
 
 This advisory names models. Step 2's enumerated values always win: use the strongest match,
 record degradation; revisit on new families.
 
-Opus 5.5 needs client v2.1.280+. Pass the `opus` alias or pin
-`ANTHROPIC_DEFAULT_OPUS_MODEL`; the native record must meet its ID below.
-Admission/mismatch rules apply. Explicit table efforts override the API default, `medium`.
+Claude launches use canonical IDs, never aliases. `tools/claude_models.py` resolves newest-in-family
+and per-model efforts from fresh `~/.claude/cache/model-catalog`, else recorded candidate JSONL
+probes (`--claude-probes`); retain evidence in launch input/resolution. Missing evidence, older
+models and unmeasured efforts are named refusals, including under overrides.
 
 | Tier | Claude family ($/MTok in/out) | GPT-6 family ($/MTok in/out) |
 |---|---|---|
 | `high` | Opus 5.5 at `max` ($4/$20; `claude-opus-5-5`) or Fable 5.1 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (6.1; `default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
-| `standard` | Sonnet 5.5 at `xhigh` (`default`; $2/$10) → Opus 5.5 at `xhigh` (`promoted`) | Luna at its strongest accepted effort (`max` measured; `default`; $0.10/$0.50) → Sol at its strongest accepted effort (6.1; `promoted`; $2/$10) |
-| `economy` | Haiku 4.5 ($1/$5; `claude-haiku-4-5-20251001`) — **no `effort` parameter; do not send effort** — or Sonnet 5.5 at `low` | Luna at its strongest accepted effort (`max` measured; $0.10/$0.50) |
+| `standard` | Sonnet 5.5 at `xhigh` (`claude-sonnet-5-5`; `default`; $2/$10) → Opus 5.5 at `xhigh` (`promoted`) | Luna at its strongest accepted effort (`max` measured; `default`; $0.10/$0.50) → Sol at its strongest accepted effort (6.1; `promoted`; $2/$10) |
+| `economy` | Haiku 5.5 at `low` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` | Luna at its strongest accepted effort (`max` measured; $0.10/$0.50) |
 
 ### Delegated Codex CLI calibration (live catalogue measured 2026-10-07, codex-cli 0.159.2)
 

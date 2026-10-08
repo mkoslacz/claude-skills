@@ -36,6 +36,8 @@ from tools.launch_preconditions import (
     resolves_to_commit,
 )
 
+from tests.claude_model_fixture import write_cache
+
 ROOT = Path(__file__).resolve().parents[1]
 TOOL_PATH = ROOT / "tools" / "launch_preconditions.py"
 CODEX_LAUNCHER_TEST_TIMEOUT_SECONDS = (
@@ -520,8 +522,8 @@ def _with_claude_cell(contract: str, tier: str, cell: str) -> str:
     return contract.replace(row, row.replace(f" {old} ", f" {cell} ", 1), 1)
 
 
-def _alias(model: str) -> str:
-    return model.split("-")[1]
+def _canonical(model: str) -> str:
+    return model
 
 
 class ClaudeFamilyReaderTests(unittest.TestCase):
@@ -595,9 +597,15 @@ class ClaudeFamilyReaderTests(unittest.TestCase):
             ["high/default"],
         )
 
-    def test_a_newer_release_of_an_effortless_arm_takes_no_effort(self) -> None:
+    def test_a_newer_release_never_inherits_an_effortless_arms_interface(self) -> None:
         effortless = launch_preconditions.advisory_model_takes_no_effort
-        self.assertTrue(effortless("claude-haiku-4-6"))
+        contract = _with_claude_cell(
+            _live_contract(),
+            "economy",
+            "Haiku 4.5 (`claude-haiku-4-5-20251001`) — **no `effort` parameter**",
+        )
+        self.assertTrue(effortless("claude-haiku-4-5-20251001", contract))
+        self.assertFalse(effortless("claude-haiku-5-5", contract))
         self.assertFalse(effortless("claude-haiku-4"))
         self.assertFalse(effortless("claude-opus-6"))
 
@@ -613,7 +621,9 @@ class IndependentJudgmentRouteTests(unittest.TestCase):
 ## Next section
 """
 
-    def test_floor_preserves_stronger_work_and_normalizes_claude_alias(self) -> None:
+    def test_floor_preserves_stronger_work_and_normalizes_claude_canonical(
+        self,
+    ) -> None:
         for runtime, tier, profile, expected in (
             ("claude", "standard", "default", ("standard", "promoted")),
             ("claude-code", "high", "default", ("high", "default")),
@@ -806,6 +816,17 @@ class IndependentJudgmentRouteTests(unittest.TestCase):
 class CardlessRungTests(unittest.TestCase):
     """`rung`: a cardless agent's Claude launch, resolved before launch from the table."""
 
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.catalogue_home = Path(directory.name)
+        self.model_catalogue = write_cache(
+            self.catalogue_home / ".claude/cache/model-catalog/fixture.json"
+        )
+        home = patch("tools.claude_models.Path.home", return_value=self.catalogue_home)
+        home.start()
+        self.addCleanup(home.stop)
+
     def rung(self, *arguments: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
@@ -844,48 +865,18 @@ class CardlessRungTests(unittest.TestCase):
         self.assertEqual((code, out), (1, ""), "a refusal prints nothing on stdout")
         return err.removesuffix("\n")
 
-    def test_an_evidence_helper_resolves_to_the_first_listed_economy_arm(self) -> None:
-        contract = _live_contract()
-        tier, profile, authority = _routing_row(contract, EVIDENCE_CLASS)
-        model, effort = _claude_combination(contract, tier)
-        self.assertEqual(
-            (tier, profile, authority, effort),
-            ("economy", "default", "evidence-only", None),
-        )
-        expected = {
-            "schema": "cardless-rung-v1",
-            "task_class": EVIDENCE_CLASS,
-            "authority": authority,
-            "tier": tier,
-            "profile": profile,
-            "runtime": "claude-code",
-            "selectors": ["model"],
-            "source": "contract",
-            "resolved": {"model": model, "effort": None},
-            "arguments": {"model": _alias(model)},
-        }
-        self.assertEqual(self.resolve(EVIDENCE_CLASS, "model"), expected)
-        # The effort-less model inherits no effort, so the live session value is moot.
-        self.assertEqual(
-            self.resolve(
-                EVIDENCE_CLASS, "model", "--session-effort", ASYSTENT_SESSION_EFFORT
-            ),
-            expected,
-        )
-
-    def test_an_effort_carrying_call_still_sends_no_effort_to_an_effortless_arm(
+    def test_an_evidence_helper_resolves_newest_haiku_with_explicit_low_effort(
         self,
     ) -> None:
-        contract = _live_contract()
-        model, _ = _claude_combination(contract, "economy")
         record = self.resolve(EVIDENCE_CLASS, "model,effort")
         self.assertEqual(
-            (record["selectors"], record["arguments"], record["resolved"]),
-            (
-                ["model", "effort"],
-                {"model": _alias(model)},
-                {"model": model, "effort": None},
-            ),
+            record["arguments"], {"model": "claude-haiku-5-5", "effort": "low"}
+        )
+        self.assertEqual(record["resolved"], record["arguments"])
+        self.assertEqual(record["model_evidence"]["kind"], "cache")
+        self.assertEqual(
+            self.refuse(EVIDENCE_CLASS, "model"),
+            "ROUTING_EXPLICIT_PAIR_REQUIRED: the launch call carries no effort selector; use an explicit per-agent effort",
         )
 
     def test_the_asystent_helper_launch_refuses_as_an_uplift(self) -> None:
@@ -920,9 +911,7 @@ class CardlessRungTests(unittest.TestCase):
         record = self.resolve(
             EVIDENCE_CLASS, "model,effort", "--alternative", "--reason", "named"
         )
-        self.assertEqual(
-            record["arguments"], {"model": _alias(model), "effort": effort}
-        )
+        self.assertEqual(record["arguments"], {"model": model, "effort": effort})
         self.assertEqual(record.get("interface_limitation"), None)
 
     def test_semantic_review_keeps_its_promoted_opus_rung(self) -> None:
@@ -938,7 +927,7 @@ class CardlessRungTests(unittest.TestCase):
             (
                 authority,
                 {"model": model, "effort": effort},
-                {"model": _alias(model), "effort": effort},
+                {"model": model, "effort": effort},
             ),
         )
         self.assertEqual(
@@ -1068,7 +1057,7 @@ class CardlessRungTests(unittest.TestCase):
                             variant,
                             when,
                             {"model": model, "effort": effort},
-                            _alias(model),
+                            model,
                         ),
                     )
         self.assertEqual(
@@ -1496,10 +1485,15 @@ class CardlessRungTests(unittest.TestCase):
         high = self.resolve(
             "semantic review", "model,effort", "--session-effort", "max"
         )
-        self.assertEqual(low, high)
+        self.assertEqual(
+            {k: v for k, v in low.items() if k != "model_evidence"},
+            {k: v for k, v in high.items() if k != "model_evidence"},
+        )
         # OP-03 (G-RUNG b): the family alias, so the harness runs the newest release;
         # `resolved` keeps the listed id that protected admission reads as a minimum.
-        self.assertEqual(low["arguments"], {"model": "opus", "effort": "xhigh"})
+        self.assertEqual(
+            low["arguments"], {"model": "claude-opus-5-5", "effort": "xhigh"}
+        )
         self.assertEqual(
             low["resolved"], {"model": "claude-opus-5-5", "effort": "xhigh"}
         )
@@ -1520,7 +1514,8 @@ class CardlessRungTests(unittest.TestCase):
                 )
                 workflow = self.resolve(task_class, "model,effort", *variant)
                 self.assertEqual(
-                    workflow["arguments"], {"model": "opus", "effort": "xhigh"}
+                    workflow["arguments"],
+                    {"model": "claude-opus-5-5", "effort": "xhigh"},
                 )
 
     def test_unavailable_judgment_model_refuses_while_cheap_evidence_still_resolves(
@@ -1616,15 +1611,17 @@ class CardlessRungTests(unittest.TestCase):
     def test_an_operator_pair_is_recorded_rather_than_refused(self) -> None:
         contract = _live_contract()
         tier, profile, authority = _routing_row(contract, EVIDENCE_CLASS)
+        resolved = self.resolve(
+            EVIDENCE_CLASS,
+            "model,effort",
+            "--operator-pair",
+            "claude-opus-5-5:max",
+            "--reason",
+            DIX_DIRECTIVE,
+        )
+        self.assertEqual(resolved.pop("model_evidence")["kind"], "cache")
         self.assertEqual(
-            self.resolve(
-                EVIDENCE_CLASS,
-                "model,effort",
-                "--operator-pair",
-                "claude-opus-5-5:max",
-                "--reason",
-                DIX_DIRECTIVE,
-            ),
+            resolved,
             {
                 "schema": "cardless-rung-v1",
                 "task_class": EVIDENCE_CLASS,
@@ -1635,7 +1632,7 @@ class CardlessRungTests(unittest.TestCase):
                 "selectors": ["model", "effort"],
                 "source": "operator",
                 "resolved": {"model": "claude-opus-5-5", "effort": "max"},
-                "arguments": {"model": "opus", "effort": "max"},
+                "arguments": {"model": "claude-opus-5-5", "effort": "max"},
                 "reason": DIX_DIRECTIVE,
             },
         )
@@ -1658,7 +1655,7 @@ class CardlessRungTests(unittest.TestCase):
             ),
             (
                 ("--operator-pair", "opus:max", "--reason", "x"),
-                "RUNG_OPERATOR_PAIR: 'opus' is not a canonical Claude runtime identifier",
+                "CLAUDE_MODEL_ALIAS_REFUSED: resolved model must be a canonical ID, got 'opus'",
             ),
             (
                 ("--accept-uplift", " "),
@@ -1781,12 +1778,12 @@ class CardlessRungTests(unittest.TestCase):
         # Negative control: rewrite the economy cell on a copy of the contract and the
         # resolution moves with it, so the live answer above is read, not typed.
         contract = _live_contract()
-        effortless, effortful = _claude_cell(contract, "economy").split(" — or ")
+        effortless, effortful = _claude_cell(contract, "economy").split(" or ")
         swapped = _with_claude_cell(contract, "economy", f"{effortful} or {effortless}")
         unmarked = _with_claude_cell(
             contract,
             "economy",
-            f"{effortless.replace(EFFORTLESS_MARK, '**sending one errors**')} — or {effortful}",
+            f"{effortless.replace(' at `low`', '')} — or {effortful}",
         )
         self.assertNotEqual(unmarked, contract)
         model, effort = _claude_combination(swapped, "economy")
@@ -1799,7 +1796,7 @@ class CardlessRungTests(unittest.TestCase):
                     (record["resolved"], record["arguments"]),
                     (
                         {"model": model, "effort": effort},
-                        {"model": _alias(model), "effort": effort},
+                        {"model": model, "effort": effort},
                     ),
                 )
                 copy.write_text(unmarked, encoding="utf-8")
@@ -2004,7 +2001,7 @@ class CardlessRungTests(unittest.TestCase):
             _claude_combination(contract, "economy"),
             wave_driver.resolve_launch_pair("economy", "default", toolkit=ROOT),
         )
-        self.assertIsNone(_claude_combination(contract, "economy")[1])
+        self.assertEqual(_claude_combination(contract, "economy")[1], "low")
         with self.assertRaises(wave_driver.WaveDriverError) as missing:
             wave_driver.advisory_claude_routes(
                 contract.replace("## Advisory calibration", "## Advisory notes", 1)
@@ -2027,7 +2024,9 @@ class CardlessRungTests(unittest.TestCase):
                     "--runtime",
                     "claude-code",
                     "--selectors",
-                    "model",
+                    "model,effort",
+                    "--catalogue",
+                    str(self.model_catalogue),
                 ],
                 cwd=directory,
                 env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
@@ -2042,7 +2041,10 @@ class CardlessRungTests(unittest.TestCase):
             (record["schema"], record["arguments"]),
             (
                 "cardless-rung-v1",
-                {"model": _alias(_claude_combination(_live_contract(), "economy")[0])},
+                {
+                    "model": _claude_combination(_live_contract(), "economy")[0],
+                    "effort": "low",
+                },
             ),
         )
 

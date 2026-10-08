@@ -98,6 +98,7 @@ from tools.protected_runtime_record import (  # noqa: E402
 #:           "start_profile": "<one of PROFILE_WORDS>",
 #:           "declared_model": "<what the launcher resolved, before launching>",
 #:           "declared_effort": "<what the launcher resolved, before launching>",
+#:           "model_evidence": {"schema": "<runtime model evidence>", "payload": "<enumeration/probes>", "sha256": "<digest>", "resolved_at": "<epoch milliseconds>"},
 #:           "requested_model": "<explicit launch model>",
 #:           "requested_effort": "<explicit launch effort; null only for an effortless model>",
 #:           "task_class": "<card role; default implementation>",
@@ -603,14 +604,23 @@ def _honours(declared: DeclaredResolution, record: LaunchRecord) -> bool:
     return (
         record.effort == declared.effort
         and record.model is not None
-        and model_at_or_above(record.model, declared.model)
+        and (
+            record.model == declared.model
+            if "model_evidence" in declared.entry
+            else model_at_or_above(record.model, declared.model)
+        )
     )
 
 
 def _declared_effort(entry: Mapping[str, Any], model: str, where: str) -> str | None:
     """A declared effort, or ``None`` stated for a model that takes none."""
 
-    if entry.get("declared_effort") is None and _effortless(model):
+    from tools.launch_preconditions import resolution_takes_no_effort
+
+    if entry.get("declared_effort") is None and (
+        _effortless(model) or resolution_takes_no_effort(entry)
+    ):
+        # Retained per-model evidence was validated before reading this field.
         return None
     return _required_text(entry, "declared_effort", where)
 
@@ -645,6 +655,7 @@ def read_declaration(path: Path) -> Declaration:
     if not isinstance(entries, Sequence) or isinstance(entries, (str, bytes)):
         raise TierHonouringError("declared resolution lists no agents")
 
+    declared_at = _instant(payload.get("declared_at"), "declared_at")
     resolutions: list[DeclaredResolution] = []
     for entry in entries:
         if not isinstance(entry, Mapping):
@@ -662,6 +673,16 @@ def read_declaration(path: Path) -> Declaration:
             )
         runtime = entry.get("runtime")
         reason = entry.get("resolution_reason")
+        from tools.launch_preconditions import validate_resolution_model
+
+        try:
+            validate_resolution_model(
+                runtime or payload.get("runtime"),
+                entry,
+                at=declared_at.timestamp() * 1000,
+            )
+        except ValueError as error:
+            raise TierHonouringError(str(error)) from error
         resolutions.append(
             DeclaredResolution(
                 agent=agent,
@@ -688,7 +709,7 @@ def read_declaration(path: Path) -> Declaration:
         raise TierHonouringError("declared resolution states an empty runtime")
     return Declaration(
         guide=guide if isinstance(guide, str) else None,
-        declared_at=_instant(payload.get("declared_at"), "declared_at"),
+        declared_at=declared_at,
         agents=tuple(resolutions),
         runtime=default_runtime.strip() if isinstance(default_runtime, str) else None,
         path=path,
@@ -764,7 +785,7 @@ def _comparable(rows: Sequence[Row]) -> list[tuple[int, Row]]:
         for index, row in enumerate(rows)
         if row.assigned_tier is not None
         and row.model
-        and (row.effort or _effortless(row.model))
+        and (row.effort or _effortless(row.model) or row.verdict == AGREE)
     ]
 
 
@@ -1025,9 +1046,19 @@ def compare(
             bound.append((record, declared, agent))
             continue
 
-        if record.missing:
+        from tools.launch_preconditions import resolution_takes_no_effort
+
+        missing = record.missing
+        if (
+            missing == ("effort",)
+            and declared is not None
+            and declared.model == record.model
+            and resolution_takes_no_effort(declared.entry)
+        ):
+            missing = ()
+        if missing:
             row.verdict = HALF_PAIR if record.model and not record.effort else REFUSED
-            absent = ", ".join(record.missing)
+            absent = ", ".join(missing)
             notes.append(f"launch record states no {absent}")
             if row.verdict == HALF_PAIR:
                 notes.append(

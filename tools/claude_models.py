@@ -1,0 +1,306 @@
+"""Claude family resolution from retained, time-bounded host observations.
+
+Evidence travels inside the existing launch input and tier resolution, not a
+catalogue maintained by the toolkit. Cache expiry belongs to Claude Code;
+fallback probe observations have a one-hour admission lifetime. Historical
+receipt checks use the declaration time, never today's catalogue.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import hashlib
+import json
+import time
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+SCHEMA = "claude-model-evidence-v1"
+PROBE_LIFETIME_MS = 3_600_000
+
+
+class ModelRefusal(ValueError):
+    """A named refusal at the Claude launch boundary."""
+
+
+def canonical(model: object) -> str:
+    from tools.launch_preconditions import claude_model
+
+    if not isinstance(model, str) or claude_model(model) is None:
+        raise ModelRefusal(
+            f"CLAUDE_MODEL_ALIAS_REFUSED: resolved model must be a canonical ID, got {model!r}"
+        )
+    return model
+
+
+def _digest(payload: object) -> str:
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _number(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ModelRefusal(
+            "CLAUDE_MODEL_EVIDENCE_INVALID: timestamp must be epoch milliseconds"
+        )
+    return float(value)
+
+
+def _cache_models(
+    payload: Mapping[str, Any], at: float
+) -> dict[str, tuple[str | None, ...]]:
+    if payload.get("version") != 2:
+        raise ModelRefusal("CLAUDE_MODEL_EVIDENCE_INVALID: unsupported cache version")
+    fetched, stale = _number(payload.get("fetchedAt")), _number(payload.get("staleAt"))
+    if not fetched <= at < stale:
+        raise ModelRefusal("CLAUDE_CATALOGUE_STALE: cache is not fresh at dispatch")
+    try:
+        entries = payload["catalog"]["config"]["models"]
+        if not isinstance(entries, list) or not entries:
+            raise ValueError("empty models")
+        result: dict[str, tuple[str | None, ...]] = {}
+        for entry in entries:
+            model = canonical(entry["id"])
+            thinking = entry["thinking"]
+            if thinking["type"] == "none":
+                efforts: tuple[str | None, ...] = (None,)
+            elif thinking["type"] == "effort":
+                efforts = tuple(option["id"] for option in thinking["effort_options"])
+                if not efforts or any(not isinstance(e, str) or not e for e in efforts):
+                    raise ValueError("missing effort options")
+            else:
+                raise ValueError("unknown thinking type")
+            if model in result:
+                raise ValueError("duplicate model")
+            result[model] = efforts
+        return result
+    except (KeyError, TypeError, ValueError) as error:
+        raise ModelRefusal(f"CLAUDE_MODEL_EVIDENCE_INVALID: {error}") from error
+
+
+def _probe_models(payload: object, at: float) -> dict[str, tuple[str | None, ...]]:
+    if not isinstance(payload, list) or not payload:
+        raise ModelRefusal("CLAUDE_MODEL_EVIDENCE_INVALID: probe lines are missing")
+    result: dict[str, tuple[str | None, ...]] = {}
+    seen: set[tuple[str, str | None]] = set()
+    for probe in payload:
+        if not isinstance(probe, Mapping):
+            raise ModelRefusal("CLAUDE_MODEL_EVIDENCE_INVALID: probe must be an object")
+        model = canonical(probe.get("model"))
+        observed = _number(probe.get("observed_at"))
+        if not observed <= at < observed + PROBE_LIFETIME_MS:
+            raise ModelRefusal("CLAUDE_PROBE_STALE: probe is not fresh at dispatch")
+        effort, accepted, output = (
+            probe.get("effort"),
+            probe.get("accepted"),
+            probe.get("output"),
+        )
+        if (
+            "effort" not in probe
+            or (effort is not None and (not isinstance(effort, str) or not effort))
+            or not isinstance(accepted, bool)
+            or not isinstance(output, str)
+            or not output.strip()
+            or "\n" in output
+            or "\r" in output
+        ):
+            raise ModelRefusal(
+                "CLAUDE_MODEL_EVIDENCE_INVALID: probe needs explicit effort, result and one output line"
+            )
+        if (model, effort) in seen:
+            raise ModelRefusal("CLAUDE_MODEL_EVIDENCE_INVALID: duplicate probe pair")
+        seen.add((model, effort))
+        result.setdefault(model, ())
+        if accepted:
+            if "recorded_effort" not in probe or probe["recorded_effort"] != effort:
+                raise ModelRefusal(
+                    "CLAUDE_PROBE_EFFORT_MISMATCH: requested and recorded efforts differ"
+                )
+            if effort is None and probe.get("no_effort") is not True:
+                raise ModelRefusal(
+                    "CLAUDE_PROBE_EFFORT_UNPROVEN: omission does not prove a no-effort interface"
+                )
+            if canonical(probe.get("recorded_model")) != model:
+                raise ModelRefusal(
+                    "CLAUDE_PROBE_MODEL_MISMATCH: requested and recorded IDs differ"
+                )
+            result[model] += (effort,)
+    return result
+
+
+def models(
+    evidence: object, *, at: float | None = None
+) -> dict[str, tuple[str | None, ...]]:
+    """Validate retained evidence, at dispatch time or its historical resolution time."""
+    if not isinstance(evidence, Mapping) or evidence.get("schema") != SCHEMA:
+        raise ModelRefusal(
+            "CLAUDE_MODEL_EVIDENCE_REQUIRED: enumerate models and efforts before launch"
+        )
+    payload = evidence.get("payload")
+    if evidence.get("sha256") != _digest(payload):
+        raise ModelRefusal("CLAUDE_MODEL_EVIDENCE_CHANGED: payload digest differs")
+    resolved = _number(evidence.get("resolved_at"))
+    when = resolved if at is None else at
+    if resolved > when:
+        raise ModelRefusal("CLAUDE_MODEL_EVIDENCE_INVALID: resolution is in the future")
+    if evidence.get("kind") == "cache" and isinstance(payload, Mapping):
+        return _cache_models(payload, when)
+    if evidence.get("kind") == "probes":
+        if not isinstance(payload, Mapping) or not isinstance(
+            payload.get("candidates"), list
+        ):
+            raise ModelRefusal(
+                "CLAUDE_MODEL_EVIDENCE_INVALID: candidate IDs are missing"
+            )
+        result: dict[str, tuple[str | None, ...]] = {
+            canonical(model): () for model in payload["candidates"]
+        }
+        result.update(_probe_models(payload.get("probes"), when))
+        return result
+    raise ModelRefusal("CLAUDE_MODEL_EVIDENCE_INVALID: unknown source")
+
+
+def capture(
+    catalogue: Path | None = None,
+    probes: Path | None = None,
+    *,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Prefer the freshest unexpired cache; otherwise require recorded JSONL probes."""
+    when = time.time() * 1000 if now is None else now
+    directory = Path.home() / ".claude" / "cache" / "model-catalog"
+    paths = [catalogue] if catalogue is not None else list(directory.glob("*.json"))
+    fresh: list[dict[str, Any]] = []
+    candidates: set[str] = set()
+    for path in paths:
+        try:
+            payload = json.loads(path.read_text())
+            if not isinstance(payload, Mapping):
+                raise ValueError("cache must be an object")
+            candidates.update(_cache_models(payload, _number(payload.get("fetchedAt"))))
+            evidence = {
+                "schema": SCHEMA,
+                "kind": "cache",
+                "source": str(path.resolve()),
+                "resolved_at": when,
+                "payload": payload,
+                "sha256": _digest(payload),
+            }
+            models(evidence, at=when)
+            fresh.append(evidence)
+        except (OSError, ValueError, TypeError):
+            continue
+    if fresh:
+        return max(fresh, key=lambda item: item["payload"]["fetchedAt"])
+    if probes is None:
+        raise ModelRefusal(
+            "CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache; supply recorded candidate/effort probes"
+        )
+    try:
+        lines = [
+            json.loads(line) for line in probes.read_text().splitlines() if line.strip()
+        ]
+        payload = {"candidates": sorted(candidates), "probes": lines}
+    except (OSError, ValueError) as error:
+        raise ModelRefusal(
+            f"CLAUDE_MODEL_EVIDENCE_INVALID: unreadable probes: {error}"
+        ) from error
+    evidence = {
+        "schema": SCHEMA,
+        "kind": "probes",
+        "source": str(probes.resolve()),
+        "resolved_at": when,
+        "payload": payload,
+        "sha256": _digest(payload),
+    }
+    models(evidence, at=when)
+    return evidence
+
+
+def expires_at(evidence: Mapping[str, Any]) -> float:
+    """Last admission instant carried into a delayed Workflow launch."""
+    models(evidence)
+    payload = evidence["payload"]
+    if evidence["kind"] == "cache":
+        return _number(payload["staleAt"])
+    return min(
+        _number(probe["observed_at"]) + PROBE_LIFETIME_MS for probe in payload["probes"]
+    )
+
+
+def newest(model: str, evidence: object, *, at: float | None = None) -> str:
+    from tools.launch_preconditions import claude_model
+
+    canonical(model)
+    minimum = claude_model(model)
+    assert minimum is not None
+    candidates = [
+        (parsed.version, parsed.snapshot or "", candidate)
+        for candidate in models(evidence, at=at)
+        if (parsed := claude_model(candidate)) is not None
+        and parsed.family == minimum.family
+    ]
+    if not candidates:
+        raise ModelRefusal(
+            f"CLAUDE_MODEL_UNAVAILABLE: no enumerated {minimum.family} model"
+        )
+    version, _, selected = max(candidates)
+    if version < minimum.version:
+        raise ModelRefusal(f"CLAUDE_MODEL_UNAVAILABLE: catalogue is older than {model}")
+    return selected
+
+
+def require_pair(
+    model: str, effort: str | None, evidence: object, *, at: float | None = None
+) -> None:
+    canonical(model)
+    selected = newest(model, evidence, at=at)
+    if selected != model:
+        raise ModelRefusal(
+            f"CLAUDE_MODEL_NOT_NEWEST: {model} is older than enumerated {selected}"
+        )
+    if effort not in models(evidence, at=at)[model]:
+        raise ModelRefusal(
+            f"CLAUDE_EFFORT_NOT_ENUMERATED: {model} does not admit {effort!r}"
+        )
+
+
+def resolve(model: str, effort: str | None, evidence: object) -> tuple[str, str | None]:
+    selected = newest(model, evidence)
+    require_pair(selected, effort, evidence)
+    return selected, effort
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog=(
+            "Print model_evidence for the selected launch call. Probe JSONL: one object per candidate/effort, "
+            "with model (canonical ID), effort, observed_at (epoch milliseconds), accepted (boolean), "
+            "output (one native result line), recorded_model and recorded_effort on success. "
+            "Null effort additionally requires measured no_effort=true. Rejected candidates stay visible."
+        ),
+    )
+    parser.add_argument(
+        "--catalogue", type=Path, help="cache JSON; default: freshest host cache"
+    )
+    parser.add_argument(
+        "--probes", type=Path, help="recorded JSONL when no fresh cache exists"
+    )
+    args = parser.parse_args(argv)
+    try:
+        print(json.dumps(capture(args.catalogue, args.probes), sort_keys=True))
+    except ModelRefusal as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

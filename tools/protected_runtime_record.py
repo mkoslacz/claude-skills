@@ -1029,9 +1029,12 @@ def _admit_judgment_pair(call: Mapping[str, Any], context: Mapping[str, Any]) ->
         raise JudgmentRefusal(str(error)) from error
     efforts = floor_efforts(runtime, pair[0], allowed)
     if runtime == "claude-code":
-        # The family alias the harness resolves to the newest release; a new
-        # admission then floors the native record's canonical id.
-        efforts += _alias_efforts(pair[0], allowed)
+        from tools import claude_models
+
+        try:
+            claude_models.canonical(pair[0])
+        except ValueError as error:
+            raise JudgmentRefusal(str(error)) from error
     if pair[1] not in efforts:
         raise JudgmentRefusal(
             "protected judgment launch pair is unavailable or below the required floor "
@@ -1039,6 +1042,15 @@ def _admit_judgment_pair(call: Mapping[str, Any], context: Mapping[str, Any]) ->
             f"{_floor_listing(runtime, allowed)}",
             "accepted_effort" if efforts else "accepted_model",
         )
+    if runtime == "claude-code":
+        import time
+
+        try:
+            claude_models.require_pair(
+                pair[0], pair[1], call.get("model_evidence"), at=time.time() * 1000
+            )
+        except ValueError as error:
+            raise JudgmentRefusal(str(error)) from error
 
 
 def preflight_launch(

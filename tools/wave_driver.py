@@ -53,7 +53,6 @@ from tools import writer_checks
 from tools.launch_preconditions import (
     AdvisoryTableError,
     advisory_claude_column,
-    claude_model,
     model_at_or_above,
     parse_skip_declarations,
 )
@@ -105,7 +104,7 @@ LAUNCH_SCRIPT_LIMIT_BYTES = 524288
 
 #: What the launch records about itself, read back by
 #: `tools/round_evidence.py` — the runtime whose native record the adapter
-#: parses, and the tool that is handed the harness alias.
+#: parses, and the tool that is handed the canonical model ID.
 LAUNCH_RUNTIME = "claude-code"
 LAUNCH_TOOL = "Workflow.agent"
 LAUNCH_ISOLATION = "worktree"
@@ -474,17 +473,6 @@ def resolve_launch_pair(
             f"tier {assigned_tier!r}"
         )
     return arms[index]
-
-
-def harness_alias(model: str) -> str:
-    """The shorthand the launch tool is handed: the canonical id's family token."""
-
-    parsed = claude_model(model)
-    if parsed is None:
-        raise WaveDriverError(
-            f"WAVE_DRIVER_TIER: {model!r} is not a canonical Claude runtime identifier"
-        )
-    return parsed.family
 
 
 # --- prepare --------------------------------------------------------------------------
@@ -924,13 +912,20 @@ def render_launch_script(
     (`F-42`, `F-66`).  Nothing of a brief's body reaches this script.
     """
 
+    from tools import claude_models
+
+    for agent in agents:
+        claude_models.require_pair(
+            agent["model"], agent["effort"], agent.get("model_evidence")
+        )
     # A model that takes no effort is handed none: the key is absent, not null.
     entries = [
         {
             "label": agent["label"],
             "brief": agent["brief"],
             "prompt": agent["prompt"],
-            "model": agent["alias"],
+            "model": agent["model"],
+            "modelEvidenceExpiresAt": claude_models.expires_at(agent["model_evidence"]),
             **({"effort": agent["effort"]} if agent["effort"] is not None else {}),
         }
         for agent in agents
@@ -960,14 +955,15 @@ def render_launch_script(
         + ";\n\n"
         + f'phase("Wave {wave}");\n'
         + "const reports = await parallel(\n"
-        + "  AGENTS.map((entry) => () =>\n"
-        + "    agent(entry.prompt, {\n"
+        + "  AGENTS.map((entry) => () => {\n"
+        + '    if (Date.now() >= entry.modelEvidenceExpiresAt) throw new Error("CLAUDE_MODEL_EVIDENCE_STALE: prepare again before launch");\n'
+        + "    return agent(entry.prompt, {\n"
         + "      label: entry.label,\n"
         + "      model: entry.model,\n"
         + '      ...("effort" in entry ? { effort: entry.effort } : {}),\n'
         + f'      isolation: "{LAUNCH_ISOLATION}",\n'
-        + "    }),\n"
-        + "  ),\n"
+        + "    });\n"
+        + "  }),\n"
         + ");\n"
         + "return reports;\n"
     )
@@ -992,6 +988,8 @@ def prepare(
     operator_pair: tuple[str, str | None, str] | None = None,
     routing_override: str | None = None,
     decisions: Path | None = None,
+    claude_catalogue: Path | None = None,
+    claude_probes: Path | None = None,
 ) -> dict[str, Any]:
     """Render every artifact one launch consumes; launch nothing.
 
@@ -1124,6 +1122,13 @@ def prepare(
             )
         )
     prefix = context_packet.full_worker_prefix(toolkit).decode("utf-8")
+    from tools import claude_models
+
+    model_evidence = (
+        claude_models.capture(claude_catalogue, claude_probes)
+        if native is None
+        else None
+    )
 
     run_dir = records_root / run_id
     briefs = run_dir / "briefs"
@@ -1190,6 +1195,11 @@ def prepare(
                 alternative=chosen is not None,
             )
         )
+        if model_evidence is not None:
+            if operator_pair is not None:
+                claude_models.require_pair(model, effort, model_evidence)
+            else:
+                model, effort = claude_models.resolve(model, effort, model_evidence)
         stated = (
             f"{tier.OPERATOR_PAIR_REASON}{operator_pair[2]}"
             if operator_pair is not None
@@ -1210,7 +1220,7 @@ def prepare(
                 "prompt": prompt,
                 "model": model,
                 "effort": effort,
-                "alias": model if native is not None else harness_alias(model),
+                "model_evidence": model_evidence,
                 "record": str(record),
             }
         )
@@ -1218,6 +1228,11 @@ def prepare(
             {
                 "agent": agent.plan.name,
                 "runtime": LAUNCH_RUNTIME,
+                **(
+                    {"model_evidence": model_evidence}
+                    if model_evidence is not None
+                    else {}
+                ),
                 "execution_budget": execution_budget,
                 "record": str(record),
                 "arguments": {
@@ -1235,9 +1250,7 @@ def prepare(
                 ),
                 "launcher": {
                     "tool": LAUNCH_TOOL,
-                    "alias_passed_to_the_harness": model
-                    if native is not None
-                    else harness_alias(model),
+                    "model_passed_to_the_harness": model,
                     "label": agent.label,
                 },
             }
@@ -1744,6 +1757,8 @@ def _parser() -> argparse.ArgumentParser:
         help="existing launch request JSON naming the execution ledger and internal cycle",
     )
     render.add_argument("--toolkit", type=Path, default=TOOLKIT_ROOT)
+    render.add_argument("--claude-catalogue", type=Path)
+    render.add_argument("--claude-probes", type=Path)
     render.add_argument(
         "--native-capabilities",
         type=Path,
@@ -1927,6 +1942,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.execution_budget
                 else None,
                 decisions=args.decisions,
+                claude_catalogue=args.claude_catalogue,
+                claude_probes=args.claude_probes,
             )
             if args.json:
                 json.dump(result, sys.stdout, indent=2, sort_keys=True)

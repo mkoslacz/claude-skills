@@ -22,6 +22,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tools import round_evidence as evidence
+from tests.claude_model_fixture import evidence as model_evidence
 from tools import tier_honouring as tier
 from tools.launch_preconditions import resolve_codex_pair
 from tools.protected_runtime_record import (
@@ -86,6 +87,7 @@ class RoundEvidenceTests(unittest.TestCase):
         call = {
             "agent": "Agent 2",
             "runtime": "claude",
+            "model_evidence": model_evidence(),
             "record": "agent-2.jsonl",
             "arguments": {"model": "claude-opus-5-5", "effort": "max"},
         }
@@ -170,6 +172,7 @@ class RoundEvidenceTests(unittest.TestCase):
         call = {
             "agent": "Agent 2",
             "runtime": "claude",
+            "model_evidence": model_evidence(),
             "record": "agent-2.jsonl",
             "arguments": {"model": "claude-opus-5-5", "effort": "max"},
         }
@@ -256,6 +259,7 @@ class RoundEvidenceTests(unittest.TestCase):
         call = {
             "agent": "Agent 2",
             "runtime": "claude",
+            "model_evidence": model_evidence(),
             "record": "agent-2.jsonl",
             "arguments": {"model": "claude-opus-5-5", "effort": "max"},
         }
@@ -748,6 +752,7 @@ class RoundEvidenceTests(unittest.TestCase):
             evidence.launch_pair(
                 {
                     "runtime": "claude",
+                    "model_evidence": model_evidence(),
                     "arguments": {"model": "claude-opus-5", "effort": "effort-1"},
                 }
             ),
@@ -755,7 +760,11 @@ class RoundEvidenceTests(unittest.TestCase):
         )
         for call in (
             {"runtime": "codex", "argv": ["codex", "exec"]},
-            {"runtime": "claude", "arguments": {"model": "claude-opus-5"}},
+            {
+                "runtime": "claude",
+                "model_evidence": model_evidence(),
+                "arguments": {"model": "claude-opus-5"},
+            },
         ):
             with (
                 self.subTest(call=call),
@@ -773,6 +782,7 @@ class RoundEvidenceTests(unittest.TestCase):
             evidence.launch_pair(
                 {
                     "runtime": "claude",
+                    "model_evidence": model_evidence(),
                     "arguments": {"model": "opus", "effort": "xhigh"},
                 }
             )
@@ -793,6 +803,7 @@ class RoundEvidenceTests(unittest.TestCase):
                     evidence.launch_pair(
                         {
                             "runtime": "claude",
+                            "model_evidence": model_evidence(),
                             "arguments": {"model": model, "effort": "xhigh"},
                         }
                     ),
@@ -2176,6 +2187,7 @@ class RoundEvidenceTests(unittest.TestCase):
             {
                 "agent": "Agent 1",
                 "runtime": "claude",
+                "model_evidence": model_evidence(),
                 "record": "agent-1.jsonl",
                 "arguments": {"model": "claude-opus-5-5", "effort": "max"},
             }

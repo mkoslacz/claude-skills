@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from tests.claude_model_fixture import write_cache
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import round_close, tier_honouring
 from tools import wave_driver as subject
@@ -167,6 +168,15 @@ def drive(*argv: str) -> tuple[int, str, str]:
         budget_file = root.parent / "execution-budget.json"
         if budget_file.exists():
             argv += ("--execution-budget", str(budget_file))
+    if (
+        argv
+        and argv[0] == "prepare"
+        and "--root" in argv
+        and "--claude-catalogue" not in argv
+    ):
+        fixture = Path(argv[argv.index("--root") + 1]).parent / "claude-catalogue.json"
+        if fixture.exists():
+            argv += ("--claude-catalogue", str(fixture))
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
         code = subject.main(list(argv))
@@ -209,6 +219,7 @@ class GitFixture(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.directory = Path(scratch.name)
+        self.claude_catalogue = write_cache(self.directory / "claude-catalogue.json")
         self.root = self.directory / "repository"
         (self.root / "src").mkdir(parents=True)
         (self.root / "docs" / "impl-guides").mkdir(parents=True)
@@ -394,8 +405,8 @@ class MixedTierWaveTests(GitFixture):
     def test_a_directive_never_launches_a_card_below_its_rung(self) -> None:
         for flags, expected in (
             (
-                ("--operator-pair", "claude-haiku-4-5-20251001:=cheaper"),
-                "--operator-pair claude-haiku-4-5-20251001: would launch Agent 1 — "
+                ("--operator-pair", "claude-haiku-5-5:low=cheaper"),
+                "--operator-pair claude-haiku-5-5:low would launch Agent 1 — "
                 "Workstream A: alpha below its standard/default rung",
             ),
             (
@@ -464,16 +475,9 @@ class MixedTierWaveTests(GitFixture):
 
 
 class EconomyCardWaveTests(GitFixture):
-    """An `economy` card wave launches on a model that takes no effort.
+    """Economy launches carry the newest enumerated model and explicit effort."""
 
-    The advisory column's first economy arm is Haiku 4.5, which takes no effort
-    parameter; before this, prepare refused the whole wave by name
-    (`WAVE_DRIVER_TIER`). Its absent effort is carried through the launch
-    arguments, the declaration and the tier comparison as the model's own
-    interface, while an effort-bearing model's missing effort stays refused.
-    """
-
-    HAIKU = "claude-haiku-4-5-20251001"
+    HAIKU = "claude-haiku-5-5"
 
     def setUp(self) -> None:
         super().setUp()
@@ -547,18 +551,20 @@ class EconomyCardWaveTests(GitFixture):
         rows = json.loads(out.getvalue())["rows"] if out.getvalue() else []
         return code, [row["verdict"] for row in rows]
 
-    def test_an_economy_wave_launches_haiku_with_no_effort_end_to_end(self) -> None:
+    def test_an_economy_wave_launches_newest_haiku_with_explicit_effort_end_to_end(
+        self,
+    ) -> None:
         code, out, err = self.prepare_economy("economy-haiku")
         self.assertEqual(0, code, err)
         prepared = json.loads(out)
         self.assertEqual(0, prepared["tier_resolution_exit"])
         self.assertEqual(
-            [(self.HAIKU, None, "haiku")] * 2,
-            [(a["model"], a["effort"], a["alias"]) for a in prepared["agents"]],
+            [(self.HAIKU, "low", self.HAIKU)] * 2,
+            [(a["model"], a["effort"], a["model"]) for a in prepared["agents"]],
         )
         calls = json.loads(Path(prepared["calls"]).read_text(encoding="utf-8"))
         self.assertEqual(
-            [{"model": self.HAIKU, "effort": None}] * 2,
+            [{"model": self.HAIKU, "effort": "low"}] * 2,
             [
                 {key: call["arguments"][key] for key in ("model", "effort")}
                 for call in calls
@@ -567,7 +573,7 @@ class EconomyCardWaveTests(GitFixture):
         script = Path(prepared["launch_script"]).read_text(encoding="utf-8")
         entries = json.loads(script.split("const AGENTS = ", 1)[1].split(";\n\n", 1)[0])
         self.assertEqual(
-            [{"model": "haiku"}] * 2,
+            [{"model": self.HAIKU, "effort": "low"}] * 2,
             [
                 {key: entry[key] for key in entry if key in ("model", "effort")}
                 for entry in entries
@@ -577,13 +583,13 @@ class EconomyCardWaveTests(GitFixture):
             Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
         )["agents"]
         self.assertEqual(
-            [(self.HAIKU, None)] * 2,
+            [(self.HAIKU, "low")] * 2,
             [(entry["declared_model"], entry["declared_effort"]) for entry in declared],
         )
-        # The launch record states Haiku and no effort: the pair agrees.
+        # The launch record states the explicit Haiku pair.
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            self.honoured(prepared, self.HAIKU, None),
+            self.honoured(prepared, self.HAIKU, "low"),
         )
         # An effort the runtime did apply to it is a mismatch, never agreement.
         self.assertEqual(
@@ -601,8 +607,8 @@ class EconomyCardWaveTests(GitFixture):
         self.assertEqual(0, code, err)
         prepared = json.loads(out)
         self.assertEqual(
-            [("claude-sonnet-5-5", "low", "sonnet")] * 2,
-            [(a["model"], a["effort"], a["alias"]) for a in prepared["agents"]],
+            [("claude-sonnet-5-5", "low", "claude-sonnet-5-5")] * 2,
+            [(a["model"], a["effort"], a["model"]) for a in prepared["agents"]],
         )
         declared = json.loads(
             Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
@@ -703,13 +709,15 @@ class EconomyCardWaveTests(GitFixture):
             str(refusal.exception),
         )
         self.assertEqual(
-            (self.HAIKU, None),
+            (self.HAIKU, "low"),
             round_evidence.writer_launch_pair(
-                {"runtime": "claude-code", "arguments": {"model": self.HAIKU}}
+                {
+                    "runtime": "claude-code",
+                    "arguments": {"model": self.HAIKU, "effort": "low"},
+                }
             ),
         )
-        # The strict reader every protected and delegated route uses keeps
-        # refusing even Haiku: no verifier or owner launches without an effort.
+        # Removing the explicit effort still refuses on the newer model.
         with self.assertRaises(round_evidence.RoundEvidenceError):
             round_evidence.launch_pair(
                 {"runtime": "claude-code", "arguments": {"model": self.HAIKU}}
@@ -769,9 +777,10 @@ class FamilyMinimumPairTests(GitFixture):
                     "Claude column lists",
                 )
 
-    def test_prepare_declares_a_newer_release_and_hands_the_harness_its_family(
+    def test_prepare_declares_and_launches_an_enumerated_newer_canonical_release(
         self,
     ) -> None:
+        write_cache(self.claude_catalogue, extra={"claude-sonnet-5-6": ["xhigh"]})
         code, out, err = drive(
             "prepare",
             GUIDE_PATH,
@@ -792,8 +801,8 @@ class FamilyMinimumPairTests(GitFixture):
         self.assertEqual(0, code, err)
         prepared = json.loads(out)
         self.assertEqual(
-            [("claude-sonnet-5-6", "xhigh", "sonnet")] * 2,
-            [(a["model"], a["effort"], a["alias"]) for a in prepared["agents"]],
+            [("claude-sonnet-5-6", "xhigh", "claude-sonnet-5-6")] * 2,
+            [(a["model"], a["effort"], a["model"]) for a in prepared["agents"]],
         )
         declared = json.loads(
             Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
@@ -989,11 +998,11 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
         for agent, call in zip(record["agents"], calls, strict=True):
             self.assertRegex(agent["model"], r"\Aclaude-[a-z]+-\d+(-\d+)?\Z")
             self.assertTrue(agent["effort"])
-            self.assertEqual(agent["alias"], "sonnet")
+            self.assertEqual(agent["model"], "claude-sonnet-5-5")
             self.assertEqual(call["arguments"]["model"], agent["model"])
             self.assertEqual(call["arguments"]["effort"], agent["effort"])
             self.assertEqual(
-                call["launcher"]["alias_passed_to_the_harness"], agent["alias"]
+                call["launcher"]["model_passed_to_the_harness"], agent["model"]
             )
 
     def test_the_pair_is_read_from_the_contracts_own_advisory_table(self) -> None:
@@ -1019,7 +1028,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             subject.resolve_launch_pair("standard", "promoted", toolkit=ROOT),
         )
         self.assertEqual(
-            ("claude-haiku-4-5-20251001", None),
+            ("claude-haiku-5-5", "low"),
             subject.resolve_launch_pair("economy", "default", toolkit=ROOT),
         )
         self.assertEqual(
@@ -1046,7 +1055,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 "run-alias",
             )
         self.assertEqual(2, code)
-        self.assertIn("WAVE_DRIVER_TIER", err)
+        self.assertIn("CLAUDE_MODEL_ALIAS_REFUSED", err)
         self.assertIn("opus", err)
         self.assertFalse((self.run_dir("run-alias") / "calls.json").exists())
 
@@ -1057,7 +1066,8 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             patch.object(
                 subject, "resolve_launch_pair", return_value=("opus", "xhigh")
             ),
-            patch.object(subject, "harness_alias", side_effect=lambda model: model),
+            patch("tools.claude_models.resolve", return_value=("opus", "xhigh")),
+            patch("tools.claude_models.require_pair"),
         ):
             code, _, err = drive(
                 "prepare",
@@ -1776,6 +1786,7 @@ class WriterTestScopeAdmissionTests(GitFixture):
         ):
             subject.prepare(
                 root=self.root,
+                claude_catalogue=self.claude_catalogue,
                 guide=Path(GUIDE_PATH),
                 wave=1,
                 base=self.base,
@@ -1801,6 +1812,7 @@ class WriterTestScopeAdmissionTests(GitFixture):
         ):
             record = subject.prepare(
                 root=self.root,
+                claude_catalogue=self.claude_catalogue,
                 guide=Path(GUIDE_PATH),
                 wave=1,
                 base=self.base,
