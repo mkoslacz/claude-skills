@@ -4149,9 +4149,10 @@ def capability_floor_defect(text: str, clause: str) -> str | None:
 
     if clause not in CAPABILITY_FLOOR_CLAUSES:
         raise KeyError(clause)
-    if CAPABILITY_FLOOR_HEADING not in text:
+    heading = "\n" + CAPABILITY_FLOOR_HEADING + "\n"
+    if heading not in text:
         return f"the {CAPABILITY_FLOOR_HEADING!r} section is missing"
-    body = text.split(CAPABILITY_FLOOR_HEADING, 1)[1]
+    body = text.split(heading, 1)[1]
     body = body.split("\n## ", 1)[0]
     if " ".join(CAPABILITY_FLOOR_CLAUSES[clause].split()) not in " ".join(body.split()):
         return f"the capability floor omits the {clause}"

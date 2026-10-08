@@ -64,9 +64,10 @@ executor. Cite it in the guide/report's Routing receipt. `codex_wave.py` takes t
 No override lowers independent verification/outcome below the task-class and strongest-judged-rung
 floor. Economy never signs `verified`, `clean` or `achieved`; protected admission remains mandatory.
 
-Every launch records **requested model and effort** separately from observed values. Omission
-is `ROUTING_EXPLICIT_PAIR_REQUIRED`, even for a single-tier wave; only table-marked no-effort models
-omit effort. Mixed-tier collapse refuses unless a structured override or live calibration proves it.
+Every launch records **requested model and effort** separately from observed values.
+An omitted model or effort (silent inheritance) is `ROUTING_EXPLICIT_PAIR_REQUIRED`, a refusal,
+even for a single-tier wave; only table-marked no-effort models omit effort.
+Mixed-tier collapse refuses unless a structured override or live calibration proves it.
 
 `round_evidence.py declare` checks requests and binds approved row digests in `tier-resolution-v1`;
 `tier_honouring.py` rechecks them. `wave_driver.py prepare --operator-pair` requires
@@ -547,7 +548,7 @@ Delegation changes only `execution_owner`; `verdict_owner` stays independent und
   move execution to another runtime or exclude native high.
 - **Both coordinates still resolve per card.** Apply the executing family's advisory-column pair
   with its per-invocation selectors. Step 2's degradation, retry-rung and missing-coordinate rules
-  apply unchanged; delegation adds no tier, column or calibration table.
+  apply unchanged. Delegation adds no tier, no column or second calibration table.
 - **The choice lasts one Review Cycle invocation.** The structured operator act under
   `## Delegated routing authority` binds every `/start-impl` dispatch inside that invocation,
   across waves and repair guides. Each dispatch cites the act and active

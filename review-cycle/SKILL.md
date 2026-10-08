@@ -35,20 +35,20 @@ For repair, cumulative verification, multiple sources, or effects, **MUST** disp
 
 ## What this skill produces
 
-Plan, first guide, goal-doc, Goal condition; changes add OP source. No state cache.
+Plan, first guide, goal-doc, Goal condition; changes add OP source.
 
 ## Execution ownership and pause boundary
 
-When a brief names a model or at dispatch, apply `references/runtime-execution.md` →
-`## Delegated routing authority`; cite the cycle act per `## Orchestrating runtime and execution runtime`.
-For scope, executor-column pair, sandbox and commit ownership, apply `## Delegated execution` there.
+When interpreting models/dispatching: `references/runtime-execution.md` →
+`## Delegated routing authority`, `## Orchestrating runtime and execution runtime` (act),
+and `## Delegated execution` (scope, executor-column pair, sandbox, commit ownership).
 
-A target with outcomes or actionable delivery artifact selects `run`.
+A target plus requested outcomes or an actionable named delivery artifact defaults to `run`; do not ask for another prompt.
 Only explicit “tylko zaplanuj” / “bez implementacji” / “plan-only” / “do not implement” selects
 `plan-only`. Bare planning language still selects `run`. Meta-questions belong to `toolkit-help`
 and start no delivery. Both run intake and `/impl-guide`; `plan-only` stops before `/start-impl`.
 
-In `run`, follow `references/goal-loop.md` through every legal next skill. Only the six cycle-governance gates
+In `run`, follow `references/goal-loop.md` and invoke every legal next skill. Only the six cycle-governance gates
 below ask for product/scope/lifecycle decisions; pre-package intake gates and runtime-resolution questions
 retain their cited owners. An unavailable independent executor ends `BLOCKED`. Review-to-re-audit needs
 explicit current-turn opt-in.
