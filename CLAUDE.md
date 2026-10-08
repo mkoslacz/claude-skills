@@ -266,9 +266,10 @@ scratch inventory and execution, and require complete TAP summaries with every u
 - **A model release needs no toolkit edit.** A listed Claude identifier is its family's minimum:
   `launch_preconditions.claude_model` is the one ID reader (a dated suffix is a snapshot, never a
   minor version) and `model_at_or_above` the one predicate that tier honouring, the operator-pair
-  and cardless-rung validators and the protected floor (`floor_efforts`) apply. The documented
-  protected inventory passes the family alias, and `rung` hands it for cardless `final` routes (it
-  refuses the protected classes), so the harness runs the newest model. The Codex resolver
+  and cardless-rung validators and the protected floor (`floor_efforts`) apply. Canonical launch
+  IDs and per-model effort evidence resolve through `tools/claude_models.py`, under
+  `references/runtime-execution.md` → `### Advisory calibration`; aliases do not prove freshness.
+  The Codex resolver
   takes the newest release of each advisory line that the live catalogue offers at or above the
   calibrated one (`codex_line_version`, `_newest_offered`). The 12 exact Codex grants in `.claude/settings.json`
   stay exact by operator decision (G-GRANTS A), so a new Codex ID still asks for permission once.
