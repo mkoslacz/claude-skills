@@ -427,7 +427,7 @@ Every shipped tool needs a step.
 |---|---|
 | read open set and parked branches | `references/finding_guard.py open` |
 | plan opening code review, `full` only | `<resolved-toolkit>/tools/review_route_plan.py` |
-| resolve wave launch preconditions; a cardless rung | `<resolved-toolkit>/tools/launch_preconditions.py` |
+| resolve launch pairs/preconditions | `tools/launch_preconditions.py`, `tools/claude_models.py` |
 | declare writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare`, via `tools/delegated_routing.py` |
 | build/revalidate committed worker packets | `<resolved-toolkit>/tools/context_packet.py` |
 | render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare` and `tools/inner_redispatch.py` |

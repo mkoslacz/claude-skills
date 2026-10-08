@@ -344,7 +344,8 @@ Its CLI, `python3 <resolved-toolkit>/tools/protected_runtime_record.py --preflig
 a malformed inventory exits 1. Write the inventory outside the checkout, one entry per callable launch:
 `{"launch_calls": [{"id": "workflow-agent", "selected": true, "runtime": "claude-code",
 "command": "agent(prompt, {label, phase, model, effort})",
-"parameters": {"model": "<family's alias>", "effort": "<resolved effort>"},
+"parameters": {"model": "<canonical model ID>", "effort": "<resolved effort>"},
+"model_evidence": "<enumeration evidence>",
 "proves": ["accepted_model", "accepted_effort", "no_history_run_id", "admitted_writer_owners",
 "writer_terminal_evidence"]}]}`; a call without both parameters is `blocked`.
 
@@ -465,9 +466,9 @@ session, or in the other runtime, reads each side with that runtime's own adapte
 | Codex | `$CODEX_HOME/sessions/<YYYY>/<MM>/<DD>/rollout-*-<threadId>.jsonl`: every coordinate sits under `payload`, never at the top level — the `session_meta` record's `payload.session_id` is the run id, and a `turn_context` record's `payload.collaboration_mode.settings.model` (also mirrored at `payload.model`) and `payload.effort` are the accepted pair, with that record's `timestamp` the issue instant. | The same rollout JSONL's last `event_msg` whose `payload.type` is `task_complete` or `turn_aborted`; `turn_aborted` marks a writer that did not complete. A rollout is one session, so its `payload.session_id` is also the writer identity and the `session_meta` record's `timestamp` carries join time. |
 
 Launch the fresh verifier with explicit model and effort selectors accepted by that launch call, and
-retain its launch receipt. Pass both even where optional; resolve via `## Advisory calibration`
-and retain its `model_evidence` on the selected call. A configuration default, inherited session
-setting, implementation rung,
+retain its launch receipt. Pass both even where the call makes them optional.
+Resolve via the advisory calibration below; retain its `model_evidence` on the selected call.
+A configuration default, inherited session setting, implementation rung,
 or prose assertion never proves either verifier coordinate. If the runtime cannot expose the accepted
 model, effort, receipt, writer set, or any equality/timing/HEAD fact, the report is `BLOCKED` before
 semantic verification; it does not infer or degrade the missing value.

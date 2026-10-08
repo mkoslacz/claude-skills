@@ -5,6 +5,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from tests.claude_model_fixture import evidence as model_evidence
 from unittest.mock import patch
 
 from tests import test_protected_runtime_record as protected_fixtures
@@ -394,6 +395,7 @@ class DirtyRepairMeasurementTests(unittest.TestCase):
                 {
                     "agent": "Agent 1",
                     "runtime": "claude",
+                    "model_evidence": model_evidence(),
                     "record": "reader.jsonl",
                     "arguments": {"model": "claude-opus-5-5", "effort": "max"},
                 }

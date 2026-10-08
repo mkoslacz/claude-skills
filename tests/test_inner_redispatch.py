@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tests.claude_model_fixture import evidence as model_evidence, write_cache
 from unittest.mock import patch
 
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
@@ -23,6 +24,9 @@ class RedispatchFixture(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
+        models = tempfile.TemporaryDirectory()
+        self.addCleanup(models.cleanup)
+        self.model_catalogue = write_cache(Path(models.name) / "models.json")
         self.git("init", "-q")
         self.git("config", "user.name", "fixture")
         self.git("config", "user.email", "fixture@example.invalid")
@@ -579,6 +583,7 @@ class InnerRedispatchTests(RedispatchFixture):
         call = {
             "agent": "Agent 1",
             "runtime": "claude",
+            "model_evidence": model_evidence(),
             "record": "worker.jsonl",
             "arguments": {"model": "claude-opus-5-5", "effort": "max"},
             "execution_budget": self.request("repair", 1),
@@ -593,6 +598,7 @@ class InnerRedispatchTests(RedispatchFixture):
         call = {
             "agent": "Agent 1",
             "runtime": "claude",
+            "model_evidence": model_evidence(),
             "record": "worker.jsonl",
             "arguments": {"model": "claude-opus-5-5", "effort": "max"},
         }
@@ -615,6 +621,7 @@ class InnerRedispatchTests(RedispatchFixture):
             budget.InnerRedispatchError, "needs exact execution_budget"
         ):
             wave_driver.prepare(
+                claude_catalogue=self.model_catalogue,
                 root=self.root,
                 guide=self.guide,
                 wave=1,
@@ -644,6 +651,7 @@ class InnerRedispatchTests(RedispatchFixture):
                 )
                 self.commit()
                 prepared = wave_driver.prepare(
+                    claude_catalogue=self.model_catalogue,
                     root=self.root,
                     guide=self.guide,
                     wave=1,
@@ -1146,6 +1154,7 @@ class InnerRedispatchTests(RedispatchFixture):
         call = {
             "agent": "Agent 1",
             "runtime": "claude",
+            "model_evidence": model_evidence(),
             "record": "worker.jsonl",
             "arguments": {"model": "claude-opus-5-5", "effort": "max"},
             "execution_budget": self.request(feedback=decoy),
@@ -1200,6 +1209,7 @@ class InnerRedispatchTests(RedispatchFixture):
                     "selected": True,
                     "command": ["agent"],
                     "runtime": "claude-code",
+                    "model_evidence": model_evidence(),
                     "selectors": {"model": "claude-opus-5-5", "effort": "max"},
                     "proves": list(REQUIRED_COORDINATES),
                 }
@@ -1242,6 +1252,7 @@ class InnerRedispatchTests(RedispatchFixture):
         call = {
             "agent": "Agent 1",
             "runtime": "claude",
+            "model_evidence": model_evidence(),
             "record": "worker.jsonl",
             "arguments": {"model": "claude-opus-5-5", "effort": "max"},
             "execution_budget": self.request("repair", 1),
@@ -1287,6 +1298,7 @@ class InnerRedispatchTests(RedispatchFixture):
                     "selected": True,
                     "command": ["agent"],
                     "runtime": "claude-code",
+                    "model_evidence": model_evidence(),
                     "selectors": {"model": "claude-opus-5-5", "effort": "max"},
                     "proves": list(REQUIRED_COORDINATES),
                 }
@@ -1348,6 +1360,7 @@ class InnerRedispatchTests(RedispatchFixture):
                         "selected": True,
                         "command": ["agent"],
                         "runtime": "claude-code",
+                        "model_evidence": model_evidence(),
                         "selectors": {"model": "claude-opus-5-5", "effort": "max"},
                         "proves": list(REQUIRED_COORDINATES),
                     }
@@ -1429,6 +1442,7 @@ class HuntBriefLaunchTests(RedispatchFixture):
                     "selected": True,
                     "command": ["agent"],
                     "runtime": "claude-code",
+                    "model_evidence": model_evidence(),
                     "selectors": {"model": "claude-opus-5-5", "effort": "max"},
                     "proves": list(REQUIRED_COORDINATES),
                 }

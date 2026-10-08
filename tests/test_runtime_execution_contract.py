@@ -5891,10 +5891,7 @@ def repair_card_subset_defects(body: str) -> list[str]:
 
 
 # New launches cite the one canonical-model owner and retain its evidence.
-PROTECTED_MODEL_LAUNCH_SENTENCE = (
-    "Pass both even where optional; resolve via `## Advisory calibration` "
-    "and retain its `model_evidence` on the selected call."
-)
+PROTECTED_MODEL_LAUNCH_SENTENCE = "Resolve via the advisory calibration below; retain its `model_evidence` on the selected call."
 PROTECTED_MODEL_LAUNCH_DEFECT = (
     "protected launch omits its canonical resolution/evidence citation"
 )

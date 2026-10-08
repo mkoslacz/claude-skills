@@ -5298,6 +5298,7 @@ class LedgerInitTests(GitFixture):
         """The public wave preparation: renders briefs, then declares and reserves."""
 
         from tools import wave_driver
+        from tests.claude_model_fixture import write_cache
 
         argv = [
             "prepare",
@@ -5311,6 +5312,8 @@ class LedgerInitTests(GitFixture):
             "--run-id",
             run_id,
             "--json",
+            "--claude-catalogue",
+            str(write_cache(self.directory / "claude-catalogue.json")),
         ]
         if dispatch is not None:
             request = self.directory / f"{run_id}-budget.json"

@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from functools import lru_cache
 from pathlib import Path
+from tests.claude_model_fixture import evidence as model_evidence
 
 from tests import test_protected_runtime_record as protected_fixtures
 from tools import context_packet, round_close, round_evidence, wave_driver
@@ -63,6 +64,7 @@ def synthetic_writer_call(
     return {
         "agent": "Agent 1",
         "runtime": "claude",
+        "model_evidence": model_evidence(),
         "record": "synthetic-only.jsonl",
         "arguments": {
             "model": "claude-sonnet-5-5",

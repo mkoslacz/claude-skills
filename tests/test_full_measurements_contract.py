@@ -482,11 +482,13 @@ class ExplicitLaunchSelectorTests(unittest.TestCase):
         # explicit model and effort, the DIX shape, is the accepted_model refusal
         # admission already gives. LCR-13: the documented `parameters` object is read,
         # never overwritten, so a `default`/`inherited` example fails here. OP-03: the
-        # model is the family alias the harness resolves to the newest release, filled
-        # from the rung's call arguments, never its canonical `resolved` id.
+        # model is the canonical ID the resolver selected from current enumeration.
+        # Its retained evidence accompanies the launch arguments.
         import json
 
-        from tools.launch_preconditions import claude_model, resolve_cardless_rung
+        from tools.launch_preconditions import resolve_cardless_rung
+        from tests.claude_model_fixture import write_cache
+        import tempfile
         from tools.protected_runtime_record import preflight_launch
 
         contract = text("references/runtime-execution.md")
@@ -494,15 +496,17 @@ class ExplicitLaunchSelectorTests(unittest.TestCase):
         documented = re.search(r"`(\{\"launch_calls\": .*?\]\}\]\})`", runtime)
         assert documented is not None
         literal = documented[1]
-        placeholders = ("<family's alias>", "<resolved effort>")
+        placeholders = ("<canonical model ID>", "<resolved effort>")
         self.assertEqual([1, 1], [literal.count(name) for name in placeholders])
         self.assertEqual([], re.findall(r"claude-(?!code\b)[\w.-]*", literal))
-        rung = resolve_cardless_rung(
-            contract,
-            task_class="semantic review",
-            runtime=json.loads(literal)["launch_calls"][0]["runtime"],
-            selectors="model,effort",
-        )
+        with tempfile.TemporaryDirectory() as directory:
+            rung = resolve_cardless_rung(
+                contract,
+                task_class="semantic review",
+                runtime=json.loads(literal)["launch_calls"][0]["runtime"],
+                selectors="model,effort",
+                catalogue=write_cache(Path(directory) / "models.json"),
+            )
         arguments = rung["arguments"]
         for name, value in zip(
             placeholders, (arguments["model"], arguments["effort"]), strict=True
@@ -510,7 +514,11 @@ class ExplicitLaunchSelectorTests(unittest.TestCase):
             literal = literal.replace(name, value)
         inventory = json.loads(literal)
         self.assertEqual(
-            claude_model(rung["resolved"]["model"]).family,
+            inventory["launch_calls"][0]["model_evidence"], "<enumeration evidence>"
+        )
+        inventory["launch_calls"][0]["model_evidence"] = rung["model_evidence"]
+        self.assertEqual(
+            rung["resolved"]["model"],
             inventory["launch_calls"][0]["parameters"]["model"],
         )
         self.assertEqual("ready", preflight_launch(inventory)["status"])
