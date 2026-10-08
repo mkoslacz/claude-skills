@@ -2980,6 +2980,15 @@ def declare(
             resolution_reason = stated.strip()
         if not call.get("record"):
             raise RoundEvidenceError("launch call lacks runtime or native record path")
+        if call.get("workflow_executor"):
+            from tools import workflow_codex
+
+            workflow_codex.validate_stages(call, guide_text, wave, cards)
+            spec = workflow_codex.read_spec(Path(call["workflow_executor"]))
+            if spec["calibration"] != calibration:
+                raise RoundEvidenceError(
+                    "LAUNCH_CALIBRATION_UNBOUND: executor stdin differs from declared calibration"
+                )
         agents.append(
             {
                 "agent": agent.name,
@@ -2997,6 +3006,14 @@ def declare(
                 ),
                 **({"launcher": call["launcher"]} if "launcher" in call else {}),
                 **({"calibration": calibration} if calibration is not None else {}),
+                **(
+                    {
+                        "workflow_executor": call["workflow_executor"],
+                        "workflow_stages": call["workflow_stages"],
+                    }
+                    if call.get("workflow_executor")
+                    else {}
+                ),
                 **(
                     {"native_call": dict(call)}
                     if call.get("transport") == "native"

@@ -223,7 +223,8 @@ For native Codex, use `references/runtime-execution.md` → `### Native Codex wr
 with `wave_driver.py prepare --native-capabilities`. Native children are not delegation.
 
 For Claude Workflow, render with `python3 <resolved-toolkit>/tools/wave_driver.py prepare <guide> <N> <SHA>`.
-It writes each agent's brief and launch input, printing the input path; the host harness launches.
+It writes each agent's brief and launch input; the host harness launches. For Codex delegation,
+apply `references/runtime-execution.md` → `### Claude Workflow delegated pipeline`.
 Close with `python3 <resolved-toolkit>/tools/wave_driver.py close <N> <run-id> [--next M]`:
 re-test, integrate, reclaim, context re-record, install, commit, collect, gate, honouring,
 prepare-next. Each delegated step reads its exit status and stops at the first failure.
@@ -234,7 +235,7 @@ For cycle guides, supply `--execution-budget` per `references/runtime-execution.
 Use generated `writer_dispatch` unchanged. Missing fast/wave lanes never authorize whole-suite
 writers. Repairs also take `--cards`, `--verification`, `--measurement-repairs`, `--attempt-context`.
 
-For CLI/app-server:
+For Codex-orchestrated CLI/app-server:
 
 Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> --base <SHA> --prompt-file <brief>…`: parallel agents, each with one thread, worktree and launch context; N+1 captures (agents plus orchestrator). Supply the executor act's flags from Delegated routing authority.
 

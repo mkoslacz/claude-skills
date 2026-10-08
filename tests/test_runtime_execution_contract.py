@@ -638,45 +638,15 @@ DELEGATED_LAUNCH_ROUTE_CLAUSES = (
     ),
     (
         "exec source-kind visibility",
-        "**A delegated `codex exec` run is invisible to the local app-server daemon, "
-        "and the binary is not the reason.** Measured 2026-09-05 against the running "
-        "daemon: `codex exec` exposes no `--remote`, `--listen` or `--sock`, so it "
-        'never attaches; `thread/loaded/list` — "Thread ids for sessions currently '
-        'loaded in memory" — returned `[]` for an exec run; and `thread/list` excludes '
-        'exec runs by default, because `sourceKinds` "when omitted or empty, defaults '
-        'to interactive sources" while an exec run is recorded with `source: '
-        '"exec"`. Re-querying with `sourceKinds: ["exec"]` returns those entries as '
-        "`status: notLoaded`. Pinning the selected binary therefore changes the "
-        "version floor and reproducibility of the launch, and changes nothing about "
-        "what the operator can watch.",
+        '**Exec visibility.** `codex exec` does not attach to the local daemon; `thread/list` needs `sourceKinds: ["exec"]` and returns `notLoaded`. Claude Workflow\'s launcher is the visible waiter.',
     ),
     (
         "daemon-hosted thread",
-        "**To make a delegated round watchable, the daemon must host the thread.** "
-        "The control socket at "
-        "`${CODEX_HOME:-$HOME/.codex}/app-server-control/app-server-control.sock` "
-        "speaks the app-server JSON-RPC protocol over a WebSocket upgraded on path "
-        "`/`; `codex app-server proxy` relays raw bytes and performs no upgrade of its "
-        "own, so a client that writes a bare JSON line to it is disconnected. A "
-        "registering launch is `initialize` → `initialized` → `thread/start` → "
-        "`turn/start`, consuming notifications until `turn/completed`. The shipped "
-        "client admits only `read-only` and `workspace-write` in "
-        "`thread/start.sandbox`; `danger-full-access` is refused. The model and effort "
-        "are pinned as `thread/start.model` and `turn/start.effort` rather than "
-        "inherited. Nothing about the evidence contract changes: the thread writes "
-        "the same rollout JSONL, with the same `session_meta` and terminal "
-        "`task_complete` the writer adapter already reads, and `thread/read` returns "
-        "that exact rollout's `path` so the record is located rather than searched "
-        "for.",
+        "**Other CLI/app-server hosts.** Watchable daemon threads use the uid-gated control socket `${CODEX_HOME:-$HOME/.codex}/app-server-control/app-server-control.sock`, WebSocket path `/`; `app-server proxy` does not upgrade bare JSON. Use initialize → initialized → thread/start → turn/start → turn/completed. Pin thread/start.model, turn/start.effort and read-only or workspace-write sandbox; refuse danger-full-access. Locate the native rollout through thread/read.",
     ),
     (
         "uid-gated control socket",
-        "**The control socket is uid-gated and carries no token.** Any process "
-        "running as the operator can open it and start turns that spend the operator's "
-        "account. A client the toolkit ships for this route is granted with the same "
-        "argv-shaped pin, one grant per admitted sandbox value, as the `codex exec` "
-        "launch it replaces; a wildcard grant on that client is the same exposure as "
-        "a wildcard `Bash(codex *)` and is refused for the same reason.",
+        "**Socket grants.** The socket carries no token; uid access can spend the account. Keep argv-shaped model/sandbox grants; wildcard client grants are as broad as `Bash(codex *)` and are refused.",
     ),
 )
 
@@ -8078,6 +8048,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             return [citation for citation in required if citation not in text]
 
         for skill in ("review-cycle", "start-impl"):
+            if skill == "start-impl":
+                required += ("`### Claude Workflow delegated pipeline`",)
             text = (ROOT / skill / "SKILL.md").read_text()
             self.assertEqual(missing(text), [])
             for citation in required:

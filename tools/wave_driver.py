@@ -38,7 +38,6 @@ import re
 import shlex
 import subprocess
 import sys
-import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -671,6 +670,7 @@ def validate_writer_call(
         workspace_mode="shared" if call.get("transport") == "native" else "isolated",
         native_declaration=Path(brief).parent.parent / tier.RESOLUTION_FILENAME,
         verification=verification,
+        executor_runtime="codex" if call.get("workflow_executor") else None,
         decisions=read_decisions(
             Path(member["path"]), guide, wave, cards, sha256=member["sha256"]
         ).lines
@@ -688,7 +688,17 @@ def validate_writer_call(
             "WRITER_TEST_SCOPE: brief differs from generated instructions (prefix, cards or suffix)"
         )
     argv = call.get("argv")
-    if isinstance(argv, list):
+    if call.get("workflow_executor"):
+        from tools import workflow_codex
+        from tools.launch_preconditions import split_launch_calibration
+
+        executor_prompt = workflow_codex.exec_flags(call["launcher"])["--prompt"]
+        split = split_launch_calibration(executor_prompt)
+        if split is None or split[0] != actual:
+            raise WaveDriverError(
+                "WRITER_TEST_SCOPE: executor stdin differs from the generated brief"
+            )
+    elif isinstance(argv, list):
         # App-server uses --prompt; the delegated exec route has a final positional prompt.
         selectors = [
             token
@@ -748,6 +758,7 @@ def render_brief(
     verification: Path | None = None,
     toolkit: Path = TOOLKIT_ROOT,
     decisions: Mapping[str, Sequence[str]] | None = None,
+    executor_runtime: str | None = None,
 ) -> str:
     """One agent's complete brief: stable prefix first, volatile task tail after.
 
@@ -898,7 +909,12 @@ def render_brief(
         "this writer. Independent verification and its existing evidence-reuse rules "
         "remain unchanged.\n"
     )
-    return "\n".join(part.rstrip("\n") + "\n" for part in parts)
+    text = "\n".join(part.rstrip("\n") + "\n" for part in parts)
+    if executor_runtime == "codex":
+        from tools.workflow_codex import executor_text
+
+        return executor_text(text)
+    return text
 
 
 def render_launch_script(
@@ -913,6 +929,11 @@ def render_launch_script(
     """
 
     from tools import claude_models
+
+    if any(agent.get("stages") for agent in agents):
+        from tools.workflow_codex import render_workflow
+
+        return render_workflow(guide=guide, wave=wave, agents=agents)
 
     for agent in agents:
         claude_models.require_pair(
@@ -990,6 +1011,11 @@ def prepare(
     decisions: Path | None = None,
     claude_catalogue: Path | None = None,
     claude_probes: Path | None = None,
+    executor_choice: str | None = None,
+    cycle_invocation: str | None = None,
+    orchestrator_runtime: str | None = None,
+    codex_network_access: bool = False,
+    codex_writable_roots: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Render every artifact one launch consumes; launch nothing.
 
@@ -1032,6 +1058,47 @@ def prepare(
             root, guide_path, measurement_repairs, verification
         )
     agents = read_wave_agents(text, wave, cards)
+    from tools import workflow_codex
+
+    delegated: set[str] = set()
+    executor_context = {
+        "executor_choice": executor_choice,
+        "cycle_invocation": cycle_invocation,
+        "orchestrator_runtime": orchestrator_runtime,
+        "execution_budget": execution_budget,
+        "network_access": codex_network_access,
+        "writable_roots": list(codex_writable_roots),
+    }
+    if any(
+        value is not None
+        for value in (executor_choice, cycle_invocation, orchestrator_runtime)
+    ):
+        if (
+            not all((executor_choice, cycle_invocation, orchestrator_runtime))
+            or native_capabilities is not None
+            or operator_pair is not None
+            or alternatives
+        ):
+            raise WaveDriverError(
+                "EXECUTOR_CHOICE_REQUIRED: use one cycle act and Claude Workflow route"
+            )
+        assert (
+            executor_choice is not None
+            and cycle_invocation is not None
+            and orchestrator_runtime is not None
+        )
+        delegated = workflow_codex.selected_agents(
+            guide_path, agents, executor_choice, cycle_invocation, orchestrator_runtime
+        )
+        workflow_codex.durable(records_root / run_id)
+        if (records_root / run_id).exists():
+            raise WaveDriverError(
+                "DELEGATED_RUN_EXISTS: retain the existing run; choose a new run ID"
+            )
+    elif codex_network_access or codex_writable_roots:
+        raise WaveDriverError(
+            "EXECUTOR_CHOICE_REQUIRED: executor settings require the cycle act"
+        )
     decided = (
         read_decisions(decisions, text, wave, cards) if decisions is not None else None
     )
@@ -1129,6 +1196,9 @@ def prepare(
         if native is None
         else None
     )
+    codex_catalogue, codex_runtime = (
+        workflow_codex.live_catalogue() if delegated else ({}, {})
+    )
 
     run_dir = records_root / run_id
     briefs = run_dir / "briefs"
@@ -1166,6 +1236,7 @@ def prepare(
                 verification=root / verification if verification is not None else None,
                 toolkit=toolkit,
                 decisions=decided.lines if decided is not None else None,
+                executor_runtime="codex" if agent.plan.name in delegated else None,
             ),
             encoding="utf-8",
         )
@@ -1276,6 +1347,52 @@ def prepare(
                 }
             )
             call["arguments"]["task_name"] = codex_native.task_name(call)
+        if agent.plan.name in delegated:
+            assert model_evidence is not None
+            spec, call = workflow_codex.prepare_executor(
+                root=root,
+                guide=guide_path.resolve(),
+                wave=wave,
+                base=base,
+                agent=agent,
+                brief=brief_path,
+                run_dir=run_dir.resolve(),
+                record=record.resolve(),
+                toolkit=toolkit,
+                catalogue=codex_catalogue,
+                runtime=codex_runtime,
+                context=executor_context,
+                dispatch=writer_dispatch(agent, brief_path, base, decided),
+            )
+            spec_path = Path(call["workflow_executor"])
+            stages = workflow_codex.stages(
+                agent=agent,
+                spec=spec,
+                spec_path=spec_path,
+                model_evidence=model_evidence,
+                toolkit=toolkit,
+            )
+            call["workflow_stages"] = stages
+            calls[-1] = call
+            rendered[-1].update(
+                {
+                    "workflow_executor": str(spec_path),
+                    "stages": stages,
+                    "executor_model": spec["model"],
+                    "executor_effort": spec["effort"],
+                    **{
+                        key: stages[0][key]
+                        for key in (
+                            "model",
+                            "effort",
+                            "model_evidence",
+                            "brief",
+                            "prompt",
+                            "label",
+                        )
+                    },
+                }
+            )
 
     calls_path = run_dir / CALLS_NAME
     calls_path.write_text(
@@ -1323,7 +1440,7 @@ def prepare(
             str(toolkit / "tools" / "round_evidence.py"),
             "declare",
             "--guide",
-            str(relative),
+            str(guide_path.resolve()) if delegated else str(relative),
             "--wave",
             str(wave),
             "--calls",
@@ -1352,6 +1469,7 @@ def prepare(
         "calls": str(calls_path),
         "launch_script": str(script_path),
         "tier_resolution": str(resolution),
+        **({"executor_context": executor_context} if executor_choice else {}),
     }
     launch_input.write_text(
         json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -1518,6 +1636,9 @@ def close(
         raise WaveDriverError(
             f"WAVE_DRIVER_RUN: {run_id} declares wave {declared.get('wave')}, not {wave}"
         )
+    from tools.workflow_codex import close_receipts
+
+    delegated_receipts = close_receipts(declared)
     base = str(declared["base"])
     guide = str(declared["guide"])
     worktrees = inputs.worktrees or root / ".claude" / "worktrees"
@@ -1692,6 +1813,19 @@ def close(
                 step = deferred(name, "no --next wave declared")
             else:
                 head = integration_head or _git(root, "rev-parse", "HEAD")
+                executor_arguments: list[str] = []
+                context = declared.get("executor_context")
+                if context is not None:
+                    for flag, key in (
+                        ("--executor-choice", "executor_choice"),
+                        ("--cycle-invocation", "cycle_invocation"),
+                        ("--orchestrator-runtime", "orchestrator_runtime"),
+                    ):
+                        executor_arguments.extend((flag, context[key]))
+                    if context.get("network_access"):
+                        executor_arguments.append("--codex-network-access")
+                    for shared in context.get("writable_roots", []):
+                        executor_arguments.extend(("--codex-writable-root", shared))
                 step = python_tool(
                     name,
                     "wave_driver.py",
@@ -1705,6 +1839,7 @@ def close(
                     str(records_root),
                     "--run-id",
                     f"wave{inputs.next_wave}-{_stamp()}",
+                    *executor_arguments,
                 )
 
         steps.append(step)
@@ -1721,6 +1856,7 @@ def close(
         "base": base,
         "guide": guide,
         "integration_head": integration_head,
+        "delegated_execution": delegated_receipts,
         "reclamation": reclamation,
         "steps": [step.as_dict() for step in steps],
         "status": "failed" if failed is not None else "ok",
@@ -1733,7 +1869,7 @@ def _stamp() -> str:
 
 
 def _default_records_root() -> Path:
-    return Path(tempfile.gettempdir()) / "plumbrule-wave-driver"
+    return Path.home() / ".local" / "share" / "plumbrule" / "waves"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -1759,6 +1895,11 @@ def _parser() -> argparse.ArgumentParser:
     render.add_argument("--toolkit", type=Path, default=TOOLKIT_ROOT)
     render.add_argument("--claude-catalogue", type=Path)
     render.add_argument("--claude-probes", type=Path)
+    render.add_argument("--executor-choice")
+    render.add_argument("--cycle-invocation")
+    render.add_argument("--orchestrator-runtime")
+    render.add_argument("--codex-network-access", action="store_true")
+    render.add_argument("--codex-writable-root", action="append", default=[])
     render.add_argument(
         "--native-capabilities",
         type=Path,
@@ -1944,6 +2085,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 decisions=args.decisions,
                 claude_catalogue=args.claude_catalogue,
                 claude_probes=args.claude_probes,
+                executor_choice=args.executor_choice,
+                cycle_invocation=args.cycle_invocation,
+                orchestrator_runtime=args.orchestrator_runtime,
+                codex_network_access=args.codex_network_access,
+                codex_writable_roots=args.codex_writable_root,
             )
             if args.json:
                 json.dump(result, sys.stdout, indent=2, sort_keys=True)

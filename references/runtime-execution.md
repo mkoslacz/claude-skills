@@ -643,32 +643,39 @@ Disk updates do not update daemon identity: observe its server version. Do not s
 models/profiles or ask operators to select transport. Grants stay repository-relative, never
 an operator's absolute home path.
 
-**A delegated `codex exec` run is invisible to the local app-server daemon, and the binary is not
-the reason.** Measured 2026-09-05 against the running daemon: `codex exec` exposes no `--remote`,
-`--listen` or `--sock`, so it never attaches; `thread/loaded/list` — "Thread ids for sessions
-currently loaded in memory" — returned `[]` for an exec run; and `thread/list` excludes exec runs by
-default, because `sourceKinds` "when omitted or empty, defaults to interactive sources" while an
-exec run is recorded with `source: "exec"`. Re-querying with `sourceKinds: ["exec"]` returns those
-entries as `status: notLoaded`. Pinning the selected binary therefore changes the version floor
-and reproducibility of the launch, and changes nothing about what the operator can watch.
+### Claude Workflow delegated pipeline
 
-**To make a delegated round watchable, the daemon must host the thread.** The control socket at
-`${CODEX_HOME:-$HOME/.codex}/app-server-control/app-server-control.sock` speaks the app-server
-JSON-RPC protocol over a WebSocket upgraded on path `/`; `codex app-server proxy` relays raw bytes
-and performs no upgrade of its own, so a client that writes a bare JSON line to it is disconnected.
-A registering launch is `initialize` → `initialized` → `thread/start` → `turn/start`, consuming
-notifications until `turn/completed`. The shipped client admits only `read-only` and
-`workspace-write` in `thread/start.sandbox`; `danger-full-access` is refused. The model and effort
-are pinned as `thread/start.model` and `turn/start.effort` rather than inherited. Nothing about the
-evidence contract changes: the thread writes the same rollout JSONL, with the same `session_meta`
-and terminal `task_complete` the writer adapter already reads, and `thread/read` returns that exact
-rollout's `path` so the record is located rather than searched for.
+Claude→Codex uses `wave_driver.py prepare` and the cycle act, not `codex_wave.py`. Normal Workflow
+progress, `/workflows`, results and journal track each pipeline:
 
-**The control socket is uid-gated and carries no token.** Any process running as the operator can
-open it and start turns that spend the operator's account. A client the toolkit ships for this route
-is granted with the same argv-shaped pin, one grant per admitted sandbox value, as the `codex exec`
-launch it replaces; a wildcard grant on that client is the same exposure as a wildcard
-`Bash(codex *)` and is refused for the same reason.
+1. Mechanical launcher: resolve canonical newest economy model/effort; no implementation or repository
+   reads. Copy the Codex brief byte-for-byte, start
+   `tools/workflow_codex.sh` detached, repeat bounded waits until `.done`, return stdout verbatim.
+   Label: workstream, tier, executor model/effort.
+2. Wrapper: pin `codex exec` model/effort, workspace-write, network/shared roots, workstream
+   worktree, stdin brief, `--json`, last-message output. Retain native rollout; write `.out`
+   (CODEX-EXIT, observed model/effort, sandbox, usage, final message), then digest `.done`.
+   Missing exit/marker/matching return refuses collection/close: `DELEGATED_RETURN_INCOMPLETE`.
+3. Fresh synthesis/integration re-measures each card's tests/readings, commits per card/shared-file
+   hunk with `Executed-by: codex <model> <effort> (delegated)`. Fresh semantic review and one fix
+   pass preserve role/input floors. Independent verification owns closure.
+
+Launch input names durable briefs/logs/markers/tables, never temporary storage. Codex briefs omit
+Claude-only parameters: the pinned sandbox permits tests; report refusals verbatim, never skip.
+Round record/report retain each launcher ID, executor model/effort from `.out`, exit, usage and
+integrator table. Other orchestrators keep native/CLI paths.
+
+**Exec visibility.** `codex exec` does not attach to the local daemon; `thread/list` needs
+`sourceKinds: ["exec"]` and returns `notLoaded`. Claude Workflow's launcher is the visible waiter.
+
+**Other CLI/app-server hosts.** Watchable daemon threads use the uid-gated control socket
+`${CODEX_HOME:-$HOME/.codex}/app-server-control/app-server-control.sock`, WebSocket path `/`;
+`app-server proxy` does not upgrade bare JSON. Use initialize → initialized → thread/start →
+turn/start → turn/completed. Pin thread/start.model, turn/start.effort and read-only or
+workspace-write sandbox; refuse danger-full-access. Locate the native rollout through thread/read.
+
+**Socket grants.** The socket carries no token; uid access can spend the account. Keep argv-shaped
+model/sandbox grants; wildcard client grants are as broad as `Bash(codex *)` and are refused.
 
 The grant pins the model literally before the sandbox; its sandbox value remains the last token
 before the trailing `*`. The invocation appends the explicit effort selector after that granted

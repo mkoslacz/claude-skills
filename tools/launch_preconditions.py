@@ -1529,14 +1529,22 @@ def _codex_launch_proof(request: LaunchCalibrationRequest, toolkit_root: Path) -
     launcher = entry.get("launcher")
     if not isinstance(launcher, Mapping):
         raise _CalibrationRefused("the declaration entry carries no launcher")
-    if launcher.get("route") == "exec":
+    if launcher.get("route") == "exec" and launcher.get("workflow_executor"):
+        from tools.workflow_codex import exec_flags
+
+        try:
+            flags = exec_flags(launcher)
+        except (OSError, ValueError, KeyError) as error:
+            raise _CalibrationRefused(str(error)) from error
+    elif launcher.get("route") == "exec":
         raise _CalibrationRefused(EXEC_ROUTE_REFUSAL)
-    if launcher.get("route") != "app-server":
+    elif launcher.get("route") != "app-server":
         raise _CalibrationRefused(
             f"launcher route {launcher.get('route')!r} is not the app-server route"
         )
+    else:
+        flags = _thread_client_flags(launcher.get("argv"))
     argv = launcher.get("argv")
-    flags = _thread_client_flags(argv)
 
     stated = (entry.get("assigned_tier"), entry.get("start_profile"))
     if stated != (request.tier, request.profile):

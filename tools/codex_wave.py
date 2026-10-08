@@ -786,6 +786,11 @@ def execute_wave(
 ) -> dict[str, Any]:
     """Read one catalogue, prepare the whole wave, launch it, and summarize it."""
 
+    if orchestrator_runtime in {"claude", "claude-code"}:
+        raise CodexWaveError(
+            "CLAUDE_WORKFLOW_REQUIRED: delegate through wave_driver.py prepare and its tracked Workflow launcher"
+        )
+
     try:
         skips = parse_skip_declarations(
             skip_declarations, allowed_steps=(ADMISSION_STEP,)

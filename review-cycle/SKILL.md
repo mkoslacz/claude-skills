@@ -427,14 +427,14 @@ Every shipped tool needs a step.
 |---|---|
 | read open set and parked branches | `references/finding_guard.py open` |
 | plan opening code review, `full` only | `<resolved-toolkit>/tools/review_route_plan.py` |
-| resolve launch pairs/preconditions | `tools/launch_preconditions.py`, `tools/claude_models.py` |
+| launch pairs | `tools/launch_preconditions.py`, `tools/claude_models.py` |
 | declare writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare`, via `tools/delegated_routing.py` |
-| build/revalidate committed worker packets | `<resolved-toolkit>/tools/context_packet.py` |
+| worker packets | `<resolved-toolkit>/tools/context_packet.py` |
 | render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare` and `tools/inner_redispatch.py` |
-| launch | Native: `tools/codex_native.py`; CLI/app-server: `tools/codex_wave.py` and `tools/codex_thread.py`; runtime/catalogue: `tools/codex_runtime.py`; writer checks: `tools/writer_checks.py` |
+| launch | Workflow: `tools/workflow_codex.py`, `tools/workflow_codex.sh`; Native: `tools/codex_native.py`; CLI/app-server: `tools/codex_wave.py` and `tools/codex_thread.py`; runtime/catalogue: `tools/codex_runtime.py`; writer checks: `tools/writer_checks.py` |
 | check launch tier against plan | `<resolved-toolkit>/tools/tier_honouring.py` |
-| normalize one terminal receipt per worker | `<resolved-toolkit>/tools/worker_terminal_record.py` |
-| close wave; record gate exit status | `<resolved-toolkit>/tools/wave_driver.py close` and `<resolved-toolkit>/tools/codex_wave.py close` |
+| worker terminal receipt | `<resolved-toolkit>/tools/worker_terminal_record.py` |
+| close wave | `<resolved-toolkit>/tools/wave_driver.py close` and `<resolved-toolkit>/tools/codex_wave.py close` |
 | run suite at declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth: `<resolved-toolkit>/tools/gate_depth.py`, host lock `<resolved-toolkit>/tools/host_gate_lock.py` |
 | gate the round's report by staged role | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py` |
 | measure a card's revert probe | `<resolved-toolkit>/tools/probe_runner.py` |
