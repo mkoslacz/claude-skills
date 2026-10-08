@@ -607,14 +607,14 @@ class EconomyCardWaveTests(GitFixture):
         self.assertEqual(0, code, err)
         prepared = json.loads(out)
         self.assertEqual(
-            [("claude-sonnet-5-5", "medium", "claude-sonnet-5-5")] * 2,
+            [("claude-sonnet-5-5", "low", "claude-sonnet-5-5")] * 2,
             [(a["model"], a["effort"], a["model"]) for a in prepared["agents"]],
         )
         declared = json.loads(
             Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
         )["agents"]
         self.assertEqual(
-            [("claude-sonnet-5-5", "medium", f"within-row alternative: {reason}")] * 2,
+            [("claude-sonnet-5-5", "low", f"within-row alternative: {reason}")] * 2,
             [
                 (
                     entry["declared_model"],
@@ -626,7 +626,7 @@ class EconomyCardWaveTests(GitFixture):
         )
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            self.honoured(prepared, "claude-sonnet-5-5", "medium"),
+            self.honoured(prepared, "claude-sonnet-5-5", "low"),
         )
         # An effort-bearing model with no recorded effort is still half a pair.
         self.assertEqual(
@@ -1032,7 +1032,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             subject.resolve_launch_pair("economy", "default", toolkit=ROOT),
         )
         self.assertEqual(
-            ("claude-sonnet-5-5", "medium"),
+            ("claude-sonnet-5-5", "low"),
             subject.resolve_launch_pair(
                 "economy", "default", toolkit=ROOT, alternative=True
             ),

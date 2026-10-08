@@ -201,6 +201,51 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             r["reason"].startswith("Mateusz, 2026-10-08 chose Sonnet medium:")
         )
 
+    def test_report_effort_is_calibrated_without_changing_the_card_alternative(self):
+        from tools import launch_preconditions, wave_driver
+
+        contract = launch_preconditions.read_runtime_contract()
+        cache = write_cache(self.root / "catalogue.json")
+        self.assertEqual(
+            wave_driver.resolve_launch_pair(
+                "economy",
+                "default",
+                toolkit=Path(__file__).resolve().parents[1],
+                alternative=True,
+            ),
+            ("claude-sonnet-5-5", "low"),
+        )
+        changed = contract.replace(
+            "report drafter effort `medium`", "report drafter effort `high`"
+        )
+        route = subject.resolve_route(
+            "drafter", "claude-code", catalogue=cache, contract=changed
+        )
+        self.assertEqual(
+            route["resolved"], {"model": "claude-sonnet-5-5", "effort": "high"}
+        )
+        listing = json.loads(cache.read_text())
+        sonnet = next(
+            m
+            for m in listing["catalog"]["config"]["models"]
+            if m["id"] == "claude-sonnet-5-5"
+        )
+        sonnet["thinking"]["effort_options"] = [{"id": "medium"}]
+        cache.write_text(json.dumps(listing))
+        self.assertEqual(
+            subject.resolve_route("drafter", "claude-code", catalogue=cache)[
+                "arguments"
+            ],
+            {"model": "claude-sonnet-5-5", "effort": "medium"},
+        )
+        record = copy.deepcopy(self.record)
+        r = record["drafter"]["resolution"]
+        r["resolved"]["effort"] = r["arguments"]["effort"] = "low"
+        self.assertEqual(
+            self.errors(record),
+            "REPORT_DRAFTER_CALIBRATION: model/effort does not resolve to the declared rung",
+        )
+
     def test_report_author_requires_both_mechanical_gates_before_signing(self):
         for args in (
             ["init", "-q"],

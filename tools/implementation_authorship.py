@@ -132,12 +132,21 @@ def resolve_route(
     reason = re.search(r"^\*\*Report drafter reason:\*\* (.+)$", contract, re.M)
     if alternative and reason is None:
         raise AuthorshipError("REPORT_DRAFTER_CALIBRATION: missing operator reason")
+    pair = None
+    if alternative:
+        # This scoped operator choice does not alter the ordinary card alternative.
+        arm = _drafter_arm(contract)
+        model, effort = claude_models.resolve(
+            arm.model, arm.effort, claude_models.capture(catalogue, probes)
+        )
+        pair = f"{model}:{effort}"
     result = routes.resolve_cardless_rung(
         contract,
         task_class=ROLES[role],
         runtime=runtime,
         selectors="model,effort",
         alternative=alternative,
+        operator_pair=pair,
         reason=reason[1] if alternative and reason else None,
         catalogue=catalogue,
         claude_probes=probes,
@@ -145,6 +154,18 @@ def resolve_route(
     if runtime == "codex" and catalogue is not None:
         result["catalogue"] = json.loads(catalogue.read_text())
     return result
+
+
+def _drafter_arm(contract: str) -> routes.ClaudeArm:
+    arms = routes.advisory_claude_column(contract).get("economy", ((),))[0]
+    efforts = re.findall(
+        r"^\| `economy` \| [^|\n]*report drafter effort `([^`]+)`",
+        contract,
+        re.M,
+    )
+    if len(arms) < 2 or arms[1] is None or len(efforts) != 1:
+        raise AuthorshipError("REPORT_DRAFTER_CALIBRATION: missing report-only effort")
+    return routes.ClaudeArm(arms[1].model, (efforts[0],))
 
 
 def _validate_author(
@@ -212,7 +233,7 @@ def _validate_author(
             PROFILE_WORDS.index(profile)
         ]
         if role == "drafter":
-            arms = arms[1:2]
+            arms = (_drafter_arm(contract),)
             reason = re.search(r"^\*\*Report drafter reason:\*\* (.+)$", contract, re.M)
             if (
                 r.get("alternative") is not True

@@ -88,8 +88,8 @@ for role handoffs, evidence completeness and current-launch inputs.
 ## Implementation report authorship
 
 The evidence-only drafter assembles a complete draft from durable wave/workstream records,
-integrator readings, gate logs and Git. Identities, outcomes and deviations remain proposals. Use the calibrated economy
-alternative and recorded reason below. Then pass `round_close.py preflight` and
+integrator readings, gate logs and Git. Identities, outcomes and deviations remain proposals. Use the calibrated drafter effort
+and recorded reason below. Then pass `round_close.py preflight` and
 `finding_guard.py check`. A short, fresh final synthesis/integration signer checks cited evidence,
 corrects transcription and decides outcomes, deviations, warnings and Handoff State, at its
 runtime judgment floor.
@@ -906,7 +906,7 @@ models and unmeasured efforts are named refusals, including under overrides.
 |---|---|---|
 | `high` | Opus 5.5 at `max` ($4/$20; `claude-opus-5-5`) or Fable 5.1 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (6.1; `default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
 | `standard` | Sonnet 5.5 at `xhigh` (`claude-sonnet-5-5`; `default`; $2/$10) → Opus 5.5 at `xhigh` (`promoted`) | Luna at its strongest accepted effort (`max` measured; `default`; $0.10/$0.50) → Sol at its strongest accepted effort (6.1; `promoted`; $2/$10) |
-| `economy` | Haiku 5.5 at `low` (`claude-haiku-5-5`) or Sonnet 5.5 at `medium` (`claude-sonnet-5-5`; report drafter) | Luna at its strongest accepted effort (`max` measured; $0.10/$0.50) |
+| `economy` | Haiku 5.5 at `low` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`) | Luna at its strongest accepted effort (`max` measured; $0.10/$0.50) |
 
 **Report drafter reason:** Mateusz, 2026-10-08 chose Sonnet medium: Haiku launchers returned early; Haiku 5.5 ignored exact-output instructions. Summary, guide#IMPL references, Card walk, Probe verdicts and repair fields need reliable transcription.
 
