@@ -4131,6 +4131,21 @@ class ImplementationAuthorshipBindingTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_a_binary_document_under_docs_does_not_break_the_authorship_sweep(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            BoundDispatchReportTests.report_fixture(root)
+            document = root / "docs" / "invoice.pdf"
+            document.parent.mkdir(parents=True)
+            document.write_bytes(b"%PDF\xff\xfebinary invoice")
+            _test_git(root, "add", "docs/invoice.pdf")
+            _test_git(root, "commit", "-qm", "binary document")
+
+            self.assertEqual(implementation_authorship_subjects(root=root), [])
+
 
 class BoundDispatchReportTests(unittest.TestCase):
     @staticmethod
@@ -4220,6 +4235,33 @@ class BoundDispatchReportTests(unittest.TestCase):
                 self.assertEqual(post, [(record, text)])
                 self.assertEqual(
                     bound_dispatch_report_errors(record, text, root=root), []
+                )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_binary_document_under_docs_does_not_break_the_corpus_sweep(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            boundary, _, _ = self.report_fixture(root)
+            document = root / "docs" / "invoice.pdf"
+            document.parent.mkdir(parents=True)
+            document.write_bytes(b"%PDF\xff\xfebinary invoice")
+            _test_git(root, "add", "docs/invoice.pdf")
+            _test_git(root, "commit", "-qm", "binary document")
+
+            self.assertEqual(
+                bound_dispatch_report_corpus(root=root, boundary=boundary),
+                ([], []),
+            )
+
+            markdown = root / "docs" / "audits" / "binary.md"
+            markdown.parent.mkdir(parents=True)
+            markdown.write_bytes(b"\xff\xfe")
+            _test_git(root, "add", "docs/audits/binary.md")
+            with self.assertRaisesRegex(AssertionError, "staged report is not UTF-8"):
+                indexed_report_inventory(
+                    prefix="docs/", role=None, subtree="docs", root=root
                 )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)

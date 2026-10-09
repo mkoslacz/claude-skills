@@ -275,6 +275,89 @@ class SourceMetricTests(unittest.TestCase):
             {"lines": 3, "start": 2, "end": 4}, metrics["longest_comment_block"]
         )
 
+    def test_php_docblocks_are_comments_and_attributes_are_code(self) -> None:
+        payload = (
+            b"<?php\n"
+            b"/**\n"
+            b" * Lists items.\n"
+            b" */\n"
+            b"#[Route('/items/*')]\n"
+            b"public function index(): void {}\n"
+            b"# legacy route comment\n"
+            b"// route note\n"
+        )
+        metrics = rev.source_metrics(payload, "Controller.php")
+        self.assertEqual("line-prefix-approximation", metrics["parser"])
+        self.assertEqual(5, metrics["comment_lines"])
+        self.assertEqual(3, metrics["code_lines"])
+        self.assertEqual(
+            {"lines": 3, "start": 2, "end": 4}, metrics["longest_comment_block"]
+        )
+
+
+class PhpSourceTests(FixtureCase):
+    def test_a_changed_php_file_is_changed_source_and_admits_its_comment_decision(
+        self,
+    ) -> None:
+        path = self.root / "src" / "Controller.php"
+        path.parent.mkdir()
+        path.write_text(
+            "<?php\n"
+            "/**\n"
+            " * Lists items.\n"
+            " */\n"
+            "#[Route('/items/*')]\n"
+            "public function index(): void {}\n"
+            "# legacy route comment\n",
+            encoding="utf-8",
+        )
+        head = _commit(self.root, "add PHP source")
+        measurement = rev.measure(self.root, self.head, head)
+        changed = {str(row["path"]): row for row in measurement["changed_source"]}
+        self.assertIn("src/Controller.php", changed)
+        metrics = changed["src/Controller.php"]["metrics"]
+        block = metrics["longest_comment_block"]
+        record = {
+            "schema": rev.RECORD_SCHEMA,
+            "measurement": measurement,
+            "judgments": [
+                {
+                    "rule": "Think Before Coding",
+                    "subject": "src/Controller.php route behavior",
+                    "decision": "pass",
+                    "evidence": "The route comment in src/Controller.php states its intent.",
+                },
+                {
+                    "rule": "Simplicity First",
+                    "subject": "src/Controller.php route attribute",
+                    "decision": "pass",
+                    "evidence": "The attribute in src/Controller.php adds no abstraction.",
+                },
+                {
+                    "rule": "Surgical Changes",
+                    "subject": "src/Controller.php handler",
+                    "decision": "pass",
+                    "evidence": "The diff changes only src/Controller.php in this fixture.",
+                },
+                {
+                    "rule": "Goal-Driven Execution",
+                    "subject": "src/Controller.php measured comment block",
+                    "decision": "pass",
+                    "evidence": "The comment decision binds to the measured block in src/Controller.php.",
+                },
+            ],
+            "comment_decisions": [
+                {
+                    "path": "src/Controller.php",
+                    "start": block["start"],
+                    "lines": block["lines"],
+                    "judgment": "legitimate-why",
+                    "decision": "Keep the block: it explains the route handler's purpose.",
+                }
+            ],
+        }
+        rev.validate_record(record, self.root)
+
     def test_unparseable_python_refuses_rather_than_guessing(self) -> None:
         with self.assertRaises(rev.ReviewEvidenceError):
             rev.source_metrics(b"def broken(:\n", "broken.py")

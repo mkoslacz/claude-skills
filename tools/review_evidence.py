@@ -38,6 +38,7 @@ SOURCE_SUFFIXES = frozenset(
         ".js",
         ".jsx",
         ".mjs",
+        ".php",
         ".py",
         ".rb",
         ".rs",
@@ -201,7 +202,7 @@ def _python_metrics(payload: bytes) -> tuple[set[int], set[int]]:
 
 
 def _approximate_metrics(
-    payload: bytes, *, hash_comments: bool
+    payload: bytes, *, hash_comments: bool, php_hash_comments: bool = False
 ) -> tuple[set[int], set[int]]:
     """Line-prefix approximation, labelled as such by the caller.
 
@@ -211,7 +212,8 @@ def _approximate_metrics(
     file (measured on the round-29 diff: ``brain-memory/setup/setup.sh`` read as
     489 comment lines of 552). A C-family language counts ``//`` lines and
     ``/* … */`` spans; a leading ``*`` is a continuation only inside a span, and
-    a preprocessor ``#`` line is code.
+    a preprocessor ``#`` line is code. PHP adds ``#`` line comments while keeping
+    ``#[`` attributes as code.
     """
 
     comments: set[int] = set()
@@ -224,10 +226,22 @@ def _approximate_metrics(
         if hash_comments:
             is_comment = line.startswith("#")
         else:
+            php_hash_comment = (
+                php_hash_comments and line.startswith("#") and not line.startswith("#[")
+            )
+            php_attribute = php_hash_comments and line.startswith("#[")
             is_comment = inside_block or line.startswith(("//", "/*"))
             if inside_block and line.startswith("*"):
                 is_comment = True
-            if "/*" in line and not line.startswith("//") and not inside_block:
+            if php_hash_comment:
+                is_comment = True
+            if (
+                not php_hash_comment
+                and not php_attribute
+                and "/*" in line
+                and not line.startswith("//")
+                and not inside_block
+            ):
                 is_comment = True
                 inside_block = "*/" not in line[line.index("/*") + 2 :]
             elif inside_block and "*/" in line:
@@ -246,7 +260,9 @@ def source_metrics(payload: bytes, path: str) -> dict[str, Any]:
         parser = "python-tokenize"
     else:
         comments, code = _approximate_metrics(
-            payload, hash_comments=suffix in HASH_COMMENT_SUFFIXES
+            payload,
+            hash_comments=suffix in HASH_COMMENT_SUFFIXES,
+            php_hash_comments=suffix == ".php",
         )
         parser = "line-prefix-approximation"
     size, start, end = _longest_block(comments)

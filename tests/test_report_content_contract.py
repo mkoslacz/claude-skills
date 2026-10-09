@@ -891,7 +891,9 @@ def indexed_report_inventory(
     subjects = sorted(
         path
         for path in head_paths | set(entries)
-        if path.startswith(prefix) and (role is None or role.search(path))
+        if path.startswith(prefix)
+        and PurePosixPath(path).suffix == ".md"
+        and (role is None or role.search(path))
     )
 
     snapshot = _indexed_text_snapshot(str(root.resolve()), tuple(subjects), staged)
@@ -8580,6 +8582,16 @@ def staged_failure_register_errors(*, root: Path = ROOT) -> list[str]:
     if staged is None:
         return ["failure-register index entries cannot be read"]
     entries = parse_index_entries(staged)
+    absent = next(
+        (
+            path
+            for path in subjects
+            if not any(entry.stage == 0 for entry in entries.get(path, []))
+        ),
+        None,
+    )
+    if absent is not None:
+        return [f"{absent} has no stage-0 entry in {root.resolve()}"]
     try:
         selected = [entries[path][0] for path in subjects]
         if any(
@@ -8593,7 +8605,7 @@ def staged_failure_register_errors(*, root: Path = ROOT) -> list[str]:
             )
         blobs = git_blob_batch(tuple(entry.oid for entry in selected), root=root)
         indexed = indexed_report_texts(subjects, entries, blobs.__getitem__)
-    except (AssertionError, IndexError, KeyError) as error:
+    except (AssertionError, IndexError) as error:
         return [str(error)]
     errors: list[str] = []
     for path in subjects:
@@ -9418,7 +9430,59 @@ class FailureRegisterImpossibilityEvidenceTests(unittest.TestCase):
         # This is the gate-connected entry point. The dispatcher binds staged paths;
         # an ordinary whole-tree run has no staged subject and therefore audits no
         # immutable historical row.
-        self.assertEqual(staged_failure_register_errors(), [])
+        target = Path(os.environ.get("LIFECYCLE_GATE_TARGET_ROOT", str(ROOT))).resolve()
+        self.assertEqual(staged_failure_register_errors(root=target), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_gate_entry_point_reads_the_bound_target_root(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            _init_test_git_repository(root)
+            record = (
+                "docs/cycle-state/review-cycle-delivery-fixture-failures-"
+                "20990101-0000.md"
+            )
+            path = root / record
+            path.parent.mkdir(parents=True)
+            baseline = (
+                "| # | Guard | Property | Reading | Against |\n"
+                "|---|---|---|---|---|\n"
+                "| F-130 | guard | property | ordinary observation | commit |\n"
+            )
+            path.write_text(baseline, encoding="utf-8")
+            _test_git(root, "add", record)
+            _test_git(root, "commit", "-qm", "register")
+            path.write_text(
+                baseline
+                + "| F-131 | guard | property | another ordinary observation | commit |\n",
+                encoding="utf-8",
+            )
+            _test_git(root, "add", record)
+            environment = {
+                "LIFECYCLE_GATE_TARGET_ROOT": str(root),
+                STAGED_SUBJECT_ENVIRONMENT: json.dumps([record]),
+            }
+            with patch.dict(os.environ, environment):
+                target = Path(os.environ["LIFECYCLE_GATE_TARGET_ROOT"]).resolve()
+                self.assertEqual(staged_failure_register_errors(root=target), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_register_absent_from_the_target_index_is_refused_by_name(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            _init_test_git_repository(root)
+            record = (
+                "docs/cycle-state/review-cycle-delivery-fixture-failures-"
+                "20990101-0000.md"
+            )
+            environment = {STAGED_SUBJECT_ENVIRONMENT: json.dumps([record])}
+            with patch.dict(os.environ, environment):
+                self.assertEqual(
+                    staged_failure_register_errors(root=root),
+                    [f"{record} has no stage-0 entry in {root}"],
+                )
 
 
 class DeviationGuideClaimTests(unittest.TestCase):
