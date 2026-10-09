@@ -180,9 +180,7 @@ def _operator_decision_gate(
             f"terminal owner: transfer decision {reference} was committed after expected_base"
         ) from error
 
-    def parse_register(
-        value: bytes,
-    ) -> tuple[str, dict[str, Any], bytes, int]:
+    def parse_register(value: bytes) -> tuple[str, dict[str, Any], bytes] | None:
         try:
             text = value.decode("utf-8")
         except UnicodeDecodeError as error:
@@ -190,44 +188,25 @@ def _operator_decision_gate(
                 f"terminal owner: transfer decision register {path} is not UTF-8"
             ) from error
         rows = round_evidence._register_entries(text, entry)
-        row_lines = [
-            (number, line)
-            for number, line in enumerate(value.splitlines(keepends=True), 1)
-            if re.match(rb"^\|\s*" + re.escape(entry.encode()) + rb"\s*\|", line)
-        ]
-        if len(rows) != 1 or len(row_lines) != 1:
-            raise ValueError(
-                f"terminal owner: transfer decision {reference} needs one exact register row"
-            )
-        return text, rows[0], row_lines[0][1], row_lines[0][0]
+        # The bound bytes are the checked row's own source line, never a raw-text
+        # look-alike such as a fenced quotation of the row.
+        if len(rows) != 1 or rows[0]["#"].map is None:
+            return None
+        return text, rows[0], value.splitlines(keepends=True)[rows[0]["#"].map[0]]
 
-    text, row, row_bytes, _ = parse_register(blob)
-    base_text, _, base_row_bytes, base_row_number = parse_register(base_blob)
-    if row_bytes != base_row_bytes:
+    current = parse_register(blob)
+    if current is None:
+        raise ValueError(
+            f"terminal owner: transfer decision {reference} needs one exact register row"
+        )
+    text, row, row_bytes = current
+    # Present and unchanged at expected_base is committed before the run it stops.
+    based = parse_register(base_blob)
+    if based is None or based[2] != row_bytes:
         raise ValueError(
             f"terminal owner: transfer decision {reference} was committed after expected_base"
         )
-    origin = (
-        round_close.git(
-            root,
-            "terminal/decision-origin",
-            "blame",
-            "--line-porcelain",
-            "-L",
-            f"{base_row_number},{base_row_number}",
-            expected_base,
-            "--",
-            path,
-        )
-        .split(maxsplit=1)[0]
-        .removeprefix("^")
-    )
-    if origin == expected_base or not round_close._is_ancestor(
-        root, origin, expected_base
-    ):
-        raise ValueError(
-            f"terminal owner: transfer decision {reference} was committed at or after expected_base"
-        )
+    base_text = based[0]
     package = machine.terminal_package_context
     for register_text in (text, base_text):
         fields = {
@@ -300,13 +279,10 @@ def _operator_decision_gate(
             f"missing {', '.join(missing) or 'none'}; extra {', '.join(extra) or 'none'}"
         )
     destination_cell = row.get("Destination")
-    destinations = (
-        round_evidence._code_spans(destination_cell)
-        if destination_cell is not None
-        else []
-    )
+    destinations = round_evidence._code_spans(destination_cell)
     if (
-        len(destinations) != 1
+        destination_cell is None
+        or len(destinations) != 1
         or destination_cell.content.strip() != f"`{destinations[0]}`"
         or Path(destinations[0]).is_absolute()
         or ".." in Path(destinations[0]).parts
@@ -317,12 +293,24 @@ def _operator_decision_gate(
             destinations[0],
         )
         is None
-        or destinations[0] in {package.goal_doc, package.first_guide, path}
     ):
         raise ValueError(
             f"terminal owner: transfer decision {reference} needs one repository-relative destination"
         )
     destination = destinations[0]
+    own_artifacts = {
+        round_close.canonical_ref(value)
+        for value in (
+            *_source_paths(root, machine, summary, spec),
+            path,
+            package.parent_cycle,
+        )
+    }
+    if round_close.canonical_ref(destination) in own_artifacts:
+        raise ValueError(
+            f"terminal owner: transfer decision {reference} must move the work to another cycle; "
+            f"{destination} is this cycle's own artifact"
+        )
     proof = {
         "schema": gate["schema"],
         "decision_register": {
@@ -1317,12 +1305,18 @@ def _launch_claude(
     binary = shutil.which("claude")
     if binary is None:
         raise ValueError("terminal owner: Claude Code runtime is unavailable")
+    # Every claude child starts without the session's effort overrides.
+    environment = dict(os.environ)
+    environment.pop("CLAUDECODE", None)
+    environment.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
+    environment.pop("CLAUDE_EFFORT", None)
     version = subprocess.run(
         [binary, "--version"],
         capture_output=True,
         text=True,
         check=True,
         timeout=CLAUDE_START_BOUND_SECONDS,
+        env=environment,
     ).stdout.strip()
     root = Path(metadata["terminal_owner"]["root"]).resolve()
     session = str(uuid.uuid4())
@@ -1372,10 +1366,6 @@ def _launch_claude(
     )
     # stdin is a retained file, stdout/stderr are retained files, and the child
     # has its own process session: an expired wait never kills/relaunches it.
-    environment = dict(os.environ)
-    environment.pop("CLAUDECODE", None)
-    environment.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
-    environment.pop("CLAUDE_EFFORT", None)
     environment["CLAUDE_CODE_SHELL"] = "/bin/bash"
     environment["CLAUDE_CODE_TMPDIR"] = envelope["runtime_scratch"]
     environment["TMPDIR"] = envelope["runtime_scratch"]
@@ -1890,7 +1880,7 @@ def collect(context: Path) -> dict[str, Any]:
         if not isinstance(adjudication, dict):
             valid_adjudication = False
         elif gate.get("schema") == "consumed-measurement-authorization-v1":
-            valid_adjudication = (
+            valid_adjudication = bool(
                 set(adjudication)
                 == {
                     "authorization_is_single_use",
@@ -1908,7 +1898,7 @@ def collect(context: Path) -> dict[str, Any]:
                 and adjudication["reason"].strip()
             )
         elif gate.get("schema") == "committed-operator-decision-v1":
-            valid_adjudication = (
+            valid_adjudication = bool(
                 set(adjudication)
                 == {
                     "dirty_cards_match",

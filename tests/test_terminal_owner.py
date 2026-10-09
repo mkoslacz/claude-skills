@@ -337,6 +337,8 @@ class TerminalOwnerTests(unittest.TestCase):
         binary.write_text(
             f"#!{sys.executable}\n"
             + """import json, os, pathlib, re, shlex, subprocess, sys, time
+assert "CLAUDE_CODE_EFFORT_LEVEL" not in os.environ
+assert "CLAUDE_EFFORT" not in os.environ
 if "--version" in sys.argv:
     print("2.1.280 (Claude Code protocol fixture)")
     raise SystemExit(0)
@@ -363,8 +365,6 @@ assert not settings["filesystem"]["disabled"]
 assert settings["filesystem"]["denyRead"] == ["/"]
 assert settings["filesystem"]["allowWrite"] == [envelope["envelope"]["runtime_scratch"], "/dev/null"]
 assert os.environ["CLAUDE_CODE_TMPDIR"] == envelope["envelope"]["runtime_scratch"]
-assert "CLAUDE_CODE_EFFORT_LEVEL" not in os.environ
-assert "CLAUDE_EFFORT" not in os.environ
 assert settings["network"]["deniedDomains"] == ["*"]
 assert all("Bash(" + command + ")" in args for command in commands.values())
 text = pathlib.Path(os.environ["TERMINAL_FIXTURE_RESULT"]).read_text()
@@ -2416,6 +2416,7 @@ class TerminalOwnerOperatorDecisionTests(unittest.TestCase):
         cards: list[str] | None = None,
         refs: list[str] | None = None,
         destination: str = DESTINATION,
+        status: str = "answered 2026-10-09",
     ) -> None:
         cards = self.dirty_cards if cards is None else cards
         refs = self.target_open_refs if refs is None else refs
@@ -2431,20 +2432,20 @@ class TerminalOwnerOperatorDecisionTests(unittest.TestCase):
             "**Parent cycle:** `none — standalone goal`\n\n"
             "| # | Gate / card ref | The exact question | Conservative default held while unanswered | Re-test command | Transfer cards | Target-open refs | Destination | Status |\n"
             "|---|---|---|---|---|---|---|---|---|\n"
-            f"| D-01 | transfer of dirty work | Move the replayed dirty work to the follow-up cycle? | Leave it in this cycle | `none` | {card_cell} | {ref_cell} | `{destination}` | answered 2026-10-09 |\n"
+            f"| D-01 | transfer of dirty work | Move the replayed dirty work to the follow-up cycle? | Leave it in this cycle | `none` | {card_cell} | {ref_cell} | `{destination}` | {status} |\n"
         )
         path = self.root / self.DECISION
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
-    def _set_gate(self) -> None:
+    def _set_gate(self, entry: str = "D-01") -> None:
         path = self.root / self.DECISION
         data = json.loads(self.context.read_text())
         data["terminal_owner"]["operator_gate"] = {
             "schema": "committed-operator-decision-v1",
             "decision": {
                 "path": self.DECISION,
-                "entry": "D-01",
+                "entry": entry,
                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             },
         }
@@ -2490,12 +2491,21 @@ class TerminalOwnerOperatorDecisionTests(unittest.TestCase):
         metadata = json.loads(self.context.read_text())
         proof = metadata["protected_dispatch"]["envelope"]["operator_gate_evidence"]
         self.assertIn(self.DECISION, metadata["protected_dispatch"]["source_paths"])
-        self.assertIn("decision_row", proof)
-        self.assertIn(
-            proof["decision_row"].rstrip("\n"),
-            metadata["protected_dispatch"]["instruction"],
+        register = (self.root / self.DECISION).read_text().splitlines(keepends=True)
+        self.assertEqual(
+            [line for line in register if line.startswith("| D-01 |")],
+            [proof["decision_row"]],
         )
-        self.assertIn("## Operator gate evidence", self.output.read_text())
+        evidence = round_close.canonical_json(proof)
+        self.assertEqual(
+            1, metadata["protected_dispatch"]["instruction"].count(evidence)
+        )
+        self.assertEqual(
+            1,
+            self.output.read_text().count(
+                "\n\n## Operator gate evidence\n\n```json\n" + evidence + "```\n"
+            ),
+        )
 
     def test_a_transfer_decision_must_name_exactly_the_replayed_dirty_cards(
         self,
@@ -2542,16 +2552,148 @@ class TerminalOwnerOperatorDecisionTests(unittest.TestCase):
         ):
             subject._subject(metadata)
 
-    def test_a_transfer_decision_committed_at_expected_base_is_refused_by_name(
+    def test_a_transfer_decision_committed_at_expected_base_is_admitted(
         self,
     ) -> None:
         metadata = json.loads(self.context.read_text())
         metadata["terminal_owner"]["expected_base"] = self.row_commit
+        machine, summary = subject._subject(metadata)
+        self.assertEqual(
+            ("blocked", "material decision", self.row_commit),
+            (
+                machine.phase.value,
+                str(machine.terminal_reason),
+                summary["operator_gate_evidence"]["expected_base"],
+            ),
+        )
+
+    def test_a_transfer_row_added_after_expected_base_is_refused_by_name(
+        self,
+    ) -> None:
+        path = self.root / self.DECISION
+        text = path.read_text()
+        row = next(
+            line
+            for line in text.splitlines(keepends=True)
+            if line.startswith("| D-01 |")
+        )
+        path.write_text(text + row.replace("| D-01 |", "| D-02 |", 1))
+        self.fixture.commit()
+        self._set_gate("D-02")
+        metadata = json.loads(self.context.read_text())
         with self.assertRaisesRegex(
-            ValueError,
-            "transfer decision .* was committed at or after expected_base",
+            ValueError, "transfer decision .*#D-02 was committed after expected_base"
         ):
             subject._subject(metadata)
+
+    def test_the_bound_row_is_the_checked_row_never_a_fenced_copy(self) -> None:
+        path = self.root / self.DECISION
+        lines = [
+            f"> {line}" if line.startswith("|") else line
+            for line in path.read_text().splitlines(keepends=True)
+        ]
+        path.write_text(
+            "".join(lines)
+            + "\n```text\n| D-01 | quoted copy: keep every card in this cycle | declined |\n```\n"
+        )
+        self._commit_decision_before_base("fenced-copy-capture.md")
+        _, summary = subject._subject(json.loads(self.context.read_text()))
+        self.assertEqual(
+            [line for line in lines if line.startswith("> | D-01 |")],
+            [summary["operator_gate_evidence"]["decision_row"]],
+        )
+
+    def test_an_unanswered_transfer_decision_is_refused_by_name(self) -> None:
+        self._write_decision_register(status="open")
+        self._commit_decision_before_base("unanswered-capture.md")
+        with self.assertRaisesRegex(
+            ValueError, "transfer decision .* is not an answered row"
+        ):
+            subject._subject(json.loads(self.context.read_text()))
+
+    def test_a_transfer_decision_of_another_goal_package_is_refused_by_name(
+        self,
+    ) -> None:
+        path = self.root / self.DECISION
+        original = path.read_text().splitlines(keepends=True)
+        for index, (field, value) in enumerate(
+            (
+                ("Goal doc", "docs/impl-guides/another-guide-goal.md"),
+                ("First guide", "docs/impl-guides/another-guide.md"),
+                ("Parent cycle", "docs/impl-guides/another-cycle.md"),
+            )
+        ):
+            with self.subTest(field=field):
+                path.write_text(
+                    "".join(
+                        f"**{field}:** `{value}`\n"
+                        if line.startswith(f"**{field}:**")
+                        else line
+                        for line in original
+                    )
+                )
+                self._commit_decision_before_base(f"package-{index}-capture.md")
+                with self.assertRaisesRegex(
+                    ValueError, "transfer decision .* is not in this Goal package"
+                ):
+                    subject._subject(json.loads(self.context.read_text()))
+
+    def test_a_transfer_destination_must_be_another_cycles_markdown_path(
+        self,
+    ) -> None:
+        own = "must move the work to another cycle; .* is this cycle's own artifact"
+        for index, (destination, refusal) in enumerate(
+            (
+                (self.fixture.fixture.SOURCE, own),
+                (self.fixture.verification, own),
+                ("/tmp/elsewhere.md", "needs one repository-relative destination"),
+            )
+        ):
+            with self.subTest(destination=destination):
+                self._write_decision_register(destination=destination)
+                self._commit_decision_before_base(f"destination-{index}-capture.md")
+                with self.assertRaisesRegex(ValueError, refusal):
+                    subject._subject(json.loads(self.context.read_text()))
+
+    def test_a_contradictory_transfer_adjudication_cannot_publish(self) -> None:
+        self._set_owner_adjudication()
+        self.result["operator_gate"]["dirty_cards_match"] = False
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual(
+            (
+                1,
+                [],
+                "round close blocked: terminal owner: missing or contradictory "
+                "independent operator gate adjudication\n",
+            ),
+            (status, lines, errors),
+        )
+        self.assertFalse(self.output.exists())
+
+    def test_a_transfer_decision_below_the_round_bound_attests_material_decision(
+        self,
+    ) -> None:
+        goal = self.root / "docs/impl-guides/first-guide-goal.md"
+        goal.write_text(
+            goal.read_text().replace("**Round bound:** 4", "**Round bound:** 10")
+        )
+        self.fixture.commit()
+        self.refresh_head()
+        self._set_gate()
+        self._set_owner_adjudication()
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual((0, ""), (status, errors))
+        result = json.loads(lines[0])
+        self.assertEqual(
+            ("blocked", "material decision", False, 4, 10),
+            (
+                result["state"],
+                result["stop_reason"],
+                result["product_success"],
+                result["spent_rounds"],
+                result["round_bound"],
+            ),
+        )
 
 
 if __name__ == "__main__":
