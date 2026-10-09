@@ -14,3 +14,4 @@
 | docs/impl-guides/operator-findings-20261009-1122-toolkit-defect-repair-impl-guide-20261009-1137.md | initial | 1 | 0 | planned | 2 | Agent 3 | attempt1-wave2 | launch:e2d500aa15b6f9f563efabe26a26c82b054ea61007719acf555d88b216b96834 |
 | docs/impl-guides/operator-findings-20261009-1122-toolkit-defect-repair-impl-guide-20261009-1137.md | initial | 1 | 0 | planned | 3 | Agent 4,Agent 5 | attempt1-wave3 | launch:ff7404d0d884b252398e96769f3383d88e8bf6fcdf907338aa247a7117465046 |
 | docs/impl-guides/operator-findings-20261009-1122-toolkit-defect-repair-impl-guide-20261009-1137.md | initial | 1 | 0 | planned | 4 | Agent 6,Agent 7 | attempt1-wave4 | launch:731271b9542c13594ad42080be4b70891fb34b2aa918558c25cf8c13ca765687 |
+| docs/impl-guides/operator-findings-20261009-1122-toolkit-defect-repair-impl-guide-20261009-1137.md | initial | 1 | 0 | planned | 5 | Agent 8 | attempt1-wave5 | launch:ec66d7763f5efc63465c910113240396c8969098994483dc2a90c430af6ce761 |
