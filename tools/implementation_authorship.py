@@ -175,7 +175,12 @@ def _git_text(root: Path, *args: str) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
-def _report_contract(root: Path, artifact_path: str) -> str:
+def _report_contract(root: Path, artifact_path: str, live: str) -> str:
+    """The contract at the commit that added a committed report.
+
+    A target whose history carries no contract (a consumer repository) records
+    no toolkit contract that admitted the report, so it is read against ``live``.
+    """
     added = _git_text(
         root, "log", "--diff-filter=A", "--format=%H", "--", artifact_path
     )
@@ -185,17 +190,17 @@ def _report_contract(root: Path, artifact_path: str) -> str:
         if commit
         else None
     )
-    if contract is None:
-        raise AuthorshipError(
-            "REPORT_AUTHORSHIP_CALIBRATION: committed report has no introducing contract"
-        )
-    return contract
+    return live if contract is None else contract
 
 
 def _authorship_subject(
     text: str, root: Path | None, artifact_path: str | None
-) -> tuple[str, str, bool]:
-    """Use a report's introducing contract, or its committed predecessor's bytes."""
+) -> tuple[str, str, bool, bool]:
+    """Use a report's introducing contract, or its committed predecessor's bytes.
+
+    Returns the subject, its contract, whether it is an exempt legacy
+    predecessor, and whether its authorship is committed history.
+    """
     target_contract = root / "references/runtime-execution.md" if root else None
     live_contract = (
         target_contract.read_text(encoding="utf-8")
@@ -203,7 +208,7 @@ def _authorship_subject(
         else routes.read_runtime_contract()
     )
     if root is None or artifact_path is None:
-        return text, live_contract, False
+        return text, live_contract, False, False
     path = Path(artifact_path)
     if path.is_absolute() or ".." in path.parts or not artifact_path:
         raise AuthorshipError("REPORT_AUTHORSHIP_CALIBRATION: invalid artifact path")
@@ -217,12 +222,14 @@ def _authorship_subject(
             prior_path = prior.as_posix()
             old = _git_text(root, "show", f"HEAD:{prior_path}")
             if old is not None and round_close.head_correction(old, text):
-                contract = _report_contract(root, prior_path)
-                return old, contract, not _sections(old, HEADING)
+                if not _sections(old, HEADING):
+                    return old, live_contract, True, True
+                contract = _report_contract(root, prior_path, live_contract)
+                return old, contract, False, True
     committed = _git_text(root, "show", f"HEAD:{relative}")
     if committed == text:
-        return text, _report_contract(root, relative), False
-    return text, live_contract, False
+        return text, _report_contract(root, relative, live_contract), False, True
+    return text, live_contract, False, False
 
 
 def _signer_placement(
@@ -482,11 +489,14 @@ def errors(
     artifact_path: str | None = None,
 ) -> list[str]:
     try:
-        subject, contract, legacy_successor = _authorship_subject(
+        subject, contract, legacy_successor, committed = _authorship_subject(
             text, root, artifact_path
         )
         if legacy_successor:
             return []
+        # The staged gate read committed authorship's native launch files when it
+        # admitted it; a transcript cleaned up since cannot refuse it now.
+        recheck_native = recheck_native and not committed
         record = payload(subject)
         if record is None or "drafter" not in record:
             raise AuthorshipError(

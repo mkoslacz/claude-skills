@@ -7,7 +7,7 @@ import os
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -325,24 +325,23 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             )
 
     def test_report_author_computes_the_signed_digest(self):
-        for args in (
-            ["init", "-q"],
-            ["config", "user.name", "Fixture"],
-            ["config", "user.email", "fixture@example.test"],
-            ["commit", "--allow-empty", "-qm", "base"],
-        ):
-            subprocess.run(
-                ["git", *args], cwd=self.root, check=True, capture_output=True
-            )
-        (self.root / "docs/impl-guides").mkdir(parents=True)
+        from tests.test_round_close import RoundCloseReportCommandTests
+
+        # A guide committed in its own repository, with the report template's facts.
+        fixture = RoundCloseReportCommandTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        artifact = fixture.output.relative_to(fixture.root).as_posix()
+        facts = fixture.facts()
+        rendered = round_close.render_report(fixture.template, fixture.guide, facts)
         cache = write_cache(self.root / "catalogue.json")
 
-        def cli(args):
-            output = io.StringIO()
-            with redirect_stdout(output):
-                status = round_close.main(args)
-            self.assertEqual(0, status, output.getvalue())
-            return json.loads(output.getvalue())
+        def cli(args, *, status=0):
+            output, errors = io.StringIO(), io.StringIO()
+            with redirect_stdout(output), redirect_stderr(errors):
+                observed = round_close.main(args)
+            self.assertEqual(status, observed, errors.getvalue())
+            return json.loads(output.getvalue()) if status == 0 else errors.getvalue()
 
         def launch_material(role):
             resolution = cli(
@@ -373,75 +372,106 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             )
             return resolution_path, native
 
-        def drafter_author():
-            resolution_path, native = launch_material("drafter")
+        def author(role, *signer, status=0):
+            resolution_path, native = launch_material(role)
             return cli(
                 [
                     "report-author",
                     "--role",
-                    "drafter",
+                    role,
                     "--resolution",
                     str(resolution_path),
                     "--native",
                     str(native),
                     "--root",
-                    str(self.root),
-                ]
+                    str(fixture.root),
+                    *signer,
+                ],
+                status=status,
             )
 
-        drafter = drafter_author()
-        draft = subject.embed(REPORT, drafter)
+        draft = subject.embed(rendered, author("drafter"))
         draft_path = self.root / "draft.md"
         draft_path.write_text(draft)
-        signer_resolution, signer_native = launch_material("signer")
         decisions = {
             "signer_run_id": "report-signer",
             "card_outcomes": subject.card_outcomes(draft),
         }
         decisions_path = self.root / "decisions.json"
-        decisions_path.write_text(json.dumps(decisions))
+        signer = [
+            "--draft",
+            str(draft_path),
+            "--artifact-path",
+            artifact,
+            "--decisions",
+            str(decisions_path),
+        ]
         original = round_close.run_step
 
         def gate(step, argv, **kwargs):
             if step == "report/finding-guard":
                 return "finding guard: ok"
+            if step == "report/gate":
+                return "chore: report\n" + "c" * 40
             return original(step, argv, **kwargs)
 
         with patch.object(round_close, "run_step", side_effect=gate):
-            signed_record = cli(
+            decisions_path.write_text(
+                json.dumps({**decisions, "report_sha256": "0" * 64})
+            )
+            self.assertIn(
+                "REPORT_SIGNATURE_STALE: supplied report digest differs",
+                author("signer", *signer, status=1),
+            )
+            # No hand-computed digest: the signer binds the one sign() computes.
+            decisions_path.write_text(json.dumps(decisions))
+            signed_record = author("signer", *signer)
+            facts_path = self.root / "facts.json"
+            facts_path.write_text(json.dumps({**facts, "authorship": signed_record}))
+            published = cli(
                 [
-                    "report-author",
-                    "--role",
-                    "signer",
-                    "--resolution",
-                    str(signer_resolution),
-                    "--native",
-                    str(signer_native),
+                    "report",
                     "--root",
-                    str(self.root),
-                    "--draft",
-                    str(draft_path),
-                    "--artifact-path",
-                    "docs/impl-guides/report.md",
-                    "--decisions",
-                    str(decisions_path),
+                    str(fixture.root),
+                    "--guide",
+                    str(fixture.guide),
+                    "--facts",
+                    str(facts_path),
+                    "--output",
+                    str(fixture.output),
+                    "--message-file",
+                    str(fixture.message),
+                    "--capture-base",
+                    fixture.base,
+                    "--capture-output",
+                    str(fixture.capture_output),
                 ]
             )
-        signed = subject.embed(draft, signed_record)
-        signed_payload = subject.payload(signed)
+        self.assertEqual(artifact, published["report"])
+        report = fixture.output.read_text()
+        signed_payload = subject.payload(report)
         self.assertIsNotNone(signed_payload)
         self.assertEqual(
             subject.content_digest(draft),
             signed_payload["decisions"]["report_sha256"],
         )
-        self.assertEqual(subject.errors(signed, recheck_native=True), [])
-        with self.assertRaisesRegex(subject.AuthorshipError, "REPORT_SIGNATURE_STALE"):
+        self.assertEqual(subject.errors(report, recheck_native=True), [])
+        # A supplied digest is admitted when it is the one sign() computes.
+        resigned = subject.payload(
             subject.sign(
                 draft,
                 author=signed_record["signer"],
-                decisions={**decisions, "report_sha256": "0" * 64},
+                decisions={
+                    **decisions,
+                    "report_sha256": subject.content_digest(draft),
+                },
                 admission=signed_record["admission"],
             )
+        )
+        self.assertIsNotNone(resigned)
+        self.assertEqual(
+            subject.content_digest(draft), resigned["decisions"]["report_sha256"]
+        )
 
     def test_staged_gate_reads_unsigned_index_blob_not_signed_worktree(self):
         from tests.test_report_content_contract_2 import (
@@ -519,7 +549,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         record["signer"]["resolution"].update(tier="standard", profile="promoted")
         self.assertIn("REPORT_SIGNER_BELOW_FLOOR", self.errors(record))
 
-    def _history_repository(self, root):
+    def _history_repository(self, root, *, with_contract=True):
         root.mkdir(parents=True, exist_ok=True)
         for args in (
             ["init", "-q"],
@@ -527,6 +557,8 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             ["config", "user.email", "fixture@example.test"],
         ):
             subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+        if not with_contract:
+            return None  # A consumer repository: the contract is the toolkit's.
         contract = root / "references/runtime-execution.md"
         contract.parent.mkdir(parents=True)
         contract.write_text(subject.routes.read_runtime_contract())
@@ -554,105 +586,133 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         )
 
     def test_a_head_correction_successor_keeps_its_predecessors_authorship(self):
-        history = self.root / "history"
-        self._history_repository(history)
-        legacy_path = "docs/impl-guides/legacy.md"
-        signed_path = "docs/impl-guides/signed.md"
-        successor_legacy = "docs/impl-guides/legacy-corrected.md"
-        successor_signed = "docs/impl-guides/signed-corrected.md"
-        (history / "docs/impl-guides").mkdir(parents=True)
-
-        def correction(text, old_path, new_head):
-            changed = text.replace(
-                "**Source:** `docs/impl-guides/guide.md`, `none`",
-                f"**Source:** `docs/impl-guides/guide.md`, `{new_head}`",
-            ).replace(
-                "- **Previous verification-chain head:** `none`",
-                f"- **Previous verification-chain head:** `{new_head}`",
-            )
-            return (
-                changed
-                + f"\n## Superseded report\n\nThis report supersedes `{old_path}`\n"
-            )
-
-        legacy = REPORT
-        (history / legacy_path).write_text(legacy)
-        self._history_commit(history, legacy_path, "legacy report")
-        legacy_successor = correction(legacy, legacy_path, "b" * 40)
-        self.assertEqual(
-            [],
-            subject.errors(
-                legacy_successor,
-                root=history,
-                artifact_path=successor_legacy,
-            ),
+        from tests.test_report_content_contract_2 import (
+            ImplementationAuthorshipBindingTests,
         )
 
-        signed = subject.embed(REPORT, signed_authorship(REPORT, self.root))
-        (history / signed_path).write_text(signed)
-        self._history_commit(history, signed_path, "signed report")
-        signed_successor = correction(signed, signed_path, "c" * 40)
-        self.assertEqual(
-            [],
-            subject.errors(
-                signed_successor,
-                root=history,
-                artifact_path=successor_signed,
-            ),
+        guide = "docs/impl-guides/guide.md"
+        other = "docs/impl-guides/other-verify-report-20260101-1000.md"
+        old = "docs/impl-guides/guide-impl-report-20260101-1100.md"
+        new = "docs/impl-guides/guide-impl-report-20260101-1200.md"
+        # The attempt named another guide's verification where its own head belongs.
+        wrong = (
+            REPORT.replace(", `none`", f", `{other}`")
+            .replace("chain head:** `none`", f"chain head:** `{other}`")
+            .replace("**Source:**", "**Delivery round:** 1 of 5\n**Source:**", 1)
         )
-        altered = signed_successor.replace("named test exit 0", "changed evidence")
-        self.assertIn(
-            "REPORT_SIGNATURE_STALE",
-            "; ".join(
-                subject.errors(
-                    altered,
-                    root=history,
-                    artifact_path=successor_signed,
-                )
-            ),
-        )
+
+        def staged_reader(root):
+            env = {
+                "LIFECYCLE_GATE_TARGET_ROOT": str(root),
+                "LIFECYCLE_GATE_STAGED_PATHS": json.dumps([new]),
+            }
+            with patch.dict(os.environ, env):
+                ImplementationAuthorshipBindingTests().test_new_implementation_reports_require_a_final_signer()
+
+        # A consumer repository's history carries no runtime contract.
+        for with_contract in (True, False):
+            for signed in (False, True):
+                with self.subTest(with_contract=with_contract, signed=signed):
+                    root = self.root / f"history-{with_contract}-{signed}"
+                    self._history_repository(root, with_contract=with_contract)
+                    (root / "docs/impl-guides").mkdir(parents=True)
+                    (root / guide).write_text("### IMPL-1: first\n\ntext\n")
+                    (root / other).write_text(
+                        "**Source:** `docs/impl-guides/other.md`, "
+                        "`docs/impl-guides/other-impl-report-20260101-0900.md`, "
+                        "`none`\n"
+                    )
+                    natives = self.root / f"natives-{with_contract}-{signed}"
+                    natives.mkdir()
+                    text = (
+                        subject.embed(wrong, signed_authorship(wrong, natives))
+                        if signed
+                        else wrong
+                    )
+                    (root / old).write_text(text)
+                    self._history_commit(root, "docs", "first attempt")
+                    round_close.correct_head(root=root, report=old, output=root / new)
+                    successor = (root / new).read_text()
+                    self.assertEqual(
+                        [], subject.errors(successor, root=root, artifact_path=new)
+                    )
+                    subprocess.run(["git", "add", new], cwd=root, check=True)
+                    staged_reader(root)
+                    (root / new).write_text(
+                        successor.replace("named test exit 0", "changed evidence")
+                    )
+                    subprocess.run(["git", "add", new], cwd=root, check=True)
+                    with self.assertRaisesRegex(
+                        AssertionError,
+                        "REPORT_SIGNATURE_STALE"
+                        if signed
+                        else "REPORT_DRAFTER_REQUIRED",
+                    ):
+                        staged_reader(root)
+                    # Committed authorship was read natively when it was admitted.
+                    (root / new).write_text(successor)
+                    subprocess.run(["git", "add", new], cwd=root, check=True)
+                    for native in natives.glob("*-launch.jsonl"):
+                        native.unlink()
+                    staged_reader(root)
 
     def test_a_committed_signed_report_survives_a_later_calibration_change(self):
-        history = self.root / "history"
-        contract = self._history_repository(history)
         report_path = "docs/impl-guides/committed.md"
-        (history / report_path).parent.mkdir(parents=True)
-        signed = subject.embed(REPORT, signed_authorship(REPORT, self.root))
-        (history / report_path).write_text(signed)
-        self._history_commit(history, report_path, "signed report")
-        changed = contract.read_text().replace(
-            "report drafter effort `medium`", "report drafter effort `high`"
-        )
-        self.assertNotEqual(contract.read_text(), changed)
-        contract.write_text(changed)
-        subprocess.run(
-            ["git", "add", "references/runtime-execution.md"],
-            cwd=history,
-            check=True,
-            capture_output=True,
-        )
-        subprocess.run(
-            ["git", "commit", "-qm", "calibration change"],
-            cwd=history,
-            check=True,
-            capture_output=True,
-        )
-        self.assertEqual(
-            [], subject.errors(signed, root=history, artifact_path=report_path)
-        )
-
         staged_path = "docs/impl-guides/staged-old-calibration.md"
-        (history / staged_path).write_text(signed)
-        subprocess.run(
-            ["git", "add", staged_path],
-            cwd=history,
-            check=True,
-            capture_output=True,
+        signed = subject.embed(REPORT, signed_authorship(REPORT, self.root))
+        live = subject.routes.read_runtime_contract()
+        reason = next(
+            line
+            for line in live.splitlines()
+            if line.startswith("**Report drafter reason:** ")
         )
-        self.assertIn(
-            "REPORT_DRAFTER_CALIBRATION",
-            "; ".join(subject.errors(signed, root=history, artifact_path=staged_path)),
-        )
+        edits = {
+            "calibration": (
+                live.replace(
+                    "report drafter effort `medium`", "report drafter effort `high`"
+                ),
+                "REPORT_DRAFTER_CALIBRATION",
+            ),
+            "reason": (
+                live.replace(reason, "**Report drafter reason:** Another operator."),
+                "REPORT_DRAFTER_CALIBRATION",
+            ),
+            "floor": (
+                live.replace(
+                    "| `claude-code` | `standard` | `promoted` |",
+                    "| `claude-code` | `high` | `default` |",
+                ),
+                "REPORT_SIGNER_BELOW_FLOOR",
+            ),
+        }
+        for edit, (changed, refusal) in edits.items():
+            with self.subTest(edit=edit):
+                self.assertNotEqual(live, changed)
+                history = self.root / f"history-{edit}"
+                contract = self._history_repository(history)
+                (history / report_path).parent.mkdir(parents=True)
+                (history / report_path).write_text(signed)
+                self._history_commit(history, report_path, "signed report")
+                contract.write_text(changed)
+                self._history_commit(
+                    history, "references/runtime-execution.md", f"{edit} change"
+                )
+                self.assertEqual(
+                    [], subject.errors(signed, root=history, artifact_path=report_path)
+                )
+                (history / staged_path).write_text(signed)
+                subprocess.run(
+                    ["git", "add", staged_path],
+                    cwd=history,
+                    check=True,
+                    capture_output=True,
+                )
+                self.assertIn(
+                    refusal,
+                    "; ".join(
+                        subject.errors(signed, root=history, artifact_path=staged_path)
+                    ),
+                )
 
     def test_a_signer_above_the_floor_is_admitted(self):
         record = copy.deepcopy(self.record)
