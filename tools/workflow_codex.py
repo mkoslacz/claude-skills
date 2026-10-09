@@ -592,6 +592,7 @@ def stages(
                     f"`{shlex.join([spec['interpreter'], str(toolkit / 'tools/workflow_codex.py'), 'collect', '--spec', str(spec_path)])}`; "
                     "stop on refusal. Read model, effort, exit and usage from that validated .out, never from the brief. "
                     "Re-measure every card's named tests and readings yourself, preserving exact commands, exits and observations. "
+                    f"The exact card IDs for this workstream are: {', '.join(spec['cards'])}. Use those IDs in the Card cell; do not use ranges or lists. "
                     "Commit one focused commit per card using the project's admitted commit route; split shared files by hunk. "
                     f"Each integrator-authored commit carries `Fixed-by: {model} {effort} (delegated integrator stage)`. "
                     f"Write `{prefix}.integration.md` with this table: "
@@ -976,7 +977,18 @@ def close_receipts(launch: Mapping[str, Any]) -> CloseReceipts:
 def write_close_record(run_dir: Path, receipts: Sequence[Mapping[str, Any]]) -> Path:
     """Persist close's delegated-execution record in the wave's run directory."""
     path = run_dir / CLOSE_RECORD
-    payload = {"schema": CLOSE_SCHEMA, "delegated_execution": list(receipts)}
+    partial = getattr(receipts, "partial_result", None)
+    payload = {
+        "schema": CLOSE_SCHEMA,
+        "delegated_execution": list(receipts),
+        "partial_result": partial
+        if isinstance(partial, Mapping)
+        else {
+            "status": "complete",
+            "admitted_workstreams": [row.get("workstream") for row in receipts],
+            "refusals": [],
+        },
+    }
     _publish(path, (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode())
     return path
 

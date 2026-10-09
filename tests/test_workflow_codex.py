@@ -849,6 +849,83 @@ class WorkflowCodexTests(fixtures.GitFixture):
         self.assertIn("IMPL-2", reason)
         self.assertIn(commit, reason)
 
+    def test_close_reads_a_zero_padded_integration_row_as_its_plan_card(self):
+        prepared = self.prepare()
+        agent = prepared["agents"][0]
+        _, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        commit = self.card_commit(
+            spec, "IMPL-1", "Executed-by: codex gpt-6-luna max (delegated)"
+        )
+        Path(spec["prefix"] + ".integration.md").write_text(
+            self.integration_table("IMPL-01", commit)
+        )
+        receipt = subject.close_receipts({"agents": [agent]})[0]
+        self.assertEqual(receipt["commits"][0]["card"], "IMPL-1")
+
+    def test_close_ignores_a_card_range_row_when_matching_padded_ids(self):
+        prepared = self.prepare()
+        agent = prepared["agents"][0]
+        _, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        commit = self.card_commit(
+            spec, "IMPL-1", "Executed-by: codex gpt-6-luna max (delegated)"
+        )
+        rows = [
+            f"| IMPL-01 | test | test | 0 | PASS | {commit} | {commit} |",
+            f"| IMPL-01 | reading | reading | 0 | PASS | {commit} | {commit} |",
+            "| IMPL-01..07 | test | range data | 0 | PASS | invalid | invalid |",
+        ]
+        Path(spec["prefix"] + ".integration.md").write_text(
+            "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
+            "|---|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n"
+        )
+        receipt = subject.close_receipts({"agents": [agent]})[0]
+        self.assertEqual(receipt["commits"][0]["card"], "IMPL-1")
+
+    def test_close_receipts_name_the_refused_workstream(self):
+        prepared = self.prepare()
+        agent = prepared["agents"][0]
+        _, _, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        refused = subject.close_receipts({"agents": [agent]})
+        self.assertEqual(refused, [])
+        self.assertEqual(refused.refusals[0]["workstream"], "Agent 1")
+        self.assertEqual(refused.refusals[0]["cards"], ["IMPL-1"])
+        self.assertIn("DELEGATED_REMEASUREMENT_REQUIRED", refused.refusals[0]["reason"])
+
+    def test_one_refused_workstream_keeps_its_siblings_receipts(self):
+        prepared = self.prepare()
+        for index, agent in enumerate(prepared["agents"]):
+            _, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            if index == 0:
+                card = agent["cards"][0]
+                commit = self.card_commit(
+                    spec,
+                    card,
+                    "Executed-by: codex gpt-6-luna max (delegated)",
+                )
+                Path(spec["prefix"] + ".integration.md").write_text(
+                    self.integration_table(card, commit)
+                )
+        closed = subject.close_receipts({"agents": prepared["agents"]})
+        self.assertEqual([row["workstream"] for row in closed], ["Agent 1"])
+        self.assertEqual(
+            closed.refusals,
+            [
+                {
+                    "workstream": "Agent 2",
+                    "cards": ["IMPL-2"],
+                    "reason": "DELEGATED_REMEASUREMENT_REQUIRED: integrator table is absent",
+                }
+            ],
+        )
+        close_path = subject.write_close_record(Path(prepared["run_dir"]), closed)
+        record = json.loads(close_path.read_text())
+        self.assertEqual(record["partial_result"]["status"], "partial")
+        self.assertEqual(record["partial_result"]["refusals"], closed.refusals)
+
     def test_existing_durable_run_and_altered_wrapper_inputs_are_refused(self):
         prepared = self.prepare()
         spec_path = Path(prepared["agents"][0]["workflow_executor"])
@@ -1404,6 +1481,11 @@ class WorkflowCodexTests(fixtures.GitFixture):
             {
                 "schema": subject.CLOSE_SCHEMA,
                 "delegated_execution": closed["delegated_execution"],
+                "partial_result": {
+                    "status": "complete",
+                    "admitted_workstreams": ["Agent 1", "Agent 2"],
+                    "refusals": [],
+                },
             },
         )
         self.assertEqual(
