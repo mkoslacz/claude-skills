@@ -325,7 +325,11 @@ def _transcript_rows(path: Path) -> list[dict[str, Any]]:
 
 
 def _transcript_probe(path: Path) -> dict[str, Any]:
+    from tools.launch_preconditions import claude_model
+
     rows = _transcript_rows(path)
+    # A row the harness writes itself (model `<synthetic>`, as a spend-limit
+    # notice is) observes no model, so only a canonical model's own row counts.
     returned = [
         row
         for row in rows
@@ -337,24 +341,22 @@ def _transcript_probe(path: Path) -> dict[str, Any]:
             isinstance(block, Mapping) and block.get("type") == "text"
             for block in row["message"]["content"]
         )
+        and isinstance(row["message"].get("model"), str)
+        and claude_model(row["message"]["model"]) is not None
     ]
     if not returned:
         raise ModelRefusal(
-            f"CLAUDE_PROBE_TRANSCRIPT_INVALID: {path} has no returned assistant record"
+            f"CLAUDE_PROBE_TRANSCRIPT_INVALID: {path} has no returned assistant "
+            "record of a canonical model"
         )
     record = returned[-1]
     message = record["message"]
     model = canonical(message.get("model"))
-    if "effort" not in record:
-        effort = None
-        no_effort = True
-    else:
-        effort = record["effort"]
-        no_effort = False
-        if effort is not None and (not isinstance(effort, str) or not effort):
-            raise ModelRefusal(
-                f"CLAUDE_PROBE_TRANSCRIPT_INVALID: {path} has malformed effort"
-            )
+    # The row must name its effort: an absent one measures nothing, and only a
+    # measured no_effort, which no transcript row carries, admits a null one.
+    effort = record.get("effort")
+    if not isinstance(effort, str) or not effort:
+        raise ModelRefusal(f"CLAUDE_PROBE_TRANSCRIPT_INVALID: {path} records no effort")
     timestamp = record.get("timestamp")
     if not isinstance(timestamp, str) or not timestamp:
         raise ModelRefusal(
@@ -369,51 +371,84 @@ def _transcript_probe(path: Path) -> dict[str, Any]:
         raise ModelRefusal(
             f"CLAUDE_PROBE_TRANSCRIPT_INVALID: {path} has an unreadable assistant timestamp"
         ) from error
-    result: dict[str, Any] = {
+    return {
         "model": model,
         "effort": effort,
         "observed_at": observed_at,
         "accepted": True,
-        "output": f"native transcript observed {model} effort={effort or 'none'}",
+        "output": f"native transcript observed {model} effort={effort}",
         "recorded_model": model,
         "recorded_effort": effort,
     }
-    if no_effort:
-        result["no_effort"] = True
-    return result
 
 
 def record_probes(
-    *, transcripts: Sequence[Path] = (), workflow_dir: Path | None = None
+    *,
+    transcripts: Sequence[Path] = (),
+    workflow_dir: Path | None = None,
+    skipped: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Build probe JSONL rows only from native assistant transcript fields."""
+    """Build probe JSONL rows only from native assistant transcript fields.
 
-    paths = list(transcripts)
-    if workflow_dir is not None:
-        paths.extend(sorted(workflow_dir.rglob("agent-*.jsonl"), key=str))
-    if not paths:
+    A transcript named in *transcripts* must yield a probe. One found under
+    *workflow_dir* that records no native observation — an agent that never
+    returned, or one with no canonical model's row — is left out and its
+    refusal appended to *skipped*; the directory refuses only when none does.
+    """
+
+    named = list(transcripts)
+    found = (
+        sorted(workflow_dir.rglob("agent-*.jsonl"), key=str)
+        if workflow_dir is not None
+        else []
+    )
+    if not named and not found:
         raise ModelRefusal(
             "CLAUDE_PROBE_TRANSCRIPT_REQUIRED: no transcript paths supplied"
         )
+    unusable: list[str] = []
     unique: dict[tuple[str, str | None], dict[str, Any]] = {}
-    for path in paths:
-        probe = _transcript_probe(path)
+    for path in [*named, *found]:
+        try:
+            probe = _transcript_probe(path)
+        except ModelRefusal as error:
+            if path in named:
+                raise
+            unusable.append(str(error))
+            continue
         key = (probe["model"], probe["effort"])
         if key not in unique or probe["observed_at"] > unique[key]["observed_at"]:
             unique[key] = probe
+    if skipped is not None:
+        skipped.extend(unusable)
+    if not unique:
+        raise ModelRefusal(
+            f"CLAUDE_PROBE_TRANSCRIPT_REQUIRED: no transcript under {workflow_dir} "
+            "records a native observation: " + "; ".join(unusable)
+        )
     return [
         unique[key] for key in sorted(unique, key=lambda pair: (pair[0], pair[1] or ""))
     ]
 
 
 def refresh(*, timeout: float = 45.0) -> dict[str, Any]:
-    """Refresh Claude's host catalogue using one bounded, headless canonical call."""
+    """Refresh Claude's host catalogue using one bounded, headless canonical call.
+
+    The call runs on the advisory table's economy arm, so no model identifier is
+    written here to age apart from the table.
+    """
+
+    from tools.wave_driver import TOOLKIT_ROOT, WaveDriverError, resolve_launch_pair
 
     binary = shutil.which("claude")
     if binary is None:
         raise ModelRefusal(
             "CLAUDE_MODEL_REFRESH_BINARY_MISSING: claude is not available on PATH; cache unchanged"
         )
+    try:
+        model, _effort = resolve_launch_pair("economy", "default", toolkit=TOOLKIT_ROOT)
+    except WaveDriverError as error:
+        raise ModelRefusal(f"CLAUDE_MODEL_REFRESH_FAILED: {error}") from error
     environment = os.environ.copy()
     environment.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
     environment.pop("CLAUDE_EFFORT", None)
@@ -423,7 +458,7 @@ def refresh(*, timeout: float = 45.0) -> dict[str, Any]:
                 binary,
                 "-p",
                 "--model",
-                "claude-haiku-5-5",
+                model,
                 "--max-turns",
                 "1",
                 "Reply with OK.",
@@ -475,9 +510,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.add_argument("--output", type=Path)
         try:
             args = parser.parse_args(arguments[1:])
+            skipped: list[str] = []
             probes = record_probes(
-                transcripts=args.transcript, workflow_dir=args.workflow_dir
+                transcripts=args.transcript,
+                workflow_dir=args.workflow_dir,
+                skipped=skipped,
             )
+            for reason in skipped:
+                print(f"skipped: {reason}", file=sys.stderr)
             output = "".join(
                 json.dumps(probe, sort_keys=True) + "\n" for probe in probes
             )

@@ -32,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -198,8 +199,20 @@ def launch_options(script: str) -> list[str]:
     return [line.strip() for line in block.splitlines() if line.strip()]
 
 
-def drive(*argv: str) -> tuple[int, str, str]:
-    """Run the shipped CLI, so the published invocation is what is measured."""
+def brief_section(brief: str, heading: str) -> str:
+    """One `## heading` section of a rendered brief, up to the next one."""
+
+    start = brief.index(f"## {heading}\n")
+    end = brief.find("\n## ", start)
+    return brief[start:] if end == -1 else brief[start:end]
+
+
+def drive(*argv: str, environ: dict[str, str] | None = None) -> tuple[int, str, str]:
+    """Run the shipped CLI, so the published invocation is what is measured.
+
+    ``environ`` is the session environment the CLI would read; by default none,
+    so no test inherits the effort setting of the session running it.
+    """
 
     argv = tuple(argv)
     if (
@@ -223,7 +236,7 @@ def drive(*argv: str) -> tuple[int, str, str]:
             argv += ("--claude-catalogue", str(fixture))
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        code = subject.main(list(argv))
+        code = subject.main(list(argv), environ=environ)
     return code, out.getvalue(), err.getvalue()
 
 
@@ -260,12 +273,6 @@ class GitFixture(unittest.TestCase):
             raise unittest.SkipTest("the wave driver drives real git")
 
     def setUp(self) -> None:
-        self._session_effort_environment = patch.dict(
-            os.environ,
-            {"CLAUDE_CODE_EFFORT_LEVEL": "", "CLAUDE_EFFORT": ""},
-        )
-        self._session_effort_environment.start()
-        self.addCleanup(self._session_effort_environment.stop)
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.directory = Path(scratch.name)
@@ -314,6 +321,7 @@ class GitFixture(unittest.TestCase):
         run_id: str = "run-1",
         guide: str = GUIDE_PATH,
         cards: tuple[str, ...] | None = None,
+        environ: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         arguments = [
             "prepare",
@@ -330,7 +338,7 @@ class GitFixture(unittest.TestCase):
         ]
         if cards is not None:
             arguments.extend(("--cards", ",".join(cards)))
-        code, out, err = drive(*arguments)
+        code, out, err = drive(*arguments, environ=environ)
         self.assertEqual(0, code, err)
         return dict(json.loads(out))
 
@@ -962,16 +970,26 @@ class PrepareRendersOneBriefPerAgentTests(GitFixture):
         )
         for agent in launch["agents"]:
             brief = Path(agent["brief"]).read_text(encoding="utf-8")
-            self.assertIn("## Workspace setup", brief)
-            self.assertIn(command, brief)
-            self.assertIn("An install failure is a reported blocker", brief)
+            self.assertEqual(
+                "## Workspace setup\n"
+                f"Work in `{agent['worktree']}`.\n"
+                "Declared install command (verbatim):\n"
+                f"```text\n{command}\n```\n"
+                "Run this command in the workspace before implementation. An "
+                "install failure is a reported blocker.\n",
+                brief_section(brief, "Workspace setup"),
+            )
 
     def test_every_writer_brief_fences_off_operator_session_memory(self) -> None:
         record = self.prepare()
         for agent in record["agents"]:
             brief = Path(agent["brief"]).read_text(encoding="utf-8")
-            self.assertIn("## Session memory boundary", brief)
-            self.assertIn("Read no operator vault and write no session note", brief)
+            self.assertEqual(
+                "## Session memory boundary\n"
+                "Read no operator vault and write no session note; the "
+                "orchestrator owns operator memory.\n",
+                brief_section(brief, "Session memory boundary"),
+            )
 
     def test_prepare_launches_nothing(self) -> None:
         """The call belongs to the host harness; prepare only provisions clean worktrees."""
@@ -1078,13 +1096,17 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
     def test_prepare_refuses_when_declared_worktrees_exceed_free_disk_space(
         self,
     ) -> None:
-        with (
-            patch.object(subject, "_directory_bytes", return_value=100),
-            patch.object(
-                subject.shutil,
-                "disk_usage",
-                return_value=SimpleNamespace(free=199),
-            ),
+        # Bytes no provisioned worktree copies: the measured size is the base
+        # tree's, never the primary checkout's directory with its `.git`.
+        (self.root / ".git" / "unrelated.pack").write_bytes(b"\0" * 1_000_000)
+        tracked = sum(
+            (self.root / path).stat().st_size
+            for path in git(self.root, "ls-files", "-z").split("\0")
+            if path
+        )
+        short = 2 * tracked - 1
+        with patch.object(
+            subject.shutil, "disk_usage", return_value=SimpleNamespace(free=short)
         ):
             code, _, err = drive(
                 "prepare",
@@ -1098,9 +1120,21 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 "--run-id",
                 "run-low-disk",
             )
-        self.assertEqual(2, code)
-        self.assertIn("WAVE_DRIVER_WORKTREE_DISK_SPACE", err)
+        self.assertEqual(
+            (
+                2,
+                "wave driver: WAVE_DRIVER_WORKTREE_DISK_SPACE: 2 worktree(s) at "
+                f"{tracked} B each need {2 * tracked} B; {short} B are free\n",
+            ),
+            (code, err),
+        )
         self.assertFalse((self.records_root / "run-low-disk").exists())
+        with patch.object(
+            subject.shutil,
+            "disk_usage",
+            return_value=SimpleNamespace(free=2 * tracked),
+        ):
+            self.prepare(run_id="run-enough-disk")
 
     def test_the_resolution_is_the_real_declarations_own_output(self) -> None:
         record = self.prepare()
@@ -1140,43 +1174,114 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
     def test_prepare_refuses_a_session_effort_override_that_differs_from_a_claude_launch(
         self,
     ) -> None:
-        with patch.dict(
-            os.environ,
-            {"CLAUDE_CODE_EFFORT_LEVEL": "low", "CLAUDE_EFFORT": ""},
-        ):
-            code, _, err = drive(
-                "prepare",
-                GUIDE_PATH,
-                "1",
-                self.base,
-                "--root",
-                str(self.root),
-                "--records-root",
-                str(self.records_root),
-                "--run-id",
-                "run-low-effort",
-            )
-        self.assertEqual(2, code)
-        self.assertIn("WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST", err)
-        self.assertIn("low", err)
-        self.assertIn("xhigh", err)
+        code, _, err = drive(
+            "prepare",
+            GUIDE_PATH,
+            "1",
+            self.base,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--run-id",
+            "run-low-effort",
+            environ={"CLAUDE_CODE_EFFORT_LEVEL": "low", "CLAUDE_EFFORT": ""},
+        )
+        self.assertEqual(
+            (
+                2,
+                "wave driver: WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session "
+                "effort override 'low' is below requested effort 'xhigh' for "
+                "claude-sonnet-5-5\n",
+            ),
+            (code, err),
+        )
 
-        with patch.dict(
-            os.environ,
-            {"CLAUDE_CODE_EFFORT_LEVEL": "", "CLAUDE_EFFORT": "max"},
-        ):
-            record = self.prepare(run_id="run-max-effort")
+        record = self.prepare(
+            run_id="run-max-effort",
+            environ={"CLAUDE_CODE_EFFORT_LEVEL": "", "CLAUDE_EFFORT": "max"},
+        )
         launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
         self.assertEqual("max", launch["session_effort_override"])
 
     def test_a_session_effort_override_equal_to_the_request_is_admitted(self) -> None:
-        with patch.dict(
-            os.environ,
-            {"CLAUDE_CODE_EFFORT_LEVEL": "", "CLAUDE_EFFORT": "xhigh"},
-        ):
-            record = self.prepare(run_id="run-equal-effort")
+        record = self.prepare(
+            run_id="run-equal-effort",
+            environ={"CLAUDE_CODE_EFFORT_LEVEL": "", "CLAUDE_EFFORT": "xhigh"},
+        )
         launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
         self.assertEqual("xhigh", launch["session_effort_override"])
+
+    def test_an_override_no_evidence_orders_is_refused_as_unproven(self) -> None:
+        from tools import claude_models
+
+        now = time.time() * 1000
+        stale = write_cache(self.directory / "stale.json", now=now - 7_200_000)
+        probes = self.directory / "probes.jsonl"
+        probes.write_text(
+            "".join(
+                json.dumps(
+                    {
+                        "model": "claude-opus-5-5",
+                        "effort": effort,
+                        "observed_at": now - 1000,
+                        "accepted": True,
+                        "output": f"observed claude-opus-5-5 effort={effort}",
+                        "recorded_model": "claude-opus-5-5",
+                        "recorded_effort": effort,
+                    }
+                )
+                + "\n"
+                for effort in ("xhigh", "max")
+            ),
+            encoding="utf-8",
+        )
+        cache = claude_models.capture(self.claude_catalogue)
+        recorded = claude_models.capture(stale, probes, now=now)
+        for evidence, override, refusal in (
+            (cache, "max", None),
+            (
+                cache,
+                "low",
+                "WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session effort override "
+                "'low' is below requested effort 'xhigh' for claude-opus-5-5",
+            ),
+            (
+                recorded,
+                "max",
+                "WAVE_DRIVER_SESSION_EFFORT_UNPROVEN: the model evidence does not "
+                "order session effort override 'max' against requested effort "
+                "'xhigh' for claude-opus-5-5",
+            ),
+        ):
+            with self.subTest(kind=evidence["kind"], override=override):
+                try:
+                    subject._admit_session_effort(
+                        override, [("claude-opus-5-5", "xhigh")], evidence
+                    )
+                except subject.WaveDriverError as error:
+                    self.assertEqual(refusal, str(error))
+                else:
+                    self.assertIsNone(refusal)
+
+    def test_an_in_process_prepare_never_reads_the_ambient_session_effort(
+        self,
+    ) -> None:
+        with patch.dict(
+            os.environ, {"CLAUDE_CODE_EFFORT_LEVEL": "low", "CLAUDE_EFFORT": "low"}
+        ):
+            record = subject.prepare(
+                root=self.root,
+                guide=Path(GUIDE_PATH),
+                wave=1,
+                base=self.base,
+                records_root=self.records_root,
+                run_id="run-ambient",
+                execution_budget=self.budget,
+                claude_catalogue=self.claude_catalogue,
+            )
+        launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
+        self.assertEqual(None, launch.get("session_effort_override"))
 
     def test_the_pair_is_read_from_the_contracts_own_advisory_table(self) -> None:
         """No second matrix: the tier and profile resolve through the contract."""

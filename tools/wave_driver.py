@@ -214,6 +214,33 @@ def _directory_bytes(path: Path) -> int:
     return total
 
 
+def _tree_bytes(root: Path, commit: str) -> int:
+    """Bytes one checkout of *commit* writes: the sizes of its tree's blobs.
+
+    That is what a provisioned worktree holds, unlike the primary checkout's
+    directory, whose `.git` and nested worktrees no new checkout copies.
+    """
+
+    listing = subprocess.run(
+        ["git", "ls-tree", "-r", "-l", "-z", commit],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if listing.returncode:
+        raise WaveDriverError(
+            "WAVE_DRIVER_GIT: git ls-tree refused: "
+            + listing.stderr.decode("utf-8", "replace").strip()
+        )
+    sizes = (
+        entry.split(b"\t", 1)[0].split()[3]
+        for entry in listing.stdout.split(b"\0")
+        if entry
+    )
+    # A submodule's entry has no size of its own ("-").
+    return sum(int(size) for size in sizes if size != b"-")
+
+
 def _worktree_name(agent: WaveAgent) -> str:
     """The stable run-local worktree directory for one plan workstream."""
 
@@ -295,13 +322,13 @@ def _discard_refused_run(
         shutil.rmtree(run_dir, ignore_errors=True)
 
 
-def _session_effort_override() -> str | None:
-    """Read the active Claude session's one explicit effort setting."""
+def _session_effort_override(environ: Mapping[str, str]) -> str | None:
+    """Read the launching Claude session's one explicit effort setting."""
 
     values = {
-        os.environ[name]
+        environ[name]
         for name in ("CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_EFFORT")
-        if os.environ.get(name)
+        if environ.get(name)
     }
     if len(values) > 1:
         raise WaveDriverError(
@@ -316,21 +343,31 @@ def _admit_session_effort(
     pairs: Sequence[tuple[str, str | None]],
     evidence: object,
 ) -> None:
-    """Refuse below-request overrides; only cache evidence proves an uplift."""
+    """Refuse an override below a requested effort, or one evidence cannot order.
+
+    A catalogue cache orders a model's efforts; probe evidence orders none, so
+    there an override differing from the request is refused as unproven.
+    """
 
     if override is None:
         return
     from tools.delegated_routing import effort_at_or_above
 
     for model, requested in pairs:
-        if requested == override:
+        if requested == override or effort_at_or_above(
+            model, override, requested, evidence
+        ):
             continue
-        if not effort_at_or_above(model, override, requested, evidence):
+        if effort_at_or_above(model, requested, override, evidence):
             raise WaveDriverError(
                 "WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session effort override "
-                f"{override!r} is below or unproven against requested effort "
-                f"{requested!r} for {model}"
+                f"{override!r} is below requested effort {requested!r} for {model}"
             )
+        raise WaveDriverError(
+            "WAVE_DRIVER_SESSION_EFFORT_UNPROVEN: the model evidence does not order "
+            f"session effort override {override!r} against requested effort "
+            f"{requested!r} for {model}"
+        )
 
 
 # --- the guide ------------------------------------------------------------------------
@@ -1195,6 +1232,7 @@ def prepare(
     codex_network_access: bool = False,
     codex_writable_roots: Sequence[str] = (),
     routing_retries: Mapping[str, Mapping[str, Any]] | None = None,
+    session_effort_override: str | None = None,
 ) -> dict[str, Any]:
     """Render every artifact one launch consumes; launch nothing.
 
@@ -1205,6 +1243,8 @@ def prepare(
     before anything is written, then copied into the run directory its calls name.
     ``routing_retries`` maps a delegated Codex agent to its failed starting-rung
     record and reason, which admit exactly its next calibrated rung, once.
+    ``session_effort_override`` is the launching session's effort setting, which
+    the CLI reads from its own environment; this function reads none.
     """
 
     if FULL_SHA.fullmatch(base) is None:
@@ -1401,7 +1441,8 @@ def prepare(
         workflow_codex.live_catalogue() if delegated else ({}, {})
     )
 
-    session_effort_override = _session_effort_override() if native is None else None
+    if native is not None:
+        session_effort_override = None
     selected_pairs: dict[str, tuple[str, str | None]] = {}
     for agent in agents:
         assigned_tier = agent.plan.assigned_tier
@@ -1442,7 +1483,7 @@ def prepare(
 
     worktree_count = len(agents) if native is None else 0
     if worktree_count:
-        repository_bytes = _directory_bytes(root)
+        repository_bytes = _tree_bytes(root, base)
         free_bytes = shutil.disk_usage(root).free
         required_bytes = worktree_count * repository_bytes
         if free_bytes < required_bytes:
@@ -2901,7 +2942,16 @@ def _operator_pair(
     return model, effort or None, reason.strip()
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = None
+) -> int:
+    """The CLI. ``environ`` is the launching session's environment.
+
+    The script entry point passes its own process environment; an in-process
+    caller passes the variables it means, so a test never inherits the effort
+    setting of whichever session happens to run it.
+    """
+
     args = _parser().parse_args(argv)
     try:
         if args.command == "prepare":
@@ -2937,6 +2987,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 codex_writable_roots=args.codex_writable_root,
                 routing_retries=read_routing_retries(args.routing_retries)
                 if args.routing_retries
+                else None,
+                session_effort_override=_session_effort_override(environ)
+                if environ is not None and args.native_capabilities is None
                 else None,
             )
             if args.json:
@@ -2994,4 +3047,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":  # pragma: no cover - CLI entry point
-    raise SystemExit(main())
+    raise SystemExit(main(environ=os.environ))

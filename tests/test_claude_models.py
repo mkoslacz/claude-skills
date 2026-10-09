@@ -377,9 +377,11 @@ class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
         self.assertEqual({"schema": subject.SCHEMA}, result)
         self.assertEqual(1, run.call_count)
         argv = run.call_args.args[0]
-        self.assertEqual(
-            argv[:4], ["/usr/bin/claude", "-p", "--model", "claude-haiku-5-5"]
+        # The advisory table's economy arm, read the way a launch reads it.
+        economy, _effort = wave_driver.resolve_launch_pair(
+            "economy", "default", toolkit=wave_driver.TOOLKIT_ROOT
         )
+        self.assertEqual(argv[:4], ["/usr/bin/claude", "-p", "--model", economy])
         self.assertIn("--max-turns", argv)
         self.assertEqual(run.call_args.kwargs["timeout"], 12)
         self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", run.call_args.kwargs["env"])
@@ -417,12 +419,97 @@ class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
         stale = json.loads(self.cache.read_text(encoding="utf-8"))
         stale["staleAt"] = 1
         self.cache.write_text(json.dumps(stale), encoding="utf-8")
-        with self.assertRaisesRegex(
-            subject.ModelRefusal, "CLAUDE_MODEL_EVIDENCE_REQUIRED"
-        ) as error:
+        with self.assertRaises(subject.ModelRefusal) as error:
             subject.capture(self.cache, now=10)
-        self.assertIn("claude_models.py refresh", str(error.exception))
-        self.assertIn("claude_models.py record-probes", str(error.exception))
+        self.assertEqual(
+            "CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache; run "
+            "`python3 tools/claude_models.py refresh` or "
+            "`python3 tools/claude_models.py record-probes --workflow-dir <dir>`",
+            str(error.exception),
+        )
+
+    def write_transcript(self, name: str, *rows: dict[str, object]) -> Path:
+        path = self.root / "workflow" / f"agent-{name}.jsonl"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(
+            "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+        )
+        return path
+
+    @staticmethod
+    def returned(model: str, timestamp: str, **effort: object) -> dict[str, object]:
+        return {
+            "type": "assistant",
+            "timestamp": timestamp,
+            **effort,
+            "message": {
+                "model": model,
+                "content": [{"type": "text", "text": "done"}],
+                "stop_reason": "end_turn",
+            },
+        }
+
+    def test_a_workflow_directory_skips_transcripts_that_observe_no_model(
+        self,
+    ) -> None:
+        aborted = self.write_transcript(
+            "aborted",
+            {"type": "user", "message": {"content": "task"}},
+            {
+                "type": "assistant",
+                "timestamp": "2026-10-09T10:00:00.000Z",
+                "effort": "max",
+                "message": {
+                    "model": "claude-opus-5-5",
+                    "content": [{"type": "tool_use", "name": "Bash"}],
+                    "stop_reason": "tool_use",
+                },
+            },
+        )
+        # A spend-limit notice the harness writes after the model's own rows.
+        self.write_transcript(
+            "limited",
+            self.returned("claude-opus-5-5", "2026-10-09T10:05:00.000Z", effort="max"),
+            self.returned("<synthetic>", "2026-10-09T10:06:00.000Z"),
+        )
+        self.write_transcript(
+            "finished",
+            self.returned("claude-opus-5-5", "2026-10-09T10:07:00.000Z", effort="max"),
+        )
+        skipped: list[str] = []
+        probes = subject.record_probes(
+            workflow_dir=self.root / "workflow", skipped=skipped
+        )
+        self.assertEqual(
+            [("claude-opus-5-5", "max", 1_791_540_420_000.0)],
+            [(p["model"], p["effort"], p["observed_at"]) for p in probes],
+        )
+        self.assertEqual(
+            [
+                f"CLAUDE_PROBE_TRANSCRIPT_INVALID: {aborted} has no returned "
+                "assistant record of a canonical model"
+            ],
+            skipped,
+        )
+
+    def test_a_named_transcript_without_an_effort_proves_no_effort(self) -> None:
+        bare = self.write_transcript(
+            "bare", self.returned("claude-haiku-5-5", "2026-10-09T10:00:00.000Z")
+        )
+        with self.assertRaises(subject.ModelRefusal) as refused:
+            subject.record_probes(transcripts=[bare])
+        self.assertEqual(
+            f"CLAUDE_PROBE_TRANSCRIPT_INVALID: {bare} records no effort",
+            str(refused.exception),
+        )
+        with self.assertRaises(subject.ModelRefusal) as empty:
+            subject.record_probes(workflow_dir=self.root / "workflow")
+        self.assertEqual(
+            "CLAUDE_PROBE_TRANSCRIPT_REQUIRED: no transcript under "
+            f"{self.root / 'workflow'} records a native observation: "
+            f"CLAUDE_PROBE_TRANSCRIPT_INVALID: {bare} records no effort",
+            str(empty.exception),
+        )
 
     def test_refresh_without_a_claude_binary_leaves_the_cache_untouched(self) -> None:
         before = self.cache.read_bytes()
