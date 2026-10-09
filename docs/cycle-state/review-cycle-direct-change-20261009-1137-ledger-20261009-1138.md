@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261009-1122-toolkit-defect-repair-impl-guide-20261009-1137.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2 | attempt1-wave1 | launch:1d8c18aee8099cc85fab15c04cce1874b89a3dab85b75b94e131d032262e8235 |
+| docs/impl-guides/operator-findings-20261009-1122-toolkit-defect-repair-impl-guide-20261009-1137.md | initial | 1 | 0 | planned | 2 | Agent 3 | attempt1-wave2 | launch:e2d500aa15b6f9f563efabe26a26c82b054ea61007719acf555d88b216b96834 |
