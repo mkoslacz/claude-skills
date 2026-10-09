@@ -170,6 +170,7 @@ class BrainMemorySetupContractTests(unittest.TestCase):
                 "BRAIN_MEMORY_TARGET_HOME",
                 "BRAIN_MEMORY_CODEX_BIN",
                 "BRAIN_MEMORY_PYTHON",
+                "PLUMBRULE_DELEGATED_SESSION",
                 "XDG_CONFIG_HOME",
             }
         }
@@ -1046,7 +1047,20 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
         "zapisz dokładnie jedną notatkę",
         "Czysto wykonawcza zmiana",
         "nie tworzy notatki",
-        "Sesja uruchomiona z briefem writera lub stage'a Plumbrule nie czyta vaulta ani nie zapisuje notatki sesyjnej; koordynator cyklu jest właścicielem pamięci.",
+    )
+    # OP-10. Kept apart from RUNTIME_RULES, which both hooks print as context: an
+    # undelegated session's hook output stays byte-identical, so a hook can state
+    # this rule only in a comment beside the guard that silences it.
+    DELEGATED_SESSION_RULE = (
+        "Sesja uruchomiona z briefem writera lub stage'a Plumbrule nie czyta vaulta "
+        "ani nie zapisuje notatki sesyjnej; koordynator cyklu jest właścicielem "
+        "pamięci."
+    )
+    # The guard block however its condition is spelled: the `if` line naming the
+    # variable through its `fi`.
+    DELEGATED_SESSION_GUARD = re.compile(
+        r"^if [^\n]*PLUMBRULE_DELEGATED_SESSION[^\n]*\n(?:[^\n]*\n)*?fi\n",
+        re.MULTILINE,
     )
 
     def read(self, relative: str) -> str:
@@ -1110,12 +1124,21 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
                 self.assertIn("artifact://docs/...", text)
                 self.assertIn("bezpośrednio lokalnie", text)
 
-    def test_a_delegated_writer_or_stage_session_writes_no_session_note(self) -> None:
+    @assertion_subject("prose-contract")
+    def test_the_block_and_both_hooks_state_the_delegated_session_rule(self) -> None:
         setup = self.read("brain-memory/setup/setup.sh")
         block = setup[setup.index(POINTER_START) : setup.index(POINTER_END)]
-        required = self.RUNTIME_RULES[-1]
-        self.assertIn(required, block)
+        self.assertIn(self.DELEGATED_SESSION_RULE, block)
+        for template in ("claude-session-start.sh", "codex-session-start.sh"):
+            text = self.read(f"brain-memory/setup/templates/{template}")
+            with self.subTest(template=template):
+                self.assertIn(self.DELEGATED_SESSION_RULE, text)
+                # The guard runs before the hook resolves any config or vault path.
+                guard = self.DELEGATED_SESSION_GUARD.search(text)
+                self.assertIsNotNone(guard)
+                self.assertLess(guard.start(), text.index("CONFIG_DIR="))
 
+    def test_a_delegated_writer_or_stage_session_writes_no_session_note(self) -> None:
         with tempfile.TemporaryDirectory(prefix="delegated-session-hook-") as temporary:
             root = Path(temporary)
             home = root / "home"
@@ -1135,27 +1158,14 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
             vault_before = tree_state(vault / "AI")
 
             for template in ("claude-session-start.sh", "codex-session-start.sh"):
-                text = self.read(f"brain-memory/setup/templates/{template}")
                 with self.subTest(template=template):
-                    self.assertIn(required, text)
-                    self.assertLess(
-                        text.index("PLUMBRULE_DELEGATED_SESSION"),
-                        text.index("CONFIG_DIR="),
-                    )
-                    source_path = f"brain-memory/setup/templates/{template}"
-                    baseline = subprocess.run(
-                        [
-                            "git",
-                            "show",
-                            f"0795fecbe5e594b315cd385095daf1de527c6918:{source_path}",
-                        ],
-                        cwd=ROOT,
-                        capture_output=True,
-                        check=False,
-                    )
-                    self.assertEqual(baseline.returncode, 0, baseline.stderr.decode())
+                    # The undelegated baseline is this hook without its guard, so the
+                    # comparison follows any later intended change to its context.
+                    source = self.read(f"brain-memory/setup/templates/{template}")
+                    unguarded, guards = self.DELEGATED_SESSION_GUARD.subn("", source)
+                    self.assertEqual(guards, 1)
                     baseline_script = root / f"before-{template}"
-                    baseline_script.write_bytes(baseline.stdout)
+                    baseline_script.write_text(unguarded, encoding="utf-8")
                     before = subprocess.run(
                         ["bash", str(baseline_script)],
                         capture_output=True,
