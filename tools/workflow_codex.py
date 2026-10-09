@@ -101,16 +101,18 @@ def declared_install_command(brief: str) -> str:
     return match.group(1) if match else "none"
 
 
-def workspace_setup(command: str) -> str:
+def workspace_setup(command: str, *, launcher: bool = False) -> str:
+    """The declared install command; the mechanical launcher never runs it."""
+    if command == "none":
+        rule = "No install command was declared for this workspace.\n"
+    elif launcher:
+        rule = "The Codex executor runs this command in its worktree; never run it here. An install failure is a reported blocker.\n"
+    else:
+        rule = "Run this command in the workspace before implementation. An install failure is a reported blocker.\n"
     return (
         "## Workspace setup\n"
         "Declared install command (verbatim):\n"
-        f"```text\n{command}\n```\n"
-        + (
-            "No install command was declared for this workspace.\n"
-            if command == "none"
-            else "Run this command in the workspace before implementation. An install failure is a reported blocker.\n"
-        )
+        f"```text\n{command}\n```\n" + rule
     )
 
 
@@ -210,15 +212,15 @@ def launcher_brief(spec_path: Path, spec: Mapping[str, Any], toolkit: Path) -> s
             str(spec_path),
         ]
     )
-    setup = workspace_setup(
-        declared_install_command(Path(spec["brief_source"]).read_text())
-    )
+    # `read_spec` binds this value to the executor brief's own setup section.
+    setup = workspace_setup(str(spec.get("install_command", "none")), launcher=True)
     return (
         "# Mechanical Codex launcher\n"
         "You implement nothing and read no repository content. Only use the generated run artifacts below. "
         "Copy the generated executor brief byte-for-byte, start the wrapper in its own session, then wait for it. "
         "Never end your turn with a promise to wait.\n"
-        f"Assigned workspace: isolated executor worktree at `{spec['worktree']}`; no other checkout; never the primary checkout.\n"
+        f"Assigned workspace: isolated executor worktree at `{spec['worktree']}`; no other checkout; "
+        "never the primary checkout; any refused probe is left to the orchestrator.\n"
         f"Durable run directory: {spec_path.parent}\n"
         f"Executor: {spec['model']} / {spec['effort']}; workspace: {spec['worktree']}\n"
         "Run these commands once (an existing started/done marker means wait, never launch again):\n"
@@ -563,7 +565,12 @@ def stages(
         prefix = Path(spec["prefix"])
         workspace = (
             f"Assigned workspace: isolated executor worktree at `{spec['worktree']}`, "
-            f"at base `{spec['base']}`; no other checkout; never the primary checkout.\n"
+            f"at base `{spec['base']}`; no other checkout; never the primary checkout; "
+            "any refused probe is left to the orchestrator.\n"
+        )
+        record_only = (
+            "A record-only card takes no commit: each of its Commit cells is `none — record-only`, "
+            "and its table adds one row of Kind `measure-only` whose Observed cell gives the reason. "
         )
         setup = workspace_setup(str(spec.get("install_command", "none")))
         memory = (
@@ -595,14 +602,15 @@ def stages(
                     "Re-measure every card's named tests and readings yourself, preserving exact commands, exits and observations. "
                     f"The exact card IDs for this workstream are: {', '.join(spec['cards'])}. Use those IDs in the Card cell; do not use ranges or lists. "
                     "Commit one focused commit per card using the project's admitted commit route; split shared files by hunk. "
-                    f"Each integrator-authored commit carries `Fixed-by: {model} {effort} (delegated integrator stage)`. "
+                    f"Each commit carrying the executor's bytes carries `Executed-by: codex {spec['model']} {spec['effort']} (delegated)`; "
+                    f"a commit holding only bytes you wrote yourself carries `Fixed-by: {model} {effort} (delegated integrator stage)` instead, never both. "
+                    "Close refuses a card without an executor-attributed commit unless it is declared measure-only. "
                     f"Write `{prefix}.integration.md` with this table: "
                     "`| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |`. "
                     "Commit means the card's own commit carrying its bytes; Measured at is a full commit ID inside base..HEAD and may be shared. "
                     "Include test and reading rows for every card, real exit/observation and full commit IDs. "
-                    "For a record-only card, its Commit cell is `none — record-only`. "
-                    "A card with no code commit is measure-only only when its table has an explicit measure-only row with a reason. "
-                    f"Save your complete stage return verbatim to `{prefix}.integrator-return.txt`. "
+                    + record_only
+                    + f"Save your complete stage return verbatim to `{prefix}.integrator-return.txt`. "
                     f"Wave close persists the executor receipt and this table in `{spec_path.parent / CLOSE_RECORD}`, "
                     "the durable record the implementation report cites; never transcribe them by hand. "
                     "Return the card commits, table path and unresolved claims.\n"
@@ -620,8 +628,8 @@ def stages(
                     f"Re-run affected named tests/readings and attribute each fix commit with `Fixed-by: {model} {effort} (delegated fix stage)`. "
                     f"Update `{prefix}.integration.md` with your re-measurements using `| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |`; "
                     "Commit is the card's own commit, Measured at is a full commit ID inside base..HEAD and may be shared. "
-                    "A record-only card uses `none — record-only` in Commit. "
-                    f"Save your complete stage return verbatim to `{prefix}.fix-return.txt`. "
+                    + record_only
+                    + f"Save your complete stage return verbatim to `{prefix}.fix-return.txt`. "
                     "If no defects were found, make no edits or commits. Return remaining defects explicitly; "
                     "the ordinary independent verification still owns closure.\n"
                 )
@@ -837,31 +845,49 @@ def _table_rows(table: str) -> list[tuple[str, ...]]:
     ]
 
 
+def _published_no_delivery(spec: Mapping[str, Any]) -> bool:
+    """Whether the wrapper's own published receipt records an unchanged worktree."""
+    try:
+        return bool(completed(spec)["no_delivery"])
+    except ValueError:
+        return False
+
+
 def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
     spec_path = Path(agent["workflow_executor"])
     spec = read_spec(spec_path)
+    no_delivery = (
+        "DELEGATED_NO_DELIVERY: executor delivered no changed or untracked paths"
+    )
+    returned = Path(spec["prefix"] + ".launcher-return.txt")
+    # A no-delivery pipeline ends at its launcher, before any stage saves the return.
+    if not returned.is_file() and _published_no_delivery(spec):
+        raise ValueError(no_delivery)
     receipt = collect(spec_path)
     if receipt["no_delivery"]:
-        raise ValueError(
-            "DELEGATED_NO_DELIVERY: executor delivered no changed or untracked paths"
-        )
+        raise ValueError(no_delivery)
     path = Path(spec["prefix"] + ".integration.md")
     if not path.is_file():
         raise ValueError("DELEGATED_REMEASUREMENT_REQUIRED: integrator table is absent")
     table = path.read_text()
     rows = _table_rows(table)
-    integrated = set(
-        subprocess.check_output(
-            ["git", "rev-list", f"{spec['base']}..HEAD"],
-            cwd=spec["worktree"],
-            text=True,
-            start_new_session=True,
-        ).splitlines()
-    )
+    # Every commit integration would pick, oldest first, is attribution-checked.
+    integrated = subprocess.check_output(
+        ["git", "rev-list", "--reverse", f"{spec['base']}..HEAD"],
+        cwd=spec["worktree"],
+        text=True,
+        start_new_session=True,
+    ).splitlines()
     commits: dict[str, str] = {}
-    cards = [_normalise_card_cell(card) for card in spec["cards"]]
-    if any(card is None for card in cards):
-        raise ValueError("DELEGATED_CARD_ID: executor spec contains an invalid card id")
+    cards: list[str] = []
+    for value in spec["cards"]:
+        normalised = _normalise_card_cell(str(value))
+        if normalised is None:
+            raise ValueError(
+                "DELEGATED_CARD_ID: executor spec contains an invalid card id"
+            )
+        cards.append(normalised)
+    measure_only_cards: set[str] = set()
     for card in cards:
         own = [
             row
@@ -880,6 +906,8 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError(
                 f"DELEGATED_CARD_COMMIT: {card} has a malformed measure-only declaration"
             )
+        if measure_only:
+            measure_only_cards.add(card)
         for row in own:
             measured_at = row[6]
             if (
@@ -902,15 +930,8 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
                     f"DELEGATED_CARD_COMMIT: cards {prior} and {card} share commit {commit}"
                 )
             commits[commit] = card
-        if (
-            not any(card_id == card for card_id in commits.values())
-            and not measure_only
-        ):
-            raise ValueError(
-                f"DELEGATED_CARD_COMMIT: {card} has no executor-attributed card commit; declare measure-only explicitly"
-            )
-    trailer = f"Executed-by: codex {receipt['model']} {receipt['effort']} (delegated)"
-    allowed = {trailer}
+    executor = f"Executed-by: codex {receipt['model']} {receipt['effort']} (delegated)"
+    allowed = {executor}
     for stage in agent.get("stages", []):
         if stage.get("role") not in STAGE_ROLES or stage.get("role") == "launcher":
             continue
@@ -918,7 +939,7 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
             f"Fixed-by: {stage['model']} {stage['effort']} (delegated {stage['role']} stage)"
         )
     commit_records = []
-    for commit, card in sorted(commits.items()):
+    for commit in integrated:
         message = subprocess.check_output(
             ["git", "show", "-s", "--format=%B", commit],
             cwd=spec["root"],
@@ -935,8 +956,21 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
                 f"DELEGATED_COMMIT_ATTRIBUTION: commit {commit} needs exactly one executor or generated stage attribution"
             )
         commit_records.append(
-            {"commit": commit, "card": card, "attribution": attribution[0]}
+            {
+                "commit": commit,
+                "card": commits.get(commit),
+                "attribution": attribution[0],
+            }
         )
+    # A stage's own commit never stands in for the executor's delivery of a card.
+    delivered = {
+        row["card"] for row in commit_records if row["attribution"] == executor
+    }
+    for card in cards:
+        if card not in delivered and card not in measure_only_cards:
+            raise ValueError(
+                f"DELEGATED_CARD_COMMIT: {card} has no executor-attributed card commit; declare measure-only explicitly"
+            )
     return {
         "workstream": agent.get("name", agent.get("agent", "unknown")),
         "launcher_model": agent.get("stages", [{}])[0].get("model", "unavailable"),
