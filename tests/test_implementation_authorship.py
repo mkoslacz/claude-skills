@@ -419,8 +419,8 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             decisions_path.write_text(
                 json.dumps({**decisions, "report_sha256": "0" * 64})
             )
-            self.assertIn(
-                "REPORT_SIGNATURE_STALE: supplied report digest differs",
+            self.assertEqual(
+                "round close blocked: REPORT_SIGNATURE_STALE: supplied report digest differs\n",
                 author("signer", *signer, status=1),
             )
             # No hand-computed digest: the signer binds the one sign() computes.

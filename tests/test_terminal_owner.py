@@ -800,7 +800,11 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         ):
             status = round_close.main(["terminal", "--context", str(self.context)])
         self.assertEqual(1, status)
-        self.assertIn("CLAUDE_MODEL_EVIDENCE_REQUIRED", errors.getvalue())
+        self.assertEqual(
+            "round close blocked: CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache; "
+            "supply recorded candidate/effort probes\n",
+            errors.getvalue(),
+        )
         self.assertFalse((self.records / "calls.json").exists())
         output = io.StringIO()
         with (
