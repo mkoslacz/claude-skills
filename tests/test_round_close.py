@@ -210,6 +210,8 @@ class RoundCloseIntegrateTests(GitFixture):
                 str(self.message),
                 "--capture-output",
                 str(capture),
+                "--wave",
+                "1",
             ),
         )
         subjects = git(
@@ -233,7 +235,7 @@ class RoundCloseIntegrateTests(GitFixture):
         )
         self.assertTrue(capture.exists(), "the integration capture must be retained")
         self.assertEqual(
-            "orchestrator:integration", json.loads(capture.read_text())["owner"]
+            "orchestrator:integration-w1", json.loads(capture.read_text())["owner"]
         )
 
     def test_reserved_cost_rows_survive_real_writer_cherry_picks(self) -> None:
@@ -359,6 +361,365 @@ class RoundCloseIntegrateTests(GitFixture):
         result = succeeds(self, *self.arguments("--capture-output", str(capture)))
         self.assertEqual("done", result["steps"][-1]["state"])
         self.assertEqual(first, capture.read_text(encoding="utf-8"))
+
+    PLAN = "docs/impl-guides/review-cycle-direct-change-20261009-1137.md"
+    FAILURES = (
+        "docs/cycle-state/review-cycle-direct-change-20261009-1137-failures-"
+        "20261009-1138.md"
+    )
+    DECISIONS = (
+        "docs/cycle-state/review-cycle-direct-change-20261009-1137-decisions-"
+        "20261009-1138.md"
+    )
+    #: Named by another plan's stem while its own Cycle plan line names `PLAN`.
+    FOREIGN = (
+        "docs/cycle-state/review-cycle-direct-change-20261008-2231-failures-"
+        "20261009-1138.md"
+    )
+    #: Register-shaped, but below the registers' own directory.
+    NESTED = (
+        "docs/cycle-state/evidence/review-cycle-direct-change-20261009-1137-"
+        "failures-20261009-1138.md"
+    )
+    FAILURE_TABLE = (
+        "| # | Guard | Property | Reading | Artifact |\n|---|---|---|---|---|\n"
+    )
+    DECISION_ROW = "| D-01 | gate | question | default | re-test | queued |\n"
+    LATER_DECISION = "| D-02 | gate | another question | default | re-test | queued |\n"
+
+    def with_registers(self) -> None:
+        """The cycle's own registers, in the wave base the writers are cut from."""
+        tables = {
+            self.FAILURES: self.FAILURE_TABLE,
+            self.FOREIGN: self.FAILURE_TABLE,
+            self.NESTED: self.FAILURE_TABLE,
+            self.DECISIONS: "| # | Gate | Question | Default | Re-test | Status |\n"
+            "|---|---|---|---|---|---|\n" + self.DECISION_ROW,
+        }
+        for path, text in (
+            (self.PLAN, "# Cycle plan\n"),
+            *(
+                (
+                    register,
+                    f"# Register\n\n**Cycle plan:** `{self.PLAN}`\n\n{table}\n"
+                    "Prose after the table stays where it is.\n",
+                )
+                for register, table in tables.items()
+            ),
+        ):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text, encoding="utf-8")
+        self.base = self.commit("the cycle's registers")
+        self.writers = tuple(
+            self.produce(f"register-writer-{index}", name, f"# {name} beside a row\n")
+            for index, name in enumerate(("a.py", "b.py"), start=1)
+        )
+
+    def append_to(self, path: str, after: str, row: str) -> str:
+        register = self.root / path
+        text = register.read_text(encoding="utf-8").replace(after, after + row, 1)
+        register.write_text(text, encoding="utf-8")
+        return text
+
+    def test_an_appended_failure_register_row_survives_the_writer_picks(self) -> None:
+        # OP-18: continuous mode writes a failure row when it is observed, mid-wave.
+        self.with_registers()
+        appended = self.append_to(
+            self.FAILURES,
+            self.FAILURE_TABLE,
+            "| F-01 | a guard | its property | the reading | `abc1234` |\n",
+        )
+        result = succeeds(self, *self.arguments())
+        self.assertEqual(
+            ["picked", "picked"], [step["state"] for step in result["steps"]]
+        )
+        self.assertEqual(
+            appended, (self.root / self.FAILURES).read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            self.FAILURES, git(self.root, "diff", "--cached", "--name-only")
+        )
+        self.assertEqual(appended.strip(), git(self.root, "show", f":{self.FAILURES}"))
+
+    def test_an_appended_decision_register_row_is_restaged_after_the_picks(
+        self,
+    ) -> None:
+        self.with_registers()
+        appended = self.append_to(
+            self.DECISIONS, self.DECISION_ROW, self.LATER_DECISION
+        )
+        git(self.root, "add", "--", self.DECISIONS)
+        result = succeeds(self, *self.arguments())
+        self.assertEqual(
+            ["picked", "picked"], [step["state"] for step in result["steps"]]
+        )
+        self.assertEqual(
+            [
+                "feat: register-writer-2 produced b.py",
+                "feat: register-writer-1 produced a.py",
+            ],
+            git(self.root, "log", "--format=%s", f"{self.base}..HEAD").splitlines(),
+        )
+        self.assertEqual(appended.strip(), git(self.root, "show", f":{self.DECISIONS}"))
+        self.assertEqual(
+            (self.DECISIONS, ""),
+            (
+                git(self.root, "diff", "--cached", "--name-only"),
+                git(self.root, "diff", "--name-only"),
+            ),
+        )
+
+    def test_a_rewritten_register_row_or_any_other_dirty_path_refuses_by_name(
+        self,
+    ) -> None:
+        self.with_registers()
+        decisions = (self.root / self.DECISIONS).read_text(encoding="utf-8")
+        foreign = (self.root / self.FOREIGN).read_text(encoding="utf-8")
+        row = "| F-01 | guard | property | reading | x |\n"
+        cases = (
+            (
+                "rewritten",
+                self.DECISIONS,
+                decisions.replace("| queued |", "| answered |"),
+            ),
+            (
+                "inserted before a row",
+                self.DECISIONS,
+                decisions.replace(
+                    self.DECISION_ROW, self.LATER_DECISION + self.DECISION_ROW
+                ),
+            ),
+            (
+                "another plan's stem",
+                self.FOREIGN,
+                foreign.replace(self.FAILURE_TABLE, self.FAILURE_TABLE + row),
+            ),
+            (
+                "below the registers' directory",
+                self.NESTED,
+                foreign.replace(self.FAILURE_TABLE, self.FAILURE_TABLE + row),
+            ),
+            ("other path", "src/c.py", "# integrator\n"),
+        )
+        for name, path, text in cases:
+            with self.subTest(case=name):
+                target = self.root / path
+                target.write_text(text, encoding="utf-8")
+                error = refuses(self, *self.arguments())
+                self.assertIn("integrate/dirty", error)
+                self.assertIn(path, error)
+                self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD"))
+                if path == "src/c.py":
+                    target.unlink()
+                else:
+                    git(self.root, "checkout", "--", path)
+                self.assertEqual("", git(self.root, "status", "--porcelain"))
+
+    def test_a_writer_touching_an_appended_register_refuses_by_name(self) -> None:
+        # The cost rows' proof holds for a register: no writer commit touches it.
+        self.with_registers()
+        git(self.root, "switch", "--quiet", "--create", "register-toucher", self.base)
+        self.append_to(
+            self.FAILURES, self.FAILURE_TABLE, "| F-09 | a | writer's | own | row |\n"
+        )
+        toucher = self.commit("feat: a writer that edits the register")
+        git(self.root, "switch", "--quiet", "main")
+        self.writers = (toucher,)
+        appended = self.append_to(
+            self.FAILURES,
+            self.FAILURE_TABLE,
+            "| F-01 | guard | property | reading | x |\n",
+        )
+        self.assertEqual(
+            f"round close blocked: integrate/records: writer {toucher} touches the "
+            f"pending record {self.FAILURES}\n",
+            refuses(self, *self.arguments()),
+        )
+        self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(
+            appended, (self.root / self.FAILURES).read_text(encoding="utf-8")
+        )
+
+    def test_each_waves_integration_capture_defaults_to_a_wave_qualified_owner(
+        self,
+    ) -> None:
+        # OP-21: a round takes one integration capture per wave.
+        default = self.directory / "wave-2-capture.json"
+        result = succeeds(
+            self, *self.arguments("--wave", "2", "--capture-output", str(default))
+        )
+        self.assertEqual(
+            ("orchestrator:integration-w2", "orchestrator:integration-w2"),
+            (json.loads(default.read_text())["owner"], result["steps"][-1]["owner"]),
+        )
+        explicit = self.directory / "explicit-capture.json"
+        succeeds(
+            self,
+            *self.arguments(
+                "--wave",
+                "2",
+                "--integration-owner",
+                "orchestrator:integration-final",
+                "--capture-output",
+                str(explicit),
+            ),
+        )
+        self.assertEqual(
+            "orchestrator:integration-final", json.loads(explicit.read_text())["owner"]
+        )
+        with self.assertRaisesRegex(subject.RoundCloseError, "integration owner"):
+            subject._require_capture_owner("orchestrator:integration-w2")
+        self.assertIn(
+            "integrate --wave must be a positive wave number",
+            refuses(self, *self.arguments("--wave", "0")),
+        )
+
+    def agent_capture(self, base: str, agent: str) -> dict[str, Any]:
+        """A Codex writer's capture of the integrated checkout, as `collect` reads it."""
+        from tools import round_evidence
+
+        token = agent.replace(" ", "-")
+        native = self.directory / f"{token}.jsonl"
+        native.write_text(
+            "\n".join(
+                json.dumps(row)
+                for row in (
+                    {
+                        "type": "session_meta",
+                        "timestamp": "2026-10-09T10:00:00Z",
+                        "payload": {"session_id": f"writer:{token}"},
+                    },
+                    {"type": "event_msg", "payload": {"type": "task_complete"}},
+                )
+            ),
+            encoding="utf-8",
+        )
+        return round_evidence.capture(
+            self.root, base, agent=agent, runtime="codex", record=native
+        )
+
+    def test_default_integration_captures_of_two_waves_merge_into_one_admission(
+        self,
+    ) -> None:
+        from tools import round_evidence
+
+        guide = (
+            "**Start profile:** default\n\n## Execution plan\n\n"
+            "### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream A: first** — IMPL-1 — files: `src/a.py`, "
+            "`src/b.py` — complexity: M — reasoning: high\n\n"
+            "### Guide execution wave 2 (after wave 1)\n"
+            "- **Agent 2 — Workstream B: second** — IMPL-2 — files: `src/a.py` — "
+            "complexity: M — reasoning: high\n"
+        )
+        empty = self.record_only("record-writer", self.base)
+        self.writers = (self.writers[0], empty, self.writers[1])
+        waves: list[tuple[int, dict[str, Any], dict[str, Any], str]] = []
+        for wave, picks in (
+            (1, ["picked", "empty (record-only)", "picked"]),
+            (2, ["picked"]),
+        ):
+            if wave == 2:
+                self.base = git(self.root, "rev-parse", "HEAD")
+                self.writers = (
+                    self.produce("wave-2-writer", "a.py", "# a.py from wave 2\n"),
+                )
+            capture = self.directory / f"wave-{wave}-integration.json"
+            result = succeeds(
+                self,
+                *self.arguments("--wave", str(wave), "--capture-output", str(capture)),
+            )
+            self.assertEqual(picks, [step["state"] for step in result["steps"][:-1]])
+            integration = json.loads(capture.read_text(encoding="utf-8"))
+            writer = self.agent_capture(self.base, f"Agent {wave}")
+            waves.append(
+                (wave, writer, integration, git(self.root, "rev-parse", "HEAD"))
+            )
+        head = waves[-1][3]
+
+        def admission(owner: str | None) -> dict[str, Any]:
+            return round_evidence.admitted_probe(
+                self.root,
+                [
+                    round_evidence.generate_round(
+                        self.root,
+                        guide,
+                        wave,
+                        [
+                            writer,
+                            {**integration, "owner": owner or integration["owner"]},
+                        ],
+                        wave_head,
+                    )
+                    for wave, writer, integration, wave_head in waves
+                ],
+                head,
+                required_cards=["IMPL-1", "IMPL-2"],
+            )
+
+        self.assertEqual(
+            ["orchestrator:integration-w1", "orchestrator:integration-w2"],
+            sorted(
+                row["owner"]
+                for row in admission(None)["writers"]
+                if row["owner"].startswith("orchestrator:")
+            ),
+        )
+        # One owner shared by every wave is what the merged admission refused.
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError, "admitted by more than one collection"
+        ):
+            admission(subject.INTEGRATION_CAPTURE_OWNER)
+
+    def record_only(self, branch: str, parent: str) -> str:
+        """A writer's empty record-only commit (`OP-22`)."""
+        git(self.root, "switch", "--quiet", "--create", branch, parent)
+        git(self.root, "commit", "--quiet", "--allow-empty", "--message", branch)
+        commit = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "switch", "--quiet", "main")
+        return commit
+
+    def test_an_empty_record_only_writer_commit_is_reported_without_a_pick(
+        self,
+    ) -> None:
+        empty = self.record_only("record-writer", self.base)
+        self.writers = (self.writers[0], empty, self.writers[1])
+        result = succeeds(self, *self.arguments())
+        self.assertEqual(
+            ["picked", "empty (record-only)", "picked"],
+            [step["state"] for step in result["steps"]],
+        )
+        self.assertFalse((self.root / ".git" / "CHERRY_PICK_HEAD").exists())
+        self.assertEqual(
+            2, len(git(self.root, "rev-list", f"{self.base}..HEAD").splitlines())
+        )
+        self.assertEqual(
+            ["done", "empty (record-only)", "done"],
+            [step["state"] for step in succeeds(self, *self.arguments())["steps"]],
+        )
+
+    def test_a_writer_descending_from_an_unpicked_empty_commit_counts_as_applied(
+        self,
+    ) -> None:
+        empty = self.record_only("record-writer", self.base)
+        git(self.root, "switch", "--quiet", "--create", "descendant", empty)
+        (self.root / "src" / "a.py").write_text(
+            "# a.py after a record\n", encoding="utf-8"
+        )
+        descendant = self.commit("feat: a writer after the record-only commit")
+        git(self.root, "switch", "--quiet", "main")
+        self.writers = (descendant,)
+        self.assertEqual(
+            "picked", succeeds(self, *self.arguments())["steps"][0]["state"]
+        )
+        head = git(self.root, "rev-parse", "HEAD")
+        self.assertTrue(subject._already_applied(self.root, descendant, head))
+        (self.root / "src" / "c.py").write_text("# integrator\n", encoding="utf-8")
+        git(self.root, "add", "--all", "--")
+        result = succeeds(self, *self.arguments("--message-file", str(self.message)))
+        self.assertEqual(
+            ["done", "committed"], [step["state"] for step in result["steps"]]
+        )
 
 
 class RoundCloseObserveTests(GitFixture):
@@ -882,6 +1243,71 @@ class RoundCloseStageRowTests(unittest.TestCase):
             self.stages.read_text(encoding="utf-8"),
         )
         self.assertEqual("appended", result["stages"]["state"])
+
+    def stage(self, guide: str, *cells: str) -> tuple[str, ...]:
+        impl, verify, outcome = cells
+        return (
+            "stage-row",
+            "--stages",
+            str(self.stages),
+            "--guide",
+            guide,
+            "--impl",
+            impl,
+            "--impl-verify",
+            verify,
+            "--outcome-review",
+            outcome,
+        )
+
+    def test_a_later_status_moves_the_same_guides_row_from_owed_to_done(self) -> None:
+        # OP-33: the first row is owed in every column, so a stage-row matching
+        # the guide alone could never record a stage finishing.
+        guide = "docs/impl-guides/current.md"
+        report = "done — `docs/impl-guides/current-impl-report.md`"
+        check = "done — `docs/impl-guides/current-verify-report.md`"
+        moves = (
+            (("**owed**", "**owed**", "**owed**"), "appended"),
+            (("**owed**", "**owed**", "**owed**"), "done"),
+            (("**in flight**", "**owed**", "**owed**"), "appended"),
+            ((report, "**in flight**", "**owed**"), "appended"),
+            ((report, check, "**owed**"), "appended"),
+            ((report, check, "**owed**"), "done"),
+        )
+        for cells, state in moves:
+            with self.subTest(cells=cells):
+                result = succeeds(self, *self.stage(guide, *cells))
+                self.assertEqual(state, result["stages"]["state"])
+                self.assertEqual(
+                    [f"`{guide}`", *cells],
+                    subject._last_row(self.stages, subject.STAGE_HEADER, step="test"),
+                )
+        text = self.stages.read_text(encoding="utf-8")
+        self.assertEqual(
+            4,
+            sum(line.startswith(f"| `{guide}` |") for line in text.splitlines()),
+            "every forward move is its own appended row; none is rewritten",
+        )
+        self.assertLess(text.rindex(guide), text.index("## A prose section"))
+
+    def test_a_done_stage_never_moves_back_to_owed(self) -> None:
+        guide = "docs/impl-guides/current.md"
+        done = "done — `docs/impl-guides/current-impl-report.md`"
+        succeeds(self, *self.stage(guide, done, "**owed**", "**owed**"))
+        before = self.stages.read_text(encoding="utf-8")
+        for back in (
+            "**owed**",
+            "**in flight**",
+            "done — `docs/impl-guides/another-impl-report.md`",
+        ):
+            with self.subTest(back=back):
+                self.assertEqual(
+                    f"round close blocked: stage-row/impl: `{guide}` is already "
+                    f"{done}; a stage moves only forward (owed, in flight, done), "
+                    f"never to {back}\n",
+                    refuses(self, *self.stage(guide, back, "**owed**", "**owed**")),
+                )
+                self.assertEqual(before, self.stages.read_text(encoding="utf-8"))
 
 
 class RoundCloseReportTests(unittest.TestCase):
@@ -1570,6 +1996,41 @@ class RoundCloseReplayTests(unittest.TestCase):
         )
         self.assertIn("replay/stages", error)
         self.assertIn("docs/impl-guides/older.md", error)
+
+    def test_an_older_guides_forward_move_keeps_the_newest_guide_in_flight(
+        self,
+    ) -> None:
+        # OP-33: moving an older guide forward appends its row after the newest
+        # guide's; the guide in flight is still the newest the table introduces.
+        older = "docs/impl-guides/older.md"
+        self.stages.write_text(
+            STAGES.replace(
+                f"| `{older}` | done | done | done |",
+                f"| `{older}` | **owed** | **owed** | **owed** |\n"
+                f"| `{self.GUIDE}` | **owed** | **owed** | **owed** |",
+            ),
+            encoding="utf-8",
+        )
+        moved = succeeds(
+            self,
+            "stage-row",
+            "--stages",
+            str(self.stages),
+            "--guide",
+            older,
+            "--impl",
+            "**in flight**",
+            "--impl-verify",
+            "**owed**",
+            "--outcome-review",
+            "**owed**",
+        )
+        self.assertEqual("appended", moved["stages"]["state"])
+        self.assertEqual(
+            f"`{older}`",
+            subject._last_row(self.stages, subject.STAGE_HEADER, step="test")[0],
+        )
+        self.assertEqual(self.GUIDE, self.replay()["admission"]["guide"])
 
     def test_a_card_outside_the_target_selection_is_refused_by_the_machine(
         self,
@@ -3719,6 +4180,63 @@ class RoundCloseProgressTests(GitFixture):
         )
         self.assertIsNotNone(subject.PROGRESS_STATUS_LINE.fullmatch(rendered["eli5"]))
 
+    GOAL = "docs/impl-guides/fixture-impl-guide-20260101-0900-goal.md"
+
+    def join_goal_package(self, bound: int) -> None:
+        """OP-32: the guide joins a Goal package recording its own Round bound."""
+        (self.root / self.GOAL).write_text(
+            "# Goal\n\n**Source reports:** `docs/audits/review.md`\n"
+            f"**Round bound:** {bound}\n",
+            encoding="utf-8",
+        )
+        guide = self.root / self.GUIDE
+        guide.write_text(
+            guide.read_text(encoding="utf-8").replace(
+                "**Goal doc:** none", f"**Goal doc:** `{self.GOAL}`"
+            ),
+            encoding="utf-8",
+        )
+        self.commit("the guide's Goal package")
+
+    def test_a_goal_package_without_reports_counts_against_its_own_round_bound(
+        self,
+    ) -> None:
+        outside = subject.render_progress(self.root, self.GUIDE)
+        self.assertEqual(
+            ("0 of 5 (counted)", 5),
+            (self.rows(outside)["repair round"]["position"], outside["round_bound"]),
+            "outside a Goal package the phase machine's default still applies",
+        )
+        self.join_goal_package(10)
+        rendered = subject.render_progress(self.root, self.GUIDE)
+        row = self.rows(rendered)["repair round"]
+        self.assertEqual("0 of 10 (counted)", row["position"])
+        self.assertEqual(
+            "chain implementation reports counted against the Goal's "
+            "`**Round bound:**` of 10",
+            row["read_from"],
+        )
+        self.assertEqual(10, rendered["round_bound"])
+
+    def test_a_report_without_a_delivery_round_field_counts_against_the_goal_bound(
+        self,
+    ) -> None:
+        self.join_goal_package(10)
+        stem = self.GUIDE.removesuffix(".md")
+        (self.root / f"{stem}-impl-report-20260101-1000.md").write_text(
+            PROGRESS_IMPLEMENTATION.replace("**Delivery round:** 1 of 5\n", ""),
+            encoding="utf-8",
+        )
+        self.commit("a report written without a Delivery round field")
+        rendered = subject.render_progress(self.root, self.GUIDE)
+        self.assertEqual(
+            "1 of 10 (counted)", self.rows(rendered)["repair round"]["position"]
+        )
+        self.assertEqual(
+            (1, 10, 2),
+            tuple(rendered[key] for key in self.ROUND_KEYS),
+        )
+
     def test_reports_move_every_derived_row_and_the_eli5_line(self) -> None:
         self.with_reports()
         rendered = subject.render_progress(self.root, self.GUIDE)
@@ -5632,6 +6150,44 @@ class LedgerInitTests(GitFixture):
                 self.assertEqual((1, "", refusal), self.init())
                 self.assertFalse((self.root / "docs" / "cycle-state").exists())
                 self.assertEqual("", git(self.root, "status", "--porcelain"))
+
+    def test_an_uncarded_source_finding_in_target_findings_is_refused_by_name(
+        self,
+    ) -> None:
+        # OP-31: a finding proposed for rejection has no card, so it belongs in the
+        # global open set alone; listed in target_findings it is named.
+        source = self.root / self.SOURCE
+        source.write_text(
+            source.read_text(encoding="utf-8")
+            .replace(
+                "| OP-01 | medium | preserved requirement |\n",
+                "| OP-01 | medium | preserved requirement |\n"
+                "| OP-02 | low | proposed for rejection |\n",
+            )
+            .replace("- Scope: `OP-01`", "- Scope: `OP-01`, `OP-02`"),
+            encoding="utf-8",
+        )
+        self.commit("an uncarded source finding")
+        uncarded = f"{self.SOURCE}#OP-02"
+        facts = self.package_facts(self.GUIDE, self.PLAN)
+        facts["pointers"]["global_open_set"].append(uncarded)
+        facts["target_findings"].append(uncarded)
+        self.save_facts(facts)
+        self.assertEqual(
+            (
+                1,
+                "",
+                "round close blocked: package: target findings differ from final "
+                f"card Source refs: only in facts ['{uncarded}'], only in cards []\n",
+            ),
+            self.init(),
+        )
+        self.assertFalse((self.root / "docs" / "cycle-state").exists())
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+        facts["target_findings"].remove(uncarded)
+        self.save_facts(facts)
+        code, _, err = self.init()
+        self.assertEqual(0, code, err)
 
     def test_an_ignored_output_is_refused_before_anything_is_written(self) -> None:
         (self.root / ".gitignore").write_text(

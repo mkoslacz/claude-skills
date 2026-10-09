@@ -175,11 +175,50 @@ def _git_text(root: Path, *args: str) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
-def _report_contract(root: Path, artifact_path: str, live: str) -> str:
+def contract_identity(contract: str) -> dict[str, str]:
+    """The contract a signer judged against: toolkit commit plus its SHA-256."""
+    commit = (_git_text(routes.TOOLKIT_ROOT, "rev-parse", "HEAD") or "").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise AuthorshipError(
+            f"REPORT_CONTRACT_IDENTITY: the toolkit at {routes.TOOLKIT_ROOT} has no commit"
+        )
+    return {"toolkit_commit": commit, "runtime_execution_sha256": _digest(contract)}
+
+
+def _identity_contract(identity: object) -> str:
+    """The contract a recorded signing identity names, verified by its digest."""
+    if (
+        not isinstance(identity, Mapping)
+        or set(identity) != {"toolkit_commit", "runtime_execution_sha256"}
+        or not re.fullmatch(r"[0-9a-f]{40}", str(identity["toolkit_commit"]))
+        or not re.fullmatch(r"[0-9a-f]{64}", str(identity["runtime_execution_sha256"]))
+    ):
+        raise AuthorshipError(
+            "REPORT_CONTRACT_IDENTITY: malformed signing contract identity"
+        )
+    commit, path = identity["toolkit_commit"], routes.RUNTIME_CONTRACT_PATH
+    contract = _git_text(routes.TOOLKIT_ROOT, "show", f"{commit}:{path}")
+    if contract is None:
+        raise AuthorshipError(
+            f"REPORT_CONTRACT_IDENTITY: toolkit commit {commit} has no {path} here"
+        )
+    if _digest(contract) != identity["runtime_execution_sha256"]:
+        raise AuthorshipError(
+            f"REPORT_CONTRACT_IDENTITY: the recorded digest differs from {path} "
+            f"at toolkit commit {commit}"
+        )
+    return contract
+
+
+def _report_contract(
+    root: Path, artifact_path: str, live: str, identity: object = None
+) -> str:
     """The contract at the commit that added a committed report.
 
-    A target whose history carries no contract (a consumer repository) records
-    no toolkit contract that admitted the report, so it is read against ``live``.
+    A target whose history carries no contract (a consumer repository) is judged
+    by the signing contract identity its report recorded, verified against the
+    toolkit's history; a report signed before that identity existed is read
+    against ``live``.
     """
     added = _git_text(
         root, "log", "--diff-filter=A", "--format=%H", "--", artifact_path
@@ -190,7 +229,9 @@ def _report_contract(root: Path, artifact_path: str, live: str) -> str:
         if commit
         else None
     )
-    return live if contract is None else contract
+    if contract is not None:
+        return contract
+    return live if identity is None else _identity_contract(identity)
 
 
 def _authorship_subject(
@@ -224,11 +265,19 @@ def _authorship_subject(
             if old is not None and round_close.head_correction(old, text):
                 if not _sections(old, HEADING):
                     return old, live_contract, True, True
-                contract = _report_contract(root, prior_path, live_contract)
+                contract = _report_contract(
+                    root,
+                    prior_path,
+                    live_contract,
+                    (payload(old) or {}).get("contract"),
+                )
                 return old, contract, False, True
     committed = _git_text(root, "show", f"HEAD:{relative}")
     if committed == text:
-        return text, _report_contract(root, relative, live_contract), False, True
+        contract = _report_contract(
+            root, relative, live_contract, (payload(text) or {}).get("contract")
+        )
+        return text, contract, False, True
     return text, live_contract, False, False
 
 
@@ -502,7 +551,14 @@ def errors(
             raise AuthorshipError(
                 "REPORT_DRAFTER_REQUIRED: no recorded evidence-only drafter"
             )
-        if set(record) - {"schema", "drafter", "signer", "decisions", "admission"}:
+        if set(record) - {
+            "schema",
+            "drafter",
+            "signer",
+            "decisions",
+            "admission",
+            "contract",
+        }:
             raise AuthorshipError(
                 "REPORT_AUTHORSHIP_SHAPE: unexpected authorship fields"
             )
@@ -586,9 +642,12 @@ def sign(
         raise AuthorshipError("; ".join(defects))
     if "signer" in record:
         raise AuthorshipError("REPORT_ALREADY_SIGNED: correct an unsigned draft")
+    # The contract judged here is recorded, since a consumer's history holds none.
+    contract = routes.read_runtime_contract()
     _validate_author(
         author,
         "signer",
+        contract=contract,
         recheck_native=True,
         require_placement=(
             isinstance(author, Mapping)
@@ -611,6 +670,7 @@ def sign(
             "signer": author,
             "decisions": signed_decisions,
             "admission": dict(admission),
+            "contract": contract_identity(contract),
         },
     )
     defects = errors(rendered, recheck_native=True)

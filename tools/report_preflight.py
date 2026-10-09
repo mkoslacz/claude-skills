@@ -950,7 +950,13 @@ def draft_errors(
         from tools import implementation_authorship
 
         if implementation_authorship._sections(text, implementation_authorship.HEADING):
-            errors.extend(implementation_authorship.errors(text, require_signer=False))
+            # A signed report is judged by the contract it was signed under, and a
+            # head-correction successor by its signed predecessor (`OP-38`).
+            errors.extend(
+                implementation_authorship.errors(
+                    text, require_signer=False, root=root, artifact_path=artifact_path
+                )
+            )
     # Source/decision templates permit descriptive provenance. Only delivery
     # reports define the repeated exact-path tuple checked here.
     if role in {"implementation", "verification", "outcome"} and not pre_admission:
@@ -1126,12 +1132,30 @@ def verifier_readiness_errors(
         try:
             if git(root, "rev-parse", "HEAD").decode().strip() != head:
                 raise RoundEvidenceError("admitted_head is not the current HEAD")
+            # A `skipped` row was never dispatched, so it has no writer to receipt
+            # (`OP-23`); every other outcome means a writer ran.
+            skipped = [
+                card
+                for card, outcome in artifact.results.items()
+                if outcome == "skipped"
+            ]
             writers = collection_reaches(
                 root,
                 readiness["collection"],
                 head,
-                required_cards=list(artifact.results),
+                required_cards=[
+                    card for card in artifact.results if card not in skipped
+                ],
             )
+            if skipped:
+                errors.extend(
+                    _skipped_card_errors(
+                        text,
+                        root=root,
+                        receipts=readiness["collection"]["receipts"],
+                        skipped=skipped,
+                    )
+                )
             report = PurePosixPath(artifact_path)
             local = root / report
             if (
@@ -1165,13 +1189,107 @@ def verifier_readiness_errors(
             TypeError,
         ) as error:
             errors.append(f"before-verifier writer provenance: {error}")
+    return [
+        *errors,
+        *required_readings_errors(
+            text, artifact_path=artifact_path, required=readiness["required_readings"]
+        ),
+    ]
 
-    required = readiness["required_readings"]
-    if not isinstance(required, list):
+
+def _skipped_card_errors(
+    text: str,
+    *,
+    root: Path,
+    receipts: Sequence[Mapping[str, Any]],
+    skipped: Sequence[str],
+) -> list[str]:
+    """A `skipped` row needs no receipt, so it must not hide integrated bytes.
+
+    No collected writer may attribute changed bytes to a skipped card, and the
+    writer union must reach the attempt base — the commit that first wrote the
+    report's previous verification-chain head, or its guide on a first attempt —
+    with only lifecycle records between, so no product byte of the attempt lies
+    before the union's origin where no receipt is read.
+    """
+    from tools import round_close
+    from tools.round_evidence import LIFECYCLE_ROOTS, required_card_ids
+
+    errors: list[str] = []
+    absent = required_card_ids(skipped)
+    for receipt in receipts:
+        cards = receipt.get("cards") or []
+        named = absent & required_card_ids(cards) if cards else set()
+        if named and receipt.get("actual_changed_paths"):
+            errors.append(
+                f"skipped card {', '.join(sorted(named))} has integrated bytes from "
+                f"writer {receipt.get('owner')!r}; record the outcome its writer reached"
+            )
+    sources = standalone_sources(text)
+    try:
+        pair = _tuple(sources[0]) if len(sources) == 1 else []
+    except DraftError:
+        pair = []
+    if len(pair) != 2:
         return [
             *errors,
-            "required_readings must explicitly list the card recording obligations",
+            "a skipped card needs the report's Source tuple to read its attempt base",
         ]
+    try:
+        admitting = round_close.artifact_file(
+            root, pair[0] if pair[1] == "none" else pair[1]
+        )
+        base = round_close._adding_commit(
+            root, "HEAD", admitting.relative_to(root.resolve()).as_posix()
+        )
+        origin = round_close.git(
+            root,
+            "skipped/origin",
+            "merge-base",
+            "--octopus",
+            *(str(receipt["expected_base"]) for receipt in receipts),
+        )
+        if round_close._is_ancestor(root, origin, base):
+            return errors
+        if not round_close._is_ancestor(root, base, origin):
+            return [
+                *errors,
+                f"the collection's origin {origin} does not descend from the attempt base {base}",
+            ]
+        hidden = [
+            path
+            for path in round_close.git(
+                root, "skipped/hidden", "diff", "--name-only", base, origin
+            ).splitlines()
+            if not path.startswith(LIFECYCLE_ROOTS)
+        ]
+    except round_close.RoundCloseError as error:
+        return [*errors, f"a skipped card's attempt base is unreadable: {error}"]
+    if hidden:
+        errors.append(
+            f"the collection starts at {origin}, after the attempt base {base}: "
+            f"{', '.join(hidden)} changed outside every collected writer, so a "
+            "skipped label could hide them"
+        )
+    return errors
+
+
+def required_readings_errors(
+    text: str, *, artifact_path: str, required: object
+) -> list[str]:
+    """Each required `{card, command, result}` is recorded for its own card.
+
+    The readings half of `verifier_readiness_errors`, needing no admitted head or
+    collection, so an editable draft is checked before it is signed or committed
+    (`OP-26`): the literal command and result must occur in the card's Evidence
+    cell or its detailed `### IMPL-nn` section.
+    """
+    if not isinstance(required, list):
+        return ["required_readings must explicitly list the card recording obligations"]
+    guard = _guard()
+    canonical = guard._canonical_artifact_path
+    artifact, _ = guard._artifact_from_text(artifact_path, text)
+    errors: list[str] = []
     source_lines, detail_lines, _quoted = guard._reader_visible(text)
     visible = _visible(text)
     tokens = MarkdownIt("commonmark").parse(text)

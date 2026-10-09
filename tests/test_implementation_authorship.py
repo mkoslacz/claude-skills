@@ -1,6 +1,7 @@
 """Report proposals cannot acquire a final verdict through transcription."""
 
 import copy
+import hashlib
 import io
 import json
 import os
@@ -265,6 +266,9 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         signer = self.record["signer"]
         (self.root / "resolution.json").write_text(json.dumps(signer["resolution"]))
         (self.root / "decisions.json").write_text(json.dumps(self.record["decisions"]))
+        readings = self.root / "readings.json"
+        reading = {"card": CARD, "command": "named test", "result": "exit 0"}
+        readings.write_text(json.dumps([reading]))
         options = {
             "role": "signer",
             "resolution": self.root / "resolution.json",
@@ -273,6 +277,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             "draft": self.root / "draft.md",
             "artifact_path": target,
             "decisions": self.root / "decisions.json",
+            "required_readings": readings,
         }
         original = round_close.run_step
         seen = []
@@ -323,6 +328,29 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                 ],
                 [],
             )
+        # OP-26: the signer requires every attempted card's reading in the draft.
+        (self.root / "draft.md").write_text(draft)
+        launched = len(seen)
+        for name, required, refusal in (
+            ("absent", None, "REPORT_SIGNER_READINGS"),
+            (
+                "missing",
+                [{**reading, "result": "exit 1"}],
+                f"missing required recording for {CARD}: named test",
+            ),
+        ):
+            with (
+                self.subTest(readings=name),
+                patch.object(round_close, "run_step", side_effect=gate),
+            ):
+                if required is not None:
+                    readings.write_text(json.dumps(required))
+                with self.assertRaisesRegex(round_close.RoundCloseError, refusal):
+                    round_close.report_author(
+                        **{**options, "required_readings": required and readings}
+                    )
+        self.assertEqual(launched, len(seen), "a refused signer reaches no guard")
+        self.assertFalse((self.root / target).exists())
 
     def test_report_author_computes_the_signed_digest(self):
         from tests.test_round_close import RoundCloseReportCommandTests
@@ -398,6 +426,8 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             "card_outcomes": subject.card_outcomes(draft),
         }
         decisions_path = self.root / "decisions.json"
+        readings_path = self.root / "readings.json"
+        readings_path.write_text("[]")
         signer = [
             "--draft",
             str(draft_path),
@@ -405,6 +435,8 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             artifact,
             "--decisions",
             str(decisions_path),
+            "--required-readings",
+            str(readings_path),
         ]
         original = round_close.run_step
 
@@ -713,6 +745,160 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                         subject.errors(signed, root=history, artifact_path=staged_path)
                     ),
                 )
+
+    def test_preflight_admits_a_head_correction_successor_of_a_signed_report(self):
+        # OP-38: preflight judged the successor's own bytes against the signature
+        # its predecessor recorded, so a proven head correction read as stale.
+        guide = "docs/impl-guides/guide.md"
+        other = "docs/impl-guides/other-verify-report-20260101-1000.md"
+        old = "docs/impl-guides/guide-impl-report-20260101-1100.md"
+        new = "docs/impl-guides/guide-impl-report-20260101-1200.md"
+        wrong = (
+            REPORT.replace(", `none`", f", `{other}`")
+            .replace("chain head:** `none`", f"chain head:** `{other}`")
+            .replace("**Source:**", "**Delivery round:** 1 of 5\n**Source:**", 1)
+        )
+        for with_contract in (True, False):
+            with self.subTest(with_contract=with_contract):
+                root = self.root / f"preflight-{with_contract}"
+                self._history_repository(root, with_contract=with_contract)
+                (root / "docs/impl-guides").mkdir(parents=True)
+                (root / guide).write_text("### IMPL-1: first\n\ntext\n")
+                (root / other).write_text(
+                    "**Source:** `docs/impl-guides/other.md`, "
+                    "`docs/impl-guides/other-impl-report-20260101-0900.md`, `none`\n"
+                )
+                natives = self.root / f"preflight-natives-{with_contract}"
+                natives.mkdir()
+                (root / old).write_text(
+                    subject.embed(wrong, signed_authorship(wrong, natives))
+                )
+                self._history_commit(root, "docs", "first attempt")
+                round_close.correct_head(root=root, report=old, output=root / new)
+                successor = (root / new).read_text()
+
+                def preflight(text, root=root):
+                    return report_preflight.draft_errors(
+                        text, artifact_path=new, role="implementation", root=root
+                    )
+
+                self.assertEqual([], preflight(successor))
+                self.assertIn(
+                    "REPORT_SIGNATURE_STALE",
+                    "; ".join(
+                        preflight(
+                            successor.replace("named test exit 0", "changed evidence")
+                        )
+                    ),
+                )
+
+    def test_preflight_keeps_a_committed_signed_report_after_a_contract_edit(self):
+        report_path = "docs/impl-guides/committed.md"
+        signed = subject.embed(REPORT, self.record)
+        live = subject.routes.read_runtime_contract()
+        changed = live.replace(
+            "report drafter effort `medium`", "report drafter effort `high`"
+        )
+        history = self.root / "history"
+        contract = self._history_repository(history)
+        (history / report_path).parent.mkdir(parents=True)
+        (history / report_path).write_text(signed)
+        self._history_commit(history, report_path, "signed report")
+        contract.write_text(changed)
+        self._history_commit(
+            history, "references/runtime-execution.md", "calibration change"
+        )
+
+        def preflight(path):
+            return report_preflight.draft_errors(
+                signed, artifact_path=path, role="implementation", root=history
+            )
+
+        # Preflight read the toolkit's live contract, never the report's own.
+        with patch.object(
+            subject.routes, "read_runtime_contract", return_value=changed
+        ):
+            self.assertEqual([], preflight(report_path))
+            self.assertIn(
+                "REPORT_DRAFTER_CALIBRATION",
+                "; ".join(preflight("docs/impl-guides/uncommitted.md")),
+            )
+
+    def test_a_consumer_signed_report_is_judged_by_its_recorded_contract_identity(
+        self,
+    ):
+        live = subject.routes.read_runtime_contract()
+        identity = self.record["contract"]
+        self.assertEqual(
+            {
+                "toolkit_commit": subprocess.run(
+                    ["git", "rev-parse", "HEAD"],
+                    cwd=subject.routes.TOOLKIT_ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip(),
+                "runtime_execution_sha256": hashlib.sha256(live.encode()).hexdigest(),
+            },
+            identity,
+        )
+        changed = live.replace(
+            "report drafter effort `medium`", "report drafter effort `high`"
+        )
+        consumer = self.root / "consumer"
+        self._history_repository(consumer, with_contract=False)
+        path = "docs/impl-guides/consumer-report.md"
+        (consumer / path).parent.mkdir(parents=True)
+        legacy = {key: value for key, value in self.record.items() if key != "contract"}
+        cases = (
+            ("recorded identity", self.record, []),
+            (
+                "digest altered",
+                {
+                    **self.record,
+                    "contract": {**identity, "runtime_execution_sha256": "0" * 64},
+                },
+                [
+                    "REPORT_CONTRACT_IDENTITY: the recorded digest differs from "
+                    "references/runtime-execution.md at toolkit commit "
+                    f"{identity['toolkit_commit']}"
+                ],
+            ),
+            (
+                "malformed identity",
+                {**self.record, "contract": {"toolkit_commit": "HEAD"}},
+                ["REPORT_CONTRACT_IDENTITY: malformed signing contract identity"],
+            ),
+            (
+                "unresolvable commit",
+                {**self.record, "contract": {**identity, "toolkit_commit": "0" * 40}},
+                [
+                    f"REPORT_CONTRACT_IDENTITY: toolkit commit {'0' * 40} has no "
+                    "references/runtime-execution.md here"
+                ],
+            ),
+            (
+                "signed before the identity existed",
+                legacy,
+                [
+                    "REPORT_DRAFTER_CALIBRATION: model/effort does not resolve to the "
+                    "declared rung"
+                ],
+            ),
+        )
+        for name, record, expected in cases:
+            with self.subTest(case=name):
+                text = subject.embed(REPORT, record)
+                (consumer / path).write_text(text)
+                self._history_commit(consumer, path, name)
+                # The consumer's history holds no contract; the live one changed.
+                with patch.object(
+                    subject.routes, "read_runtime_contract", return_value=changed
+                ):
+                    self.assertEqual(
+                        expected,
+                        subject.errors(text, root=consumer, artifact_path=path),
+                    )
 
     def test_a_signer_above_the_floor_is_admitted(self):
         record = copy.deepcopy(self.record)
