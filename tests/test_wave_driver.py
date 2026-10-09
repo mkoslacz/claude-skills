@@ -2629,6 +2629,19 @@ class CloseSinglePassTests(StubToolkitFixture):
         self.assertEqual(b"A\0My Notes.md\0", inventory)
         self.assertEqual({"My Notes.md"}, parse_changed_paths(inventory))
 
+    def test_the_gate_never_reads_a_collection_an_earlier_close_left(self) -> None:
+        first, _ = self.close()
+        self.assertEqual(0, first)
+        code, result = self.close("--skip", "collect=resumed after collection")
+        self.assertEqual(
+            (1, "gate", "failed"),
+            (code, result["failed_step"], result["steps"][-1]["status"]),
+        )
+        self.assertEqual(
+            1,
+            [call["tool"] for call in self.calls()].count("worker_terminal_record.py"),
+        )
+
 
 class CloseHonouringTests(StubToolkitFixture):
     """IMPL-9: tier comparison uses the prepare-time resolution and run records."""
