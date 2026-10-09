@@ -783,13 +783,11 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                     )
 
                 self.assertEqual([], preflight(successor))
-                self.assertIn(
-                    "REPORT_SIGNATURE_STALE",
-                    "; ".join(
-                        preflight(
-                            successor.replace("named test exit 0", "changed evidence")
-                        )
-                    ),
+                self.assertEqual(
+                    "REPORT_SIGNATURE_STALE: report differs from signed decisions",
+                    preflight(
+                        successor.replace("named test exit 0", "changed evidence")
+                    )[0],
                 )
 
     def test_preflight_keeps_a_committed_signed_report_after_a_contract_edit(self):

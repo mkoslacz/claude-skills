@@ -506,8 +506,14 @@ class RoundCloseIntegrateTests(GitFixture):
                 target = self.root / path
                 target.write_text(text, encoding="utf-8")
                 error = refuses(self, *self.arguments())
-                self.assertIn("integrate/dirty", error)
-                self.assertIn(path, error)
+                self.assertEqual(
+                    "round close blocked: integrate/dirty: only reserved cost rows "
+                    "and rows appended to the cycle's own registers may be pending "
+                    "while writer commits are picked; stage the integrator's other "
+                    "bytes afterwards (INNER_REDISPATCH: unrelated or altered "
+                    f"pending paths: {path})\n",
+                    error,
+                )
                 self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD"))
                 if path == "src/c.py":
                     target.unlink()
@@ -569,8 +575,8 @@ class RoundCloseIntegrateTests(GitFixture):
         )
         with self.assertRaisesRegex(subject.RoundCloseError, "integration owner"):
             subject._require_capture_owner("orchestrator:integration-w2")
-        self.assertIn(
-            "integrate --wave must be a positive wave number",
+        self.assertEqual(
+            "round close blocked: integrate --wave must be a positive wave number\n",
             refuses(self, *self.arguments("--wave", "0")),
         )
 
