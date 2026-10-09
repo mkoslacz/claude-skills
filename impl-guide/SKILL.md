@@ -474,7 +474,8 @@ unchanged is a defect of the **card**, repaired by reading a key the card does m
 weakening the step. The negative control a source finding's own
 `Read how` cell declares (a different input, re-executed at verification to prove the reading
 is not vacuous) is a separate mechanism from this key: a declared negative control is never
-itself a printed dict key.
+itself a printed dict key. For per-card implementation-report recording, see
+`references/report-draft-preflight.md`.
 
 #### What to do
 Direction, not a diff:

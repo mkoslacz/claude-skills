@@ -9,6 +9,10 @@ checkout. They remain recoverable from Git history.
 
 ## Operational gotchas
 
+- The delegated pipeline, per-card report readings and reservation amendments have one detailed
+  owner each: `references/implementation-report-authorship.md`,
+  `references/report-draft-preflight.md`, and `references/execution-cost-controls.md`. Keep these
+  procedures there; this file is the operational gotcha index.
 
 - A verdict or finding table a skill writes into a target project's `docs/audits/` either mints a
   permanently open finding with a Handoff or is an INACTIVE artifact without one; write claim

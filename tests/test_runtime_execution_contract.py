@@ -9145,6 +9145,11 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             .read_text(encoding="utf-8")
             .split()
         )
+        cost_controls = " ".join(
+            (ROOT / "references/execution-cost-controls.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
         self.assertIn("references/implementation-report-authorship.md", authorship)
         self.assertIn("references/implementation-report-authorship.md", workflow)
         for clause in (
@@ -9161,13 +9166,40 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "`report_sha256` may be omitted",
             "trailing whitespace stripped",
             "mechanical launcher's ID and observed model/effort",
-            "Label: workstream, tier, executor model/effort.",
+            "`impl:<workstream>:<tier>:codex-<model>-<effort>`",
+            "`<role>:<workstream>:<tier>/<profile>`",
             "executor model and effort from its `.out` record",
             "`CODEX-EXIT` and `WRAPPER-EXIT`",
             "integrator table",
+            "`wave_driver.py prepare --install-command <command|none>`",
+            "`session_effort_override`",
+            "`WAVE_DRIVER_MIXED_WAVE`",
+            "`claude_models.py refresh`",
+            "`python3 tools/claude_models.py record-probes --workflow-dir <dir>`",
+            "`wave_driver.py retain <run-id> --workflow-dir <dir>`",
+            "`workflow_codex.py rebind`",
+            "`DELEGATED_RESUME_ROUTE`",
+            "`Measured at`",
+            "`DELEGATED_NO_DELIVERY`",
+            "`close.json`",
+            "`wave_driver.py close`",
+            "`--cards` selects the exact card set; `--closed-by CARD=SIBLING`, `--integration-path PATH`, and `--integration-repair PATH=REASON`",
+            "`round_close.py integrate --wave N`",
+            "`orchestrator:integration-wN`",
+            "`round_evidence.py capture --lost <reason>`",
+            "`toolkit_commit` and `runtime_execution_sha256`",
+            "`REPORT_CONTRACT_IDENTITY`",
         ):
             with self.subTest(clause=clause):
                 self.assertIn(clause, detail)
+        for clause in (
+            "`abandons` has exactly `dispatch`, `run`, and `reason`",
+            "`## Planned dispatch abandonments` table",
+            "`--amend-request` route",
+            "`CLAUDE_CODE_SESSION_ID`",
+        ):
+            with self.subTest(cost_clause=clause):
+                self.assertIn(clause, cost_controls)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
@@ -14519,6 +14551,35 @@ class IntegrationCaptureFreshnessContractTests(unittest.TestCase):
         admitted = round_evidence.admitted_probe(self.root, refreshed, stale_head)
         self.assertEqual(admitted["expected_base"], stale_head)
         self.assertEqual(admitted["writers"], refreshed["writers"])
+
+
+class ReportReadingsInstructionTests(unittest.TestCase):
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_report_template_and_authorship_route_require_per_card_readings(
+        self,
+    ) -> None:
+        template = " ".join((ROOT / "start-impl/SKILL.md").read_text().split())
+        preflight = " ".join(
+            (ROOT / "references/report-draft-preflight.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        authorship = " ".join(
+            (ROOT / "references/implementation-report-authorship.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        self.assertIn(
+            "Each attempted card's `Read how` command and its literal result at the result commit go in the Evidence cell.",
+            template,
+        )
+        self.assertIn("round_close.py preflight --required-readings", preflight)
+        self.assertIn(
+            "An empty list means there are no recording obligations", preflight
+        )
+        self.assertIn("round_close.py report-author --role signer", authorship)
+        self.assertIn("--required-readings <readings.json>", authorship)
 
 
 if __name__ == "__main__":

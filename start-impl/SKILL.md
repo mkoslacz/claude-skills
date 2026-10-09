@@ -533,6 +533,8 @@ never once per wave.
 | `{exact guide path}#IMPL-01` | implemented | commit + strongest test |
 | `{exact guide path}#IMPL-02` | failed | exact blocker |
 
+Each attempted card's `Read how` command and its literal result at the result commit go in the Evidence cell.
+
 Allowed outcomes: `implemented`, `failed`, `skipped`, `blocked`. Include every requested card
 exactly once. An Evidence cell quoting a mapping literal must name, beside it, the same commit as
 this report's own `Result commit` — `render_report` refuses one naming no commit or a different one.

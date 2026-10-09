@@ -39,7 +39,8 @@ evidence.
 
 The signer runs `round_close.py report-author --role signer --resolution <resolution.json>
 --native <launch-record> --draft <draft> --artifact-path <report path> --decisions
-<decisions.json>`. Its decisions JSON names `signer_run_id`, the signer launch's own run ID (the
+<decisions.json> --required-readings <readings.json>`. The required-reading list is defined in
+`references/report-draft-preflight.md`. Its decisions JSON names `signer_run_id`, the signer launch's own run ID (the
 `no_history_run_id` its native launch record yields), and `card_outcomes`, exactly the
 card-to-outcome map the draft records. `report_sha256` may be omitted: `sign()` computes and binds
 it, and a supplied value that differs is refused `REPORT_SIGNATURE_STALE`. Before signing,
@@ -50,7 +51,12 @@ newline added; the exclusions prevent a circular digest. Publish with `round_clo
 the same facts, the signer's `report-author` output replacing the drafter record under
 `authorship`. Unsigned drafts and stale or incomplete decisions are refused for publication. A
 committed signed report retains the contract and launch evidence under which it was signed; later
-calibration edits do not rejudge that report.
+calibration edits do not rejudge that report. The signature's `contract` identity contains
+`toolkit_commit` and `runtime_execution_sha256`. A report reader verifies the recorded digest
+against `references/runtime-execution.md` at that commit. A head-correction successor is judged
+against its signed predecessor's recorded contract; a consumer repository without the contract in
+its own history uses the same verified signing identity. Invalid or unavailable identities refuse
+as `REPORT_CONTRACT_IDENTITY`.
 
 ### Delegated workstream report fields
 
@@ -67,19 +73,80 @@ Claude→Codex uses `wave_driver.py prepare` and the cycle act, not `codex_wave.
 progress, `/workflows`, results, and the journal track each pipeline. The launch instant and
 `WORKFLOW_LAUNCH_INSTANT_REQUIRED` refusal are defined at
 `references/runtime-execution.md` → `### Claude Workflow delegated pipeline`.
+The launcher label is `impl:<workstream>:<tier>:codex-<model>-<effort>`; later Workflow stage labels
+are `<role>:<workstream>:<tier>/<profile>`.
 
-1. **Mechanical launcher:** resolve the canonical newest economy model/effort; no implementation or
-   repository reads. Copy the Codex brief byte-for-byte, start `tools/workflow_codex.sh` detached,
-   repeat bounded waits until `.done`, and return stdout verbatim. Label: workstream, tier,
-   executor model/effort.
-2. **Wrapper:** pin `codex exec` model/effort, `workspace-write`, network/shared roots, the
-   workstream worktree, stdin brief, `--json`, and last-message output. Retain the native rollout;
-   write `.out` with `CODEX-EXIT`, `WRAPPER-EXIT`, observed model/effort, sandbox, usage, and final
-   message, then write the digest to `.done`. Missing exit, marker, or matching return refuses
-   collection/close with `DELEGATED_RETURN_INCOMPLETE`.
-3. **Fresh synthesis/integration:** re-measure every card's tests/readings; commit per card or
-   shared-file hunk with `Executed-by: codex <model> <effort> (delegated)`. Fresh semantic review
-   and one fix pass preserve role/input floors. Independent verification owns closure.
+### Prepare and retain
+
+`wave_driver.py prepare --install-command <command|none>` copies the declared setup command to every
+writer brief as `install_command`; setup failure blocks that writer, and `none` is an explicit no-op.
+The launch input records the launching session's observed `session_effort_override` when present.
+When an executor choice selects a delegated pipeline, `WAVE_DRIVER_MIXED_WAVE` refuses a run that
+also contains native Claude writers; prepare the native and delegated cards in separate `--cards`
+runs.
+
+On a native Claude launch, `wave_driver.py prepare` provisions one clean detached Git worktree per
+writer at the exact launch base under that run's `worktrees` directory, and gives the writer's
+worktree as its `cwd`. `claude_models.py refresh` makes one bounded, headless Claude call and
+captures the refreshed native model-catalogue cache. If no fresh cache is available, the
+`CLAUDE_MODEL_EVIDENCE_REQUIRED` refusal names `python3 tools/claude_models.py refresh` or
+`python3 tools/claude_models.py record-probes --workflow-dir <dir>`. `record-probes` derives probe
+rows from native assistant transcript fields and emits JSONL; it does not infer model or effort from
+a brief. `wave_driver.py retain <run-id> --workflow-dir <dir>` matches each generated brief to one
+Workflow transcript by its brief digest and retains the transcript; a missing or ambiguous match
+refuses retention.
+
+### Wait, resume and attribution
+
+The mechanical launcher resolves the canonical newest economy model/effort and reads no
+implementation files. It copies the Codex brief byte-for-byte and starts `tools/workflow_codex.sh`;
+the Workflow launcher remains the visible waiter. If its turn ends before `CODEX-EXIT`, the generated
+launcher reattaches to that same run and brief, bounded by its retry limit, and refuses when no
+complete return is published. It does not start a second execution.
+
+The wrapper pins `codex exec` model/effort, `workspace-write`, network/shared roots, workstream
+worktree, stdin brief, `--json`, and last-message output. It retains the native rollout and writes
+`.out` with `CODEX-EXIT`, `WRAPPER-EXIT`, observed model/effort, sandbox, usage, and final message,
+then writes the digest to `.done`. Missing exit, marker, or matching return refuses collection or
+close with `DELEGATED_RETURN_INCOMPLETE`.
+
+`workflow_codex.py rebind` repairs only a published successful executor whose native rollout binding
+failed; it does not relaunch the executor. `workflow_codex.py resume` re-renders retained stages from
+fresh Claude model evidence and compares their role, brief and model/effort route. A changed route,
+including a resume that crosses a Claude model release, is refused as `DELEGATED_RESUME_ROUTE`; use
+a successor run.
+
+The integrator's table is
+`| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |`. `Measured at` is
+the full commit inside `base..HEAD` where that test or reading was taken; it may be shared. `Commit`
+names the card's executor commit, or `none — record-only` for an explicit measure-only card. The
+executor's card commits carry `Executed-by: codex <model> <effort> (delegated)`; integrator and fix
+commits carry the generated stage's `Fixed-by: <model> <effort> (delegated <stage> stage)` line.
+Every card needs its own test and reading rows. An unchanged worktree result is
+`DELEGATED_NO_DELIVERY` and cannot be closed as delivered.
+
+Wave close writes each admitted workstream's receipt into its run's `close.json`. Its `commits` rows
+carry `commit`, `card`, and `attribution`; `partial_result` carries `status` (`complete`, `partial`,
+or `refused`) and the named workstream refusals. If no delegated workstream is admitted, close
+refuses before integration and preserves those reasons in `close.json`.
+
+### Single-pass wave close
+
+`wave_driver.py close` executes its ordered close steps in one pass: `integrate`, `re-test`,
+`reclaim`, `context`, `install`, `commit`, `collect`, `gate`, `honouring`, and `prepare-next`.
+`--cards` selects the exact card set; `--closed-by CARD=SIBLING`, `--integration-path PATH`, and
+`--integration-repair PATH=REASON` preserve sibling closure and integration-path evidence for
+collection. `re-test` uses the admitted integrated HEAD. `reclaim` removes only clean, unlocked
+worktrees proven to belong to the run and integrated at that HEAD, and records the reason for each
+worktree it keeps. `honouring` calls `tier_honouring.py check` with the run's prepared
+`tier-resolution.json`, writer records, wave and selected cards.
+`round_close.py integrate --wave N` gives the wave integration capture the distinct default owner
+`orchestrator:integration-wN`, so captures from multiple waves can be collected together.
+
+`round_evidence.py capture --lost <reason>` records a declared writer loss only when its workspace
+is clean at the expected base. It creates a blocked capture with no paths; collection normalizes
+that bounded shutdown to a terminal receipt. Optional `--record` bytes are retained by digest and
+are never interpreted as a writer return.
 
 Name durable briefs, logs, markers, and tables in launch input; never use temporary storage. Codex
 briefs omit Claude-only parameters. The pinned sandbox permits tests; report refusals verbatim and

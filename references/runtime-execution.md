@@ -661,7 +661,7 @@ Claude→Codex uses `wave_driver.py prepare` and the cycle act, not `codex_wave.
 `{"launchedAt": <epoch milliseconds>}`; it refuses `WORKFLOW_LAUNCH_INSTANT_REQUIRED` when absent
 because Workflow refuses scripts that read the clock. Read
 `references/implementation-report-authorship.md` → `## Claude Workflow delegated pipeline` for
-launch, wrapper, integration and report-field details.
+launch, workstream, wave-close and report mechanics.
 
 **Exec visibility.** `codex exec` does not attach to the local daemon; `thread/list` needs
 `sourceKinds: ["exec"]` and returns `notLoaded`. Claude Workflow's launcher is the visible waiter.

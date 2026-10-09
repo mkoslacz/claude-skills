@@ -42,6 +42,24 @@ it with the next existing execution checkpoint. Integration preserves only valid
 other pending changes still refuse. Never create a second ledger or remove
 rows to make a new session, directory, dispatch ID, or edited limit regain budget.
 
+#### Planned reservation relaunch
+
+Only a `planned` reservation whose prepared run never launched may be replaced without spending an
+additional cycle. Its relaunch uses a new `dispatch` identity and may include this optional field in
+the `execution_budget` request:
+
+```json
+{"abandons":{"dispatch":"old-dispatch","run":"/absolute/prepared/run","reason":"one-line reason"}}
+```
+
+`abandons` has exactly `dispatch`, `run`, and `reason`: the earlier planned reservation, its absolute
+prepared run directory, and the reason for replacing it. The guard verifies that exactly one live
+planned reservation for the same writer batch is named and that its run has no launch evidence. It
+stages the replacement and one row in the existing `## Planned dispatch abandonments` table:
+`Abandoned dispatch`, `Relaunch dispatch`, `Abandoned run`, `Reason`, `Abandonment event`. A started
+or aborted launch stays spent; its dispatch ID is never reused. The table is cost evidence, not a
+second ledger.
+
 Native shared writers use the generated `start-native` check instead of global cleanliness:
 validated cost appends and declared disjoint sibling writes are admissible, while their own
 pre-existing edits and foreign changes refuse. The launch declaration retains ledger-prefix
@@ -60,7 +78,8 @@ Native protected launch inventories carry the same metadata as `execution_contex
 For a native protected batch launched outside that callback, call `tools/inner_redispatch.py --root . --guide <guide> --wave <N>
 --agent <whole-scope-batch-owner> --request <existing-launch-request> --reserve` before launching,
 adding `--hunt-brief <brief.json>` when the request's kind is `hunt`.
-Never relaunch a reserved dispatch; report an aborted batch as spent.
+Never reuse a dispatch ID or relaunch a batch whose execution started. A started or aborted batch is
+spent; only a prepared `planned` run with no launch evidence can use the `abandons` relaunch above.
 
 At the cap, do not start another batch, raise the limit, or mint a package. Complete the
 implementation evidence and hand off to formal independent verification when its existing
@@ -85,10 +104,13 @@ The request has exactly these fields:
 {"record":"docs/cycle-state/<existing-ledger>.md","feedback":"initial","additional":2,"report":"docs/impl-guides/<failed-impl-report>.md@<full-commit>","native":"/absolute/path/to/original-codex-rollout.jsonl","message":"<original-user-message-id>"}
 ```
 
-The command reads the original native user item, retains its visible quote and canonical
-SHA-256, and stages an append in the existing ledger's `## Operator budget amendments`
-table immediately before its cost section. Its prior-row count and digest bind the complete
-spent history. The caller must establish that the quoted instruction actually authorizes
+The `--amend-request` route reads one original operator message and retains its visible quote and
+canonical SHA-256. `native` may name a Codex native JSONL record with one user `response_item`, or a
+Claude Code transcript for the current `CLAUDE_CODE_SESSION_ID` with one top-level human-origin,
+external user message; both accept text-only content. Harness/meta rows, sidechains, tool results,
+and messages from another session are refused. The route stages an append in the existing ledger's
+`## Operator budget amendments` table immediately before its cost section. Its prior-row count and
+digest bind the complete spent history. The caller must establish that the quoted instruction actually authorizes
 the requested number and scope; finding a user message does not prove that meaning.
 Commit the amendment before dispatch. The immutable guide limit and every old cost row stay
 unchanged; the effective bound is derived from committed grants and cannot exceed 9. For a
