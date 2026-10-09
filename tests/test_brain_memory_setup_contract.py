@@ -1046,6 +1046,7 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
         "zapisz dokładnie jedną notatkę",
         "Czysto wykonawcza zmiana",
         "nie tworzy notatki",
+        "Sesja uruchomiona z briefem writera lub stage'a Plumbrule nie czyta vaulta ani nie zapisuje notatki sesyjnej; koordynator cyklu jest właścicielem pamięci.",
     )
 
     def read(self, relative: str) -> str:
@@ -1108,6 +1109,91 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
                 self.assertIn("# brain-memory-managed: v3", text)
                 self.assertIn("artifact://docs/...", text)
                 self.assertIn("bezpośrednio lokalnie", text)
+
+    def test_a_delegated_writer_or_stage_session_writes_no_session_note(self) -> None:
+        setup = self.read("brain-memory/setup/setup.sh")
+        block = setup[setup.index(POINTER_START) : setup.index(POINTER_END)]
+        required = self.RUNTIME_RULES[-1]
+        self.assertIn(required, block)
+
+        with tempfile.TemporaryDirectory(prefix="delegated-session-hook-") as temporary:
+            root = Path(temporary)
+            home = root / "home"
+            vault = root / "vault"
+            (vault / "AI").mkdir(parents=True)
+            (vault / "AI" / "__manifest.md").write_text("# fixture\n", encoding="utf-8")
+            config = home / ".config" / "plumbrule" / "config.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                json.dumps({"brain_memory": {"vault_root": str(vault)}}),
+                encoding="utf-8",
+            )
+            base_env = dict(os.environ)
+            base_env["HOME"] = str(home)
+            base_env.pop("XDG_CONFIG_HOME", None)
+            base_env.pop("PLUMBRULE_DELEGATED_SESSION", None)
+            vault_before = tree_state(vault / "AI")
+
+            for template in ("claude-session-start.sh", "codex-session-start.sh"):
+                text = self.read(f"brain-memory/setup/templates/{template}")
+                with self.subTest(template=template):
+                    self.assertIn(required, text)
+                    self.assertLess(
+                        text.index("PLUMBRULE_DELEGATED_SESSION"),
+                        text.index("CONFIG_DIR="),
+                    )
+                    source_path = f"brain-memory/setup/templates/{template}"
+                    baseline = subprocess.run(
+                        [
+                            "git",
+                            "show",
+                            f"0795fecbe5e594b315cd385095daf1de527c6918:{source_path}",
+                        ],
+                        cwd=ROOT,
+                        capture_output=True,
+                        check=False,
+                    )
+                    self.assertEqual(baseline.returncode, 0, baseline.stderr.decode())
+                    baseline_script = root / f"before-{template}"
+                    baseline_script.write_bytes(baseline.stdout)
+                    before = subprocess.run(
+                        ["bash", str(baseline_script)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        env=base_env,
+                        stdin=subprocess.DEVNULL,
+                    )
+                    normal = subprocess.run(
+                        ["bash", str(ROOT / "brain-memory/setup/templates" / template)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        env=base_env,
+                        stdin=subprocess.DEVNULL,
+                    )
+                    self.assertEqual(normal.returncode, 0, normal.stderr)
+                    self.assertTrue(normal.stdout)
+                    self.assertEqual(normal.stderr, "")
+                    self.assertEqual(
+                        (normal.returncode, normal.stdout, normal.stderr),
+                        (before.returncode, before.stdout, before.stderr),
+                    )
+
+                    delegated_env = dict(base_env)
+                    delegated_env["PLUMBRULE_DELEGATED_SESSION"] = "1"
+                    delegated = subprocess.run(
+                        ["bash", str(ROOT / "brain-memory/setup/templates" / template)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        env=delegated_env,
+                        stdin=subprocess.DEVNULL,
+                    )
+                    self.assertEqual(delegated.returncode, 0, delegated.stderr)
+                    self.assertEqual((delegated.stdout, delegated.stderr), ("", ""))
+                    self.assertEqual(tree_state(vault / "AI"), vault_before)
+            self.assertFalse((vault / "AI" / "Sessions").exists())
 
     def test_the_template_marker_matches_the_pattern_lib_sh_defines(self) -> None:
         # Both sides are derived, not hand-typed: MANAGED_MARKER comes from
