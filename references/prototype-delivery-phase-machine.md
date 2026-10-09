@@ -553,6 +553,19 @@ that lineage. `target_open_refs` is the exact terminal open snapshot within the 
 ledger and compact `target_refs_and_counts` derive total/open/closed counts from those two values, so
 a branch-local replan cannot make an original root disappear from closure evidence.
 
+When the terminal launch context carries `operator_gate`, `terminal_owner.py` accepts the exact
+`committed-operator-decision-v1` shape: `schema` plus `decision.path`, `decision.entry`, and
+`decision.sha256`. The decision path is a committed cycle-state decision register, the entry is one
+`D-nn`, and its SHA-256 must match the register. The same exact row must already be committed at
+`expected_base` and unchanged at the terminal owner's HEAD. The row identity column is `#`; the
+other row columns the gate reads are `The exact question`, `Status`, `Transfer cards`,
+`Target-open refs`, and `Destination`. `Status` must begin with `answered`; `Transfer cards` and
+`Target-open refs` must exactly match the replayed dirty cards and open target refs. `Destination`
+must name one repository-relative Markdown artifact outside this cycle's own artifacts. The
+register's package fields `Goal doc`, `First guide`, and `Parent cycle` must match the terminal
+package. A valid row attests a committed material decision and ends the run as blocked; it does not
+authorize the terminal owner to carry out the transfer.
+
 Only after that mint may the reply carry the eight-field compact projection and exact marker. The
 direct phase driver retains the sealed in-memory `TerminalAttestation` just long enough to call
 `terminal_goal_handoff(expected, observed_marker, required_state)`, which first calls

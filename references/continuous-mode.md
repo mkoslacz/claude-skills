@@ -50,6 +50,11 @@ The records this mode requires, at minimum:
 
 **This table is open.** A record added later takes one row and inherits every rule below unchanged.
 
+Decision and failure rows may be written mid-wave, but `round_close.py integrate` admits those
+register changes only when committed bytes are preserved and complete table rows are appended
+directly after the last table line. An insertion or edit inside the existing table is not an
+admitted append.
+
 `round_close.py replay` is a **cost-only bootstrap** for a fresh current guide, including a
 metadata successor: it imports the committed ledger's historical count and no verdict. It refuses
 once current delivery reports exist. Repeating bootstrap after verification would erase verified
@@ -202,6 +207,11 @@ Measured failure this is written against: in one unattended run `outcome-review`
 never ran once, and two of three delivered guides still owed their implementation report and their
 verification while the run reported progress.
 
+`round_close.py stage-row` appends each guide's stage state using the `impl`, `impl-verify`, and
+`outcome-review` columns. Their only status values are `**owed**`, `**in flight**`, or `done —`
+followed by an exact backticked report path. A changed status moves forward from owed to in flight to done.
+Repeating the latest row is idempotent, while moving a stage backward is refused.
+
 ### R4 — A terminator that fires
 
 **The mode composes the four terminators `review-cycle/SKILL.md` `## Termination` already defines —
@@ -224,6 +234,11 @@ it has already recorded. What depends on the entry is parked (`R6`); what does n
 **A card whose progress needs an operator answer is parked with its exact card ref, its question and
 its re-test command, and the run moves to the next card.** A parked card is visible in the decision
 register at all times; parking is a recorded act, never a silent omission from a wave.
+
+`round_evidence.py repair-preflight --parked <register>#D-nn` reads the named row as committed at
+HEAD. A parkable entry has the exact `D-nn` in `#`, one guide-scoped card in `Gate / card ref`, a
+nonempty `The exact question`, and a code-spanned `Re-test command`. It parks only that named dirty
+card; every other dirty card remains required by the repair attempt.
 
 ### R7 — Only what awaits an operator decision is deferred
 

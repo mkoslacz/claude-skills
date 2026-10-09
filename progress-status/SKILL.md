@@ -87,6 +87,9 @@ writes `### IMPL-nn — …`), print the candidates, and ask. Similar wording is
    none yet, else 0; planned is every entry the decision register or cycle-state ledger names as
    queued but not yet started. One line per round, each carrying its own one-line subject — the
    guide's scope line for done/running, the register entry's own question for planned.
+   `round_close.py progress` counts the chain's implementation reports against the Goal doc's own
+   `**Round bound:**`; outside a Goal package it retains the phase machine's bound of 5. A newest
+   report's explicit `**Delivery round:**` value remains its displayed position.
 10. **Read the delegated implementer and agent stats.** The delegated implementer is the newest
     implementation report's `**Runtime and workspace mode:**` field. Implementation-agent stats tally
     every chain implementation report's `**Reasoning tier applied:**` entries by (tier, model).

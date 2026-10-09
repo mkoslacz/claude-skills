@@ -2042,6 +2042,29 @@ class GoalConditionLengthContractTests(unittest.TestCase):
                 self.assertNotIn(retired, collapsed)
 
 
+class PackageIntakeTargetFindingsTests(unittest.TestCase):
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_package_intake_states_the_target_findings_rule_for_uncarded_findings(
+        self,
+    ) -> None:
+        package_intake = " ".join(
+            (ROOT / "references/package-intake.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn(
+            "`facts.json.target_findings` must equal the union of the final guide cards' `Source` refs",
+            package_intake,
+        )
+        self.assertIn(
+            "`facts.json.target_open_refs` must be a subset of `target_findings`",
+            package_intake,
+        )
+        self.assertIn(
+            "An uncarded open finding stays only in `global_open_set` until its decision-register row assigns it",
+            package_intake,
+        )
+
+
 class LcrOpenSetBaselineContractTests(unittest.TestCase):
     """The emitted delivery plan keeps its exact global O(0), not a count claim."""
 
