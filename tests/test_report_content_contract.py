@@ -45,6 +45,7 @@ from tests.contract_support import (
     tracked_markdown_records,
 )
 from tests.support import load_guard
+from tests.test_runtime_execution_contract import artifact_target_root
 from tools import review_evidence
 
 # IMPL-20 (`…-0902.md#IV-01`): the one content-taking entry point every identity parser
@@ -9430,11 +9431,19 @@ class FailureRegisterImpossibilityEvidenceTests(unittest.TestCase):
         # This is the gate-connected entry point. The dispatcher binds staged paths;
         # an ordinary whole-tree run has no staged subject and therefore audits no
         # immutable historical row.
-        target = Path(os.environ.get("LIFECYCLE_GATE_TARGET_ROOT", str(ROOT))).resolve()
-        self.assertEqual(staged_failure_register_errors(root=target), [])
+        self.assertEqual(
+            staged_failure_register_errors(root=artifact_target_root()), []
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_gate_entry_point_reads_the_bound_target_root(self) -> None:
+        # OP-29: run the gate-connected test itself under the binding the dispatcher
+        # writes for a foreign target. Only that target's index holds the register,
+        # so the toolkit's own index can neither pass the valid row nor name the
+        # invalid one, and a bound directory that is not the worktree root errors.
+        entry_point = (
+            "test_bound_staged_failure_register_rows_carry_falsifying_evidence"
+        )
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             _init_test_git_repository(root)
@@ -9452,19 +9461,43 @@ class FailureRegisterImpossibilityEvidenceTests(unittest.TestCase):
             path.write_text(baseline, encoding="utf-8")
             _test_git(root, "add", record)
             _test_git(root, "commit", "-qm", "register")
-            path.write_text(
-                baseline
-                + "| F-131 | guard | property | another ordinary observation | commit |\n",
-                encoding="utf-8",
+            claim = (
+                "| F-131 | guard | property | The route is unavailable; falsify with "
+                "`python3 -c \"print('open')\"`"
             )
-            _test_git(root, "add", record)
-            environment = {
-                "LIFECYCLE_GATE_TARGET_ROOT": str(root),
-                STAGED_SUBJECT_ENVIRONMENT: json.dumps([record]),
-            }
-            with patch.dict(os.environ, environment):
-                target = Path(os.environ["LIFECYCLE_GATE_TARGET_ROOT"]).resolve()
-                self.assertEqual(staged_failure_register_errors(root=target), [])
+            outcomes: dict[str, tuple[int, int, str]] = {}
+            for case, bound, row in (
+                ("valid", root, claim + "; stdout: `open`; exit 0. | commit |\n"),
+                ("invalid", root, claim + ". | commit |\n"),
+                ("not the worktree root", root / "docs", claim + ". | commit |\n"),
+            ):
+                path.write_text(baseline + row, encoding="utf-8")
+                _test_git(root, "add", record)
+                environment = {
+                    "LIFECYCLE_GATE_TARGET_ROOT": str(bound),
+                    STAGED_SUBJECT_ENVIRONMENT: json.dumps([record]),
+                }
+                result = unittest.TestResult()
+                with patch.dict(os.environ, environment):
+                    type(self)(entry_point).run(result)
+                outcomes[case] = (
+                    len(result.failures),
+                    len(result.errors),
+                    "".join(text for _, text in result.failures + result.errors),
+                )
+        self.assertEqual(outcomes["valid"][:2], (0, 0), outcomes["valid"][2])
+        self.assertEqual(outcomes["invalid"][:2], (1, 0), outcomes["invalid"][2])
+        self.assertIn(
+            f"{record}: F-131: an impossibility/unreachability/unavailability claim "
+            "records no literal command output or exit status",
+            outcomes["invalid"][2],
+        )
+        outside = outcomes["not the worktree root"]
+        self.assertEqual(outside[:2], (0, 1), outside[2])
+        self.assertIn(
+            "LIFECYCLE_GATE_TARGET_ROOT must name the exact Git worktree root",
+            outside[2],
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_register_absent_from_the_target_index_is_refused_by_name(
