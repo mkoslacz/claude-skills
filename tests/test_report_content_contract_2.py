@@ -4122,7 +4122,13 @@ class ImplementationAuthorshipBindingTests(unittest.TestCase):
         for record, text in subjects:
             with self.subTest(report=record):
                 self.assertEqual(
-                    authorship.errors(text, recheck_native=staged is not None), []
+                    authorship.errors(
+                        text,
+                        recheck_native=staged is not None,
+                        root=target,
+                        artifact_path=record,
+                    ),
+                    [],
                 )
 
 

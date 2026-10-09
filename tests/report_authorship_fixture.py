@@ -41,7 +41,6 @@ def signed_authorship(
         author=signer,
         decisions={
             "signer_run_id": signer["launch_receipt"]["no_history_run_id"],
-            "report_sha256": digest,
             "card_outcomes": authorship.card_outcomes(draft),
         },
         admission={

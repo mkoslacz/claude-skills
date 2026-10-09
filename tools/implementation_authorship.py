@@ -168,8 +168,92 @@ def _drafter_arm(contract: str) -> routes.ClaudeArm:
     return routes.ClaudeArm(arms[1].model, (efforts[0],))
 
 
+def _git_text(root: Path, *args: str) -> str | None:
+    result = subprocess.run(
+        ["git", *args], cwd=root, text=True, capture_output=True, check=False
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
+def _report_contract(root: Path, artifact_path: str) -> str:
+    added = _git_text(
+        root, "log", "--diff-filter=A", "--format=%H", "--", artifact_path
+    )
+    commit = added.splitlines()[-1] if added and added.strip() else None
+    contract = (
+        _git_text(root, "show", f"{commit}:references/runtime-execution.md")
+        if commit
+        else None
+    )
+    if contract is None:
+        raise AuthorshipError(
+            "REPORT_AUTHORSHIP_CALIBRATION: committed report has no introducing contract"
+        )
+    return contract
+
+
+def _authorship_subject(
+    text: str, root: Path | None, artifact_path: str | None
+) -> tuple[str, str, bool]:
+    """Use a report's introducing contract, or its committed predecessor's bytes."""
+    target_contract = root / "references/runtime-execution.md" if root else None
+    live_contract = (
+        target_contract.read_text(encoding="utf-8")
+        if target_contract is not None and target_contract.is_file()
+        else routes.read_runtime_contract()
+    )
+    if root is None or artifact_path is None:
+        return text, live_contract, False
+    path = Path(artifact_path)
+    if path.is_absolute() or ".." in path.parts or not artifact_path:
+        raise AuthorshipError("REPORT_AUTHORSHIP_CALIBRATION: invalid artifact path")
+    relative = path.as_posix()
+    from tools import round_close
+
+    predecessor = round_close.superseded_report(text)
+    if predecessor:
+        prior = Path(predecessor)
+        if not prior.is_absolute() and ".." not in prior.parts:
+            prior_path = prior.as_posix()
+            old = _git_text(root, "show", f"HEAD:{prior_path}")
+            if old is not None and round_close.head_correction(old, text):
+                contract = _report_contract(root, prior_path)
+                return old, contract, not _sections(old, HEADING)
+    committed = _git_text(root, "show", f"HEAD:{relative}")
+    if committed == text:
+        return text, _report_contract(root, relative), False
+    return text, live_contract, False
+
+
+def _signer_placement(
+    resolution: Mapping[str, Any], contract: str
+) -> dict[str, str] | None:
+    pair = resolution.get("resolved")
+    if not isinstance(pair, Mapping):
+        return None
+    model, effort = pair.get("model"), pair.get("effort")
+    if not isinstance(model, str) or not isinstance(effort, str):
+        return None
+    from tools.tier_honouring import PROFILE_WORDS, TIER_WORDS
+
+    column = routes.advisory_claude_column(contract)
+    placed = routes._calibrated_rungs(column, PROFILE_WORDS, model, effort)
+    if not placed:
+        return None
+    tier, profile = max(
+        (rung.split("/", 1) for rung in placed),
+        key=lambda rung: (TIER_WORDS.index(rung[0]), PROFILE_WORDS.index(rung[1])),
+    )
+    return {"tier": tier, "profile": profile}
+
+
 def _validate_author(
-    author: object, role: str, *, recheck_native: bool = False
+    author: object,
+    role: str,
+    *,
+    contract: str | None = None,
+    recheck_native: bool = False,
+    require_placement: bool = False,
 ) -> None:
     if not isinstance(author, Mapping) or set(author) != {
         "resolution",
@@ -208,7 +292,7 @@ def _validate_author(
         raise AuthorshipError(
             "ROUTING_EXPLICIT_PAIR_REQUIRED: report author inherits a coordinate"
         )
-    contract = routes.read_runtime_contract()
+    contract = contract or routes.read_runtime_contract()
     tier, profile = r.get("tier"), r.get("profile")
     from tools.tier_honouring import PROFILE_WORDS, TIER_WORDS
 
@@ -218,7 +302,7 @@ def _validate_author(
         raise AuthorshipError(
             "REPORT_DRAFTER_CALIBRATION: draft has no economy evidence route"
         )
-    if role == "signer":
+    if role == "signer" and runtime == "codex":
         floor = routes.resolve_judgment_route(runtime, "standard", "promoted", contract)
         if (TIER_WORDS.index(tier), PROFILE_WORDS.index(profile)) < (
             TIER_WORDS.index(floor[0]),
@@ -229,9 +313,14 @@ def _validate_author(
             )
     if runtime == "claude-code":
         claude_models.require_pair(model, effort, r.get("model_evidence"))
-        arms = routes.advisory_claude_column(contract)[tier][
-            PROFILE_WORDS.index(profile)
-        ]
+        column = routes.advisory_claude_column(contract)
+        rung_index = PROFILE_WORDS.index(profile)
+        rungs = column.get(tier, ())
+        if len(rungs) <= rung_index:
+            raise AuthorshipError(
+                "REPORT_AUTHORSHIP_ROUTE: Claude calibration has no declared signer rung"
+            )
+        arms = rungs[rung_index]
         if role == "drafter":
             arms = (_drafter_arm(contract),)
             reason = re.search(r"^\*\*Report drafter reason:\*\* (.+)$", contract, re.M)
@@ -243,20 +332,55 @@ def _validate_author(
                 raise AuthorshipError(
                     "REPORT_DRAFTER_CALIBRATION: missing recorded operator selection"
                 )
-        if not any(
+        if role == "drafter" and not any(
             arm is not None
             and routes.model_at_or_above(model, arm.model)
             and effort in arm.efforts
             for arm in arms
         ):
-            code = (
-                "REPORT_SIGNER_BELOW_FLOOR"
-                if role == "signer"
-                else "REPORT_DRAFTER_CALIBRATION"
-            )
             raise AuthorshipError(
-                f"{code}: model/effort does not resolve to the declared rung"
+                "REPORT_DRAFTER_CALIBRATION: model/effort does not resolve to the declared rung"
             )
+        if role == "signer":
+            floor = routes.resolve_judgment_route(
+                runtime, "standard", "promoted", contract
+            )
+            floor_position = (
+                TIER_WORDS.index(floor[0]),
+                PROFILE_WORDS.index(floor[1]),
+            )
+            placement = _signer_placement(r, contract)
+            if (
+                placement is None
+                or (
+                    TIER_WORDS.index(placement["tier"]),
+                    PROFILE_WORDS.index(placement["profile"]),
+                )
+                < floor_position
+            ):
+                raise AuthorshipError(
+                    "REPORT_SIGNER_BELOW_FLOOR: final signer is below its runtime floor"
+                )
+            placement_position = (
+                TIER_WORDS.index(placement["tier"]),
+                PROFILE_WORDS.index(placement["profile"]),
+            )
+            if placement_position < (
+                TIER_WORDS.index(tier),
+                PROFILE_WORDS.index(profile),
+            ):
+                raise AuthorshipError(
+                    "REPORT_AUTHORSHIP_ROUTE: signer pair resolves below its declared rung"
+                )
+            recorded = r.get("placement")
+            if require_placement and recorded is None:
+                raise AuthorshipError(
+                    "REPORT_AUTHORSHIP_ROUTE: signer calibrated placement is missing"
+                )
+            if recorded is not None and recorded != placement:
+                raise AuthorshipError(
+                    "REPORT_AUTHORSHIP_ROUTE: signer calibrated placement differs"
+                )
     else:
         catalogue = r.get("catalogue", {})
         if not isinstance(catalogue, Mapping):
@@ -318,8 +442,21 @@ def record_author(
         "native_record": str(native.resolve()),
         "launch_sha256": _digest(_json(observed)),
     }
-    author = {"resolution": dict(resolution), "launch_receipt": receipt}
-    _validate_author(author, role, recheck_native=True)
+    recorded_resolution = dict(resolution)
+    if role == "signer" and resolution.get("runtime") == "claude-code":
+        placement = _signer_placement(
+            recorded_resolution, routes.read_runtime_contract()
+        )
+        if placement is not None:
+            recorded_resolution["placement"] = placement
+    author = {"resolution": recorded_resolution, "launch_receipt": receipt}
+    _validate_author(
+        author,
+        role,
+        recheck_native=True,
+        require_placement=role == "signer"
+        and resolution.get("runtime") == "claude-code",
+    )
     return author
 
 
@@ -337,10 +474,20 @@ def card_outcomes(text: str) -> dict[str, str]:
 
 
 def errors(
-    text: str, *, require_signer: bool = True, recheck_native: bool = False
+    text: str,
+    *,
+    require_signer: bool = True,
+    recheck_native: bool = False,
+    root: Path | None = None,
+    artifact_path: str | None = None,
 ) -> list[str]:
     try:
-        record = payload(text)
+        subject, contract, legacy_successor = _authorship_subject(
+            text, root, artifact_path
+        )
+        if legacy_successor:
+            return []
+        record = payload(subject)
         if record is None or "drafter" not in record:
             raise AuthorshipError(
                 "REPORT_DRAFTER_REQUIRED: no recorded evidence-only drafter"
@@ -349,7 +496,12 @@ def errors(
             raise AuthorshipError(
                 "REPORT_AUTHORSHIP_SHAPE: unexpected authorship fields"
             )
-        _validate_author(record["drafter"], "drafter", recheck_native=recheck_native)
+        _validate_author(
+            record["drafter"],
+            "drafter",
+            contract=contract,
+            recheck_native=recheck_native,
+        )
         if "signer" not in record:
             if require_signer:
                 raise AuthorshipError("REPORT_UNSIGNED_DRAFT: no recorded final signer")
@@ -358,7 +510,12 @@ def errors(
                     "REPORT_UNSIGNED_DECISIONS: drafter cannot sign decisions"
                 )
             return []
-        _validate_author(record["signer"], "signer", recheck_native=recheck_native)
+        _validate_author(
+            record["signer"],
+            "signer",
+            contract=contract,
+            recheck_native=recheck_native,
+        )
         d, s = record["drafter"]["launch_receipt"], record["signer"]["launch_receipt"]
         if d["no_history_run_id"] == s["no_history_run_id"]:
             raise AuthorshipError("REPORT_SIGNER_SESSION: signer needs its own launch")
@@ -382,11 +539,11 @@ def errors(
             raise AuthorshipError(
                 "REPORT_SIGNER_DECISIONS: decisions belong to another launch"
             )
-        if decisions["card_outcomes"] != card_outcomes(text):
+        if decisions["card_outcomes"] != card_outcomes(subject):
             raise AuthorshipError(
                 "REPORT_UNSIGNED_CARD_OUTCOME: signer did not record every card outcome"
             )
-        digest = content_digest(text)
+        digest = content_digest(subject)
         if decisions["report_sha256"] != digest:
             raise AuthorshipError(
                 "REPORT_SIGNATURE_STALE: report differs from signed decisions"
@@ -419,12 +576,30 @@ def sign(
         raise AuthorshipError("; ".join(defects))
     if "signer" in record:
         raise AuthorshipError("REPORT_ALREADY_SIGNED: correct an unsigned draft")
+    _validate_author(
+        author,
+        "signer",
+        recheck_native=True,
+        require_placement=(
+            isinstance(author, Mapping)
+            and isinstance(author.get("resolution"), Mapping)
+            and author["resolution"].get("runtime") == "claude-code"
+        ),
+    )
+    digest = content_digest(text)
+    signed_decisions = dict(decisions)
+    if (
+        "report_sha256" in signed_decisions
+        and signed_decisions["report_sha256"] != digest
+    ):
+        raise AuthorshipError("REPORT_SIGNATURE_STALE: supplied report digest differs")
+    signed_decisions["report_sha256"] = digest
     rendered = embed(
         text,
         {
             **record,
             "signer": author,
-            "decisions": dict(decisions),
+            "decisions": signed_decisions,
             "admission": dict(admission),
         },
     )
