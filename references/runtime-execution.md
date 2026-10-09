@@ -248,7 +248,7 @@ the order matters because a capture stores Git object IDs rather than file bytes
 
 The orchestrator captures its own integration writer after committing reports, stage tables and
 preserved worker reports: `python3 <resolved-toolkit>/tools/round_evidence.py capture --root .
---expected-base <HEAD recorded before these writes> --integration-owner orchestrator:integration`.
+--expected-base <HEAD recorded before these writes> --integration-owner orchestrator:integration-w<N>`.
 This terminal action requires a clean tree; a later write requires another capture. No path class
 is exempt. Then run `python3 <resolved-toolkit>/tools/round_evidence.py collect --root . --guide
 <guide> --wave <N> --capture <worker capture> --capture <integration capture> --admitted-head
@@ -890,9 +890,9 @@ This advisory names models. Step 2's enumerated values always win: use the stron
 record degradation; revisit on new families.
 
 Claude launches use canonical IDs, never aliases. `tools/claude_models.py` resolves newest-in-family
-and per-model efforts from fresh `~/.claude/cache/model-catalog`, else recorded candidate JSONL
-probes (`--claude-probes`); retain evidence in launch input/resolution. Missing evidence, older
-models and unmeasured efforts are named refusals, including under overrides.
+and per-model efforts from fresh `~/.claude/cache/model-catalog` (`refresh` renews it), else
+`record-probes` JSONL probes (`--claude-probes`); retain evidence in launch input/resolution.
+Missing evidence, older models and unmeasured efforts are named refusals, including under overrides.
 
 | Tier | Claude family ($/MTok in/out) | GPT-6 family ($/MTok in/out) |
 |---|---|---|
@@ -1004,11 +1004,12 @@ of its own accord only where the agent left it unchanged — which a producing w
 the leak is exactly proportional to work done: measured on this host at the round-12 boundary, 32
 abandoned harness worktrees held 2.5 GB, every one of them clean and integrated rounds ago.
 `tools/wave_driver.py close` reclaims the finished wave's worktrees in its own `reclaim` step,
-**after** integration and never before, and only where it can prove each one is inside the declared
-harness worktree root — so it never removes a worktree it did not create — clean by that worktree's
-own `git status --porcelain`, carrying no `locked` line in `git worktree list --porcelain`, and with
-its HEAD an ancestor of the integration commit, so its bytes are already integrated. The step reports
-the count and the reclaimed bytes; every worktree it keeps is named with the exact reason it was kept.
+**after** integration and never before, and only where it can prove each one is the run's own
+(provisioned under its run directory or named by its retained Workflow record), clean by its own
+`git status --porcelain`, unlocked in `git worktree list --porcelain`, and with its HEAD an ancestor
+or patch-equivalent of the integration commit; an unreachable HEAD is tagged `impl-save/` first.
+The step reports the count and the reclaimed bytes; every worktree it keeps is named with the exact
+reason it was kept.
 
 On finish, timeout, or crash recover in order: tag `git tag -l "impl-save/*"` (survives cleanup),
 a hash `git cat-file -t <hash>`, branch `git log <branch> --oneline`, then directory; otherwise

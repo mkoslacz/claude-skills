@@ -122,9 +122,13 @@ The temporary input contains `admitted_head` (the full current HEAD), `collectio
 `round_evidence.py collect`/merged collection output), and the same explicit `required_readings`
 list defined above. Derive it from each attempted card's exact `Read how` and DoD recording
 obligations; retain the whole required stdout/row, including `at_target` when required. A skipped
-card with no writer is not in the attempted-card receipt set and does not block readiness. Every
-attempted card still needs its manifest-matched writer receipt. Presence is mechanical; truth and
-completeness against the original cards remain the independent owner's judgment.
+card with no writer is not in the attempted-card receipt set and does not block readiness. Two
+guards keep that label from hiding work: no collected writer may attribute changed bytes to a
+skipped card, and the writers' common origin must be the attempt base (the commit that first wrote
+the report's previous verification-chain head, or its guide on a first attempt) or earlier, or
+descend from it with only lifecycle paths changed between them. Every attempted card still needs
+its manifest-matched writer receipt. Presence is mechanical; truth and completeness against the
+original cards remain the independent owner's judgment.
 
 The existing `collection_reaches` proves the complete terminal writer union at that HEAD and,
 given the report's attempted-card set, requires a manifest-matched receipt for every card.

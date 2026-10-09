@@ -11,8 +11,10 @@ set `**Internal redispatch limit:** 0` through `9`; omission on an existing guid
 This counts additional whole-scope review/repair batches, including a repair without a hunt.
 It excludes each planned wave's first dispatch, its declared integration checkpoint, and a
 worker's ordinary local edit/test loop. A repeated planned wave/owner is a repair, never another
-free planned wave. A cycle admits one hunt, then one repair dispatch per planned wave/owner,
-and one integration checkpoint; another hunt or repeated repair starts the next cycle.
+free planned wave; the one exception replaces a prepared `planned` run that never launched
+(`#### Planned reservation relaunch`). A cycle admits one hunt, then one repair dispatch per
+planned wave/owner, and one integration checkpoint; another hunt or repeated repair starts the next
+cycle.
 
 Before dispatch, supply `execution_budget` in the existing call/context; both wave CLIs accept
 `--execution-budget <request.json>` with these exact fields:
@@ -37,9 +39,10 @@ reads; the terminal ledger it writes under `docs/impl-guides/` is a separate imm
 The existing committed cycle ledger owns the visible `## Internal dispatch cost` table. `tools/inner_redispatch.py` locks that
 file, appends each reservation and stages only that record before launch; its event ID joins
 the existing receipt's `launch` events. Resume compares both HEAD and index, so a restored file
-cannot erase a reservation. Aborted reservations stay spent. Keep this section last and commit
-it with the next existing execution checkpoint. Integration preserves only validated cost appends;
-other pending changes still refuse. Never create a second ledger or remove
+cannot erase a reservation. Aborted reservations stay spent. Keep this section last (only the
+code-owned `## Observation metadata correction` and `## Planned dispatch abandonments` appendices
+may follow it) and commit it with the next existing execution checkpoint. Integration preserves
+only validated cost appends; other pending changes still refuse. Never create a second ledger or remove
 rows to make a new session, directory, dispatch ID, or edited limit regain budget.
 
 #### Planned reservation relaunch
@@ -55,10 +58,10 @@ the `execution_budget` request:
 `abandons` has exactly `dispatch`, `run`, and `reason`: the earlier planned reservation, its absolute
 prepared run directory, and the reason for replacing it. The guard verifies that exactly one live
 planned reservation for the same writer batch is named and that its run has no launch evidence. It
-stages the replacement and one row in the existing `## Planned dispatch abandonments` table:
-`Abandoned dispatch`, `Relaunch dispatch`, `Abandoned run`, `Reason`, `Abandonment event`. A started
-or aborted launch stays spent; its dispatch ID is never reused. The table is cost evidence, not a
-second ledger.
+stages the replacement and one row in the `## Planned dispatch abandonments` table, which the first
+abandonment appends to the ledger: `Abandoned dispatch`, `Relaunch dispatch`, `Abandoned run`,
+`Reason`, `Abandonment event`. A started or aborted launch stays spent; its dispatch ID is never
+reused. The table is cost evidence, not a second ledger.
 
 Native shared writers use the generated `start-native` check instead of global cleanliness:
 validated cost appends and declared disjoint sibling writes are admissible, while their own

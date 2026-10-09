@@ -3973,9 +3973,9 @@ def ordered_profile_rungs(cell: str) -> list[tuple[str | None, str]]:
 
 CLAUDE_MODEL_RESOLUTION_PARAGRAPH = (
     "Claude launches use canonical IDs, never aliases. `tools/claude_models.py` resolves newest-in-family "
-    "and per-model efforts from fresh `~/.claude/cache/model-catalog`, else recorded candidate JSONL "
-    "probes (`--claude-probes`); retain evidence in launch input/resolution. Missing evidence, older "
-    "models and unmeasured efforts are named refusals, including under overrides."
+    "and per-model efforts from fresh `~/.claude/cache/model-catalog` (`refresh` renews it), else "
+    "`record-probes` JSONL probes (`--claude-probes`); retain evidence in launch input/resolution. "
+    "Missing evidence, older models and unmeasured efforts are named refusals, including under overrides."
 )
 
 
@@ -9175,7 +9175,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "`session_effort_override`",
             "`WAVE_DRIVER_MIXED_WAVE`",
             "`claude_models.py refresh`",
-            "`python3 tools/claude_models.py record-probes --workflow-dir <dir>`",
+            "`python3 <resolved-toolkit>/tools/claude_models.py record-probes --workflow-dir <dir>`",
             "`wave_driver.py retain <run-id> --workflow-dir <dir>`",
             "`workflow_codex.py rebind`",
             "`DELEGATED_RESUME_ROUTE`",
@@ -14559,7 +14559,9 @@ class ReportReadingsInstructionTests(unittest.TestCase):
     def test_the_report_template_and_authorship_route_require_per_card_readings(
         self,
     ) -> None:
-        template = " ".join((ROOT / "start-impl/SKILL.md").read_text().split())
+        template = " ".join(
+            (ROOT / "start-impl/SKILL.md").read_text(encoding="utf-8").split()
+        )
         preflight = " ".join(
             (ROOT / "references/report-draft-preflight.md")
             .read_text(encoding="utf-8")

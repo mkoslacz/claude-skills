@@ -227,11 +227,11 @@ with `wave_driver.py prepare --native-capabilities`. Native children are not del
 For Claude Workflow, render with `python3 <resolved-toolkit>/tools/wave_driver.py prepare <guide> <N> <SHA>`.
 It writes each agent's brief and launch input; the host harness launches. For Codex delegation,
 apply `references/runtime-execution.md` → `### Claude Workflow delegated pipeline`.
+Before close, retain the run's transcripts with
+`python3 <resolved-toolkit>/tools/wave_driver.py retain <run-id> --workflow-dir <dir>`.
 Close with `python3 <resolved-toolkit>/tools/wave_driver.py close <N> <run-id> [--next M]`:
-re-test, integrate, reclaim, context re-record, install, commit, collect, gate, honouring,
+integrate, re-test, reclaim, context re-record, install, commit, collect, gate, honouring,
 prepare-next. Each delegated step reads its exit status and stops at the first failure.
-Reclaim only this wave's clean, unlocked worktrees inside its declared root, whose HEAD is
-an ancestor of the integration commit; report retained worktrees with the reason.
 
 For cycle guides, supply `--execution-budget` per `references/runtime-execution.md` → `Internal redispatch bound`.
 Use generated `writer_dispatch` unchanged. Missing fast/wave lanes never authorize whole-suite
@@ -530,7 +530,7 @@ never once per wave.
 
 | Card | Outcome | Evidence |
 |------|---------|----------|
-| `{exact guide path}#IMPL-01` | implemented | commit + strongest test |
+| `{exact guide path}#IMPL-01` | implemented | commit + strongest test + reading |
 | `{exact guide path}#IMPL-02` | failed | exact blocker |
 
 Each attempted card's `Read how` command and its literal result at the result commit go in the Evidence cell.
