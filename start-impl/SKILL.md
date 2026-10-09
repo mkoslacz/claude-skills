@@ -39,8 +39,9 @@ Read `references/untrusted-content.md` before the first read of content you did 
 
 ## Delegated execution
 
-For delegate scope, task-class sandbox and commit ownership, apply `references/runtime-execution.md`
-→ `## Delegated execution`; planning, integration and gate judgment follow its
+For delegation scope, apply `references/runtime-execution.md` →
+`## Orchestrating runtime and execution runtime`; task-class sandbox and commit ownership follow
+`## Delegated execution`. Planning, integration and gate judgment follow
 `## Independent judgment routing`. Orchestrator implementation is not delegation and costs
 protected admission its writer evidence.
 
@@ -212,8 +213,9 @@ supplies its turn-scoped opt-in. Never claim isolation the runtime does not prov
 **State your own resolved model and effort before launching**, beside runtime and workspace mode;
 interpret that session pair under `references/runtime-execution.md` → `## Delegated routing authority`.
 Apply it to each launch and the report's Reasoning tier applied / Routing receipt.
-Carry the cycle act per `## Orchestrating runtime and execution runtime`; for delegation scope,
-executor-column pair, sandbox and commit ownership, apply `## Delegated execution` there.
+Carry the cycle act, delegation scope and executor-column pair per
+`## Orchestrating runtime and execution runtime`; sandbox and commit ownership follow
+`## Delegated execution` there.
 
 ### How to launch a guide execution wave
 

@@ -39,9 +39,9 @@ Plan, first guide, goal-doc, Goal condition; changes add OP source.
 
 ## Execution ownership and pause boundary
 
-When interpreting models/dispatching: `references/runtime-execution.md` →
-`## Delegated routing authority`, `## Orchestrating runtime and execution runtime` (act),
-and `## Delegated execution` (scope, executor-column pair, sandbox, commit ownership).
+Routing: `references/runtime-execution.md` → `## Delegated routing authority`;
+`## Orchestrating runtime and execution runtime` (act, delegation scope, executor pair);
+`## Delegated execution` (sandbox, commit ownership).
 
 A target plus requested outcomes or an actionable named delivery artifact defaults to `run`; do not ask for another prompt.
 Only explicit “tylko zaplanuj” / “bez implementacji” / “plan-only” / “do not implement” selects
