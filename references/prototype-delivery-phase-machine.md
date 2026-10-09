@@ -553,19 +553,6 @@ that lineage. `target_open_refs` is the exact terminal open snapshot within the 
 ledger and compact `target_refs_and_counts` derive total/open/closed counts from those two values, so
 a branch-local replan cannot make an original root disappear from closure evidence.
 
-When the terminal launch context carries `operator_gate`, `terminal_owner.py` accepts the exact
-`committed-operator-decision-v1` shape: `schema` plus `decision.path`, `decision.entry`, and
-`decision.sha256`. The decision path is a committed cycle-state decision register, the entry is one
-`D-nn`, and its SHA-256 must match the register. The same exact row must already be committed at
-`expected_base` and unchanged at the terminal owner's HEAD. The row identity column is `#`; the
-other row columns the gate reads are `The exact question`, `Status`, `Transfer cards`,
-`Target-open refs`, and `Destination`. `Status` must begin with `answered`; `Transfer cards` and
-`Target-open refs` must exactly match the replayed dirty cards and open target refs. `Destination`
-must name one repository-relative Markdown artifact outside this cycle's own artifacts. The
-register's package fields `Goal doc`, `First guide`, and `Parent cycle` must match the terminal
-package. A valid row attests a committed material decision and ends the run as blocked; it does not
-authorize the terminal owner to carry out the transfer.
-
 Only after that mint may the reply carry the eight-field compact projection and exact marker. The
 direct phase driver retains the sealed in-memory `TerminalAttestation` just long enough to call
 `terminal_goal_handoff(expected, observed_marker, required_state)`, which first calls
@@ -635,9 +622,27 @@ assess whether this is a single-use
 permission, whether it was consumed, and whether later messages extended it. Context text alone
 cannot establish an operator gate; changed evidence at collection refuses. An open EFF and this
 proved gate can support `BLOCKED` with the real cost, never a fabricated stall or bound.
-This finite adapter supports consumed one-measurement authorizations; unrelated kinds of
-operator decisions require their own supported evidence route. Existing replayed stops remain
-valid. `SUCCESS` still requires achieved effects and an empty root/effect queue.
+
+For an operator decision that transfers the cycle's remaining work elsewhere, `operator_gate` takes
+the exact `committed-operator-decision-v1` shape: `schema` plus `decision.path`, `decision.entry`,
+and `decision.sha256`. The decision path is a committed cycle-state decision register
+(`docs/cycle-state/…-decisions-….md`, or the same path under `docs/plumbrule/`), the entry is one
+`D-nn`, and its SHA-256 must match the register. The same exact row must already be committed at
+`expected_base` and unchanged at the terminal owner's HEAD. The row identity column is `#`; the
+other row columns the gate reads are `The exact question`, `Status`, `Transfer cards`,
+`Target-open refs`, and `Destination`. `Status` must begin with `answered`; `Transfer cards` and
+`Target-open refs` are comma-separated code spans of canonical refs that must exactly match the
+replayed dirty cards and open target refs. `Destination` must be one code-spanned
+repository-relative `.md` path under `docs/audits/`, `docs/impl-guides/` or `docs/cycle-state/`
+(or the same roots under `docs/plumbrule/`) and outside this cycle's own artifacts. The register's
+package fields `Goal doc`, `First guide`, and `Parent cycle` must match the terminal package. A
+valid row attests a committed material decision and ends the run as blocked; it does not authorize
+the terminal owner to carry out the transfer.
+
+This finite adapter supports those two kinds of operator gate, a consumed one-measurement
+authorization and a committed operator decision; other kinds of operator decisions require their own
+supported evidence route. Existing replayed stops remain valid. `SUCCESS` still requires achieved
+effects and an empty root/effect queue.
 
 For Claude Code set `orchestrator_runtime` to `claude` or `claude-code`, set `execution_runtime` to
 one of those aliases, and omit `catalogue`. `orchestrator_owner` is the real hosting Claude session

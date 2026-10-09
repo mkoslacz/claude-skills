@@ -21,9 +21,10 @@ Never re-initialize to regain budget: resume uses `round_close.py resume`. The l
 the terminal owner's input; its `docs/impl-guides/` terminal ledger is a separate immutable output.
 
 `facts.json.target_findings` must equal the union of the final guide cards' `Source` refs, and
-`facts.json.target_open_refs` must be a subset of `target_findings`. An uncarded open finding stays
-only in `global_open_set` until its decision-register row assigns it; it is not added to either
-target field before then.
+`facts.json.pointers.target_open_refs` must be a subset of `target_findings`. An uncarded open
+finding stays only in `global_open_set` until its decision-register row assigns it; it is not added
+to either target field before then. `global_open_set` is a `pointers` key too, beside
+`target_open_refs`; `target_findings` is top-level.
 
 **Budget amendment.** The bound `N` is fixed for a run, and only the operator's explicit approval
 changes it; no driver, agent, stall or default raises it. One committed change replaces the positive

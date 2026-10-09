@@ -2056,7 +2056,7 @@ class PackageIntakeTargetFindingsTests(unittest.TestCase):
             package_intake,
         )
         self.assertIn(
-            "`facts.json.target_open_refs` must be a subset of `target_findings`",
+            "`facts.json.pointers.target_open_refs` must be a subset of `target_findings`",
             package_intake,
         )
         self.assertIn(

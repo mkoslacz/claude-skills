@@ -53,7 +53,10 @@ The records this mode requires, at minimum:
 Decision and failure rows may be written mid-wave, but `round_close.py integrate` admits those
 register changes only when committed bytes are preserved and complete table rows are appended
 directly after the last table line. An insertion or edit inside the existing table is not an
-admitted append.
+admitted append. Only the cycle's own register qualifies: a file directly under `docs/cycle-state/`
+named by the stem of its committed `**Cycle plan:**`, whose index holds either its committed or its
+working bytes. No writer commit may touch it; `integrate` holds its appended bytes through the
+writer picks and restages them afterwards.
 
 `round_close.py replay` is a **cost-only bootstrap** for a fresh current guide, including a
 metadata successor: it imports the committed ledger's historical count and no verdict. It refuses
@@ -236,9 +239,11 @@ its re-test command, and the run moves to the next card.** A parked card is visi
 register at all times; parking is a recorded act, never a silent omission from a wave.
 
 `round_evidence.py repair-preflight --parked <register>#D-nn` reads the named row as committed at
-HEAD. A parkable entry has the exact `D-nn` in `#`, one guide-scoped card in `Gate / card ref`, a
-nonempty `The exact question`, and a code-spanned `Re-test command`. It parks only that named dirty
-card; every other dirty card remains required by the repair attempt.
+HEAD; the flag repeats once per parked card, and one card is parked by at most one entry. A
+parkable entry has the exact `D-nn` in `#`, one guide-scoped card in `Gate / card ref`, a nonempty
+`The exact question`, and a code-spanned `Re-test command`. It parks only that named dirty card:
+the card leaves the repair selection but stays a dirty target card, so it still blocks `SUCCESS`.
+Every other dirty card remains required by the repair attempt.
 
 ### R7 — Only what awaits an operator decision is deferred
 
