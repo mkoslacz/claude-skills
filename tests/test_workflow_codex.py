@@ -35,6 +35,7 @@ from tools.protected_runtime_record import LaunchCalibrationRequest
 #: A launcher return the generated Workflow admits; only collection reads `.out`.
 LAUNCHER_RETURN = (
     f"CODEX-OUT-SHA256={'0' * 64}\nCODEX-EXIT=0\nWRAPPER-EXIT=0\n"
+    'CODEX-DELIVERY=["delivered.txt"]\n'
     "CODEX-FINAL-BEGIN\ncomplete\nCODEX-FINAL-END\n"
 )
 
@@ -74,6 +75,10 @@ time.sleep(float(os.environ.get('FIXTURE_EXEC_SLEEP','0')))
 model=args[args.index('-m')+1]
 effort=next(arg.split('=',1)[1] for arg in args if arg.startswith('model_reasoning_effort='))
 cwd=args[args.index('-C')+1]
+if os.environ.get('FIXTURE_CREATE_DELIVERY'):
+    tracked=pathlib.Path(cwd)/'docs/cycle-state/decisions.md'
+    tracked.write_text(tracked.read_text()+'\n# executor delivery\n')
+    (pathlib.Path(cwd)/'executor-delivery.txt').write_text('delivered\n')
 (home/'executor-process.json').write_text(json.dumps({'pid':os.getpid(),'sid':os.getsid(0),'cwd':os.getcwd(),'delegated':os.environ.get('PLUMBRULE_DELEGATED_SESSION')}))
 base=subprocess.check_output(['git','-C',cwd,'rev-parse','HEAD'],text=True).strip()
 stamp=datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -197,6 +202,58 @@ class WorkflowCodexTests(fixtures.GitFixture):
         with self.assertRaisesRegex(ValueError, "DELEGATED_RUN_NOT_DURABLE"):
             self.prepare(run_id="temporary", records_root=self.directory / "bad")
 
+    def test_delegated_stages_launch_without_harness_worktree_isolation(self):
+        prepared = self.prepare()
+        script = Path(prepared["launch_script"]).read_text()
+        self.assertNotIn("isolation:", script)
+        self.assertIn(
+            "agent(prompt, {label: stage.label, model: stage.model, effort: stage.effort})",
+            script,
+        )
+
+    def test_every_stage_brief_states_its_real_workspace_mode(self):
+        prepared = self.prepare()
+        for agent in prepared["agents"]:
+            spec = subject.read_spec(Path(agent["workflow_executor"]))
+            for stage in agent["stages"]:
+                brief = Path(stage["brief"]).read_text()
+                self.assertIn(
+                    f"isolated executor worktree at `{spec['worktree']}`", brief
+                )
+                self.assertIn("no other checkout", brief)
+                self.assertIn("never the primary checkout", brief)
+
+    def test_a_delegated_brief_carries_the_install_command_and_its_blocker_rule(self):
+        command = "python -m pip install -r requirements.txt"
+        prepared = self.prepare(install_command=command)
+        calls = round_evidence.read_calls(Path(prepared["calls"]))
+        self.assertEqual(calls[0]["install_command"], command)
+        for stage in calls[0]["workflow_stages"]:
+            brief = Path(stage["brief"]).read_text()
+            self.assertIn("## Workspace setup", brief)
+            self.assertIn(f"```text\n{command}\n```", brief)
+            self.assertIn("An install failure is a reported blocker.", brief)
+
+    def test_every_stage_brief_fences_off_operator_session_memory(self):
+        prepared = self.prepare()
+        fence = (
+            "## Session memory boundary\n"
+            "Read no operator vault and write no session note; the orchestrator owns operator memory."
+        )
+        for agent in prepared["agents"]:
+            for stage in agent["stages"]:
+                self.assertIn(fence, Path(stage["brief"]).read_text())
+
+    def test_the_integrator_brief_states_that_a_record_only_card_takes_no_commit(self):
+        prepared = self.prepare()
+        for agent in prepared["agents"]:
+            integrator = next(s for s in agent["stages"] if s["role"] == "integrator")
+            brief = Path(integrator["brief"]).read_text()
+            self.assertIn(
+                "For a record-only card, its Commit cell is `none — record-only`.",
+                brief,
+            )
+
     def test_delegated_brief_has_no_claude_only_tool_parameters(self):
         path = self.root / fixtures.GUIDE_PATH
         path.write_text(
@@ -318,7 +375,7 @@ class WorkflowCodexTests(fixtures.GitFixture):
             f"clock = {json.dumps(advance_to)}; return Array.isArray(responses) ? responses[Math.min(responseIndex++, responses.length - 1)] : responses; }};\n"
             "(async () => {\n"
             + script.replace("export const meta =", "const meta =")
-            + "\n})().then(() => console.log(JSON.stringify(seen)))"
+            + "\n})().then((value) => { console.log(JSON.stringify(value)); console.log(JSON.stringify(seen)); })"
             ".catch((e) => { console.log(e.message); console.log(JSON.stringify(seen)); "
             "process.exitCode = 1; });"
         )
@@ -400,6 +457,7 @@ class WorkflowCodexTests(fixtures.GitFixture):
         app_server = json.loads((self.directory / "appserver-process.json").read_text())
         self.assertEqual(executor["cwd"], str(spec_path.parent))
         self.assertEqual(executor["sid"], executor["pid"])
+        self.assertEqual(executor["delegated"], "1")
         self.assertEqual(app_server["cwd"], str(spec_path.parent))
         self.assertEqual(app_server["sid"], app_server["pid"])
 
@@ -470,6 +528,57 @@ class WorkflowCodexTests(fixtures.GitFixture):
         )
         with self.assertRaisesRegex(ValueError, "DELEGATED_REBIND_REFUSED"):
             subject.rebind(spec_path)
+
+    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
+    def test_an_executor_that_changed_nothing_starts_no_later_stage(self):
+        prepared = self.prepare()
+        script = subject.render_workflow(
+            guide=Path(fixtures.GUIDE_PATH),
+            wave=1,
+            agents=prepared["agents"][:1],
+        )
+        no_delivery = LAUNCHER_RETURN.replace(
+            'CODEX-DELIVERY=["delivered.txt"]', "CODEX-DELIVERY=[]"
+        )
+        result, seen = self.node_run(
+            script, no_delivery, launched_at=int(time.time() * 1000)
+        )
+        returned = json.loads(result.stdout.splitlines()[-2])
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(returned[0]["status"], "DELEGATED_NO_DELIVERY")
+        self.assertEqual(len(returned[0]["results"]), 1)
+        self.assertEqual(len(seen), 1)
+
+    def test_the_wrapper_receipt_counts_the_executors_changed_paths(self):
+        prepared = self.prepare()
+        spec_path, spec, result = self.execute(prepared, FIXTURE_CREATE_DELIVERY="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        receipt = subject.completed(spec, result.stdout)
+        self.assertEqual(
+            receipt["delivery_paths"],
+            ["docs/cycle-state/decisions.md", "executor-delivery.txt"],
+        )
+
+    def test_close_refuses_a_card_with_no_executor_attributed_commit(self):
+        prepared = self.prepare()
+        spec_path, spec, result = self.execute(prepared, FIXTURE_CREATE_DELIVERY="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        Path(spec["prefix"] + ".launcher-return.txt").write_text(result.stdout)
+        worktree = Path(spec["worktree"])
+        (worktree / "measurement.txt").write_text("measured\n")
+        fixtures.git(worktree, "add", "measurement.txt")
+        fixtures.git(worktree, "commit", "-qm", "record measurement")
+        measured = fixtures.git(worktree, "rev-parse", "HEAD")
+        Path(spec["prefix"] + ".integration.md").write_text(
+            "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
+            "|---|---|---|---|---|---|---|\n"
+            f"| IMPL-1 | test | test | 0 | PASS | none | {measured} |\n"
+            f"| IMPL-1 | reading | reading | 0 | PASS | none | {measured} |\n"
+        )
+        refused = subject.close_receipts({"agents": prepared["agents"][:1]})
+        self.assertEqual(refused, [])
+        self.assertEqual(refused.refusals[0]["workstream"], "Agent 1")
+        self.assertIn("DELEGATED_CARD_COMMIT", refused.refusals[0]["reason"])
 
     def test_the_wrapper_survives_a_kill_of_its_launchers_process_group(self):
         prepared = self.prepare()
@@ -606,37 +715,29 @@ class WorkflowCodexTests(fixtures.GitFixture):
 
     def test_close_requires_per_card_remeasurement_and_attributed_commits(self):
         prepared = self.prepare()
-        spec_path, spec, result = self.execute(prepared)
+        spec_path, spec, result = self.execute(prepared, FIXTURE_CREATE_DELIVERY="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         Path(spec["prefix"] + ".launcher-return.txt").write_text(result.stdout)
         self.assertEqual(subject.collect(spec_path)["model"], "gpt-6-luna")
         launch = {"agents": prepared["agents"][:1]}
-        with self.assertRaisesRegex(ValueError, "DELEGATED_REMEASUREMENT_REQUIRED"):
-            subject.close_receipts(launch)
+        refused = subject.close_receipts(launch)
+        self.assertIn("DELEGATED_REMEASUREMENT_REQUIRED", refused.refusals[0]["reason"])
         worktree = Path(spec["worktree"])
-        (worktree / "a.txt").write_text("integrated change\n")
-        fixtures.git(worktree, "add", "a.txt")
-        fixtures.git(worktree, "commit", "-qm", "integrate card")
-        commit = fixtures.git(worktree, "rev-parse", "HEAD")
+        commit = self.card_commit(spec, "IMPL-1")
         table_path = Path(spec["prefix"] + ".integration.md")
 
-        def table(sha):
-            return (
-                "| Card | Kind | Command / reading | Exit | Observed | Commit |\n"
-                "|---|---|---|---|---|---|\n"
-                f"| IMPL-1 | test | python3 -m unittest | 0 | PASS | {sha} |\n"
-                f"| IMPL-1 | reading | cat a.txt | 0 | integrated change | {sha} |\n"
-            )
+        def table(sha, measured_at=None):
+            return self.integration_table("IMPL-1", sha, measured_at)
 
         table_path.write_text(table(commit))
-        with self.assertRaisesRegex(ValueError, "DELEGATED_COMMIT_TRAILER"):
-            subject.close_receipts(launch)
+        refused = subject.close_receipts(launch)
+        self.assertIn("DELEGATED_COMMIT_ATTRIBUTION", refused.refusals[0]["reason"])
         fixtures.git(
             worktree,
             "commit",
             "--amend",
             "-qm",
-            "integrate card\n\nExecuted-by: codex gpt-6-luna max (delegated)",
+            "integrate IMPL-1\n\nExecuted-by: codex gpt-6-luna max (delegated)",
         )
         commit = fixtures.git(worktree, "rev-parse", "HEAD")
         table_path.write_text(table(commit))
@@ -651,9 +752,102 @@ class WorkflowCodexTests(fixtures.GitFixture):
             ("claude-haiku-5-5", "gpt-6-luna", "max", 0),
         )
         self.assertEqual(receipt["remeasurement_table"], table(commit))
-        table_path.write_text(table(self.base))
-        with self.assertRaisesRegex(ValueError, "DELEGATED_CARD_COMMIT"):
-            subject.close_receipts(launch)
+        table_path.write_text(table(self.base, commit))
+        refused = subject.close_receipts(launch)
+        self.assertIn("DELEGATED_CARD_COMMIT", refused.refusals[0]["reason"])
+
+    def test_a_fix_stage_commit_is_attributed_to_its_claude_stage_not_the_executor(
+        self,
+    ):
+        prepared = self.prepare()
+        agent = prepared["agents"][0]
+        spec_path, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        fix = next(stage for stage in agent["stages"] if stage["role"] == "fix")
+        trailer = f"Fixed-by: {fix['model']} {fix['effort']} (delegated fix stage)"
+        commit = self.card_commit(spec, "IMPL-1", trailer)
+        table_path = Path(spec["prefix"] + ".integration.md")
+        table_path.write_text(self.integration_table("IMPL-1", commit))
+        closed = subject.close_receipts({"agents": [agent]})
+        self.assertEqual(closed[0]["commits"][0]["attribution"], trailer)
+        self.assertNotIn("Executed-by: codex", closed[0]["commits"][0]["attribution"])
+        close_path = subject.write_close_record(Path(prepared["run_dir"]), closed)
+        close = json.loads(close_path.read_text())
+        self.assertEqual(
+            close["delegated_execution"][0]["commits"][0]["attribution"], trailer
+        )
+
+        both = trailer + "\nExecuted-by: codex gpt-6-luna max (delegated)"
+        fixtures.git(
+            Path(spec["worktree"]),
+            "commit",
+            "--amend",
+            "-qm",
+            f"integrate IMPL-1\n\n{both}",
+        )
+        amended = fixtures.git(Path(spec["worktree"]), "rev-parse", "HEAD")
+        table_path.write_text(self.integration_table("IMPL-1", amended))
+        refused = subject.close_receipts({"agents": [agent]})
+        self.assertIn("DELEGATED_COMMIT_ATTRIBUTION", refused.refusals[0]["reason"])
+
+    def test_close_separates_a_shared_measured_at_head_from_each_cards_own_commit(self):
+        prepared = self.prepare()
+        agent = prepared["agents"][0]
+        spec_path, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        spec["cards"] = ["IMPL-1", "IMPL-2"]
+        Path(spec_path).write_text(json.dumps(spec))
+        trailer = "Executed-by: codex gpt-6-luna max (delegated)"
+        first = self.card_commit(spec, "IMPL-1", trailer)
+        second = self.card_commit(spec, "IMPL-2", trailer)
+        rows = []
+        for card, commit in (("IMPL-1", first), ("IMPL-2", second)):
+            rows.extend(
+                [
+                    f"| {card} | test | test | 0 | PASS | {commit} | {second} |",
+                    f"| {card} | reading | reading | 0 | PASS | {commit} | {second} |",
+                ]
+            )
+        table = (
+            "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
+            "|---|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n"
+        )
+        Path(spec["prefix"] + ".integration.md").write_text(table)
+        receipt = subject.close_receipts({"agents": [agent]})[0]
+        self.assertEqual(
+            {item["card"] for item in receipt["commits"]}, {"IMPL-1", "IMPL-2"}
+        )
+        self.assertEqual(
+            {line.split("|")[-2].strip() for line in table.splitlines()[2:]},
+            {second},
+        )
+
+    def test_the_card_commit_refusal_names_the_cards_sharing_a_commit(self):
+        prepared = self.prepare()
+        agent = prepared["agents"][0]
+        spec_path, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        spec["cards"] = ["IMPL-1", "IMPL-2"]
+        Path(spec_path).write_text(json.dumps(spec))
+        commit = self.card_commit(
+            spec, "IMPL-1", "Executed-by: codex gpt-6-luna max (delegated)"
+        )
+        rows = [
+            f"| {card} | test | test | 0 | PASS | {commit} | {commit} |"
+            for card in ("IMPL-1", "IMPL-2")
+        ] + [
+            f"| {card} | reading | reading | 0 | PASS | {commit} | {commit} |"
+            for card in ("IMPL-1", "IMPL-2")
+        ]
+        Path(spec["prefix"] + ".integration.md").write_text(
+            "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
+            "|---|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n"
+        )
+        refused = subject.close_receipts({"agents": [agent]})
+        reason = refused.refusals[0]["reason"]
+        self.assertIn("IMPL-1", reason)
+        self.assertIn("IMPL-2", reason)
+        self.assertIn(commit, reason)
 
     def test_existing_durable_run_and_altered_wrapper_inputs_are_refused(self):
         prepared = self.prepare()
@@ -922,9 +1116,33 @@ class WorkflowCodexTests(fixtures.GitFixture):
         return (
             f"CODEX-EXIT={exit_code}\nCODEX-MODEL=unavailable\n"
             "CODEX-EFFORT=unavailable\nCODEX-SANDBOX=workspace-write\n"
-            "CODEX-USAGE=unavailable\nWRAPPER-EXIT=1\n"
+            "CODEX-USAGE=unavailable\nCODEX-DELIVERY=[]\nWRAPPER-EXIT=1\n"
             f"CODEX-FINAL-BEGIN\n\n{final}\nCODEX-FINAL-END\n"
         )
+
+    @staticmethod
+    def integration_table(card, commit, measured_at=None, *, extra_rows=()):
+        measured_at = measured_at or commit
+        rows = [
+            f"| {card} | test | python3 -m unittest | 0 | PASS | {commit} | {measured_at} |",
+            f"| {card} | reading | focused reading | 0 | PASS | {commit} | {measured_at} |",
+            *extra_rows,
+        ]
+        return (
+            "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
+            "|---|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n"
+        )
+
+    def card_commit(self, spec, card, trailer=None):
+        worktree = Path(spec["worktree"])
+        path = f"card-{card.lower()}.txt"
+        (worktree / path).write_text(f"{card} delivery\n")
+        fixtures.git(worktree, "add", path)
+        message = f"integrate {card}"
+        if trailer:
+            message += f"\n\n{trailer}"
+        fixtures.git(worktree, "commit", "-qm", message)
+        return fixtures.git(worktree, "rev-parse", "HEAD")
 
     def test_the_wrapper_publishes_done_after_any_failure(self):
         (unexpected, spec), (minimal, minimal_spec) = self.started_specs()
@@ -1151,33 +1369,22 @@ class WorkflowCodexTests(fixtures.GitFixture):
         prepared = self.prepare()
         digests = []
         for agent in prepared["agents"]:
-            spec_path = Path(agent["workflow_executor"])
-            spec = subject.read_spec(spec_path)
-            shutil.copyfile(spec["brief_source"], spec["stdin"])
-            result = self.wrapper(spec_path, spec["interpreter"])
-            self.assertEqual(result.returncode, 0, result.stderr)
-            Path(spec["prefix"] + ".launcher-return.txt").write_text(
-                self.wait(spec_path).stdout
+            spec_path, spec, result = self.execute_agent(
+                agent, FIXTURE_CREATE_DELIVERY="1"
             )
+            self.assertEqual(result.returncode, 0, result.stderr)
             digests.append(
                 hashlib.sha256(Path(spec["prefix"] + ".out").read_bytes()).hexdigest()
             )
-            worktree = Path(spec["worktree"])
-            (worktree / "integrated.txt").write_text(f"{agent['name']}\n")
-            fixtures.git(worktree, "add", "integrated.txt")
-            fixtures.git(
-                worktree,
-                "commit",
-                "-qm",
-                "integrate card\n\nExecuted-by: codex gpt-6-luna max (delegated)",
+            integrator = next(s for s in agent["stages"] if s["role"] == "integrator")
+            trailer = (
+                f"Fixed-by: {integrator['model']} {integrator['effort']} "
+                "(delegated integrator stage)"
             )
-            commit = fixtures.git(worktree, "rev-parse", "HEAD")
             (card,) = spec["cards"]
+            commit = self.card_commit(spec, card, trailer)
             Path(spec["prefix"] + ".integration.md").write_text(
-                "| Card | Kind | Command / reading | Exit | Observed | Commit |\n"
-                "|---|---|---|---|---|---|\n"
-                f"| {card} | test | python3 -m unittest | 0 | PASS | {commit} |\n"
-                f"| {card} | reading | cat integrated.txt | 0 | integrated | {commit} |\n"
+                self.integration_table(card, commit)
             )
         run_dir = Path(prepared["run_dir"])
         integrator = Path(prepared["agents"][0]["stages"][1]["brief"]).read_text()

@@ -24,4 +24,5 @@ else
 	echo $$ >"$started"
 fi
 toolkit_tools=$(cd -- "$(dirname -- "$0")" && pwd)
+export PLUMBRULE_DELEGATED_SESSION=1
 exec "$interpreter" "$toolkit_tools/workflow_codex.py" run --spec "$spec"
