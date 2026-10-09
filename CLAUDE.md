@@ -291,8 +291,8 @@ scratch inventory and execution, and require complete TAP summaries with every u
   **not a resolution**: record it verbatim, name it explicitly as off-scale, resolve the effort half
   to the strongest available option with the degradation stated, and resolve and name the model half
   independently. Never fold the off-scale answer into the model half to make the row look resolved,
-  and never add a list of accepted effort values — `references/runtime-execution.md:51` carries none
-  on purpose, because a stale list silently downgrades work. That file owns the branch.
+  and never add a list of accepted effort values — `references/runtime-execution.md` Step 2 carries
+  none on purpose, because a stale list silently downgrades work. That file owns the branch.
 - Mutation probes use `references/scratch_workspace.py`: one lazy detached worktree per explicit
   owner, a pinned full SHA, declared overlays, per-command `-c core.symlinks=true`, Git registry +
   typed lock reason only, exact cleanup/recovery, and a read-only bloat audit. The canonical

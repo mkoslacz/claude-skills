@@ -9103,13 +9103,20 @@ class RuntimeExecutionContractTests(unittest.TestCase):
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
-    def test_codex_calibration_names_no_accepted_effort_list(self) -> None:
+    def test_the_codex_calibration_names_no_accepted_effort_list(self) -> None:
         calibration = " ".join(
             section_body(
                 self.runtime_reference(),
                 "### Delegated Codex CLI calibration (live catalogue measured "
                 "2026-10-07, codex-cli 0.159.2)",
             ).split()
+        )
+        # The section's on-demand narrative is read too: OP-04 asks for the list to
+        # be reduced to its dated fact, not moved where this section points.
+        on_demand = " ".join(
+            (ROOT / "references/implementation-report-authorship.md")
+            .read_text(encoding="utf-8")
+            .split()
         )
         self.assertIn(
             "Luna's strongest accepted effort measured `max` on 2026-10-07.",
@@ -9118,8 +9125,10 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         for model in ("`gpt-6-astra`", "`gpt-6.1-sol`", "`gpt-6-luna`"):
             with self.subTest(model=model):
                 self.assertIn(model, calibration)
-        self.assertNotIn("fresh app-server catalogue accepts", calibration)
-        self.assertNotRegex(calibration, r"`low`, `medium`, `high`, `xhigh`")
+        for subject, text in (("runtime", calibration), ("on-demand", on_demand)):
+            with self.subTest(subject=subject):
+                self.assertNotIn("fresh app-server catalogue accepts", text)
+                self.assertNotRegex(text, r"`low`, `medium`, `high`, `xhigh`")
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
@@ -9131,8 +9140,10 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         workflow = " ".join(
             section_body(runtime, "### Claude Workflow delegated pipeline").split()
         )
-        detail = (ROOT / "references/implementation-report-authorship.md").read_text(
-            encoding="utf-8"
+        detail = " ".join(
+            (ROOT / "references/implementation-report-authorship.md")
+            .read_text(encoding="utf-8")
+            .split()
         )
         self.assertIn("references/implementation-report-authorship.md", authorship)
         self.assertIn("references/implementation-report-authorship.md", workflow)
@@ -9143,7 +9154,14 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "round_close.py report-author",
             "`sign()`",
             "standard/promoted",
-            "launcher model/effort",
+            "`round_close.py draft",
+            "`REPORT_DRAFTER_REQUIRED`",
+            "`signer_run_id`",
+            "`card_outcomes`",
+            "`report_sha256` may be omitted",
+            "trailing whitespace stripped",
+            "mechanical launcher's ID and observed model/effort",
+            "Label: workstream, tier, executor model/effort.",
             "executor model and effort from its `.out` record",
             "`CODEX-EXIT` and `WRAPPER-EXIT`",
             "integrator table",

@@ -25,6 +25,11 @@ the resolution to bind to that launch. After the native launch, `round_close.py 
 --role drafter --resolution <resolution.json> --native <launch-record>` records its observed
 coordinates; a drafter supplies no final decisions.
 
+The draft handed to the signer must already embed that drafter record: put the drafter's
+`report-author` output under the facts' `authorship` key and render the draft with
+`round_close.py draft --facts <facts.json> --artifact-path <report path>`. A draft without it is
+refused `REPORT_DRAFTER_REQUIRED`.
+
 A fresh final synthesis/integration signer independently checks the cited evidence, corrects
 transcription, and decides outcomes, deviations, warnings, and Handoff State. The signer must use a
 separate launch in the same runtime family, meet at least the `standard/promoted` judgment floor,
@@ -32,14 +37,20 @@ and resolve at or above its declared rung. The signer is therefore stronger than
 evidence-only `economy/default` drafter. For Claude, the route also retains newest-in-family model
 evidence.
 
-The signer runs `report-author` with the exact draft and artifact path plus a decisions JSON that
-binds its launch ID, the report digest, and every card outcome. Before signing, it runs report
-preflight and the finding guard against the exact candidate. The `sign()` function computes
-`report_sha256` from the report body after excluding the embedded `## Implementation report
-authorship` section and `## Runtime cost receipt`, then adds a final newline before SHA-256. The
-exclusions prevent a circular digest. Unsigned drafts and stale or incomplete decisions are refused
-for publication. A committed signed report retains the contract and launch evidence under which it
-was signed; later calibration edits do not rejudge that report.
+The signer runs `round_close.py report-author --role signer --resolution <resolution.json>
+--native <launch-record> --draft <draft> --artifact-path <report path> --decisions
+<decisions.json>`. Its decisions JSON names `signer_run_id`, the signer launch's own run ID (the
+`no_history_run_id` its native launch record yields), and `card_outcomes`, exactly the
+card-to-outcome map the draft records. `report_sha256` may be omitted: `sign()` computes and binds
+it, and a supplied value that differs is refused `REPORT_SIGNATURE_STALE`. Before signing,
+`report-author` runs report preflight and the finding guard against the exact candidate. The digest
+is the SHA-256 of the report with the embedded `## Implementation report authorship` section and
+`## Runtime cost receipt` removed, the remaining text's trailing whitespace stripped, and one final
+newline added; the exclusions prevent a circular digest. Publish with `round_close.py report` from
+the same facts, the signer's `report-author` output replacing the drafter record under
+`authorship`. Unsigned drafts and stale or incomplete decisions are refused for publication. A
+committed signed report retains the contract and launch evidence under which it was signed; later
+calibration edits do not rejudge that report.
 
 ### Delegated workstream report fields
 
@@ -57,10 +68,10 @@ progress, `/workflows`, results, and the journal track each pipeline. The launch
 `WORKFLOW_LAUNCH_INSTANT_REQUIRED` refusal are defined at
 `references/runtime-execution.md` → `### Claude Workflow delegated pipeline`.
 
-1. **Mechanical launcher:** resolve the canonical newest economy model/effort; read no repository
-   implementation. Copy the Codex brief byte-for-byte, start `tools/workflow_codex.sh` detached,
-   repeat bounded waits until `.done`, and return stdout verbatim. Label the workstream, tier, and
-   launcher model/effort.
+1. **Mechanical launcher:** resolve the canonical newest economy model/effort; no implementation or
+   repository reads. Copy the Codex brief byte-for-byte, start `tools/workflow_codex.sh` detached,
+   repeat bounded waits until `.done`, and return stdout verbatim. Label: workstream, tier,
+   executor model/effort.
 2. **Wrapper:** pin `codex exec` model/effort, `workspace-write`, network/shared roots, the
    workstream worktree, stdin brief, `--json`, and last-message output. Retain the native rollout;
    write `.out` with `CODEX-EXIT`, `WRAPPER-EXIT`, observed model/effort, sandbox, usage, and final
@@ -77,42 +88,14 @@ their native/CLI paths.
 
 ## Delegated Codex CLI calibration
 
-The historical 2026-09-05 catalogue listed `gpt-6-astra` (the catalogue default), `gpt-5.6-sol`,
-`gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4-mini`, and `gpt-5.3-codex-spark`.
-It proves no current availability. Targets are `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6-luna`;
-resolve both coordinates against each dispatch's complete live `model/list`. An absent model or
-effort is a named refusal, never a fallback.
+This continues `references/runtime-execution.md` → `### Delegated Codex CLI calibration`; the
+advisory table, Step 2, `## Delegated routing authority` and `## Delegated execution` named here
+are that file's.
 
-The 2026-10-07 fresh app-server catalogue accepts `low`, `medium`, `high`, `xhigh`, `max`,
-`ultra` for Astra and Sol 6.1; Luna accepts through `max`. Live enumeration remains authoritative.
 The operator's standing implementation calibration is the table's Luna `max` start and Sol 6.1
-retry/promoted rung. It grants no executor opt-in; the cycle act above does.
+retry/promoted rung. It grants no executor opt-in; the cycle's executor act under
+`## Delegated routing authority` does.
 
 The GPT-6 column governs routes, never the catalogue-default label. Record the exact accepted
 effort. Codex child `model` and `reasoning` selectors follow Step 2's live capability resolution;
 the resolver, grants and evidence contract admit each child under `## Delegated execution`.
-
-- Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5.5 `xhigh` → sole
-  retry Opus 5.5 `xhigh`; promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 `max`.
-  Codex: default Luna → sole retry Sol 6.1 (also economy, advancing past the identical
-  standard/default pair to standard/promoted); promoted starts on Sol 6.1 → sole retry high/Astra.
-- GPT-6 effort values are read from the active Codex call or `model/list`; do not carry the 2026-09-05
-  GPT-5.6 effort catalogue forward. Record the exact effort token used.
-- A runtime exposing neither family follows the generic rule: strongest available option,
-  degradation recorded.
-- **Within a row, the first-listed combination is the default unless an ordered promoted rung is
-  shown.** Pick another alternative only for a named reason and record it with the resolved
-  combination. A prior `failed` attempt is evidence, not prediction: it selects the next calibrated
-  rung described above. At `high`, that buys `Fable 5.1 xhigh/high` over `Opus 5.5 max`; for Sol it
-  buys the strongest accepted effort only when the initial call was constrained below it. A Sol
-  call already at the strongest accepted effort promotes to Astra at its strongest accepted
-  effort, the `high` row's own next calibrated rung. A failure at the top/Astra rung stays failed.
-  The only other route to either high-row alternative is a card genuinely architectural or
-  structurally unusual, or carrying complexity a careful reading cannot dissolve — redesigning a
-  guard or a lifecycle contract is the worked example; being important, depended on, or verifying
-  someone else's work is not. A reason matching most of a guide execution wave's cards is evidence
-  the reason is too loose, not that the wave is hard: record it and re-measure the wording. No named
-  reason or profile → first-listed.
-- **A launch call with a model selector but no effort selector** collapses each combination to its
-  model. Step 2 governs the effort half; the default/profile/failure ladder still selects the model,
-  and the missing effort is reported rather than silently repaired.

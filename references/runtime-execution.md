@@ -75,8 +75,9 @@ even for a single-tier wave; only enumeration-proven no-effort models omit effor
 Mixed-tier collapse refuses unless a structured override or live calibration proves it.
 
 `round_evidence.py declare` checks requests and binds approved row digests in `tier-resolution-v1`;
-`tier_honouring.py` rechecks them. Codex retries follow the same `routing_retry` schema.
-`wave_driver.py prepare --operator-pair` requires `--routing-override path#decision-id`.
+`tier_honouring.py` rechecks them. Retry evidence follows that schema: Claude and Codex retries
+alike record `routing_retry`. `wave_driver.py prepare --operator-pair` requires
+`--routing-override path#decision-id`.
 
 ## Independent judgment routing
 
@@ -903,11 +904,41 @@ models and unmeasured efforts are named refusals, including under overrides.
 
 ### Delegated Codex CLI calibration (live catalogue measured 2026-10-07, codex-cli 0.159.2)
 
-Luna's strongest accepted effort measured `max` on 2026-10-07. Live `model/list` remains
-authoritative. The resolver binds the table's Astra, Sol 6.1 and Luna labels to
-`gpt-6-astra`, `gpt-6.1-sol` and `gpt-6-luna`. Load the dated calibration and retry detail only
-for a delegated Codex CLI route:
-`references/implementation-report-authorship.md` → `## Delegated Codex CLI calibration`.
+The historical 2026-09-05 catalogue listed `gpt-6-astra` (the catalogue default), `gpt-5.6-sol`,
+`gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4-mini`, and `gpt-5.3-codex-spark`.
+It proves no current availability. Targets are `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6-luna`;
+resolve both coordinates against each dispatch's complete live `model/list`. An absent model or
+effort is a named refusal, never a fallback.
+
+Luna's strongest accepted effort measured `max` on 2026-10-07. Live enumeration remains
+authoritative. Load the standing calibration and GPT-6 routing note only for a delegated Codex
+CLI route: `references/implementation-report-authorship.md` → `## Delegated Codex CLI calibration`.
+
+- Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5.5 `xhigh` → sole
+  retry Opus 5.5 `xhigh`; promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 `max`.
+  Codex: default Luna → sole retry Sol 6.1 (also economy, advancing past the identical
+  standard/default pair to standard/promoted); promoted starts on Sol 6.1 → sole retry high/Astra.
+- GPT-6 effort values are read from the active Codex call or `model/list`; do not carry the 2026-09-05
+  GPT-5.6 effort catalogue forward. Record the exact effort token used.
+- A runtime exposing neither family follows the generic rule: strongest available option,
+  degradation recorded.
+- **Within a row, the first-listed combination is the default unless an ordered promoted rung is
+  shown.** Pick another alternative only for a named reason and record it with the resolved
+  combination. A prior `failed` attempt is evidence, not prediction: it selects the next calibrated
+  rung described above. At `high`, that buys `Fable 5.1 xhigh/high` over `Opus 5.5 max`; for Sol it
+  buys the strongest accepted effort only when the initial call was constrained below it. A Sol
+  call already at the strongest accepted effort promotes to Astra at its strongest accepted
+  effort, the `high` row's own next calibrated rung. A failure at the top/Astra rung stays failed.
+  The only other
+  route to either high-row alternative is a card genuinely architectural or structurally unusual,
+  or carrying complexity a careful reading cannot dissolve — redesigning a guard or a lifecycle
+  contract is the worked example; being important, depended on, or verifying someone else's work
+  is not. A reason matching most of a guide execution wave's cards is evidence the reason is too
+  loose, not that the wave is hard: record it and re-measure the wording. No named reason or
+  profile → first-listed.
+- **A launch call with a model selector but no effort selector** collapses each combination to its
+  model. Step 2 governs the effort half; the default/profile/failure ladder still selects the model,
+  and the missing effort is reported rather than silently repaired.
 
 ## Step 3 — choose the workspace mode
 

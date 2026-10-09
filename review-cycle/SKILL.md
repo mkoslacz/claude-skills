@@ -39,7 +39,7 @@ Plan, first guide, goal-doc, Goal condition; changes add OP source.
 
 ## Execution ownership and pause boundary
 
-Routing: `references/runtime-execution.md` → `## Delegated routing authority`;
+When routing: `references/runtime-execution.md` → `## Delegated routing authority`;
 `## Orchestrating runtime and execution runtime` (act, delegation scope, executor pair);
 `## Delegated execution` (sandbox, commit ownership).
 

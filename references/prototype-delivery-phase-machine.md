@@ -644,10 +644,11 @@ continuation. Codex collection can still recover a completion recorded before th
 An interrupted turn needs the distinct, bounded recovery below; leaving an app-server alive without
 its admission/tool broker is not a supported continuation.
 
-Resolve Claude's terminal model/effort pair through `tools/claude_models.py` to the newest-in-family
-release using a fresh `~/.claude/cache/model-catalog` cache, else the probe file the launch context
-names under `claude_probes`. If neither evidence source is present, refuse with
-`CLAUDE_MODEL_EVIDENCE_REQUIRED`. The CLI pins both and keeps `--restricted --safe-mode`, `dontAsk`, no
+Claude's model family and effort come from the existing advisory table's first high arm (`default`)
+or promoted standard arm. `tools/claude_models.py` resolves only the release, to the newest-in-family
+one, from a fresh `~/.claude/cache/model-catalog` cache, else the probe file the launch context
+names under `claude_probes`; with neither, it refuses `CLAUDE_MODEL_EVIDENCE_REQUIRED`. The CLI pins
+both and keeps `--restricted --safe-mode`, `dontAsk`, no
 permission prompts, MCP, inherited settings, skills or delegated agents. `Read,Glob,Grep` can read
 the checkout and canonical toolkit references. Three exact Bash commands in the bound envelope
 independently recompute protocol/source SHA256, HEAD and cleanliness; execute each separately.
