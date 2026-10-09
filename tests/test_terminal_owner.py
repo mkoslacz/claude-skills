@@ -16,6 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from tests.claude_model_fixture import write_cache
 from tests.test_codex_runtime import codex_runtime_fixture
 from tests.test_launch_preconditions import launch_fixture
 from tests import test_round_close as round_tests
@@ -321,7 +322,9 @@ class TerminalOwnerTests(unittest.TestCase):
         self.assertEqual("thread-fixture", admitted["state"]["execution_owner"])
         return result, SimpleNamespace(messages=messages)
 
-    def claude_fixture(self, *, delay=0, error=False, bootstrap=True):
+    def claude_fixture(
+        self, *, delay=0, error=False, bootstrap=True, model_evidence=True
+    ):
         """An account-free CLI protocol fixture, never live Claude validation."""
         metadata = json.loads(self.context.read_text())
         metadata.update(orchestrator_runtime="claude-code", execution_runtime="claude")
@@ -391,6 +394,17 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
                 "CLAUDECODE": "fixture-parent-must-not-be-inherited",
             },
         ).start()
+        if model_evidence:
+            write_cache(self.records / ".claude/cache/model-catalog/fixture.json")
+            resolved_pair = subject._resolved_pair
+
+            def fixture_pair(metadata, machine):
+                with patch("tools.claude_models.Path.home", return_value=self.records):
+                    return resolved_pair(metadata, machine)
+
+            resolver = patch.object(subject, "_resolved_pair", side_effect=fixture_pair)
+            resolver.start()
+            self.addCleanup(resolver.stop)
 
     def fixture_gate(self, step, argv, *, cwd=None):
         if step == "terminal/gate":
@@ -706,31 +720,112 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         from types import SimpleNamespace
 
         self.claude_fixture()
+        write_cache(
+            self.records / ".claude/cache/model-catalog/newest.json",
+            extra={"claude-opus-5-6": ["low", "medium", "high", "xhigh", "max"]},
+        )
         metadata = json.loads(self.context.read_text())
         machine, _ = subject._subject(metadata)
         promoted = SimpleNamespace(
             terminal_package_context=SimpleNamespace(start_profile="promoted")
         )
-        self.assertEqual(
-            ("claude-opus-5-5", "max"), subject._resolved_pair(metadata, machine)
-        )
-        self.assertEqual(
-            ("claude-opus-5-5", "xhigh"), subject._resolved_pair(metadata, promoted)
-        )
+        with patch("tools.claude_models.Path.home", return_value=self.records):
+            self.assertEqual(
+                ("claude-opus-5-6", "max"),
+                subject._resolved_pair(metadata, machine),
+            )
+            self.assertEqual(
+                ("claude-opus-5-6", "xhigh"),
+                subject._resolved_pair(metadata, promoted),
+            )
         changed = self.records / "runtime.md"
         changed.write_text(
             subject.RUNTIME_EXECUTION_CONTRACT.read_text()
             .replace("Opus 5.5", "Opus 5.6")
             .replace("claude-opus-5-5", "claude-opus-5-6")
         )
-        with patch.object(subject, "RUNTIME_EXECUTION_CONTRACT", changed):
+        with (
+            patch.object(subject, "RUNTIME_EXECUTION_CONTRACT", changed),
+            patch("tools.claude_models.Path.home", return_value=self.records),
+        ):
             self.assertEqual(
-                ("claude-opus-5-6", "max"), subject._resolved_pair(metadata, machine)
+                ("claude-opus-5-6", "max"),
+                subject._resolved_pair(metadata, machine),
             )
             self.assertEqual(
                 ("claude-opus-5-6", "xhigh"),
                 subject._resolved_pair(metadata, promoted),
             )
+
+    def test_the_claude_terminal_owner_launches_the_newest_enumerated_release(self):
+        self.claude_fixture()
+        write_cache(
+            self.records / "newest.json",
+            extra={"claude-opus-5-6": ["low", "medium", "high", "xhigh", "max"]},
+        )
+        cache = self.records / "newest.json"
+        capture = subject.claude_models.capture
+
+        def fixture_capture(probes=None, *, now=None):
+            return capture(cache, probes, now=now)
+
+        self.real_step = round_close.run_step
+        output = io.StringIO()
+        with (
+            patch.object(subject.claude_models, "capture", side_effect=fixture_capture),
+            patch.object(round_close, "run_step", side_effect=self.fixture_gate),
+            redirect_stdout(output),
+        ):
+            status = round_close.main(["terminal", "--context", str(self.context)])
+        self.assertEqual(
+            0,
+            status,
+            self.context.with_suffix(".stderr.txt").read_text()
+            if self.context.with_suffix(".stderr.txt").exists()
+            else output.getvalue(),
+        )
+        calls = json.loads((self.records / "calls.json").read_text())
+        metadata = json.loads(self.context.read_text())
+        envelope = metadata["protected_dispatch"]["envelope"]
+        evidence = metadata["model_evidence"]
+        self.assertEqual("claude-opus-5-6", calls[0]["arguments"]["model"])
+        self.assertEqual("claude-opus-5-6", envelope["model"])
+        self.assertEqual(evidence, envelope["model_evidence"])
+        self.assertEqual(evidence, calls[0]["model_evidence"])
+        self.assertEqual(
+            metadata["model_evidence_issued_at"],
+            calls[0]["model_evidence_issued_at"],
+        )
+
+    def test_claude_terminal_refuses_missing_or_stale_model_evidence_by_name(self):
+        from tools.claude_models import ModelRefusal
+
+        self.claude_fixture(model_evidence=False)
+        with (
+            patch("tools.claude_models.Path.home", return_value=self.records),
+            self.assertRaisesRegex(ModelRefusal, "CLAUDE_MODEL_EVIDENCE_REQUIRED"),
+        ):
+            subject.launch(self.context)
+        write_cache(self.records / ".claude/cache/model-catalog/stale.json", now=0)
+        with (
+            patch("tools.claude_models.Path.home", return_value=self.records),
+            self.assertRaisesRegex(ModelRefusal, "CLAUDE_MODEL_EVIDENCE_REQUIRED"),
+        ):
+            subject.launch(self.context)
+        self.assertFalse((self.records / "calls.json").exists())
+
+    def test_a_retained_claude_owner_without_model_evidence_remains_collectable(self):
+        self.claude_fixture(model_evidence=False)
+        self.real_step = round_close.run_step
+        with (
+            patch.object(
+                subject, "_resolved_pair", return_value=("claude-opus-5-5", "max")
+            ),
+            patch.object(round_close, "run_step", side_effect=self.fixture_gate),
+        ):
+            result = subject.launch(self.context)
+        self.assertEqual("blocked", result["state"])
+        self.assertTrue(self.output.exists())
 
     def test_codex_terminal_uses_astra_for_both_package_profiles(self):
         from tests.test_launch_preconditions import model_catalogue_fixture

@@ -15,12 +15,19 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from tools import context_packet, report_preflight, round_close, round_evidence
+from tools import (
+    claude_models,
+    context_packet,
+    report_preflight,
+    round_close,
+    round_evidence,
+)
 from tools.launch_preconditions import (
     RUNTIME_EXECUTION_CONTRACT,
     advisory_claude_column,
@@ -634,7 +641,63 @@ def _resolved_pair(metadata: dict[str, Any], machine: Any) -> tuple[str, str]:
     arm = rungs[index][0]
     if arm is None or arm.effort is None:
         raise ValueError("terminal owner: unreadable Claude advisory floor")
-    return arm.model, arm.effort
+    probes = metadata.get("claude_probes")
+    evidence = claude_models.capture(
+        probes=Path(probes) if isinstance(probes, str) and probes else None,
+        now=time.time() * 1000,
+    )
+    model, effort = claude_models.resolve(arm.model, arm.effort, evidence)
+    issued_at = time.time() * 1000
+    claude_models.require_pair(model, effort, evidence, at=issued_at)
+    metadata["model_evidence"] = evidence
+    metadata["model_evidence_issued_at"] = issued_at
+    metadata["model_evidence_required"] = True
+    return model, effort
+
+
+def _require_claude_model_evidence(
+    metadata: dict[str, Any],
+    envelope: dict[str, Any],
+    call: dict[str, Any] | None = None,
+) -> None:
+    """Bind and recheck a new Claude launch; contexts predating this evidence remain readable."""
+    required = (
+        metadata.get("model_evidence_required") is True
+        or envelope.get("model_evidence_required") is True
+        or (call is not None and call.get("model_evidence_required") is True)
+        or "model_evidence" in metadata
+        or "model_evidence" in envelope
+        or (call is not None and "model_evidence" in call)
+    )
+    if not required:
+        return
+    evidence = metadata.get("model_evidence")
+    issued_at = metadata.get("model_evidence_issued_at")
+    if (
+        not isinstance(evidence, dict)
+        or not isinstance(issued_at, (int, float))
+        or isinstance(issued_at, bool)
+        or envelope.get("model_evidence") != evidence
+        or envelope.get("model_evidence_issued_at") != issued_at
+        or envelope.get("model_evidence_required") is not True
+        or (
+            call is not None
+            and (
+                call.get("model_evidence") != evidence
+                or call.get("model_evidence_issued_at") != issued_at
+                or call.get("model_evidence_required") is not True
+            )
+        )
+    ):
+        raise claude_models.ModelRefusal(
+            "CLAUDE_MODEL_EVIDENCE_REQUIRED: retained terminal launch evidence is missing or differs"
+        )
+    envelope_model, envelope_effort = envelope.get("model"), envelope.get("effort")
+    if not isinstance(envelope_model, str) or not isinstance(envelope_effort, str):
+        raise claude_models.ModelRefusal(
+            "CLAUDE_MODEL_EVIDENCE_REQUIRED: retained terminal model pair is unreadable"
+        )
+    claude_models.require_pair(envelope_model, envelope_effort, evidence, at=issued_at)
 
 
 def _floor_runtime(metadata: dict[str, Any]) -> str:
@@ -997,6 +1060,7 @@ def _launch_claude(
     if native.exists():
         raise ValueError("terminal owner: fresh Claude session already exists")
     envelope = metadata["protected_dispatch"]["envelope"]
+    _require_claude_model_evidence(metadata, envelope)
     argv = _claude_argv(
         str(Path(binary).absolute()),
         session,
@@ -1011,6 +1075,15 @@ def _launch_claude(
         "provenance": "verification",
         "record": metadata["record"],
         "arguments": {"model": envelope["model"], "effort": envelope["effort"]},
+        **(
+            {
+                "model_evidence": metadata["model_evidence"],
+                "model_evidence_issued_at": metadata["model_evidence_issued_at"],
+                "model_evidence_required": True,
+            }
+            if metadata.get("model_evidence_required") is True
+            else {}
+        ),
         "launcher": {
             "route": "claude-print",
             "binary": argv[0],
@@ -1076,6 +1149,9 @@ def _claude_native_result(
     native_path = Path(launcher.get("native_path", ""))
     argv = launcher.get("argv", [])
     model, effort = round_evidence.launch_pair(call)
+    _require_claude_model_evidence(
+        metadata, metadata["protected_dispatch"]["envelope"], call
+    )
     if (
         launcher.get("route") != "claude-print"
         or not isinstance(launcher.get("binary"), str)
@@ -1086,6 +1162,11 @@ def _claude_native_result(
         or call.get("orchestrator_runtime") != metadata["orchestrator_runtime"]
         or call.get("execution_runtime") != metadata["execution_runtime"]
         or call.get("provenance") != "verification"
+        or (model, effort)
+        != (
+            metadata["protected_dispatch"]["envelope"].get("model"),
+            metadata["protected_dispatch"]["envelope"].get("effort"),
+        )
         or Path(call.get("record", "")).resolve() != Path(metadata["record"]).resolve()
         or not session
         or native_path != _claude_native_path(root, session)
@@ -1330,6 +1411,12 @@ def launch(
             "sandbox": "read-only",
         },
     }
+    if metadata.get("model_evidence_required") is True:
+        metadata["protected_dispatch"]["envelope"].update(
+            model_evidence=metadata["model_evidence"],
+            model_evidence_issued_at=metadata["model_evidence_issued_at"],
+            model_evidence_required=True,
+        )
     accounting = summary.get("outcome_accounting")
     if accounting and accounting["rows"]:
         metadata["protected_dispatch"]["envelope"]["outcome_accounting"] = accounting
