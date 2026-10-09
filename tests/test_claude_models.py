@@ -349,5 +349,94 @@ class ClaudeModelResolutionTests(unittest.TestCase):
                 subject.capture(self.cache, now=self.now)
 
 
+class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
+    """IMPL-11: refresh the cache and derive fallback evidence from transcripts."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="claude-model-refresh-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.cache = write_cache(self.root / "catalogue.json")
+
+    def test_refresh_starts_one_headless_claude_and_captures_the_fresh_cache(
+        self,
+    ) -> None:
+        completed = subprocess.CompletedProcess(["claude"], 0, stdout="OK\n", stderr="")
+        with (
+            patch.dict(
+                "os.environ",
+                {"CLAUDE_CODE_EFFORT_LEVEL": "low", "CLAUDE_EFFORT": "max"},
+            ),
+            patch.object(subject.shutil, "which", return_value="/usr/bin/claude"),
+            patch.object(subject.subprocess, "run", return_value=completed) as run,
+            patch.object(
+                subject, "capture", return_value={"schema": subject.SCHEMA}
+            ) as capture,
+        ):
+            result = subject.refresh(timeout=12)
+        self.assertEqual({"schema": subject.SCHEMA}, result)
+        self.assertEqual(1, run.call_count)
+        argv = run.call_args.args[0]
+        self.assertEqual(
+            argv[:4], ["/usr/bin/claude", "-p", "--model", "claude-haiku-5-5"]
+        )
+        self.assertIn("--max-turns", argv)
+        self.assertEqual(run.call_args.kwargs["timeout"], 12)
+        self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", run.call_args.kwargs["env"])
+        self.assertNotIn("CLAUDE_EFFORT", run.call_args.kwargs["env"])
+        capture.assert_called_once_with()
+
+    def test_recorded_probe_lines_are_derived_from_native_transcripts(self) -> None:
+        path = self.root / "agent-native.jsonl"
+        timestamp = "2026-10-09T10:00:00.125Z"
+        path.write_text(
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "timestamp": timestamp,
+                    "effort": "xhigh",
+                    "message": {
+                        "model": "claude-haiku-5-5",
+                        "content": [{"type": "text", "text": "done"}],
+                        "stop_reason": "end_turn",
+                    },
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        probes = subject.record_probes(transcripts=[path])
+        self.assertEqual(1, len(probes))
+        self.assertEqual(probes[0]["model"], "claude-haiku-5-5")
+        self.assertEqual(probes[0]["effort"], "xhigh")
+        self.assertEqual(probes[0]["observed_at"], 1_791_540_000_125)
+        self.assertEqual(probes[0]["recorded_model"], "claude-haiku-5-5")
+        self.assertEqual(probes[0]["recorded_effort"], "xhigh")
+
+    def test_stale_cache_refusal_names_the_refresh_command(self) -> None:
+        stale = json.loads(self.cache.read_text(encoding="utf-8"))
+        stale["staleAt"] = 1
+        self.cache.write_text(json.dumps(stale), encoding="utf-8")
+        with self.assertRaisesRegex(
+            subject.ModelRefusal, "CLAUDE_MODEL_EVIDENCE_REQUIRED"
+        ) as error:
+            subject.capture(self.cache, now=10)
+        self.assertIn("claude_models.py refresh", str(error.exception))
+        self.assertIn("claude_models.py record-probes", str(error.exception))
+
+    def test_refresh_without_a_claude_binary_leaves_the_cache_untouched(self) -> None:
+        before = self.cache.read_bytes()
+        with (
+            patch.object(subject.shutil, "which", return_value=None),
+            patch.object(subject, "capture") as capture,
+            self.assertRaisesRegex(
+                subject.ModelRefusal, "CLAUDE_MODEL_REFRESH_BINARY_MISSING"
+            ),
+        ):
+            subject.refresh()
+        capture.assert_not_called()
+        self.assertEqual(before, self.cache.read_bytes())
+
+
 if __name__ == "__main__":
     unittest.main()

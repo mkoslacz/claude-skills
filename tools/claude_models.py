@@ -9,11 +9,15 @@ receipt checks use the declaration time, never today's catalogue.
 from __future__ import annotations
 
 import argparse
-import sys
 import hashlib
 import json
+import os
+import shutil
+import subprocess
+import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -200,7 +204,9 @@ def capture(
         return max(fresh, key=lambda item: item["payload"]["fetchedAt"])
     if probes is None:
         raise ModelRefusal(
-            "CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache; supply recorded candidate/effort probes"
+            "CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache; run "
+            "`python3 tools/claude_models.py refresh` or "
+            "`python3 tools/claude_models.py record-probes --workflow-dir <dir>`"
         )
     try:
         lines = [
@@ -300,7 +306,189 @@ def resolve(model: str, effort: str | None, evidence: object) -> tuple[str, str 
     return selected, effort
 
 
+def _transcript_rows(path: Path) -> list[dict[str, Any]]:
+    try:
+        rows = [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ModelRefusal(
+            f"CLAUDE_PROBE_TRANSCRIPT_INVALID: cannot read {path}: {error}"
+        ) from error
+    if not rows or any(not isinstance(row, dict) for row in rows):
+        raise ModelRefusal(
+            f"CLAUDE_PROBE_TRANSCRIPT_INVALID: {path} has no native records"
+        )
+    return rows
+
+
+def _transcript_probe(path: Path) -> dict[str, Any]:
+    rows = _transcript_rows(path)
+    returned = [
+        row
+        for row in rows
+        if row.get("type") == "assistant"
+        and isinstance(row.get("message"), Mapping)
+        and row["message"].get("stop_reason") != "tool_use"
+        and isinstance(row["message"].get("content"), list)
+        and any(
+            isinstance(block, Mapping) and block.get("type") == "text"
+            for block in row["message"]["content"]
+        )
+    ]
+    if not returned:
+        raise ModelRefusal(
+            f"CLAUDE_PROBE_TRANSCRIPT_INVALID: {path} has no returned assistant record"
+        )
+    record = returned[-1]
+    message = record["message"]
+    model = canonical(message.get("model"))
+    if "effort" not in record:
+        effort = None
+        no_effort = True
+    else:
+        effort = record["effort"]
+        no_effort = False
+        if effort is not None and (not isinstance(effort, str) or not effort):
+            raise ModelRefusal(
+                f"CLAUDE_PROBE_TRANSCRIPT_INVALID: {path} has malformed effort"
+            )
+    timestamp = record.get("timestamp")
+    if not isinstance(timestamp, str) or not timestamp:
+        raise ModelRefusal(
+            f"CLAUDE_PROBE_TRANSCRIPT_INVALID: {path} has no assistant timestamp"
+        )
+    try:
+        observed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        if observed.tzinfo is None:
+            raise ValueError("timezone is absent")
+        observed_at = observed.timestamp() * 1000
+    except ValueError as error:
+        raise ModelRefusal(
+            f"CLAUDE_PROBE_TRANSCRIPT_INVALID: {path} has an unreadable assistant timestamp"
+        ) from error
+    result: dict[str, Any] = {
+        "model": model,
+        "effort": effort,
+        "observed_at": observed_at,
+        "accepted": True,
+        "output": f"native transcript observed {model} effort={effort or 'none'}",
+        "recorded_model": model,
+        "recorded_effort": effort,
+    }
+    if no_effort:
+        result["no_effort"] = True
+    return result
+
+
+def record_probes(
+    *, transcripts: Sequence[Path] = (), workflow_dir: Path | None = None
+) -> list[dict[str, Any]]:
+    """Build probe JSONL rows only from native assistant transcript fields."""
+
+    paths = list(transcripts)
+    if workflow_dir is not None:
+        paths.extend(sorted(workflow_dir.rglob("agent-*.jsonl"), key=str))
+    if not paths:
+        raise ModelRefusal(
+            "CLAUDE_PROBE_TRANSCRIPT_REQUIRED: no transcript paths supplied"
+        )
+    unique: dict[tuple[str, str | None], dict[str, Any]] = {}
+    for path in paths:
+        probe = _transcript_probe(path)
+        key = (probe["model"], probe["effort"])
+        if key not in unique or probe["observed_at"] > unique[key]["observed_at"]:
+            unique[key] = probe
+    return [
+        unique[key] for key in sorted(unique, key=lambda pair: (pair[0], pair[1] or ""))
+    ]
+
+
+def refresh(*, timeout: float = 45.0) -> dict[str, Any]:
+    """Refresh Claude's host catalogue using one bounded, headless canonical call."""
+
+    binary = shutil.which("claude")
+    if binary is None:
+        raise ModelRefusal(
+            "CLAUDE_MODEL_REFRESH_BINARY_MISSING: claude is not available on PATH; cache unchanged"
+        )
+    environment = os.environ.copy()
+    environment.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
+    environment.pop("CLAUDE_EFFORT", None)
+    try:
+        result = subprocess.run(
+            [
+                binary,
+                "-p",
+                "--model",
+                "claude-haiku-5-5",
+                "--max-turns",
+                "1",
+                "Reply with OK.",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=environment,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ModelRefusal(
+            f"CLAUDE_MODEL_REFRESH_TIMEOUT: headless Claude exceeded {timeout:g}s"
+        ) from error
+    except OSError as error:
+        raise ModelRefusal(f"CLAUDE_MODEL_REFRESH_FAILED: {error}") from error
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip().splitlines()
+        raise ModelRefusal(
+            "CLAUDE_MODEL_REFRESH_FAILED: claude exited "
+            f"{result.returncode}: {detail[-1] if detail else 'no output'}"
+        )
+    try:
+        return capture()
+    except ModelRefusal as error:
+        raise ModelRefusal(f"CLAUDE_MODEL_REFRESH_CAPTURE_FAILED: {error}") from error
+
+
 def main(argv: list[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["refresh"]:
+        parser = argparse.ArgumentParser(
+            description="Refresh the native Claude model catalogue."
+        )
+        parser.add_argument("--timeout", type=float, default=45.0)
+        try:
+            result = refresh(timeout=parser.parse_args(arguments[1:]).timeout)
+            print(json.dumps(result, sort_keys=True))
+            return 0
+        except ModelRefusal as error:
+            print(error, file=sys.stderr)
+            return 1
+    if arguments[:1] == ["record-probes"]:
+        parser = argparse.ArgumentParser(
+            description="Derive candidate/effort probes from native Claude transcripts."
+        )
+        parser.add_argument("--workflow-dir", type=Path)
+        parser.add_argument("--transcript", type=Path, action="append", default=[])
+        parser.add_argument("--output", type=Path)
+        try:
+            args = parser.parse_args(arguments[1:])
+            probes = record_probes(
+                transcripts=args.transcript, workflow_dir=args.workflow_dir
+            )
+            output = "".join(
+                json.dumps(probe, sort_keys=True) + "\n" for probe in probes
+            )
+            if args.output is not None:
+                args.output.write_text(output, encoding="utf-8")
+            else:
+                sys.stdout.write(output)
+            return 0
+        except ModelRefusal as error:
+            print(error, file=sys.stderr)
+            return 1
     parser = argparse.ArgumentParser(
         description=__doc__,
         epilog=(
@@ -316,7 +504,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--probes", type=Path, help="recorded JSONL when no fresh cache exists"
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(arguments)
     try:
         print(json.dumps(capture(args.catalogue, args.probes), sort_keys=True))
     except ModelRefusal as error:

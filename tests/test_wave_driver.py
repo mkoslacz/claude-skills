@@ -35,6 +35,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -225,6 +226,12 @@ class GitFixture(unittest.TestCase):
             raise unittest.SkipTest("the wave driver drives real git")
 
     def setUp(self) -> None:
+        self._session_effort_environment = patch.dict(
+            os.environ,
+            {"CLAUDE_CODE_EFFORT_LEVEL": "", "CLAUDE_EFFORT": ""},
+        )
+        self._session_effort_environment.start()
+        self.addCleanup(self._session_effort_environment.stop)
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.directory = Path(scratch.name)
@@ -896,6 +903,42 @@ class PrepareRendersOneBriefPerAgentTests(GitFixture):
             Path(record["agents"][0]["brief"]).read_text(encoding="utf-8"),
         )
 
+    def test_a_declared_install_command_reaches_every_writer_brief(self) -> None:
+        command = "python -m pip install -r requirements.txt"
+        code, out, err = drive(
+            "prepare",
+            GUIDE_PATH,
+            "1",
+            self.base,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--run-id",
+            "run-install",
+            "--install-command",
+            command,
+            "--json",
+        )
+        self.assertEqual(0, code, err)
+        launch = json.loads(out)
+        self.assertEqual(
+            command,
+            json.loads(Path(launch["launch_input"]).read_text())["install_command"],
+        )
+        for agent in launch["agents"]:
+            brief = Path(agent["brief"]).read_text(encoding="utf-8")
+            self.assertIn("## Workspace setup", brief)
+            self.assertIn(command, brief)
+            self.assertIn("An install failure is a reported blocker", brief)
+
+    def test_every_writer_brief_fences_off_operator_session_memory(self) -> None:
+        record = self.prepare()
+        for agent in record["agents"]:
+            brief = Path(agent["brief"]).read_text(encoding="utf-8")
+            self.assertIn("## Session memory boundary", brief)
+            self.assertIn("Read no operator vault and write no session note", brief)
+
     def test_prepare_launches_nothing(self) -> None:
         """The call belongs to the host harness; prepare only provisions clean worktrees."""
 
@@ -998,6 +1041,33 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             self.assertTrue(Path(declared[key]).is_file(), key)
         self.assertEqual(0, record["tier_resolution_exit"])
 
+    def test_prepare_refuses_when_declared_worktrees_exceed_free_disk_space(
+        self,
+    ) -> None:
+        with (
+            patch.object(subject, "_directory_bytes", return_value=100),
+            patch.object(
+                subject.shutil,
+                "disk_usage",
+                return_value=SimpleNamespace(free=199),
+            ),
+        ):
+            code, _, err = drive(
+                "prepare",
+                GUIDE_PATH,
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--run-id",
+                "run-low-disk",
+            )
+        self.assertEqual(2, code)
+        self.assertIn("WAVE_DRIVER_WORKTREE_DISK_SPACE", err)
+        self.assertFalse((self.records_root / "run-low-disk").exists())
+
     def test_the_resolution_is_the_real_declarations_own_output(self) -> None:
         record = self.prepare()
         resolution = json.loads(
@@ -1031,6 +1101,47 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             self.assertIn("worktree", call)
             self.assertEqual(call["arguments"]["cwd"], call["worktree"])
             self.assertNotIn("isolation", call["arguments"])
+
+    def test_prepare_refuses_a_session_effort_override_that_differs_from_a_claude_launch(
+        self,
+    ) -> None:
+        with patch.dict(
+            os.environ,
+            {"CLAUDE_CODE_EFFORT_LEVEL": "low", "CLAUDE_EFFORT": ""},
+        ):
+            code, _, err = drive(
+                "prepare",
+                GUIDE_PATH,
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--run-id",
+                "run-low-effort",
+            )
+        self.assertEqual(2, code)
+        self.assertIn("WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST", err)
+        self.assertIn("low", err)
+        self.assertIn("xhigh", err)
+
+        with patch.dict(
+            os.environ,
+            {"CLAUDE_CODE_EFFORT_LEVEL": "", "CLAUDE_EFFORT": "max"},
+        ):
+            record = self.prepare(run_id="run-max-effort")
+        launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
+        self.assertEqual("max", launch["session_effort_override"])
+
+    def test_a_session_effort_override_equal_to_the_request_is_admitted(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"CLAUDE_CODE_EFFORT_LEVEL": "", "CLAUDE_EFFORT": "xhigh"},
+        ):
+            record = self.prepare(run_id="run-equal-effort")
+        launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
+        self.assertEqual("xhigh", launch["session_effort_override"])
 
     def test_the_pair_is_read_from_the_contracts_own_advisory_table(self) -> None:
         """No second matrix: the tier and profile resolve through the contract."""
