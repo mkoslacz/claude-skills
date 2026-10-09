@@ -37,3 +37,14 @@ Mateusz answered at about 08:55 CEST, through the session's operator question, c
 
 Mateusz answered at about 09:10 CEST, through the session's operator question, choosing the recommended option. There is no delivery round 2. IMPL-3's remainder (binding a top-level Codex thread to the dispatching Claude session through the launcher stage's own Workflow record, plus its test over that record form) moves to the follow-up defect cycle, together with IMPL-7's remainder under D-02. That cycle's source report cites this cycle's still-open `OP-03`, `OP-04`, `OP-09` and `OP-10` as additional `**Source:**` refs. This cycle ends after a scoped outcome review of the verified subset (`OP-01`, `OP-02`, `OP-05` to `OP-08`) and the protected terminal owner: `BLOCKED` on D-02 and D-03, with a handover to the follow-up cycle.
 
+## Closing state after D-03 — 2026-10-09
+
+The scoped outcome review `docs/audits/outcome-review-operator-findings-20261008-2231-routing-binding-repair-20261009-1035.md` (commit `a8389114`) measured `OP-01`, `OP-02` and `OP-05` to `OP-08` `achieved`, with no EFF finding.
+
+Read-only `round_close.py resume` over the committed history reports phase `verify dirty`, `stop_reason` none, next attempt 2 of 10, and repair selection `IMPL-3`, `IMPL-7`. The protected terminal owner (`tools/terminal_owner.py` `_subject`) derives only three kinds of state:
+- a replayed stop (a stall);
+- `BOUND`, when the spent rounds reach the bound with dirty cards or open targets;
+- an operator gate evidenced as `consumed-measurement-authorization-v1`.
+
+An operator decision that moves dirty work to another cycle has no supported evidence route there, so no protected terminal attestation can be minted for this state. No hand-written terminal ledger stands in for one. This cycle therefore stays at `verify dirty`; its next action is held by D-02 and D-03. Its remaining work (`IMPL-3`, `IMPL-7`; `OP-03`, `OP-04`, `OP-09`, `OP-10`) continues in the follow-up defect cycle, whose source report also records this missing terminal route as a finding.
+
