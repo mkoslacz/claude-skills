@@ -2144,13 +2144,8 @@ class CloseInputs:
     writers: tuple[str, ...] = ()
     message_file: Path | None = None
     captures: tuple[Path, ...] = ()
-    admitted_head: str | None = None
-    manifest: Path | None = None
-    terminal_records: Path | None = None
-    changed_inventory: Path | None = None
     workspace_mode: str = "isolated"
     records: Path | None = None
-    worktrees: Path | None = None
     next_wave: int | None = None
     final: bool = False
     skip_declarations: tuple[str, ...] = ()
@@ -2217,6 +2212,7 @@ def close(
 
     steps: list[StepResult] = []
     integration_head: str | None = None
+    collected = False
     reclamation: dict[str, Any] | None = None
 
     def deferred(name: str, omission: str) -> StepResult:
@@ -2298,9 +2294,11 @@ def close(
         try:
             payload = json.loads(result.stdout)
             manifest = payload["manifest"]
+            # `round_evidence.py collect` emits one terminal record per writer as
+            # a list, which is the shape the gate reads.
             terminal_records = payload["terminal_records"]
             if not isinstance(manifest, Mapping) or not isinstance(
-                terminal_records, Mapping
+                terminal_records, list
             ):
                 raise ValueError("collection lacks manifest or terminal records")
             collected_manifest.write_text(
@@ -2311,12 +2309,29 @@ def close(
                 json.dumps(terminal_records, indent=2, sort_keys=True) + "\n",
                 encoding="utf-8",
             )
-            from tools.worker_terminal_record import git_changed_paths
-
-            paths = sorted(git_changed_paths(root, base))
-            changed_inventory.write_bytes(
-                b"\0".join(path.encode("utf-8") for path in paths) + b"\0"
+            # The gate checks the diff collect admitted, never the live tree a
+            # --final commit moves on, in the name-status form its parser reads.
+            inventory = subprocess.run(
+                [
+                    "git",
+                    "diff",
+                    "--name-status",
+                    "--no-renames",
+                    "-z",
+                    base,
+                    integration_head or "",
+                    "--",
+                ],
+                cwd=root,
+                capture_output=True,
+                check=False,
             )
+            if inventory.returncode:
+                raise ValueError(
+                    "git diff refused: "
+                    + inventory.stderr.decode("utf-8", "replace").strip()
+                )
+            changed_inventory.write_bytes(inventory.stdout)
         except (KeyError, OSError, TypeError, ValueError) as error:
             return StepResult(
                 "collect",
@@ -2446,15 +2461,13 @@ def close(
             else:
                 step = collect_and_write()
         elif name == "gate":
-            if not all(
-                path.is_file()
-                for path in (
-                    collected_manifest,
-                    collected_terminal,
-                    changed_inventory,
+            # Only this pass's collection is a gate input; files an earlier
+            # close left in the run directory are not.
+            if not collected:
+                step = deferred(
+                    name,
+                    "this close collected no manifest, terminal records or inventory",
                 )
-            ):
-                step = deferred(name, "no --manifest, --terminal-records or inventory")
             else:
                 step = python_tool(
                     name,
@@ -2526,6 +2539,8 @@ def close(
             break
         if name == "integrate" and step.status == "ok":
             integration_head = _git(root, "rev-parse", "HEAD")
+        if name == "collect" and step.status == "ok":
+            collected = True
 
     failed = next((step for step in steps if step.status == "failed"), None)
     return {
@@ -2637,17 +2652,12 @@ def _parser() -> argparse.ArgumentParser:
     closing.add_argument("--writer", action="append", dest="writers", default=[])
     closing.add_argument("--message-file", type=Path)
     closing.add_argument("--capture", action="append", dest="captures", default=[])
-    closing.add_argument("--admitted-head")
-    closing.add_argument("--manifest", type=Path)
-    closing.add_argument("--terminal-records", type=Path)
-    closing.add_argument("--changed-inventory", type=Path)
     closing.add_argument(
         "--workspace-mode", choices=("isolated", "shared"), default="isolated"
     )
     closing.add_argument(
         "--records", type=Path, help="the launcher's records directory"
     )
-    closing.add_argument("--worktrees", type=Path, help="the harness worktree root")
     closing.add_argument("--next", dest="next_wave", type=int)
     closing.add_argument("--final", action="store_true")
     closing.add_argument(
@@ -2835,13 +2845,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 writers=tuple(args.writers),
                 message_file=args.message_file,
                 captures=tuple(Path(capture) for capture in args.captures),
-                admitted_head=args.admitted_head,
-                manifest=args.manifest,
-                terminal_records=args.terminal_records,
-                changed_inventory=args.changed_inventory,
                 workspace_mode=args.workspace_mode,
                 records=args.records,
-                worktrees=args.worktrees,
                 next_wave=args.next_wave,
                 final=args.final,
                 skip_declarations=tuple(args.skip),

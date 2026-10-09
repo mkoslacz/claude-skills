@@ -142,14 +142,30 @@ tool = pathlib.Path(__file__).name
 records.append({"tool": tool, "argv": sys.argv[1:]})
 log.write_text(json.dumps(records))
 code = int(os.environ.get("WAVE_DRIVER_STUB_EXIT_" + pathlib.Path(__file__).stem.upper(), "0"))
+root = pathlib.Path(sys.argv[sys.argv.index("--root") + 1]) if "--root" in sys.argv else None
+def git(*argv):
+    subprocess.run(["git", "-C", str(root), *argv], check=True)
 if code == 0 and tool == "round_close.py" and sys.argv[1:2] == ["integrate"]:
-    root = pathlib.Path(sys.argv[sys.argv.index("--root") + 1])
-    if os.environ.get("WAVE_DRIVER_STUB_KEEP_HEAD") != "1":
-        subprocess.run(["git", "-C", str(root), "commit", "--quiet", "--allow-empty", "--only", "-m", "fixture integration"], check=True)
+    produced = os.environ.get("WAVE_DRIVER_STUB_INTEGRATED_PATH")
+    if os.environ.get("WAVE_DRIVER_STUB_KEEP_HEAD") == "1":
+        pass
+    elif produced:
+        (root / produced).write_text("integrated\\n")
+        git("add", "--", produced)
+        git("commit", "--quiet", "-m", "fixture integration", "--", produced)
+    else:
+        git("commit", "--quiet", "--allow-empty", "--only", "-m", "fixture integration")
     capture = pathlib.Path(sys.argv[sys.argv.index("--capture-output") + 1])
     capture.write_text(json.dumps({"owner": "orchestrator:integration-w1"}))
+rerecorded = os.environ.get("WAVE_DRIVER_STUB_RERECORD_PATH")
+if code == 0 and tool == "context_budget_rerecord.py" and rerecorded:
+    (root / rerecorded).write_text("{}\\n")
+    git("add", "--", rerecorded)
+if code == 0 and tool == "lifecycle_gate_dispatch.py" and os.environ.get("WAVE_DRIVER_STUB_COMMIT_INDEX") == "1":
+    git("commit", "--quiet", "-m", "final wave commit")
 if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["collect"]:
-    print(json.dumps({"manifest": {"workers": []}, "terminal_records": {"workers": []}}))
+    collected = os.environ.get("WAVE_DRIVER_STUB_COLLECT_OUT")
+    print(pathlib.Path(collected).read_text() if collected else json.dumps({"manifest": {"workers": []}, "terminal_records": []}))
 raise SystemExit(code)
 """
 
@@ -1530,8 +1546,6 @@ class StubToolkitFixture(GitFixture):
         self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_LOG", None)
         self.records = self.directory / "launch-records"
         self.records.mkdir()
-        for name in ("manifest.json", "terminal-records.json", "inventory.bin"):
-            (self.directory / name).write_bytes(b"{}")
         self.prepare(cards=self.PREPARE_CARDS_BY_TEST.get(self._testMethodName))
 
     def calls(self) -> list[dict[str, Any]]:
@@ -1557,14 +1571,6 @@ class StubToolkitFixture(GitFixture):
             self.base,
             "--capture",
             str(self.directory / "capture.json"),
-            "--admitted-head",
-            self.base,
-            "--manifest",
-            str(self.directory / "manifest.json"),
-            "--terminal-records",
-            str(self.directory / "terminal-records.json"),
-            "--changed-inventory",
-            str(self.directory / "inventory.bin"),
         ]
         if with_records:
             arguments.extend(("--records", str(self.records)))
@@ -1627,28 +1633,16 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             arguments += ["--retest", f"{sys.executable} -c pass"]
         if missing != "integrate":
             arguments += ["--writer", self.base]
-        if missing != "collect":
-            arguments += [
-                "--capture",
-                str(self.directory / "capture.json"),
-                "--admitted-head",
-                self.base,
-            ]
-        if missing != "gate":
-            arguments += [
-                "--manifest",
-                str(self.directory / "manifest.json"),
-                "--terminal-records",
-                str(self.directory / "terminal-records.json"),
-                "--changed-inventory",
-                str(self.directory / "inventory.bin"),
-            ]
-        if missing != "honouring":
-            arguments += ["--records", str(self.records)]
         if missing != "prepare-next":
             arguments += ["--next", "2"]
-
-        omitted = {"context", "install", "commit"}
+        # Reclaim, collect and gate read what an earlier step of the same close
+        # produced, so their input goes missing when that producer is skipped.
+        producers = {
+            "reclaim": {"integrate", "re-test"},
+            "collect": {"integrate", "re-test", "reclaim"},
+            "gate": {"collect"},
+        }.get(missing, set())
+        omitted = {"context", "install", "commit"} | producers
         for step in sorted(omitted - {missing}):
             arguments += ["--skip", f"{step}=fixture prerequisite omission"]
         return arguments
@@ -1680,7 +1674,9 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
 
     def test_each_unexcused_missing_step_refuses_at_that_step(self) -> None:
         for missing in subject.CLOSE_STEPS:
-            if missing in {"reclaim", "collect", "gate", "honouring"}:
+            if missing == "honouring":
+                # Its resolution and records come from the run itself (OP-17),
+                # so honouring has no input an operator could omit.
                 continue
             with self.subTest(step=missing):
                 if self.log.exists():
@@ -2032,6 +2028,28 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         self.assertEqual("operator declared context skip", context_step["skip_reason"])
         self.assertEqual("ok", install_step["status"])
 
+    def test_prepare_next_renders_the_following_wave_and_never_launches(self) -> None:
+        _, result = self.close("--next", "2", omit_default_skips=("prepare-next",))
+        step = next(step for step in result["steps"] if step["step"] == "prepare-next")
+        self.assertEqual("ok", step["status"])
+        self.assertEqual("prepare", step["argv"][2])
+        self.assertEqual("2", step["argv"][4])
+
+    def test_a_run_id_declaring_another_wave_is_refused(self) -> None:
+        code, _, err = drive(
+            "close",
+            "2",
+            "run-1",
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--toolkit",
+            str(self.toolkit),
+        )
+        self.assertEqual(2, code)
+        self.assertIn("declares wave 1, not 2", err)
+
 
 class CloseRetestSubjectTests(StubToolkitFixture):
     """IMPL-9: re-test the committed integrated head in the same close."""
@@ -2107,7 +2125,35 @@ class CloseSinglePassTests(StubToolkitFixture):
     def test_the_gate_reads_the_manifest_and_terminal_records_close_collected(
         self,
     ) -> None:
-        self.close()
+        # The shape `round_evidence.py collect` prints: terminal records are a list.
+        record = {
+            "owner": "a1b2c3d4e5f6a7b8c",
+            "final_head": self.base,
+            "actual_changed_paths": ["src/a.py"],
+            "terminal_state": "complete",
+            "workspace_closeout": "clean",
+            "collector_status": "normal",
+            "expected_base": self.base,
+        }
+        collection = {
+            "manifest": {
+                "workers": [
+                    {
+                        "owner": record["owner"],
+                        "cards": ["IMPL-1"],
+                        "owned_paths": ["src/a.py"],
+                    }
+                ]
+            },
+            "terminal_records": [record],
+            "receipts": [],
+            "writers": [],
+        }
+        collected = self.directory / "collect-output.json"
+        collected.write_text(json.dumps(collection), encoding="utf-8")
+        with patch.dict(os.environ, {"WAVE_DRIVER_STUB_COLLECT_OUT": str(collected)}):
+            code, result = self.close()
+        self.assertEqual((0, "ok"), (code, result["status"]), result)
         run_dir = self.records_root / "run-1"
         gate = next(
             call["argv"]
@@ -2122,14 +2168,59 @@ class CloseSinglePassTests(StubToolkitFixture):
             run_dir / "terminal-records.json",
         )
         self.assertEqual(
-            json.loads((run_dir / "manifest.json").read_text()), {"workers": []}
+            json.loads((run_dir / "manifest.json").read_text()),
+            collection["manifest"],
         )
         self.assertEqual(
-            json.loads((run_dir / "terminal-records.json").read_text()), {"workers": []}
+            json.loads((run_dir / "terminal-records.json").read_text()), [record]
         )
-        self.assertTrue(
-            (run_dir / "changed-inventory.nul").read_bytes().endswith(b"\0")
+        admitted = subprocess.run(
+            [
+                "git",
+                "diff",
+                "--name-status",
+                "--no-renames",
+                "-z",
+                self.base,
+                result["integration_head"],
+                "--",
+            ],
+            cwd=self.root,
+            capture_output=True,
+            check=True,
+        ).stdout
+        self.assertEqual(admitted, (run_dir / "changed-inventory.nul").read_bytes())
+
+    def test_the_inventory_is_the_admitted_diff_the_gate_parser_reads(self) -> None:
+        """A final close commits past the admitted head; the gate still reads it."""
+
+        from tools.worker_terminal_record import parse_changed_paths
+
+        (self.root / "install.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (self.root / "install.sh").chmod(0o755)
+        message = self.directory / "final-message.txt"
+        message.write_text("chore: final wave\n", encoding="utf-8")
+        with patch.dict(
+            os.environ,
+            {
+                "WAVE_DRIVER_STUB_INTEGRATED_PATH": "My Notes.md",
+                "WAVE_DRIVER_STUB_RERECORD_PATH": "context-rerecord.json",
+                "WAVE_DRIVER_STUB_COMMIT_INDEX": "1",
+            },
+        ):
+            code, result = self.close(
+                "--final",
+                "--message-file",
+                str(message),
+                omit_default_skips=("context", "install", "commit"),
+            )
+        self.assertEqual((0, "ok"), (code, result["status"]), result)
+        self.assertNotEqual(
+            result["integration_head"], git(self.root, "rev-parse", "HEAD")
         )
+        inventory = (self.records_root / "run-1" / "changed-inventory.nul").read_bytes()
+        self.assertEqual(b"A\0My Notes.md\0", inventory)
+        self.assertEqual({"My Notes.md"}, parse_changed_paths(inventory))
 
 
 class CloseHonouringTests(StubToolkitFixture):
@@ -2159,28 +2250,6 @@ class CloseHonouringTests(StubToolkitFixture):
             honouring[honouring.index("--records") + 1],
             str(self.records_root / "run-1" / "records"),
         )
-
-    def test_prepare_next_renders_the_following_wave_and_never_launches(self) -> None:
-        _, result = self.close("--next", "2", omit_default_skips=("prepare-next",))
-        step = next(step for step in result["steps"] if step["step"] == "prepare-next")
-        self.assertEqual("ok", step["status"])
-        self.assertEqual("prepare", step["argv"][2])
-        self.assertEqual("2", step["argv"][4])
-
-    def test_a_run_id_declaring_another_wave_is_refused(self) -> None:
-        code, _, err = drive(
-            "close",
-            "2",
-            "run-1",
-            "--root",
-            str(self.root),
-            "--records-root",
-            str(self.records_root),
-            "--toolkit",
-            str(self.toolkit),
-        )
-        self.assertEqual(2, code)
-        self.assertIn("declares wave 1, not 2", err)
 
 
 class ReclaimWorktreesTests(StubToolkitFixture):
