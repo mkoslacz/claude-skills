@@ -600,7 +600,7 @@ def stages(
                     f"`{shlex.join([spec['interpreter'], str(toolkit / 'tools/workflow_codex.py'), 'collect', '--spec', str(spec_path)])}`; "
                     "stop on refusal. Read model, effort, exit and usage from that validated .out, never from the brief. "
                     "Re-measure every card's named tests and readings yourself, preserving exact commands, exits and observations. "
-                    f"The exact card IDs for this workstream are: {', '.join(spec['cards'])}. Use those IDs in the Card cell; do not use ranges or lists. "
+                    f"The exact card IDs for this workstream are: {', '.join(spec.get('cards') or agent.plan.cards)}. Use those IDs in the Card cell; do not use ranges or lists. "
                     "Commit one focused commit per card using the project's admitted commit route; split shared files by hunk. "
                     f"Each commit carrying the executor's bytes carries `Executed-by: codex {spec['model']} {spec['effort']} (delegated)`; "
                     f"a commit holding only bytes you wrote yourself carries `Fixed-by: {model} {effort} (delegated integrator stage)` instead, never both. "
@@ -814,7 +814,11 @@ def collect(spec_path: Path) -> dict[str, Any]:
 
 
 class CloseReceipts(list[dict[str, Any]]):
-    """The admitted receipt list plus the close's per-workstream refusal result."""
+    """The admitted receipt list plus the close's per-workstream refusal result.
+
+    It is truthy while anything is to be recorded, so wave close persists a
+    refusal too; `write_close_record` then refuses a close that admitted nothing.
+    """
 
     def __init__(self) -> None:
         super().__init__()
@@ -822,8 +826,9 @@ class CloseReceipts(list[dict[str, Any]]):
 
     @property
     def partial_result(self) -> dict[str, Any]:
+        status = "partial" if len(self) else "refused"
         return {
-            "status": "partial" if self.refusals else "complete",
+            "status": status if self.refusals else "complete",
             "admitted_workstreams": [row["workstream"] for row in self],
             "refusals": list(self.refusals),
         }
@@ -1013,7 +1018,11 @@ def close_receipts(launch: Mapping[str, Any]) -> CloseReceipts:
 
 
 def write_close_record(run_dir: Path, receipts: Sequence[Mapping[str, Any]]) -> Path:
-    """Persist close's delegated-execution record in the wave's run directory."""
+    """Persist close's delegated-execution record in the wave's run directory.
+
+    Wave close calls this before any step. A close that admitted no delegated
+    workstream is refused once its refusals are persisted, so nothing integrates.
+    """
     path = run_dir / CLOSE_RECORD
     partial = getattr(receipts, "partial_result", None)
     payload = {
@@ -1028,6 +1037,16 @@ def write_close_record(run_dir: Path, receipts: Sequence[Mapping[str, Any]]) -> 
         },
     }
     _publish(path, (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode())
+    refusals = getattr(receipts, "refusals", [])
+    if refusals and len(receipts) == 0:
+        raise ValueError(
+            "DELEGATED_CLOSE_REFUSED: no delegated workstream was admitted; "
+            + "; ".join(
+                f"{row['workstream']} ({', '.join(row['cards'])}): {row['reason']}"
+                for row in refusals
+            )
+            + f"; {path} records each refusal"
+        )
     return path
 
 

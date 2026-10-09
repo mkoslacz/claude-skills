@@ -1166,14 +1166,43 @@ class WorkflowCodexTests(fixtures.GitFixture):
 
     def test_close_receipts_name_the_refused_workstream(self):
         prepared = self.prepare()
-        agent = prepared["agents"][0]
-        _, _, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
-        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        refused = subject.close_receipts({"agents": [agent]})
-        self.assertEqual(refused, [])
-        self.assertEqual(refused.refusals[0]["workstream"], "Agent 1")
-        self.assertEqual(refused.refusals[0]["cards"], ["IMPL-1"])
-        self.assertIn("DELEGATED_REMEASUREMENT_REQUIRED", refused.refusals[0]["reason"])
+        for agent in prepared["agents"]:
+            _, _, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        absent = "DELEGATED_REMEASUREMENT_REQUIRED: integrator table is absent"
+        refusals = [
+            {"workstream": f"Agent {n}", "cards": [f"IMPL-{n}"], "reason": absent}
+            for n in (1, 2)
+        ]
+        refused = subject.close_receipts({"agents": prepared["agents"]})
+        self.assertEqual((list(refused), refused.refusals), ([], refusals))
+        # A wave close that admits no workstream stops before its first step,
+        # even when the operator names the refused workstreams' writers.
+        record = self.records_root / "run-1" / subject.CLOSE_RECORD
+        with (
+            patch.object(wave_driver, "_run", return_value=(0, "patched")) as step,
+            self.assertRaises(ValueError) as raised,
+        ):
+            wave_driver.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=wave_driver.CloseInputs(
+                    writers=tuple(f"Agent {n}={self.base}" for n in (1, 2))
+                ),
+            )
+        step.assert_not_called()
+        self.assertEqual(
+            str(raised.exception),
+            "DELEGATED_CLOSE_REFUSED: no delegated workstream was admitted; "
+            f"Agent 1 (IMPL-1): {absent}; Agent 2 (IMPL-2): {absent}; "
+            f"{record} records each refusal",
+        )
+        self.assertEqual(
+            json.loads(record.read_text())["partial_result"],
+            {"status": "refused", "admitted_workstreams": [], "refusals": refusals},
+        )
 
     def test_one_refused_workstream_keeps_its_siblings_receipts(self):
         prepared = self.prepare()
