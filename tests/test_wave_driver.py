@@ -1536,7 +1536,7 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
             "| Mateusz | approved |\n",
             encoding="utf-8",
         )
-        git(self.root, "add", "--", GUIDE_PATH, "docs/cycle-state/decisions.md")
+        git(self.root, "add", "--all", "--")
         git(self.root, "commit", "--quiet", "--message", "mixed-tier wave and act")
         before = git(self.root, "worktree", "list", "--porcelain")
         with self.assertRaises(subject.WaveDriverError) as refused:
@@ -1597,6 +1597,62 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
                 git(Path(agent["worktree"]), "rev-parse", "HEAD")
                 for agent in retried["agents"]
             ],
+        )
+
+    def test_a_call_naming_no_worktree_is_admitted_only_with_harness_isolation(
+        self,
+    ) -> None:
+        from tools import context_packet
+
+        record = self.prepare()
+        call = json.loads(Path(record["calls"]).read_text(encoding="utf-8"))[0]
+        brief = Path(call["writer_dispatch"]["brief"])
+        # The brief a call prepared before provisioning carries: no worktree named.
+        brief.write_text(
+            subject.render_brief(
+                guide_path=(self.root / GUIDE_PATH).resolve(),
+                guide=LAUNCHABLE_GUIDE,
+                wave=1,
+                base=self.base,
+                agent=subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0],
+                prefix=context_packet.full_worker_prefix(subject.TOOLKIT_ROOT).decode(
+                    "utf-8"
+                ),
+                brief=brief,
+                install_command=call["install_command"],
+                native_declaration=brief.parent.parent
+                / tier_honouring.RESOLUTION_FILENAME,
+            ),
+            encoding="utf-8",
+        )
+        unprovisioned = {key: value for key, value in call.items() if key != "worktree"}
+        prompt = subject.brief_instruction(
+            call["writer_dispatch"]["brief"],
+            hashlib.sha256(brief.read_bytes()).hexdigest(),
+        )
+        refusals = []
+        for isolation in ("worktree", "none"):
+            unprovisioned["arguments"] = {
+                "model": call["arguments"]["model"],
+                "effort": call["arguments"]["effort"],
+                "isolation": isolation,
+                "prompt": prompt,
+            }
+            try:
+                subject.validate_writer_call(
+                    self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, unprovisioned
+                )
+            except subject.WaveDriverError as error:
+                refusals.append((isolation, str(error)))
+        self.assertEqual(
+            [
+                (
+                    "none",
+                    "WRITER_TEST_SCOPE: native launch must use the exact generated "
+                    "prompt, without a suffix",
+                )
+            ],
+            refusals,
         )
 
 
