@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -646,7 +647,8 @@ def _resolved_pair(metadata: dict[str, Any], machine: Any) -> tuple[str, str]:
         probes=Path(probes) if isinstance(probes, str) and probes else None,
         now=time.time() * 1000,
     )
-    model, effort = claude_models.resolve(arm.model, arm.effort, evidence)
+    model, _ = claude_models.resolve(arm.model, arm.effort, evidence)
+    effort = arm.effort  # resolution selects the family's release, never the effort
     issued_at = time.time() * 1000
     claude_models.require_pair(model, effort, evidence, at=issued_at)
     metadata["model_evidence"] = evidence
@@ -658,7 +660,7 @@ def _resolved_pair(metadata: dict[str, Any], machine: Any) -> tuple[str, str]:
 def _require_claude_model_evidence(
     metadata: dict[str, Any],
     envelope: dict[str, Any],
-    call: dict[str, Any] | None = None,
+    call: Mapping[str, Any] | None = None,
 ) -> None:
     """Bind and recheck a new Claude launch; contexts predating this evidence remain readable."""
     required = (
@@ -1387,6 +1389,10 @@ def launch(
             step="terminal/catalogue",
         )
         metadata["catalogue"] = str(catalogue_path)
+    elif shutil.which("claude") is None:
+        # Claude Code writes the model evidence: an absent runtime is refused by
+        # name before any evidence is read, never reported as stale evidence.
+        raise ValueError("terminal owner: Claude Code runtime is unavailable")
     model, effort = _resolved_pair(metadata, machine)
     source_paths = _source_paths(root, machine, summary, spec)
     metadata["protected_dispatch"] = {
