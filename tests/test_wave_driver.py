@@ -1283,6 +1283,55 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
         launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
         self.assertEqual(None, launch.get("session_effort_override"))
 
+    def test_the_cli_reads_no_session_effort_unless_handed_its_environment(
+        self,
+    ) -> None:
+        with patch.dict(
+            os.environ, {"CLAUDE_CODE_EFFORT_LEVEL": "low", "CLAUDE_EFFORT": "low"}
+        ):
+            record = self.prepare(run_id="run-ambient-cli")
+        launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
+        self.assertEqual(None, launch.get("session_effort_override"))
+
+    def test_the_script_reads_the_session_effort_of_its_own_environment(
+        self,
+    ) -> None:
+        launched = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools" / "wave_driver.py"),
+                "prepare",
+                GUIDE_PATH,
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--run-id",
+                "run-script",
+                "--claude-catalogue",
+                str(self.claude_catalogue),
+                "--execution-budget",
+                str(self.directory / "execution-budget.json"),
+            ],
+            cwd=self.directory,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "CLAUDE_CODE_EFFORT_LEVEL": "low", "CLAUDE_EFFORT": ""},
+            check=False,
+        )
+        self.assertEqual(
+            (
+                2,
+                "wave driver: WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session "
+                "effort override 'low' is below requested effort 'xhigh' for "
+                "claude-sonnet-5-5\n",
+            ),
+            (launched.returncode, launched.stderr),
+        )
+        self.assertFalse((self.records_root / "run-script").exists())
+
     def test_the_pair_is_read_from_the_contracts_own_advisory_table(self) -> None:
         """No second matrix: the tier and profile resolve through the contract."""
 
