@@ -129,6 +129,45 @@ class RedispatchFixture(unittest.TestCase):
             reserve=reserve,
         )
 
+    def prepared_wave_run(
+        self, request: dict[str, object], *, native_record: bool
+    ) -> tuple[Path, str]:
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        home_path = Path(home.name)
+        run_id = f"run-{request['dispatch']}"
+        run_dir = home_path / ".local/share/plumbrule/waves" / run_id
+        records = run_dir / "records"
+        records.mkdir(parents=True)
+        calls_path = run_dir / "calls.json"
+        record_path = records / "agent-1.jsonl"
+        calls_path.write_text(
+            json.dumps(
+                [
+                    {
+                        "agent": "Agent 1",
+                        "execution_budget": request,
+                        "record": str(record_path),
+                    }
+                ]
+            )
+        )
+        (run_dir / "launch-input.json").write_text(
+            json.dumps(
+                {
+                    "schema": "wave-launch-input-v1",
+                    "guide": self.guide.relative_to(self.root).as_posix(),
+                    "wave": 1,
+                    "run_id": run_id,
+                    "root": str(self.root.resolve()),
+                    "calls": str(calls_path.resolve()),
+                }
+            )
+        )
+        if native_record:
+            record_path.write_text("native launch record\n")
+        return home_path, run_id
+
 
 class InnerRedispatchTests(RedispatchFixture):
     def recovery_request(self) -> dict[str, object]:
@@ -317,6 +356,83 @@ class InnerRedispatchTests(RedispatchFixture):
             budget.amend(root=self.root, guide=self.guide, request=request)
         self.assertEqual(self.ledger.read_bytes(), original)
 
+    def test_operator_amendment_accepts_a_claude_code_native_user_message(self) -> None:
+        request = self.recovery_request()
+        session_id = "claude-parent-session"
+        native = Path(str(request["native"])).with_name("claude.jsonl")
+        native.write_text(
+            "\n".join(
+                json.dumps(row)
+                for row in (
+                    {
+                        "type": "assistant",
+                        "sessionId": session_id,
+                        "uuid": "assistant-1",
+                        "message": {
+                            "role": "assistant",
+                            "content": [{"type": "text", "text": "ack"}],
+                        },
+                    },
+                    {
+                        "type": "user",
+                        "sessionId": session_id,
+                        "uuid": "claude-user-1",
+                        "message": {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": "Add two repair rounds and continue.",
+                                }
+                            ],
+                        },
+                    },
+                )
+            )
+            + "\n"
+        )
+        request["native"] = str(native)
+        request["message"] = "claude-user-1"
+        with patch.dict("os.environ", {"CLAUDE_CODE_SESSION_ID": session_id}):
+            result = budget.amend(root=self.root, guide=self.guide, request=request)
+        self.assertEqual(result["effective_limit"], 3)
+        self.assertEqual(result["reserved"], False)
+        self.assertEqual(
+            budget._amendments(self.ledger.read_text())[0][9], "claude-user-1"
+        )
+
+    def test_claude_code_operator_message_from_another_session_is_refused(self) -> None:
+        request = self.recovery_request()
+        original = self.ledger.read_bytes()
+        native = Path(str(request["native"])).with_name("claude-other.jsonl")
+        native.write_text(
+            json.dumps(
+                {
+                    "type": "user",
+                    "sessionId": "another-session",
+                    "uuid": "claude-user-1",
+                    "message": {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "Add two repair rounds and continue.",
+                            }
+                        ],
+                    },
+                }
+            )
+            + "\n"
+        )
+        request["native"] = str(native)
+        request["message"] = "claude-user-1"
+        with (
+            patch.dict("os.environ", {"CLAUDE_CODE_SESSION_ID": "current-session"}),
+            self.assertRaisesRegex(budget.InnerRedispatchError, "another session"),
+        ):
+            budget.amend(root=self.root, guide=self.guide, request=request)
+        self.assertEqual(self.ledger.read_bytes(), original)
+
     def test_extension_detects_removed_cost_and_cannot_refund_a_reserved_cycle(
         self,
     ) -> None:
@@ -483,6 +599,56 @@ class InnerRedispatchTests(RedispatchFixture):
             budget.InnerRedispatchError, "changed execution cost"
         ):
             self.admit(self.request())
+
+    def test_an_unlaunched_planned_reservation_relaunches_without_spending_a_repair_cycle(
+        self,
+    ) -> None:
+        original = self.request()
+        self.admit(original)
+        self.commit()
+        home, run_id = self.prepared_wave_run(original, native_record=False)
+        relaunched = self.request()
+        with patch.object(Path, "home", return_value=home):
+            result = self.admit(relaunched)
+        self.assertEqual(result["used"], 0)
+        self.assertEqual(len(budget._rows(self.ledger.read_text())), 2)
+        self.assertEqual(
+            result["abandoned"],
+            [
+                {
+                    "dispatch": original["dispatch"],
+                    "run_id": run_id,
+                    "reason": budget.ABANDONMENT_REASON,
+                }
+            ],
+        )
+        abandonment = budget._abandonments(self.ledger.read_text())[0]
+        self.assertEqual(
+            abandonment[0:4],
+            (
+                original["dispatch"],
+                relaunched["dispatch"],
+                run_id,
+                budget.ABANDONMENT_REASON,
+            ),
+        )
+        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+
+    def test_a_launched_planned_reservation_cannot_be_relaunched_for_free(self) -> None:
+        original = self.request()
+        self.admit(original)
+        self.commit()
+        home, _ = self.prepared_wave_run(original, native_record=True)
+        before = self.ledger.read_bytes()
+        with (
+            patch.object(Path, "home", return_value=home),
+            self.assertRaisesRegex(
+                budget.InnerRedispatchError, "repeated planned work"
+            ),
+        ):
+            self.admit(self.request())
+        self.assertEqual(self.ledger.read_bytes(), before)
+        self.assertEqual(len(budget._rows(self.ledger.read_text())), 1)
 
     def test_nonconsecutive_cycle_and_wrong_wave_owner_refuse(self) -> None:
         for req, agents, pattern in (

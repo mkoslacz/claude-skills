@@ -11,6 +11,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import os
 import posixpath
 import re
 import subprocess
@@ -26,9 +27,17 @@ if __package__ in {None, ""}:
 DEFAULT_LIMIT = 1
 HEADING = "## Internal dispatch cost"
 AMENDMENT_HEADING = "## Operator budget amendments"
-# `tools/observation_correction.py` appends this code-owned block after the cost table;
-# it is the only section allowed to follow it.
+# `tools/observation_correction.py` appends this code-owned block after the cost table.
 CORRECTION_HEADING = "## Observation metadata correction"
+ABANDONMENT_HEADING = "## Planned dispatch abandonments"
+ABANDONMENT_COLUMNS = (
+    "Abandoned dispatch",
+    "Relaunch dispatch",
+    "Run ID",
+    "Reason",
+    "Abandonment event",
+)
+ABANDONMENT_REASON = "prepared run had no native record"
 AMENDMENT_COLUMNS = (
     "Guide",
     "Feedback",
@@ -178,8 +187,63 @@ def _rows(text: str) -> list[tuple[str, ...]]:
     return rows
 
 
+def _abandonments(text: str) -> list[tuple[str, ...]]:
+    if ABANDONMENT_HEADING not in text:
+        return []
+    if text.count(ABANDONMENT_HEADING) != 1:
+        raise InnerRedispatchError("INNER_REDISPATCH: repeated abandonment section")
+    section = text.split(ABANDONMENT_HEADING, 1)[1].split("\n## ", 1)[0]
+    lines = section.strip().splitlines()
+    if lines[:2] != [
+        "| " + " | ".join(ABANDONMENT_COLUMNS) + " |",
+        "| " + " | ".join("---" for _ in ABANDONMENT_COLUMNS) + " |",
+    ]:
+        raise InnerRedispatchError("INNER_REDISPATCH: malformed abandonment table")
+    rows = []
+    for line in lines[2:]:
+        if not line.strip():
+            continue
+        cells = tuple(cell.strip() for cell in line.strip().strip("|").split("|"))
+        if (
+            len(cells) != len(ABANDONMENT_COLUMNS)
+            or any(not cell for cell in cells)
+            or cells[0] == cells[1]
+            or cells[-1]
+            != "abandon:"
+            + hashlib.sha256(
+                json.dumps(cells[:-1], separators=(",", ":")).encode()
+            ).hexdigest()
+        ):
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: malformed or changed abandonment event"
+            )
+        rows.append(cells)
+    if len({row[0] for row in rows}) != len(rows):
+        raise InnerRedispatchError("INNER_REDISPATCH: repeated abandoned dispatch")
+    return rows
+
+
+def _validate_abandonments(
+    costs: Sequence[tuple[str, ...]], abandonments: Sequence[tuple[str, ...]]
+) -> None:
+    by_dispatch = {row[7]: row for row in costs}
+    for entry in abandonments:
+        old, new = by_dispatch.get(entry[0]), by_dispatch.get(entry[1])
+        if (
+            old is None
+            or new is None
+            or old[4] != "planned"
+            or new[4] != "planned"
+            or (old[0], old[1], old[5], old[6]) != (new[0], new[1], new[5], new[6])
+            or entry[3] != ABANDONMENT_REASON
+        ):
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: abandonment does not bind two matching planned reservations"
+            )
+
+
 def _cost_tail(text: str) -> str:
-    """The bytes after the cost table: empty, or only observation-correction appendices."""
+    """The bytes after the cost table: only code-owned append-only appendices."""
     if HEADING not in text:
         return ""
     body = text.split(HEADING, 1)[1]
@@ -188,13 +252,120 @@ def _cost_tail(text: str) -> str:
         return ""
     tail = body[start:]
     if any(
-        line.startswith("## ") and line != CORRECTION_HEADING
+        line.startswith("## ") and line not in {CORRECTION_HEADING, ABANDONMENT_HEADING}
         for line in tail.splitlines()
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: cost section must end the execution record"
         )
     return tail
+
+
+def _append_abandonment(text: str, values: Sequence[str]) -> str:
+    event = (
+        "abandon:"
+        + hashlib.sha256(json.dumps(values, separators=(",", ":")).encode()).hexdigest()
+    )
+    row = "| " + " | ".join((*values, event)) + " |"
+    if ABANDONMENT_HEADING not in text:
+        return (
+            text.rstrip()
+            + "\n\n"
+            + ABANDONMENT_HEADING
+            + "\n\n| "
+            + " | ".join(ABANDONMENT_COLUMNS)
+            + " |\n| "
+            + " | ".join("---" for _ in ABANDONMENT_COLUMNS)
+            + " |\n"
+            + row
+            + "\n"
+        )
+    start = text.index(ABANDONMENT_HEADING) + len(ABANDONMENT_HEADING)
+    end = text.find("\n## ", start)
+    if end == -1:
+        end = len(text)
+    section = text[start:end].strip().splitlines()
+    expected = [
+        "| " + " | ".join(ABANDONMENT_COLUMNS) + " |",
+        "| " + " | ".join("---" for _ in ABANDONMENT_COLUMNS) + " |",
+    ]
+    if section[:2] != expected:
+        raise InnerRedispatchError("INNER_REDISPATCH: malformed abandonment table")
+    prefix = text[:end].rstrip()
+    suffix = text[end:].lstrip("\n")
+    return prefix + "\n" + row + "\n" + ("\n" + suffix if suffix else "")
+
+
+def _unlaunched_planned_run(
+    root: Path, guide: str, ledger: str, reservation: Sequence[str]
+) -> str | None:
+    """Return the sole matching prepared run only when its native records are absent."""
+    records_root = Path.home() / ".local" / "share" / "plumbrule" / "waves"
+    if records_root.is_symlink() or not records_root.is_dir():
+        return None
+    expected_budget = {
+        "record": ledger,
+        "feedback": reservation[1],
+        "kind": "planned",
+        "cycle": int(reservation[3]),
+        "dispatch": reservation[7],
+    }
+    expected_agents = set(reservation[6].split(","))
+    matches: list[tuple[str, bool]] = []
+    try:
+        run_dirs = list(records_root.iterdir())
+    except OSError:
+        return None
+    for run_dir in run_dirs:
+        if run_dir.is_symlink() or not run_dir.is_dir():
+            continue
+        launch_path = run_dir / "launch-input.json"
+        calls_path = run_dir / "calls.json"
+        records_dir = run_dir / "records"
+        try:
+            if (
+                launch_path.is_symlink()
+                or calls_path.is_symlink()
+                or records_dir.is_symlink()
+                or not records_dir.is_dir()
+            ):
+                continue
+            launch = json.loads(launch_path.read_text(encoding="utf-8"))
+            if (
+                launch.get("schema") != "wave-launch-input-v1"
+                or launch.get("run_id") != run_dir.name
+                or Path(str(launch.get("root", ""))).resolve() != root.resolve()
+                or launch.get("guide") != guide
+                or launch.get("wave") != int(reservation[5])
+                or Path(str(launch.get("calls", ""))).resolve() != calls_path.resolve()
+            ):
+                continue
+            calls = json.loads(calls_path.read_text(encoding="utf-8"))
+            if not isinstance(calls, list):
+                continue
+            selected = [
+                call
+                for call in calls
+                if isinstance(call, dict)
+                and isinstance(call.get("execution_budget"), dict)
+                and call["execution_budget"].get("dispatch") == reservation[7]
+            ]
+            if (
+                any(call["execution_budget"] != expected_budget for call in selected)
+                or {call.get("agent") for call in selected} != expected_agents
+            ):
+                continue
+            if any(
+                not Path(str(call.get("record", ""))).is_relative_to(records_dir)
+                for call in selected
+            ):
+                continue
+            matches.append((run_dir.name, any(records_dir.iterdir())))
+        except (OSError, ValueError, TypeError):
+            continue
+    if len(matches) != 1 or matches[0][1]:
+        return None
+    return matches[0][0]
 
 
 def _with_rows(head: str, rows: str, original: str) -> str:
@@ -390,22 +561,64 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
             "INNER_REDISPATCH: native authorization path must be absolute"
         )
     records = codex_native.rows(native)
-    codex_native.meta(records)
-    items = [
-        row
-        for row in records
-        if row.get("type") == "response_item"
-        and isinstance(row.get("payload"), dict)
-        and row["payload"].get("id") == request["message"]
-    ]
-    if len(items) != 1 or items[0]["payload"].get("role") != "user":
-        raise InnerRedispatchError(
-            "INNER_REDISPATCH: amendment must quote one original native user message"
-        )
-    content = items[0]["payload"].get("content")
+    if any(row.get("type") == "session_meta" for row in records):
+        codex_native.meta(records)
+        items = [
+            row
+            for row in records
+            if row.get("type") == "response_item"
+            and isinstance(row.get("payload"), dict)
+            and row["payload"].get("id") == request["message"]
+        ]
+        if len(items) != 1 or items[0]["payload"].get("role") != "user":
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: amendment must quote one original native user message"
+            )
+        message_record = items[0]
+        content = message_record["payload"].get("content")
+        content_type = "input_text"
+    else:
+        sessions = {
+            row.get("sessionId", row.get("session_id"))
+            for row in records
+            if isinstance(row.get("sessionId", row.get("session_id")), str)
+            and row.get("sessionId", row.get("session_id"))
+        }
+        if len(sessions) != 1:
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: Claude Code authorization cannot use a message from another session"
+            )
+        session_id = next(iter(sessions))
+        current_session = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        if current_session and current_session != session_id:
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: Claude Code user message belongs to another session"
+            )
+        items = [
+            row
+            for row in records
+            if row.get("type") == "user"
+            and (
+                row.get("uuid") == request["message"]
+                or isinstance(row.get("message"), dict)
+                and row["message"].get("id") == request["message"]
+            )
+        ]
+        if (
+            len(items) != 1
+            or items[0].get("sessionId", items[0].get("session_id")) != session_id
+            or not isinstance(items[0].get("message"), dict)
+            or items[0]["message"].get("role") != "user"
+        ):
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: amendment must quote one original native user message from this session"
+            )
+        message_record = items[0]
+        content = message_record["message"].get("content")
+        content_type = "text"
     if not isinstance(content, list) or any(
         not isinstance(part, dict)
-        or part.get("type") != "input_text"
+        or part.get("type") != content_type
         or not isinstance(part.get("text"), str)
         for part in content
     ):
@@ -431,7 +644,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: operator recovery requires the recorded cap to be spent"
         )
-    message_hash = _digest(items[0])
+    message_hash = _digest(message_record)
     if any(row[10] == message_hash for row in _amendments(committed)):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: operator authorization was already used"
@@ -792,6 +1005,12 @@ def admit(
         fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
         text = stream.read()
         rows, prior, pending = _rows(text), _rows(committed), _rows(indexed)
+        abandonments = _abandonments(text)
+        prior_abandonments = _abandonments(committed)
+        pending_abandonments = _abandonments(indexed)
+        _validate_abandonments(rows, abandonments)
+        _validate_abandonments(prior, prior_abandonments)
+        _validate_abandonments(pending, pending_abandonments)
         # Extensions are committed operator decisions, never dirty launch input.
         if _amendments(text) != _amendments(committed) or _amendments(
             indexed
@@ -819,6 +1038,13 @@ def admit(
         if rows[: len(prior)] != prior:
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: committed cost history was removed or changed"
+            )
+        if (
+            abandonments[: len(pending_abandonments)] != pending_abandonments
+            or abandonments[: len(prior_abandonments)] != prior_abandonments
+        ):
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: abandonment history was removed or changed"
             )
         if parent is not None and rows and guide_path not in {row[0] for row in rows}:
             sources = round_close.BACKTICKED.findall(
@@ -891,15 +1117,38 @@ def admit(
                 "INNER_REDISPATCH: dispatch already reserved; use its existing execution, do not relaunch"
             )
         used = max((int(row[3]) for row in same), default=0)
+        abandonment_values: list[tuple[str, ...]] = []
         if kind == "planned":
-            if cycle != 0 or any(
-                row[4] == "planned"
-                and row[5] == str(wave)
-                and set(row[6].split(",")) & set(agents)
-                for row in same
-            ):
+            if cycle != 0:
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle"
+                )
+            abandoned_dispatches = {row[0] for row in abandonments}
+            conflicts = [
+                row
+                for row in same
+                if row[4] == "planned"
+                and row[5] == str(wave)
+                and set(row[6].split(",")) & set(agents)
+                and row[7] not in abandoned_dispatches
+            ]
+            if any(set(row[6].split(",")) != set(agents) for row in conflicts):
+                raise InnerRedispatchError(
+                    "INNER_REDISPATCH: repeated planned work must retain its exact writer batch"
+                )
+            for reservation in conflicts:
+                run_id = _unlaunched_planned_run(root, guide_path, record, reservation)
+                if run_id is None:
+                    raise InnerRedispatchError(
+                        "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle"
+                    )
+                abandonment_values.append(
+                    (
+                        reservation[7],
+                        dispatch,
+                        run_id,
+                        ABANDONMENT_REASON,
+                    )
                 )
         elif kind == "integration":
             if any(row[4] == "integration" and int(row[3]) == cycle for row in same):
@@ -976,9 +1225,10 @@ def admit(
                     + " | ".join("---" for _ in COLUMNS)
                     + " |\n"
                 )
-            # The row is appended inside the table; only a code-owned correction
-            # appendix may follow it, and it stays byte-identical.
+            # The row is appended inside the table; code-owned appendices follow it.
             updated = _with_rows(text[: len(text) - len(_cost_tail(text))], row, text)
+            for abandonment in abandonment_values:
+                updated = _append_abandonment(updated, abandonment)
             stream.seek(0)
             stream.write(updated)
             stream.truncate()
@@ -996,6 +1246,14 @@ def admit(
             "reserved": reserve,
             "event": {"id": event, "kind": "launch"},
             "record": record,
+            "abandoned": [
+                {
+                    "dispatch": item[0],
+                    "run_id": item[2],
+                    "reason": item[3],
+                }
+                for item in abandonment_values
+            ],
             "next_at_limit": "formal verification after readiness; otherwise BLOCKED",
         }
 
@@ -1127,12 +1385,21 @@ def pending_records(root: Path, *, writer_paths: Sequence[str] = ()) -> tuple[st
             if not original or current != indexed or HEADING not in current:
                 continue
             before, after = _rows(original), _rows(current)
-            if after[: len(before)] != before or len(after) <= len(before):
+            before_abandonments = _abandonments(original)
+            after_abandonments = _abandonments(current)
+            _validate_abandonments(before, before_abandonments)
+            _validate_abandonments(after, after_abandonments)
+            new_rows = after[len(before) :]
+            new_abandonments = after_abandonments[len(before_abandonments) :]
+            if (
+                after[: len(before)] != before
+                or after_abandonments[: len(before_abandonments)] != before_abandonments
+                or not new_rows
+                and not new_abandonments
+            ):
                 continue
             prefix = original.split(HEADING, 1)[0].rstrip()
             if current.split(HEADING, 1)[0].rstrip() != prefix:
-                continue
-            if _cost_tail(current) != _cost_tail(original):
                 continue
             expected = (
                 prefix
@@ -1149,14 +1416,15 @@ def pending_records(root: Path, *, writer_paths: Sequence[str] = ()) -> tuple[st
                 "".join("| " + " | ".join(row) + " |\n" for row in after),
                 original,
             )
+            for abandonment in new_abandonments:
+                expected = _append_abandonment(expected, abandonment[:-1])
             if current != expected:
                 continue
             staged = _git(root, "ls-files", "--stage", "--", path).split()
             if not staged or staged[0] != "100644":
                 continue
             if not all(
-                _pending_row_owner(root, path, original, row)
-                for row in after[len(before) :]
+                _pending_row_owner(root, path, original, row) for row in new_rows
             ):
                 continue
             accepted.append(path)
