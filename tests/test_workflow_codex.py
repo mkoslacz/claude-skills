@@ -6,6 +6,8 @@ import hashlib
 import io
 import json
 import os
+import re
+import signal
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import shutil
@@ -47,24 +49,32 @@ home=pathlib.Path(__file__).parent
 if sys.argv[1:] == ['--version']:
     print('codex-cli 0.159.2'); raise SystemExit(0)
 if sys.argv[1] == 'app-server':
+    (home/'appserver-process.json').write_text(json.dumps({'pid':os.getpid(),'sid':os.getsid(0),'cwd':os.getcwd()}))
     for line in sys.stdin:
         message=json.loads(line)
         if 'id' not in message: continue
         method=message['method']
         if method=='initialize': result={'userAgent':'codex/0.159.2'}
         elif method=='model/list': result=json.loads((home/'catalogue.json').read_text())
-        elif method=='thread/read': result={'thread':{'id':'fixture-thread','path':str(home/'rollout.jsonl')}}
+        elif method=='thread/read':
+            counter=home/'thread-read-count'; count=int(counter.read_text()) if counter.exists() else 0
+            count+=1; counter.write_text(str(count))
+            if count <= int(os.environ.get('FIXTURE_THREAD_READ_FAILURES','0')): raise SystemExit(0)
+            result={'thread':{'id':'fixture-thread','path':str(home/'rollout.jsonl')}}
         else: raise AssertionError(method)
         print(json.dumps({'id':message['id'],'result':result}),flush=True)
     raise SystemExit(0)
 assert sys.argv[1]=='exec',sys.argv
 args=sys.argv[2:]
 (home/'executed-argv.json').write_text(json.dumps(args))
+counter=home/'exec-count'; count=int(counter.read_text()) if counter.exists() else 0
+counter.write_text(str(count+1))
 prompt=sys.stdin.read(); (home/'executed-stdin.txt').write_text(prompt)
 time.sleep(float(os.environ.get('FIXTURE_EXEC_SLEEP','0')))
 model=args[args.index('-m')+1]
 effort=next(arg.split('=',1)[1] for arg in args if arg.startswith('model_reasoning_effort='))
 cwd=args[args.index('-C')+1]
+(home/'executor-process.json').write_text(json.dumps({'pid':os.getpid(),'sid':os.getsid(0),'cwd':os.getcwd(),'delegated':os.environ.get('PLUMBRULE_DELEGATED_SESSION')}))
 base=subprocess.check_output(['git','-C',cwd,'rev-parse','HEAD'],text=True).strip()
 stamp=datetime.datetime.now(datetime.timezone.utc).isoformat()
 rows=[{'timestamp':stamp,'type':'session_meta','payload':{'id':'fixture-thread','cwd':cwd,'git':{'commit_hash':base}}},
@@ -125,6 +135,25 @@ class WorkflowCodexTests(fixtures.GitFixture):
             orchestrator_runtime="claude",
             **kwargs,
         )
+
+    def test_an_npm_codex_js_launcher_is_admitted_by_prepare(self):
+        binary = fake_codex(self.directory / "codex.js")
+        with patch.dict(os.environ, {"PLUMBRULE_CODEX_BINARY": str(binary)}):
+            prepared = self.prepare(run_id="npm-codex-js")
+            call = round_evidence.read_calls(Path(prepared["calls"]))[0]
+        self.assertEqual(
+            call["launcher"]["installed_cli"]["binary"], str(binary.resolve())
+        )
+        self.assertEqual(round_evidence.writer_launch_pair(call), ("gpt-6-luna", "max"))
+
+    def test_a_changed_codex_js_after_prepare_refuses_its_launcher_identity(self):
+        binary = fake_codex(self.directory / "codex.js")
+        with patch.dict(os.environ, {"PLUMBRULE_CODEX_BINARY": str(binary)}):
+            prepared = self.prepare(run_id="changed-codex-js")
+            spec_path = Path(prepared["agents"][0]["workflow_executor"])
+            binary.write_bytes(binary.read_bytes() + b"\n")
+            with self.assertRaisesRegex(ValueError, "PLUMBRULE_CODEX_BINARY"):
+                subject.read_spec(spec_path)
 
     def test_prepared_delegated_workstream_renders_canonical_launcher_and_integrator(
         self,
@@ -214,11 +243,38 @@ class WorkflowCodexTests(fixtures.GitFixture):
             },
         )
 
-    def execute(self, prepared):
+    def execute(self, prepared, **environment):
         spec_path = Path(prepared["agents"][0]["workflow_executor"])
         spec = subject.read_spec(spec_path)
         shutil.copyfile(spec["brief_source"], spec["stdin"])
-        return spec_path, spec, self.wrapper(spec_path, spec["interpreter"])
+        return (
+            spec_path,
+            spec,
+            self.wrapper(spec_path, spec["interpreter"], **environment),
+        )
+
+    def execute_agent(self, agent, **environment):
+        spec_path = Path(agent["workflow_executor"])
+        spec = subject.read_spec(spec_path)
+        shutil.copyfile(spec["brief_source"], spec["stdin"])
+        result = self.wrapper(spec_path, spec["interpreter"], **environment)
+        if result.returncode == 0:
+            Path(spec["prefix"] + ".launcher-return.txt").write_text(result.stdout)
+        return spec_path, spec, result
+
+    def launch(self, spec_path):
+        return subprocess.run(
+            [
+                sys.executable,
+                str(fixtures.ROOT / "tools/workflow_codex.py"),
+                "launch",
+                "--spec",
+                str(spec_path),
+            ],
+            capture_output=True,
+            text=True,
+            cwd=self.directory,
+        )
 
     def wait(self, spec_path, seconds="0.01"):
         return subprocess.run(
@@ -235,6 +291,14 @@ class WorkflowCodexTests(fixtures.GitFixture):
             text=True,
         )
 
+    def wait_for_published_file(self, spec, seconds=5):
+        done = Path(spec["prefix"] + ".done")
+        deadline = time.monotonic() + seconds
+        while not done.is_file() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(done.is_file(), f"wrapper did not publish {done}")
+        return subject._published(spec["prefix"])
+
     def node_run(self, script, response, *, launched_at, advance_to=None):
         """Run the generated program on Node; every agent call returns *response*.
 
@@ -246,11 +310,12 @@ class WorkflowCodexTests(fixtures.GitFixture):
         harness = (
             f"const args = {json.dumps(launch)}; let clock = {json.dumps(launched_at)};\n"
             "Date.now = () => clock;\n"
+            f"const responses = {json.dumps(response)}; let responseIndex = 0;\n"
             "const seen = []; const phase = () => {};\n"
             "const parallel = (tasks) => Promise.all(tasks.map((task) => task()));\n"
             "const agent = async (prompt, options) => { seen.push(options); "
             f"if ({json.dumps(advance_to)} !== null && options.label.startsWith('impl:')) "
-            f"clock = {json.dumps(advance_to)}; return {json.dumps(response)}; }};\n"
+            f"clock = {json.dumps(advance_to)}; return Array.isArray(responses) ? responses[Math.min(responseIndex++, responses.length - 1)] : responses; }};\n"
             "(async () => {\n"
             + script.replace("export const meta =", "const meta =")
             + "\n})().then(() => console.log(JSON.stringify(seen)))"
@@ -306,6 +371,163 @@ class WorkflowCodexTests(fixtures.GitFixture):
         self.assertEqual((waited.returncode, waited.stdout), (0, result.stdout))
         duplicate = self.wrapper(spec_path, spec["interpreter"])
         self.assertNotEqual(duplicate.returncode, 0)
+
+    def test_the_rollout_binding_survives_the_removal_of_the_launchers_directory(self):
+        prepared = self.prepare()
+        spec_path = Path(prepared["agents"][0]["workflow_executor"])
+        spec = subject.read_spec(spec_path)
+        shutil.copyfile(spec["brief_source"], spec["stdin"])
+        launcher_cwd = self.directory / "removed-launcher-cwd"
+        launcher_cwd.mkdir()
+        started = subprocess.run(
+            [
+                sys.executable,
+                str(fixtures.ROOT / "tools/workflow_codex.py"),
+                "launch",
+                "--spec",
+                str(spec_path),
+            ],
+            cwd=launcher_cwd,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("wrapper started", started.stdout)
+        shutil.rmtree(launcher_cwd)
+        published = self.wait_for_published_file(spec)
+        self.assertEqual(subject.completed(spec, published)["exit"], 0)
+        executor = json.loads((self.directory / "executor-process.json").read_text())
+        app_server = json.loads((self.directory / "appserver-process.json").read_text())
+        self.assertEqual(executor["cwd"], str(spec_path.parent))
+        self.assertEqual(executor["sid"], executor["pid"])
+        self.assertEqual(app_server["cwd"], str(spec_path.parent))
+        self.assertEqual(app_server["sid"], app_server["pid"])
+
+    def test_a_transient_rollout_disconnect_is_retried_before_the_receipt(self):
+        prepared = self.prepare()
+        spec_path, spec, result = self.execute(
+            prepared, FIXTURE_THREAD_READ_FAILURES="1"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(subject.completed(spec, result.stdout)["wrapper_exit"], 0)
+        self.assertEqual((self.directory / "thread-read-count").read_text(), "2")
+
+    def test_rebind_republishes_only_a_binding_failure_and_keeps_the_first_receipt(
+        self,
+    ):
+        prepared = self.prepare()
+        spec_path = Path(prepared["agents"][0]["workflow_executor"])
+        spec = subject.read_spec(spec_path)
+        shutil.copyfile(spec["brief_source"], spec["stdin"])
+        Path(spec["prefix"] + ".started").write_text(f"{os.getpid()}\n")
+        previous_cwd = Path.cwd()
+        try:
+            os.chdir(spec_path.parent)
+            with (
+                patch.object(
+                    subject,
+                    "_bind_rollout",
+                    side_effect=ValueError(
+                        "CODEX_RUNTIME_DISCONNECTED: fixture disconnect"
+                    ),
+                ),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(subject.run(spec_path), 1)
+        finally:
+            os.chdir(previous_cwd)
+        original_out = Path(spec["prefix"] + ".out").read_bytes()
+        original_done = Path(spec["prefix"] + ".done").read_bytes()
+        self.assertIn(b"CODEX-EXIT=0", original_out)
+        self.assertIn(b"WRAPPER-EXIT=1", original_out)
+        rebound = subject.rebind(spec_path)
+        receipt = subject.completed(spec, rebound)
+        self.assertEqual(
+            (receipt["model"], receipt["effort"], receipt["wrapper_exit"]),
+            ("gpt-6-luna", "max", 0),
+        )
+        self.assertEqual(
+            Path(spec["prefix"] + ".out.attempt1").read_bytes(), original_out
+        )
+        self.assertEqual(
+            Path(spec["prefix"] + ".done.attempt1").read_bytes(), original_done
+        )
+        self.assertEqual((self.directory / "exec-count").read_text(), "1")
+
+    def test_rebind_refuses_a_nonzero_codex_exit(self):
+        spec_path = Path(self.prepare()["agents"][0]["workflow_executor"])
+        spec = subject.read_spec(spec_path)
+        prefix = spec["prefix"]
+        text = (
+            "CODEX-EXIT=7\nCODEX-MODEL=unavailable\nCODEX-EFFORT=unavailable\n"
+            "CODEX-SANDBOX=workspace-write\nCODEX-USAGE=unavailable\n"
+            "CODEX-DELIVERY=[]\nWRAPPER-EXIT=1\nCODEX-FINAL-BEGIN\n"
+            "ValueError: CODEX_RUNTIME_DISCONNECTED: not eligible\nCODEX-FINAL-END\n"
+        )
+        Path(prefix + ".out").write_text(text)
+        Path(prefix + ".done").write_text(
+            hashlib.sha256(text.encode()).hexdigest() + "\n"
+        )
+        with self.assertRaisesRegex(ValueError, "DELEGATED_REBIND_REFUSED"):
+            subject.rebind(spec_path)
+
+    def test_the_wrapper_survives_a_kill_of_its_launchers_process_group(self):
+        prepared = self.prepare()
+        spec_path = Path(prepared["agents"][0]["workflow_executor"])
+        spec = subject.read_spec(spec_path)
+        shutil.copyfile(spec["brief_source"], spec["stdin"])
+        launcher_cwd = self.directory / "launcher-process-group"
+        launcher_cwd.mkdir()
+        helper = (
+            "import os,signal,sys; from pathlib import Path; "
+            "sys.path.insert(0,sys.argv[2]); "
+            "from tools.workflow_codex import launch_wrapper; "
+            "launch_wrapper(Path(sys.argv[1])); "
+            "os.killpg(os.getpgrp(),signal.SIGTERM)"
+        )
+        process = subprocess.Popen(
+            [sys.executable, "-c", helper, str(spec_path), str(fixtures.ROOT)],
+            cwd=launcher_cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        self.assertEqual(process.wait(timeout=5), -signal.SIGTERM)
+        shutil.rmtree(launcher_cwd)
+        published = self.wait_for_published_file(spec)
+        self.assertEqual(subject.completed(spec, published)["wrapper_exit"], 0)
+
+    def test_resume_renders_launcher_only_or_later_stage_from_retained_run(self):
+        prepared = self.prepare()
+        agent = prepared["agents"][0]
+        spec_path, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        launcher_path = subject.resume_workflow(
+            spec_path,
+            through_role="launcher",
+            catalogue=self.claude_catalogue,
+        )
+        launcher_script = launcher_path.read_text()
+        self.assertIn("const INITIAL_RETURNS = [null]", launcher_script)
+        later_path = subject.resume_workflow(
+            spec_path,
+            from_role="integrator",
+            catalogue=self.claude_catalogue,
+        )
+        later_script = later_path.read_text()
+        pipeline = json.loads(
+            re.search(
+                r"const PIPELINES = (\[.*?\]);\nconst INITIAL_RETURNS",
+                later_script,
+                re.DOTALL,
+            ).group(1)
+        )
+        self.assertEqual(
+            [stage["role"] for stage in pipeline[0]],
+            ["integrator", "reviewer", "fix"],
+        )
+        self.assertIn("CODEX-OUT-SHA256=", later_script)
 
     def test_launcher_return_missing_exit_is_refused_before_empty_tree_close(self):
         prepared = self.prepare()
@@ -531,15 +753,37 @@ class WorkflowCodexTests(fixtures.GitFixture):
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(
                     result.stdout.splitlines()[0],
-                    "DELEGATED_RETURN_INCOMPLETE: CODEX-EXIT absent",
+                    "DELEGATED_RETURN_INCOMPLETE: launcher reattach bound exhausted without CODEX-EXIT",
                 )
-                self.assertEqual(len(seen), 2)
+                self.assertEqual(len(seen), 2 * subject.LAUNCHER_REATTACH_ATTEMPTS)
             else:
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(len(seen), 8)
                 self.assertEqual(
                     {s["model"] for s in seen}, {"claude-haiku-5-5", "claude-opus-5-5"}
                 )
+
+    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
+    def test_an_early_launcher_return_reattaches_the_waiter_instead_of_ending_the_pipeline(
+        self,
+    ):
+        prepared = self.prepare()
+        script = subject.render_workflow(
+            guide=Path(fixtures.GUIDE_PATH),
+            wave=1,
+            agents=prepared["agents"][:1],
+        )
+        result, seen = self.node_run(
+            script,
+            ["I will keep waiting", LAUNCHER_RETURN, "integrated", "reviewed", "fixed"],
+            launched_at=int(time.time() * 1000),
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(seen), 5)
+        self.assertEqual(
+            [item["label"].split(":", 1)[0] for item in seen],
+            ["impl", "impl", "integrator", "reviewer", "fix"],
+        )
 
     @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
     def test_a_long_executor_run_keeps_its_later_stages(self):
