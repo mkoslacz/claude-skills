@@ -221,8 +221,14 @@ def _worktree_name(agent: WaveAgent) -> str:
     return name or _agent_slug(1, agent)
 
 
-def _provision_worktree(root: Path, destination: Path, base: str) -> None:
-    """Create one clean detached checkout at the exact launch base."""
+def _provision_worktree(
+    root: Path, destination: Path, base: str, created: list[Path]
+) -> None:
+    """Create one clean detached checkout at the exact launch base.
+
+    A checkout this call adds is appended to *created* as soon as Git adds it,
+    so a later refusal can remove exactly what this prepare provisioned.
+    """
 
     if destination.exists():
         registered = next(
@@ -257,12 +263,36 @@ def _provision_worktree(root: Path, destination: Path, base: str) -> None:
         raise WaveDriverError(
             f"WAVE_DRIVER_WORKTREE: git worktree add refused: {result.stderr.strip()}"
         )
+    created.append(destination)
     head = _git(destination, "rev-parse", "HEAD")
     status = _git(destination, "status", "--porcelain")
     if head != base or status:
         raise WaveDriverError(
             f"WAVE_DRIVER_WORKTREE: {destination} is not clean at {base}"
         )
+
+
+def _discard_refused_run(
+    root: Path, run_dir: Path | None, worktrees: Sequence[Path]
+) -> None:
+    """Remove what a refused prepare created: its worktrees, then its run.
+
+    Only checkouts this prepare added are removed, never forced, and a run
+    directory that existed before it started is left alone. If Git keeps one
+    of the checkouts, the run directory holding it is kept too.
+    """
+
+    for worktree in reversed(worktrees):
+        removed = subprocess.run(
+            ["git", "worktree", "remove", str(worktree)],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        )
+        if removed.returncode:
+            return
+    if run_dir is not None:
+        shutil.rmtree(run_dir, ignore_errors=True)
 
 
 def _session_effort_override() -> str | None:
@@ -827,18 +857,22 @@ def validate_writer_call(
                     "WRITER_TEST_SCOPE: native message differs from generated brief"
                 )
             return
+        worktree = call.get("worktree")
+        # A provisioned writer runs in its own worktree. A call naming none is the
+        # shape prepared before provisioning, admitted with harness isolation only.
         if (
             not isinstance(arguments, dict)
             or set(arguments)
             != (
                 {"model", "effort", "cwd", "prompt"}
-                if call.get("worktree")
+                if worktree
                 else {"model", "effort", "isolation", "prompt"}
             )
             or arguments["prompt"] != wrapper
             or (
-                call.get("worktree") is not None
-                and arguments.get("cwd") != call.get("worktree")
+                arguments["cwd"] != worktree
+                if worktree
+                else arguments["isolation"] != "worktree"
             )
         ):
             raise WaveDriverError(
@@ -1065,7 +1099,13 @@ def render_launch_script(
 
     from tools import claude_models
 
-    if any(agent.get("stages") for agent in agents):
+    staged = [bool(agent.get("stages")) for agent in agents]
+    if any(staged):
+        if not all(staged):
+            raise WaveDriverError(
+                "WAVE_DRIVER_MIXED_WAVE: a delegated pipeline launch cannot hand "
+                "a native Claude writer its provisioned worktree"
+            )
         from tools.workflow_codex import render_workflow
 
         return render_workflow(guide=guide, wave=wave, agents=agents)
@@ -1231,6 +1271,19 @@ def prepare(
         delegated = workflow_codex.selected_agents(
             guide_path, agents, executor_choice, cycle_invocation, orchestrator_runtime
         )
+        native_writers = [
+            agent.label for agent in agents if agent.plan.name not in delegated
+        ]
+        if delegated and native_writers:
+            # The pipeline launch hands every writer harness isolation, so a
+            # native writer would start without its provisioned worktree (OP-12).
+            raise WaveDriverError(
+                "WAVE_DRIVER_MIXED_WAVE: a delegated pipeline launch cannot hand "
+                "a native Claude writer its provisioned worktree: "
+                + ", ".join(native_writers)
+                + "; prepare the native and the delegated cards as separate "
+                "--cards runs"
+            )
         workflow_codex.durable(records_root / run_id)
         if (records_root / run_id).exists():
             raise WaveDriverError(
@@ -1400,310 +1453,326 @@ def prepare(
             )
 
     run_dir = records_root / run_id
-    briefs = run_dir / "briefs"
-    briefs.mkdir(parents=True, exist_ok=True)
-    records = run_dir / RECORDS_DIRNAME
-    records.mkdir(parents=True, exist_ok=True)
-    if decided is not None:
-        copy = run_dir / DECISIONS_NAME
-        copy.write_bytes(decided.data)
-        decided = replace(decided, path=copy)
-    relative = (
-        guide_path.relative_to(root) if guide_path.is_relative_to(root) else guide_path
-    )
-    rendered: list[dict[str, Any]] = []
-    calls: list[dict[str, Any]] = []
-    worktree_root = run_dir / "worktrees"
-    seen_worktrees: set[Path] = set()
-    for index, agent in enumerate(agents, start=1):
-        slug = _agent_slug(index, agent)
-        brief_path = briefs / f"{slug}.brief.txt"
-        # Preparing a brief starts a launch: an earlier ledger at this path,
-        # left by a prepare retried under the same run id, is not this one's.
-        writer_checks.ledger_path(brief_path.resolve(), agent.plan.name).unlink(
-            missing_ok=True
+    fresh_run = not run_dir.exists()
+    provisioned: list[Path] = []
+    try:
+        briefs = run_dir / "briefs"
+        briefs.mkdir(parents=True, exist_ok=True)
+        records = run_dir / RECORDS_DIRNAME
+        records.mkdir(parents=True, exist_ok=True)
+        if decided is not None:
+            copy = run_dir / DECISIONS_NAME
+            copy.write_bytes(decided.data)
+            decided = replace(decided, path=copy)
+        relative = (
+            guide_path.relative_to(root)
+            if guide_path.is_relative_to(root)
+            else guide_path
         )
-        worktree = None
-        if native is None and agent.plan.name not in delegated:
-            worktree = (worktree_root / _worktree_name(agent)).resolve()
-            if worktree in seen_worktrees:
-                raise WaveDriverError(
-                    f"WAVE_DRIVER_WORKTREE: duplicate workstream {agent.workstream!r}"
-                )
-            seen_worktrees.add(worktree)
-            _provision_worktree(root, worktree, base)
-        brief_path.write_text(
-            render_brief(
-                guide_path=guide_path.resolve(),
-                guide=text,
-                wave=wave,
-                base=base,
-                agent=agent,
-                prefix=prefix,
-                brief=brief_path,
-                workspace_mode="shared" if native is not None else "isolated",
-                workspace_path=worktree,
-                install_command=install_command,
-                native_declaration=run_dir / tier.RESOLUTION_FILENAME,
-                verification=root / verification if verification is not None else None,
-                toolkit=toolkit,
-                decisions=decided.lines if decided is not None else None,
-                executor_runtime="codex" if agent.plan.name in delegated else None,
-            ),
-            encoding="utf-8",
-        )
-        prompt = brief_instruction(
-            str(brief_path.resolve()),
-            hashlib.sha256(brief_path.read_bytes()).hexdigest(),
-            native=native is not None,
-        )
-        assigned_tier = agent.plan.assigned_tier
-        assert assigned_tier is not None
-        chosen = (alternatives or {}).get(assigned_tier)
-        if native is not None and (chosen is not None or operator_pair is not None):
-            raise WaveDriverError(
-                "WAVE_DRIVER_TIER: a native Codex pair resolves through its catalogue; "
-                "--alternative and --operator-pair select a Claude combination"
+        rendered: list[dict[str, Any]] = []
+        calls: list[dict[str, Any]] = []
+        worktree_root = run_dir / "worktrees"
+        seen_worktrees: set[Path] = set()
+        for index, agent in enumerate(agents, start=1):
+            slug = _agent_slug(index, agent)
+            brief_path = briefs / f"{slug}.brief.txt"
+            # Preparing a brief starts a launch: an earlier ledger at this path,
+            # left by a prepare retried under the same run id, is not this one's.
+            writer_checks.ledger_path(brief_path.resolve(), agent.plan.name).unlink(
+                missing_ok=True
             )
-        model, effort = selected_pairs[agent.plan.name]
-        stated = (
-            f"{tier.OPERATOR_PAIR_REASON}{operator_pair[2]}"
-            if operator_pair is not None
-            else f"within-row alternative: {chosen}"
-            if chosen is not None
-            else None
-        )
-        record = records / f"{slug}.jsonl"
-        rendered.append(
-            {
-                "name": agent.plan.name,
-                "label": agent.label,
-                "cards": list(agent.plan.cards),
-                "tier": assigned_tier,
-                "start_profile": agent.plan.start_profile,
-                "files": list(agent.files),
-                "brief": str(brief_path),
-                "prompt": prompt,
-                "model": model,
-                "effort": effort,
-                "model_evidence": model_evidence,
-                "record": str(record),
-                **({"worktree": str(worktree)} if worktree is not None else {}),
-            }
-        )
-        calls.append(
-            {
-                "agent": agent.plan.name,
-                "runtime": LAUNCH_RUNTIME,
-                **(
-                    {"model_evidence": model_evidence}
-                    if model_evidence is not None
-                    else {}
+            worktree = None
+            if native is None and agent.plan.name not in delegated:
+                worktree = (worktree_root / _worktree_name(agent)).resolve()
+                if worktree in seen_worktrees:
+                    raise WaveDriverError(
+                        f"WAVE_DRIVER_WORKTREE: duplicate workstream {agent.workstream!r}"
+                    )
+                seen_worktrees.add(worktree)
+                _provision_worktree(root, worktree, base, provisioned)
+            brief_path.write_text(
+                render_brief(
+                    guide_path=guide_path.resolve(),
+                    guide=text,
+                    wave=wave,
+                    base=base,
+                    agent=agent,
+                    prefix=prefix,
+                    brief=brief_path,
+                    workspace_mode="shared" if native is not None else "isolated",
+                    workspace_path=worktree,
+                    install_command=install_command,
+                    native_declaration=run_dir / tier.RESOLUTION_FILENAME,
+                    verification=root / verification
+                    if verification is not None
+                    else None,
+                    toolkit=toolkit,
+                    decisions=decided.lines if decided is not None else None,
+                    executor_runtime="codex" if agent.plan.name in delegated else None,
                 ),
-                "execution_budget": execution_budget,
-                "record": str(record),
-                "install_command": install_command or "none",
-                **({"worktree": str(worktree)} if worktree is not None else {}),
-                "arguments": {
+                encoding="utf-8",
+            )
+            prompt = brief_instruction(
+                str(brief_path.resolve()),
+                hashlib.sha256(brief_path.read_bytes()).hexdigest(),
+                native=native is not None,
+            )
+            assigned_tier = agent.plan.assigned_tier
+            assert assigned_tier is not None
+            chosen = (alternatives or {}).get(assigned_tier)
+            if native is not None and (chosen is not None or operator_pair is not None):
+                raise WaveDriverError(
+                    "WAVE_DRIVER_TIER: a native Codex pair resolves through its catalogue; "
+                    "--alternative and --operator-pair select a Claude combination"
+                )
+            model, effort = selected_pairs[agent.plan.name]
+            stated = (
+                f"{tier.OPERATOR_PAIR_REASON}{operator_pair[2]}"
+                if operator_pair is not None
+                else f"within-row alternative: {chosen}"
+                if chosen is not None
+                else None
+            )
+            record = records / f"{slug}.jsonl"
+            rendered.append(
+                {
+                    "name": agent.plan.name,
+                    "label": agent.label,
+                    "cards": list(agent.plan.cards),
+                    "tier": assigned_tier,
+                    "start_profile": agent.plan.start_profile,
+                    "files": list(agent.files),
+                    "brief": str(brief_path),
+                    "prompt": prompt,
                     "model": model,
                     "effort": effort,
-                    **({"cwd": str(worktree)} if worktree is not None else {}),
-                    "prompt": prompt,
-                },
-                "writer_dispatch": writer_dispatch(agent, brief_path, base, decided),
-                **({"resolution_reason": stated} if stated is not None else {}),
-                **(
-                    {"routing_override": routing_override}
-                    if routing_override is not None
-                    else {}
-                ),
-                "launcher": {
-                    "tool": LAUNCH_TOOL,
-                    "model_passed_to_the_harness": model,
-                    "label": agent.label,
-                },
-            }
-        )
-        if native is not None:
-            assert native_capabilities is not None
-            call = calls[-1]
-            call.update(
+                    "model_evidence": model_evidence,
+                    "record": str(record),
+                    **({"worktree": str(worktree)} if worktree is not None else {}),
+                }
+            )
+            calls.append(
                 {
-                    "runtime": "codex",
-                    "transport": "native",
-                    "catalogue": str(native_capabilities.resolve()),
+                    "agent": agent.plan.name,
+                    "runtime": LAUNCH_RUNTIME,
+                    **(
+                        {"model_evidence": model_evidence}
+                        if model_evidence is not None
+                        else {}
+                    ),
+                    "execution_budget": execution_budget,
+                    "record": str(record),
+                    "install_command": install_command or "none",
+                    **({"worktree": str(worktree)} if worktree is not None else {}),
                     "arguments": {
                         "model": model,
-                        "reasoning_effort": effort,
-                        "fork_turns": "none",
-                        "message": prompt,
+                        "effort": effort,
+                        **({"cwd": str(worktree)} if worktree is not None else {}),
+                        "prompt": prompt,
                     },
+                    "writer_dispatch": writer_dispatch(
+                        agent, brief_path, base, decided
+                    ),
+                    **({"resolution_reason": stated} if stated is not None else {}),
+                    **(
+                        {"routing_override": routing_override}
+                        if routing_override is not None
+                        else {}
+                    ),
                     "launcher": {
-                        "tool": codex_native.TOOL,
-                        "parent_record": native["parent_record"],
+                        "tool": LAUNCH_TOOL,
+                        "model_passed_to_the_harness": model,
+                        "label": agent.label,
                     },
                 }
             )
-            call["arguments"]["task_name"] = codex_native.task_name(call)
-        if agent.plan.name in delegated:
-            assert model_evidence is not None
-            spec, call = workflow_codex.prepare_executor(
-                root=root,
-                guide=guide_path.resolve(),
-                wave=wave,
-                base=base,
-                agent=agent,
-                brief=brief_path,
-                run_dir=run_dir.resolve(),
-                record=record.resolve(),
-                toolkit=toolkit,
-                catalogue=codex_catalogue,
-                runtime=codex_runtime,
-                context=executor_context,
-                dispatch=writer_dispatch(agent, brief_path, base, decided),
-                retry=retries.get(agent.plan.name),
-            )
-            spec_path = Path(call["workflow_executor"])
-            stages = workflow_codex.stages(
-                agent=agent,
-                spec=spec,
-                spec_path=spec_path,
-                model_evidence=model_evidence,
-                toolkit=toolkit,
-            )
-            call["workflow_stages"] = stages
-            call["install_command"] = install_command or "none"
-            if session_effort_override is not None:
-                _admit_session_effort(
-                    session_effort_override,
-                    [(str(stage["model"]), stage.get("effort")) for stage in stages],
-                    model_evidence,
+            if native is not None:
+                assert native_capabilities is not None
+                call = calls[-1]
+                call.update(
+                    {
+                        "runtime": "codex",
+                        "transport": "native",
+                        "catalogue": str(native_capabilities.resolve()),
+                        "arguments": {
+                            "model": model,
+                            "reasoning_effort": effort,
+                            "fork_turns": "none",
+                            "message": prompt,
+                        },
+                        "launcher": {
+                            "tool": codex_native.TOOL,
+                            "parent_record": native["parent_record"],
+                        },
+                    }
                 )
-            calls[-1] = call
-            rendered[-1].update(
-                {
-                    "workflow_executor": str(spec_path),
-                    "stages": stages,
-                    "executor_model": spec["model"],
-                    "executor_effort": spec["effort"],
-                    **{
-                        key: stages[0][key]
-                        for key in (
-                            "model",
-                            "effort",
-                            "model_evidence",
-                            "brief",
-                            "prompt",
-                            "label",
-                        )
-                    },
-                }
+                call["arguments"]["task_name"] = codex_native.task_name(call)
+            if agent.plan.name in delegated:
+                assert model_evidence is not None
+                spec, call = workflow_codex.prepare_executor(
+                    root=root,
+                    guide=guide_path.resolve(),
+                    wave=wave,
+                    base=base,
+                    agent=agent,
+                    brief=brief_path,
+                    run_dir=run_dir.resolve(),
+                    record=record.resolve(),
+                    toolkit=toolkit,
+                    catalogue=codex_catalogue,
+                    runtime=codex_runtime,
+                    context=executor_context,
+                    dispatch=writer_dispatch(agent, brief_path, base, decided),
+                    retry=retries.get(agent.plan.name),
+                )
+                spec_path = Path(call["workflow_executor"])
+                stages = workflow_codex.stages(
+                    agent=agent,
+                    spec=spec,
+                    spec_path=spec_path,
+                    model_evidence=model_evidence,
+                    toolkit=toolkit,
+                )
+                call["workflow_stages"] = stages
+                call["install_command"] = install_command or "none"
+                if session_effort_override is not None:
+                    _admit_session_effort(
+                        session_effort_override,
+                        [
+                            (str(stage["model"]), stage.get("effort"))
+                            for stage in stages
+                        ],
+                        model_evidence,
+                    )
+                calls[-1] = call
+                rendered[-1].update(
+                    {
+                        "workflow_executor": str(spec_path),
+                        "stages": stages,
+                        "executor_model": spec["model"],
+                        "executor_effort": spec["effort"],
+                        **{
+                            key: stages[0][key]
+                            for key in (
+                                "model",
+                                "effort",
+                                "model_evidence",
+                                "brief",
+                                "prompt",
+                                "label",
+                            )
+                        },
+                    }
+                )
+
+        calls_path = run_dir / CALLS_NAME
+        calls_path.write_text(
+            json.dumps(calls, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+
+        script = (
+            json.dumps(
+                [
+                    {"tool": codex_native.TOOL, "arguments": call["arguments"]}
+                    for call in calls
+                ],
+                indent=2,
+            )
+            if native is not None
+            else render_launch_script(guide=relative, wave=wave, agents=rendered)
+        )
+        emitted = len(script.encode("utf-8"))
+        if native is None and emitted > LAUNCH_SCRIPT_LIMIT_BYTES:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_SCRIPT_SIZE: the composed launch script is {emitted} B "
+                f"against the harness limit of {LAUNCH_SCRIPT_LIMIT_BYTES} B"
+            )
+        script_path = run_dir / (
+            "launch.native.json" if native is not None else LAUNCH_SCRIPT_NAME
+        )
+        script_path.write_text(script, encoding="utf-8")
+
+        resolution = run_dir / tier.RESOLUTION_FILENAME
+        repair_arguments: list[str] = []
+        for flag, value in (
+            ("--cards", ",".join(cards) if cards is not None else None),
+            ("--verification", verification),
+            ("--measurement-repairs", measurement_repairs),
+            (
+                "--attempt-context",
+                str(attempt_context) if attempt_context is not None else None,
+            ),
+        ):
+            if value is not None:
+                repair_arguments.extend((flag, value))
+        declared, detail = _run(
+            [
+                sys.executable,
+                str(toolkit / "tools" / "round_evidence.py"),
+                "declare",
+                "--guide",
+                str(guide_path.resolve()) if delegated else str(relative),
+                "--wave",
+                str(wave),
+                "--calls",
+                str(calls_path),
+                "--output",
+                str(resolution),
+                *repair_arguments,
+            ],
+            cwd=root,
+        )
+        if declared:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_DECLARE: round_evidence.py declare exited {declared}: "
+                f"{detail}"
             )
 
-    calls_path = run_dir / CALLS_NAME
-    calls_path.write_text(
-        json.dumps(calls, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-
-    script = (
-        json.dumps(
-            [
-                {"tool": codex_native.TOOL, "arguments": call["arguments"]}
-                for call in calls
-            ],
-            indent=2,
+        launch_input = run_dir / LAUNCH_INPUT_NAME
+        payload = {
+            "schema": "wave-launch-input-v1",
+            "guide": str(relative),
+            "wave": wave,
+            "base": base,
+            "run_id": run_id,
+            "root": str(root),
+            "agents": rendered,
+            "calls": str(calls_path),
+            "launch_script": str(script_path),
+            "tier_resolution": str(resolution),
+            "cards": list(cards) if cards is not None else None,
+            "verification": verification,
+            "measurement_repairs": measurement_repairs,
+            "attempt_context": str(attempt_context.resolve())
+            if attempt_context is not None
+            else None,
+            "install_command": install_command or "none",
+            **(
+                {"session_effort_override": session_effort_override}
+                if session_effort_override is not None
+                else {}
+            ),
+            **({"executor_context": executor_context} if executor_choice else {}),
+        }
+        launch_input.write_text(
+            json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
-        if native is not None
-        else render_launch_script(guide=relative, wave=wave, agents=rendered)
-    )
-    emitted = len(script.encode("utf-8"))
-    if native is None and emitted > LAUNCH_SCRIPT_LIMIT_BYTES:
-        raise WaveDriverError(
-            f"WAVE_DRIVER_SCRIPT_SIZE: the composed launch script is {emitted} B "
-            f"against the harness limit of {LAUNCH_SCRIPT_LIMIT_BYTES} B"
-        )
-    script_path = run_dir / (
-        "launch.native.json" if native is not None else LAUNCH_SCRIPT_NAME
-    )
-    script_path.write_text(script, encoding="utf-8")
-
-    resolution = run_dir / tier.RESOLUTION_FILENAME
-    repair_arguments: list[str] = []
-    for flag, value in (
-        ("--cards", ",".join(cards) if cards is not None else None),
-        ("--verification", verification),
-        ("--measurement-repairs", measurement_repairs),
-        (
-            "--attempt-context",
-            str(attempt_context) if attempt_context is not None else None,
-        ),
-    ):
-        if value is not None:
-            repair_arguments.extend((flag, value))
-    declared, detail = _run(
-        [
-            sys.executable,
-            str(toolkit / "tools" / "round_evidence.py"),
-            "declare",
-            "--guide",
-            str(guide_path.resolve()) if delegated else str(relative),
-            "--wave",
-            str(wave),
-            "--calls",
-            str(calls_path),
-            "--output",
-            str(resolution),
-            *repair_arguments,
-        ],
-        cwd=root,
-    )
-    if declared:
-        raise WaveDriverError(
-            f"WAVE_DRIVER_DECLARE: round_evidence.py declare exited {declared}: "
-            f"{detail}"
-        )
-
-    launch_input = run_dir / LAUNCH_INPUT_NAME
-    payload = {
-        "schema": "wave-launch-input-v1",
-        "guide": str(relative),
-        "wave": wave,
-        "base": base,
-        "run_id": run_id,
-        "root": str(root),
-        "agents": rendered,
-        "calls": str(calls_path),
-        "launch_script": str(script_path),
-        "tier_resolution": str(resolution),
-        "cards": list(cards) if cards is not None else None,
-        "verification": verification,
-        "measurement_repairs": measurement_repairs,
-        "attempt_context": str(attempt_context.resolve())
-        if attempt_context is not None
-        else None,
-        "install_command": install_command or "none",
-        **(
-            {"session_effort_override": session_effort_override}
-            if session_effort_override is not None
-            else {}
-        ),
-        **({"executor_context": executor_context} if executor_choice else {}),
-    }
-    launch_input.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    return {
-        "command": "prepare",
-        "launch_input": str(launch_input),
-        "run_dir": str(run_dir),
-        "agents": rendered,
-        "calls": str(calls_path),
-        "launch_script": str(script_path),
-        "launch_script_bytes": emitted,
-        "tier_resolution": str(resolution),
-        "tier_resolution_exit": declared,
-        "launched": False,
-    }
+        return {
+            "command": "prepare",
+            "launch_input": str(launch_input),
+            "run_dir": str(run_dir),
+            "agents": rendered,
+            "calls": str(calls_path),
+            "launch_script": str(script_path),
+            "launch_script_bytes": emitted,
+            "tier_resolution": str(resolution),
+            "tier_resolution_exit": declared,
+            "launched": False,
+        }
+    except BaseException:
+        # A refusal after the first write leaves nothing a retry trips on.
+        _discard_refused_run(root, run_dir if fresh_run else None, provisioned)
+        raise
 
 
 # --- workflow record retention ---------------------------------------------------------
@@ -1722,6 +1791,37 @@ def _jsonl_rows(path: Path) -> list[dict[str, Any]]:
         raise WaveDriverError(
             f"WAVE_DRIVER_RETAIN: unreadable {path}: {error}"
         ) from error
+
+
+#: The Workflow harness opens an agent's first user record with this tag and the
+#: rest of its preamble on one line, then indents every line of the task text the
+#: script computed by two spaces. What it appends after that text, such as an
+#: isolated worktree's note, starts at column zero.
+WORKFLOW_TASK_TAG = "[Workflow harness — computed task]"
+
+
+def _computed_task_text(text: str) -> str:
+    """The task text a Workflow script computed, without the harness's framing."""
+
+    if not text.startswith(WORKFLOW_TASK_TAG):
+        return text
+    task: list[str] = []
+    for line in text.split("\n")[1:]:
+        if not line.startswith("  "):
+            break
+        task.append(line[2:])
+    return "\n".join(task)
+
+
+def _launched_with(text: str, prompt: str) -> bool:
+    """Whether a first user record's task is the generated *prompt*.
+
+    A pipeline stage after the first receives its preceding stage's return on
+    the lines after its own prompt, which is one line.
+    """
+
+    task = _computed_task_text(text)
+    return task == prompt or task.startswith(prompt + "\n")
 
 
 def _workflow_text(value: object) -> str:
@@ -1866,7 +1966,8 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
     selected: list[tuple[Path, bytes, bytes, Path, str]] = []
     matched_digests: dict[str, str] = {}
     for agent, role, target, prompt in expected:
-        digest_match = re.search(r"SHA-256 is ([0-9a-f]{64})", prompt)
+        # A writer prompt says "SHA-256 is <digest>", a stage prompt "SHA-256 <digest>".
+        digest_match = re.search(r"SHA-256 (?:is )?([0-9a-f]{64})", prompt)
         if digest_match is None:
             raise WaveDriverError(
                 f"WAVE_DRIVER_RETAIN: generated prompt for {agent}/{role} has no brief digest"
@@ -1877,7 +1978,8 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
             for identity, copies in transcripts.items()
             if results.get(identity) == 1
             for transcript in copies
-            if transcript[4] == prompt and _workflow_transcript_complete(transcript[3])
+            if _launched_with(transcript[4], prompt)
+            and _workflow_transcript_complete(transcript[3])
         ]
         if len(matches) != 1:
             raise WaveDriverError(
@@ -1956,6 +2058,7 @@ def reclaim_worktrees(
     worktrees: Path,
     integration_head: str,
     candidates: Sequence[Path] | None = None,
+    harness: Sequence[Path] = (),
     run_id: str = "wave",
 ) -> dict[str, Any]:
     """Reclaim the finished wave's harness worktrees, after integration only.
@@ -1965,12 +2068,15 @@ def reclaim_worktrees(
     never touched; its own `git status --porcelain` is empty; its HEAD is an
     ancestor of the integration commit, or its diff is contained in the
     integrated history under a different commit identity; and `git worktree
-    list --porcelain` carries no `locked` line for it.  Every worktree kept is
-    reported with the exact reason it was kept.
+    list --porcelain` carries no `locked` line for it.  A candidate in
+    ``harness`` is named by this run's own retained Workflow record, which
+    proves it this run's wherever the harness placed it.  Every worktree kept
+    is reported with the exact reason it was kept.
     """
 
     root = root.resolve()
     worktrees = worktrees.resolve()
+    owned = {path.resolve() for path in harness}
     removed: list[dict[str, Any]] = []
     kept: list[dict[str, str]] = []
     reclaimed = 0
@@ -2012,7 +2118,7 @@ def reclaim_worktrees(
         if path == root:
             continue
         identity = str(path)
-        if not path.is_relative_to(worktrees):
+        if not path.is_relative_to(worktrees) and path not in owned:
             kept.append(
                 {
                     "worktree": identity,
@@ -2094,46 +2200,62 @@ def reclaim_worktrees(
     }
 
 
-def _run_worktree_paths(run_dir: Path, launch_input: Mapping[str, Any]) -> list[Path]:
-    """Derive this run's worktrees from its calls, executor specs and records."""
+def _run_worktree_paths(
+    run_dir: Path, launch_input: Mapping[str, Any]
+) -> tuple[list[Path], list[Path]]:
+    """This run's own worktrees, as ``(provisioned, harness)``.
+
+    Provisioned worktrees are the calls' and executor specs' paths, which prepare
+    places under the run's worktree root. Harness worktrees are the
+    ``worktreePath`` each retained Workflow record's sidecar names, the writer's
+    and every delegated stage's, wherever the harness placed them.
+    """
+
+    from tools.delegated_routing import stage_record
 
     run_dir = run_dir.resolve()
-    paths: set[Path] = set()
+    provisioned: set[Path] = set()
+    harness: set[Path] = set()
     calls_path = Path(str(launch_input.get("calls", run_dir / CALLS_NAME)))
     try:
         calls = json.loads(calls_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         calls = []
-    if isinstance(calls, list):
-        for call in calls:
-            if not isinstance(call, Mapping):
-                continue
-            direct = call.get("worktree")
-            if isinstance(direct, str):
-                paths.add(Path(direct).resolve())
-            executor = call.get("workflow_executor")
-            if isinstance(executor, str):
-                try:
-                    spec = json.loads(Path(executor).read_text(encoding="utf-8"))
-                    candidate = Path(spec["worktree"]).resolve()
-                except (OSError, json.JSONDecodeError, KeyError, TypeError):
-                    continue
-                paths.add(candidate)
-            record = call.get("record")
-            if isinstance(record, str):
-                meta = Path(record).with_suffix(".meta.json")
-                try:
-                    sidecar = json.loads(meta.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    continue
-                candidate_value = (
-                    sidecar.get("worktreePath")
-                    if isinstance(sidecar, Mapping)
-                    else None
+    for call in calls if isinstance(calls, list) else ():
+        if not isinstance(call, Mapping):
+            continue
+        direct = call.get("worktree")
+        if isinstance(direct, str):
+            provisioned.add(Path(direct).resolve())
+        executor = call.get("workflow_executor")
+        if isinstance(executor, str):
+            try:
+                spec = json.loads(Path(executor).read_text(encoding="utf-8"))
+                provisioned.add(Path(spec["worktree"]).resolve())
+            except (OSError, json.JSONDecodeError, KeyError, TypeError):
+                pass
+        record = call.get("record")
+        if not isinstance(record, str):
+            continue
+        stages = call.get("workflow_stages")
+        retained = [Path(record)] + [
+            stage_record(Path(record), stage["role"])
+            for stage in (stages if isinstance(stages, list) else ())
+            if isinstance(stage, Mapping) and isinstance(stage.get("role"), str)
+        ]
+        for path in retained:
+            try:
+                sidecar = json.loads(
+                    path.with_suffix(".meta.json").read_text(encoding="utf-8")
                 )
-                if isinstance(candidate_value, str):
-                    paths.add(Path(candidate_value).resolve())
-    return sorted(paths, key=str)
+            except (OSError, json.JSONDecodeError):
+                continue
+            value = (
+                sidecar.get("worktreePath") if isinstance(sidecar, Mapping) else None
+            )
+            if isinstance(value, str):
+                harness.add(Path(value).resolve())
+    return sorted(provisioned, key=str), sorted(harness - provisioned, key=str)
 
 
 @dataclass(frozen=True)
@@ -2399,12 +2521,13 @@ def close(
             if integration_head is None:
                 step = deferred(name, "integration did not run, so nothing is proven")
             else:
-                candidates = _run_worktree_paths(run_dir, declared)
+                provisioned, harness = _run_worktree_paths(run_dir, declared)
                 reclamation = reclaim_worktrees(
                     root=root,
                     worktrees=worktrees,
                     integration_head=integration_head,
-                    candidates=candidates,
+                    candidates=[*provisioned, *harness],
+                    harness=harness,
                     run_id=run_id,
                 )
                 detail = (
