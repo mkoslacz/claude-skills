@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -362,6 +363,8 @@ assert not settings["filesystem"]["disabled"]
 assert settings["filesystem"]["denyRead"] == ["/"]
 assert settings["filesystem"]["allowWrite"] == [envelope["envelope"]["runtime_scratch"], "/dev/null"]
 assert os.environ["CLAUDE_CODE_TMPDIR"] == envelope["envelope"]["runtime_scratch"]
+assert "CLAUDE_CODE_EFFORT_LEVEL" not in os.environ
+assert "CLAUDE_EFFORT" not in os.environ
 assert settings["network"]["deniedDomains"] == ["*"]
 assert all("Bash(" + command + ")" in args for command in commands.values())
 text = pathlib.Path(os.environ["TERMINAL_FIXTURE_RESULT"]).read_text()
@@ -1790,6 +1793,19 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             self.dispatch()
         self.assertFalse(self.output.exists())
 
+    def test_the_claude_child_environment_drops_session_effort_overrides(self) -> None:
+        self.claude_fixture()
+        self.real_step = round_close.run_step
+        with (
+            patch.dict(
+                os.environ,
+                {"CLAUDE_CODE_EFFORT_LEVEL": "max", "CLAUDE_EFFORT": "max"},
+            ),
+            patch.object(round_close, "run_step", side_effect=self.fixture_gate),
+        ):
+            result = subject.launch(self.context, timeout=30)
+        self.assertEqual("blocked", result["state"])
+
     def test_orchestrator_cannot_issue_the_independent_verdict(self):
         data = json.loads(self.context.read_text())
         data["terminal_owner"]["orchestrator_owner"] = "thread-fixture"
@@ -2276,6 +2292,266 @@ class TerminalOwnerLandedDecisionTests(unittest.TestCase):
         )
         self.assertFalse((self.records / "calls.json").exists())
         self.assertFalse(self.output.exists())
+
+
+class TerminalOwnerOperatorDecisionTests(unittest.TestCase):
+    admission_record = TerminalOwnerTests.admission_record
+    bind_context = TerminalOwnerTests.bind_context
+    claude_fixture = TerminalOwnerTests.claude_fixture
+    fixture_gate = TerminalOwnerTests.fixture_gate
+    public_claude_terminal = TerminalOwnerStallTests.public_claude_terminal
+    refresh_head = TerminalOwnerTests.refresh_head
+
+    DECISION = "docs/cycle-state/first-guide-decisions-20260101-1200.md"
+    DESTINATION = "docs/audits/follow-up-source.md"
+
+    def setUp(self) -> None:
+        TerminalOwnerTests.setUp(self)
+        self._add_second_dirty_card()
+        self.fixture.commit()
+        self._write_decision_register()
+        self.fixture.commit()
+        self.row_commit = git(self.root, "rev-parse", "HEAD")
+        (self.root / "docs/cycle-state/admission-capture.md").write_text(
+            "# Admission capture\n\nCommitted after the transfer row.\n"
+        )
+        self.fixture.commit()
+        self.refresh_head()
+        self._set_gate()
+
+    def _add_second_dirty_card(self) -> None:
+        source = self.fixture.fixture.SOURCE
+        source_path = self.root / source
+        source_path.write_text(
+            source_path.read_text()
+            .replace(
+                "| OP-02 | medium | remaining requirement |\n",
+                "| OP-02 | medium | remaining requirement |\n"
+                "| OP-03 | medium | another remaining requirement |\n",
+            )
+            .replace(
+                "- Scope: OP-01, OP-02\n",
+                "- Scope: OP-01, OP-02, OP-03\n",
+            )
+        )
+        guide_path = self.root / self.fixture.guide
+        guide_path.write_text(
+            guide_path.read_text()
+            .replace(
+                "\n## Handoff\n",
+                f"\n### IMPL-3: Another dirty card\n\n**Source:** `{source}#OP-03`\n\n"
+                "#### Scope\n- Files: `src/another.py`\n\n## Handoff\n",
+                1,
+            )
+            .replace(
+                f"- Scope: `{source}#OP-01`, `{source}#OP-02`\n",
+                f"- Scope: `{source}#OP-01`, `{source}#OP-02`, `{source}#OP-03`\n",
+                1,
+            )
+        )
+        card = f"`{self.fixture.guide}#IMPL-3`"
+        for report in (
+            self.fixture.impl,
+            self.fixture.impl.replace("1000", "0950"),
+        ):
+            path = self.root / report
+            path.write_text(
+                path.read_text()
+                .replace(
+                    f"| `{self.fixture.guide}#IMPL-2` | implemented | remaining product gap |\n",
+                    f"| `{self.fixture.guide}#IMPL-2` | implemented | remaining product gap |\n"
+                    f"| {card} | implemented | another remaining product gap |\n",
+                )
+                .replace(
+                    f"- Scope: `{self.fixture.guide}#IMPL-1`, `{self.fixture.guide}#IMPL-2`\n",
+                    f"- Scope: `{self.fixture.guide}#IMPL-1`, `{self.fixture.guide}#IMPL-2`, {card}\n",
+                )
+            )
+        verification = self.root / self.fixture.verification
+        verification.write_text(
+            verification.read_text()
+            .replace(
+                f"| `{self.fixture.guide}#IMPL-2` | partial | independent remaining product gap |\n",
+                f"| `{self.fixture.guide}#IMPL-2` | partial | independent remaining product gap |\n"
+                f"| {card} | partial | another independently observed gap |\n",
+            )
+            .replace(
+                f"- Scope: `{self.fixture.guide}#IMPL-1`, `{self.fixture.guide}#IMPL-2`, IV-01\n",
+                f"- Scope: `{self.fixture.guide}#IMPL-1`, `{self.fixture.guide}#IMPL-2`, {card}, IV-01\n",
+            )
+        )
+        dirty_refs = [
+            f"{source}#OP-02",
+            f"{source}#OP-03",
+            f"{self.fixture.verification}#IV-01",
+        ]
+        initial_refs = [f"{source}#OP-01", f"{source}#OP-02", f"{source}#OP-03"]
+
+        def cell(refs: list[str]) -> str:
+            return ", ".join(f"`{ref}`" for ref in sorted(refs))
+
+        ledger = self.fixture.ledger.read_text().splitlines()
+        for index, line in enumerate(ledger):
+            if line.startswith("| 0 |"):
+                ledger[index] = (
+                    f"| 0 | 3 | intake | `{round_close.open_set_digest(initial_refs)}` · 3 | "
+                    f"none | none | {cell(initial_refs)} | `{self.fixture.guide}` | 3 | baseline | none | none |"
+                )
+            elif line.startswith("| 1 |"):
+                ledger[index] = (
+                    f"| 1 | 4 | verify-complete | `{round_close.open_set_digest(dirty_refs)}` · 3 | "
+                    f"`{source}#OP-01` | `{self.fixture.verification}#IV-01` | {cell(dirty_refs)} | "
+                    f"`{self.fixture.guide}` | 1 | verified | none | none |"
+                )
+        self.fixture.ledger.write_text("\n".join(ledger) + "\n")
+        self.dirty_cards = [
+            f"{self.fixture.guide}#IMPL-2",
+            f"{self.fixture.guide}#IMPL-3",
+        ]
+        self.target_open_refs = dirty_refs
+
+    def _write_decision_register(
+        self,
+        *,
+        cards: list[str] | None = None,
+        refs: list[str] | None = None,
+        destination: str = DESTINATION,
+    ) -> None:
+        cards = self.dirty_cards if cards is None else cards
+        refs = self.target_open_refs if refs is None else refs
+        goal = Path(self.fixture.guide).with_name(
+            f"{Path(self.fixture.guide).stem}-goal.md"
+        )
+        card_cell = ", ".join(f"`{value}`" for value in cards)
+        ref_cell = ", ".join(f"`{value}`" for value in refs)
+        text = (
+            "# Decision register\n\n"
+            f"**Goal doc:** `{goal.as_posix()}`\n"
+            f"**First guide:** `{self.fixture.guide}`\n"
+            "**Parent cycle:** `none — standalone goal`\n\n"
+            "| # | Gate / card ref | The exact question | Conservative default held while unanswered | Re-test command | Transfer cards | Target-open refs | Destination | Status |\n"
+            "|---|---|---|---|---|---|---|---|---|\n"
+            f"| D-01 | transfer of dirty work | Move the replayed dirty work to the follow-up cycle? | Leave it in this cycle | `none` | {card_cell} | {ref_cell} | `{destination}` | answered 2026-10-09 |\n"
+        )
+        path = self.root / self.DECISION
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def _set_gate(self) -> None:
+        path = self.root / self.DECISION
+        data = json.loads(self.context.read_text())
+        data["terminal_owner"]["operator_gate"] = {
+            "schema": "committed-operator-decision-v1",
+            "decision": {
+                "path": self.DECISION,
+                "entry": "D-01",
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            },
+        }
+        self.context.write_text(json.dumps(data))
+
+    def _commit_decision_before_base(self, capture_name: str) -> None:
+        self.fixture.commit()
+        (self.root / "docs/cycle-state" / capture_name).write_text(
+            "# Admission capture\n\nCommitted after the transfer row.\n"
+        )
+        self.fixture.commit()
+        self.refresh_head()
+        self._set_gate()
+
+    def _set_owner_adjudication(self) -> None:
+        metadata = json.loads(self.context.read_text())
+        _, summary = subject._subject(metadata)
+        proof = summary["operator_gate_evidence"]
+        self.result["assessment"] = (
+            "Fixture only: the committed transfer decision names both dirty cards "
+            "and every open target ref; the cycle remains blocked."
+        )
+        self.result["operator_gate"] = {
+            "dirty_cards_match": True,
+            "target_open_refs_match": True,
+            "destination_is_explicit": True,
+            "material_decision_blocks": True,
+            "evidence_sha256": subject._digest(round_close.canonical_json(proof)),
+            "reason": "The bound answered row transfers the exact replayed sets to its named destination.",
+        }
+
+    def test_a_committed_transfer_decision_attests_blocked_material_decision(
+        self,
+    ) -> None:
+        self._set_owner_adjudication()
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual((0, ""), (status, errors))
+        result = json.loads(lines[0])
+        self.assertEqual(
+            ("blocked", "material decision", False),
+            (result["state"], result["stop_reason"], result["product_success"]),
+        )
+        metadata = json.loads(self.context.read_text())
+        proof = metadata["protected_dispatch"]["envelope"]["operator_gate_evidence"]
+        self.assertIn(self.DECISION, metadata["protected_dispatch"]["source_paths"])
+        self.assertIn("decision_row", proof)
+        self.assertIn(
+            proof["decision_row"].rstrip("\n"),
+            metadata["protected_dispatch"]["instruction"],
+        )
+        self.assertIn("## Operator gate evidence", self.output.read_text())
+
+    def test_a_transfer_decision_must_name_exactly_the_replayed_dirty_cards(
+        self,
+    ) -> None:
+        self._write_decision_register(cards=self.dirty_cards[:-1])
+        self._commit_decision_before_base("card-set-capture.md")
+        metadata = json.loads(self.context.read_text())
+        with self.assertRaisesRegex(
+            ValueError,
+            f"exactly replayed dirty cards; missing {self.dirty_cards[-1]}",
+        ):
+            subject._subject(metadata)
+
+    def test_a_transfer_decision_must_name_exactly_replayed_open_target_refs(
+        self,
+    ) -> None:
+        self._write_decision_register(refs=self.target_open_refs[:-1])
+        self._commit_decision_before_base("target-ref-capture.md")
+        metadata = json.loads(self.context.read_text())
+        with self.assertRaisesRegex(
+            ValueError,
+            f"exactly replayed open target refs; missing {self.target_open_refs[-1]}",
+        ):
+            subject._subject(metadata)
+
+    def test_an_uncommitted_transfer_decision_is_refused_by_name(self) -> None:
+        self._write_decision_register(destination="docs/audits/edited-after-base.md")
+        self._set_gate()
+        metadata = json.loads(self.context.read_text())
+        with self.assertRaisesRegex(
+            ValueError, "transfer decision .* has uncommitted changes"
+        ):
+            subject._subject(metadata)
+
+    def test_a_transfer_decision_committed_after_expected_base_is_refused_by_name(
+        self,
+    ) -> None:
+        self._write_decision_register(destination="docs/audits/committed-after-base.md")
+        self.fixture.commit()
+        self._set_gate()
+        metadata = json.loads(self.context.read_text())
+        with self.assertRaisesRegex(
+            ValueError, "transfer decision .* was committed after expected_base"
+        ):
+            subject._subject(metadata)
+
+    def test_a_transfer_decision_committed_at_expected_base_is_refused_by_name(
+        self,
+    ) -> None:
+        metadata = json.loads(self.context.read_text())
+        metadata["terminal_owner"]["expected_base"] = self.row_commit
+        with self.assertRaisesRegex(
+            ValueError,
+            "transfer decision .* was committed at or after expected_base",
+        ):
+            subject._subject(metadata)
 
 
 if __name__ == "__main__":

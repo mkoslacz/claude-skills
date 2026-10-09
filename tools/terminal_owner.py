@@ -71,13 +71,15 @@ def _digest(data: str) -> str:
     return hashlib.sha256(data.encode()).hexdigest()
 
 
-def _gate_blob(root: Path, path: str, head: str = "HEAD") -> bytes:
+def _gate_blob(
+    root: Path, path: str, head: str = "HEAD", *, suffix: str = ".json"
+) -> bytes:
     candidate = Path(path)
     if (
         candidate.is_absolute()
         or ".." in candidate.parts
         or ".git" in candidate.parts
-        or candidate.suffix != ".json"
+        or candidate.suffix != suffix
     ):
         raise ValueError(
             "terminal owner: gate evidence needs a repository-relative JSON path"
@@ -118,10 +120,249 @@ def _gate_json(root: Path, descriptor: Any) -> tuple[str, dict[str, Any]]:
     return path, value
 
 
+def _operator_decision_gate(
+    root: Path, machine: Any, summary: dict[str, Any], spec: dict[str, Any]
+) -> dict[str, Any]:
+    gate = spec.get("operator_gate")
+    decision = gate.get("decision") if isinstance(gate, dict) else None
+    if (
+        not isinstance(gate, dict)
+        or set(gate) != {"schema", "decision"}
+        or gate.get("schema") != "committed-operator-decision-v1"
+        or not isinstance(decision, dict)
+        or set(decision) != {"path", "entry", "sha256"}
+        or not all(isinstance(decision[key], str) and decision[key] for key in decision)
+    ):
+        raise ValueError("terminal owner: unsupported operator gate evidence")
+    path = decision["path"]
+    candidate = Path(path)
+    entry = decision["entry"]
+    reference = f"{path}#{entry}"
+    if (
+        candidate.is_absolute()
+        or ".." in candidate.parts
+        or ".git" in candidate.parts
+        or candidate.suffix != ".md"
+        or re.fullmatch(r"docs/(?:plumbrule/)?cycle-state/.+-decisions-.+\.md", path)
+        is None
+        or round_evidence.DECISION_ENTRY.fullmatch(entry) is None
+        or re.fullmatch(r"[0-9a-f]{64}", decision["sha256"]) is None
+    ):
+        raise ValueError(
+            "terminal owner: committed operator decision needs a decision-register path, entry and SHA256"
+        )
+    file = round_close.artifact_file(root, path)
+    path = file.relative_to(root).as_posix()
+    reference = f"{path}#{entry}"
+    blob = _gate_blob(root, path, suffix=".md")
+    if blob != file.read_bytes() or round_close.git(
+        root, "terminal/decision-status", "status", "--porcelain", "--", path
+    ):
+        raise ValueError(
+            f"terminal owner: transfer decision {reference} has uncommitted changes"
+        )
+    if hashlib.sha256(blob).hexdigest() != decision["sha256"]:
+        raise ValueError(
+            f"terminal owner: transfer decision {reference} digest differs"
+        )
+    expected_base = spec.get("expected_base")
+    if (
+        not isinstance(expected_base, str)
+        or re.fullmatch(r"[0-9a-f]{40}", expected_base) is None
+    ):
+        raise ValueError(
+            f"terminal owner: transfer decision {reference} has no exact expected_base"
+        )
+    try:
+        base_blob = _gate_blob(root, path, expected_base, suffix=".md")
+    except ValueError as error:
+        raise ValueError(
+            f"terminal owner: transfer decision {reference} was committed after expected_base"
+        ) from error
+
+    def parse_register(
+        value: bytes,
+    ) -> tuple[str, dict[str, Any], bytes, int]:
+        try:
+            text = value.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ValueError(
+                f"terminal owner: transfer decision register {path} is not UTF-8"
+            ) from error
+        rows = round_evidence._register_entries(text, entry)
+        row_lines = [
+            (number, line)
+            for number, line in enumerate(value.splitlines(keepends=True), 1)
+            if re.match(rb"^\|\s*" + re.escape(entry.encode()) + rb"\s*\|", line)
+        ]
+        if len(rows) != 1 or len(row_lines) != 1:
+            raise ValueError(
+                f"terminal owner: transfer decision {reference} needs one exact register row"
+            )
+        return text, rows[0], row_lines[0][1], row_lines[0][0]
+
+    text, row, row_bytes, _ = parse_register(blob)
+    base_text, _, base_row_bytes, base_row_number = parse_register(base_blob)
+    if row_bytes != base_row_bytes:
+        raise ValueError(
+            f"terminal owner: transfer decision {reference} was committed after expected_base"
+        )
+    origin = (
+        round_close.git(
+            root,
+            "terminal/decision-origin",
+            "blame",
+            "--line-porcelain",
+            "-L",
+            f"{base_row_number},{base_row_number}",
+            expected_base,
+            "--",
+            path,
+        )
+        .split(maxsplit=1)[0]
+        .removeprefix("^")
+    )
+    if origin == expected_base or not round_close._is_ancestor(
+        root, origin, expected_base
+    ):
+        raise ValueError(
+            f"terminal owner: transfer decision {reference} was committed at or after expected_base"
+        )
+    package = machine.terminal_package_context
+    for register_text in (text, base_text):
+        fields = {
+            "Goal doc": package.goal_doc,
+            "First guide": package.first_guide,
+        }
+        for label, expected in fields.items():
+            actual = round_close._unquoted(round_close._field(register_text, label))
+            if actual is None or round_close.canonical_ref(
+                actual
+            ) != round_close.canonical_ref(expected):
+                raise ValueError(
+                    f"terminal owner: transfer decision {reference} is not in this Goal package"
+                )
+        actual_parent = round_close._unquoted(
+            round_close._field(register_text, "Parent cycle")
+        )
+        if actual_parent != package.parent_cycle:
+            raise ValueError(
+                f"terminal owner: transfer decision {reference} is not in this Goal package"
+            )
+    if (
+        not row.get("The exact question")
+        or not row["The exact question"].content.strip()
+        or not row.get("Status")
+        or not row["Status"].content.strip().casefold().startswith("answered")
+    ):
+        raise ValueError(
+            f"terminal owner: transfer decision {reference} is not an answered row"
+        )
+
+    def refs_for(label: str) -> list[str]:
+        cell = row.get(label)
+        if cell is None:
+            raise ValueError(
+                f"terminal owner: transfer decision {reference} lacks {label}"
+            )
+        values = round_evidence._code_spans(cell)
+        if not values or cell.content.strip() != ", ".join(
+            f"`{value}`" for value in values
+        ):
+            raise ValueError(
+                f"terminal owner: transfer decision {reference} has malformed {label}"
+            )
+        normalized = [round_close.canonical_ref(value) for value in values]
+        if normalized != values or len(normalized) != len(set(normalized)):
+            raise ValueError(
+                f"terminal owner: transfer decision {reference} has non-canonical {label}"
+            )
+        return sorted(normalized)
+
+    dirty_cards = sorted(round_close.canonical_ref(value) for value in summary["dirty"])
+    named_cards = refs_for("Transfer cards")
+    if named_cards != dirty_cards:
+        missing = sorted(set(dirty_cards) - set(named_cards))
+        extra = sorted(set(named_cards) - set(dirty_cards))
+        raise ValueError(
+            f"terminal owner: transfer decision {reference} must name exactly replayed dirty cards; "
+            f"missing {', '.join(missing) or 'none'}; extra {', '.join(extra) or 'none'}"
+        )
+    target_open_refs = sorted(
+        round_close.canonical_ref(value) for value in machine.pointers.target_open_refs
+    )
+    named_refs = refs_for("Target-open refs")
+    if named_refs != target_open_refs:
+        missing = sorted(set(target_open_refs) - set(named_refs))
+        extra = sorted(set(named_refs) - set(target_open_refs))
+        raise ValueError(
+            f"terminal owner: transfer decision {reference} must name exactly replayed open target refs; "
+            f"missing {', '.join(missing) or 'none'}; extra {', '.join(extra) or 'none'}"
+        )
+    destination_cell = row.get("Destination")
+    destinations = (
+        round_evidence._code_spans(destination_cell)
+        if destination_cell is not None
+        else []
+    )
+    if (
+        len(destinations) != 1
+        or destination_cell.content.strip() != f"`{destinations[0]}`"
+        or Path(destinations[0]).is_absolute()
+        or ".." in Path(destinations[0]).parts
+        or ".git" in Path(destinations[0]).parts
+        or Path(destinations[0]).suffix != ".md"
+        or re.fullmatch(
+            r"docs/(?:plumbrule/)?(?:audits|impl-guides|cycle-state)/.+",
+            destinations[0],
+        )
+        is None
+        or destinations[0] in {package.goal_doc, package.first_guide, path}
+    ):
+        raise ValueError(
+            f"terminal owner: transfer decision {reference} needs one repository-relative destination"
+        )
+    destination = destinations[0]
+    proof = {
+        "schema": gate["schema"],
+        "decision_register": {
+            "path": path,
+            "sha256": decision["sha256"],
+        },
+        "entry": entry,
+        "decision_row": row_bytes.decode("utf-8"),
+        "decision_row_sha256": hashlib.sha256(row_bytes).hexdigest(),
+        "expected_base": expected_base,
+        "goal_doc": package.goal_doc,
+        "first_guide": package.first_guide,
+        "parent_cycle": package.parent_cycle,
+        "dirty_cards": dirty_cards,
+        "target_open_refs": target_open_refs,
+        "destination": destination,
+    }
+    contract = round_close._phase_contract()
+    machine.stop(
+        contract.StopReason.MATERIAL_DECISION,
+        triggering_evidence=(
+            f"{reference} transfers exactly {', '.join(dirty_cards)} and "
+            f"{', '.join(target_open_refs)} to {destination}."
+        ),
+        next_action=(
+            f"Continue the transferred cards and refs in {destination}; this cycle remains blocked."
+        ),
+    )
+    return proof
+
+
 def _operator_gate(
     root: Path, machine: Any, summary: dict[str, Any], spec: dict[str, Any]
 ) -> dict[str, Any]:
-    """Prove consumption of one explicit measurement authorization, never grant one."""
+    gate = spec.get("operator_gate")
+    if (
+        isinstance(gate, dict)
+        and gate.get("schema") == "committed-operator-decision-v1"
+    ):
+        return _operator_decision_gate(root, machine, summary, spec)
     from tools import codex_native
 
     gate = spec["operator_gate"]
@@ -359,12 +600,19 @@ def _source_paths(
 ) -> list[str]:
     """Every bound original: reports, Goal, ledger and each guide of a replan chain."""
     guides = {segment["guide"] for segment in summary["guide_chain"]}
+    gate = summary.get("operator_gate_evidence")
+    decision_paths = (
+        {gate["decision_register"]["path"]}
+        if gate is not None and gate.get("schema") == "committed-operator-decision-v1"
+        else set()
+    )
     return sorted(
         {
             round_close.artifact_file(root, path).relative_to(root).as_posix()
             for path in machine.terminal_report_inventory
             | guides
             | set(summary.get("outcome_evidence_paths", ()))
+            | decision_paths
             | {
                 machine.terminal_package_context.goal_doc,
                 machine.pointers.current_guide,
@@ -595,6 +843,23 @@ def instruction(
             + ", and reason as a nonempty string justifying these conclusions against the native messages. "
             "Do not run the command. " + round_close.canonical_json(gate) + "\n"
             if gate is not None
+            and gate.get("schema") == "consumed-measurement-authorization-v1"
+            else ""
+        )
+        + (
+            "For the committed operator transfer decision, read the complete bound decision register and "
+            "compare its exact row with the row bytes and SHA256 in the protected evidence. Independently "
+            "confirm that it is answered, transfers exactly every replayed dirty card and every open target "
+            "ref, names one destination, and requires this cycle to stop as a material decision. This is "
+            "BLOCKED, never SUCCESS, and grants no permission to resume work. Return an additional operator_gate "
+            "object with exactly dirty_cards_match=true, target_open_refs_match=true, "
+            "destination_is_explicit=true, material_decision_blocks=true, evidence_sha256="
+            + repr(_digest(round_close.canonical_json(gate)))
+            + ", and a nonempty reason. Do not act on the decision. "
+            + round_close.canonical_json(gate)
+            + "\n"
+            if gate is not None
+            and gate.get("schema") == "committed-operator-decision-v1"
             else ""
         )
         + (
@@ -750,7 +1015,10 @@ def _bootstrap_commands(request: dict[str, Any]) -> dict[str, str]:
     protocol = Path(request["toolkit_root"]) / context_packet.PROTOCOL_PATH
     paths = [protocol, *(root / path for path in request["source_paths"])]
     gate = request["envelope"].get("operator_gate_evidence")
-    if gate is not None:
+    if (
+        gate is not None
+        and gate.get("schema") == "consumed-measurement-authorization-v1"
+    ):
         paths.extend(
             root / gate[key]["path"] for key in ("authorization", "measurement")
         )
@@ -1106,6 +1374,8 @@ def _launch_claude(
     # has its own process session: an expired wait never kills/relaunches it.
     environment = dict(os.environ)
     environment.pop("CLAUDECODE", None)
+    environment.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
+    environment.pop("CLAUDE_EFFORT", None)
     environment["CLAUDE_CODE_SHELL"] = "/bin/bash"
     environment["CLAUDE_CODE_TMPDIR"] = envelope["runtime_scratch"]
     environment["TMPDIR"] = envelope["runtime_scratch"]
@@ -1617,24 +1887,49 @@ def collect(context: Path) -> dict[str, Any]:
     gate = summary.get("operator_gate_evidence")
     adjudication = result.get("operator_gate")
     if gate is not None:
-        if (
-            not isinstance(adjudication, dict)
-            or set(adjudication)
-            != {
-                "authorization_is_single_use",
-                "execution_consumed_authorization",
-                "later_input_extends_authorization",
-                "evidence_sha256",
-                "reason",
-            }
-            or adjudication["authorization_is_single_use"] is not True
-            or adjudication["execution_consumed_authorization"] is not True
-            or adjudication["later_input_extends_authorization"] is not False
-            or adjudication["evidence_sha256"]
-            != _digest(round_close.canonical_json(gate))
-            or not isinstance(adjudication["reason"], str)
-            or not adjudication["reason"].strip()
-        ):
+        if not isinstance(adjudication, dict):
+            valid_adjudication = False
+        elif gate.get("schema") == "consumed-measurement-authorization-v1":
+            valid_adjudication = (
+                set(adjudication)
+                == {
+                    "authorization_is_single_use",
+                    "execution_consumed_authorization",
+                    "later_input_extends_authorization",
+                    "evidence_sha256",
+                    "reason",
+                }
+                and adjudication["authorization_is_single_use"] is True
+                and adjudication["execution_consumed_authorization"] is True
+                and adjudication["later_input_extends_authorization"] is False
+                and adjudication["evidence_sha256"]
+                == _digest(round_close.canonical_json(gate))
+                and isinstance(adjudication["reason"], str)
+                and adjudication["reason"].strip()
+            )
+        elif gate.get("schema") == "committed-operator-decision-v1":
+            valid_adjudication = (
+                set(adjudication)
+                == {
+                    "dirty_cards_match",
+                    "target_open_refs_match",
+                    "destination_is_explicit",
+                    "material_decision_blocks",
+                    "evidence_sha256",
+                    "reason",
+                }
+                and adjudication["dirty_cards_match"] is True
+                and adjudication["target_open_refs_match"] is True
+                and adjudication["destination_is_explicit"] is True
+                and adjudication["material_decision_blocks"] is True
+                and adjudication["evidence_sha256"]
+                == _digest(round_close.canonical_json(gate))
+                and isinstance(adjudication["reason"], str)
+                and adjudication["reason"].strip()
+            )
+        else:
+            valid_adjudication = False
+        if not valid_adjudication:
             raise ValueError(
                 "terminal owner: missing or contradictory independent operator gate adjudication"
             )
