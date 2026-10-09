@@ -1135,7 +1135,7 @@ def close_integration(
     records: Path,
     worktrees: Path,
     integration_base: str,
-    integration_owner: str = "orchestrator:integration",
+    integration_owner: str | None = None,
     runtime: str = "codex",
     cards: Sequence[str] | None = None,
     verification: str | None = None,
@@ -1154,6 +1154,7 @@ def close_integration(
     """
 
     root, guide = root.resolve(), guide.resolve()
+    integration_owner = integration_owner or f"orchestrator:integration-w{wave}"
     text = _repair_wave_guide(
         root,
         guide,
@@ -1540,7 +1541,7 @@ def _close_parser() -> argparse.ArgumentParser:
     close.add_argument(
         "--integration-base", help="the HEAD recorded before the integrator's writes"
     )
-    close.add_argument("--integration-owner", default="orchestrator:integration")
+    close.add_argument("--integration-owner")
     close.add_argument(
         "--prune",
         action="store_true",

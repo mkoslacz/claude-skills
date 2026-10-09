@@ -16,7 +16,7 @@ are every artifact a launch consumes, so no hand-written step supplies a model i
 never launches: that call belongs to the host harness, the same boundary
 ``tools/codex_wave.py`` already respects.
 
-``close`` runs the closing half as one ordered pass — re-test, integrate,
+``close`` runs the closing half as one ordered pass — integrate, re-test,
 reclaim, context re-record, install, commit, collect, gate, honouring,
 prepare-next — delegating every step it can to ``tools/round_close.py``,
 ``tools/round_evidence.py``, ``tools/worker_terminal_record.py`` and
@@ -80,8 +80,8 @@ RECORDS_DIRNAME = "records"
 # Closing is deliberately a closed sequence.  A typo in ``--skip`` must not
 # manufacture a new optional step or leave a mandatory one silently omitted.
 CLOSE_STEPS = (
-    "re-test",
     "integrate",
+    "re-test",
     "reclaim",
     "context",
     "install",
@@ -1490,6 +1490,12 @@ def prepare(
         "calls": str(calls_path),
         "launch_script": str(script_path),
         "tier_resolution": str(resolution),
+        "cards": list(cards) if cards is not None else None,
+        "verification": verification,
+        "measurement_repairs": measurement_repairs,
+        "attempt_context": str(attempt_context.resolve())
+        if attempt_context is not None
+        else None,
         **({"executor_context": executor_context} if executor_choice else {}),
     }
     launch_input.write_text(
@@ -1616,6 +1622,10 @@ class CloseInputs:
     next_wave: int | None = None
     final: bool = False
     skip_declarations: tuple[str, ...] = ()
+    cards: tuple[str, ...] = ()
+    closed_by: tuple[str, ...] = ()
+    integration_paths: tuple[str, ...] = ()
+    integration_repairs: tuple[str, ...] = ()
 
 
 def _run(argv: Sequence[str], *, cwd: Path) -> tuple[int, str]:
@@ -1635,10 +1645,7 @@ def close(
     inputs: CloseInputs,
     toolkit: Path = TOOLKIT_ROOT,
 ) -> dict[str, Any]:
-    """Run the closing steps in order, stopping at the first failing one.
-
-    The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two. The captures passed to ``collect`` therefore describe the post-integration checkout; ``round_evidence.py`` refuses a stale collection at admission.
-    """
+    """Integrate, re-test the integrated head, collect it, and close the wave."""
 
     try:
         skips = parse_skip_declarations(
@@ -1665,6 +1672,16 @@ def close(
     base = str(declared["base"])
     guide = str(declared["guide"])
     worktrees = inputs.worktrees or root / ".claude" / "worktrees"
+    records = inputs.records or run_dir / RECORDS_DIRNAME
+    cards = inputs.cards or tuple(declared.get("cards") or ())
+    verification = declared.get("verification")
+    measurement_repairs = declared.get("measurement_repairs")
+    attempt_context = declared.get("attempt_context")
+    integration_capture = run_dir / "capture-integration.json"
+    collected_manifest = run_dir / "manifest.json"
+    collected_terminal = run_dir / "terminal-records.json"
+    changed_inventory = run_dir / "changed-inventory.nul"
+    collection_result = run_dir / "collect.json"
 
     steps: list[StepResult] = []
     integration_head: str | None = None
@@ -1701,23 +1718,136 @@ def close(
     def python_tool(name: str, tool: str, *arguments: str) -> StepResult:
         return shell(name, [sys.executable, str(toolkit / "tools" / tool), *arguments])
 
+    def collect_and_write() -> StepResult:
+        arguments = [
+            sys.executable,
+            str(toolkit / "tools" / "round_evidence.py"),
+            "collect",
+            "--root",
+            str(root),
+            "--guide",
+            guide,
+            "--wave",
+            str(wave),
+            "--admitted-head",
+            integration_head or "",
+        ]
+        for capture in (*inputs.captures, integration_capture):
+            arguments.extend(("--capture", str(capture)))
+        if cards:
+            arguments.extend(("--cards", ",".join(cards)))
+        for value in inputs.closed_by:
+            arguments.extend(("--closed-by", value))
+        for value in inputs.integration_paths:
+            arguments.extend(("--integration-path", value))
+        for value in inputs.integration_repairs:
+            arguments.extend(("--integration-repair", value))
+        for flag, value in (
+            ("--verification", verification),
+            ("--measurement-repairs", measurement_repairs),
+            ("--attempt-context", attempt_context),
+        ):
+            if value:
+                arguments.extend((flag, str(value)))
+        result = subprocess.run(
+            arguments, cwd=root, capture_output=True, text=True, check=False
+        )
+        collection_result.write_text(result.stdout, encoding="utf-8")
+        detail = (result.stderr or result.stdout).strip().splitlines()
+        step = StepResult(
+            "collect",
+            "ok" if result.returncode == 0 else "failed",
+            exit_code=result.returncode,
+            detail=detail[-1] if detail else "",
+            argv=tuple(arguments),
+        )
+        if result.returncode:
+            return step
+        try:
+            payload = json.loads(result.stdout)
+            manifest = payload["manifest"]
+            terminal_records = payload["terminal_records"]
+            if not isinstance(manifest, Mapping) or not isinstance(
+                terminal_records, Mapping
+            ):
+                raise ValueError("collection lacks manifest or terminal records")
+            collected_manifest.write_text(
+                json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            collected_terminal.write_text(
+                json.dumps(terminal_records, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            from tools.worker_terminal_record import git_changed_paths
+
+            paths = sorted(git_changed_paths(root, base))
+            changed_inventory.write_bytes(
+                b"\0".join(path.encode("utf-8") for path in paths) + b"\0"
+            )
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            return StepResult(
+                "collect",
+                "failed",
+                exit_code=1,
+                detail=f"WAVE_DRIVER_COLLECT_OUTPUT: {error}",
+                argv=tuple(arguments),
+            )
+        return step
+
     for name in CLOSE_STEPS:
-        if name == "re-test":
-            step = (
-                shell(name, inputs.retest)
-                if inputs.retest
-                else deferred(name, "no --retest command declared")
+        if name in skips:
+            omitted_input = {
+                "re-test": "--retest would supply this step",
+                "context": "--final would supply this step",
+                "install": "--final would supply this step",
+                "prepare-next": "--next would supply this step",
+            }.get(name, f"{name} was explicitly omitted")
+            step = StepResult(
+                name,
+                "skipped",
+                detail=f"{omitted_input}; operator reason: {skips[name]}",
+                skip_reason=skips[name],
             )
         elif name == "integrate":
             if not inputs.writers:
                 step = deferred(name, "no --writer declared")
             else:
-                arguments = ["integrate", "--root", str(root), "--base", base]
+                arguments = [
+                    "integrate",
+                    "--root",
+                    str(root),
+                    "--base",
+                    base,
+                    "--wave",
+                    str(wave),
+                    "--capture-output",
+                    str(integration_capture),
+                ]
                 for writer in inputs.writers:
                     arguments += ["--writer", writer]
                 if inputs.message_file is not None:
                     arguments += ["--message-file", str(inputs.message_file)]
                 step = python_tool(name, "round_close.py", *arguments)
+        elif name == "re-test":
+            if integration_head is None:
+                step = deferred(name, "integration did not produce an admitted HEAD")
+            elif integration_head == base:
+                step = StepResult(
+                    name,
+                    "failed",
+                    exit_code=1,
+                    detail=(
+                        f"WAVE_DRIVER_RETEST_HEAD: checkout remains at wave base {base}; "
+                        "re-test requires the integrated head"
+                    ),
+                )
+            else:
+                step = (
+                    shell(name, inputs.retest)
+                    if inputs.retest
+                    else deferred(name, "no --retest command declared")
+                )
         elif name == "reclaim":
             if integration_head is None:
                 step = deferred(name, "integration did not run, so nothing is proven")
@@ -1774,28 +1904,18 @@ def close(
                     str(inputs.message_file),
                 )
         elif name == "collect":
-            if not inputs.captures or inputs.admitted_head is None:
-                step = deferred(name, "no --capture or --admitted-head declared")
+            if integration_head is None or not integration_capture.is_file():
+                step = deferred(name, "integration capture is absent")
             else:
-                arguments = [
-                    "collect",
-                    "--root",
-                    str(root),
-                    "--guide",
-                    guide,
-                    "--wave",
-                    str(wave),
-                    "--admitted-head",
-                    inputs.admitted_head,
-                ]
-                for capture in inputs.captures:
-                    arguments += ["--capture", str(capture)]
-                step = python_tool(name, "round_evidence.py", *arguments)
+                step = collect_and_write()
         elif name == "gate":
-            if (
-                inputs.manifest is None
-                or inputs.terminal_records is None
-                or inputs.changed_inventory is None
+            if not all(
+                path.is_file()
+                for path in (
+                    collected_manifest,
+                    collected_terminal,
+                    changed_inventory,
+                )
             ):
                 step = deferred(name, "no --manifest, --terminal-records or inventory")
             else:
@@ -1803,11 +1923,11 @@ def close(
                     name,
                     "worker_terminal_record.py",
                     "--manifest",
-                    str(inputs.manifest),
+                    str(collected_manifest),
                     "--terminal-records",
-                    str(inputs.terminal_records),
+                    str(collected_terminal),
                     "--changed-inventory",
-                    str(inputs.changed_inventory),
+                    str(changed_inventory),
                     "--expected-base",
                     base,
                     "--workspace-mode",
@@ -1816,20 +1936,19 @@ def close(
                     str(root),
                 )
         elif name == "honouring":
-            step = (
-                python_tool(
-                    name,
-                    "tier_honouring.py",
-                    "check",
-                    "--guide",
-                    guide,
-                    "--records",
-                    str(inputs.records),
-                    "--wave",
-                    str(wave),
-                )
-                if inputs.records is not None
-                else deferred(name, "no --records directory declared")
+            step = python_tool(
+                name,
+                "tier_honouring.py",
+                "check",
+                "--guide",
+                guide,
+                "--records",
+                str(records),
+                "--resolution",
+                str(declared["tier_resolution"]),
+                "--wave",
+                str(wave),
+                *(("--cards", ",".join(cards)) if cards else ()),
             )
         else:
             if inputs.next_wave is None:
@@ -2001,6 +2120,21 @@ def _parser() -> argparse.ArgumentParser:
             "repeat for each omission"
         ),
     )
+    closing.add_argument(
+        "--cards",
+        action="append",
+        default=[],
+        help="repeatable card id or comma-separated repair subset",
+    )
+    closing.add_argument(
+        "--closed-by", action="append", default=[], metavar="CARD=SIBLING"
+    )
+    closing.add_argument(
+        "--integration-path", action="append", default=[], metavar="PATH"
+    )
+    closing.add_argument(
+        "--integration-repair", action="append", default=[], metavar="PATH=REASON"
+    )
     return parser
 
 
@@ -2133,6 +2267,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 print(result["launch_input"])
             return 0
+        selected_cards = tuple(
+            card.strip()
+            for selection in args.cards
+            for card in selection.split(",")
+            if card.strip()
+        )
         result = close(
             root=args.root.resolve(),
             records_root=args.records_root,
@@ -2153,6 +2293,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 next_wave=args.next_wave,
                 final=args.final,
                 skip_declarations=tuple(args.skip),
+                cards=selected_cards,
+                closed_by=tuple(args.closed_by),
+                integration_paths=tuple(args.integration_path),
+                integration_repairs=tuple(args.integration_repair),
             ),
             toolkit=args.toolkit,
         )

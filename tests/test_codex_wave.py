@@ -1503,6 +1503,99 @@ class CloseFixture:
 class CodexWaveCloseTests(unittest.TestCase):
     """IMPL-8: the closing half of a wave is this tool, not a rewritten script."""
 
+    def test_each_waves_integration_capture_defaults_to_a_wave_qualified_owner(
+        self,
+    ) -> None:
+        fixture = WaveFixture(self)
+        owners: list[str | None] = []
+
+        def capture(
+            _root: Path, _base: str, *, integration_owner: str | None = None, **_: Any
+        ) -> dict[str, Any]:
+            owners.append(integration_owner)
+            return {}
+
+        def writer(agent: Any, **_: Any) -> tuple[Path, dict[str, Any]]:
+            return fixture.records / f"{agent.plan.name}.jsonl", {
+                "agent": agent.plan.name
+            }
+
+        with (
+            patch.object(subject, "_capture_writer", side_effect=writer),
+            patch.object(round_evidence, "capture", side_effect=capture),
+            patch.object(
+                round_evidence,
+                "generate_round",
+                return_value={"manifest": {}, "terminal_records": {}, "receipts": []},
+            ),
+            patch.object(
+                subject,
+                "_run_tool",
+                return_value=subprocess.CompletedProcess(
+                    [], 0, stdout=b"{}", stderr=b""
+                ),
+            ),
+        ):
+            for wave_number in (1, 2):
+                subject.close_integration(
+                    root=fixture.root,
+                    guide=fixture.guide,
+                    wave=wave_number,
+                    base=fixture.base,
+                    records=fixture.records,
+                    worktrees=fixture.worktrees,
+                    integration_base=fixture.base,
+                )
+        self.assertEqual(
+            owners,
+            ["orchestrator:integration-w1", "orchestrator:integration-w2"],
+        )
+
+    def test_an_explicit_integration_owner_wins_over_the_wave_default(self) -> None:
+        fixture = WaveFixture(self)
+        owners: list[str | None] = []
+
+        def capture(
+            _root: Path, _base: str, *, integration_owner: str | None = None, **_: Any
+        ) -> dict[str, Any]:
+            owners.append(integration_owner)
+            return {}
+
+        with (
+            patch.object(
+                subject,
+                "_capture_writer",
+                side_effect=lambda agent, **_: (
+                    fixture.records / f"{agent.plan.name}.jsonl",
+                    {"agent": agent.plan.name},
+                ),
+            ),
+            patch.object(round_evidence, "capture", side_effect=capture),
+            patch.object(
+                round_evidence,
+                "generate_round",
+                return_value={"manifest": {}, "terminal_records": {}, "receipts": []},
+            ),
+            patch.object(
+                subject,
+                "_run_tool",
+                return_value=subprocess.CompletedProcess(
+                    [], 0, stdout=b"{}", stderr=b""
+                ),
+            ),
+        ):
+            subject.close_integration(
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.records,
+                worktrees=fixture.worktrees,
+                integration_base=fixture.base,
+                integration_owner="orchestrator:custom-integration",
+            )
+        self.assertEqual(owners, ["orchestrator:custom-integration"])
+
     def test_a_self_launched_wave_closes_through_integration(self) -> None:
         """Regression for
         ``docs/impl-guides/operator-findings-20260908-1112-round-21-package-impl-guide-20260908-1205-verify-report-20260908-1633.md#IV-01``.
@@ -1720,7 +1813,7 @@ class CodexWaveCloseTests(unittest.TestCase):
             {
                 "worker:agent-1": "complete",
                 "worker:agent-2": "complete",
-                "orchestrator:integration": "complete",
+                "orchestrator:integration-w1": "complete",
             },
         )
         for row in second["receipts"]:
@@ -3646,7 +3739,10 @@ class CodexWaveCardSubsetTests(unittest.TestCase):
         self.assertEqual(second["tier_honouring_exit"], 0)
         self.assertEqual(
             {row["owner"]: row["terminal_state"] for row in second["receipts"]},
-            {"worker:agent-2": "complete", "orchestrator:integration": "complete"},
+            {
+                "worker:agent-2": "complete",
+                "orchestrator:integration-w1": "complete",
+            },
         )
         workers = second["collected"]["manifest"]["workers"]
         self.assertEqual(

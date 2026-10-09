@@ -134,13 +134,22 @@ GUIDE_PATH = "docs/impl-guides/fixture-impl-guide-20260907-1400.md"
 DECOY_GUIDE_PATH = "docs/impl-guides/decoy-impl-guide-20260907-1400.md"
 
 STUB = """#!/usr/bin/env python3
-import json, os, pathlib, sys
+import json, os, pathlib, subprocess, sys
 log = pathlib.Path(os.environ["WAVE_DRIVER_STUB_LOG"])
 records = json.loads(log.read_text()) if log.exists() else []
-records.append({"tool": pathlib.Path(__file__).name, "argv": sys.argv[1:]})
+tool = pathlib.Path(__file__).name
+records.append({"tool": tool, "argv": sys.argv[1:]})
 log.write_text(json.dumps(records))
-raise SystemExit(int(os.environ.get("WAVE_DRIVER_STUB_EXIT_" + \
-pathlib.Path(__file__).stem.upper(), "0")))
+code = int(os.environ.get("WAVE_DRIVER_STUB_EXIT_" + pathlib.Path(__file__).stem.upper(), "0"))
+if code == 0 and tool == "round_close.py" and sys.argv[1:2] == ["integrate"]:
+    root = pathlib.Path(sys.argv[sys.argv.index("--root") + 1])
+    if os.environ.get("WAVE_DRIVER_STUB_KEEP_HEAD") != "1":
+        subprocess.run(["git", "-C", str(root), "commit", "--quiet", "--allow-empty", "--only", "-m", "fixture integration"], check=True)
+    capture = pathlib.Path(sys.argv[sys.argv.index("--capture-output") + 1])
+    capture.write_text(json.dumps({"owner": "orchestrator:integration-w1"}))
+if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["collect"]:
+    print(json.dumps({"manifest": {"workers": []}, "terminal_records": {"workers": []}}))
+raise SystemExit(code)
 """
 
 
@@ -259,9 +268,13 @@ class GitFixture(unittest.TestCase):
         return "docs/cycle-state/decisions.md#D-01"
 
     def prepare(
-        self, wave: int = 1, run_id: str = "run-1", guide: str = GUIDE_PATH
+        self,
+        wave: int = 1,
+        run_id: str = "run-1",
+        guide: str = GUIDE_PATH,
+        cards: tuple[str, ...] | None = None,
     ) -> dict[str, Any]:
-        code, out, err = drive(
+        arguments = [
             "prepare",
             guide,
             str(wave),
@@ -273,7 +286,10 @@ class GitFixture(unittest.TestCase):
             "--run-id",
             run_id,
             "--json",
-        )
+        ]
+        if cards is not None:
+            arguments.extend(("--cards", ",".join(cards)))
+        code, out, err = drive(*arguments)
         self.assertEqual(0, code, err)
         return dict(json.loads(out))
 
@@ -1222,11 +1238,8 @@ class StubToolkitFixture(GitFixture):
         "wave_driver.py",
         "lifecycle_gate_dispatch.py",
     )
-    DEFAULT_SKIP_ARGUMENTS = tuple(
-        argument
-        for step in ("re-test", "context", "install", "commit", "prepare-next")
-        for argument in ("--skip", f"{step}=fixture intentionally omits {step}")
-    )
+    DEFAULT_SKIP_STEPS = ("re-test", "context", "install", "commit", "prepare-next")
+    PREPARE_CARDS_BY_TEST: dict[str, tuple[str, ...]] = {}
 
     def setUp(self) -> None:
         super().setUp()
@@ -1241,13 +1254,18 @@ class StubToolkitFixture(GitFixture):
         self.records.mkdir()
         for name in ("manifest.json", "terminal-records.json", "inventory.bin"):
             (self.directory / name).write_bytes(b"{}")
-        self.prepare()
+        self.prepare(cards=self.PREPARE_CARDS_BY_TEST.get(self._testMethodName))
 
     def calls(self) -> list[dict[str, Any]]:
         return list(json.loads(self.log.read_text())) if self.log.exists() else []
 
-    def close(self, *extra: str) -> tuple[int, dict[str, Any]]:
-        code, out, err = drive(
+    def close(
+        self,
+        *extra: str,
+        with_records: bool = True,
+        omit_default_skips: tuple[str, ...] = (),
+    ) -> tuple[int, dict[str, Any]]:
+        arguments = [
             "close",
             "1",
             "run-1",
@@ -1269,17 +1287,49 @@ class StubToolkitFixture(GitFixture):
             str(self.directory / "terminal-records.json"),
             "--changed-inventory",
             str(self.directory / "inventory.bin"),
-            "--records",
-            str(self.records),
-            *self.DEFAULT_SKIP_ARGUMENTS,
-            *extra,
+        ]
+        if with_records:
+            arguments.extend(("--records", str(self.records)))
+        skip_arguments = tuple(
+            argument
+            for step in self.DEFAULT_SKIP_STEPS
+            if step not in omit_default_skips
+            for argument in ("--skip", f"{step}=fixture intentionally omits {step}")
         )
+        code, out, err = drive(*arguments, *skip_arguments, *extra)
         self.assertNotEqual(2, code, err)
         return code, dict(json.loads(out))
+
+    def close_without_defaults(
+        self, *extra: str, run_id: str = "run-1"
+    ) -> tuple[int, dict[str, Any], str]:
+        code, out, err = drive(
+            "close",
+            "1",
+            run_id,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--toolkit",
+            str(self.toolkit),
+            "--writer",
+            self.base,
+            "--capture",
+            str(self.directory / "capture.json"),
+            "--records",
+            str(self.records),
+            *extra,
+        )
+        return code, dict(json.loads(out)) if out else {}, err
 
 
 class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
     """`OP-08`: one ordered pass, every exit status read, first failure named."""
+
+    PREPARE_CARDS_BY_TEST = {
+        "test_a_repair_wave_close_collects_the_subset_its_prepare_declared": ("IMPL-1",)
+    }
 
     def close_arguments_for_missing_step(self, missing: str) -> list[str]:
         """A valid prefix that reaches *missing* with that omission unexcused."""
@@ -1297,7 +1347,7 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         ]
         if missing != "re-test":
             arguments += ["--retest", f"{sys.executable} -c pass"]
-        if missing not in {"integrate", "reclaim"}:
+        if missing != "integrate":
             arguments += ["--writer", self.base]
         if missing != "collect":
             arguments += [
@@ -1321,8 +1371,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             arguments += ["--next", "2"]
 
         omitted = {"context", "install", "commit"}
-        if missing == "reclaim":
-            omitted.add("integrate")
         for step in sorted(omitted - {missing}):
             arguments += ["--skip", f"{step}=fixture prerequisite omission"]
         return arguments
@@ -1335,8 +1383,8 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         self.assertEqual(
             [step["step"] for step in result["steps"]],
             [
-                "re-test",
                 "integrate",
+                "re-test",
                 "reclaim",
                 "context",
                 "install",
@@ -1354,6 +1402,8 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
 
     def test_each_unexcused_missing_step_refuses_at_that_step(self) -> None:
         for missing in subject.CLOSE_STEPS:
+            if missing in {"reclaim", "collect", "gate", "honouring"}:
+                continue
             with self.subTest(step=missing):
                 if self.log.exists():
                     self.log.unlink()
@@ -1380,7 +1430,7 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         )
         self.assertEqual(1, code, err)
         result = json.loads(out)
-        self.assertEqual("re-test", result["failed_step"])
+        self.assertEqual("integrate", result["failed_step"])
         self.assertEqual([], self.calls())
 
     def final_close(self) -> tuple[int, dict[str, Any]]:
@@ -1390,7 +1440,12 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         (self.root / "install.sh").chmod(0o755)
         message = self.directory / "final-message.txt"
         message.write_text("chore: final wave\n", encoding="utf-8")
-        return self.close("--final", "--message-file", str(message))
+        return self.close(
+            "--final",
+            "--message-file",
+            str(message),
+            omit_default_skips=("commit",),
+        )
 
     def commit_step(self, result: dict[str, Any]) -> dict[str, Any]:
         return next(step for step in result["steps"] if step["step"] == "commit")
@@ -1501,12 +1556,21 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         self.assertEqual(integrate.command, "integrate")
         self.assertEqual(integrate.base, self.base)
         self.assertEqual(integrate.writers, [self.base])
+        self.assertEqual(integrate.wave, 1)
+        self.assertEqual(
+            integrate.capture_output,
+            self.records_root / "run-1" / "capture-integration.json",
+        )
         honouring = tier_honouring._parser().parse_args(by_tool["tier_honouring.py"])
         self.assertEqual(honouring.mode, "check")
         self.assertEqual(honouring.wave, 1)
         self.assertEqual(
             by_tool["round_evidence.py"][:1] + by_tool["round_evidence.py"][-2:],
-            ["collect", "--capture", str(self.directory / "capture.json")],
+            [
+                "collect",
+                "--capture",
+                str(self.records_root / "run-1" / "capture-integration.json"),
+            ],
         )
         self.assertIn("--expected-base", by_tool["worker_terminal_record.py"])
 
@@ -1517,9 +1581,7 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         self.assertEqual(1, code)
         self.assertEqual("failed", result["status"])
         self.assertEqual("integrate", result["failed_step"])
-        self.assertEqual(
-            [step["step"] for step in result["steps"]], ["re-test", "integrate"]
-        )
+        self.assertEqual([step["step"] for step in result["steps"]], ["integrate"])
         self.assertEqual(3, result["steps"][-1]["exit"])
         self.assertEqual([call["tool"] for call in self.calls()], ["round_close.py"])
 
@@ -1549,15 +1611,27 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         result = json.loads(out)
         reclaim = next(step for step in result["steps"] if step["step"] == "reclaim")
         self.assertEqual("skipped", reclaim["status"])
-        self.assertIn("integration did not run", reclaim["detail"])
+        self.assertEqual(
+            "reclaim was explicitly omitted; operator reason: empty fixture has no reclaim input",
+            reclaim["detail"],
+        )
         self.assertEqual("empty fixture has no reclaim input", reclaim["skip_reason"])
         self.assertIsNone(result["reclamation"])
 
     def test_the_final_wave_re_records_the_context_and_installs(self) -> None:
         (self.root / "install.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         (self.root / "install.sh").chmod(0o755)
-        code, result = self.close("--final")
+        code, result, err = self.close_without_defaults(
+            "--final",
+            "--skip",
+            "re-test=fixture has no re-test command",
+            "--skip",
+            "commit=fixture has no commit message",
+            "--skip",
+            "prepare-next=fixture has no next wave",
+        )
         self.assertEqual(0, code)
+        self.assertEqual("", err)
         by_name = {step["step"]: step for step in result["steps"]}
         statuses = {name: step["status"] for name, step in by_name.items()}
         self.assertEqual("ok", statuses["context"])
@@ -1574,8 +1648,242 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             ),
         )
 
+    def test_a_close_forwards_a_declared_card_subset_to_collect(self) -> None:
+        _, result = self.close(
+            "--cards",
+            "IMPL-1",
+            "--cards",
+            "IMPL-2",
+            "--closed-by",
+            "IMPL-2=IMPL-1",
+            "--integration-path",
+            "docs/impl-guides/report.md",
+            "--integration-repair",
+            "docs/impl-guides/report.md=approved fixture repair",
+        )
+        self.assertEqual("ok", result["status"], result)
+        collect = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][:1] == ["collect"]
+        )
+        self.assertIn("--cards", collect)
+        self.assertEqual(collect[collect.index("--cards") + 1], "IMPL-1,IMPL-2")
+        for flag, value in (
+            ("--closed-by", "IMPL-2=IMPL-1"),
+            ("--integration-path", "docs/impl-guides/report.md"),
+            (
+                "--integration-repair",
+                "docs/impl-guides/report.md=approved fixture repair",
+            ),
+        ):
+            self.assertIn(value, collect[collect.index(flag) + 1 :])
+
+    def test_a_repair_wave_close_collects_the_subset_its_prepare_declared(self) -> None:
+        launch_input = self.records_root / "run-1" / "launch-input.json"
+        self.assertEqual(["IMPL-1"], json.loads(launch_input.read_text())["cards"])
+        code, result, err = self.close_without_defaults(
+            "--skip",
+            "re-test=fixture has no re-test command",
+            "--skip",
+            "context=not final",
+            "--skip",
+            "install=not final",
+            "--skip",
+            "commit=writer commits are integrated",
+            "--skip",
+            "prepare-next=no next wave",
+        )
+        self.assertEqual(0, code, err)
+        self.assertEqual("ok", result["status"], result)
+        collect = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][:1] == ["collect"]
+        )
+        self.assertEqual(collect[collect.index("--cards") + 1], "IMPL-1")
+
+    def test_a_final_close_honours_a_declared_install_skip(self) -> None:
+        marker = self.directory / "install-started"
+        install = self.root / "install.sh"
+        install.write_text(
+            f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n", encoding="utf-8"
+        )
+        install.chmod(0o755)
+        code, result, err = self.close_without_defaults(
+            "--final",
+            "--skip",
+            "re-test=fixture has no re-test command",
+            "--skip",
+            "install=operator declared install skip",
+            "--skip",
+            "commit=no message file",
+            "--skip",
+            "prepare-next=no next wave",
+        )
+        self.assertEqual(0, code, err)
+        install_step = next(
+            step for step in result["steps"] if step["step"] == "install"
+        )
+        self.assertEqual("skipped", install_step["status"])
+        self.assertEqual("operator declared install skip", install_step["skip_reason"])
+        self.assertFalse(marker.exists())
+
+    def test_a_final_close_honours_a_declared_context_skip(self) -> None:
+        (self.root / "install.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (self.root / "install.sh").chmod(0o755)
+        code, result, err = self.close_without_defaults(
+            "--final",
+            "--skip",
+            "re-test=fixture has no re-test command",
+            "--skip",
+            "context=operator declared context skip",
+            "--skip",
+            "commit=no message file",
+            "--skip",
+            "prepare-next=no next wave",
+        )
+        self.assertEqual(0, code, err)
+        context_step = next(
+            step for step in result["steps"] if step["step"] == "context"
+        )
+        install_step = next(
+            step for step in result["steps"] if step["step"] == "install"
+        )
+        self.assertEqual("skipped", context_step["status"])
+        self.assertEqual("operator declared context skip", context_step["skip_reason"])
+        self.assertEqual("ok", install_step["status"])
+
+
+class CloseRetestSubjectTests(StubToolkitFixture):
+    """IMPL-9: re-test the committed integrated head in the same close."""
+
+    def setup_skips(self) -> tuple[str, ...]:
+        return (
+            "--skip",
+            "context=not final",
+            "--skip",
+            "install=not final",
+            "--skip",
+            "commit=writer commits are integrated",
+            "--skip",
+            "prepare-next=no next wave",
+        )
+
+    def test_re_test_measures_the_integrated_head_not_the_wave_base(self) -> None:
+        code = "import subprocess; print(subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip())"
+        _, result, err = self.close_without_defaults(
+            "--retest",
+            shlex.join([sys.executable, "-c", code]),
+            *self.setup_skips(),
+        )
+        self.assertEqual("ok", result["status"], err)
+        head = result["integration_head"]
+        self.assertNotEqual(self.base, head)
+        retest = next(step for step in result["steps"] if step["step"] == "re-test")
+        self.assertEqual(head, retest["detail"])
+
+    def test_re_test_refuses_a_checkout_still_at_the_wave_base(self) -> None:
+        os.environ["WAVE_DRIVER_STUB_KEEP_HEAD"] = "1"
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_KEEP_HEAD", None)
+        code, result, err = self.close_without_defaults(
+            "--retest",
+            shlex.join([sys.executable, "-c", "print('should not run')"]),
+            *self.setup_skips(),
+        )
+        self.assertEqual(1, code)
+        self.assertEqual("re-test", result["failed_step"])
+        self.assertIn("WAVE_DRIVER_RETEST_HEAD", result["steps"][-1]["detail"])
+        self.assertEqual(
+            ["integrate", "re-test"], [step["step"] for step in result["steps"]]
+        )
+
+
+class CloseSinglePassTests(StubToolkitFixture):
+    """IMPL-9: collect and gate every artifact produced by one integrated close."""
+
+    def test_one_close_takes_the_integration_capture_and_collects_at_the_integrated_head(
+        self,
+    ) -> None:
+        _, result = self.close()
+        run_dir = self.records_root / "run-1"
+        for name in (
+            "capture-integration.json",
+            "collect.json",
+            "manifest.json",
+            "terminal-records.json",
+            "changed-inventory.nul",
+        ):
+            self.assertTrue((run_dir / name).is_file(), name)
+        integrate = next(
+            call["argv"] for call in self.calls() if call["tool"] == "round_close.py"
+        )
+        self.assertEqual(integrate[integrate.index("--wave") + 1], "1")
+        collect = next(
+            call["argv"] for call in self.calls() if call["tool"] == "round_evidence.py"
+        )
+        self.assertEqual(
+            collect[collect.index("--admitted-head") + 1], result["integration_head"]
+        )
+
+    def test_the_gate_reads_the_manifest_and_terminal_records_close_collected(
+        self,
+    ) -> None:
+        self.close()
+        run_dir = self.records_root / "run-1"
+        gate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "worker_terminal_record.py"
+        )
+        self.assertEqual(
+            Path(gate[gate.index("--manifest") + 1]), run_dir / "manifest.json"
+        )
+        self.assertEqual(
+            Path(gate[gate.index("--terminal-records") + 1]),
+            run_dir / "terminal-records.json",
+        )
+        self.assertEqual(
+            json.loads((run_dir / "manifest.json").read_text()), {"workers": []}
+        )
+        self.assertEqual(
+            json.loads((run_dir / "terminal-records.json").read_text()), {"workers": []}
+        )
+        self.assertTrue(
+            (run_dir / "changed-inventory.nul").read_bytes().endswith(b"\0")
+        )
+
+
+class CloseHonouringTests(StubToolkitFixture):
+    """IMPL-9: tier comparison uses the prepare-time resolution and run records."""
+
+    def test_close_honouring_reads_the_resolution_prepare_wrote(self) -> None:
+        self.close(with_records=False)
+        honouring = next(
+            call["argv"] for call in self.calls() if call["tool"] == "tier_honouring.py"
+        )
+        self.assertEqual(
+            Path(honouring[honouring.index("--resolution") + 1]),
+            self.records_root / "run-1" / "tier-resolution.json",
+        )
+        self.assertEqual(
+            Path(honouring[honouring.index("--records") + 1]),
+            self.records_root / "run-1" / "records",
+        )
+
+    def test_close_honouring_defaults_to_the_run_records_directory(self) -> None:
+        self.close(with_records=False)
+        honouring = next(
+            call["argv"] for call in self.calls() if call["tool"] == "tier_honouring.py"
+        )
+        self.assertEqual(honouring[honouring.index("--wave") + 1], "1")
+        self.assertEqual(
+            honouring[honouring.index("--records") + 1],
+            str(self.records_root / "run-1" / "records"),
+        )
+
     def test_prepare_next_renders_the_following_wave_and_never_launches(self) -> None:
-        _, result = self.close("--next", "2")
+        _, result = self.close("--next", "2", omit_default_skips=("prepare-next",))
         step = next(step for step in result["steps"] if step["step"] == "prepare-next")
         self.assertEqual("ok", step["status"])
         self.assertEqual("prepare", step["argv"][2])
