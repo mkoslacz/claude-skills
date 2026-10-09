@@ -595,7 +595,14 @@ class CodexWaveTests(unittest.TestCase):
         register.write_text(
             "| Decision | Cycle invocation | Execution runtime | Delegation scope | Reason | Operator | Status |\n"
             "|---|---|---|---|---|---|---|\n"
-            f"| E-01 | {CYCLE_A} | codex | all | Explicit cycle executor | Mateusz | approved |\n"
+            "| E-01 | claude-code:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d | codex | all "
+            "| Explicit cycle executor | Mateusz | approved |\n"
+            "\n## Handoff\n"
+            "- Source: `operator request`\n"
+            "- Scope: `E-01`\n"
+            "- State: `reviewed`\n"
+            "- Evidence: `uncommitted`\n"
+            "- Next: `/start-impl`\n"
         )
         git(fixture.root, "add", "docs/cycle-state/decisions.md")
         git(fixture.root, "commit", "--quiet", "-m", "fixture operator act")

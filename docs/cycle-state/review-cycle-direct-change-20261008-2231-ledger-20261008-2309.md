@@ -12,3 +12,4 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261008-2231-routing-binding-repair-impl-guide-20261008-2231.md | initial | 1 | 0 | planned | 1 | Agent 1 | attempt1-wave1 | launch:52e9114fbead7fdebecbb55e4e16589ff950be58b76609cd196a1eea8c12074d |
 | docs/impl-guides/operator-findings-20261008-2231-routing-binding-repair-impl-guide-20261008-2231.md | initial | 1 | 1 | repair | 1 | Agent 1 | attempt1-wave1-repair1 | launch:3705f582fcce436375e42d98bd16588b8a5a31f289deb87c69aadcf0f329b448 |
+| docs/impl-guides/operator-findings-20261008-2231-routing-binding-repair-impl-guide-20261008-2231.md | initial | 1 | 0 | planned | 2 | Agent 2 | attempt1-wave2 | launch:a583c4e91c30c7804f149663f989ef5d24f14133c5d1a95e20c54076362eaf5d |
