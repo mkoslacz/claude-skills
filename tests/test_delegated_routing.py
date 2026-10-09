@@ -13,6 +13,7 @@ from tools import round_evidence as evidence
 from tools import tier_honouring as tier
 from tools.delegated_routing import (
     RoutingRefusal,
+    effort_at_or_above,
     executor_choice_proof,
     validate_request,
 )
@@ -316,6 +317,139 @@ class DelegatedRoutingTests(unittest.TestCase):
                     tier="standard",
                     call=self.executor_act(invocation),
                     record=own,
+                )
+
+    def top_level_codex_record(self, name: str) -> Path:
+        """A Workflow executor's own Codex rollout: no `sessionId`, no parent thread."""
+        record = self.root / f"{name}.jsonl"
+        rows = (
+            {
+                "type": "session_meta",
+                "timestamp": "2026-10-09T10:00:00Z",
+                "payload": {"id": f"thread-{name}"},
+            },
+            {
+                "type": "turn_context",
+                "timestamp": "2026-10-09T10:00:01Z",
+                "payload": {"model": "gpt-6-luna", "effort": "max"},
+            },
+            {"type": "event_msg", "payload": {"type": "task_complete"}},
+        )
+        record.write_text("\n".join(json.dumps(row) for row in rows))
+        return record
+
+    def test_a_top_level_codex_record_binds_through_its_launcher_workflow_record(
+        self,
+    ) -> None:
+        call = self.executor_act()
+        record = self.top_level_codex_record("executor")
+        self.launch_record("executor.launcher", SESSION)
+        proof = executor_choice_proof(
+            guide=self.guide, tier="standard", call=call, record=record
+        )
+        self.assertEqual(proof["cycle_invocation"], INVOCATION)
+        other = "99999999-8888-4777-8666-555555555555"
+        # Another session's act carrying that same invocation string is refused:
+        # the launcher record, not the string, names the dispatching session.
+        with self.assertRaises(RoutingRefusal) as raised:
+            executor_choice_proof(
+                guide=self.guide,
+                tier="standard",
+                call=self.executor_act(f"claude-code:{other}"),
+                record=record,
+            )
+        self.assertEqual(
+            str(raised.exception),
+            "EXECUTOR_INVOCATION_MISMATCH: the launch record belongs to session "
+            f"claude:{SESSION}, not the act's claude-code:{other}; a new cycle "
+            "invocation needs a new operator act",
+        )
+        call = self.executor_act()
+        self.launch_record("executor.launcher", other)
+        with self.assertRaisesRegex(RoutingRefusal, "EXECUTOR_INVOCATION_MISMATCH"):
+            executor_choice_proof(
+                guide=self.guide, tier="standard", call=call, record=record
+            )
+        # A record naming its own session binds by it; a launcher beside it is moot.
+        own = self.launch_record("own", SESSION)
+        self.launch_record("own.launcher", other)
+        self.assertEqual(
+            executor_choice_proof(
+                guide=self.guide, tier="standard", call=call, record=own
+            )["cycle_invocation"],
+            INVOCATION,
+        )
+        foreign = self.launch_record("foreign", other)
+        self.launch_record("foreign.launcher", SESSION)
+        with self.assertRaisesRegex(RoutingRefusal, "EXECUTOR_INVOCATION_MISMATCH"):
+            executor_choice_proof(
+                guide=self.guide, tier="standard", call=call, record=foreign
+            )
+
+    def test_a_top_level_codex_record_without_a_launcher_record_is_refused(
+        self,
+    ) -> None:
+        # The dispatch's own invocation string matches the act every time; it
+        # never stands in for a session the records cannot name.
+        call = self.executor_act()
+        record = self.top_level_codex_record("executor")
+        with self.assertRaises(RoutingRefusal) as raised:
+            executor_choice_proof(
+                guide=self.guide, tier="standard", call=call, record=record
+            )
+        self.assertEqual(
+            str(raised.exception),
+            "EXECUTOR_SESSION_UNREADABLE: executor.jsonl names no session and its "
+            "launcher record executor.launcher.jsonl is absent",
+        )
+        launcher = self.launch_record("executor.launcher", SESSION)
+        rows = [json.loads(line) for line in launcher.read_text().splitlines()]
+        for sessions, refusal in (
+            (
+                (),
+                "EXECUTOR_SESSION_UNREADABLE: launcher record "
+                "executor.launcher.jsonl names no session",
+            ),
+            (
+                (SESSION, "99999999-8888-4777-8666-555555555555"),
+                "EXECUTOR_SESSION_UNREADABLE: executor.launcher.jsonl names no "
+                "single session",
+            ),
+        ):
+            for row, session in zip(rows, (*sessions, None, None), strict=False):
+                row.pop("sessionId", None)
+                if session is not None:
+                    row["sessionId"] = session
+            launcher.write_text("\n".join(json.dumps(row) for row in rows))
+            with (
+                self.subTest(sessions=sessions),
+                self.assertRaises(RoutingRefusal) as raised,
+            ):
+                executor_choice_proof(
+                    guide=self.guide, tier="standard", call=call, record=record
+                )
+            self.assertTrue(str(raised.exception).startswith(refusal), raised.exception)
+
+    def test_the_effort_scale_is_read_only_from_a_retained_catalogue_cache(
+        self,
+    ) -> None:
+        cache = model_evidence()
+        self.assertEqual(
+            [
+                effort_at_or_above("claude-haiku-5-5", effort, "high", cache)
+                for effort in ("low", "high", "max", "ultra")
+            ],
+            [False, True, True, False],
+        )
+        # Probe lines record no order, and changed evidence proves nothing.
+        for evidence_value in (
+            {**cache, "kind": "probes"},
+            {**cache, "sha256": "0" * 64},
+            None,
+        ):
+            with self.subTest(evidence=str(evidence_value)[:40]):
+                self.assertFalse(
+                    effort_at_or_above("claude-haiku-5-5", "max", "low", evidence_value)
                 )
 
     def test_an_executor_act_outside_a_decision_register_is_refused(self) -> None:

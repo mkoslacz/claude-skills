@@ -16,9 +16,11 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from tools import round_evidence as evidence
@@ -45,6 +47,67 @@ ROUND2_GUIDE = (
     ROOT
     / "docs/impl-guides/operator-findings-20260904-2255-writer-evidence-impl-guide-20260904-2300.md"
 )
+
+
+def dirty_repair_machine(contract: Any, guide: str) -> Any:
+    """A delivery machine at verify-dirty whose two guide cards both await repair."""
+    cards = frozenset({f"{guide}#IMPL-1", f"{guide}#IMPL-2"})
+    source = "docs/audits/source.md"
+    target = frozenset({f"{source}#OP-01"})
+    impl = "docs/impl-guides/guide-impl-report-20261009-1200.md"
+    verify = "docs/impl-guides/guide-verify-report-20261009-1201.md"
+    machine = contract.DeliveryPhaseMachine(
+        pointers=contract.PhasePointers(
+            entry_projection=None,
+            root_sources=(source,),
+            work_source=source,
+            effect_source=None,
+            closure_guide=guide,
+            current_guide=guide,
+            outcome_pending=(source,),
+            invocation_interface_cards=cards,
+            target_open_refs=target,
+            global_open_set=target,
+            target_subset=target,
+            round_bound=5,
+        ),
+        target_cards=cards,
+        target_findings=target,
+        terminal_context=contract.TerminalPackageContext(
+            goal_doc=f"{guide.removesuffix('.md')}-goal.md",
+            goal_sha256="9" * 64,
+            first_guide=guide,
+            parent_cycle="docs/impl-guides/review-cycle-parent.md",
+            entry_guide=guide,
+            severity_floor=contract.SeverityFloor.MEDIUM,
+            start_profile="default",
+            business_criterion_ids=("BC-1",),
+        ),
+    )
+    machine.begin_implementation_attempt(guide=guide, attempted_cards=cards)
+    machine.accept_implementation(
+        contract.ImplementationEvidence(
+            report=impl,
+            guide=guide,
+            order=1,
+            attempted_cards=cards,
+            feedback_verification=None,
+        )
+    )
+    machine.accept_verification(
+        contract.VerificationEvidence(
+            report=verify,
+            guide=guide,
+            implementation_report=impl,
+            implementation_order=1,
+            previous_verification_report=None,
+            outcomes=dict.fromkeys(cards, "partial"),
+            target_open_ivs={},
+            holistic_ivs=frozenset(),
+            global_checks=contract.GlobalChecks(True, True, True),
+        )
+    )
+    return machine
 
 
 def guide(*agents: tuple[str, str, str]) -> str:
@@ -1122,6 +1185,311 @@ class RoundEvidenceTests(unittest.TestCase):
                     ]
                 ),
                 1,
+            )
+
+    def cli(self, *arguments: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = evidence.main(list(arguments))
+        return status, out.getvalue(), err.getvalue()
+
+    def test_a_killed_codex_writer_is_captured_as_a_declared_loss(self) -> None:
+        # Killed by ENOSPC (Litoralul #10): its rollout opened and never ended.
+        rollout = self.native("codex:H", terminal=False)
+        with self.assertRaisesRegex(ValueError, "writer_terminal_evidence"):
+            evidence.capture(
+                self.root, self.base, agent="Agent 1", runtime="codex", record=rollout
+            )
+        declared = (
+            "capture",
+            "--root",
+            str(self.root),
+            "--expected-base",
+            self.base,
+            "--agent",
+            "Agent 1",
+            "--runtime",
+            "codex",
+            "--lost",
+            "ENOSPC: the host disk filled",
+            "--record",
+            str(rollout),
+        )
+        status, out, err = self.cli(*declared)
+        self.assertEqual(status, 0, err)
+        snapshot = json.loads(out)
+        self.assertEqual(
+            {
+                key: snapshot[key]
+                for key in (
+                    "agent",
+                    "owner",
+                    "terminal_state",
+                    "produced_entries",
+                    "committed",
+                    "observed_head",
+                    "workspace_closeout",
+                    "declared_loss",
+                )
+            },
+            {
+                "agent": "Agent 1",
+                "owner": "declared-loss:Agent-1",
+                "terminal_state": "blocked",
+                "produced_entries": {},
+                "committed": True,
+                "observed_head": self.base,
+                "workspace_closeout": "retained-clean",
+                "declared_loss": {
+                    "reason": "ENOSPC: the host disk filled",
+                    "partial_record": str(rollout.resolve()),
+                    "partial_record_sha256": hashlib.sha256(
+                        rollout.read_bytes()
+                    ).hexdigest(),
+                },
+            },
+        )
+        # The capture is no native record, so it never admits a protected verifier.
+        capture = Path(self.directory.name) / "declared-loss.json"
+        capture.write_text(out)
+        with self.assertRaisesRegex(ProtectedAdmissionError, "missing accepted_model"):
+            evidence.admitted_state(
+                self.root, [], "codex", capture, "exec", "verdict", "codex"
+            )
+        for arguments, refusal in (
+            (declared[:5] + declared[7:], "DECLARED_LOSS: "),
+            (declared + ("--integration-owner", "integration"), "DECLARED_LOSS: "),
+            (declared[:10] + (" ",), "DECLARED_LOSS: "),
+        ):
+            with self.subTest(refusal=refusal, arguments=arguments[5:]):
+                self.assertIn(refusal, self.cli(*arguments)[2])
+        # Partial edits are archived and discarded first; a dirty workspace, or
+        # one holding commits beyond its base, is refused by name.
+        (self.root / "partial.py").write_text("half a change\n")
+        self.assertIn("DECLARED_LOSS_DIRTY", self.cli(*declared)[2])
+        self.commit("the writer's own commit")
+        self.assertIn("DECLARED_LOSS_NOT_AT_BASE", self.cli(*declared)[2])
+
+    def test_a_declared_loss_capture_covers_its_cards_with_a_bounded_shutdown_receipt(
+        self,
+    ) -> None:
+        directory = Path(self.directory.name)
+        plan = directory / "guide.md"
+        plan.write_text(
+            guide(("Agent 1", "IMPL-1", "a.py"), ("Agent 2", "IMPL-2", "b.py"))
+        )
+        killed = directory / "killed-worktree"
+        self.git("worktree", "add", "--detach", str(killed), self.base)
+        (self.root / "a.py").write_text("A\n")
+        head = self.commit("Agent 1")
+        captures = {
+            "delivered": self.capture(),
+            "lost": evidence.capture(
+                killed,
+                self.base,
+                agent="Agent 2",
+                runtime="codex",
+                lost="usage limit reached",
+            ),
+            "normal": evidence.capture(
+                killed,
+                self.base,
+                agent="Agent 2",
+                runtime="codex",
+                record=self.native("codex:B"),
+            ),
+        }
+        for name, snapshot in captures.items():
+            (directory / f"{name}.json").write_text(json.dumps(snapshot))
+
+        def collect(*names: str) -> tuple[int, str, str]:
+            return self.cli(
+                "collect",
+                "--root",
+                str(self.root),
+                "--guide",
+                str(plan),
+                "--wave",
+                "1",
+                *(
+                    part
+                    for name in names
+                    for part in ("--capture", str(directory / f"{name}.json"))
+                ),
+                "--admitted-head",
+                head,
+            )
+
+        status, out, err = collect("delivered", "lost")
+        self.assertEqual(status, 0, err)
+        result = json.loads(out)
+        receipt = next(
+            row for row in result["receipts"] if row["owner"] == "declared-loss:Agent-2"
+        )
+        self.assertEqual(
+            (
+                receipt["cards"],
+                receipt["terminal_state"],
+                receipt["collector_status"],
+                receipt["actual_changed_paths"],
+                receipt["final_head"],
+            ),
+            (["IMPL-2"], "blocked", "bounded-shutdown", [], self.base),
+        )
+        evidence.collection_reaches(
+            self.root, result, head, required_cards=["IMPL-1", "IMPL-2"]
+        )
+        status, _, err = collect("delivered", "lost", "normal")
+        self.assertEqual(status, 1)
+        self.assertIn(
+            "DECLARED_LOSS_CONFLICT: a declared-loss capture and another capture "
+            "name the same agent: Agent 2",
+            err,
+        )
+
+    def test_repair_preflight_admits_an_attempt_omitting_exactly_its_parked_cards(
+        self,
+    ) -> None:
+        from tools import round_close
+
+        contract = round_close._phase_contract()
+        plan = "docs/impl-guides/guide.md"
+        (self.root / plan).parent.mkdir(parents=True)
+        (self.root / plan).write_text("# Guide\n\n### IMPL-1: one\n\n### IMPL-2: two\n")
+        register = "docs/cycle-state/cycle-decisions-20261009-1138.md"
+        (self.root / register).parent.mkdir(parents=True)
+
+        def entry(
+            number: int,
+            card: str,
+            retest: str = "`python3 -c 'print(1)'`",
+            question: str = "Admit its scope?",
+        ) -> str:
+            return (
+                f"| D-0{number} | decision-needed card `{card}` | {question} "
+                f"| parked | {retest} | open |\n"
+            )
+
+        rows = (
+            "| # | Gate / card ref | The exact question | Conservative default "
+            "held while unanswered | Re-test command | Status |\n"
+            "|---|---|---|---|---|---|\n"
+            + entry(2, f"{plan}#IMPL-2")
+            + entry(3, "docs/impl-guides/other.md#IMPL-2")
+            + entry(4, f"{plan}#IMPL-2", retest="none yet")
+            + entry(6, f"{plan}#IMPL-2", question=" ")
+            + entry(7, f"{plan}#IMPL-9")
+        )
+        (self.root / register).write_text(rows)
+        self.commit("guide and its decision register")
+        verification = "docs/impl-guides/guide-verify-report-20261009-1201.md"
+        state = {"stop_reason": None, "spent_rounds": 1, "round_bound": 5}
+
+        def replayed(call: Callable[[], Any]) -> Any:
+            with (
+                patch.object(
+                    round_close,
+                    "resume_machine",
+                    side_effect=lambda **_: (
+                        dirty_repair_machine(contract, plan),
+                        state,
+                    ),
+                ),
+                patch.object(evidence, "repair_feasibility", return_value=()),
+            ):
+                return call()
+
+        def preflight(*parked: str, cards: tuple[str, ...] = ("IMPL-1",)) -> Any:
+            return replayed(
+                lambda: evidence.repair_preflight(
+                    self.root,
+                    plan,
+                    verification,
+                    self.root / "ledger.md",
+                    None,
+                    cards,
+                    parked=parked,
+                )
+            )
+
+        admitted = preflight(f"{register}#D-02")
+        self.assertEqual(
+            (
+                admitted["launch_admitted"],
+                admitted["attempted_cards"],
+                admitted["parked_cards"],
+                admitted["inputs"]["parked"],
+            ),
+            (True, [f"{plan}#IMPL-1"], [f"{plan}#IMPL-2"], [f"{register}#D-02"]),
+        )
+        # A dispatch replays the admitted attempt with its parked entries.
+        context = Path(self.directory.name) / "attempt-context.json"
+        context.write_text(evidence.canonical_json(admitted))
+        self.assertEqual(
+            replayed(
+                lambda: evidence.repair_dispatch_context(
+                    self.root, plan, verification, None, ["IMPL-1"], context
+                )
+            ),
+            (),
+        )
+        context.write_text(
+            evidence.canonical_json(
+                {**admitted, "inputs": {**admitted["inputs"], "parked": "D-02"}}
+            )
+        )
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "attempt context has invalid parked entries"
+        ):
+            evidence.repair_dispatch_context(
+                self.root, plan, verification, None, ["IMPL-1"], context
+            )
+        # Without a parking entry the selection's own refusal stands unchanged,
+        # and a parked card is no longer part of the attempt.
+        with self.assertRaisesRegex(
+            contract.ScopeViolation, "^implementation attempt must equal"
+        ):
+            preflight()
+        with self.assertRaises(evidence.RoundEvidenceError) as refused:
+            preflight(f"{register}#D-02", cards=("IMPL-1", "IMPL-2"))
+        self.assertEqual(
+            str(refused.exception),
+            "implementation attempt must equal the repair selection; "
+            f"expected {[f'{plan}#IMPL-1']}, "
+            f"got {[f'{plan}#IMPL-1', f'{plan}#IMPL-2']}",
+        )
+        # Uncommitted, naming another card or carrying no question or re-test
+        # command, an entry parks nothing; the refusal names the omitted card.
+        (self.root / register).write_text(rows + entry(5, f"{plan}#IMPL-2"))
+        for reference, reason in (
+            (
+                f"{register}#D-05",
+                "no single entry D-05 is committed in a decision register at HEAD",
+            ),
+            (
+                "docs/cycle-state/later-decisions.md#D-01",
+                "no single entry D-01 is committed in a decision register at HEAD",
+            ),
+            (
+                "CLAUDE.md#D-02",
+                "no single entry D-02 is committed in a decision register at HEAD",
+            ),
+            (f"{register}#D-03", f"it names no single card of {plan}"),
+            (f"{register}#D-04", "it carries no re-test command"),
+            (f"{register}#D-06", "it carries no question"),
+            (f"{register}#D-07", f"{plan} has no IMPL-9"),
+        ):
+            with (
+                self.subTest(reference=reference),
+                self.assertRaises(evidence.RoundEvidenceError) as refused,
+            ):
+                preflight(reference)
+            self.assertEqual(
+                str(refused.exception),
+                "implementation attempt must equal the repair selection; "
+                f"expected {[f'{plan}#IMPL-1', f'{plan}#IMPL-2']}, "
+                f"got {[f'{plan}#IMPL-1']}; omitted and not parked: {plan}#IMPL-2; "
+                f"{reference} parks nothing: {reason}",
             )
 
     def two_commit_fixture(self) -> tuple[str, list[dict], str, str]:

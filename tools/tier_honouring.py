@@ -152,6 +152,10 @@ HALF_PAIR = "half-pair"
 OPERATOR_PAIR_REASON = "operator pair: "
 #: The launch calls a declaring launcher writes beside its declaration.
 LAUNCH_CALLS_FILENAME = "calls.json"
+#: The launch input `wave_driver.py prepare` writes beside its declaration. Its
+#: top-level `session_effort_override` records the session effort override that
+#: replaced every requested effort of the launch's Workflow agents.
+LAUNCH_INPUT_FILENAME = "launch-input.json"
 
 EXIT_OK = 0
 EXIT_MISMATCH = 1
@@ -471,14 +475,18 @@ def read_record(path: Path, runtime: str) -> LaunchRecord:
 
 
 def collect_record_paths(
-    *, directory: Path | None, explicit: Sequence[Path]
+    *,
+    directory: Path | None,
+    explicit: Sequence[Path],
+    kept: frozenset[str] = frozenset(),
 ) -> list[Path]:
     """Return the record files named, from explicit paths or one directory.
 
     Directory discovery keeps generic runtime ``.jsonl`` records while
-    excluding the launcher's sibling ``-events.jsonl`` stream.  Nothing is
-    discovered beyond the directory the caller named: there is no search for
-    which round a record belongs to.
+    excluding the launcher's sibling ``-events.jsonl`` stream and the *kept*
+    stage records a declared agent keeps beside its own (:func:`kept_records`).
+    Nothing is discovered beyond the directory the caller named: there is no
+    search for which round a record belongs to.
     """
 
     paths: list[Path] = []
@@ -495,6 +503,7 @@ def collect_record_paths(
                 for path in directory.iterdir()
                 if path.name.endswith(".jsonl")
                 and not path.name.endswith("-events.jsonl")
+                and path.name not in kept
             )
         )
     unique: list[Path] = []
@@ -592,8 +601,8 @@ def _effortless(model: str) -> bool:
     return advisory_model_takes_no_effort(model)
 
 
-def _honours(declared: DeclaredResolution, record: LaunchRecord) -> bool:
-    """The launched pair keeps the declared effort and meets the declared model.
+def _model_honoured(declared: DeclaredResolution, record: LaunchRecord) -> bool:
+    """The launched model meets the declared one.
 
     A declared model is its family minimum, read by the advisory column's one
     family/version reader: the same id or a newer release of its family agrees.
@@ -601,14 +610,38 @@ def _honours(declared: DeclaredResolution, record: LaunchRecord) -> bool:
 
     from tools.launch_preconditions import model_at_or_above
 
+    return record.model is not None and (
+        record.model == declared.model
+        if "model_evidence" in declared.entry
+        else model_at_or_above(record.model, declared.model)
+    )
+
+
+def _honours(declared: DeclaredResolution, record: LaunchRecord) -> bool:
+    """The launched pair keeps the declared effort and meets the declared model."""
+
+    return record.effort == declared.effort and _model_honoured(declared, record)
+
+
+def _uplift(
+    model: str,
+    declared_effort: str | None,
+    recorded_effort: str | None,
+    evidence: object,
+    override: str | None,
+) -> bool:
+    """A recorded session effort override explains a launch above its declared effort.
+
+    It must equal the recorded effort and sit at or above the declared one on the
+    model's own retained effort scale; one below the declaration explains nothing.
+    """
+
+    from tools.delegated_routing import effort_at_or_above
+
     return (
-        record.effort == declared.effort
-        and record.model is not None
-        and (
-            record.model == declared.model
-            if "model_evidence" in declared.entry
-            else model_at_or_above(record.model, declared.model)
-        )
+        override is not None
+        and recorded_effort == override
+        and effort_at_or_above(model, override, declared_effort, evidence)
     )
 
 
@@ -728,6 +761,107 @@ def find_declaration(
         if candidate.is_file():
             return read_declaration(candidate)
     return None
+
+
+def _stages(declared: DeclaredResolution) -> list[Mapping[str, Any]]:
+    """The delegated stages the declaration entry carries, each with its role."""
+
+    stages = declared.entry.get("workflow_stages")
+    return [
+        stage
+        for stage in (stages if isinstance(stages, list) else [])
+        if isinstance(stage, Mapping) and isinstance(stage.get("role"), str)
+    ]
+
+
+def kept_records(declaration: Declaration | None) -> frozenset[str]:
+    """Stage records each declared agent keeps beside its own launch record.
+
+    The launcher stage's record and each declared stage's are read with the
+    record they sit beside, never as a launch of their own.
+    """
+
+    from tools.delegated_routing import LAUNCHER_ROLE, stage_record
+
+    return frozenset(
+        stage_record(Path(declared.record), role).name
+        for declared in (declaration.agents if declaration is not None else ())
+        for role in {LAUNCHER_ROLE, *(str(s["role"]) for s in _stages(declared))}
+    )
+
+
+def _session_effort_override(declaration: Declaration | None) -> str | None:
+    """The `session_effort_override` the launch input beside the declaration records."""
+
+    if declaration is None or declaration.path is None:
+        return None
+    try:
+        payload = json.loads(
+            (declaration.path.parent / LAUNCH_INPUT_FILENAME).read_text(
+                encoding="utf-8"
+            )
+        )
+    except (OSError, RecursionError, ValueError):
+        return None
+    value = (
+        payload.get("session_effort_override") if isinstance(payload, Mapping) else None
+    )
+    return value if isinstance(value, str) and value else None
+
+
+def _stage_findings(
+    record: LaunchRecord, declared: DeclaredResolution, override: str | None
+) -> list[tuple[str, str]]:
+    """Compare each declared stage's kept record with that stage's declared pair.
+
+    A stage runs in the orchestrator's Workflow, so its record is read in the
+    orchestrator runtime's format. A stage whose record was not kept is not
+    compared; one kept but unreadable is a refusal, never agreement.
+    """
+
+    from tools.delegated_routing import stage_record
+
+    choice = declared.entry.get("executor_choice")
+    runtime = (
+        choice.get("orchestrator_runtime") if isinstance(choice, Mapping) else None
+    )
+    findings: list[tuple[str, str]] = []
+    for stage in _stages(declared):
+        path = stage_record(record.path, str(stage["role"]))
+        if not path.is_file():
+            continue
+        try:
+            if not isinstance(runtime, str):
+                raise TierHonouringError("no orchestrator runtime names its format")
+            launched = read_record(path, runtime)
+        except TierHonouringError as error:
+            findings.append((REFUSED, f"STAGE_RECORD_UNREADABLE: {path.name}: {error}"))
+            continue
+        model, effort = stage.get("model"), stage.get("effort")
+        if (launched.model, launched.effort) == (model, effort):
+            continue
+        if launched.model == model and _uplift(
+            str(model), effort, launched.effort, stage.get("model_evidence"), override
+        ):
+            findings.append(
+                (
+                    AGREE,
+                    f"{stage['role']} stage record {path.name}: effort "
+                    f"{launched.effort} above declared {effort}, explained by the "
+                    "launch input's session_effort_override",
+                )
+            )
+            continue
+        findings.append(
+            (
+                MISMATCH,
+                f"STAGE_PAIR_MISMATCH: {stage['role']} stage record {path.name} "
+                f"declared model={model} effort={effort}, recorded "
+                f"model={launched.model} effort={launched.effort}; the launch input's "
+                f"session_effort_override={override or 'none'} does not explain it",
+            )
+        )
+    return findings
 
 
 # ----------------------------------------------------------------------
@@ -1050,6 +1184,7 @@ def compare(
     refusals: list[str] = []
     calibrated: set[int] = set()
     directed: set[int] = set()
+    override = _session_effort_override(declaration)
 
     for record in records:
         agent, declared, binding_error = _bind(record, plan, declaration)
@@ -1132,14 +1267,33 @@ def compare(
                     f"{record.label}: declared resolution is not earlier than the "
                     "launch it describes"
                 )
-            elif not _honours(declared, record):
+            elif _honours(declared, record):
+                if row.verdict == UNASSIGNED:
+                    row.verdict = AGREE
+            elif _model_honoured(declared, record) and _uplift(
+                declared.model,
+                declared.effort,
+                record.effort,
+                declared.entry.get("model_evidence"),
+                override,
+            ):
+                notes.append(
+                    f"effort {record.effort} above declared {declared.effort}, "
+                    "explained by the launch input's session_effort_override"
+                )
+                if row.verdict == UNASSIGNED:
+                    row.verdict = AGREE
+            else:
                 row.verdict = MISMATCH
                 notes.append(
                     f"declared model={declared.model} effort={declared.effort}, "
                     f"launched model={record.model} effort={record.effort}"
                 )
-            elif row.verdict == UNASSIGNED:
-                row.verdict = AGREE
+                if override is not None and record.effort != declared.effort:
+                    notes.append(
+                        f"the launch input's session_effort_override={override} "
+                        f"does not explain launched effort={record.effort}"
+                    )
         elif row.assigned_tier is not None:
             row.verdict = AGREE
 
@@ -1199,6 +1353,15 @@ def compare(
                 row.notes = (*row.notes, refused)
                 row.verdict = REFUSED
                 refusals.append(refused)
+        for stage_verdict, stage_note in (
+            _stage_findings(record, declared, override) if declared is not None else []
+        ):
+            row.notes = (*row.notes, stage_note)
+            if stage_verdict == REFUSED:
+                row.verdict = REFUSED
+                refusals.append(f"{record.label}: {stage_note}")
+            elif stage_verdict == MISMATCH and row.verdict == AGREE:
+                row.verdict = MISMATCH
         rows.append(row)
         bound.append((record, declared, agent))
 
@@ -1429,7 +1592,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         plan = read_plan(guide)
         declaration = find_declaration(directory=args.records, explicit=args.resolution)
-        paths = collect_record_paths(directory=args.records, explicit=args.record)
+        paths = collect_record_paths(
+            directory=args.records,
+            explicit=args.record,
+            kept=kept_records(declaration),
+        )
         records = [
             read_record(path, _runtime_for(path, declaration, args.runtime))
             for path in paths

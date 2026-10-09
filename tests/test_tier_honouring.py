@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import tier_honouring as TIER  # noqa: E402
 from tools import launch_preconditions as launch  # noqa: E402
 from tools.protected_runtime_record import native_runtimes  # noqa: E402
+from tests.claude_model_fixture import evidence as model_evidence  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -147,6 +148,106 @@ def native_records(
         },
         assistant,
     ]
+
+
+#: The orchestrating session an executor act names; the launcher stage records it.
+DELEGATED_SESSION = "11111111-2222-4333-8444-555555555555"
+
+
+def delegated_round(
+    root: Path, records: Path, *, stages: list[dict[str, Any]] | None = None
+) -> Path:
+    """One agent launched as a top-level Codex thread under an approved executor act.
+
+    Writes the decision register, the declaration and its launch calls, and the
+    executor's own record, which names no session; returns the guide. No
+    launcher record is written.
+    """
+
+    from tools.delegated_routing import executor_choice_proof
+
+    guide = root / "guide.md"
+    guide.write_text(
+        guide_text(wave(1, agent_line("Agent 1", "IMPL-1", "standard"))),
+        encoding="utf-8",
+    )
+    register = root / "docs" / "cycle-state" / "decisions.md"
+    register.parent.mkdir(parents=True)
+    register.write_text(
+        "| Decision | Cycle invocation | Execution runtime | Delegation scope "
+        "| Reason | Operator | Status |\n|---|---|---|---|---|---|---|\n"
+        f"| E-01 | claude-code:{DELEGATED_SESSION} | codex | economy+standard "
+        "| Operator selects executor | Mateusz | approved |\n",
+        encoding="utf-8",
+    )
+    call = {
+        "agent": "Agent 1",
+        "record": str(records / "executor.jsonl"),
+        "runtime": "codex",
+        "orchestrator_runtime": "claude",
+        "executor_choice": "docs/cycle-state/decisions.md#E-01",
+        "cycle_invocation": f"claude-code:{DELEGATED_SESSION}",
+    }
+    (records / TIER.LAUNCH_CALLS_FILENAME).write_text(json.dumps([call]))
+    entry: dict[str, Any] = {
+        "agent": "Agent 1",
+        "record": "executor.jsonl",
+        "runtime": "codex",
+        "assigned_tier": "standard",
+        "start_profile": "default",
+        "declared_model": "model-a",
+        "declared_effort": "effort-1",
+        "executor_choice": executor_choice_proof(
+            guide=guide, tier="standard", call=call
+        ),
+    }
+    if stages is not None:
+        entry["workflow_stages"] = stages
+    (records / TIER.RESOLUTION_FILENAME).write_text(
+        json.dumps(
+            {
+                "schema": TIER.RESOLUTION_SCHEMA,
+                "guide": "guide.md",
+                "declared_at": "2026-09-04T09:00:00Z",
+                "agents": [entry],
+            }
+        )
+    )
+    (records / "executor.jsonl").write_text(
+        "".join(
+            json.dumps(row) + "\n"
+            for row in (
+                {
+                    "type": "session_meta",
+                    "timestamp": "2026-09-04T10:00:00Z",
+                    "payload": {"id": "thread-executor"},
+                },
+                {
+                    "type": "turn_context",
+                    "timestamp": "2026-09-04T10:00:00Z",
+                    "payload": {"model": "model-a", "effort": "effort-1"},
+                },
+            )
+        )
+    )
+    return guide
+
+
+def write_launcher(
+    records: Path,
+    session: str,
+    *,
+    model: str | None = "model-a",
+    effort: str | None = "effort-1",
+) -> Path:
+    """The launcher stage's own Workflow record, kept beside the executor's."""
+
+    path = records / "executor.launcher.jsonl"
+    rows = native_records(model=model, effort=effort)
+    for row in rows:
+        row["sessionId"] = session
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    return path
 
 
 class TierHonouringFixture(unittest.TestCase):
@@ -1553,6 +1654,63 @@ class DelegatedPreflightTests(unittest.TestCase):
                 ]
                 self.assertEqual(["initialize", "initialized", "model/list"], methods)
 
+    def test_the_executor_recheck_reads_the_launcher_record_session(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            records = root / "records"
+            records.mkdir()
+            guide = delegated_round(root, records)
+
+            def check() -> tuple[int, list[tuple[str, list[str]]]]:
+                out = io.StringIO()
+                with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                    status = TIER.main(
+                        ["check", "--guide", str(guide), "--records", str(records)]
+                        + ["--json"]
+                    )
+                rows = json.loads(out.getvalue())["rows"]
+                return status, [(row["verdict"], row["notes"]) for row in rows]
+
+            self.assertEqual(
+                check(),
+                (
+                    TIER.EXIT_REFUSED,
+                    [
+                        (
+                            TIER.REFUSED,
+                            [
+                                "EXECUTOR_CHOICE_INVALID: EXECUTOR_SESSION_UNREADABLE: "
+                                "executor.jsonl names no session and its launcher "
+                                "record executor.launcher.jsonl is absent"
+                            ],
+                        )
+                    ],
+                ),
+            )
+            # The launcher record is read with the executor record it sits
+            # beside, never as a launch of its own.
+            write_launcher(records, DELEGATED_SESSION)
+            self.assertEqual(check(), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
+            other = "99999999-8888-4777-8666-555555555555"
+            write_launcher(records, other)
+            self.assertEqual(
+                check(),
+                (
+                    TIER.EXIT_REFUSED,
+                    [
+                        (
+                            TIER.REFUSED,
+                            [
+                                "EXECUTOR_CHOICE_INVALID: EXECUTOR_INVOCATION_MISMATCH: "
+                                f"the launch record belongs to session claude:{other}, "
+                                f"not the act's claude-code:{DELEGATED_SESSION}; a new "
+                                "cycle invocation needs a new operator act"
+                            ],
+                        )
+                    ],
+                ),
+            )
+
     def test_comparison_does_not_claim_to_detect_unpinned_launches(self) -> None:
         import tools.tier_honouring as subject
 
@@ -1561,6 +1719,170 @@ class DelegatedPreflightTests(unittest.TestCase):
             "Historical native records alone cannot establish explicit pinning", doc
         )
         self.assertIn("actual launch arguments supply that evidence", doc)
+
+
+class DelegatedStageEffortTests(TierHonouringFixture):
+    """F-03: a session effort override replaced every requested effort unnoticed.
+
+    The subject is the catalogue's own effort scale, so, like
+    ``FamilyMinimumTests``, this class names a canonical identifier and the
+    efforts the catalogue lists for it; it maps no tier to any of them.
+    """
+
+    MODEL = "claude-haiku-5-5"
+
+    def reading(self, guide: Path) -> tuple[int, list[tuple[str, list[str]]]]:
+        status, out, _ = self.run_cli(
+            "check", "--guide", str(guide), "--records", str(self.records), "--json"
+        )
+        rows = json.loads(out)["rows"]
+        return status, [(row["verdict"], row["notes"]) for row in rows]
+
+    def override(self, value: str) -> None:
+        (self.records / TIER.LAUNCH_INPUT_FILENAME).write_text(
+            json.dumps(
+                {"schema": "wave-launch-input-v1", "session_effort_override": value}
+            )
+        )
+
+    def delegated(self, declared: str, recorded: str) -> Path:
+        guide = delegated_round(
+            self.root,
+            self.records,
+            stages=[
+                {
+                    "role": "launcher",
+                    "model": self.MODEL,
+                    "effort": declared,
+                    "model_evidence": model_evidence(),
+                },
+                {
+                    "role": "reviewer",
+                    "model": self.MODEL,
+                    "effort": declared,
+                    "model_evidence": model_evidence(),
+                },
+            ],
+        )
+        write_launcher(
+            self.records, DELEGATED_SESSION, model=self.MODEL, effort=recorded
+        )
+        return guide
+
+    def native(self, declared: str, recorded: str) -> Path:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "economy")))
+        entry = self.declared("Agent 1", "one", "economy", self.MODEL, declared)
+        # Fresh at the declaration's own instant, which `read_declaration` checks.
+        entry["model_evidence"] = model_evidence(
+            now=datetime(2026, 9, 4, 9, tzinfo=UTC).timestamp() * 1000
+        )
+        self.write_declaration([entry])
+        self.write_record("one", model=self.MODEL, effort=recorded)
+        return guide
+
+    def test_a_stage_transcript_at_another_effort_is_a_mismatch(self) -> None:
+        guide = self.delegated("low", "max")
+        mismatch = (
+            "STAGE_PAIR_MISMATCH: launcher stage record executor.launcher.jsonl "
+            f"declared model={self.MODEL} effort=low, recorded model={self.MODEL} "
+            "effort=max; the launch input's session_effort_override={} does not "
+            "explain it"
+        )
+        self.assertEqual(
+            self.reading(guide),
+            (TIER.EXIT_MISMATCH, [(TIER.MISMATCH, [mismatch.format("none")])]),
+        )
+        self.override("max")
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_OK,
+                [
+                    (
+                        TIER.AGREE,
+                        [
+                            "launcher stage record executor.launcher.jsonl: effort "
+                            "max above declared low, explained by the launch "
+                            "input's session_effort_override"
+                        ],
+                    )
+                ],
+            ),
+        )
+        # An override that is not the recorded effort explains nothing.
+        self.override("xhigh")
+        self.assertEqual(
+            self.reading(guide),
+            (TIER.EXIT_MISMATCH, [(TIER.MISMATCH, [mismatch.format("xhigh")])]),
+        )
+        # A stage that ran at its declared pair needs no explanation at all.
+        write_launcher(self.records, DELEGATED_SESSION, model=self.MODEL, effort="low")
+        self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
+
+    def test_a_native_writer_above_its_declared_effort_needs_a_recorded_override(
+        self,
+    ) -> None:
+        guide = self.native("low", "max")
+        declared = (
+            f"declared model={self.MODEL} effort=low, launched model={self.MODEL} "
+            "effort=max"
+        )
+        self.assertEqual(
+            self.reading(guide), (TIER.EXIT_MISMATCH, [(TIER.MISMATCH, [declared])])
+        )
+        self.override("max")
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_OK,
+                [
+                    (
+                        TIER.AGREE,
+                        [
+                            "effort max above declared low, explained by the "
+                            "launch input's session_effort_override"
+                        ],
+                    )
+                ],
+            ),
+        )
+
+    def test_an_effort_below_the_declaration_is_never_explained(self) -> None:
+        guide = self.native("max", "low")
+        self.override("low")
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_MISMATCH,
+                [
+                    (
+                        TIER.MISMATCH,
+                        [
+                            f"declared model={self.MODEL} effort=max, launched "
+                            f"model={self.MODEL} effort=low",
+                            "the launch input's session_effort_override=low does "
+                            "not explain launched effort=low",
+                        ],
+                    )
+                ],
+            ),
+        )
+        self.records.joinpath("one.jsonl").unlink()
+        self.records.joinpath(TIER.RESOLUTION_FILENAME).unlink()
+        guide = self.delegated("max", "low")
+        self.assertEqual(
+            self.reading(guide)[1][0][0], TIER.MISMATCH, "a stage below its effort"
+        )
+        # A kept stage record that cannot be read is a refusal, never agreement.
+        self.records.joinpath("executor.reviewer.jsonl").write_text("not json\n")
+        status, rows = self.reading(guide)
+        self.assertEqual((status, rows[0][0]), (TIER.EXIT_REFUSED, TIER.REFUSED))
+        self.assertTrue(
+            rows[0][1][-1].startswith(
+                "STAGE_RECORD_UNREADABLE: executor.reviewer.jsonl: "
+            ),
+            rows[0][1],
+        )
 
 
 if __name__ == "__main__":  # pragma: no cover - direct invocation

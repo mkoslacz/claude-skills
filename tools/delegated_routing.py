@@ -116,6 +116,19 @@ def decision(guide: Path, reference: str) -> dict[str, str]:
     return row
 
 
+#: The Claude Workflow stage that starts a delegated executor; its own record is
+#: the dispatching session's proof for a top-level Codex thread.
+LAUNCHER_ROLE = "launcher"
+
+
+def stage_record(record: Path, role: str) -> Path:
+    """A delegated stage's own Workflow record, kept beside the executor *record*.
+
+    It sits in the same records directory as `<record stem>.<role>.jsonl`.
+    """
+    return record.with_name(f"{record.stem}.{role}.jsonl")
+
+
 def launch_session(record: Path) -> tuple[str, str] | None:
     """The `(runtime family, session)` a native launch record names, or ``None``.
 
@@ -141,6 +154,22 @@ def launch_session(record: Path) -> tuple[str, str] | None:
             f"EXECUTOR_SESSION_UNREADABLE: {record.name} names no single session: {error}"
         ) from error
     return ("codex", parent) if parent else None
+
+
+def _launcher_session(record: Path) -> tuple[str, str]:
+    """The session the launcher stage's own record names for a top-level thread."""
+    launcher = stage_record(record, LAUNCHER_ROLE)
+    if not launcher.is_file():
+        raise RoutingRefusal(
+            f"EXECUTOR_SESSION_UNREADABLE: {record.name} names no session and its "
+            f"launcher record {launcher.name} is absent"
+        )
+    session = launch_session(launcher)
+    if session is None:
+        raise RoutingRefusal(
+            f"EXECUTOR_SESSION_UNREADABLE: launcher record {launcher.name} names no session"
+        )
+    return session
 
 
 def _act_session(cell: str, host: str) -> tuple[str, str]:
@@ -175,8 +204,11 @@ def executor_choice_proof(
 
     Invocation identity comes from dispatch input, never from the row or package,
     and *record*, the launch's native record once it exists, decides the session
-    whatever invocation the dispatch passes. Legacy calls without a host
-    declaration retain their native-runtime semantics.
+    whatever invocation the dispatch passes. A cross-runtime record naming no
+    session (a top-level Codex thread) is read through its launcher stage's own
+    record; one whose session cannot be read is refused, never bound by the
+    invocation string. Legacy calls without a host declaration retain their
+    native-runtime semantics.
     """
     from tools.round_evidence import registered_runtime
 
@@ -207,6 +239,8 @@ def executor_choice_proof(
             "EXECUTOR_INVOCATION_MISMATCH: a new cycle invocation needs a new operator act"
         )
     launched = launch_session(record) if record is not None else None
+    if record is not None and launched is None and cross_runtime:
+        launched = _launcher_session(record)
     if launched is not None and launched != act:
         raise RoutingRefusal(
             f"EXECUTOR_INVOCATION_MISMATCH: the launch record belongs to session "
@@ -534,3 +568,27 @@ def validate_request(
             "session pins and artifact prose grant no override"
         )
     return proof
+
+
+def effort_at_or_above(
+    model: str, effort: object, minimum: object, evidence: object
+) -> bool:
+    """Whether *effort* is *minimum* or stronger on *model*'s retained effort scale.
+
+    The scale is the order a retained catalogue cache lists *model*'s efforts in,
+    weakest first. Probe evidence records no order, so it proves no strength;
+    unreadable evidence or an effort the scale omits proves nothing either.
+    """
+    from tools import claude_models
+
+    if not isinstance(evidence, Mapping) or evidence.get("kind") != "cache":
+        return False
+    try:
+        scale = claude_models.models(evidence).get(model, ())
+    except ValueError:
+        return False
+    return (
+        effort in scale
+        and minimum in scale
+        and scale.index(effort) >= scale.index(minimum)
+    )
