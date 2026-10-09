@@ -106,7 +106,6 @@ LAUNCH_SCRIPT_LIMIT_BYTES = 524288
 #: parses, and the tool that is handed the canonical model ID.
 LAUNCH_RUNTIME = "claude-code"
 LAUNCH_TOOL = "Workflow.agent"
-LAUNCH_ISOLATION = "worktree"
 
 #: The dated advisory calibration table in the runtime contract is the one place
 #: naming a vendor model, and this driver reads its Claude column rather than
@@ -211,6 +210,57 @@ def _directory_bytes(path: Path) -> int:
         if entry.is_file() and not entry.is_symlink():
             total += entry.stat().st_size
     return total
+
+
+def _worktree_name(agent: WaveAgent) -> str:
+    """The stable run-local worktree directory for one plan workstream."""
+
+    name = re.sub(r"[^A-Za-z0-9_.-]+", "-", agent.workstream).strip("-.")
+    return name or _agent_slug(1, agent)
+
+
+def _provision_worktree(root: Path, destination: Path, base: str) -> None:
+    """Create one clean detached checkout at the exact launch base."""
+
+    if destination.exists():
+        registered = next(
+            (
+                entry
+                for entry in _worktree_entries(root)
+                if entry.get("worktree")
+                and Path(entry["worktree"]).resolve() == destination.resolve()
+            ),
+            None,
+        )
+        if (
+            not destination.is_symlink()
+            and registered is not None
+            and "locked" not in registered
+            and _git(destination, "rev-parse", "HEAD") == base
+            and not _git(destination, "status", "--porcelain")
+        ):
+            return
+        raise WaveDriverError(
+            f"WAVE_DRIVER_WORKTREE_EXISTS: {destination} already exists"
+        )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run(
+        ["git", "worktree", "add", "--detach", str(destination), base],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_WORKTREE: git worktree add refused: {result.stderr.strip()}"
+        )
+    head = _git(destination, "rev-parse", "HEAD")
+    status = _git(destination, "status", "--porcelain")
+    if head != base or status:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_WORKTREE: {destination} is not clean at {base}"
+        )
 
 
 # --- the guide ------------------------------------------------------------------------
@@ -733,8 +783,17 @@ def validate_writer_call(
             return
         if (
             not isinstance(arguments, dict)
-            or set(arguments) != {"model", "effort", "isolation", "prompt"}
+            or set(arguments)
+            != (
+                {"model", "effort", "cwd", "prompt"}
+                if call.get("worktree")
+                else {"model", "effort", "isolation", "prompt"}
+            )
             or arguments["prompt"] != wrapper
+            or (
+                call.get("worktree") is not None
+                and arguments.get("cwd") != call.get("worktree")
+            )
         ):
             raise WaveDriverError(
                 "WRITER_TEST_SCOPE: native launch must use the exact generated prompt, without a suffix"
@@ -956,6 +1015,7 @@ def render_launch_script(
             "prompt": agent["prompt"],
             "model": agent["model"],
             "modelEvidenceExpiresAt": claude_models.expires_at(agent["model_evidence"]),
+            **({"cwd": agent["worktree"]} if agent.get("worktree") else {}),
             **({"effort": agent["effort"]} if agent["effort"] is not None else {}),
         }
         for agent in agents
@@ -992,7 +1052,7 @@ def render_launch_script(
         + "      label: entry.label,\n"
         + "      model: entry.model,\n"
         + '      ...("effort" in entry ? { effort: entry.effort } : {}),\n'
-        + f'      isolation: "{LAUNCH_ISOLATION}",\n'
+        + "      cwd: entry.cwd,\n"
         + "    });\n"
         + "  }),\n"
         + ");\n"
@@ -1234,6 +1294,8 @@ def prepare(
     )
     rendered: list[dict[str, Any]] = []
     calls: list[dict[str, Any]] = []
+    worktree_root = run_dir / "worktrees"
+    seen_worktrees: set[Path] = set()
     for index, agent in enumerate(agents, start=1):
         slug = _agent_slug(index, agent)
         brief_path = briefs / f"{slug}.brief.txt"
@@ -1242,6 +1304,15 @@ def prepare(
         writer_checks.ledger_path(brief_path.resolve(), agent.plan.name).unlink(
             missing_ok=True
         )
+        worktree = None
+        if native is None and agent.plan.name not in delegated:
+            worktree = (worktree_root / _worktree_name(agent)).resolve()
+            if worktree in seen_worktrees:
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_WORKTREE: duplicate workstream {agent.workstream!r}"
+                )
+            seen_worktrees.add(worktree)
+            _provision_worktree(root, worktree, base)
         brief_path.write_text(
             render_brief(
                 guide_path=guide_path.resolve(),
@@ -1313,6 +1384,7 @@ def prepare(
                 "effort": effort,
                 "model_evidence": model_evidence,
                 "record": str(record),
+                **({"worktree": str(worktree)} if worktree is not None else {}),
             }
         )
         calls.append(
@@ -1326,10 +1398,11 @@ def prepare(
                 ),
                 "execution_budget": execution_budget,
                 "record": str(record),
+                **({"worktree": str(worktree)} if worktree is not None else {}),
                 "arguments": {
                     "model": model,
                     "effort": effort,
-                    "isolation": LAUNCH_ISOLATION,
+                    **({"cwd": str(worktree)} if worktree is not None else {}),
                     "prompt": prompt,
                 },
                 "writer_dispatch": writer_dispatch(agent, brief_path, base, decided),
@@ -1515,6 +1588,223 @@ def prepare(
     }
 
 
+# --- workflow record retention ---------------------------------------------------------
+
+
+def _jsonl_rows(path: Path) -> list[dict[str, Any]]:
+    try:
+        return [
+            row
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+            for row in [json.loads(line)]
+            if isinstance(row, dict)
+        ]
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_RETAIN: unreadable {path}: {error}"
+        ) from error
+
+
+def _workflow_text(value: object) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "\n".join(
+            str(block["text"])
+            for block in value
+            if isinstance(block, Mapping)
+            and block.get("type") == "text"
+            and isinstance(block.get("text"), str)
+        )
+    return ""
+
+
+def _workflow_agent_id(row: Mapping[str, Any]) -> str | None:
+    for key in ("agentId", "agent_id"):
+        value = row.get(key)
+        if isinstance(value, str) and value:
+            return value
+    for key in ("result", "data", "payload"):
+        nested = row.get(key)
+        if isinstance(nested, Mapping):
+            value = _workflow_agent_id(nested)
+            if value is not None:
+                return value
+    return None
+
+
+def _workflow_result_ids(path: Path) -> dict[str, int]:
+    events: dict[str, int] = {}
+    for row in _jsonl_rows(path):
+        kind = row.get("type", row.get("event"))
+        if kind != "result":
+            continue
+        identity = _workflow_agent_id(row)
+        if identity is not None:
+            events[identity] = events.get(identity, 0) + 1
+    return events
+
+
+def _workflow_transcript_complete(rows: Sequence[Mapping[str, Any]]) -> bool:
+    if not rows or rows[-1].get("type") != "assistant":
+        return False
+    message = rows[-1].get("message")
+    if not isinstance(message, Mapping) or message.get("stop_reason") == "tool_use":
+        return False
+    content = message.get("content")
+    return isinstance(content, list) and any(
+        isinstance(block, Mapping) and block.get("type") == "text" for block in content
+    )
+
+
+def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]:
+    """Retain exactly the completed Workflow transcript for each generated prompt."""
+
+    run_dir, workflow_dir = run_dir.resolve(), workflow_dir.resolve()
+    try:
+        launch = json.loads((run_dir / LAUNCH_INPUT_NAME).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_RETAIN: launch artifacts are unreadable: {error}"
+        ) from error
+    if not isinstance(launch, Mapping):
+        raise WaveDriverError("WAVE_DRIVER_RETAIN: malformed launch artifacts")
+    calls_path = Path(str(launch.get("calls", run_dir / CALLS_NAME)))
+    try:
+        calls = json.loads(calls_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_RETAIN: launch artifacts are unreadable: {error}"
+        ) from error
+    if not isinstance(calls, list):
+        raise WaveDriverError("WAVE_DRIVER_RETAIN: malformed launch artifacts")
+    journal = workflow_dir / "journal.jsonl"
+    results = _workflow_result_ids(journal)
+    transcript_paths = sorted(workflow_dir.rglob("agent-*.jsonl"), key=str)
+    transcripts: dict[
+        str, list[tuple[Path, bytes, bytes, list[dict[str, Any]], str]]
+    ] = {}
+    for path in transcript_paths:
+        identity_match = re.fullmatch(r"agent-(.+)\.jsonl", path.name)
+        if identity_match is None:
+            continue
+        identity = identity_match.group(1)
+        raw = path.read_bytes()
+        rows = _jsonl_rows(path)
+        first_user = next((row for row in rows if row.get("type") == "user"), None)
+        message = first_user.get("message") if isinstance(first_user, Mapping) else None
+        first_text = (
+            _workflow_text(message.get("content"))
+            if isinstance(message, Mapping)
+            else ""
+        )
+        meta = path.with_suffix(".meta.json")
+        if not meta.is_file():
+            appended_meta = Path(str(path) + ".meta.json")
+            meta = appended_meta if appended_meta.is_file() else meta
+        if not meta.is_file():
+            continue
+        meta_bytes = meta.read_bytes()
+        transcripts.setdefault(identity, []).append(
+            (path, raw, meta_bytes, rows, first_text)
+        )
+
+    from tools.delegated_routing import stage_record
+
+    expected: list[tuple[str, str, Path, str]] = []
+    for call in calls:
+        if not isinstance(call, Mapping):
+            raise WaveDriverError("WAVE_DRIVER_RETAIN: a declared call is malformed")
+        executor = call.get("workflow_executor")
+        record = Path(str(call["record"]))
+        if isinstance(executor, str):
+            stages = call.get("workflow_stages")
+            if not isinstance(stages, list):
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_RETAIN: delegated call {call.get('agent')} has no stages"
+                )
+            for stage in stages:
+                if not isinstance(stage, Mapping) or not all(
+                    isinstance(stage.get(key), str) for key in ("role", "prompt")
+                ):
+                    raise WaveDriverError(
+                        "WAVE_DRIVER_RETAIN: malformed delegated stage"
+                    )
+                role = str(stage["role"])
+                target = stage_record(record, role)
+                expected.append(
+                    (str(call["agent"]), role, target, str(stage["prompt"]))
+                )
+        else:
+            arguments = call.get("arguments")
+            prompt = arguments.get("prompt") if isinstance(arguments, Mapping) else None
+            if not isinstance(prompt, str):
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_RETAIN: {call.get('agent')} has no generated Workflow prompt"
+                )
+            expected.append((str(call["agent"]), "writer", record, prompt))
+
+    selected: list[tuple[Path, bytes, bytes, Path, str]] = []
+    matched_digests: dict[str, str] = {}
+    for agent, role, target, prompt in expected:
+        digest_match = re.search(r"SHA-256 is ([0-9a-f]{64})", prompt)
+        if digest_match is None:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RETAIN: generated prompt for {agent}/{role} has no brief digest"
+            )
+        digest = digest_match.group(1)
+        matches = [
+            transcript
+            for identity, copies in transcripts.items()
+            if results.get(identity) == 1
+            for transcript in copies
+            if transcript[4] == prompt and _workflow_transcript_complete(transcript[3])
+        ]
+        if len(matches) != 1:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RETAIN: {agent}/{role} needs exactly one completed "
+                f"transcript for brief {digest}; found {len(matches)}"
+            )
+        source, raw, meta_bytes, _rows, _text = matches[0]
+        prior = matched_digests.get(digest)
+        if prior is not None:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RETAIN: brief digest {digest} matches both {prior} and {agent}/{role}"
+            )
+        matched_digests[digest] = f"{agent}/{role}"
+        selected.append((source, raw, meta_bytes, target, f"{agent}/{role}"))
+
+    destinations = [
+        destination
+        for _source, _raw, _meta, target, _owner in selected
+        for destination in (target, target.with_suffix(".meta.json"))
+    ]
+    if len(destinations) != len(set(destinations)):
+        raise WaveDriverError(
+            "WAVE_DRIVER_RETAIN: two retained transcripts share a record path"
+        )
+    occupied = [str(path) for path in destinations if path.exists()]
+    if occupied:
+        raise WaveDriverError(
+            "WAVE_DRIVER_RETAIN: refusing to overwrite declared records: "
+            + ", ".join(occupied)
+        )
+    for _source, raw, meta_bytes, target, _owner in selected:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
+        target.with_suffix(".meta.json").write_bytes(meta_bytes)
+    return {
+        "command": "retain",
+        "run_dir": str(run_dir),
+        "workflow_dir": str(workflow_dir),
+        "retained": [
+            {"owner": owner, "source": str(source), "record": str(target)}
+            for source, _raw, _meta, target, owner in selected
+        ],
+    }
+
+
 # --- close ----------------------------------------------------------------------------
 
 
@@ -1543,7 +1833,12 @@ class StepResult:
 
 
 def reclaim_worktrees(
-    *, root: Path, worktrees: Path, integration_head: str
+    *,
+    root: Path,
+    worktrees: Path,
+    integration_head: str,
+    candidates: Sequence[Path] | None = None,
+    run_id: str = "wave",
 ) -> dict[str, Any]:
     """Reclaim the finished wave's harness worktrees, after integration only.
 
@@ -1561,14 +1856,52 @@ def reclaim_worktrees(
     removed: list[dict[str, Any]] = []
     kept: list[dict[str, str]] = []
     reclaimed = 0
-    for entry in _worktree_entries(root):
+    entries = _worktree_entries(root)
+    if candidates is None:
+        selected = [
+            entry
+            for entry in entries
+            if entry.get("worktree")
+            and Path(entry["worktree"]).resolve() != root
+            and Path(entry["worktree"]).resolve().is_relative_to(worktrees)
+        ]
+        missing: list[Path] = []
+    else:
+        by_path = {
+            Path(entry["worktree"]).resolve(): entry
+            for entry in entries
+            if entry.get("worktree")
+        }
+        selected = []
+        missing = []
+        for candidate in sorted({path.resolve() for path in candidates}, key=str):
+            entry = by_path.get(candidate)
+            if entry is None:
+                missing.append(candidate)
+            else:
+                selected.append(entry)
+    kept.extend(
+        [
+            {"worktree": str(path), "reason": "not registered as a Git worktree"}
+            for path in missing
+        ]
+    )
+    for entry in selected:
         raw = entry.get("worktree")
         if not raw:
             continue
         path = Path(raw).resolve()
-        if path == root or not path.is_relative_to(worktrees):
+        if path == root:
             continue
         identity = str(path)
+        if not path.is_relative_to(worktrees):
+            kept.append(
+                {
+                    "worktree": identity,
+                    "reason": "outside the declared run worktree root",
+                }
+            )
+            continue
         if not path.exists():
             kept.append({"worktree": identity, "reason": "path does not exist"})
             continue
@@ -1590,6 +1923,45 @@ def reclaim_worktrees(
                 }
             )
             continue
+        reachable = _git(
+            root,
+            "for-each-ref",
+            "--contains",
+            commit,
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/tags",
+        )
+        if not reachable:
+            tag_part = re.sub(r"[^A-Za-z0-9_.-]+", "-", f"{run_id}-{path.name}")
+            tag = f"impl-save/{tag_part}-{commit[:12]}"
+            try:
+                _git(root, "tag", tag, commit)
+            except WaveDriverError as error:
+                kept.append(
+                    {
+                        "worktree": identity,
+                        "reason": f"cannot preserve unreachable HEAD: {error}",
+                    }
+                )
+                continue
+            reachable = _git(
+                root,
+                "for-each-ref",
+                "--contains",
+                commit,
+                "--format=%(refname)",
+                "refs/heads",
+                "refs/tags",
+            )
+            if not reachable:
+                kept.append(
+                    {
+                        "worktree": identity,
+                        "reason": f"HEAD {commit} remains unreachable after tagging",
+                    }
+                )
+                continue
         size = _directory_bytes(path)
         _git(root, "worktree", "remove", identity)
         reclaimed += size
@@ -1602,6 +1974,48 @@ def reclaim_worktrees(
         "reclaimed_bytes": reclaimed,
         "kept": kept,
     }
+
+
+def _run_worktree_paths(run_dir: Path, launch_input: Mapping[str, Any]) -> list[Path]:
+    """Derive this run's worktrees from its calls, executor specs and records."""
+
+    run_dir = run_dir.resolve()
+    paths: set[Path] = set()
+    calls_path = Path(str(launch_input.get("calls", run_dir / CALLS_NAME)))
+    try:
+        calls = json.loads(calls_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        calls = []
+    if isinstance(calls, list):
+        for call in calls:
+            if not isinstance(call, Mapping):
+                continue
+            direct = call.get("worktree")
+            if isinstance(direct, str):
+                paths.add(Path(direct).resolve())
+            executor = call.get("workflow_executor")
+            if isinstance(executor, str):
+                try:
+                    spec = json.loads(Path(executor).read_text(encoding="utf-8"))
+                    candidate = Path(spec["worktree"]).resolve()
+                except (OSError, json.JSONDecodeError, KeyError, TypeError):
+                    continue
+                paths.add(candidate)
+            record = call.get("record")
+            if isinstance(record, str):
+                meta = Path(record).with_suffix(".meta.json")
+                try:
+                    sidecar = json.loads(meta.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                candidate_value = (
+                    sidecar.get("worktreePath")
+                    if isinstance(sidecar, Mapping)
+                    else None
+                )
+                if isinstance(candidate_value, str):
+                    paths.add(Path(candidate_value).resolve())
+    return sorted(paths, key=str)
 
 
 @dataclass(frozen=True)
@@ -1671,7 +2085,7 @@ def close(
         write_close_record(run_dir, delegated_receipts)
     base = str(declared["base"])
     guide = str(declared["guide"])
-    worktrees = inputs.worktrees or root / ".claude" / "worktrees"
+    worktrees = run_dir / "worktrees"
     records = inputs.records or run_dir / RECORDS_DIRNAME
     cards = inputs.cards or tuple(declared.get("cards") or ())
     verification = declared.get("verification")
@@ -1852,8 +2266,13 @@ def close(
             if integration_head is None:
                 step = deferred(name, "integration did not run, so nothing is proven")
             else:
+                candidates = _run_worktree_paths(run_dir, declared)
                 reclamation = reclaim_worktrees(
-                    root=root, worktrees=worktrees, integration_head=integration_head
+                    root=root,
+                    worktrees=worktrees,
+                    integration_head=integration_head,
+                    candidates=candidates,
+                    run_id=run_id,
                 )
                 detail = (
                     f"{reclamation['reclaimed_count']} worktree(s), "
@@ -2135,6 +2554,10 @@ def _parser() -> argparse.ArgumentParser:
     closing.add_argument(
         "--integration-repair", action="append", default=[], metavar="PATH=REASON"
     )
+    retention = commands.add_parser("retain")
+    retention.add_argument("run_id")
+    retention.add_argument("--records-root", type=Path, default=_default_records_root())
+    retention.add_argument("--workflow-dir", type=Path, required=True)
     return parser
 
 
@@ -2266,6 +2689,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sys.stdout.write("\n")
             else:
                 print(result["launch_input"])
+            return 0
+        if args.command == "retain":
+            result = retain_workflow_records(
+                args.records_root / args.run_id, args.workflow_dir
+            )
+            json.dump(result, sys.stdout, indent=2, sort_keys=True)
+            sys.stdout.write("\n")
             return 0
         selected_cards = tuple(
             card.strip()

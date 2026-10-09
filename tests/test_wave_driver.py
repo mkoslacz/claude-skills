@@ -897,12 +897,17 @@ class PrepareRendersOneBriefPerAgentTests(GitFixture):
         )
 
     def test_prepare_launches_nothing(self) -> None:
-        """The call belongs to the host harness: no worktree, no agent, no commit."""
+        """The call belongs to the host harness; prepare only provisions clean worktrees."""
 
         before = git(self.root, "worktree", "list", "--porcelain")
         record = self.prepare()
         self.assertFalse(record["launched"])
-        self.assertEqual(before, git(self.root, "worktree", "list", "--porcelain"))
+        after = git(self.root, "worktree", "list", "--porcelain")
+        self.assertNotEqual(before, after)
+        for agent in record["agents"]:
+            worktree = Path(agent["worktree"])
+            self.assertEqual(git(worktree, "rev-parse", "HEAD"), self.base)
+            self.assertEqual(git(worktree, "status", "--porcelain"), "")
         self.assertEqual("M  execution.md", git(self.root, "status", "--porcelain"))
         self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD"))
 
@@ -982,6 +987,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 "launch.workflow.js",
                 "records",
                 "tier-resolution.json",
+                "worktrees",
             ],
         )
         declared = json.loads(
@@ -1022,6 +1028,9 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             self.assertEqual(
                 call["launcher"]["model_passed_to_the_harness"], agent["model"]
             )
+            self.assertIn("worktree", call)
+            self.assertEqual(call["arguments"]["cwd"], call["worktree"])
+            self.assertNotIn("isolation", call["arguments"])
 
     def test_the_pair_is_read_from_the_contracts_own_advisory_table(self) -> None:
         """No second matrix: the tier and profile resolve through the contract."""
@@ -1115,7 +1124,8 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
         self.assertNotIn("## Your cards", script)
         self.assertNotIn("### IMPL-1:", script)
         self.assertIn("export const meta", script)
-        self.assertIn(f'isolation: "{subject.LAUNCH_ISOLATION}"', script)
+        self.assertIn("cwd: entry.cwd", script)
+        self.assertIn("cwd: entry.cwd", script)
 
     def test_briefs_far_over_the_limit_still_compose_a_small_script(self) -> None:
         """`F-42`: a brief is a file the agent reads, so its weight never lands here."""
@@ -1202,6 +1212,163 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
         self.assertEqual(2, code)
         self.assertIn("execution plan lists no agents", err)
         self.assertFalse((self.run_dir("run-decoy") / "calls.json").exists())
+
+
+class NativeWriterWorktreeProvisioningTests(GitFixture):
+    """IMPL-10: prepare owns each Workflow writer's exact-base workspace."""
+
+    def test_prepare_provisions_each_native_writer_worktree_at_the_exact_base(
+        self,
+    ) -> None:
+        record = self.prepare()
+        calls = json.loads(Path(record["calls"]).read_text(encoding="utf-8"))
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            worktree = Path(call["worktree"])
+            self.assertEqual(
+                worktree.parent, (self.records_root / "run-1" / "worktrees").resolve()
+            )
+            self.assertIn(worktree.name, {"A", "B"})
+            self.assertEqual(git(worktree, "rev-parse", "HEAD"), self.base)
+            self.assertEqual(git(worktree, "status", "--porcelain"), "")
+
+    def test_the_native_launch_hands_each_writer_its_provisioned_worktree_without_harness_isolation(
+        self,
+    ) -> None:
+        record = self.prepare()
+        calls = json.loads(Path(record["calls"]).read_text(encoding="utf-8"))
+        script = Path(record["launch_script"]).read_text(encoding="utf-8")
+        for call in calls:
+            self.assertEqual(call["arguments"]["cwd"], call["worktree"])
+            self.assertNotIn("isolation", call["arguments"])
+        self.assertIn("cwd: entry.cwd", script)
+        self.assertNotIn('isolation: "worktree",', script)
+
+
+class NativeRecordRetentionTests(GitFixture):
+    """IMPL-10: retain Workflow transcripts by the exact generated prompt."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.launch = self.prepare()
+        self.run_dir = Path(self.launch["run_dir"])
+        self.workflow = self.directory / "workflow"
+        self.workflow.mkdir()
+        self.calls = json.loads(Path(self.launch["calls"]).read_text(encoding="utf-8"))
+
+    def transcript(self, identity: str, prompt: str) -> tuple[Path, bytes, bytes]:
+        path = self.workflow / f"agent-{identity}.jsonl"
+        raw = (
+            json.dumps({"type": "user", "message": {"content": prompt}})
+            + "\n"
+            + json.dumps(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [{"type": "text", "text": "completed"}],
+                        "stop_reason": "end_turn",
+                    },
+                }
+            )
+            + "\n"
+        ).encode()
+        meta = json.dumps({"worktreePath": "unused"}).encode()
+        path.write_bytes(raw)
+        path.with_suffix(".meta.json").write_bytes(meta)
+        return path, raw, meta
+
+    def result_event(self, identity: str) -> str:
+        return json.dumps({"type": "result", "agentId": identity})
+
+    def test_retain_copies_each_workflow_transcript_to_its_declared_record_by_brief_digest(
+        self,
+    ) -> None:
+        sources = []
+        events = []
+        for index, call in enumerate(self.calls, start=1):
+            identity = f"worker-{index}"
+            source, raw, meta = self.transcript(identity, call["arguments"]["prompt"])
+            sources.append((source, raw, meta, Path(call["record"])))
+            events.append(self.result_event(identity))
+        (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
+
+        result = subject.retain_workflow_records(self.run_dir, self.workflow)
+
+        self.assertEqual(2, len(result["retained"]))
+        for source, raw, meta, target in sources:
+            self.assertEqual(target.read_bytes(), raw)
+            self.assertEqual(target.with_suffix(".meta.json").read_bytes(), meta)
+            self.assertNotEqual(source, target)
+
+    def test_retain_refuses_an_absent_or_ambiguous_transcript_and_writes_nothing(
+        self,
+    ) -> None:
+        (self.workflow / "journal.jsonl").write_text(
+            self.result_event("missing") + "\n"
+        )
+        with self.assertRaisesRegex(subject.WaveDriverError, "found 0"):
+            subject.retain_workflow_records(self.run_dir, self.workflow)
+        first = self.calls[0]
+        self.transcript("duplicate-a", first["arguments"]["prompt"])
+        self.transcript("duplicate-b", first["arguments"]["prompt"])
+        (self.workflow / "journal.jsonl").write_text(
+            self.result_event("duplicate-a")
+            + "\n"
+            + self.result_event("duplicate-b")
+            + "\n"
+        )
+        with self.assertRaisesRegex(subject.WaveDriverError, "found 2"):
+            subject.retain_workflow_records(self.run_dir, self.workflow)
+        self.assertFalse(Path(first["record"]).exists())
+        self.assertFalse(Path(self.calls[1]["record"]).exists())
+
+    def test_retain_writes_the_delegated_launcher_to_its_stage_record_path(
+        self,
+    ) -> None:
+        from tools.delegated_routing import LAUNCHER_ROLE, stage_record
+
+        call = self.calls[0]
+        call["workflow_executor"] = str(self.run_dir / "executor.json")
+        roles = (LAUNCHER_ROLE, "integrator", "reviewer", "fix")
+        stage_prompts = []
+        for role in roles:
+            brief = self.run_dir / f"{role}.brief.txt"
+            brief.write_text(f"brief for {role}")
+            digest = hashlib.sha256(brief.read_bytes()).hexdigest()
+            stage_prompts.append(
+                {
+                    "role": role,
+                    "prompt": f"Read {brief} in full. Verify its SHA-256 is {digest};",
+                }
+            )
+        call["workflow_stages"] = stage_prompts
+        Path(self.launch["calls"]).write_text(json.dumps(self.calls))
+        events = []
+        launcher_source: Path | None = None
+        launcher_bytes = b""
+        for index, stage in enumerate(stage_prompts, start=1):
+            identity = f"stage-{index}"
+            source, raw, _meta = self.transcript(identity, stage["prompt"])
+            if stage["role"] == LAUNCHER_ROLE:
+                launcher_source, launcher_bytes = source, raw
+            events.append(self.result_event(identity))
+        second = self.calls[1]
+        second_source, _second_raw, _second_meta = self.transcript(
+            "writer-2", second["arguments"]["prompt"]
+        )
+        events.append(self.result_event("writer-2"))
+        (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
+
+        subject.retain_workflow_records(self.run_dir, self.workflow)
+
+        launcher_record = stage_record(Path(call["record"]), LAUNCHER_ROLE)
+        self.assertEqual(launcher_record.read_bytes(), launcher_bytes)
+        self.assertEqual(
+            launcher_record.with_suffix(".meta.json").read_bytes(),
+            b'{"worktreePath": "unused"}',
+        )
+        self.assertIsNotNone(launcher_source)
+        self.assertNotEqual(second_source, Path(second["record"]))
 
 
 class RenderedGuideHeadingsTests(unittest.TestCase):
@@ -1905,7 +2072,7 @@ class CloseHonouringTests(StubToolkitFixture):
         self.assertIn("declares wave 1, not 2", err)
 
 
-class ReclaimWorktreesTests(GitFixture):
+class ReclaimWorktreesTests(StubToolkitFixture):
     """`OP-17`: the wave's own worktrees go back, and only with all four proofs."""
 
     def setUp(self) -> None:
@@ -1973,6 +2140,8 @@ class ReclaimWorktreesTests(GitFixture):
         git(path, "add", "--all", "--")
         git(path, "commit", "--quiet", "--message", "feat: integrated elsewhere")
         writer = git(path, "rev-parse", "HEAD")
+        git(self.root, "add", "--", "execution.md")
+        git(self.root, "commit", "--quiet", "--message", "fixture reservation")
         git(self.root, "cherry-pick", writer)
         integration_head = git(self.root, "rev-parse", "HEAD")
 
@@ -1980,6 +2149,14 @@ class ReclaimWorktreesTests(GitFixture):
 
         self.assertEqual(1, result["reclaimed_count"])
         self.assertEqual([str(path)], [row["worktree"] for row in result["removed"]])
+        self.assertEqual(
+            git(
+                self.root,
+                "rev-parse",
+                f"refs/tags/impl-save/wave-{path.name}-{writer[:12]}",
+            ),
+            writer,
+        )
         self.assertFalse(path.exists())
 
     def test_a_worktree_outside_the_declared_root_is_never_touched(self) -> None:
@@ -1994,6 +2171,74 @@ class ReclaimWorktreesTests(GitFixture):
         result = self.reclaim()
         self.assertNotIn(str(self.root), [row["worktree"] for row in result["removed"]])
         self.assertTrue((self.root / "src" / "a.py").exists())
+
+    def test_close_reclaims_the_delegated_worktrees_under_its_run_directory(
+        self,
+    ) -> None:
+        run_dir = self.records_root / "run-1"
+        launch = json.loads((run_dir / "launch-input.json").read_text())
+        worktrees = [Path(agent["worktree"]) for agent in launch["agents"]]
+        code, result, err = self.close_without_defaults(
+            "--skip",
+            "re-test=fixture has no re-test command",
+            "--skip",
+            "context=not final",
+            "--skip",
+            "install=not final",
+            "--skip",
+            "commit=writer commits are integrated",
+            "--skip",
+            "collect=retention-only close fixture",
+            "--skip",
+            "gate=retention-only close fixture",
+            "--skip",
+            "honouring=retention-only close fixture",
+            "--skip",
+            "prepare-next=no next wave",
+        )
+        self.assertEqual(0, code, err)
+        self.assertEqual("ok", result["status"])
+        removed = {row["worktree"] for row in result["reclamation"]["removed"]}
+        self.assertEqual({str(path) for path in worktrees}, removed)
+        self.assertTrue(all(not path.exists() for path in worktrees))
+
+    def test_a_wave_worktree_outside_the_declared_root_is_named_with_its_reason(
+        self,
+    ) -> None:
+        foreign = self.cut(self.outside / "wf_foreign")
+        calls_path = self.records_root / "run-1" / "calls.json"
+        calls = json.loads(calls_path.read_text())
+        calls[0]["worktree"] = str(foreign)
+        calls_path.write_text(json.dumps(calls))
+
+        code, result, err = self.close_without_defaults(
+            "--skip",
+            "re-test=fixture has no re-test command",
+            "--skip",
+            "context=not final",
+            "--skip",
+            "install=not final",
+            "--skip",
+            "commit=writer commits are integrated",
+            "--skip",
+            "collect=retention-only close fixture",
+            "--skip",
+            "gate=retention-only close fixture",
+            "--skip",
+            "honouring=retention-only close fixture",
+            "--skip",
+            "prepare-next=no next wave",
+        )
+        self.assertEqual(0, code, err)
+        kept = result["reclamation"]["kept"]
+        self.assertIn(
+            {
+                "worktree": str(foreign),
+                "reason": "outside the declared run worktree root",
+            },
+            kept,
+        )
+        self.assertTrue(foreign.exists())
 
 
 if __name__ == "__main__":  # pragma: no cover - direct invocation
