@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
 import json
@@ -20,6 +21,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 from tests import test_wave_driver as fixtures
+from tests.claude_model_fixture import write_cache
 from tests.test_launch_preconditions import model_catalogue_fixture
 from tests.test_codex_wave import CYCLE_A, CYCLE_B, EXECUTOR_ACT, toolkit_fixture
 from tools import (
@@ -276,19 +278,19 @@ class WorkflowCodexTests(fixtures.GitFixture):
             self.assertEqual("refused command and its refusal verbatim" in text, True)
         self.assertEqual("Run php test" in text, True)
 
-    def wrapper(self, spec_path, interpreter, **environment):
+    def wrapper(self, spec_path, interpreter, *, script=None, cwd=None, **environment):
         """Start the wrapper as the launcher does, without this checkout on PYTHONPATH."""
         return subprocess.run(
             [
                 "/bin/bash",
-                str(fixtures.ROOT / "tools/workflow_codex.sh"),
+                script or str(fixtures.ROOT / "tools/workflow_codex.sh"),
                 interpreter,
                 "--spec",
                 str(spec_path),
             ],
             capture_output=True,
             text=True,
-            cwd=self.directory,
+            cwd=cwd or self.directory,
             env={
                 **os.environ,
                 "PYTHONPATH": os.pathsep.join(
@@ -319,7 +321,7 @@ class WorkflowCodexTests(fixtures.GitFixture):
             Path(spec["prefix"] + ".launcher-return.txt").write_text(result.stdout)
         return spec_path, spec, result
 
-    def launch(self, spec_path):
+    def launch(self, spec_path, cwd=None):
         return subprocess.run(
             [
                 sys.executable,
@@ -330,7 +332,7 @@ class WorkflowCodexTests(fixtures.GitFixture):
             ],
             capture_output=True,
             text=True,
-            cwd=self.directory,
+            cwd=cwd or self.directory,
         )
 
     def wait(self, spec_path, seconds="0.01"):
@@ -361,21 +363,23 @@ class WorkflowCodexTests(fixtures.GitFixture):
 
         The harness clock starts at *launched_at* and, when *advance_to* is given,
         jumps there once a launcher stage returns: a script reading the clock would
-        see its executor outlive the evidence window.
+        see its executor outlive the evidence window. A completed run prints the
+        prompts, the result and the options, one JSON line each.
         """
         launch = None if launched_at is None else {"launchedAt": launched_at}
         harness = (
             f"const args = {json.dumps(launch)}; let clock = {json.dumps(launched_at)};\n"
             "Date.now = () => clock;\n"
             f"const responses = {json.dumps(response)}; let responseIndex = 0;\n"
-            "const seen = []; const phase = () => {};\n"
+            "const seen = []; const prompts = []; const phase = () => {};\n"
             "const parallel = (tasks) => Promise.all(tasks.map((task) => task()));\n"
-            "const agent = async (prompt, options) => { seen.push(options); "
+            "const agent = async (prompt, options) => { seen.push(options); prompts.push(prompt); "
             f"if ({json.dumps(advance_to)} !== null && options.label.startsWith('impl:')) "
             f"clock = {json.dumps(advance_to)}; return Array.isArray(responses) ? responses[Math.min(responseIndex++, responses.length - 1)] : responses; }};\n"
             "(async () => {\n"
             + script.replace("export const meta =", "const meta =")
-            + "\n})().then((value) => { console.log(JSON.stringify(value)); console.log(JSON.stringify(seen)); })"
+            + "\n})().then((value) => { console.log(JSON.stringify(prompts)); "
+            "console.log(JSON.stringify(value)); console.log(JSON.stringify(seen)); })"
             ".catch((e) => { console.log(e.message); console.log(JSON.stringify(seen)); "
             "process.exitCode = 1; });"
         )
@@ -436,20 +440,12 @@ class WorkflowCodexTests(fixtures.GitFixture):
         shutil.copyfile(spec["brief_source"], spec["stdin"])
         launcher_cwd = self.directory / "removed-launcher-cwd"
         launcher_cwd.mkdir()
-        started = subprocess.run(
-            [
-                sys.executable,
-                str(fixtures.ROOT / "tools/workflow_codex.py"),
-                "launch",
-                "--spec",
-                str(spec_path),
-            ],
-            cwd=launcher_cwd,
-            capture_output=True,
-            text=True,
-            check=True,
+        started = self.launch(spec_path, cwd=launcher_cwd)
+        self.assertEqual(
+            (started.returncode, started.stdout),
+            (0, "wrapper started\n"),
+            started.stderr,
         )
-        self.assertIn("wrapper started", started.stdout)
         shutil.rmtree(launcher_cwd)
         published = self.wait_for_published_file(spec)
         self.assertEqual(subject.completed(spec, published)["exit"], 0)
@@ -470,12 +466,8 @@ class WorkflowCodexTests(fixtures.GitFixture):
         self.assertEqual(subject.completed(spec, result.stdout)["wrapper_exit"], 0)
         self.assertEqual((self.directory / "thread-read-count").read_text(), "2")
 
-    def test_rebind_republishes_only_a_binding_failure_and_keeps_the_first_receipt(
-        self,
-    ):
-        prepared = self.prepare()
-        spec_path = Path(prepared["agents"][0]["workflow_executor"])
-        spec = subject.read_spec(spec_path)
+    def failed_binding(self, spec_path, spec):
+        """Run the executor once while its rollout binding disconnects."""
         shutil.copyfile(spec["brief_source"], spec["stdin"])
         Path(spec["prefix"] + ".started").write_text(f"{os.getpid()}\n")
         previous_cwd = Path.cwd()
@@ -494,6 +486,14 @@ class WorkflowCodexTests(fixtures.GitFixture):
                 self.assertEqual(subject.run(spec_path), 1)
         finally:
             os.chdir(previous_cwd)
+
+    def test_rebind_republishes_only_a_binding_failure_and_keeps_the_first_receipt(
+        self,
+    ):
+        prepared = self.prepare()
+        spec_path = Path(prepared["agents"][0]["workflow_executor"])
+        spec = subject.read_spec(spec_path)
+        self.failed_binding(spec_path, spec)
         original_out = Path(spec["prefix"] + ".out").read_bytes()
         original_done = Path(spec["prefix"] + ".done").read_bytes()
         self.assertIn(b"CODEX-EXIT=0", original_out)
@@ -528,6 +528,32 @@ class WorkflowCodexTests(fixtures.GitFixture):
         )
         with self.assertRaisesRegex(ValueError, "DELEGATED_REBIND_REFUSED"):
             subject.rebind(spec_path)
+
+    def test_rebind_copies_a_backslashed_final_message_and_survives_a_retry(self):
+        spec_path = Path(self.prepare()["agents"][0]["workflow_executor"])
+        spec = subject.read_spec(spec_path)
+        self.failed_binding(spec_path, spec)
+        out, done = Path(spec["prefix"] + ".out"), Path(spec["prefix"] + ".done")
+        body = 'Matched re.fullmatch(r"IMPL-\\d+") in C:\\new\\tmp; a literal \\\\ too.'
+        text = out.read_text().replace(
+            "CODEX-FINAL-BEGIN\nfixture complete", "CODEX-FINAL-BEGIN\n" + body
+        )
+        out.write_text(text)
+        done.write_text(hashlib.sha256(text.encode()).hexdigest() + "\n")
+        # The first attempt stops after it retained the writer record.
+        with (
+            patch.object(subject, "_publish", side_effect=OSError("fixture disk")),
+            self.assertRaises(OSError),
+        ):
+            subject.rebind(spec_path)
+        self.assertEqual(
+            (out.read_text(), Path(spec["record"]).is_file()), (text, True)
+        )
+        rebound = subject.rebind(spec_path)
+        final = rebound.split("CODEX-FINAL-BEGIN\n", 1)[1]
+        self.assertEqual(final, body + "\nCODEX-FINAL-END\n")
+        self.assertEqual(subject.completed(spec, rebound)["wrapper_exit"], 0)
+        self.assertEqual(Path(str(out) + ".attempt1").read_text(), text)
 
     @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
     def test_an_executor_that_changed_nothing_starts_no_later_stage(self):
@@ -594,49 +620,145 @@ class WorkflowCodexTests(fixtures.GitFixture):
             "launch_wrapper(Path(sys.argv[1])); "
             "os.killpg(os.getpgrp(),signal.SIGTERM)"
         )
-        process = subprocess.Popen(
+        killed = subprocess.run(
             [sys.executable, "-c", helper, str(spec_path), str(fixtures.ROOT)],
             cwd=launcher_cwd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             text=True,
             start_new_session=True,
+            timeout=15,
         )
-        self.assertEqual(process.wait(timeout=5), -signal.SIGTERM)
+        self.assertEqual(killed.returncode, -signal.SIGTERM, killed.stderr)
         shutil.rmtree(launcher_cwd)
         published = self.wait_for_published_file(spec)
         self.assertEqual(subject.completed(spec, published)["wrapper_exit"], 0)
+
+    def test_launch_leaves_the_reservation_to_its_wrapper(self):
+        spec_path = Path(self.prepare()["agents"][0]["workflow_executor"])
+        started = Path(subject.read_spec(spec_path)["prefix"] + ".started")
+
+        class Wrapper:
+            """A started wrapper that reserves as *owner*, or exits with *code*."""
+
+            def __init__(self, owner, code, *_argv, **_options):
+                self.pid, self.returncode = 4242, code
+                if owner is not None:
+                    started.write_text(f"{owner}\n")
+
+            def poll(self):
+                return self.returncode
+
+        outcomes = []
+        for owner, code in ((4242, None), (5151, None), (None, 2)):
+            with patch.object(
+                subject.subprocess, "Popen", functools.partial(Wrapper, owner, code)
+            ):
+                try:
+                    outcomes.append(subject.launch_wrapper(spec_path))
+                except ValueError as error:
+                    outcomes.append(str(error).split(";")[0])
+            outcomes.append(started.read_text() if started.exists() else None)
+            started.unlink(missing_ok=True)
+        self.assertEqual(
+            outcomes,
+            [
+                True,
+                "4242\n",
+                False,
+                "5151\n",
+                "DELEGATED_EXECUTOR_STARTED: wrapper exited with 2 before reserving "
+                "the run",
+                None,
+            ],
+        )
+
+    def test_the_wrapper_starts_from_a_relative_path(self):
+        spec_path = Path(self.prepare()["agents"][0]["workflow_executor"])
+        spec = subject.read_spec(spec_path)
+        shutil.copyfile(spec["brief_source"], spec["stdin"])
+        result = self.wrapper(
+            spec_path,
+            spec["interpreter"],
+            script="tools/workflow_codex.sh",
+            cwd=fixtures.ROOT,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(subject.completed(spec, result.stdout)["wrapper_exit"], 0)
 
     def test_resume_renders_launcher_only_or_later_stage_from_retained_run(self):
         prepared = self.prepare()
         agent = prepared["agents"][0]
         spec_path, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        briefs = {s["brief"]: Path(s["brief"]).read_bytes() for s in agent["stages"]}
+
+        def rendered(path):
+            script = path.read_text()
+            pipeline = json.loads(
+                re.search(
+                    r"const PIPELINES = (\[.*?\]);\nconst INITIAL_RETURNS",
+                    script,
+                    re.DOTALL,
+                ).group(1)
+            )
+            returns = re.search(r"^const INITIAL_RETURNS = (.*);$", script, re.M)
+            return pipeline[0], json.loads(returns.group(1))
+
         launcher_path = subject.resume_workflow(
             spec_path,
             through_role="launcher",
             catalogue=self.claude_catalogue,
         )
-        launcher_script = launcher_path.read_text()
-        self.assertIn("const INITIAL_RETURNS = [null]", launcher_script)
+        pipeline, returns = rendered(launcher_path)
+        self.assertEqual(
+            ([stage["prompt"] for stage in pipeline], returns),
+            ([agent["stages"][0]["prompt"]], [None]),
+        )
         later_path = subject.resume_workflow(
             spec_path,
             from_role="integrator",
             catalogue=self.claude_catalogue,
         )
-        later_script = later_path.read_text()
-        pipeline = json.loads(
-            re.search(
-                r"const PIPELINES = (\[.*?\]);\nconst INITIAL_RETURNS",
-                later_script,
-                re.DOTALL,
-            ).group(1)
+        pipeline, returns = rendered(later_path)
+        self.assertEqual(
+            ([stage["role"] for stage in pipeline], returns),
+            (["integrator", "reviewer", "fix"], [subject._published(spec["prefix"])]),
         )
         self.assertEqual(
-            [stage["role"] for stage in pipeline[0]],
-            ["integrator", "reviewer", "fix"],
+            [stage["prompt"] for stage in pipeline],
+            [stage["prompt"] for stage in agent["stages"][1:]],
         )
-        self.assertIn("CODEX-OUT-SHA256=", later_script)
+        self.assertEqual(
+            (launcher_path.name, later_path.name),
+            (
+                "codex-A.resume-launcher-through-launcher.workflow.js",
+                "codex-A.resume-integrator-through-fix.workflow.js",
+            ),
+        )
+        self.assertEqual({path: Path(path).read_bytes() for path in briefs}, briefs)
+
+    def test_resume_refuses_a_changed_stage_route_and_rewrites_no_brief(self):
+        prepared = self.prepare()
+        agent = prepared["agents"][0]
+        spec_path, _, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        briefs = {s["brief"]: Path(s["brief"]).read_bytes() for s in agent["stages"]}
+        newer = write_cache(
+            self.directory / "newer-catalogue.json",
+            extra={"claude-opus-5-6": ["low", "medium", "high", "xhigh", "max"]},
+        )
+        with self.assertRaises(ValueError) as refused:
+            subject.resume_workflow(spec_path, from_role="fix", catalogue=newer)
+        self.assertEqual(
+            str(refused.exception),
+            "DELEGATED_RESUME_ROUTE: the fix stage no longer renders its retained "
+            "claude-opus-5-5 xhigh brief (now claude-opus-5-6 xhigh); prepare a "
+            "successor run",
+        )
+        self.assertEqual({path: Path(path).read_bytes() for path in briefs}, briefs)
+        self.assertEqual(
+            list(Path(prepared["run_dir"]).glob("*.resume-*.workflow.js")), []
+        )
 
     def test_launcher_return_missing_exit_is_refused_before_empty_tree_close(self):
         prepared = self.prepare()
@@ -1054,6 +1176,69 @@ class WorkflowCodexTests(fixtures.GitFixture):
         self.assertEqual(
             [item["label"].split(":", 1)[0] for item in seen],
             ["impl", "impl", "integrator", "reviewer", "fix"],
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
+    def test_a_reattached_launcher_leaves_one_retainable_launcher_transcript(self):
+        prepared = self.prepare()
+        workflow = self.directory / "workflow"
+        workflow.mkdir()
+        tasks = []
+        for index, agent in enumerate(prepared["agents"]):
+            script = subject.render_workflow(
+                guide=Path(fixtures.GUIDE_PATH), wave=1, agents=[agent]
+            )
+            early = ["I will keep waiting"] if index == 0 else []
+            result, _ = self.node_run(
+                script,
+                [*early, LAUNCHER_RETURN, "integrated", "reviewed", "fixed"],
+                launched_at=int(time.time() * 1000),
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            # Each prompt exactly as the generated pipeline handed it to agent().
+            tasks.extend(json.loads(result.stdout.splitlines()[-3]))
+        events = []
+        for index, task in enumerate(tasks):
+            identity = f"stage-{index}"
+            source = workflow / f"agent-{identity}.jsonl"
+            source.write_text(
+                json.dumps(
+                    {
+                        "type": "user",
+                        "message": {"content": fixtures.harness_task(task)},
+                    }
+                )
+                + "\n"
+                + json.dumps(
+                    {
+                        "type": "assistant",
+                        "message": {
+                            "content": [{"type": "text", "text": "returned"}],
+                            "stop_reason": "end_turn",
+                        },
+                    }
+                )
+                + "\n"
+            )
+            source.with_suffix(".meta.json").write_text("{}")
+            events.append(json.dumps({"type": "result", "agentId": identity}))
+        (workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
+        retained = wave_driver.retain_workflow_records(
+            Path(prepared["run_dir"]), workflow
+        )["retained"]
+        # Agent 1's first launcher ran `launch`; its reattach is no second binding.
+        self.assertEqual(
+            [(row["owner"], Path(row["source"]).name) for row in retained],
+            [
+                ("Agent 1/launcher", "agent-stage-0.jsonl"),
+                ("Agent 1/integrator", "agent-stage-2.jsonl"),
+                ("Agent 1/reviewer", "agent-stage-3.jsonl"),
+                ("Agent 1/fix", "agent-stage-4.jsonl"),
+                ("Agent 2/launcher", "agent-stage-5.jsonl"),
+                ("Agent 2/integrator", "agent-stage-6.jsonl"),
+                ("Agent 2/reviewer", "agent-stage-7.jsonl"),
+                ("Agent 2/fix", "agent-stage-8.jsonl"),
+            ],
         )
 
     @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
