@@ -3,6 +3,8 @@
 
 The ledger remains the only durable state. A reservation is a cost event even
 when its launch aborts; new session IDs and scratch directories buy no budget.
+The one exception is a planned reservation whose prepared run never launched:
+a relaunch request naming it in ``abandons`` replaces it at no cost.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import subprocess
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -33,11 +36,24 @@ ABANDONMENT_HEADING = "## Planned dispatch abandonments"
 ABANDONMENT_COLUMNS = (
     "Abandoned dispatch",
     "Relaunch dispatch",
-    "Run ID",
+    "Abandoned run",
     "Reason",
     "Abandonment event",
 )
-ABANDONMENT_REASON = "prepared run had no native record"
+#: A planned relaunch request's optional ``abandons``: the reservation it
+#: replaces, that reservation's prepared run directory, and the caller's reason.
+ABANDON_FIELDS = frozenset({"dispatch", "run", "reason"})
+#: What `workflow_codex.sh` and `workflow_codex.py run` write beside an executor
+#: input once its wrapper starts.
+EXECUTOR_LAUNCH_SUFFIXES = (
+    ".started",
+    ".wrapper.log",
+    ".events.jsonl",
+    ".stderr",
+    ".last.md",
+    ".out",
+    ".done",
+)
 AMENDMENT_COLUMNS = (
     "Guide",
     "Feedback",
@@ -226,20 +242,26 @@ def _abandonments(text: str) -> list[tuple[str, ...]]:
 def _validate_abandonments(
     costs: Sequence[tuple[str, ...]], abandonments: Sequence[tuple[str, ...]]
 ) -> None:
-    by_dispatch = {row[7]: row for row in costs}
+    """Each row replaces one earlier planned reservation by one later relaunch."""
+    position = {row[7]: index for index, row in enumerate(costs)}
     for entry in abandonments:
-        old, new = by_dispatch.get(entry[0]), by_dispatch.get(entry[1])
+        old, new = position.get(entry[0]), position.get(entry[1])
         if (
             old is None
             or new is None
-            or old[4] != "planned"
-            or new[4] != "planned"
-            or (old[0], old[1], old[5], old[6]) != (new[0], new[1], new[5], new[6])
-            or entry[3] != ABANDONMENT_REASON
+            or old >= new
+            or costs[old][4] != "planned"
+            or costs[new][4] != "planned"
+            or (costs[old][0], costs[old][1], costs[old][5], costs[old][6])
+            != (costs[new][0], costs[new][1], costs[new][5], costs[new][6])
         ):
             raise InnerRedispatchError(
-                "INNER_REDISPATCH: abandonment does not bind two matching planned reservations"
+                "INNER_REDISPATCH: abandonment does not bind an earlier planned reservation to its relaunch"
             )
+    if len({entry[1] for entry in abandonments}) != len(abandonments):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: one relaunch abandons one reservation"
+        )
 
 
 def _cost_tail(text: str) -> str:
@@ -296,76 +318,125 @@ def _append_abandonment(text: str, values: Sequence[str]) -> str:
     return prefix + "\n" + row + "\n" + ("\n" + suffix if suffix else "")
 
 
-def _unlaunched_planned_run(
-    root: Path, guide: str, ledger: str, reservation: Sequence[str]
-) -> str | None:
-    """Return the sole matching prepared run only when its native records are absent."""
-    records_root = Path.home() / ".local" / "share" / "plumbrule" / "waves"
-    if records_root.is_symlink() or not records_root.is_dir():
+def _safe_cell(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and value == value.strip()
+        and not any(char in value for char in "|\n\r`")
+    )
+
+
+def _workflow_launch(prompts: Sequence[str], since: float) -> Path | None:
+    """A Claude Workflow transcript written since *since* whose task is a prompt."""
+    if not prompts:
         return None
-    expected_budget = {
+    from tools import wave_driver
+
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    for path in home.glob("projects/*/*/subagents/**/agent-*.jsonl"):
+        # A minute absorbs timestamp granularity; it only adds candidates.
+        if path.stat().st_mtime < since - 60:
+            continue
+        with path.open(encoding="utf-8") as stream:
+            # The harness writes the computed task before the agent's first turn.
+            for line in stream:
+                row = json.loads(line) if line.strip() else None
+                if not isinstance(row, dict):
+                    continue
+                if row.get("type") == "assistant":
+                    break
+                message = row.get("message")
+                if row.get("type") != "user" or not isinstance(message, dict):
+                    continue
+                text = wave_driver._workflow_text(message.get("content"))
+                if any(wave_driver._launched_with(text, prompt) for prompt in prompts):
+                    return path
+    return None
+
+
+def _launch_evidence(run: Path, reservation: Sequence[str], ledger: str) -> str | None:
+    """Why *run* is not *reservation*'s never-launched prepared run, or ``None``.
+
+    The run's calls and declaration must reserve exactly this dispatch and
+    writer batch. Any launch evidence keeps the reservation spent: a native or
+    retained record, an executor's start files, an app-server event log, or a
+    Claude Workflow transcript launched with one of the run's prompts.
+    """
+    from tools import tier_honouring
+
+    expected = {
         "record": ledger,
         "feedback": reservation[1],
         "kind": "planned",
         "cycle": int(reservation[3]),
         "dispatch": reservation[7],
     }
-    expected_agents = set(reservation[6].split(","))
-    matches: list[tuple[str, bool]] = []
+    agents = set(reservation[6].split(","))
     try:
-        run_dirs = list(records_root.iterdir())
-    except OSError:
-        return None
-    for run_dir in run_dirs:
-        if run_dir.is_symlink() or not run_dir.is_dir():
-            continue
-        launch_path = run_dir / "launch-input.json"
-        calls_path = run_dir / "calls.json"
-        records_dir = run_dir / "records"
-        try:
-            if (
-                launch_path.is_symlink()
-                or calls_path.is_symlink()
-                or records_dir.is_symlink()
-                or not records_dir.is_dir()
-            ):
-                continue
-            launch = json.loads(launch_path.read_text(encoding="utf-8"))
-            if (
-                launch.get("schema") != "wave-launch-input-v1"
-                or launch.get("run_id") != run_dir.name
-                or Path(str(launch.get("root", ""))).resolve() != root.resolve()
-                or launch.get("guide") != guide
-                or launch.get("wave") != int(reservation[5])
-                or Path(str(launch.get("calls", ""))).resolve() != calls_path.resolve()
-            ):
-                continue
-            calls = json.loads(calls_path.read_text(encoding="utf-8"))
-            if not isinstance(calls, list):
-                continue
-            selected = [
-                call
+        if run.is_symlink() or not run.is_dir():
+            return f"{run} is not a prepared run directory"
+        run = run.resolve()
+        calls_path = run / "calls.json"
+        declared_path = run / tier_honouring.RESOLUTION_FILENAME
+        if any(
+            path.is_symlink() or not path.is_file()
+            for path in (calls_path, declared_path)
+        ):
+            return "its run holds no calls and declaration"
+        calls = json.loads(calls_path.read_text(encoding="utf-8"))
+        declaration = json.loads(declared_path.read_text(encoding="utf-8"))
+        declared = datetime.fromisoformat(declaration["declared_at"]).timestamp()
+        if (
+            not isinstance(calls, list)
+            or len(calls) != len(agents)
+            or any(
+                not REQUEST_FIELDS
+                <= set(call["execution_budget"])
+                <= REQUEST_FIELDS | {"abandons"}
+                or {key: call["execution_budget"][key] for key in REQUEST_FIELDS}
+                != expected
                 for call in calls
-                if isinstance(call, dict)
-                and isinstance(call.get("execution_budget"), dict)
-                and call["execution_budget"].get("dispatch") == reservation[7]
-            ]
-            if (
-                any(call["execution_budget"] != expected_budget for call in selected)
-                or {call.get("agent") for call in selected} != expected_agents
-            ):
-                continue
-            if any(
-                not Path(str(call.get("record", ""))).is_relative_to(records_dir)
-                for call in selected
-            ):
-                continue
-            matches.append((run_dir.name, any(records_dir.iterdir())))
-        except (OSError, ValueError, TypeError):
-            continue
-    if len(matches) != 1 or matches[0][1]:
-        return None
-    return matches[0][0]
+            )
+            or {call["agent"] for call in calls} != agents
+            or {entry["agent"] for entry in declaration["agents"]} != agents
+        ):
+            return (
+                f"its run's calls do not reserve {reservation[7]} for this writer "
+                "batch; a prepare retried under the same run id overwrites them"
+            )
+        records = run / "records"
+        if records.is_symlink() or records.is_dir() and any(records.iterdir()):
+            return "its run holds native records"
+        prompts: list[str] = []
+        for call in calls:
+            if call.get("transport") == "native":
+                return "a native Codex launch leaves no record before collection"
+            evidence = [Path(call["record"])]
+            executor = call.get("workflow_executor")
+            if executor is not None:
+                if not str(executor).endswith(".launch.json"):
+                    return "its run names a malformed executor input"
+                prefix = str(executor).removesuffix(".launch.json")
+                evidence += [Path(prefix + end) for end in EXECUTOR_LAUNCH_SUFFIXES]
+                prompts += [str(stage["prompt"]) for stage in call["workflow_stages"]]
+            argv = call.get("argv")
+            if isinstance(argv, list) and "--log" in argv[:-1]:
+                evidence.append(Path(str(argv[argv.index("--log") + 1])))
+            arguments = call.get("arguments")
+            if isinstance(arguments, dict) and isinstance(arguments.get("prompt"), str):
+                prompts.append(arguments["prompt"])
+            for path in evidence:
+                if not path.is_absolute() or not path.resolve().is_relative_to(run):
+                    return f"its run's calls name {path} outside the run"
+                if path.exists() or path.is_symlink():
+                    return f"its run holds launch evidence {path.name}"
+        transcript = _workflow_launch(prompts, declared)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        return f"its launch evidence cannot be read: {error}"
+    if transcript is not None:
+        return f"Workflow transcript {transcript} was launched with its prompt"
+    return None
 
 
 def _with_rows(head: str, rows: str, original: str) -> str:
@@ -578,43 +649,46 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         content = message_record["payload"].get("content")
         content_type = "input_text"
     else:
-        sessions = {
-            row.get("sessionId", row.get("session_id"))
-            for row in records
-            if isinstance(row.get("sessionId", row.get("session_id")), str)
-            and row.get("sessionId", row.get("session_id"))
-        }
-        if len(sessions) != 1:
+        # A Claude Code transcript of the session running this command. Harness
+        # rows (meta injections, task notifications, compaction summaries,
+        # interruption markers) and subagent sidechains share its sessionId, but
+        # only an operator-typed message carries the `human` origin.
+        session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        if not session_id:
             raise InnerRedispatchError(
-                "INNER_REDISPATCH: Claude Code authorization cannot use a message from another session"
+                "INNER_REDISPATCH: a Claude Code authorization needs this session's CLAUDE_CODE_SESSION_ID"
             )
-        session_id = next(iter(sessions))
-        current_session = os.environ.get("CLAUDE_CODE_SESSION_ID")
-        if current_session and current_session != session_id:
+        if any(
+            row.get(key, session_id) != session_id
+            for row in records
+            for key in ("sessionId", "session_id")
+        ):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: Claude Code user message belongs to another session"
             )
         items = [
             row
             for row in records
-            if row.get("type") == "user"
-            and (
-                row.get("uuid") == request["message"]
-                or isinstance(row.get("message"), dict)
-                and row["message"].get("id") == request["message"]
-            )
+            if row.get("type") == "user" and row.get("uuid") == request["message"]
         ]
+        message = items[0].get("message") if len(items) == 1 else None
         if (
-            len(items) != 1
-            or items[0].get("sessionId", items[0].get("session_id")) != session_id
-            or not isinstance(items[0].get("message"), dict)
-            or items[0]["message"].get("role") != "user"
+            not isinstance(message, dict)
+            or message.get("role") != "user"
+            or items[0].get("sessionId") != session_id
+            or items[0].get("origin") != {"kind": "human"}
+            or items[0].get("userType") != "external"
+            or items[0].get("isSidechain") is not False
+            or any(items[0].get(flag) for flag in ("isMeta", "isCompactSummary"))
+            or {"agentId", "toolUseResult"} & set(items[0])
         ):
             raise InnerRedispatchError(
-                "INNER_REDISPATCH: amendment must quote one original native user message from this session"
+                "INNER_REDISPATCH: amendment must quote one operator-typed message from this session"
             )
         message_record = items[0]
-        content = message_record["message"].get("content")
+        content = message.get("content")
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
         content_type = "text"
     if not isinstance(content, list) or any(
         not isinstance(part, dict)
@@ -861,7 +935,10 @@ def admit(
     guide_text = read_guide_identity(guide)
     if request is None and not required and not requires_budget(guide_text):
         return {"required": False}
-    if not isinstance(request, Mapping) or set(request) != REQUEST_FIELDS:
+    if (
+        not isinstance(request, Mapping)
+        or set(request) - {"abandons"} != REQUEST_FIELDS
+    ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: launch needs exact execution_budget {record, feedback, kind, cycle, dispatch}"
         )
@@ -917,6 +994,29 @@ def admit(
         or re.fullmatch(r"[A-Za-z0-9_.:-]+", dispatch) is None
     ):
         raise InnerRedispatchError("INNER_REDISPATCH: invalid dispatch identity")
+    claim = request.get("abandons")
+    if "abandons" in request and (
+        kind != "planned"
+        or not isinstance(claim, Mapping)
+        or set(claim) != ABANDON_FIELDS
+        or not isinstance(claim["dispatch"], str)
+        or re.fullmatch(r"[A-Za-z0-9_.:-]+", claim["dispatch"]) is None
+        or not isinstance(claim["run"], str)
+        or not Path(claim["run"]).is_absolute()
+        # The resolved path is the recorded cell.
+        or not _safe_cell(str(Path(claim["run"]).resolve()))
+        or not _safe_cell(claim["reason"])
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: a planned relaunch's abandons needs exactly {dispatch, run, "
+            "reason}: the reservation it replaces, that reservation's absolute prepared "
+            "run directory and a one-line reason"
+        )
+    if claim is not None and claim["dispatch"] == dispatch:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: a relaunch takes a new dispatch identity; abandons names "
+            "the reservation it replaces"
+        )
     if (
         type(wave) is not int
         or wave < 1
@@ -1039,12 +1139,20 @@ def admit(
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: committed cost history was removed or changed"
             )
-        if (
-            abandonments[: len(pending_abandonments)] != pending_abandonments
-            or abandonments[: len(prior_abandonments)] != prior_abandonments
-        ):
+        if pending_abandonments[: len(prior_abandonments)] != prior_abandonments:
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: abandonment history was removed or changed"
+            )
+        # Each uncommitted abandonment is the staged append of its own relaunch
+        # reservation; an edited or orphaned row never lowers the budget.
+        relaunches = {row[7] for row in pending[len(prior) :]}
+        if abandonments != pending_abandonments or any(
+            row[1] not in relaunches
+            for row in pending_abandonments[len(prior_abandonments) :]
+        ):
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: an abandonment is appended only with its own staged "
+                "relaunch reservation"
             )
         if parent is not None and rows and guide_path not in {row[0] for row in rows}:
             sources = round_close.BACKTICKED.findall(
@@ -1119,36 +1227,37 @@ def admit(
         used = max((int(row[3]) for row in same), default=0)
         abandonment_values: list[tuple[str, ...]] = []
         if kind == "planned":
-            if cycle != 0:
-                raise InnerRedispatchError(
-                    "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle"
-                )
-            abandoned_dispatches = {row[0] for row in abandonments}
+            abandoned = {row[0] for row in abandonments}
             conflicts = [
                 row
                 for row in same
                 if row[4] == "planned"
                 and row[5] == str(wave)
                 and set(row[6].split(",")) & set(agents)
-                and row[7] not in abandoned_dispatches
+                and row[7] not in abandoned
             ]
-            if any(set(row[6].split(",")) != set(agents) for row in conflicts):
+            if cycle != 0 or conflicts and claim is None:
                 raise InnerRedispatchError(
-                    "INNER_REDISPATCH: repeated planned work must retain its exact writer batch"
+                    "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle"
                 )
-            for reservation in conflicts:
-                run_id = _unlaunched_planned_run(root, guide_path, record, reservation)
-                if run_id is None:
+            if claim is not None:
+                if [row[7] for row in conflicts] != [claim["dispatch"]]:
                     raise InnerRedispatchError(
-                        "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle"
+                        "INNER_REDISPATCH: abandons must name the one live planned "
+                        "reservation of this writer batch"
+                    )
+                if set(conflicts[0][6].split(",")) != set(agents):
+                    raise InnerRedispatchError(
+                        "INNER_REDISPATCH: repeated planned work must retain its exact writer batch"
+                    )
+                run = Path(claim["run"])
+                refusal = _launch_evidence(run, conflicts[0], record)
+                if refusal is not None:
+                    raise InnerRedispatchError(
+                        f"INNER_REDISPATCH: {claim['dispatch']} stays spent: {refusal}"
                     )
                 abandonment_values.append(
-                    (
-                        reservation[7],
-                        dispatch,
-                        run_id,
-                        ABANDONMENT_REASON,
-                    )
+                    (claim["dispatch"], dispatch, str(run.resolve()), claim["reason"])
                 )
         elif kind == "integration":
             if any(row[4] == "integration" and int(row[3]) == cycle for row in same):
@@ -1247,11 +1356,7 @@ def admit(
             "event": {"id": event, "kind": "launch"},
             "record": record,
             "abandoned": [
-                {
-                    "dispatch": item[0],
-                    "run_id": item[2],
-                    "reason": item[3],
-                }
+                {"dispatch": item[0], "run": item[2], "reason": item[3]}
                 for item in abandonment_values
             ],
             "next_at_limit": "formal verification after readiness; otherwise BLOCKED",
@@ -1395,7 +1500,11 @@ def pending_records(root: Path, *, writer_paths: Sequence[str] = ()) -> tuple[st
                 after[: len(before)] != before
                 or after_abandonments[: len(before_abandonments)] != before_abandonments
                 or not new_rows
-                and not new_abandonments
+                # An abandonment is appended only beside its own relaunch row.
+                or any(
+                    row[1] not in {cost[7] for cost in new_rows}
+                    for row in new_abandonments
+                )
             ):
                 continue
             prefix = original.split(HEADING, 1)[0].rstrip()
