@@ -14604,7 +14604,10 @@ class ReportReadingsInstructionTests(unittest.TestCase):
             "An empty list means there are no recording obligations", preflight
         )
         self.assertIn("round_close.py report-author --role signer", authorship)
-        self.assertIn("--required-readings <readings.json>", authorship)
+        self.assertIn(
+            "--decisions <decisions.json> --required-readings <readings.json>",
+            authorship,
+        )
 
 
 if __name__ == "__main__":

@@ -135,8 +135,8 @@ seconds, and `N` must satisfy `0 < N <= 60`. An out-of-range value refuses with
 If the wrapper is gone while `.done` is absent, the wait returns a terminal stdout receipt with
 `CODEX-EXIT=NOT-COMPLETED`. The Workflow launcher remains the visible waiter and returns the wait
 command's complete stdout verbatim. If its turn ends before `CODEX-EXIT`, the generated launcher
-reattaches to that same run and brief, bounded by its retry limit; it does not start a second
-execution.
+reattaches to that same run and brief, bounded by its retry limit, and refuses when no complete
+return is published; it does not start a second execution.
 
 The wrapper pins `codex exec` model/effort, `workspace-write`, network/shared roots, workstream
 worktree, stdin brief, `--json`, and last-message output. It retains the native rollout and writes
