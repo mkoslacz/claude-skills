@@ -9172,11 +9172,28 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "`CODEX-EXIT` and `WRAPPER-EXIT`",
             "integrator table",
             "`wave_driver.py prepare --install-command <command|none>`",
+            "`wave_driver.py prepare --codex-writable-root <dir>`",
+            "`sandbox_workspace_write.writable_roots`",
+            "about 1.4 GB of dependencies into each worktree "
+            "(OP-09; a full disk killed a writer)",
             "`session_effort_override`",
             "`WAVE_DRIVER_MIXED_WAVE`",
+            "`<run>/worktrees/<workstream>`",
+            "`cd <worktree> && `",
+            "`git rev-parse --show-toplevel`",
             "`claude_models.py refresh`",
             "`python3 <resolved-toolkit>/tools/claude_models.py record-probes --workflow-dir <dir>`",
             "`wave_driver.py retain <run-id> --workflow-dir <dir>`",
+            "first user record that carries a generated prompt",
+            "launcher's last attempt transcript",
+            "`not_run` field",
+            "`workflow_codex.py wait --spec <spec> [--seconds N]`",
+            "parser defaults to 50 seconds",
+            "`0 < N <= 60`",
+            "`DELEGATED_WAIT_BOUND`",
+            "exit 75 means the run is still incomplete",
+            "`CODEX-EXIT=NOT-COMPLETED`",
+            "`STAGE_RECORD_MISSING`",
             "`workflow_codex.py rebind`",
             "`DELEGATED_RESUME_ROUTE`",
             "`Measured at`",
@@ -14575,6 +14592,12 @@ class ReportReadingsInstructionTests(unittest.TestCase):
         self.assertIn(
             "Each attempted card's `Read how` command and its literal result at the result commit go in the Evidence cell.",
             template,
+        )
+        self.assertIn(
+            "For each attempted card, record its literal `Read how` command and full literal "
+            "result measured at the report's `Result` commit in that card's `Card results` "
+            "Evidence cell or detailed `### IMPL-nn` section.",
+            authorship,
         )
         self.assertIn("round_close.py preflight --required-readings", preflight)
         self.assertIn(
