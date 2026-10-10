@@ -203,6 +203,10 @@ def delegated_round(
     }
     if stages is not None:
         entry["workflow_stages"] = stages
+        # The pipeline run whose saved stage returns show which stages ran.
+        run = root / "codex-A.launch.json"
+        run.write_text(json.dumps({"prefix": str(root / "codex-A")}))
+        entry["workflow_executor"] = str(run)
     (records / TIER.RESOLUTION_FILENAME).write_text(
         json.dumps(
             {
@@ -1745,29 +1749,44 @@ class DelegatedStageEffortTests(TierHonouringFixture):
             )
         )
 
-    def delegated(self, declared: str, recorded: str) -> Path:
+    def delegated(
+        self,
+        declared: str,
+        recorded: str,
+        roles: tuple[str, ...] = ("launcher", "reviewer"),
+    ) -> Path:
         guide = delegated_round(
             self.root,
             self.records,
             stages=[
                 {
-                    "role": "launcher",
+                    "role": role,
                     "model": self.MODEL,
                     "effort": declared,
                     "model_evidence": model_evidence(),
-                },
-                {
-                    "role": "reviewer",
-                    "model": self.MODEL,
-                    "effort": declared,
-                    "model_evidence": model_evidence(),
-                },
+                }
+                for role in roles
             ],
         )
         write_launcher(
             self.records, DELEGATED_SESSION, model=self.MODEL, effort=recorded
         )
         return guide
+
+    def ran(self, role: str) -> None:
+        """The stage's own saved return: its pipeline's evidence that it ran."""
+
+        (self.root / f"codex-A.{role}-return.txt").write_text(f"{role} return\n")
+
+    def keep(self, role: str, effort: str) -> None:
+        """The stage's own Workflow record, kept beside the executor's."""
+
+        (self.records / f"executor.{role}.jsonl").write_text(
+            "".join(
+                json.dumps(row) + "\n"
+                for row in native_records(model=self.MODEL, effort=effort)
+            )
+        )
 
     def native(self, declared: str, recorded: str) -> Path:
         guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "economy")))
@@ -1883,6 +1902,98 @@ class DelegatedStageEffortTests(TierHonouringFixture):
             ),
             rows[0][1],
         )
+
+    def test_an_unkept_record_of_a_stage_that_ran_is_refused_by_name(self) -> None:
+        guide = self.delegated("low", "low")
+        self.ran("reviewer")
+        missing = (
+            "STAGE_RECORD_MISSING: reviewer stage record executor.reviewer.jsonl "
+            "was not kept; "
+        )
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [
+                    (
+                        TIER.REFUSED,
+                        [
+                            missing + "its saved return codex-A.reviewer-return.txt "
+                            "shows the stage ran"
+                        ],
+                    )
+                ],
+            ),
+        )
+        # A run that cannot be read never shows that a stage did not run.
+        resolution = self.records / TIER.RESOLUTION_FILENAME
+        kept = resolution.read_text()
+        absent = self.root / "absent.launch.json"
+        for run, reason in (
+            (None, "no pipeline run is kept at None"),
+            (str(absent), f"no pipeline run is kept at {absent}"),
+            (
+                str(guide),
+                "DELEGATED_EXECUTOR_INPUT: executor input must be named "
+                "<prefix>.launch.json",
+            ),
+        ):
+            declaration = json.loads(kept)
+            declaration["agents"][0]["workflow_executor"] = run
+            resolution.write_text(json.dumps(declaration))
+            with self.subTest(run=run):
+                self.assertEqual(
+                    self.reading(guide),
+                    (
+                        TIER.EXIT_REFUSED,
+                        [
+                            (
+                                TIER.REFUSED,
+                                [
+                                    missing
+                                    + "nothing shows whether the stage ran: "
+                                    + reason
+                                ],
+                            )
+                        ],
+                    ),
+                )
+        resolution.write_text(kept)
+        self.keep("reviewer", "low")
+        self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
+        # Every pipeline starts with its launcher, which started this executor.
+        (self.records / "executor.launcher.jsonl").unlink()
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [
+                    (
+                        TIER.REFUSED,
+                        [
+                            "EXECUTOR_CHOICE_INVALID: EXECUTOR_SESSION_UNREADABLE: "
+                            "executor.jsonl names no session and its launcher "
+                            "record executor.launcher.jsonl is absent",
+                            "STAGE_RECORD_MISSING: launcher stage record "
+                            "executor.launcher.jsonl was not kept; the executor "
+                            "record executor.jsonl shows the stage ran",
+                        ],
+                    )
+                ],
+            ),
+        )
+
+    def test_a_stage_the_pipeline_never_ran_stays_silent(self) -> None:
+        guide = self.delegated(
+            "low", "low", roles=("launcher", "integrator", "reviewer", "fix")
+        )
+        # A pipeline that returned DELEGATED_NO_DELIVERY after its launcher saved
+        # no stage return, so only its launcher's record is owed.
+        self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
+        # One stopped through `--through-role integrator` saved that return alone.
+        self.ran("integrator")
+        self.keep("integrator", "low")
+        self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
 
 
 if __name__ == "__main__":  # pragma: no cover - direct invocation

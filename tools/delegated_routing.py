@@ -129,6 +129,20 @@ def stage_record(record: Path, role: str) -> Path:
     return record.with_name(f"{record.stem}.{role}.jsonl")
 
 
+def stage_return(run: object, role: str) -> Path:
+    """Where a delegated *role* stage saves its complete return in its pipeline's run.
+
+    *run* is the `<prefix>.launch.json` a declaration names as `workflow_executor`;
+    the stage saves `<prefix>.<role>-return.txt` beside it, the return
+    `workflow_codex.py resume` reads. A run that is not kept raises.
+    """
+    from tools.workflow_codex import completion_prefix
+
+    if not isinstance(run, str) or not Path(run).is_file():
+        raise ValueError(f"no pipeline run is kept at {run}")
+    return Path(f"{completion_prefix(Path(run))}.{role}-return.txt")
+
+
 def launch_session(record: Path) -> tuple[str, str] | None:
     """The `(runtime family, session)` a native launch record names, or ``None``.
 

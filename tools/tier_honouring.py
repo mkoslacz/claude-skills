@@ -809,14 +809,39 @@ def _session_effort_override(declaration: Declaration | None) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _stage_ran(
+    record: LaunchRecord, declared: DeclaredResolution, role: str
+) -> str | None:
+    """What shows the delegated pipeline ran its *role* stage, or ``None`` if it never did.
+
+    It is read from the pipeline's own run, never from the absent stage record.
+    Every pipeline starts with its launcher, which started the executor whose
+    record is compared here. Each later stage saves its complete return in the
+    run the declaration names (:func:`tools.delegated_routing.stage_return`), so
+    a pipeline that returned ``DELEGATED_NO_DELIVERY`` after its launcher, or
+    stopped through ``--through-role``, saved none for a stage it never ran. A
+    run that cannot be read raises ``ValueError``: it never shows that a stage
+    did not run.
+    """
+
+    from tools.delegated_routing import LAUNCHER_ROLE, stage_return
+
+    if role == LAUNCHER_ROLE:
+        return f"the executor record {record.path.name}"
+    saved = stage_return(declared.entry.get("workflow_executor"), role)
+    return f"its saved return {saved.name}" if saved.is_file() else None
+
+
 def _stage_findings(
     record: LaunchRecord, declared: DeclaredResolution, override: str | None
 ) -> list[tuple[str, str]]:
     """Compare each declared stage's kept record with that stage's declared pair.
 
     A stage runs in the orchestrator's Workflow, so its record is read in the
-    orchestrator runtime's format. A stage whose record was not kept is not
-    compared; one kept but unreadable is a refusal, never agreement.
+    orchestrator runtime's format. A stage whose record was not kept is a
+    refusal when its pipeline's run shows it ran or cannot be read, and is not
+    compared when the run shows it never ran (:func:`_stage_ran`); one kept but
+    unreadable is a refusal, never agreement.
     """
 
     from tools.delegated_routing import stage_record
@@ -829,6 +854,19 @@ def _stage_findings(
     for stage in _stages(declared):
         path = stage_record(record.path, str(stage["role"]))
         if not path.is_file():
+            missing = (
+                f"STAGE_RECORD_MISSING: {stage['role']} stage record {path.name} "
+                "was not kept; "
+            )
+            try:
+                ran = _stage_ran(record, declared, str(stage["role"]))
+            except ValueError as error:
+                findings.append(
+                    (REFUSED, f"{missing}nothing shows whether the stage ran: {error}")
+                )
+                continue
+            if ran is not None:
+                findings.append((REFUSED, f"{missing}{ran} shows the stage ran"))
             continue
         try:
             if not isinstance(runtime, str):
