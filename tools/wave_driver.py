@@ -1942,7 +1942,7 @@ def _workflow_launcher_no_delivery(rows: Sequence[Mapping[str, Any]]) -> bool:
         delivery = json.loads(delivery_rows[0])
     except json.JSONDecodeError:
         return False
-    return delivery == []
+    return isinstance(delivery, list) and not delivery
 
 
 def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]:
