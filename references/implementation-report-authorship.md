@@ -91,12 +91,14 @@ never skip them. The round record/report retain the four fields listed under
 `wave_driver.py prepare --install-command <command|none>` copies the declared setup command to every
 writer brief as `install_command`; setup failure blocks that writer, and `none` is an explicit no-op.
 For a delegated Codex run, the repeatable `wave_driver.py prepare --codex-writable-root <dir>` flag
-passes shared writable roots through the cycle act. `wave_driver.py` carries each root in executor
-context, and `workflow_codex.py` passes it to Codex as
-`sandbox_workspace_write.writable_roots`. An install command configured to use one package-manager
-cache outside the writer worktrees can then share that cache across writers instead of copying about
-1.4 GB of dependencies into each worktree (OP-09; a full disk killed a writer). The flag grants
-write access; it does not choose or configure the cache.
+needs the cycle act; without it prepare refuses `EXECUTOR_CHOICE_REQUIRED`. `wave_driver.py`
+carries each root in executor context, and `workflow_codex.py` passes it to Codex as
+`sandbox_workspace_write.writable_roots`. A relative root, or one that contains or lies inside the
+repository's Git common directory, is refused as `DELEGATED_WRITABLE_ROOT`. An install command
+configured to use one package-manager cache under such a root, outside the writer worktrees, can
+then share that cache across writers instead of a dependency copy per worktree (OP-09: about 1.4 GB
+per worktree; a full disk killed a writer). The flag grants write access; it does not choose or
+configure the cache.
 The launch input records the launching session's observed `session_effort_override` when present:
 the one value `CLAUDE_CODE_EFFORT_LEVEL` and `CLAUDE_EFFORT` carry. Prepare refuses
 `WAVE_DRIVER_SESSION_EFFORT_CONFLICT` when those two differ,
@@ -122,8 +124,9 @@ not infer model or effort from a brief. `wave_driver.py retain <run-id> --workfl
 each transcript using its first user record that carries a generated prompt, then matches the brief
 digest and retains the transcript; a missing or ambiguous completed match refuses retention. For a
 delegated pipeline, the no-delivery verdict comes from the launcher's last attempt transcript,
-including a reattach. Stages that did not run are listed in the returned `not_run` field with reason
-`DELEGATED_NO_DELIVERY`.
+including a reattach. When that attempt shows no delivery, each later stage without a transcript is
+listed in the returned `not_run` field with reason `DELEGATED_NO_DELIVERY`, and a later stage that
+has one refuses retention.
 
 ### Wait, resume and attribution
 
@@ -148,9 +151,8 @@ close with `DELEGATED_RETURN_INCOMPLETE`.
 failed; it does not relaunch the executor. `workflow_codex.py resume` re-renders retained stages from
 fresh Claude model evidence and compares their role, brief and model/effort route. A changed route,
 including a resume that crosses a Claude model release, is refused as `DELEGATED_RESUME_ROUTE`; use
-a successor run. `tools/tier_honouring.py check` refuses an unkept record for a stage that ran as
-`STAGE_RECORD_MISSING`; it reads the delegated run to distinguish an unrecorded stage from one that
-never ran.
+a successor run. `tools/tier_honouring.py check` refuses an unkept stage record as
+`STAGE_RECORD_MISSING` unless the kept, readable delegated run shows that the stage never ran.
 
 The fresh integrator re-measures every card's tests and readings and commits the executor's bytes
 per card, splitting a shared file by hunk. Its table is
