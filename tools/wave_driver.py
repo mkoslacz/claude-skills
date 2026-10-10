@@ -895,9 +895,11 @@ def validate_writer_call(
                 )
             return
         worktree = call.get("worktree")
-        if not isinstance(worktree, str) or not worktree:
+        # prepare provisions it at <run>/worktrees/<workstream>; the brief is <run>/briefs/.
+        provisioned = Path(brief).parent.parent / "worktrees" / _worktree_name(agent)
+        if not isinstance(worktree, str) or Path(worktree) != provisioned:
             raise WaveDriverError(
-                "WRITER_TEST_SCOPE: native launch must name its provisioned worktree"
+                f"WRITER_TEST_SCOPE: native launch must name its provisioned worktree {provisioned}"
             )
         if (
             not isinstance(arguments, dict)
@@ -983,16 +985,25 @@ def render_brief(
             else "Run this command in the workspace before implementation. An install failure is a reported blocker.\n"
         )
     )
+    working_directory: list[str] = []
+    if workspace_path is not None:
+        # A Workflow agent's next shell command starts in the orchestrator's checkout
+        # again, so a one-time `cd` would leave the HEAD precondition reading that.
+        enter = f"cd {shlex.quote(str(workspace_path))}"
+        working_directory.append(
+            "## Working directory\n"
+            f"Your working directory is `{workspace_path}`. A shell's working "
+            "directory does not carry over from one command to the next, so start "
+            f"every shell command with `{enter} && `, and give file tools absolute "
+            "paths under it. Run the mandatory HEAD precondition as "
+            f"`{enter} && git rev-parse HEAD && git status --porcelain && "
+            "git rev-parse --show-toplevel`, report all three, and STOP unless "
+            f"`--show-toplevel` prints `{workspace_path}`.\n"
+        )
     parts = [
         prefix,
         f"# {agent.label} — wave {wave} of the guide `{guide_path}`\n",
-        (
-            "## Working directory\n"
-            f"Your working directory is `{workspace_path}`. Run `cd {workspace_path}` "
-            "before the mandatory HEAD precondition.\n"
-            if workspace_path is not None
-            else ""
-        ),
+        *working_directory,
         "## Mandatory HEAD precondition\n"
         "Run `git rev-parse HEAD` first, then `git status --porcelain`, and report both. "
         f"Expected base commit: `{base}`. {context_packet.RECOVERY_CONTRACT}\n",
@@ -1865,6 +1876,23 @@ def _launched_with(text: str, prompt: str) -> bool:
     return task == prompt or task.startswith(prompt + "\n")
 
 
+#: A delegated pipeline reattaches its launcher with one line of this shape before
+#: the same stage prompt (`tools/workflow_codex.py` `render_workflow`).
+REATTACH_LEAD = re.compile(r"Reattach (\d+) of \d+: [^\n]*\n")
+
+
+def _launch_attempt(text: str, prompt: str) -> int | None:
+    """Which attempt at *prompt* a user record's task starts: 1 is the prompt itself."""
+
+    if _launched_with(text, prompt):
+        return 1
+    task = _computed_task_text(text)
+    lead = REATTACH_LEAD.match(task)
+    if lead is not None and _launched_with(task[lead.end() :], prompt):
+        return int(lead.group(1))
+    return None
+
+
 def _workflow_text(value: object) -> str:
     if isinstance(value, str):
         return value
@@ -1945,6 +1973,11 @@ def _workflow_launcher_no_delivery(rows: Sequence[Mapping[str, Any]]) -> bool:
     return isinstance(delivery, list) and not delivery
 
 
+#: A Workflow transcript: its path, bytes, `.meta.json` bytes and rows, and the
+#: attempt at each generated prompt its first prompt-carrying user record starts.
+_WorkflowTranscript = tuple[Path, bytes, bytes, list[dict[str, Any]], dict[str, int]]
+
+
 def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]:
     """Retain exactly the completed Workflow transcript for each generated prompt."""
 
@@ -1966,36 +1999,6 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
         ) from error
     if not isinstance(calls, list):
         raise WaveDriverError("WAVE_DRIVER_RETAIN: malformed launch artifacts")
-    journal = workflow_dir / "journal.jsonl"
-    results = _workflow_result_ids(journal)
-    transcript_paths = sorted(workflow_dir.rglob("agent-*.jsonl"), key=str)
-    transcripts: dict[
-        str, list[tuple[Path, bytes, bytes, list[dict[str, Any]], list[str]]]
-    ] = {}
-    transcript_user_texts: list[str] = []
-    for path in transcript_paths:
-        identity_match = re.fullmatch(r"agent-(.+)\.jsonl", path.name)
-        if identity_match is None:
-            continue
-        identity = identity_match.group(1)
-        raw = path.read_bytes()
-        rows = _jsonl_rows(path)
-        user_texts = []
-        for row in rows:
-            message = row.get("message") if row.get("type") == "user" else None
-            if isinstance(message, Mapping):
-                user_texts.append(_workflow_text(message.get("content")))
-        transcript_user_texts.extend(user_texts)
-        meta = path.with_suffix(".meta.json")
-        if not meta.is_file():
-            appended_meta = Path(str(path) + ".meta.json")
-            meta = appended_meta if appended_meta.is_file() else meta
-        if not meta.is_file():
-            continue
-        meta_bytes = meta.read_bytes()
-        transcripts.setdefault(identity, []).append(
-            (path, raw, meta_bytes, rows, user_texts)
-        )
 
     from tools.delegated_routing import stage_record
 
@@ -2041,23 +2044,69 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
             expected.append(("writer", record, prompt))
         expected_by_call.append((agent, expected))
 
+    prompts = [
+        prompt
+        for _agent, stages in expected_by_call
+        for _role, _target, prompt in stages
+    ]
+    journal = workflow_dir / "journal.jsonl"
+    results = _workflow_result_ids(journal)
+    transcript_paths = sorted(workflow_dir.rglob("agent-*.jsonl"), key=str)
+    transcripts: dict[str, list[_WorkflowTranscript]] = {}
+    # What every transcript launched, one without its .meta.json included.
+    launches: list[dict[str, int]] = []
+    for path in transcript_paths:
+        identity_match = re.fullmatch(r"agent-(.+)\.jsonl", path.name)
+        if identity_match is None:
+            continue
+        identity = identity_match.group(1)
+        raw = path.read_bytes()
+        rows = _jsonl_rows(path)
+        # A transcript binds by its first user record that carries a generated
+        # prompt, never by a later one; one relayed before the task carries none.
+        launched: dict[str, int] = {}
+        for row in rows:
+            message = row.get("message") if row.get("type") == "user" else None
+            if not isinstance(message, Mapping):
+                continue
+            text = _workflow_text(message.get("content"))
+            for prompt in prompts:
+                attempt = _launch_attempt(text, prompt)
+                if attempt is not None:
+                    launched[prompt] = attempt
+            if launched:
+                break
+        launches.append(launched)
+        meta = path.with_suffix(".meta.json")
+        if not meta.is_file():
+            appended_meta = Path(str(path) + ".meta.json")
+            meta = appended_meta if appended_meta.is_file() else meta
+        if not meta.is_file():
+            continue
+        meta_bytes = meta.read_bytes()
+        transcripts.setdefault(identity, []).append(
+            (path, raw, meta_bytes, rows, launched)
+        )
+
     selected: list[tuple[Path, bytes, bytes, Path, str]] = []
     not_run: list[dict[str, str]] = []
     matched_digests: dict[str, str] = {}
 
     def has_candidate(prompt: str) -> bool:
-        return any(_launched_with(text, prompt) for text in transcript_user_texts)
+        return any(prompt in launched for launched in launches)
 
-    def matches_for(
-        prompt: str,
-    ) -> list[tuple[Path, bytes, bytes, list[dict[str, Any]], list[str]]]:
+    def attempts_at(prompt: str) -> list[tuple[int, _WorkflowTranscript]]:
         return [
-            transcript
+            (transcript[4][prompt], transcript)
             for identity, copies in transcripts.items()
             if results.get(identity) == 1
             for transcript in copies
-            if any(_launched_with(text, prompt) for text in transcript[4])
-            and _workflow_transcript_complete(transcript[3])
+            if prompt in transcript[4] and _workflow_transcript_complete(transcript[3])
+        ]
+
+    def matches_for(prompt: str) -> list[_WorkflowTranscript]:
+        return [
+            transcript for attempt, transcript in attempts_at(prompt) if attempt == 1
         ]
 
     def retain_match(
@@ -2065,7 +2114,7 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
         role: str,
         target: Path,
         prompt: str,
-        matches: list[tuple[Path, bytes, bytes, list[dict[str, Any]], list[str]]],
+        matches: list[_WorkflowTranscript],
     ) -> tuple[Path, bytes, bytes, Path, str]:
         # A writer prompt says "SHA-256 is <digest>", a stage prompt "SHA-256 <digest>".
         digest_match = re.search(r"SHA-256 (?:is )?([0-9a-f]{64})", prompt)
@@ -2079,7 +2128,7 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
                 f"WAVE_DRIVER_RETAIN: {agent}/{role} needs exactly one completed "
                 f"transcript for brief {digest}; found {len(matches)}"
             )
-        source, raw, meta_bytes, _rows, _texts = matches[0]
+        source, raw, meta_bytes, _rows, _launched = matches[0]
         prior = matched_digests.get(digest)
         owner = f"{agent}/{role}"
         if prior is not None:
@@ -2107,13 +2156,11 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
             matches_for(launcher_prompt),
         )
         selected.append(launcher_match)
-        launcher_rows = next(
-            rows
-            for _identity, copies in transcripts.items()
-            for source, _raw, _meta, rows, _texts in copies
-            if source == launcher_match[0]
-        )
-        no_delivery = _workflow_launcher_no_delivery(launcher_rows)
+        # The pipeline decides on its launcher's last attempt, a reattach included.
+        attempts = attempts_at(launcher_prompt)
+        last = max(attempt for attempt, _transcript in attempts)
+        finals = [transcript for attempt, transcript in attempts if attempt == last]
+        no_delivery = len(finals) == 1 and _workflow_launcher_no_delivery(finals[0][3])
         for role, target, prompt in stages:
             if role == "launcher":
                 continue
