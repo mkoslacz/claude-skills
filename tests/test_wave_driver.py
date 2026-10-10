@@ -1551,6 +1551,17 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
             [entry["cwd"] for entry in launch_entries(script)],
             [call["worktree"] for call in calls],
         )
+        for call in calls:
+            prompt = Path(call["writer_dispatch"]["brief"]).read_text(encoding="utf-8")
+            head_precondition = prompt.index("## Mandatory HEAD precondition")
+            self.assertIn(
+                f"Your working directory is `{call['worktree']}`.",
+                prompt[:head_precondition],
+            )
+            self.assertIn(
+                f"Run `cd {call['worktree']}` before the mandatory HEAD precondition.",
+                prompt[:head_precondition],
+            )
         self.assertEqual(
             [
                 "label: entry.label,",
@@ -1648,7 +1659,7 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
             ],
         )
 
-    def test_a_call_naming_no_worktree_is_admitted_only_with_harness_isolation(
+    def test_a_call_without_its_provisioned_worktree_is_refused_even_with_harness_isolation(
         self,
     ) -> None:
         from tools import context_packet
@@ -1679,30 +1690,19 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
             call["writer_dispatch"]["brief"],
             hashlib.sha256(brief.read_bytes()).hexdigest(),
         )
-        refusals = []
-        for isolation in ("worktree", "none"):
-            unprovisioned["arguments"] = {
-                "model": call["arguments"]["model"],
-                "effort": call["arguments"]["effort"],
-                "isolation": isolation,
-                "prompt": prompt,
-            }
-            try:
-                subject.validate_writer_call(
-                    self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, unprovisioned
-                )
-            except subject.WaveDriverError as error:
-                refusals.append((isolation, str(error)))
-        self.assertEqual(
-            [
-                (
-                    "none",
-                    "WRITER_TEST_SCOPE: native launch must use the exact generated "
-                    "prompt, without a suffix",
-                )
-            ],
-            refusals,
-        )
+        unprovisioned["arguments"] = {
+            "model": call["arguments"]["model"],
+            "effort": call["arguments"]["effort"],
+            "isolation": "worktree",
+            "prompt": prompt,
+        }
+        with self.assertRaisesRegex(
+            subject.WaveDriverError,
+            "native launch must name its provisioned worktree",
+        ):
+            subject.validate_writer_call(
+                self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, unprovisioned
+            )
 
 
 #: The preamble the Workflow harness writes before an agent's computed task, as
@@ -1784,6 +1784,177 @@ class NativeRecordRetentionTests(GitFixture):
         for index, call in enumerate(self.calls, start=1):
             identity = f"worker-{index}"
             source, raw, meta = self.transcript(identity, call["arguments"]["prompt"])
+            sources.append((source, raw, meta, Path(call["record"])))
+            events.append(self.result_event(identity))
+        (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
+
+        result = subject.retain_workflow_records(self.run_dir, self.workflow)
+
+        self.assertEqual(2, len(result["retained"]))
+        for source, raw, meta, target in sources:
+            self.assertEqual(target.read_bytes(), raw)
+            self.assertEqual(target.with_suffix(".meta.json").read_bytes(), meta)
+            self.assertNotEqual(source, target)
+
+    def test_retain_keeps_the_launcher_and_records_later_stages_not_run_after_no_delivery(
+        self,
+    ) -> None:
+        from tests.test_workflow_codex import LAUNCHER_RETURN
+        from tools import claude_models, workflow_codex
+        from tools.delegated_routing import LAUNCHER_ROLE, stage_record
+
+        call = self.calls[0]
+        prefix = self.run_dir / "codex-A"
+        spec_path = Path(str(prefix) + workflow_codex.SPEC_SUFFIX)
+        spec = {
+            "prefix": str(prefix),
+            "stdin": str(prefix) + ".brief.txt",
+            "brief_source": str(prefix) + ".generated.txt",
+            "interpreter": sys.executable,
+            "model": "gpt-6-luna",
+            "effort": "max",
+            "worktree": str(self.run_dir / "worktrees" / "A"),
+            "base": self.base,
+            "guide": str(self.root / GUIDE_PATH),
+        }
+        stages = workflow_codex.stages(
+            agent=subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0],
+            spec=spec,
+            spec_path=spec_path,
+            model_evidence=claude_models.capture(self.claude_catalogue),
+            toolkit=ROOT,
+        )
+        call["workflow_executor"] = str(spec_path)
+        call["workflow_stages"] = stages
+        Path(self.launch["calls"]).write_text(json.dumps(self.calls))
+
+        launcher = stages[0]
+        launcher_source = self.workflow / "agent-launcher.jsonl"
+        launcher_meta = launcher_source.with_suffix(".meta.json")
+        _second_source, second_raw, second_meta = self.transcript(
+            "writer-2", self.calls[1]["arguments"]["prompt"]
+        )
+        events = ['{"type":"result","agentId":"launcher"}']
+        events.append(self.result_event("writer-2"))
+
+        def write_launcher_return(returned: str) -> bytes:
+            raw = (
+                json.dumps(
+                    {
+                        "type": "user",
+                        "message": {"content": harness_task(launcher["prompt"])},
+                    }
+                )
+                + "\n"
+                + json.dumps(
+                    {
+                        "type": "assistant",
+                        "message": {
+                            "content": [{"type": "text", "text": returned}],
+                            "stop_reason": "end_turn",
+                        },
+                    }
+                )
+                + "\n"
+            ).encode()
+            launcher_source.write_bytes(raw)
+            launcher_meta.write_text(json.dumps({"worktreePath": "/fixture/launcher"}))
+            return raw
+
+        (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
+        target = stage_record(Path(call["record"]), LAUNCHER_ROLE)
+        returned_delivery = write_launcher_return(LAUNCHER_RETURN)
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "Agent 1/integrator.*found 0"
+        ):
+            subject.retain_workflow_records(self.run_dir, self.workflow)
+        self.assertFalse(target.exists())
+        self.assertFalse(Path(self.calls[1]["record"]).exists())
+        self.assertEqual(returned_delivery, launcher_source.read_bytes())
+
+        no_delivery = LAUNCHER_RETURN.replace(
+            'CODEX-DELIVERY=["delivered.txt"]', "CODEX-DELIVERY=[]"
+        )
+        returned_no_delivery = write_launcher_return(no_delivery)
+        orphaned_stage = self.workflow / "agent-orphan.jsonl"
+        orphaned_stage.write_text(
+            json.dumps(
+                {
+                    "type": "user",
+                    "message": {"content": harness_task(stages[1]["prompt"])},
+                }
+            )
+            + "\n"
+        )
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "integrator has a transcript after its launcher"
+        ):
+            subject.retain_workflow_records(self.run_dir, self.workflow)
+        self.assertFalse(target.exists())
+        self.assertFalse(Path(self.calls[1]["record"]).exists())
+        orphaned_stage.unlink()
+
+        result = subject.retain_workflow_records(self.run_dir, self.workflow)
+
+        self.assertEqual(target.read_bytes(), returned_no_delivery)
+        self.assertEqual(
+            target.with_suffix(".meta.json").read_bytes(), launcher_meta.read_bytes()
+        )
+        self.assertEqual(Path(self.calls[1]["record"]).read_bytes(), second_raw)
+        self.assertEqual(
+            Path(self.calls[1]["record"]).with_suffix(".meta.json").read_bytes(),
+            second_meta,
+        )
+        self.assertEqual(
+            [
+                {"owner": "Agent 1/integrator", "reason": "DELEGATED_NO_DELIVERY"},
+                {"owner": "Agent 1/reviewer", "reason": "DELEGATED_NO_DELIVERY"},
+                {"owner": "Agent 1/fix", "reason": "DELEGATED_NO_DELIVERY"},
+            ],
+            result["not_run"],
+        )
+
+    def test_retain_matches_the_first_user_record_that_carries_the_generated_prompt(
+        self,
+    ) -> None:
+        sources = []
+        events = []
+        for index, call in enumerate(self.calls, start=1):
+            identity = f"relay-{index}"
+            source = self.workflow / f"agent-{identity}.jsonl"
+            raw = (
+                json.dumps(
+                    {
+                        "type": "user",
+                        "message": {
+                            "content": "Orchestrator relay before the computed task."
+                        },
+                    }
+                )
+                + "\n"
+                + json.dumps(
+                    {
+                        "type": "user",
+                        "message": {
+                            "content": harness_task(call["arguments"]["prompt"])
+                        },
+                    }
+                )
+                + "\n"
+                + json.dumps(
+                    {
+                        "type": "assistant",
+                        "message": {
+                            "content": [{"type": "text", "text": "completed"}],
+                            "stop_reason": "end_turn",
+                        },
+                    }
+                )
+                + "\n"
+            ).encode()
+            meta = json.dumps({"worktreePath": f"/fixture/wf_{identity}"}).encode()
+            source.write_bytes(raw)
+            source.with_suffix(".meta.json").write_bytes(meta)
             sources.append((source, raw, meta, Path(call["record"])))
             events.append(self.result_event(identity))
         (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
