@@ -243,6 +243,7 @@ def write_launcher(
     *,
     model: str | None = "model-a",
     effort: str | None = "effort-1",
+    returned: str = "answer",
 ) -> Path:
     """The launcher stage's own Workflow record, kept beside the executor's."""
 
@@ -250,8 +251,19 @@ def write_launcher(
     rows = native_records(model=model, effort=effort)
     for row in rows:
         row["sessionId"] = session
+    rows[-1]["message"]["content"] = [{"type": "text", "text": returned}]
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
     return path
+
+
+def launcher_return(delivery: list[str]) -> str:
+    """The wrapper return a delegated launcher relays; no delivery ends its pipeline."""
+
+    return (
+        f"CODEX-OUT-SHA256={'0' * 64}\nCODEX-EXIT=0\nWRAPPER-EXIT=0\n"
+        f"CODEX-DELIVERY={json.dumps(delivery)}\n"
+        "CODEX-FINAL-BEGIN\ndone\nCODEX-FINAL-END\n"
+    )
 
 
 class TierHonouringFixture(unittest.TestCase):
@@ -1754,7 +1766,10 @@ class DelegatedStageEffortTests(TierHonouringFixture):
         declared: str,
         recorded: str,
         roles: tuple[str, ...] = ("launcher", "reviewer"),
+        delivery: tuple[str, ...] = (),
     ) -> Path:
+        """A delegated round whose launcher returned *delivery*; none ends it there."""
+
         guide = delegated_round(
             self.root,
             self.records,
@@ -1768,10 +1783,17 @@ class DelegatedStageEffortTests(TierHonouringFixture):
                 for role in roles
             ],
         )
-        write_launcher(
-            self.records, DELEGATED_SESSION, model=self.MODEL, effort=recorded
-        )
+        self.launcher(recorded, delivery)
         return guide
+
+    def launcher(self, effort: str, delivery: tuple[str, ...] = ()) -> None:
+        write_launcher(
+            self.records,
+            DELEGATED_SESSION,
+            model=self.MODEL,
+            effort=effort,
+            returned=launcher_return(list(delivery)),
+        )
 
     def ran(self, role: str) -> None:
         """The stage's own saved return: its pipeline's evidence that it ran."""
@@ -1835,7 +1857,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
             (TIER.EXIT_MISMATCH, [(TIER.MISMATCH, [mismatch.format("xhigh")])]),
         )
         # A stage that ran at its declared pair needs no explanation at all.
-        write_launcher(self.records, DELEGATED_SESSION, model=self.MODEL, effort="low")
+        self.launcher("low")
         self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
 
     def test_a_native_writer_above_its_declared_effort_needs_a_recorded_override(
@@ -1983,17 +2005,96 @@ class DelegatedStageEffortTests(TierHonouringFixture):
             ),
         )
 
-    def test_a_stage_the_pipeline_never_ran_stays_silent(self) -> None:
-        guide = self.delegated(
-            "low", "low", roles=("launcher", "integrator", "reviewer", "fix")
+    STAGES = ("launcher", "integrator", "reviewer", "fix")
+
+    def due(self, role: str, through: str = "fix") -> str:
+        return (
+            f"STAGE_RECORD_MISSING: {role} stage record executor.{role}.jsonl was not "
+            "kept; the launcher return in executor.launcher.jsonl did not end the "
+            f"pipeline with DELEGATED_NO_DELIVERY, so the stage was due through {through}"
         )
-        # A pipeline that returned DELEGATED_NO_DELIVERY after its launcher saved
-        # no stage return, so only its launcher's record is owed.
+
+    def resumed(self, first: str, through: str) -> None:
+        """What `workflow_codex.py resume --from-role --through-role` renders."""
+
+        (
+            self.root / f"codex-A.resume-{first}-through-{through}.workflow.js"
+        ).write_text("// resumed\n")
+
+    def test_a_stage_the_pipeline_never_ran_stays_silent(self) -> None:
+        guide = self.delegated("low", "low", roles=self.STAGES)
+        # A launcher that returned DELEGATED_NO_DELIVERY ended its pipeline, so
+        # only its own record is owed.
         self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
-        # One stopped through `--through-role integrator` saved that return alone.
-        self.ran("integrator")
+        # A delivering one resumed through `--through-role integrator` owed that
+        # stage alone.
+        self.launcher("low", ("delivered.txt",))
+        self.resumed("integrator", "integrator")
         self.keep("integrator", "low")
         self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
+
+    def test_a_delivering_launcher_owes_every_later_stage_record(self) -> None:
+        # OP-35: with no later stage record and no saved return, a launcher whose
+        # return delivered read `agree`, as if its pipeline had ended there.
+        guide = self.delegated("low", "low", roles=self.STAGES, delivery=("a.txt",))
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [
+                    (
+                        TIER.REFUSED,
+                        [self.due("integrator"), self.due("reviewer"), self.due("fix")],
+                    )
+                ],
+            ),
+        )
+        # The run owes its stages through the furthest stage it was resumed to.
+        self.keep("integrator", "low")
+        self.resumed("launcher", "launcher")
+        self.resumed("integrator", "reviewer")
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [(TIER.REFUSED, [self.due("reviewer", through="reviewer")])],
+            ),
+        )
+        self.keep("reviewer", "low")
+        self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
+
+    def test_an_unreadable_launcher_return_never_shows_a_stage_did_not_run(
+        self,
+    ) -> None:
+        guide = self.delegated("low", "low")
+        launcher = self.records / "executor.launcher.jsonl"
+        rows = [json.loads(line) for line in launcher.read_text().splitlines()]
+        missing = (
+            "STAGE_RECORD_MISSING: reviewer stage record executor.reviewer.jsonl was "
+            "not kept; nothing shows whether the stage ran: the launcher record "
+            "executor.launcher.jsonl "
+        )
+        # A launcher whose turn ended in a tool call holds no completed return.
+        rows[-1]["message"]["stop_reason"] = "tool_use"
+        launcher.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [(TIER.REFUSED, [missing + "holds no completed return"])],
+            ),
+        )
+        for damage, reason in (("not json\n", "is unreadable"), (None, "is absent")):
+            if damage is None:
+                launcher.unlink()
+            else:
+                launcher.write_text(damage)
+            with self.subTest(reason=reason):
+                status, read = self.reading(guide)
+                self.assertEqual(
+                    (status, read[0][0], read[0][1][-1]),
+                    (TIER.EXIT_REFUSED, TIER.REFUSED, missing + reason),
+                )
 
 
 if __name__ == "__main__":  # pragma: no cover - direct invocation

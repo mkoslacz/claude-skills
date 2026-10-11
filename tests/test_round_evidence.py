@@ -1492,6 +1492,75 @@ class RoundEvidenceTests(unittest.TestCase):
                 f"{reference} parks nothing: {reason}",
             )
 
+    def test_a_replay_reads_back_the_entries_parking_its_omitted_cards(
+        self,
+    ) -> None:
+        # OP-27: resume replays a committed parked attempt with the entries that
+        # park its omitted cards, as the registers stood at the attempt's commit.
+        plan = "docs/impl-guides/guide.md"
+        (self.root / plan).parent.mkdir(parents=True)
+        (self.root / plan).write_text(
+            "# Guide\n\n### IMPL-01: one\n\n### IMPL-02: two\n\n### IMPL-03: three\n"
+        )
+        path = "docs/cycle-state/cycle-decisions-20261009-1138.md"
+        (self.root / path).parent.mkdir(parents=True)
+
+        def entry(
+            number: int, card: str, retest: str = "`python3 -c 'print(1)'`"
+        ) -> str:
+            return (
+                f"| D-0{number} | decision-needed card `{card}` | Admit it? "
+                f"| parked | {retest} | open |\n"
+            )
+
+        (self.root / path).write_text(
+            "| # | Gate / card ref | The exact question | Conservative default "
+            "held while unanswered | Re-test command | Status |\n"
+            "|---|---|---|---|---|---|\n"
+            + entry(1, "docs/impl-guides/other.md#IMPL-2")
+            + entry(2, f"{plan}#IMPL-3", retest="none yet")
+            + entry(3, f"{plan}#IMPL-2")
+            + entry(4, f"{plan}#IMPL-2")
+        )
+        attempt = self.commit("the register as the attempt's report was added")
+        (self.root / path).write_text(
+            (self.root / path).read_text() + entry(5, f"{plan}#IMPL-3")
+        )
+        self.commit("an entry parking IMPL-3 after the attempt")
+        # The guide's own spelling is kept, another guide's card and an entry
+        # without a re-test command park nothing, and the first entry wins.
+        cards = frozenset({f"{plan}#IMPL-02", f"{plan}#IMPL-03"})
+        self.assertEqual(
+            evidence.committed_parked_cards(self.root, plan, cards, attempt),
+            [
+                {
+                    "card": f"{plan}#IMPL-02",
+                    "decision": f"{path}#D-03",
+                    "question": "Admit it?",
+                    "retest_command": "python3 -c 'print(1)'",
+                }
+            ],
+        )
+        self.assertEqual(
+            sorted(
+                (row["card"], row["decision"])
+                for row in evidence.committed_parked_cards(
+                    self.root, plan, cards, "HEAD"
+                )
+            ),
+            [(f"{plan}#IMPL-02", f"{path}#D-03"), (f"{plan}#IMPL-03", f"{path}#D-05")],
+        )
+        # Only the cards the attempt omitted are parked; an attempted one never is.
+        self.assertEqual(
+            [
+                row["card"]
+                for row in evidence.committed_parked_cards(
+                    self.root, plan, [f"{plan}#IMPL-03"], "HEAD"
+                )
+            ],
+            [f"{plan}#IMPL-03"],
+        )
+
     def two_commit_fixture(self) -> tuple[str, list[dict], str, str]:
         workspace = Path(self.directory.name) / "writer"
         self.git("worktree", "add", "--detach", str(workspace), self.base)

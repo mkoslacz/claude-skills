@@ -143,6 +143,63 @@ def stage_return(run: object, role: str) -> Path:
     return Path(f"{completion_prefix(Path(run))}.{role}-return.txt")
 
 
+def stage_due(record: Path, run: object, role: str) -> str | None:
+    """Why the delegated pipeline owed its *role* stage, or ``None`` if it never ran it.
+
+    The launcher's own return decides, read from the launcher stage's record
+    beside the executor *record* by the verdict `wave_driver.py retain` reads. A
+    `DELEGATED_NO_DELIVERY` return ended the pipeline at its launcher; any other
+    let it run every later stage up to the run's `--through-role`: the furthest
+    stage a `workflow_codex.py resume` of *run* was rendered through, else the
+    last. A launcher return that cannot be read raises ``ValueError``.
+    """
+    from tools.wave_driver import (
+        _jsonl_rows,
+        _workflow_launcher_no_delivery,
+        _workflow_transcript_complete,
+    )
+    from tools.workflow_codex import STAGE_ROLES, completion_prefix
+
+    if role not in STAGE_ROLES:
+        raise ValueError(f"{role} is no delegated pipeline stage")
+    launcher = stage_record(record, LAUNCHER_ROLE)
+    if not launcher.is_file():
+        raise ValueError(f"the launcher record {launcher.name} is absent")
+    try:
+        rows = _jsonl_rows(launcher)
+    except ValueError as error:
+        raise ValueError(
+            f"the launcher record {launcher.name} is unreadable"
+        ) from error
+    if not _workflow_transcript_complete(rows):
+        raise ValueError(
+            f"the launcher record {launcher.name} holds no completed return"
+        )
+    if _workflow_launcher_no_delivery(rows):
+        return None
+    if not isinstance(run, str) or not Path(run).is_file():
+        raise ValueError(f"no pipeline run is kept at {run}")
+    resumed = re.compile(
+        rf"{re.escape(Path(completion_prefix(Path(run))).name)}"
+        r"\.resume-[a-z]+-through-([a-z]+)\.workflow\.js"
+    )
+    through = max(
+        (
+            match.group(1)
+            for path in Path(run).parent.iterdir()
+            if (match := resumed.fullmatch(path.name)) and match.group(1) in STAGE_ROLES
+        ),
+        key=STAGE_ROLES.index,
+        default=STAGE_ROLES[-1],
+    )
+    if STAGE_ROLES.index(role) > STAGE_ROLES.index(through):
+        return None
+    return (
+        f"the launcher return in {launcher.name} did not end the pipeline with "
+        f"DELEGATED_NO_DELIVERY, so the stage was due through {through}"
+    )
+
+
 def launch_session(record: Path) -> tuple[str, str] | None:
     """The `(runtime family, session)` a native launch record names, or ``None``.
 

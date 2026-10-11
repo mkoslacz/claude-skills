@@ -812,24 +812,64 @@ def _session_effort_override(declaration: Declaration | None) -> str | None:
 def _stage_ran(
     record: LaunchRecord, declared: DeclaredResolution, role: str
 ) -> str | None:
-    """What shows the delegated pipeline ran its *role* stage, or ``None`` if it never did.
+    """What shows the delegated pipeline ran or owed its *role* stage, else ``None``.
 
     It is read from the pipeline's own run, never from the absent stage record.
     Every pipeline starts with its launcher, which started the executor whose
-    record is compared here. Each later stage saves its complete return in the
-    run the declaration names (:func:`tools.delegated_routing.stage_return`), so
-    a pipeline that returned ``DELEGATED_NO_DELIVERY`` after its launcher, or
-    stopped through ``--through-role``, saved none for a stage it never ran. A
-    run that cannot be read raises ``ValueError``: it never shows that a stage
-    did not run.
+    record is compared here. A later stage that saved its complete return in the
+    run the declaration names (:func:`tools.delegated_routing.stage_return`) ran;
+    otherwise the launcher's own return decides whether it was due
+    (:func:`tools.delegated_routing.stage_due`). A run or launcher return that
+    cannot be read raises ``ValueError``: it never shows that a stage did not run.
     """
 
-    from tools.delegated_routing import LAUNCHER_ROLE, stage_return
+    from tools.delegated_routing import LAUNCHER_ROLE, stage_due, stage_return
 
     if role == LAUNCHER_ROLE:
-        return f"the executor record {record.path.name}"
-    saved = stage_return(declared.entry.get("workflow_executor"), role)
-    return f"its saved return {saved.name}" if saved.is_file() else None
+        return f"the executor record {record.path.name} shows the stage ran"
+    run = declared.entry.get("workflow_executor")
+    saved = stage_return(run, role)
+    if saved.is_file():
+        return f"its saved return {saved.name} shows the stage ran"
+    return stage_due(record.path, run, role)
+
+
+def stage_pair_finding(
+    path: Path, stage: Mapping[str, Any], runtime: object, override: str | None
+) -> tuple[str, str] | None:
+    """Compare one kept stage record with the pair its *stage* declares.
+
+    A stage runs in the orchestrator's Workflow, so its record is read in that
+    *runtime*'s format. The declared pair returns ``None``; an effort above the
+    declared one agrees only where the launch input's *override* explains it;
+    any other pair is a named mismatch, and an unreadable record a refusal.
+    """
+
+    try:
+        if not isinstance(runtime, str):
+            raise TierHonouringError("no orchestrator runtime names its format")
+        launched = read_record(path, runtime)
+    except TierHonouringError as error:
+        return REFUSED, f"STAGE_RECORD_UNREADABLE: {path.name}: {error}"
+    model, effort = stage.get("model"), stage.get("effort")
+    if (launched.model, launched.effort) == (model, effort):
+        return None
+    if launched.model == model and _uplift(
+        str(model), effort, launched.effort, stage.get("model_evidence"), override
+    ):
+        return (
+            AGREE,
+            f"{stage['role']} stage record {path.name}: effort "
+            f"{launched.effort} above declared {effort}, explained by the "
+            "launch input's session_effort_override",
+        )
+    return (
+        MISMATCH,
+        f"STAGE_PAIR_MISMATCH: {stage['role']} stage record {path.name} "
+        f"declared model={model} effort={effort}, recorded "
+        f"model={launched.model} effort={launched.effort}; the launch input's "
+        f"session_effort_override={override or 'none'} does not explain it",
+    )
 
 
 def _stage_findings(
@@ -837,11 +877,10 @@ def _stage_findings(
 ) -> list[tuple[str, str]]:
     """Compare each declared stage's kept record with that stage's declared pair.
 
-    A stage runs in the orchestrator's Workflow, so its record is read in the
-    orchestrator runtime's format. A stage whose record was not kept is a
-    refusal when its pipeline's run shows it ran or cannot be read, and is not
-    compared when the run shows it never ran (:func:`_stage_ran`); one kept but
-    unreadable is a refusal, never agreement.
+    A stage whose record was not kept is a refusal when its pipeline's run shows
+    it ran or owed it, or cannot be read, and is not compared when the run shows
+    it never ran (:func:`_stage_ran`); a kept record is judged by
+    :func:`stage_pair_finding`.
     """
 
     from tools.delegated_routing import stage_record
@@ -866,39 +905,11 @@ def _stage_findings(
                 )
                 continue
             if ran is not None:
-                findings.append((REFUSED, f"{missing}{ran} shows the stage ran"))
+                findings.append((REFUSED, f"{missing}{ran}"))
             continue
-        try:
-            if not isinstance(runtime, str):
-                raise TierHonouringError("no orchestrator runtime names its format")
-            launched = read_record(path, runtime)
-        except TierHonouringError as error:
-            findings.append((REFUSED, f"STAGE_RECORD_UNREADABLE: {path.name}: {error}"))
-            continue
-        model, effort = stage.get("model"), stage.get("effort")
-        if (launched.model, launched.effort) == (model, effort):
-            continue
-        if launched.model == model and _uplift(
-            str(model), effort, launched.effort, stage.get("model_evidence"), override
-        ):
-            findings.append(
-                (
-                    AGREE,
-                    f"{stage['role']} stage record {path.name}: effort "
-                    f"{launched.effort} above declared {effort}, explained by the "
-                    "launch input's session_effort_override",
-                )
-            )
-            continue
-        findings.append(
-            (
-                MISMATCH,
-                f"STAGE_PAIR_MISMATCH: {stage['role']} stage record {path.name} "
-                f"declared model={model} effort={effort}, recorded "
-                f"model={launched.model} effort={launched.effort}; the launch input's "
-                f"session_effort_override={override or 'none'} does not explain it",
-            )
-        )
+        finding = stage_pair_finding(path, stage, runtime, override)
+        if finding is not None:
+            findings.append(finding)
     return findings
 
 

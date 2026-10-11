@@ -24,7 +24,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -2067,12 +2067,12 @@ def _register_entries(text: str, entry: str) -> list[dict[str, Any]]:
 
 
 def parked_decision_entries(
-    root: Path, guide: str, references: Sequence[str]
+    root: Path, guide: str, references: Sequence[str], *, revision: str = "HEAD"
 ) -> tuple[list[dict[str, str]], list[str]]:
     """Read each `<register path>#D-nn` a repair parks a dirty card behind (R6).
 
-    The entry is read from its register as committed at HEAD, never from the
-    working tree. It parks the one card of *guide* its `Gate / card ref` cell
+    The entry is read from its register as committed at *revision*, never from
+    the working tree. It parks the one card of *guide* its `Gate / card ref` cell
     names, and only while it carries its question and a re-test command
     (`references/continuous-mode.md` R6 and P3). Any other entry parks nothing;
     its reason is returned in place of a parked row.
@@ -2088,14 +2088,14 @@ def parked_decision_entries(
         if DECISION_ENTRY.fullmatch(entry) and _DECISION_LOCATION.fullmatch(path):
             try:
                 rows = _register_entries(
-                    git(root, "show", f"HEAD:{path}").decode(), entry
+                    git(root, "show", f"{revision}:{path}").decode(), entry
                 )
             except RoundEvidenceError:
                 rows = []
         if len(rows) != 1:
             reasons.append(
                 f"{reference} parks nothing: no single entry {entry} is committed "
-                "in a decision register at HEAD"
+                f"in a decision register at {revision}"
             )
             continue
         named = {
@@ -2124,6 +2124,64 @@ def parked_decision_entries(
                 }
             )
     return parked, reasons
+
+
+#: A decision-register row's own `#` cell, `D-nn`, opening its table line.
+DECISION_ROW = re.compile(r"^[ \t]*\|[ \t]*(D-\d+)[ \t]*\|.*$", re.MULTILINE)
+
+
+def committed_parked_cards(
+    root: Path, guide: str, cards: Iterable[str], revision: str
+) -> list[dict[str, str]]:
+    """The entry committed at *revision* that parks each of *cards*, where one does.
+
+    `repair-preflight --parked` admits an attempt omitting exactly the cards the
+    entries it is given park, and records none of them, so a replay of that
+    committed attempt reads them back: every `| D-nn |` row naming *guide* in a
+    Markdown file of a decision location at *revision*, judged by
+    :func:`parked_decision_entries` as preflight judged it. *cards* are exact
+    refs in the guide's own spelling, which each returned row keeps; a card no
+    entry parks is left out, and of several entries parking one card the first,
+    in path and row order, is kept.
+    """
+    from tools.delegated_routing import _DECISION_LOCATION
+
+    found = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "grep",
+            "-l",
+            "-z",
+            "-E",
+            r"^[[:space:]]*\|[[:space:]]*D-[0-9]+[[:space:]]*\|",
+            revision,
+            "--",
+            "docs",
+        ],
+        capture_output=True,
+        check=False,
+    )
+    if found.returncode not in {0, 1}:
+        raise RoundEvidenceError(f"Git grep refused: {found.stderr.decode().strip()}")
+    references: list[str] = []
+    for name in sorted(found.stdout.decode().split("\0")):
+        path = name.removeprefix(f"{revision}:")
+        if path.endswith(".md") and _DECISION_LOCATION.fullmatch(path):
+            text = git(root, "show", f"{revision}:{path}").decode()
+            references.extend(
+                f"{path}#{row.group(1)}"
+                for row in DECISION_ROW.finditer(text)
+                if Path(guide).name in row.group(0)
+            )
+    wanted = {tier.normalise_card(card.rpartition("#")[2]): card for card in cards}
+    parked: dict[str, dict[str, str]] = {}
+    for row in parked_decision_entries(root, guide, references, revision=revision)[0]:
+        card = wanted.get(tier.normalise_card(row["card"]))
+        if card is not None:
+            parked.setdefault(card, {**row, "card": card})
+    return list(parked.values())
 
 
 def repair_preflight(
