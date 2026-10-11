@@ -1015,6 +1015,79 @@ class WorkflowCodexTests(fixtures.GitFixture):
             "executor or generated stage attribution",
         )
 
+    def test_close_refuses_a_kept_stage_record_off_its_declared_pair(self):
+        # OP-35: close copied the launcher's model from the plan and read no stage
+        # transcript, so a stage that ran at another model or effort closed.
+        from tests.test_tier_honouring import native_records
+        from tools.delegated_routing import stage_record
+
+        prepared = self.prepare()
+        agent = prepared["agents"][0]
+        _, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        delivered = self.card_commit(spec, "IMPL-1", EXECUTED_BY)
+        Path(spec["prefix"] + ".integration.md").write_text(
+            self.integration_table("IMPL-1", delivered)
+        )
+        launch = {
+            "agents": [agent],
+            "executor_context": {"orchestrator_runtime": "claude"},
+        }
+        stage = next(s for s in agent["stages"] if s["role"] == "integrator")
+        record = stage_record(Path(agent["record"]), "integrator")
+        record.parent.mkdir(parents=True, exist_ok=True)
+
+        def closed(model, effort, **inputs):
+            record.write_text(
+                "".join(
+                    json.dumps(row) + "\n"
+                    for row in native_records(model=model, effort=effort)
+                )
+            )
+            receipts = subject.close_receipts({**launch, **inputs})
+            return (
+                [row["workstream"] for row in receipts],
+                [row["reason"] for row in receipts.refusals],
+            )
+
+        self.assertEqual(closed(stage["model"], stage["effort"]), (["Agent 1"], []))
+        for model, effort in (
+            (stage["model"], "max"),
+            ("claude-sonnet-5-5", stage["effort"]),
+        ):
+            with self.subTest(model=model, effort=effort):
+                self.assertEqual(
+                    closed(model, effort),
+                    (
+                        [],
+                        [
+                            f"STAGE_PAIR_MISMATCH: integrator stage record {record.name} "
+                            f"declared model={stage['model']} effort={stage['effort']}, "
+                            f"recorded model={model} effort={effort}; the launch input's "
+                            "session_effort_override=none does not explain it"
+                        ],
+                    ),
+                )
+        # The launch input's own override explains the uplift, never another model.
+        self.assertEqual(
+            closed(stage["model"], "max", session_effort_override="max"),
+            (["Agent 1"], []),
+        )
+        self.assertEqual(
+            closed("claude-sonnet-5-5", "max", session_effort_override="max")[0], []
+        )
+        # A kept record no orchestrator runtime names the format of is refused.
+        self.assertEqual(
+            closed(stage["model"], stage["effort"], executor_context={}),
+            (
+                [],
+                [
+                    f"STAGE_RECORD_UNREADABLE: {record.name}: no orchestrator runtime "
+                    "names its format"
+                ],
+            ),
+        )
+
     def test_close_audits_every_commit_including_one_named_only_as_measured_at(self):
         prepared = self.prepare()
         agent = prepared["agents"][0]

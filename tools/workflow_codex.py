@@ -992,6 +992,33 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _compare_kept_stage_records(
+    agent: Mapping[str, Any], launch: Mapping[str, Any]
+) -> None:
+    """Refuse a kept Claude stage record that did not run at its stage's declared pair.
+
+    Each stage keeps its Workflow record beside the executor's. Tier honouring's
+    own stage comparison judges it, so an effort above the declared one passes
+    only where the launch input's `session_effort_override` explains it.
+    """
+    from tools.delegated_routing import stage_record
+    from tools.tier_honouring import AGREE, stage_pair_finding
+
+    context = launch.get("executor_context")
+    runtime = (
+        context.get("orchestrator_runtime") if isinstance(context, Mapping) else None
+    )
+    override = launch.get("session_effort_override")
+    if not isinstance(override, str) or not override:
+        override = None
+    for stage in agent.get("stages", []):
+        path = stage_record(Path(agent["record"]), str(stage["role"]))
+        if path.is_file():
+            finding = stage_pair_finding(path, stage, runtime, override)
+            if finding is not None and finding[0] != AGREE:
+                raise ValueError(finding[1])
+
+
 def close_receipts(launch: Mapping[str, Any]) -> CloseReceipts:
     """Admit each workstream independently and retain its named refusal."""
     result = CloseReceipts()
@@ -1001,6 +1028,7 @@ def close_receipts(launch: Mapping[str, Any]) -> CloseReceipts:
         name = str(agent.get("name", agent.get("agent", "unknown")))
         cards = list(agent.get("cards", []))
         try:
+            _compare_kept_stage_records(agent, launch)
             receipt = _close_agent(agent)
         except (
             OSError,

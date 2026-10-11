@@ -5066,10 +5066,29 @@ def resume_machine(
                         recheck_readers=False,
                     )
                 )
+            # `repair-preflight --parked` admits an attempt omitting exactly the
+            # dirty cards committed decision-register entries park (R6, OP-27) and
+            # records none of them, so they are read back as committed when this
+            # attempt's report was added; a card no such entry parks stays required.
+            omitted = _admitted_repair_selection(machine) - selection
+            parked_cards: tuple[Any, ...] = ()
+            if omitted:
+                from tools.round_evidence import committed_parked_cards
+
+                parked_cards = tuple(
+                    contract.ParkedDecisionCard(**row)
+                    for row in committed_parked_cards(
+                        root,
+                        segment.physical,
+                        omitted,
+                        _adding_commit(root, history_head, implementation),
+                    )
+                )
             blocked = machine.begin_implementation_attempt(
                 guide=segment.guide_id,
                 attempted_cards=selection,
                 measurement_corrections=corrections,
+                parked_cards=parked_cards,
             )
             if blocked is not None:
                 raise RoundCloseError("resume: " + blocked.render())

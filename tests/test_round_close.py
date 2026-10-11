@@ -3083,6 +3083,224 @@ Independent walk found the remaining product gap recorded below.
             with self.subTest(text=text), self.assertRaises(subject.RoundCloseError):
                 subject._measurement_corrections_checked(text)
 
+    #: The decision register whose D-02 parks IMPL-2 (`references/continuous-mode.md` R6).
+    PARKING_REGISTER = "docs/cycle-state/fixture-decisions-20260101-1000.md"
+
+    def replace_once(self, path: Path, old: str, new: str) -> None:
+        text = path.read_text()
+        self.assertEqual(1, text.count(old), f"fixture drifted: {path.name}")
+        path.write_text(text.replace(old, new))
+
+    def two_dirty_cards(self) -> dict[str, str]:
+        """Round 4 leaves IMPL-1 and IMPL-2 dirty, and its IV names IMPL-2."""
+        guide, report = self.guide, self.root / self.verification
+        self.replace_once(
+            report,
+            f"| `{guide}#IMPL-1` | verified | independent observed behavior |",
+            f"| `{guide}#IMPL-1` | partial | independent observed gap |",
+        )
+        self.replace_once(
+            report,
+            "| ID | Card | Severity | Problem |\n|---|---|---|---|\n"
+            "| IV-01 | IMPL-2 | medium | rejected measurement |",
+            "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
+            "|---|---|---|---|---|---|---|\n"
+            "| IV-01 | DoD gap | medium | IMPL-2 | src/path.py | rejected measurement "
+            "| repair it |",
+        )
+        refs = {
+            "original": f"{self.fixture.SOURCE}#OP-01",
+            "remaining": f"{self.fixture.SOURCE}#OP-02",
+            "entered": f"{self.verification}#IV-01",
+        }
+        opened = [refs["original"], refs["remaining"], refs["entered"]]
+        self.replace_once(
+            self.ledger,
+            f"| 1 | 4 | verify-complete | `{subject.open_set_digest([refs['remaining'], refs['entered']])}` "
+            f"· 2 | `{refs['original']}` | `{refs['entered']}` | `{refs['remaining']}`, "
+            f"`{refs['entered']}` |",
+            f"| 1 | 4 | verify-complete | `{subject.open_set_digest(opened)}` · 3 | none "
+            f"| `{refs['entered']}` | `{refs['original']}`, `{refs['remaining']}`, "
+            f"`{refs['entered']}` |",
+        )
+        return refs
+
+    def park_impl2(self) -> None:
+        register = self.root / self.PARKING_REGISTER
+        register.parent.mkdir(parents=True, exist_ok=True)
+        register.write_text(
+            "# Decision register — fixture\n\n"
+            "| # | Gate / card ref | The exact question | Conservative default held "
+            "while unanswered | Re-test command | Status |\n"
+            "|---|---|---|---|---|---|\n"
+            f"| D-02 | decision-needed card `{self.guide}#IMPL-2` | Admit its scope? "
+            "| parked | `python3 -c 'print(1)'` | open |\n"
+        )
+
+    def round_five(self, refs: dict[str, str], attempted: list[str]) -> str:
+        """Commit round 5's reports and observation for the *attempted* cards."""
+        guide, verification4 = self.guide, self.verification
+        impl5 = "docs/impl-guides/first-guide-impl-report-20260101-1200.md"
+        verify5 = "docs/impl-guides/first-guide-verify-report-20260101-1300.md"
+        package = "\n".join(
+            line
+            for line in (self.root / guide).read_text().splitlines()
+            if line.startswith("**") and not line.startswith("**Source:")
+        )
+        rows = "".join(
+            f"| `{guide}#{card}` | implemented | round-5 change |\n"
+            for card in attempted
+        )
+        scope = ", ".join(f"`{guide}#{card}`" for card in attempted)
+        (self.root / impl5).write_text(
+            f"# Implementation report\n**Delivery round:** 5 of 50\n"
+            f"**Source:** `{guide}`, `{verification4}`\n{package}\n\n"
+            f"## Card results\n| Card | Outcome | Evidence |\n|---|---|---|\n{rows}\n"
+            f"## Handoff\n- Source: `{guide}`\n- Scope: {scope}\n"
+            "- State: `implemented`\n- Evidence: `fixture`\n- Next: `none`\n"
+        )
+        second = "partial" if "IMPL-2" in attempted else "not checked"
+        (self.root / verify5).write_text(
+            f"# Verification\n**Delivery round:** 5 of 50\n"
+            f"**Source:** `{guide}`, `{impl5}`, `{verification4}`\n{package}\n"
+            f"- **Previous verification-chain head:** `{verification4}`\n"
+            "## Global checks\n| Check | Outcome | Evidence |\n|---|---|---|\n"
+            "| full regression | PASS | `python3 -m unittest` exit 0; tests 4/4 |\n"
+            "| quality gates | PASS | `./check.sh` exit 0; stages 3/3 |\n"
+            "| holistic audit | PASS | See `## Holistic audit`; completed independent "
+            "walk |\n\n## Holistic audit\nIndependent walk of round 5.\n\n"
+            + ADMISSION_BLOCK
+            + "\n## Card verification\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{guide}#IMPL-1` | verified | independent observed behavior |\n"
+            f"| `{guide}#IMPL-2` | {second} | round-5 reading |\n\n"
+            "## Carried target IVs\n| Finding | Card |\n|---|---|\n"
+            f"| `{refs['entered']}` | `{guide}#IMPL-2` |\n\n"
+            f"## Handoff\n- Source: `{guide}`\n- Scope: `{guide}#IMPL-1`, "
+            f"`{guide}#IMPL-2`, `{refs['entered']}`\n- State: `partial`\n"
+            "- Evidence: `fixture`\n- Next: `none`\n"
+        )
+        opened = [refs["remaining"], refs["entered"]]
+        lines = self.ledger.read_text().split("\n")
+        index = max(i for i, line in enumerate(lines) if line.startswith("| 1 | 4 |"))
+        lines.insert(
+            index + 1,
+            f"| 2 | 5 | verify-complete | `{subject.open_set_digest(opened)}` · 2 "
+            f"| `{refs['original']}` | none | "
+            + ", ".join(f"`{ref}`" for ref in opened)
+            + f" | `{guide}` | 1 | verified | none | none |",
+        )
+        self.ledger.write_text("\n".join(lines))
+        self.commit()
+        return verify5
+
+    def test_a_round_that_parked_a_card_resumes_and_the_card_stays_dirty(
+        self,
+    ) -> None:
+        # OP-27: `repair-preflight --parked` admitted round 5 without IMPL-2, and
+        # every later resume, repair preflight and terminal replayed that attempt
+        # without its parked card and raised ScopeViolation.
+        from tools import round_evidence
+
+        refs = self.two_dirty_cards()
+        self.park_impl2()
+        self.commit()
+        first, second = f"{self.guide}#IMPL-1", f"{self.guide}#IMPL-2"
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            admitted = round_evidence.repair_preflight(
+                self.root.resolve(),
+                self.guide,
+                self.verification,
+                self.ledger,
+                None,
+                ["IMPL-1"],
+                parked=[f"{self.PARKING_REGISTER}#D-02"],
+            )
+        self.assertEqual(
+            (True, [first], [second]),
+            (
+                admitted["launch_admitted"],
+                admitted["attempted_cards"],
+                admitted["parked_cards"],
+            ),
+        )
+        verify5 = self.round_five(refs, ["IMPL-1"])
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            machine, result = subject.resume_machine(
+                root=self.root,
+                guide=self.guide,
+                verification=verify5,
+                ledger=self.ledger,
+            )
+        self.assertEqual(
+            ("verify dirty", None, [first], [second], [second], 5, 6),
+            tuple(
+                result[key]
+                for key in (
+                    "phase",
+                    "stop_reason",
+                    "verified",
+                    "dirty",
+                    "repair_selection",
+                    "spent_rounds",
+                    "next_attempt",
+                )
+            ),
+        )
+        # Parking left the selection only: IMPL-2 is still a dirty target card,
+        # so the phase cannot reach SUCCESS while it is parked.
+        self.assertEqual(
+            (True, True),
+            (second in machine.target_cards, second in machine._dirty_target_cards()),
+        )
+        # The round after the parked one is admitted again.
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            repaired = round_evidence.repair_preflight(
+                self.root.resolve(),
+                self.guide,
+                verify5,
+                self.ledger,
+                None,
+                ["IMPL-2"],
+            )
+        self.assertEqual(
+            (True, [second], 5),
+            (
+                repaired["launch_admitted"],
+                repaired["attempted_cards"],
+                repaired["state"]["spent_rounds"],
+            ),
+        )
+
+    def test_an_omission_no_entry_parked_when_its_report_was_added_still_refuses(
+        self,
+    ) -> None:
+        # The entry must already be committed when the attempt's report is added:
+        # parking it afterwards cannot admit an attempt that omitted the card.
+        refs = self.two_dirty_cards()
+        self.commit()
+        verify5 = self.round_five(refs, ["IMPL-1"])
+        self.park_impl2()
+        self.commit()
+        first, second = f"{self.guide}#IMPL-1", f"{self.guide}#IMPL-2"
+        with (
+            patch.object(subject, "validate_record_bytes", return_value=[]),
+            self.assertRaises(Exception) as refused,
+        ):
+            subject.resume_machine(
+                root=self.root,
+                guide=self.guide,
+                verification=verify5,
+                ledger=self.ledger,
+            )
+        self.assertEqual(
+            (
+                "ScopeViolation",
+                "implementation attempt must equal the repair selection; "
+                f"expected {[first, second]}, got {[first]}",
+            ),
+            (type(refused.exception).__name__, str(refused.exception)),
+        )
+
 
 ADMISSION_BLOCK = """## Protected independent admission
 
