@@ -123,10 +123,13 @@ model-catalogue cache. If no fresh cache is available, capture refuses
 not infer model or effort from a brief. `wave_driver.py retain <run-id> --workflow-dir <dir>` binds
 each transcript using its first user record that carries a generated prompt, then matches the brief
 digest and retains the transcript; a missing or ambiguous completed match refuses retention. For a
-delegated pipeline, the no-delivery verdict comes from the launcher's last attempt transcript,
-including a reattach. When that attempt shows no delivery, each later stage without a transcript is
-listed in the returned `not_run` field with reason `DELEGATED_NO_DELIVERY`, and a later stage that
-has one refuses retention.
+delegated pipeline, the end verdict comes from the launcher's last attempt transcript, including a
+reattach, read with the generated pipeline's own launcher checks, which `stage_due` reads too. When
+that attempt shows no delivery, each later stage without a transcript is listed in the returned
+`not_run` field with reason `DELEGATED_NO_DELIVERY`, and a later stage that has one refuses
+retention; an attempt that ends the pipeline with `DELEGATED_EXECUTOR_FAILED` lists them with that
+reason the same way. An incomplete launcher return ends nothing, so each later stage still needs its
+one match.
 
 ### Wait, resume and attribution
 
