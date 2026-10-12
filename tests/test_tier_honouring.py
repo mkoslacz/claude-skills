@@ -23,6 +23,7 @@ itself; it maps no tier to any of its identifiers.
 from __future__ import annotations
 
 import ast
+import hashlib
 import io
 import json
 import os
@@ -256,13 +257,25 @@ def write_launcher(
     return path
 
 
-def launcher_return(delivery: list[str]) -> str:
-    """The wrapper return a delegated launcher relays; no delivery ends its pipeline."""
+def wrapper_receipt(
+    delivery: list[str], *, exit_code: str = "0", wrapper: str = "0"
+) -> str:
+    """The receipt a delegated executor's wrapper publishes as `<prefix>.out`."""
 
     return (
-        f"CODEX-OUT-SHA256={'0' * 64}\nCODEX-EXIT=0\nWRAPPER-EXIT=0\n"
+        f"CODEX-EXIT={exit_code}\nWRAPPER-EXIT={wrapper}\n"
         f"CODEX-DELIVERY={json.dumps(delivery)}\n"
         "CODEX-FINAL-BEGIN\ndone\nCODEX-FINAL-END\n"
+    )
+
+
+def launcher_return(
+    delivery: list[str], *, exit_code: str = "0", wrapper: str = "0"
+) -> str:
+    """The wrapper return a delegated launcher relays; no delivery ends its pipeline."""
+
+    return f"CODEX-OUT-SHA256={'0' * 64}\n" + wrapper_receipt(
+        delivery, exit_code=exit_code, wrapper=wrapper
     )
 
 
@@ -2007,12 +2020,32 @@ class DelegatedStageEffortTests(TierHonouringFixture):
 
     STAGES = ("launcher", "integrator", "reviewer", "fix")
 
-    def due(self, role: str, through: str = "fix") -> str:
+    def due(
+        self, role: str, through: str = "fix", source: str = "executor.launcher.jsonl"
+    ) -> str:
         return (
             f"STAGE_RECORD_MISSING: {role} stage record executor.{role}.jsonl was not "
-            "kept; the launcher return in executor.launcher.jsonl did not end the "
+            f"kept; the launcher return in {source} did not end the "
             f"pipeline with DELEGATED_NO_DELIVERY, so the stage was due through {through}"
         )
+
+    def relay(self, returned: str) -> None:
+        """The launcher stage's kept record, whose last turn returned *returned*."""
+
+        write_launcher(
+            self.records,
+            DELEGATED_SESSION,
+            model=self.MODEL,
+            effort="low",
+            returned=returned,
+        )
+
+    def publish(self, receipt: str) -> None:
+        """The wrapper's published return: `.out` and the `.done` digest binding it."""
+
+        data = receipt.encode()
+        (self.root / "codex-A.out").write_bytes(data)
+        (self.root / "codex-A.done").write_text(hashlib.sha256(data).hexdigest() + "\n")
 
     def resumed(self, first: str, through: str) -> None:
         """What `workflow_codex.py resume --from-role --through-role` renders."""
@@ -2094,6 +2127,188 @@ class DelegatedStageEffortTests(TierHonouringFixture):
                 self.assertEqual(
                     (status, read[0][0], read[0][1][-1]),
                     (TIER.EXIT_REFUSED, TIER.REFUSED, missing + reason),
+                )
+
+    def test_a_launcher_whose_executor_failed_ended_its_pipeline_there(self) -> None:
+        # OP-35: each of these returns read as owing every later stage, though the
+        # generated pipeline throws DELEGATED_EXECUTOR_FAILED at its launcher.
+        guide = self.delegated("low", "low", roles=self.STAGES)
+        # The pipeline reads a return's lines as JavaScript does: CRLF delivered.
+        self.relay(launcher_return(["a.txt"]).replace("\n", "\r\n"))
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [(TIER.REFUSED, [self.due(role) for role in self.STAGES[1:]])],
+            ),
+        )
+        not_completed = (
+            "CODEX-EXIT=NOT-COMPLETED\nWRAPPER-EXIT=NOT-COMPLETED\nCODEX-FINAL-BEGIN\n"
+            "wrapper process 7 ended without publishing codex-A.done\nCODEX-FINAL-END\n"
+        )
+        for failed in (
+            launcher_return(["a.txt"], exit_code="1", wrapper="1"),
+            not_completed,
+            launcher_return(["a.txt"], wrapper="1"),
+        ):
+            self.relay(failed)
+            with self.subTest(returned=failed):
+                self.assertEqual(
+                    self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])])
+                )
+        # After `rebind`, a resume of the run starts the stages it renders.
+        self.resumed("integrator", "reviewer")
+        resumed = (
+            " stage record executor.{0}.jsonl was not kept; the launcher return in "
+            "executor.launcher.jsonl ended the pipeline with DELEGATED_EXECUTOR_FAILED, "
+            "but a resume of its run was rendered through reviewer, so the stage was due"
+        )
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [
+                    (
+                        TIER.REFUSED,
+                        [
+                            "STAGE_RECORD_MISSING: " + role + resumed.format(role)
+                            for role in ("integrator", "reviewer")
+                        ],
+                    )
+                ],
+            ),
+        )
+
+    def test_a_reattached_launcher_is_judged_by_the_return_its_pipeline_ended_on(
+        self,
+    ) -> None:
+        # OP-35: `retain` keeps a reattached launcher's first turn, which holds no
+        # CODEX-EXIT, while its pipeline decided on a later attempt's return.
+        guide = self.delegated("low", "low", roles=self.STAGES)
+        self.relay("I will keep waiting")
+        agree = (TIER.EXIT_OK, [(TIER.AGREE, [])])
+        # Without a wrapper receipt no attempt could relay a CODEX-EXIT=0 return.
+        self.assertEqual(self.reading(guide), agree)
+        for receipt in (
+            wrapper_receipt([]),
+            wrapper_receipt(["a.txt"], exit_code="1", wrapper="1"),
+        ):
+            self.publish(receipt)
+            with self.subTest(receipt=receipt):
+                self.assertEqual(self.reading(guide), agree)
+        self.publish(wrapper_receipt(["a.txt"]))
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [
+                    (
+                        TIER.REFUSED,
+                        [
+                            self.due(role, source="codex-A.out")
+                            for role in self.STAGES[1:]
+                        ],
+                    )
+                ],
+            ),
+        )
+        # The integrator saves the launcher return its pipeline went on with.
+        for name in ("codex-A.out", "codex-A.done"):
+            (self.root / name).unlink()
+        (self.root / "codex-A.launcher-return.txt").write_text(
+            launcher_return(["a.txt"])
+        )
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [
+                    (
+                        TIER.REFUSED,
+                        [
+                            self.due(role, source="codex-A.launcher-return.txt")
+                            for role in self.STAGES[1:]
+                        ],
+                    )
+                ],
+            ),
+        )
+
+    def test_an_unreadable_deciding_return_never_shows_a_stage_did_not_run(
+        self,
+    ) -> None:
+        guide = self.delegated("low", "low")
+        unknown = (
+            "STAGE_RECORD_MISSING: reviewer stage record executor.reviewer.jsonl was "
+            "not kept; nothing shows whether the stage ran: "
+        )
+        kept = "the launcher return in executor.launcher.jsonl is incomplete: "
+        # Returns the pipeline throws DELEGATED_RETURN_INCOMPLETE on.
+        for returned, reason in (
+            (
+                launcher_return([]).replace("WRAPPER", "CODEX-EXIT=1\nWRAPPER"),
+                kept + "it holds 2 CODEX-EXIT lines",
+            ),
+            (
+                wrapper_receipt(["a.txt"]),
+                kept + "it holds 0 CODEX-OUT-SHA256 and 1 CODEX-DELIVERY lines",
+            ),
+            (
+                launcher_return([]).replace("=[]", "=[1]"),
+                kept + "its CODEX-DELIVERY is no list of paths",
+            ),
+            (
+                launcher_return([]).replace("=[]", "=["),
+                kept + "its CODEX-DELIVERY is no list of paths",
+            ),
+        ):
+            self.relay(returned)
+            with self.subTest(returned=returned):
+                self.assertEqual(
+                    self.reading(guide),
+                    (TIER.EXIT_REFUSED, [(TIER.REFUSED, [unknown + reason])]),
+                )
+        self.relay("I will keep waiting")
+        receipt = "the wrapper receipt codex-A.out is unreadable: "
+        self.publish(wrapper_receipt([]))
+        (self.root / "codex-A.out").write_text(wrapper_receipt(["a.txt"]))
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [
+                    (
+                        TIER.REFUSED,
+                        [
+                            unknown
+                            + receipt
+                            + "DELEGATED_RETURN_INCOMPLETE: completion digest differs"
+                        ],
+                    )
+                ],
+            ),
+        )
+        (self.root / "codex-A.done").unlink()
+        status, rows = self.reading(guide)
+        self.assertEqual((status, rows[0][0]), (TIER.EXIT_REFUSED, TIER.REFUSED))
+        self.assertTrue(rows[0][1][-1].startswith(unknown + receipt), rows[0][1])
+        saved = self.root / "codex-A.launcher-return.txt"
+        for damage, reason in (
+            (
+                b"I will now wait.\n",
+                "the launcher return in codex-A.launcher-return.txt is incomplete: "
+                "it holds 0 CODEX-EXIT lines",
+            ),
+            (
+                b"\xff\n",
+                "the saved launcher return codex-A.launcher-return.txt is unreadable",
+            ),
+        ):
+            saved.write_bytes(damage)
+            with self.subTest(reason=reason):
+                self.assertEqual(
+                    self.reading(guide),
+                    (TIER.EXIT_REFUSED, [(TIER.REFUSED, [unknown + reason])]),
                 )
 
 

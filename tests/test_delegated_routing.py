@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import tempfile
 import unittest
@@ -15,9 +16,12 @@ from tools.delegated_routing import (
     RoutingRefusal,
     effort_at_or_above,
     executor_choice_proof,
+    stage_due,
     validate_request,
 )
 from tools.launch_preconditions import read_runtime_contract
+from tools.wave_driver import WaveDriverError, retain_workflow_records
+from tools.workflow_codex import LAUNCHER_REATTACH_ATTEMPTS, STAGE_ROLES
 
 #: The Claude Code session an executor act names, as `<runtime>:<session id>`.
 SESSION = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
@@ -727,3 +731,125 @@ class DelegatedRoutingTests(unittest.TestCase):
                         RoutingRefusal, "ROUTING_RUNG_MISMATCH"
                     ):
                         self.request(call, assigned=assigned, card=card)
+
+
+class StageDueTests(unittest.TestCase):
+    """`stage_due` owes the stages `wave_driver.py retain` owes on the same run."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.run_dir = Path(directory.name) / "run"
+        self.workflow = Path(directory.name) / "workflow"
+        (self.run_dir / "records").mkdir(parents=True)
+        self.workflow.mkdir()
+        self.record = self.run_dir / "records" / "executor.jsonl"
+        self.spec = self.run_dir / "codex-A.launch.json"
+        self.spec.write_text("{}")
+        self.prompts = {
+            role: f"Read {role}.md. Verify SHA-256 "
+            f"{hashlib.sha256(role.encode()).hexdigest()}; stop on mismatch."
+            for role in STAGE_ROLES
+        }
+        (self.run_dir / "launch-input.json").write_text("{}")
+        (self.run_dir / "calls.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "agent": "Agent 1",
+                        "record": str(self.record),
+                        "workflow_executor": str(self.spec),
+                        "workflow_stages": [
+                            {"role": role, "prompt": prompt}
+                            for role, prompt in self.prompts.items()
+                        ],
+                    }
+                ]
+            )
+        )
+
+    def transcript(self, identity: str, task: str, returned: str) -> None:
+        path = self.workflow / f"agent-{identity}.jsonl"
+        path.write_text(
+            json.dumps({"type": "user", "message": {"content": task}})
+            + "\n"
+            + json.dumps(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [{"type": "text", "text": returned}],
+                        "stop_reason": "end_turn",
+                    },
+                }
+            )
+            + "\n"
+        )
+        path.with_suffix(".meta.json").write_text("{}")
+
+    def reattached(self, receipt: str) -> None:
+        """A launcher whose first turn ended early and whose reattach relayed *receipt*."""
+
+        launcher = self.prompts["launcher"]
+        early = "I will keep waiting"
+        self.transcript("launcher", launcher, early)
+        digest = hashlib.sha256(receipt.encode()).hexdigest()
+        self.transcript(
+            "reattach",
+            f"Reattach 2 of {LAUNCHER_REATTACH_ATTEMPTS}: the previous launcher turn "
+            f"ended without CODEX-EXIT.\n{launcher}\nPreceding stage return:\n{early}",
+            f"CODEX-OUT-SHA256={digest}\n{receipt}",
+        )
+        (self.workflow / "journal.jsonl").write_text(
+            "".join(
+                json.dumps({"type": "result", "agentId": identity}) + "\n"
+                for identity in ("launcher", "reattach")
+            )
+        )
+
+    def publish(self, receipt: str) -> None:
+        """The wrapper's published return: `.out` and the `.done` digest binding it."""
+
+        data = receipt.encode()
+        (self.run_dir / "codex-A.out").write_bytes(data)
+        (self.run_dir / "codex-A.done").write_text(
+            hashlib.sha256(data).hexdigest() + "\n"
+        )
+
+    def due(self) -> dict[str, str | None]:
+        return {
+            role: stage_due(self.record, str(self.spec), role)
+            for role in STAGE_ROLES[1:]
+        }
+
+    def test_a_reattached_launcher_owes_what_retain_owes(self) -> None:
+        receipt = (
+            "CODEX-EXIT=0\nWRAPPER-EXIT=0\nCODEX-DELIVERY={}\n"
+            "CODEX-FINAL-BEGIN\ndone\nCODEX-FINAL-END\n"
+        )
+        self.reattached(receipt.format("[]"))
+        retained = retain_workflow_records(self.run_dir, self.workflow)
+        self.assertEqual(
+            retained["not_run"],
+            [
+                {"owner": f"Agent 1/{role}", "reason": "DELEGATED_NO_DELIVERY"}
+                for role in STAGE_ROLES[1:]
+            ],
+        )
+        never_ran = dict.fromkeys(STAGE_ROLES[1:])
+        self.assertEqual(self.due(), never_ran)
+        # The wrapper's published receipt is the return the reattach relayed.
+        self.publish(receipt.format("[]"))
+        self.assertEqual(self.due(), never_ran)
+        # A reattach that delivered owes every later stage to both readers.
+        self.reattached(receipt.format('["a.txt"]'))
+        self.publish(receipt.format('["a.txt"]'))
+        with self.assertRaisesRegex(WaveDriverError, "Agent 1/integrator .* found 0"):
+            retain_workflow_records(self.run_dir, self.workflow)
+        self.assertEqual(
+            self.due(),
+            dict.fromkeys(
+                STAGE_ROLES[1:],
+                "the launcher return in codex-A.out did not end the pipeline with "
+                "DELEGATED_NO_DELIVERY, so the stage was due through fix",
+            ),
+        )

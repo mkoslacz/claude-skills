@@ -143,19 +143,107 @@ def stage_return(run: object, role: str) -> Path:
     return Path(f"{completion_prefix(Path(run))}.{role}-return.txt")
 
 
+#: Where JavaScript's multiline `^` and `$` match and its `.` stops: the lines
+#: `workflow_codex.render_workflow` reads a launcher return's header by.
+_JS_LINE_TERMINATOR = re.compile("[\n\r\u2028\u2029]")
+
+
+def _launcher_header(returned: str) -> dict[str, list[str]]:
+    """Each `KEY=value` line of a launcher return's header, read as the pipeline does."""
+    header: dict[str, list[str]] = {}
+    head = returned.split("CODEX-FINAL-BEGIN\n", 1)[0]
+    for line in _JS_LINE_TERMINATOR.split(head):
+        key, separator, value = line.partition("=")
+        if separator:
+            header.setdefault(key, []).append(value)
+    return header
+
+
+def _launcher_end(header: Mapping[str, list[str]], source: str) -> str | None:
+    """The code the generated pipeline ended at its launcher with, else ``None``.
+
+    `workflow_codex.render_workflow` checks a launcher return's *header*, in this
+    order: a `CODEX-EXIT` other than `0` (`NOT-COMPLETED` included), or no
+    `WRAPPER-EXIT=0` line, ends the pipeline with `DELEGATED_EXECUTOR_FAILED`,
+    and an empty `CODEX-DELIVERY` list with `DELEGATED_NO_DELIVERY`; a non-empty
+    list runs the later stages. A return it throws `DELEGATED_RETURN_INCOMPLETE`
+    on, read from *source*, raises ``ValueError``.
+    """
+    incomplete = f"the launcher return in {source} is incomplete"
+    exits = [value for value in header.get("CODEX-EXIT", []) if value]
+    if len(exits) != 1:
+        raise ValueError(f"{incomplete}: it holds {len(exits)} CODEX-EXIT lines")
+    if exits != ["0"] or "0" not in header.get("WRAPPER-EXIT", []):
+        return "DELEGATED_EXECUTOR_FAILED"
+    digests = [
+        value
+        for value in header.get("CODEX-OUT-SHA256", [])
+        if re.fullmatch("[0-9a-f]{64}", value)
+    ]
+    deliveries = header.get("CODEX-DELIVERY", [])
+    if len(digests) != 1 or len(deliveries) != 1:
+        raise ValueError(
+            f"{incomplete}: it holds {len(digests)} CODEX-OUT-SHA256 and "
+            f"{len(deliveries)} CODEX-DELIVERY lines"
+        )
+    try:
+        delivery = json.loads(deliveries[0])
+    except (RecursionError, ValueError):
+        delivery = None
+    if not isinstance(delivery, list) or not all(
+        isinstance(path, str) for path in delivery
+    ):
+        raise ValueError(f"{incomplete}: its CODEX-DELIVERY is no list of paths")
+    return None if delivery else "DELEGATED_NO_DELIVERY"
+
+
+def _reattached_return(run: object) -> tuple[str, str] | None:
+    """Where a reattached launcher's deciding return is kept in *run*, and that return.
+
+    `retain` keeps only the launcher's first attempt. The integrator saves the
+    return its pipeline went on with as `<prefix>.launcher-return.txt`; else a
+    launcher relays the wrapper's receipt as `wait` prints it
+    (`workflow_codex._published`). Without `.out` and `.done`, `wait` prints no
+    `CODEX-EXIT` but `NOT-COMPLETED`: ``None``, the pipeline ended at its launcher.
+    """
+    from tools.workflow_codex import _published, completion_prefix
+
+    saved = stage_return(run, LAUNCHER_ROLE)
+    if saved.is_file():
+        try:
+            return saved.name, saved.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as error:
+            raise ValueError(
+                f"the saved launcher return {saved.name} is unreadable"
+            ) from error
+    prefix = completion_prefix(Path(str(run)))
+    out = Path(prefix + ".out")
+    if not out.exists() and not Path(prefix + ".done").exists():
+        return None
+    try:
+        return out.name, _published(prefix)
+    except (OSError, ValueError) as error:
+        raise ValueError(
+            f"the wrapper receipt {out.name} is unreadable: {error}"
+        ) from error
+
+
 def stage_due(record: Path, run: object, role: str) -> str | None:
     """Why the delegated pipeline owed its *role* stage, or ``None`` if it never ran it.
 
-    The launcher's own return decides, read from the launcher stage's record
-    beside the executor *record* by the verdict `wave_driver.py retain` reads. A
-    `DELEGATED_NO_DELIVERY` return ended the pipeline at its launcher; any other
-    let it run every later stage up to the run's `--through-role`: the furthest
-    stage a `workflow_codex.py resume` of *run* was rendered through, else the
-    last. A launcher return that cannot be read raises ``ValueError``.
+    The launcher return that ended the generated pipeline decides
+    (:func:`_launcher_end`). The launcher stage's record beside the executor
+    *record* holds its first attempt; one without a `CODEX-EXIT` line was
+    reattached, and a later attempt's return decided (:func:`_reattached_return`).
+    `DELEGATED_NO_DELIVERY` owes no later stage. A delivering return owes every
+    later stage up to the run's `--through-role`: the furthest stage a
+    `workflow_codex.py resume` of *run* was rendered through, else the last. A
+    pipeline ended otherwise owes only the stages such a resume was rendered
+    through, as after `rebind`. A return that cannot be read raises ``ValueError``.
     """
     from tools.wave_driver import (
         _jsonl_rows,
-        _workflow_launcher_no_delivery,
+        _workflow_text,
         _workflow_transcript_complete,
     )
     from tools.workflow_codex import STAGE_ROLES, completion_prefix
@@ -175,7 +263,16 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
         raise ValueError(
             f"the launcher record {launcher.name} holds no completed return"
         )
-    if _workflow_launcher_no_delivery(rows):
+    source = launcher.name
+    header = _launcher_header(_workflow_text(rows[-1]["message"]["content"]))
+    if not any(header.get("CODEX-EXIT", [])):
+        reattached = _reattached_return(run)
+        if reattached is None:
+            return None
+        source, returned = reattached
+        header = _launcher_header(returned)
+    ended = _launcher_end(header, source)
+    if ended == "DELEGATED_NO_DELIVERY":
         return None
     if not isinstance(run, str) or not Path(run).is_file():
         raise ValueError(f"no pipeline run is kept at {run}")
@@ -190,12 +287,17 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
             if (match := resumed.fullmatch(path.name)) and match.group(1) in STAGE_ROLES
         ),
         key=STAGE_ROLES.index,
-        default=STAGE_ROLES[-1],
+        default=None if ended else STAGE_ROLES[-1],
     )
-    if STAGE_ROLES.index(role) > STAGE_ROLES.index(through):
+    if through is None or STAGE_ROLES.index(role) > STAGE_ROLES.index(through):
         return None
+    if ended:
+        return (
+            f"the launcher return in {source} ended the pipeline with {ended}, but a "
+            f"resume of its run was rendered through {through}, so the stage was due"
+        )
     return (
-        f"the launcher return in {launcher.name} did not end the pipeline with "
+        f"the launcher return in {source} did not end the pipeline with "
         f"DELEGATED_NO_DELIVERY, so the stage was due through {through}"
     )
 
