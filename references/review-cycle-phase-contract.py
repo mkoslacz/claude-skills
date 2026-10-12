@@ -1524,6 +1524,55 @@ def _normalise_measurement_corrections(
     return rows
 
 
+DECISION_ENTRY_ID = re.compile(r"D-\d+")
+
+
+@dataclass(frozen=True)
+class ParkedDecisionCard:
+    """One card continuous mode parks behind a decision-register entry (R6).
+
+    The caller reads the entry from its register as committed; this value is
+    the entry's identity: the card it names, its question and its re-test
+    command. A parked card leaves the repair selection while it stays a target
+    and dirty, so it is never dropped and it still blocks SUCCESS.
+    """
+
+    card: str
+    decision: str
+    question: str
+    retest_command: str
+
+    def __post_init__(self) -> None:
+        _exact_ref(self.card, prefix="IMPL-")
+        register, separator, entry = (
+            self.decision.rpartition("#")
+            if type(self.decision) is str
+            else ("", "", "")
+        )
+        if not separator or DECISION_ENTRY_ID.fullmatch(entry) is None:
+            raise EvidenceViolation(
+                f"{self.decision!r} is not one exact decision-register entry"
+            )
+        _exact_markdown_path(register, kind="decision register")
+        for label, value in (
+            ("question", self.question),
+            ("re-test command", self.retest_command),
+        ):
+            if type(value) is not str or not value.strip():
+                raise EvidenceViolation(f"a parking decision entry carries no {label}")
+
+
+def _normalise_parked_cards(values: object) -> tuple[ParkedDecisionCard, ...]:
+    if type(values) is not tuple or any(
+        type(value) is not ParkedDecisionCard for value in values
+    ):
+        raise EvidenceViolation("parked cards require an exact typed tuple")
+    rows = tuple(replace(value) for value in values)
+    if len({row.card for row in rows}) != len(rows):
+        raise EvidenceViolation("one card is parked by more than one decision entry")
+    return rows
+
+
 @dataclass(frozen=True)
 class ImplementationAttemptAdmission:
     """A preflight accepted before `/start-impl` can launch agents."""
@@ -4702,6 +4751,7 @@ class DeliveryPhaseMachine:
         attempted_cards: frozenset[str],
         changed_declared_scope: frozenset[str] = frozenset(),
         measurement_corrections: tuple[RepairMeasurementCorrection, ...] = (),
+        parked_cards: tuple[ParkedDecisionCard, ...] = (),
     ) -> BlockedHandover | None:
         """Admit `/start-impl` before agents or an implementation report exist.
 
@@ -4754,7 +4804,8 @@ class DeliveryPhaseMachine:
             prefix="IMPL-",
         )
         expected = self.required_implementation_cards(
-            changed_declared_scope=exact_changed_declared_scope
+            changed_declared_scope=exact_changed_declared_scope,
+            parked_cards=parked_cards,
         )
         if exact_attempted_cards != expected:
             raise ScopeViolation(
@@ -5131,7 +5182,10 @@ class DeliveryPhaseMachine:
         return None
 
     def required_implementation_cards(
-        self, *, changed_declared_scope: frozenset[str] = frozenset()
+        self,
+        *,
+        changed_declared_scope: frozenset[str] = frozenset(),
+        parked_cards: tuple[ParkedDecisionCard, ...] = (),
     ) -> frozenset[str]:
         """Return the exact card set the next implementation attempt must cover.
 
@@ -5142,6 +5196,8 @@ class DeliveryPhaseMachine:
         which cards this attempt covers — so that declared subset is honoured
         instead of the whole guide, letting one guide's cards be attempted
         across sequential initial attempts without a second lifecycle phase.
+        A card ``parked_cards`` binds to its decision entry leaves the repair
+        selection only; it stays a target and dirty, so it still blocks SUCCESS.
         """
         changed_declared_scope = _normalise_ref_set(
             changed_declared_scope,
@@ -5149,6 +5205,12 @@ class DeliveryPhaseMachine:
             label="changed declared scope",
             prefix="IMPL-",
         )
+        parked = frozenset(row.card for row in _normalise_parked_cards(parked_cards))
+        if parked - self.target_cards:
+            raise ScopeViolation(
+                "parked cards contain non-target cards: "
+                + ", ".join(sorted(parked - self.target_cards))
+            )
         if self._target_iv_replan_due():
             raise TransitionViolation(
                 "an open target IV requires its replanned guide before repair "
@@ -5162,10 +5224,13 @@ class DeliveryPhaseMachine:
                     + ", ".join(sorted(outsiders))
                 )
             return changed_declared_scope or self.target_cards
-        return select_repair_cards(
-            target_cards=self.target_cards,
-            latest_measured_outcomes=self.latest_measured_outcomes,
-            changed_declared_scope=changed_declared_scope,
+        return (
+            select_repair_cards(
+                target_cards=self.target_cards,
+                latest_measured_outcomes=self.latest_measured_outcomes,
+                changed_declared_scope=changed_declared_scope,
+            )
+            - parked
         )
 
     def finish_not_read_recovery(self, *, evidence: NotReadRecoveryEvidence) -> None:

@@ -460,6 +460,101 @@ class VerifierReadinessTests(unittest.TestCase):
         ]
         self.assertIn("outside Card results", "; ".join(self.errors()))
 
+    SKIPPED = CARD.replace("IMPL-88", "IMPL-89")
+    REPORT = "docs/impl-guides/guide-impl-report-20261009-1200.md"
+
+    def skipped_attempt(self, *, dispatched=False, collected=False, source=True):
+        """OP-23: IMPL-88 implemented, IMPL-89 recorded `skipped`, from the guide."""
+        guide = self.root / "docs/impl-guides/guide.md"
+        guide.parent.mkdir(parents=True)
+        guide.write_text("# Guide\n\n### IMPL-88: Record\n\n### IMPL-89: Product\n")
+        attempt = self.commit()
+        captures, start = [], attempt
+        if dispatched:
+            (self.root / "product.py").write_text("# the skipped card's bytes\n")
+            start = self.commit()
+            if collected:
+                native = Path(self.directory.name) / "product-writer.jsonl"
+                native.write_text(
+                    self.native.read_text().replace("writer:report", "writer:product")
+                )
+                captures.append(
+                    evidence.capture(
+                        self.root,
+                        attempt,
+                        agent="Agent 2",
+                        runtime="codex",
+                        record=native,
+                    )
+                )
+        text = (
+            "**Source:** `docs/impl-guides/guide.md`, `none`\n\n" if source else ""
+        ) + self.text.replace(
+            "no product edit |\n",
+            f"no product edit |\n| `{self.SKIPPED}` | skipped | never dispatched |\n",
+        )
+        (self.root / self.REPORT).write_text(text)
+        head = self.commit()
+        captures.append(
+            evidence.capture(
+                self.root, start, agent="Agent 1", runtime="codex", record=self.native
+            )
+        )
+        plan = (
+            "**Start profile:** default\n\n## Execution plan\n\n"
+            "### Guide execution wave 1 (parallel)\n"
+            f"- **Agent 1 — Workstream A: record** — IMPL-88 — files: `{self.REPORT}` "
+            "— complexity: M — reasoning: high\n"
+            "- **Agent 2 — Workstream B: product** — IMPL-89 — files: `product.py` "
+            "— complexity: M — reasoning: high\n"
+        )
+        collection = evidence.generate_round(
+            self.root,
+            plan,
+            1,
+            captures,
+            head,
+            cards=["IMPL-88", "IMPL-89"] if collected else ["IMPL-88"],
+        )
+        return subject.verifier_readiness_errors(
+            text,
+            root=self.root,
+            artifact_path=self.REPORT,
+            readiness={**self.ready, "admitted_head": head, "collection": collection},
+        )
+
+    def test_a_skipped_card_with_no_writer_does_not_block_readiness(self):
+        # OP-23: a card never dispatched has no writer, so it can have no receipt.
+        self.assertEqual([], self.skipped_attempt())
+
+    def test_a_skipped_card_whose_bytes_are_integrated_still_refuses_readiness(self):
+        self.assertEqual(
+            [
+                "skipped card IMPL-89 has integrated bytes from writer "
+                "'writer:product'; record the outcome its writer reached"
+            ],
+            self.skipped_attempt(dispatched=True, collected=True),
+        )
+
+    def test_a_skipped_card_cannot_hide_bytes_before_the_collections_origin(self):
+        (error,) = self.skipped_attempt(dispatched=True)
+        self.assertTrue(error.startswith("the collection starts at "), error)
+        self.assertTrue(
+            error.endswith(
+                ": product.py changed outside every collected writer, so a skipped "
+                "label could hide them"
+            ),
+            error,
+        )
+
+    def test_a_skipped_card_needs_the_source_tuple_its_attempt_base_is_read_from(
+        self,
+    ):
+        self.assertEqual(
+            ["a skipped card needs the report's Source tuple to read its attempt base"],
+            self.skipped_attempt(source=False),
+        )
+
     def test_malformed_or_unrelated_recordings_fail_closed(self):
         cases = [
             None,
@@ -491,6 +586,86 @@ class VerifierReadinessTests(unittest.TestCase):
                         readiness=ready,
                     )
                 )
+
+
+class DraftRequiredReadingsTests(unittest.TestCase):
+    """OP-26: readiness's readings half runs on an editable draft, before commit."""
+
+    def test_an_editable_draft_missing_a_required_reading_is_refused_before_commit(
+        self,
+    ):
+        from tests.test_implementation_authorship import CARD, REPORT
+
+        command = "python3 -m unittest tests.test_fixture.FixtureTests"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            root.mkdir()
+            for args in (
+                ["init", "-q"],
+                ["config", "user.email", "test@example.invalid"],
+                ["config", "user.name", "fixture"],
+                ["commit", "--allow-empty", "-qm", "base"],
+            ):
+                subprocess.run(
+                    ["git", *args], cwd=root, check=True, capture_output=True
+                )
+            draft, readings = (
+                Path(directory) / "draft.md",
+                Path(directory) / "readings.json",
+            )
+            readings.write_text(
+                json.dumps(
+                    [{"card": CARD, "command": command, "result": "OK (1 test)"}]
+                )
+            )
+
+            def preflight(text):
+                draft.write_text(text)
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        str(
+                            Path(__file__).resolve().parents[1] / "tools/round_close.py"
+                        ),
+                        "preflight",
+                        "--root",
+                        str(root),
+                        "--draft",
+                        str(draft),
+                        "--artifact-path",
+                        "docs/impl-guides/guide-impl-report-20261009-1200.md",
+                        "--role",
+                        "implementation",
+                        "--required-readings",
+                        str(readings),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                return result.returncode, json.loads(result.stdout)["errors"]
+
+            self.assertEqual(
+                (1, [f"missing required recording for {CARD}: {command}"]),
+                preflight(REPORT),
+            )
+            self.assertEqual(
+                (0, []),
+                preflight(
+                    REPORT.replace("named test exit 0", f"`{command}` → OK (1 test)")
+                ),
+            )
+            self.assertEqual(
+                "",
+                subprocess.run(
+                    ["git", "status", "--porcelain"],
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout,
+                "a draft-time check writes and commits nothing",
+            )
 
 
 class AttemptedCardSubsetDraftTests(unittest.TestCase):

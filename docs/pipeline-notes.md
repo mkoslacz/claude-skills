@@ -9,6 +9,10 @@ checkout. They remain recoverable from Git history.
 
 ## Operational gotchas
 
+- The delegated pipeline, per-card report readings and reservation amendments have one detailed
+  owner each: `references/implementation-report-authorship.md`,
+  `references/report-draft-preflight.md`, and `references/execution-cost-controls.md`. Keep these
+  procedures there; this file is the operational gotcha index.
 
 - A verdict or finding table a skill writes into a target project's `docs/audits/` either mints a
   permanently open finding with a Handoff or is an INACTIVE artifact without one; write claim
@@ -205,15 +209,17 @@ checkout. They remain recoverable from Git history.
   **Nothing checks that the running toolchain is the pinned one** — CI installs `[dev]`'s exact pins
   while a drifted local `ruff` formats differently, so local green and CI green are not the same
   measurement (`docs/audits/code-review-report-v15.md#CR-05`).
-- **An isolated agent worktree is cut from `origin/main`, never from local `HEAD`.** Git's own
-  reflog says `branch: Created from origin/main`. Since `git push` is excluded from every allowlist
-  tier, local `main` ahead of the remote is this repository's normal state — so every isolated
-  launch starts stale by default, and a guide committed this session does not exist on the agent's
-  disk at all. Put the contract's one authorised recovery in the agent prompt **verbatim**: a clean
-  tree whose HEAD is an ancestor of the expected base runs `git merge --ff-only <base>`, reports the
-  new HEAD and **proceeds**; only a divergent or dirty tree stops. A bare "STOP" is narrower than
-  the contract and burned six agents and 468,184 tokens here — the third recorded instance, after
-  2026-08-02 and 2026-08-17's 547,175.
+- **A harness-isolated agent worktree is cut from `origin/main`, never from local `HEAD`.** Git's
+  own reflog says `branch: Created from origin/main`. Since `git push` is excluded from every
+  allowlist tier, local `main` ahead of the remote is this repository's normal state — so every
+  harness-isolated launch starts stale by default, and a guide committed this session does not exist
+  on the agent's disk at all. Stale launches burned six agents and 468,184 tokens here — the third
+  recorded instance, after 2026-08-02 and 2026-08-17's 547,175. The repair is provisioning, never
+  recovery: `wave_driver.py prepare` gives each native Claude writer its own worktree at the exact
+  launch base and launches it without harness isolation, as the delegated route already does. A
+  writer whose HEAD is not the expected base — a clean ancestor included — stops and reports
+  `blocked`; it never runs `git merge --ff-only` or any other recovery command
+  (`references/runtime-execution.md` → `## Isolated workspace`).
 - **Admission is a launched-agent boundary.** `impl-verify` must run through a freshly launched
   sub-agent with explicit accepted model and effort selectors; an inline top-level session has no
   launch receipt. Read the runtime-specific JSONL record map for those coordinates and writer

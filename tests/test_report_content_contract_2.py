@@ -4054,6 +4054,99 @@ class CanonicalPreAdmissionFixtureTests(unittest.TestCase):
         )
 
 
+def implementation_authorship_subjects(*, root: Path = ROOT) -> list[tuple[str, str]]:
+    """Read prospective implementation reports from stage-0, in either artifact root."""
+    from tools import implementation_authorship as authorship
+
+    inventory = indexed_report_inventory(
+        prefix="docs/", role=None, subtree="docs", root=root
+    )
+    if inventory is None:
+        raise AssertionError("cannot read implementation report index")
+    boundary = authorship.rule_commit(ROOT)
+    before = (
+        paths_added_before(boundary, subtree="docs", root=root) if boundary else None
+    )
+    if before is None:
+        paths = git_bytes(
+            "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", "docs", root=root
+        )
+        if paths is None:
+            raise AssertionError("cannot derive implementation report history")
+        before = {path.decode() for path in paths.split(b"\0") if path}
+    records, texts = inventory
+    selected = []
+    for record in records:
+        text = texts[record]
+        if "## Card results" not in GUARD._visible_lines(text):
+            continue
+        if record in before and not authorship._sections(text, authorship.HEADING):
+            continue
+        # A report merged from a branch predating the rule remains immutable history.
+        added = git_output(
+            "log", "--diff-filter=A", "--format=%H", "--", record, root=root
+        )
+        if boundary and added and not authorship._sections(text, authorship.HEADING):
+            result = subprocess.run(
+                [
+                    "git",
+                    "merge-base",
+                    "--is-ancestor",
+                    boundary,
+                    added.splitlines()[-1],
+                ],
+                cwd=root,
+                capture_output=True,
+                check=False,
+            )
+            if result.returncode == 1:
+                continue
+        selected.append((record, text))
+    return selected
+
+
+class ImplementationAuthorshipBindingTests(unittest.TestCase):
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_new_implementation_reports_require_a_final_signer(self) -> None:
+        from tools import implementation_authorship as authorship
+
+        target = Path(os.environ.get("LIFECYCLE_GATE_TARGET_ROOT", str(ROOT))).resolve()
+        subjects = implementation_authorship_subjects(root=target)
+        staged = staged_subject_paths()
+        if staged is not None:
+            subjects = [(path, text) for path, text in subjects if path in staged]
+            if not subjects:
+                self.skipTest(
+                    "staged paths contain no prospective implementation report"
+                )
+        for record, text in subjects:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    authorship.errors(
+                        text,
+                        recheck_native=staged is not None,
+                        root=target,
+                        artifact_path=record,
+                    ),
+                    [],
+                )
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_a_binary_document_under_docs_does_not_break_the_authorship_sweep(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            BoundDispatchReportTests.report_fixture(root)
+            document = root / "docs" / "invoice.pdf"
+            document.parent.mkdir(parents=True)
+            document.write_bytes(b"%PDF\xff\xfebinary invoice")
+            _test_git(root, "add", "docs/invoice.pdf")
+            _test_git(root, "commit", "-qm", "binary document")
+
+            self.assertEqual(implementation_authorship_subjects(root=root), [])
+
+
 class BoundDispatchReportTests(unittest.TestCase):
     @staticmethod
     def report_fixture(root: Path) -> tuple[str, str, dict[str, Any]]:
@@ -4142,6 +4235,33 @@ class BoundDispatchReportTests(unittest.TestCase):
                 self.assertEqual(post, [(record, text)])
                 self.assertEqual(
                     bound_dispatch_report_errors(record, text, root=root), []
+                )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_binary_document_under_docs_does_not_break_the_corpus_sweep(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            boundary, _, _ = self.report_fixture(root)
+            document = root / "docs" / "invoice.pdf"
+            document.parent.mkdir(parents=True)
+            document.write_bytes(b"%PDF\xff\xfebinary invoice")
+            _test_git(root, "add", "docs/invoice.pdf")
+            _test_git(root, "commit", "-qm", "binary document")
+
+            self.assertEqual(
+                bound_dispatch_report_corpus(root=root, boundary=boundary),
+                ([], []),
+            )
+
+            markdown = root / "docs" / "audits" / "binary.md"
+            markdown.parent.mkdir(parents=True)
+            markdown.write_bytes(b"\xff\xfe")
+            _test_git(root, "add", "docs/audits/binary.md")
+            with self.assertRaisesRegex(AssertionError, "staged report is not UTF-8"):
+                indexed_report_inventory(
+                    prefix="docs/", role=None, subtree="docs", root=root
                 )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)

@@ -48,7 +48,12 @@ def synthetic_writer_call(
     base = subprocess.check_output(
         ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
     ).strip()
-    brief = records / "SYNTHETIC-writer-brief.txt"
+    # prepare's native shape: <run>/briefs/<brief> and <run>/worktrees/<workstream>.
+    brief = records / "briefs" / "SYNTHETIC-writer-brief.txt"
+    brief.parent.mkdir()
+    worktree = (
+        brief.resolve().parent.parent / "worktrees" / wave_driver._worktree_name(agent)
+    )
     brief.write_text(
         wave_driver.render_brief(
             guide_path=(root / GUIDE).resolve(),
@@ -58,6 +63,7 @@ def synthetic_writer_call(
             agent=agent,
             prefix=context_packet.full_worker_prefix(TOOLKIT).decode(),
             brief=brief,
+            workspace_path=worktree,
             verification=root / feedback,
         )
     )
@@ -66,10 +72,11 @@ def synthetic_writer_call(
         "runtime": "claude",
         "model_evidence": model_evidence(),
         "record": "synthetic-only.jsonl",
+        "worktree": str(worktree),
         "arguments": {
             "model": "claude-sonnet-5-5",
             "effort": "xhigh",
-            "isolation": "worktree",
+            "cwd": str(worktree),
             "prompt": wave_driver.brief_instruction(
                 str(brief.resolve()), hashlib.sha256(brief.read_bytes()).hexdigest()
             ),

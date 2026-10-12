@@ -3973,9 +3973,9 @@ def ordered_profile_rungs(cell: str) -> list[tuple[str | None, str]]:
 
 CLAUDE_MODEL_RESOLUTION_PARAGRAPH = (
     "Claude launches use canonical IDs, never aliases. `tools/claude_models.py` resolves newest-in-family "
-    "and per-model efforts from fresh `~/.claude/cache/model-catalog`, else recorded candidate JSONL "
-    "probes (`--claude-probes`); retain evidence in launch input/resolution. Missing evidence, older "
-    "models and unmeasured efforts are named refusals, including under overrides."
+    "and per-model efforts from fresh `~/.claude/cache/model-catalog` (`refresh` renews it), else "
+    "`record-probes` JSONL probes (`--claude-probes`); retain evidence in launch input/resolution. "
+    "Missing evidence, older models and unmeasured efforts are named refusals, including under overrides."
 )
 
 
@@ -7649,7 +7649,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         codex = economy[header.index("GPT-6 family ($/MTok in/out)")]
         self.assertEqual(
             claude,
-            "Haiku 5.5 at `low` (`claude-haiku-5-5`) or Sonnet 5.5 at `low`",
+            "Haiku 5.5 at `low` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`)",
         )
         self.assertEqual(
             codex, "Luna at its strongest accepted effort (`max` measured; $0.10/$0.50)"
@@ -8036,6 +8036,22 @@ class RuntimeExecutionContractTests(unittest.TestCase):
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_orchestrating_session_pair_is_its_observed_live_value(self) -> None:
+        authority = " ".join(
+            section_body(
+                self.runtime_reference(), "## Delegated routing authority"
+            ).split()
+        )
+        for clause in (
+            "orchestrating session's own model/effort pair is its observed live value",
+            "never inferred from a configuration file",
+            "ask the operator and record the answer when either coordinate cannot be observed",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, authority)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_dispatch_skills_cite_binding_delegated_execution_sections(self) -> None:
         required = (
             "`references/runtime-execution.md`",
@@ -8055,6 +8071,38 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             for citation in required:
                 with self.subTest(skill=skill, citation=citation):
                     self.assertEqual(missing(text.replace(citation, "")), [citation])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_dispatch_skills_cite_the_scope_rule_in_its_owner_section(self) -> None:
+        for skill in ("review-cycle", "start-impl"):
+            text = " ".join((ROOT / skill / "SKILL.md").read_text().split())
+            with self.subTest(skill=skill):
+                self.assertIn("delegation scope", text)
+                self.assertIn("`## Orchestrating runtime and execution runtime`", text)
+                self.assertIn("`## Delegated execution`", text)
+                self.assertIn("sandbox", text)
+                self.assertIn("commit ownership", text)
+                if skill == "review-cycle":
+                    self.assertIn(
+                        "`## Orchestrating runtime and execution runtime` "
+                        "(act, delegation scope, executor pair)",
+                        text,
+                    )
+                    self.assertIn(
+                        "`## Delegated execution` (sandbox, commit ownership)", text
+                    )
+                else:
+                    self.assertIn(
+                        "delegation scope, apply `references/runtime-execution.md` "
+                        "→ `## Orchestrating runtime and execution runtime`",
+                        text,
+                    )
+                    self.assertIn(
+                        "task-class sandbox and commit ownership follow "
+                        "`## Delegated execution`",
+                        text,
+                    )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_off_scale_effort_answer_is_named_and_never_folds_into_the_model(
@@ -8099,6 +8147,10 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertIn(
             "[Delegated routing authority](#delegated-routing-authority)", step_two
+        )
+        self.assertIn(
+            "Never a model picked per card against an effort picked per guide execution wave.",
+            step_two,
         )
         self.assertNotIn("running off-table is an outcome", step_two)
 
@@ -9019,7 +9071,13 @@ class RuntimeExecutionContractTests(unittest.TestCase):
     def test_delegated_codex_calibration_carries_seven_models_and_no_single_model(
         self,
     ) -> None:
-        reference = self.runtime_reference()
+        reference = (
+            self.runtime_reference()
+            + "\n"
+            + (ROOT / "references/implementation-report-authorship.md").read_text(
+                encoding="utf-8"
+            )
+        )
         self.assertEqual(delegated_catalogue_defects(reference), [])
         for label, clause in DELEGATED_CATALOGUE_CLAUSES:
             with self.subTest(clause=label):
@@ -9042,6 +9100,156 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "the delegated Codex calibration restores a single-model premise",
             delegated_catalogue_defects(planted),
         )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_codex_calibration_names_no_accepted_effort_list(self) -> None:
+        calibration = " ".join(
+            section_body(
+                self.runtime_reference(),
+                "### Delegated Codex CLI calibration (live catalogue measured "
+                "2026-10-07, codex-cli 0.159.2)",
+            ).split()
+        )
+        # The section's on-demand narrative is read too: OP-04 asks for the list to
+        # be reduced to its dated fact, not moved where this section points.
+        on_demand = " ".join(
+            (ROOT / "references/implementation-report-authorship.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        self.assertIn(
+            "Luna's strongest accepted effort measured `max` on 2026-10-07.",
+            calibration,
+        )
+        for model in ("`gpt-6-astra`", "`gpt-6.1-sol`", "`gpt-6-luna`"):
+            with self.subTest(model=model):
+                self.assertIn(model, calibration)
+        for subject, text in (("runtime", calibration), ("on-demand", on_demand)):
+            with self.subTest(subject=subject):
+                self.assertNotIn("fresh app-server catalogue accepts", text)
+                self.assertNotRegex(text, r"`low`, `medium`, `high`, `xhigh`")
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_on_demand_reference_carries_authorship_and_workflow_details(self) -> None:
+        runtime = self.runtime_reference()
+        authorship = " ".join(
+            section_body(runtime, "## Implementation report authorship").split()
+        )
+        workflow = " ".join(
+            section_body(runtime, "### Claude Workflow delegated pipeline").split()
+        )
+        detail = " ".join(
+            (ROOT / "references/implementation-report-authorship.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        cost_controls = " ".join(
+            (ROOT / "references/execution-cost-controls.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        self.assertIn("references/implementation-report-authorship.md", authorship)
+        self.assertIn("references/implementation-report-authorship.md", workflow)
+        for clause in (
+            "`authorship` key",
+            "## Implementation report authorship",
+            "round_close.py report-route",
+            "round_close.py report-author",
+            "`sign()`",
+            "standard/promoted",
+            "`round_close.py draft",
+            "`REPORT_DRAFTER_REQUIRED`",
+            "`signer_run_id`",
+            "`card_outcomes`",
+            "`report_sha256` may be omitted",
+            "trailing whitespace stripped",
+            "mechanical launcher's ID and observed model/effort",
+            "`impl:<workstream>:<tier>:codex-<model>-<effort>`",
+            "`<role>:<workstream>:<tier>/<profile>`",
+            "executor model and effort from its `.out` record",
+            "`CODEX-EXIT` and `WRAPPER-EXIT`",
+            "integrator table",
+            "`wave_driver.py prepare --install-command <command|none>`",
+            "`wave_driver.py prepare --codex-writable-root <dir>`",
+            "`EXECUTOR_CHOICE_REQUIRED`",
+            "`sandbox_workspace_write.writable_roots`",
+            "`DELEGATED_WRITABLE_ROOT`",
+            "instead of a dependency copy per worktree "
+            "(OP-09: about 1.4 GB per worktree; a full disk killed a writer)",
+            "`session_effort_override`",
+            "`WAVE_DRIVER_MIXED_WAVE`",
+            "`<run>/worktrees/<workstream>`",
+            "`cd <worktree> && `",
+            "`git rev-parse --show-toplevel`",
+            "`claude_models.py refresh`",
+            "`python3 <resolved-toolkit>/tools/claude_models.py record-probes --workflow-dir <dir>`",
+            "`wave_driver.py retain <run-id> --workflow-dir <dir>`",
+            "first user record that carries a generated prompt",
+            "launcher's last attempt transcript",
+            "`not_run` field with reason `DELEGATED_NO_DELIVERY`, and a later stage "
+            "that has one refuses retention",
+            "`workflow_codex.py wait --spec <spec> [--seconds N]`",
+            "parser defaults to 50 seconds",
+            "`0 < N <= 60`",
+            "`DELEGATED_WAIT_BOUND`",
+            "exit 75 means the run is still incomplete",
+            "`CODEX-EXIT=NOT-COMPLETED`",
+            "refuses when no complete return is published",
+            "`STAGE_RECORD_MISSING` unless the kept, readable delegated run shows "
+            "that the stage never ran",
+            "`workflow_codex.py rebind`",
+            "`DELEGATED_RESUME_ROUTE`",
+            "`Measured at`",
+            "An unchanged worktree result is `DELEGATED_NO_DELIVERY` and cannot be "
+            "closed as delivered.",
+            "`close.json`",
+            "`wave_driver.py close`",
+            "`--cards` selects the exact card set; `--closed-by CARD=SIBLING`, `--integration-path PATH`, and `--integration-repair PATH=REASON`",
+            "`round_close.py integrate --wave N`",
+            "`orchestrator:integration-wN`",
+            "`round_evidence.py capture --lost <reason>`",
+            "`toolkit_commit` and `runtime_execution_sha256`",
+            "`REPORT_CONTRACT_IDENTITY`",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, detail)
+        for clause in (
+            "`abandons` has exactly `dispatch`, `run`, and `reason`",
+            "`## Planned dispatch abandonments` table",
+            "`--amend-request` route",
+            "`CLAUDE_CODE_SESSION_ID`",
+        ):
+            with self.subTest(cost_clause=clause):
+                self.assertIn(clause, cost_controls)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_claude_workflow_launch_instant_is_documented(self) -> None:
+        workflow = " ".join(
+            section_body(
+                self.runtime_reference(), "### Claude Workflow delegated pipeline"
+            ).split()
+        )
+        self.assertIn('{"launchedAt": <epoch milliseconds>}', workflow)
+        self.assertIn("`wave_driver.py prepare` generates", workflow)
+        self.assertIn("WORKFLOW_LAUNCH_INSTANT_REQUIRED", workflow)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_terminal_claude_pair_uses_newest_in_family_evidence(self) -> None:
+        terminal = (ROOT / "references/prototype-delivery-phase-machine.md").read_text(
+            encoding="utf-8"
+        )
+        for clause in (
+            "newest-in-family",
+            "`~/.claude/cache/model-catalog`",
+            "`claude_probes`",
+            "`CLAUDE_MODEL_EVIDENCE_REQUIRED`",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, terminal)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_round_delivery_contract_clauses_are_independently_load_bearing(
@@ -14366,6 +14574,46 @@ class IntegrationCaptureFreshnessContractTests(unittest.TestCase):
         admitted = round_evidence.admitted_probe(self.root, refreshed, stale_head)
         self.assertEqual(admitted["expected_base"], stale_head)
         self.assertEqual(admitted["writers"], refreshed["writers"])
+
+
+class ReportReadingsInstructionTests(unittest.TestCase):
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_report_template_and_authorship_route_require_per_card_readings(
+        self,
+    ) -> None:
+        template = " ".join(
+            (ROOT / "start-impl/SKILL.md").read_text(encoding="utf-8").split()
+        )
+        preflight = " ".join(
+            (ROOT / "references/report-draft-preflight.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        authorship = " ".join(
+            (ROOT / "references/implementation-report-authorship.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        self.assertIn(
+            "Each attempted card's `Read how` command and its literal result at the result commit go in the Evidence cell.",
+            template,
+        )
+        self.assertIn(
+            "For each attempted card, record its literal `Read how` command and full literal "
+            "result measured at the report's `Result` commit in that card's `Card results` "
+            "Evidence cell or detailed `### IMPL-nn` section.",
+            authorship,
+        )
+        self.assertIn("round_close.py preflight --required-readings", preflight)
+        self.assertIn(
+            "An empty list means there are no recording obligations", preflight
+        )
+        self.assertIn("round_close.py report-author --role signer", authorship)
+        self.assertIn(
+            "--decisions <decisions.json> --required-readings <readings.json>",
+            authorship,
+        )
 
 
 if __name__ == "__main__":

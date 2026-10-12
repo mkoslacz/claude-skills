@@ -32,18 +32,18 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache, partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import context_packet, report_preflight
+from tools import context_packet, implementation_authorship, report_preflight
 from tools.protected_runtime_record import validate_record_bytes
 from tools.reader_dependencies import checked_dependencies
 from tools.worker_terminal_record import CommittedReport
@@ -70,6 +70,10 @@ EVIDENCE_ROOT = Path("docs") / "cycle-state" / "evidence"
 #: takes more than one capture and two captures sharing an owner are refused as
 #: `writer {owner!r} is admitted by more than one collection` (`OP-01`).
 INTEGRATION_CAPTURE_OWNER = "orchestrator:integration"
+#: `integrate --wave N`'s default owner, `orchestrator:integration-w{N}`: one per
+#: wave, so a multi-wave round's integration captures merge into one admission
+#: rather than repeating one owner across collections (`OP-21`).
+WAVE_INTEGRATION_OWNER = re.compile(rf"{re.escape(INTEGRATION_CAPTURE_OWNER)}-w\d+")
 #: The report render's own capture owner.  A round takes the wave's integration
 #: capture *and* the report's, and `collect_receipts` refuses two receipts sharing
 #: an owner (`duplicate terminal worker receipt`), so the report's default must be
@@ -171,7 +175,7 @@ def _require_capture_owner(value: str) -> str:
         raise RoundCloseError(
             "report --capture-owner must be one non-empty token without whitespace"
         )
-    if value == INTEGRATION_CAPTURE_OWNER:
+    if value == INTEGRATION_CAPTURE_OWNER or WAVE_INTEGRATION_OWNER.fullmatch(value):
         raise RoundCloseError(
             f"report --capture-owner {value!r} is the wave's integration owner; a "
             "round takes both captures and one collection admits one receipt per "
@@ -203,7 +207,8 @@ def _already_applied(root: Path, writer: str, head: str) -> bool:
     ``+`` for a commit HEAD has not got, ``-`` for one it already carries under
     another identity, and nothing at all when HEAD already reaches the writer.
     That is what makes a second pass over an integrated wave report every pick
-    ``done`` instead of picking it twice.
+    ``done`` instead of picking it twice. A record-only commit has no patch id,
+    so it is always ``+``; it carries no bytes to apply and is ignored (`OP-22`).
     """
 
     lines = [
@@ -211,7 +216,140 @@ def _already_applied(root: Path, writer: str, head: str) -> bool:
         for line in git(root, "integrate/applied", "cherry", head, writer).splitlines()
         if line.strip()
     ]
-    return all(line.startswith("-") for line in lines)
+    return all(
+        line.startswith("-") or _record_only(root, line[2:].strip()) for line in lines
+    )
+
+
+def _record_only(root: Path, commit: str) -> bool:
+    """True when ``commit``'s tree is its only parent's: it carries no bytes."""
+
+    fields = git(root, "integrate/record-only", "log", "-1", "--format=%T %P", commit)
+    tree, *parents = fields.split()
+    return len(parents) == 1 and tree == git(
+        root, "integrate/record-only", "rev-parse", f"{parents[0]}^{{tree}}"
+    )
+
+
+#: A cycle register's name after its plan's stem: `-{record}-YYYYMMDD-HHMM.md`
+#: (`references/continuous-mode.md` → `## Durable run state`).
+CYCLE_RECORD_SUFFIX = re.compile(r"-[a-z]+(?:-[a-z]+)*-\d{8}-\d{4}\.md")
+
+
+def _rows_appended(before: str, after: str) -> bool:
+    """True when ``after`` is ``before`` plus whole rows after its last table row."""
+
+    old, new = before.splitlines(keepends=True), after.splitlines(keepends=True)
+    table = [index for index, line in enumerate(old) if line.startswith("|")]
+    if not table or len(new) <= len(old) or not old[table[-1]].endswith("\n"):
+        return False
+    cut, width = table[-1] + 1, old[table[-1]].count("|")
+    added = new[cut : cut + len(new) - len(old)]
+    return (
+        new[:cut] == old[:cut]
+        and new[cut + len(added) :] == old[cut:]
+        and all(
+            line.startswith("|")
+            and line.endswith("\n")
+            and line.count("|") == width
+            and set(line.strip()) - set("|-: ")
+            for line in added
+        )
+    )
+
+
+def _appended_registers(root: Path) -> list[str]:
+    """The cycle's own registers whose only change is appended rows (`OP-18`).
+
+    Continuous mode writes a decision or failure row when it is observed, which is
+    mid-wave. A register qualifies when it sits directly under `docs/cycle-state/`,
+    its committed bytes name a `**Cycle plan:**` whose stem names the file, its
+    index holds either its committed or its working bytes, and its working bytes
+    are the committed ones plus whole rows appended after the last table row.
+    """
+
+    admitted = []
+    for path in git(
+        root,
+        "integrate/registers",
+        "diff",
+        "--name-only",
+        "--diff-filter=M",
+        "HEAD",
+        "--",
+        CYCLE_STATE_ROOT.as_posix(),
+    ).splitlines():
+        name = PurePosixPath(path)
+        if name.parent != PurePosixPath(CYCLE_STATE_ROOT.as_posix()):
+            continue
+        if name.suffix != ".md" or (root / path).is_symlink():
+            continue
+        committed, indexed = (
+            run_step("integrate/registers", ["git", "-C", str(root), "show", spec])
+            for spec in (f"HEAD:{path}", f":{path}")
+        )
+        current = (root / path).read_text(encoding="utf-8")
+        plan = CYCLE_PLAN_LINE.search(committed)
+        stem = Path(plan.group(1)).stem if plan else None
+        if (
+            stem is not None
+            and name.name.startswith(stem)
+            and CYCLE_RECORD_SUFFIX.fullmatch(name.name[len(stem) :])
+            and indexed in {committed, current}
+            and _rows_appended(committed, current)
+        ):
+            admitted.append(path)
+    return admitted
+
+
+@contextmanager
+def _suspended(
+    root: Path, records: Sequence[str], writers: Sequence[str]
+) -> Iterator[None]:
+    """Hold appended record bytes through the writer picks, then restage them.
+
+    The proof `inner_redispatch.suspend_pending_records` gives reserved cost rows,
+    extended to rows appended to the cycle's own registers (`OP-18`): no writer
+    commit touches one, its bytes are unchanged across the picks, and it is
+    restaged afterwards.
+    """
+
+    if not records:
+        yield
+        return
+    for writer in writers:
+        touched = set(records) & set(
+            git(
+                root,
+                "integrate/records",
+                "diff-tree",
+                "--no-commit-id",
+                "--name-only",
+                "-r",
+                writer,
+            ).splitlines()
+        )
+        if touched:
+            raise RoundCloseError(
+                f"integrate/records: writer {writer} touches the pending record "
+                + ", ".join(sorted(touched))
+            )
+    snapshots = {path: (root / path).read_bytes() for path in records}
+    git(root, "integrate/records", "restore", "--staged", "--", *records)
+    try:
+        yield
+    finally:
+        changed = sorted(
+            path
+            for path, data in snapshots.items()
+            if (root / path).read_bytes() != data
+        )
+        if changed:
+            raise RoundCloseError(
+                "integrate/records: pending record bytes changed during integration: "
+                + ", ".join(changed)
+            )
+        git(root, "integrate/records", "add", "--", *records)
 
 
 def _write_exclusive(path: Path, text: str, *, step: str) -> None:
@@ -248,25 +386,40 @@ def integrate(
     capture_base: str | None,
     capture_output: Path | None,
     capture_owner: str = INTEGRATION_CAPTURE_OWNER,
+    wave: int | None = None,
 ) -> dict[str, Any]:
     """Cherry-pick the writers in order, commit the integrator, take its capture.
 
     The primary checkout must still be at the wave base before the first pick, so a
     commit that landed between cutting a writer's workspace and integrating it is
     named as the intruder it is rather than as a writer defect, and the picks run on
-    a clean checkout so the integrator stages its own bytes only afterwards.  A
-    writer whose patch HEAD already carries, and an integration commit whose index is
-    empty, are both reported ``done`` instead of repeated — which is what makes the
-    two passes of an ordinary round idempotent.
+    a clean checkout so the integrator stages its own bytes only afterwards; only
+    reserved cost rows and rows appended to the cycle's own registers may stay
+    pending, and they are restaged after the picks.  A writer whose patch HEAD
+    already carries, and an integration commit whose index is empty, are both
+    reported ``done`` instead of repeated — which is what makes the two passes of an
+    ordinary round idempotent — and a record-only writer commit, which carries no
+    bytes, is reported without a pick.  With ``wave`` and the default owner, the
+    capture is the wave's own ``orchestrator:integration-w{N}``.
     """
 
     root = root.resolve()
     _require_sha(base, label="integrate --base")
     for writer in writers:
         _require_sha(writer, label="integrate --writer")
+    if wave is not None:
+        if wave < 1:
+            raise RoundCloseError("integrate --wave must be a positive wave number")
+        if capture_owner == INTEGRATION_CAPTURE_OWNER:
+            capture_owner = f"{INTEGRATION_CAPTURE_OWNER}-w{wave}"
     head = git(root, "integrate/head", "rev-parse", "HEAD")
     steps: list[dict[str, Any]] = []
-    pending = [writer for writer in writers if not _already_applied(root, writer, head)]
+    record_only = {writer for writer in writers if _record_only(root, writer)}
+    pending = [
+        writer
+        for writer in writers
+        if writer not in record_only and not _already_applied(root, writer, head)
+    ]
     if pending and head != base:
         raise RoundCloseError(
             f"integrate/base: HEAD {head} is not the wave base {base}; nothing may "
@@ -275,36 +428,36 @@ def integrate(
         )
     from tools import inner_redispatch
 
+    records: list[str] = []
     if pending and git(root, "integrate/status", "status", "--porcelain"):
+        registers = _appended_registers(root)
         try:
-            inner_redispatch.pending_records(root)
+            records = list(
+                dict.fromkeys(
+                    [
+                        *inner_redispatch.pending_records(root, writer_paths=registers),
+                        *registers,
+                    ]
+                )
+            )
         except inner_redispatch.InnerRedispatchError as error:
             raise RoundCloseError(
-                "integrate/dirty: only reserved cost rows may be pending while writer commits "
-                "are picked; stage the integrator's other bytes afterwards"
+                "integrate/dirty: only reserved cost rows and rows appended to the "
+                "cycle's own registers may be pending while writer commits are "
+                f"picked; stage the integrator's other bytes afterwards ({error})"
             ) from error
     if not pending and not _is_ancestor(root, base, head):
         raise RoundCloseError(
             f"integrate/base: HEAD {head} does not contain the wave base {base}"
         )
-    try:
-        with (
-            inner_redispatch.suspend_pending_records(root, pending)
-            if pending
-            else nullcontext()
-        ):
-            for writer in writers:
-                if writer not in pending:
-                    steps.append(
-                        {"step": "cherry-pick", "writer": writer, "state": "done"}
-                    )
-                    continue
-                git(root, f"integrate/cherry-pick {writer}", "cherry-pick", writer)
-                steps.append(
-                    {"step": "cherry-pick", "writer": writer, "state": "picked"}
-                )
-    except inner_redispatch.InnerRedispatchError as error:
-        raise RoundCloseError(str(error)) from error
+    with _suspended(root, records, pending):
+        for writer in writers:
+            if writer in record_only or writer not in pending:
+                state = "empty (record-only)" if writer in record_only else "done"
+                steps.append({"step": "cherry-pick", "writer": writer, "state": state})
+                continue
+            git(root, f"integrate/cherry-pick {writer}", "cherry-pick", writer)
+            steps.append({"step": "cherry-pick", "writer": writer, "state": "picked"})
     integration_base = git(root, "integrate/head", "rev-parse", "HEAD")
     integration_commit: str | None = None
     if message_file is not None:
@@ -576,7 +729,10 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
     )
     for heading in sections:
         lines.extend(["", f"## {heading}", "", str(bodies[heading]).rstrip("\n")])
-    return "\n".join(lines).rstrip("\n") + "\n"
+    rendered = "\n".join(lines).rstrip("\n") + "\n"
+    if "authorship" in facts:
+        rendered = implementation_authorship.embed(rendered, facts["authorship"])
+    return rendered
 
 
 def _section_body_lines(lines: Sequence[str], heading: str) -> list[str]:
@@ -772,6 +928,15 @@ def report(
             "is merged",
             file=sys.stderr,
         )
+    report_role = (
+        facts.get("role")
+        if facts.get("schema") == report_preflight.SCHEMA
+        else "implementation"
+    )
+    if report_role == "implementation":
+        errors = implementation_authorship.errors(rendered, recheck_native=True)
+        if errors:
+            raise RoundCloseError("report/authorship: " + "; ".join(errors))
     _write_exclusive(output, rendered, step="report/write")
     git(root, "report/stage", "add", "--", relative)
     try:
@@ -810,6 +975,112 @@ def report(
             capture_owner if forwarded else INTEGRATION_CAPTURE_OWNER
         ),
     }
+
+
+def report_author(
+    *,
+    role: str,
+    resolution: Path,
+    native: Path,
+    root: Path,
+    draft: Path | None = None,
+    artifact_path: str | None = None,
+    decisions: Path | None = None,
+    required_readings: Path | None = None,
+) -> dict[str, Any]:
+    """Record native authorship; only the signer admits and binds report decisions.
+
+    The signer also requires every attempted card's readings in the draft
+    (`OP-26`), the check readiness would otherwise first run on immutable bytes.
+    """
+    author = implementation_authorship.record_author(
+        role, json.loads(resolution.read_text()), native
+    )
+    if role == "drafter":
+        if any(
+            value is not None
+            for value in (draft, artifact_path, decisions, required_readings)
+        ):
+            raise RoundCloseError(
+                "REPORT_UNSIGNED_DECISIONS: drafter records no final decisions"
+            )
+        return {"schema": implementation_authorship.SCHEMA, "drafter": author}
+    if draft is None or artifact_path is None or decisions is None:
+        raise RoundCloseError(
+            "REPORT_SIGNER_DECISIONS: signer needs draft, artifact-path and decisions"
+        )
+    if required_readings is None:
+        raise RoundCloseError(
+            "REPORT_SIGNER_READINGS: signer needs --required-readings, the readings "
+            "JSON list readiness takes (an empty list states no obligations)"
+        )
+    root = root.resolve()
+    target = root / artifact_path
+    if target.is_symlink() or not target.resolve().is_relative_to(root):
+        raise RoundCloseError("report/sign: artifact path is not contained in root")
+    text = draft.read_text(encoding="utf-8")
+    errors = (
+        report_preflight.draft_errors(
+            text, artifact_path=artifact_path, role="implementation", root=root
+        )
+        + implementation_authorship.errors(
+            text, require_signer=False, recheck_native=True
+        )
+        + report_preflight.required_readings_errors(
+            text,
+            artifact_path=artifact_path,
+            required=json.loads(required_readings.read_text(encoding="utf-8")),
+        )
+    )
+    if errors:
+        raise RoundCloseError("report/preflight: " + "; ".join(errors))
+    if (
+        subprocess.run(
+            ["git", "cat-file", "-e", f"HEAD:{artifact_path}"],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    ):
+        raise RoundCloseError("report/sign: cannot sign or edit an immutable report")
+    created = not target.exists()
+    if not created and target.read_text(encoding="utf-8") != text:
+        raise RoundCloseError("report/sign: target differs from the draft")
+    if created:
+        _write_exclusive(target, text, step="report/sign-draft")
+    try:
+        # Check the exact candidate in the repository, not a detached scratch copy.
+        run_step(
+            "report/finding-guard",
+            [
+                _python(),
+                str(TOOLKIT_ROOT / "references/finding_guard.py"),
+                "check",
+                "--root",
+                str(root),
+                "--base",
+                "HEAD",
+            ],
+        )
+    finally:
+        if created:
+            target.unlink()
+    admission = {
+        "head": git(root, "report/sign-head", "rev-parse", "HEAD").strip(),
+        "preflight": 0,
+        "finding_guard": 0,
+        "report_sha256": implementation_authorship.content_digest(text),
+    }
+    rendered = implementation_authorship.sign(
+        text,
+        author=author,
+        decisions=json.loads(decisions.read_text()),
+        admission=admission,
+    )
+    result = implementation_authorship.payload(rendered)
+    assert result is not None
+    return result
 
 
 def _register_rows(
@@ -918,13 +1189,14 @@ def append_row(
     header: str,
     cells: Sequence[str],
     *,
-    identity: int,
+    identity: int | None,
     step: str,
 ) -> dict[str, Any]:
     """Append one row to a register's own table, or report it already present.
 
     The register's own header decides the row width, so a table that grew a column
-    refuses a short row here instead of writing a broken one.
+    refuses a short row here instead of writing a broken one. ``identity=None``
+    appends unconditionally: the caller has already shown the row is new.
     """
 
     text = register.read_text(encoding="utf-8")
@@ -936,11 +1208,12 @@ def append_row(
             f"{step}: the register's table has {width} columns, the row has "
             f"{len(cells)}"
         )
-    wanted = cells[identity].strip()
-    _, _, existing_rows = _register_rows(lines, header, step=step)
-    for _, existing in existing_rows:
-        if len(existing) == width and existing[identity] == wanted:
-            return {"register": str(register), "state": "done", "identity": wanted}
+    wanted = cells[identity or 0].strip()
+    if identity is not None:
+        _, _, existing_rows = _register_rows(lines, header, step=step)
+        for _, existing in existing_rows:
+            if len(existing) == width and existing[identity] == wanted:
+                return {"register": str(register), "state": "done", "identity": wanted}
     row = _row(cells, step=step)
     lines.insert(end, row)
     register.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -1340,6 +1613,16 @@ def _require_stage_status(value: str, *, column: str) -> None:
         )
 
 
+def _stage_rank(value: str) -> int | None:
+    """A status cell's place in its one-way order: owed, then in flight, then done."""
+
+    if value == "**owed**":
+        return 0
+    if value == "**in flight**":
+        return 1
+    return 2 if value.startswith("done") else None
+
+
 def stage_row(
     *,
     stages: Path,
@@ -1348,7 +1631,15 @@ def stage_row(
     verification: str,
     outcome: str,
 ) -> dict[str, Any]:
-    """Validate the row's own status cells, then append it or report it present."""
+    """Validate the row's own status cells, then move the guide's stages forward.
+
+    The table is append-only (`OP-33`): a row identical to the guide's latest is
+    reported done, a forward move appends a row readers take as that guide's
+    latest, and a move back is refused naming the guide. Once the latest row's
+    verification is done, a `done` implementation report no earlier row of the
+    guide named opens its next delivery round, whose verification starts again;
+    a report an earlier round recorded is refused.
+    """
 
     for column, value in (
         ("impl", implementation),
@@ -1370,11 +1661,46 @@ def stage_row(
         raise RoundCloseError(
             f"stage-row: the register's table has unsupported column {error.args[0]!r}"
         ) from error
+    lines = stages.read_text(encoding="utf-8").splitlines()
+    _, _, rows = _register_rows(lines, STAGE_HEADER, step="stage-row")
+    history = [row for _, row in rows if len(row) == len(cells) and row[0] == cells[0]]
+    latest = history[-1] if history else None
+    moved = latest is not None and latest != list(cells)
+    if latest is not None and moved:
+        prior = dict(zip(columns, latest, strict=True))
+        reports = ("impl", "impl-verify")
+        named = {
+            cell
+            for row in history
+            for column, cell in zip(columns, row, strict=True)
+            if column in reports and cell.startswith("done")
+        }
+        opens = (
+            "impl" in prior
+            and _stage_rank(prior.get("impl-verify", "")) == 2
+            and implementation.startswith("done")
+            and implementation not in named
+        )
+        recorded = named if opens else named - {prior.get(column) for column in reports}
+        for column, old, new in zip(columns, latest, cells, strict=True):
+            if column in reports and new in recorded:
+                raise RoundCloseError(
+                    f"stage-row/{column}: `{guide}` recorded {new} in an earlier "
+                    "delivery round; a later round names its own reports"
+                )
+            if opens and column in reports:
+                continue
+            before, after = _stage_rank(old), _stage_rank(new)
+            if old != new and (before is None or after is None or after <= before):
+                raise RoundCloseError(
+                    f"stage-row/{column}: `{guide}` is already {old}; a stage moves "
+                    f"only forward (owed, in flight, done), never to {new}"
+                )
     written = append_row(
         stages,
         STAGE_HEADER,
         cells,
-        identity=0,
+        identity=None if moved else 0,
         step="stage-row",
     )
     return {"schema": "round-close-stage-row-v1", "guide": guide, "stages": written}
@@ -1702,9 +2028,12 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
     }:
         raise RoundCloseError("package: target cards differ from current guide")
     card_sources = {source for card in guide.cards for source in card.sources}
-    if card_sources != {canonical(ref) for ref in facts["target_findings"]}:
+    target_findings = {canonical(ref) for ref in facts["target_findings"]}
+    if card_sources != target_findings:
         raise RoundCloseError(
-            "package: target findings differ from final card Source refs"
+            "package: target findings differ from final card Source refs: only in "
+            f"facts {sorted(target_findings - card_sources)}, only in cards "
+            f"{sorted(card_sources - target_findings)}"
         )
     available: set[str] = set()
     source_paths = set(roots) | {
@@ -1933,10 +2262,18 @@ def replay(
     facts = json.loads(facts_file.read_text(encoding="utf-8"))
     pointers = dict(facts["pointers"])
     package = dict(facts["terminal_context"])
-    stage_guide = _last_row(stages, STAGE_HEADER, step="replay/stages")[0].strip("`")
+    _last_row(stages, STAGE_HEADER, step="replay/stages")
+    # A stage moving forward appends its guide's row again (`OP-33`), so the guide
+    # in flight is the newest one the table introduces, not the last row's.
+    _, _, stage_rows = _register_rows(
+        stages.read_text(encoding="utf-8").splitlines(),
+        STAGE_HEADER,
+        step="replay/stages",
+    )
+    stage_guide = list(dict.fromkeys(row[0] for _, row in stage_rows))[-1].strip("`")
     if canonical_ref(stage_guide) != canonical_ref(pointers["current_guide"]):
         raise RoundCloseError(
-            f"replay/stages: the stage table's last row names {stage_guide}, the "
+            f"replay/stages: the stage table's newest guide is {stage_guide}, the "
             f"facts replay {pointers['current_guide']}"
         )
     previous = _last_row(ledger, LEDGER_HEADER, step="replay/ledger")
@@ -2854,15 +3191,11 @@ def _replay_outcome_group(
             f"resume: a {machine.terminal_reason} stop cannot consume closing outcomes"
         )
     named = history.named
-    for path, text in _head_texts(
-        root,
-        ("docs/audits/outcome-review*.md", "docs/plumbrule/audits/outcome-review*.md"),
+    for path, text in _committed_closing_outcomes(
+        root, machine.pointers.verification_chain_head
     ).items():
         if (
-            _unquoted(_field(text, "Mode")) == "closing"
-            and canonical_ref(_unquoted(_field(text, "Closing report")) or "")
-            == machine.pointers.verification_chain_head
-            and canonical_ref(_unquoted(_field(text, "Source report")) or "")
+            canonical_ref(_unquoted(_field(text, "Source report")) or "")
             in {ref.rpartition("#")[0] for ref in machine.terminal_target_lineage}
             and canonical_ref(path) not in named
         ):
@@ -2882,9 +3215,7 @@ def _replay_outcome_group(
         raise RoundCloseError(
             "resume/outcome: closing verification admission is missing"
         )
-    history.used_owners.add(
-        json.loads(payload)["direct_launch_receipt"]["no_history_run_id"]
-    )
+    history.used_owners.update(report_preflight.launch_identities(payload).values())
     used_owners = history.used_owners
     consumed, done = history.consumed, history.done
     previous_commit = history.previous_commit
@@ -3017,17 +3348,12 @@ def _replay_outcome_group(
             raise RoundCloseError(
                 "resume/outcome: protected independent admission is missing or invalid"
             )
-        receipt = json.loads(payload)["direct_launch_receipt"]
-        owner = receipt["no_history_run_id"]
-        if (
-            owner in used_owners
-            or owner != receipt["execution_owner"]
-            or owner != receipt["verdict_owner"]
-        ):
+        identities = report_preflight.launch_identities(payload)
+        if report_preflight.unfresh_launch_identities(identities, used_owners):
             raise RoundCloseError(
                 "resume/outcome: outcome needs a fresh independent owner"
             )
-        used_owners.add(owner)
+        used_owners.update(identities.values())
         machine.finish_outcome(
             outcome_report=canonical_ref(physical),
             emitted_effect_refs=emitted,
@@ -3036,6 +3362,68 @@ def _replay_outcome_group(
         )
         consumed.update(emitted)
         done.append(physical)
+
+
+def _committed_closing_outcomes(root: Path, closing_head: str) -> dict[str, str]:
+    """Committed closing outcome reports measuring ``closing_head``, by path.
+
+    The one reader of "which closing outcomes already exist at this head": the
+    replay's omitted-report refusal and the draft owner check both consume it.
+    """
+    return {
+        path: text
+        for path, text in _head_texts(root, OUTCOME_REPORT_PATTERNS).items()
+        if _unquoted(_field(text, "Mode")) == "closing"
+        and canonical_ref(_unquoted(_field(text, "Closing report")) or "")
+        == closing_head
+    }
+
+
+def closing_outcome_owner_errors(
+    root: Path, text: str, payload: str, artifact_path: str
+) -> list[str]:
+    """Owner freshness of an editable closing outcome, by the replay's own rule.
+
+    The replay refuses a closing outcome whose `no_history_run_id`,
+    `execution_owner` or `verdict_owner` is blank or already used by its closing
+    verification or by another closing outcome of that head, but only after the
+    report is committed and immutable. This reads the same committed identities
+    through `report_preflight.unfresh_launch_identities` while the draft can
+    still change. Any other mode has no closing head and is not judged here; a
+    head or admission that cannot be read is an error, never a pass.
+    """
+    root = root.resolve()
+    try:
+        if _unquoted(_package_field(text, "Mode")) != "closing":
+            return []
+        closing = _unquoted(_package_field(text, "Closing report"))
+        if closing is None:
+            return []
+        head = canonical_ref(closing)
+        _, verification = _committed_text(root, head)
+        verifier, defects = report_preflight.admission_payload(verification)
+        if verifier is None or defects:
+            raise RoundCloseError("closing verification admission is missing")
+        holders: dict[str, str] = {}
+        for identity in report_preflight.launch_identities(verifier).values():
+            holders.setdefault(identity, f"closing verification {head}")
+        own = canonical_ref(artifact_path)
+        for path, outcome in _committed_closing_outcomes(root, head).items():
+            if canonical_ref(path) == own:
+                continue
+            measured, _ = report_preflight.admission_payload(outcome)
+            for identity in report_preflight.launch_identities(measured or "").values():
+                holders.setdefault(identity, f"closing outcome {path}")
+    except RoundCloseError as error:
+        return [f"closing outcome owner freshness cannot be checked: {error}"]
+    identities = report_preflight.launch_identities(payload)
+    return [
+        f"outcome needs a fresh independent owner: {field} is blank"
+        if field not in identities
+        else f"outcome needs a fresh independent owner: {field} "
+        f"{identities[field]!r} is already used by {holders[identities[field]]}"
+        for field in report_preflight.unfresh_launch_identities(identities, holders)
+    ]
 
 
 def _decisions_by_identity(analysis: Any) -> dict[str, list[tuple[str, str]]]:
@@ -3329,6 +3717,10 @@ IMPLEMENTATION_REPORT_PATTERNS = (
 VERIFICATION_REPORT_PATTERNS = (
     "docs/impl-guides/*-verify-report-*.md",
     "docs/plumbrule/impl-guides/*-verify-report-*.md",
+)
+OUTCOME_REPORT_PATTERNS = (
+    "docs/audits/outcome-review*.md",
+    "docs/plumbrule/audits/outcome-review*.md",
 )
 SUPERSEDES = re.compile(r"This report supersedes `([^`]+)`")
 SUPERSEDED_HEADING = "## Superseded report"
@@ -4748,10 +5140,29 @@ def resume_machine(
                         recheck_readers=False,
                     )
                 )
+            # `repair-preflight --parked` admits an attempt omitting exactly the
+            # dirty cards committed decision-register entries park (R6, OP-27) and
+            # records none of them, so they are read back as committed when this
+            # attempt's report was added; a card no such entry parks stays required.
+            omitted = _admitted_repair_selection(machine) - selection
+            parked_cards: tuple[Any, ...] = ()
+            if omitted:
+                from tools.round_evidence import committed_parked_cards
+
+                parked_cards = tuple(
+                    contract.ParkedDecisionCard(**row)
+                    for row in committed_parked_cards(
+                        root,
+                        segment.physical,
+                        omitted,
+                        _adding_commit(root, history_head, implementation),
+                    )
+                )
             blocked = machine.begin_implementation_attempt(
                 guide=segment.guide_id,
                 attempted_cards=selection,
                 measurement_corrections=corrections,
+                parked_cards=parked_cards,
             )
             if blocked is not None:
                 raise RoundCloseError("resume: " + blocked.render())
@@ -5984,12 +6395,33 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
     round_field = (
         DELIVERY_ROUND_FIELD.search(texts[newest_report]) if newest_report else None
     )
+    # OP-32: inside a Goal package the count is against the Goal's own bound, read
+    # as `resume` reads it; the phase machine's 5 stays for a guide outside one.
+    goal_bound: int | None = None
+    if goal_doc is not None:
+        try:
+            goal_file: Path | None = artifact_file(root, goal_doc)
+        except RoundCloseError:
+            goal_file = None
+        bound_value = (
+            _package_field(goal_file.read_text(encoding="utf-8"), "Round bound")
+            if goal_file is not None
+            else None
+        )
+        if bound_value is not None and bound_value.isdecimal() and int(bound_value):
+            goal_bound = int(bound_value)
+    bound = goal_bound or 5
     if round_field is not None:
         position = f"{round_field.group(1)} of {round_field.group(2)}"
         read_from = "`**Delivery round:**` field of the newest report"
     else:
-        position = f"{len(impl_reports)} of 5 (counted)"
-        read_from = "chain implementation reports counted against the bound of 5"
+        position = f"{len(impl_reports)} of {bound} (counted)"
+        read_from = (
+            "chain implementation reports counted against the Goal's "
+            f"`**Round bound:**` of {bound}"
+            if goal_bound
+            else "chain implementation reports counted against the bound of 5"
+        )
     # A chain that cannot be resolved has no round count: its survivors are a
     # partial set, never the budget position.
     gap = chain.head_unavailable
@@ -6278,7 +6710,7 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         else int(round_field[1])
         if round_field
         else len(impl_reports),
-        "round_bound": None if gap else int(round_field[2]) if round_field else 5,
+        "round_bound": None if gap else int(round_field[2]) if round_field else bound,
         "next_attempt": None
         if gap
         else (
@@ -6319,8 +6751,46 @@ def _parser() -> argparse.ArgumentParser:
     wave.add_argument("--capture-output", type=Path)
     wave.add_argument(
         "--capture-owner",
+        "--integration-owner",
+        dest="capture_owner",
         default=INTEGRATION_CAPTURE_OWNER,
         help="owner of the wave's integration capture; one owner per collection",
+    )
+    wave.add_argument(
+        "--wave",
+        type=int,
+        help="the wave being integrated; its default capture owner is "
+        "orchestrator:integration-w{N}",
+    )
+
+    route = commands.add_parser(
+        "report-route", help="resolve the drafter or final signer before launch"
+    )
+    route.add_argument("--role", choices=implementation_authorship.ROLES, required=True)
+    route.add_argument("--runtime", choices=("claude-code", "codex"), required=True)
+    route.add_argument("--catalogue", type=Path)
+    route.add_argument("--claude-probes", type=Path)
+    author = commands.add_parser(
+        "report-author",
+        help="emit the report's authorship JSON; signer runs mechanical admission",
+    )
+    author.add_argument(
+        "--role", choices=implementation_authorship.ROLES, required=True
+    )
+    author.add_argument("--resolution", type=Path, required=True)
+    author.add_argument("--native", type=Path, required=True)
+    author.add_argument("--root", type=Path, default=Path.cwd())
+    author.add_argument("--draft", type=Path)
+    author.add_argument("--artifact-path")
+    author.add_argument(
+        "--decisions",
+        type=Path,
+        help="signer's JSON: signer_run_id, report_sha256, exact card_outcomes map",
+    )
+    author.add_argument(
+        "--required-readings",
+        type=Path,
+        help="signer's readings JSON list, checked against the draft before signing",
     )
 
     rendered = commands.add_parser("report")
@@ -6402,6 +6872,12 @@ def _parser() -> argparse.ArgumentParser:
         "--before-verifier",
         type=Path,
         help="check exact writer receipts and required readings before independent verification",
+    )
+    preflight.add_argument(
+        "--required-readings",
+        type=Path,
+        help="draft-time check of the readings JSON list --before-verifier takes; "
+        "needs no admitted head or collection",
     )
     package = commands.add_parser(
         "package-preflight",
@@ -6598,6 +7074,25 @@ def main(argv: Sequence[str] | None = None) -> int:
                 capture_base=args.capture_base,
                 capture_output=args.capture_output,
                 capture_owner=args.capture_owner,
+                wave=args.wave,
+            )
+        elif args.command == "report-route":
+            result = implementation_authorship.resolve_route(
+                args.role,
+                args.runtime,
+                catalogue=args.catalogue,
+                probes=args.claude_probes,
+            )
+        elif args.command == "report-author":
+            result = report_author(
+                role=args.role,
+                resolution=args.resolution,
+                native=args.native,
+                root=args.root,
+                draft=args.draft,
+                artifact_path=args.artifact_path,
+                decisions=args.decisions,
+                required_readings=args.required_readings,
             )
         elif args.command == "report":
             result = report(
@@ -6662,6 +7157,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                         artifact_path=args.artifact_path,
                         readiness=json.loads(
                             args.before_verifier.read_text(encoding="utf-8")
+                        ),
+                    )
+                )
+            if args.required_readings is not None:
+                errors.extend(
+                    report_preflight.required_readings_errors(
+                        args.draft.read_text(encoding="utf-8"),
+                        artifact_path=args.artifact_path,
+                        required=json.loads(
+                            args.required_readings.read_text(encoding="utf-8")
                         ),
                     )
                 )

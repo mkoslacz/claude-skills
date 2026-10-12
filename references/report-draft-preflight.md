@@ -96,6 +96,20 @@ Unmeasured local values or attempt events have no receipt form and no `unavailab
 receipt, name the gap in the report's cost prose, and answer with the full report, the projection's
 own fallback. A measured part of a run is never presented as the whole run's cost.
 
+## Required readings
+
+Before signing or committing an editable implementation draft, run
+`round_close.py preflight --required-readings <readings.json>`. This check needs no admitted head or
+writer collection. The JSON value is an explicit list of `{card, command, result}` objects, one for
+each required reading: `card` is the exact guide path plus card ID, `command` is the card's literal
+`Read how` command, and `result` is its complete literal result measured at the report's Result
+commit. Put both strings in that card's `## Card results` Evidence cell or its detailed
+`### IMPL-nn` section. An empty list means there are no recording obligations; it never means that
+required readings were omitted.
+
+`round_close.py report-author --role signer` also requires `--required-readings <readings.json>` and
+checks the list against the draft before signing. Omitting it refuses with `REPORT_SIGNER_READINGS`.
+
 ## Before launching an independent verifier
 
 Use the same preflight again after committing/capturing all report writers:
@@ -105,13 +119,16 @@ python3 <resolved-toolkit>/tools/round_close.py preflight --root <target> --draf
 ```
 
 The temporary input contains `admitted_head` (the full current HEAD), `collection` (the existing
-`round_evidence.py collect`/merged collection output), and `required_readings` (an explicit list
-of `{card, command, result}`). Derive this list from each attempted card's exact Read how and
-DoD recording obligations; retain the whole required stdout/row, including `at_target` when
-required. `card` is the exact guide path plus ID. The literal command and result must occur in
-that card's Evidence cell or its detailed `### IMPL-nn` section. An empty list means the cards
-have no recording obligations, never that their results were omitted. Presence is mechanical;
-truth and completeness against the original cards remain the independent owner's judgment.
+`round_evidence.py collect`/merged collection output), and the same explicit `required_readings`
+list defined above. Derive it from each attempted card's exact `Read how` and DoD recording
+obligations; retain the whole required stdout/row, including `at_target` when required. A skipped
+card with no writer is not in the attempted-card receipt set and does not block readiness. Two
+guards keep that label from hiding work: no collected writer may attribute changed bytes to a
+skipped card, and the writers' common origin must be the attempt base (the commit that first wrote
+the report's previous verification-chain head, or its guide on a first attempt) or earlier, or
+descend from it with only lifecycle paths changed between them. Every attempted card still needs
+its manifest-matched writer receipt. Presence is mechanical; truth and completeness against the
+original cards remain the independent owner's judgment.
 
 The existing `collection_reaches` proves the complete terminal writer union at that HEAD and,
 given the report's attempted-card set, requires a manifest-matched receipt for every card.

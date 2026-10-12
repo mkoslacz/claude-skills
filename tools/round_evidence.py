@@ -24,7 +24,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -2030,6 +2030,160 @@ def repair_feasibility(
     return corrections
 
 
+#: A decision-register entry identity, as `references/continuous-mode.md` numbers them.
+DECISION_ENTRY = re.compile(r"D-\d+")
+
+
+def _code_spans(cell: Any) -> list[str]:
+    """The nonempty code spans of one parsed table cell."""
+    return [
+        child.content
+        for child in (cell.children or [] if cell is not None else [])
+        if child.type == "code_inline" and child.content.strip()
+    ]
+
+
+def _register_entries(text: str, entry: str) -> list[dict[str, Any]]:
+    """Every table row of *text* whose `#` cell is *entry*, keyed by its header."""
+    headers: list[str] = []
+    cells: list[Any] = []
+    header = False
+    rows: list[dict[str, Any]] = []
+    for token in MarkdownIt("commonmark").enable("table").parse(text):
+        if token.type in {"thead_open", "thead_close"}:
+            header = token.type == "thead_open"
+        elif token.type == "tr_open":
+            cells = []
+        elif token.type == "inline":
+            cells.append(token)
+        elif token.type == "tr_close":
+            if header:
+                headers = [cell.content.strip() for cell in cells]
+            elif len(cells) == len(headers):
+                row = dict(zip(headers, cells, strict=True))
+                if "#" in row and row["#"].content.strip() == entry:
+                    rows.append(row)
+    return rows
+
+
+def parked_decision_entries(
+    root: Path, guide: str, references: Sequence[str], *, revision: str = "HEAD"
+) -> tuple[list[dict[str, str]], list[str]]:
+    """Read each `<register path>#D-nn` a repair parks a dirty card behind (R6).
+
+    The entry is read from its register as committed at *revision*, never from
+    the working tree. It parks the one card of *guide* its `Gate / card ref` cell
+    names, and only while it carries its question and a re-test command
+    (`references/continuous-mode.md` R6 and P3). Any other entry parks nothing;
+    its reason is returned in place of a parked row.
+    """
+    from tools.delegated_routing import _DECISION_LOCATION
+    from tools.round_close import canonical_ref
+
+    parked: list[dict[str, str]] = []
+    reasons: list[str] = []
+    for reference in references:
+        path, _, entry = reference.partition("#")
+        rows: list[dict[str, Any]] = []
+        if DECISION_ENTRY.fullmatch(entry) and _DECISION_LOCATION.fullmatch(path):
+            try:
+                rows = _register_entries(
+                    git(root, "show", f"{revision}:{path}").decode(), entry
+                )
+            except RoundEvidenceError:
+                rows = []
+        if len(rows) != 1:
+            reasons.append(
+                f"{reference} parks nothing: no single entry {entry} is committed "
+                f"in a decision register at {revision}"
+            )
+            continue
+        named = {
+            code.rpartition("#")[2]
+            for code in _code_spans(rows[0].get("Gate / card ref"))
+            if canonical_ref(code.rpartition("#")[0]) == canonical_ref(guide)
+            and re.fullmatch(r"IMPL-\d+", code.rpartition("#")[2])
+        }
+        question = rows[0].get("The exact question")
+        retest = _code_spans(rows[0].get("Re-test command"))
+        if len(named) != 1:
+            reasons.append(
+                f"{reference} parks nothing: it names no single card of {guide}"
+            )
+        elif question is None or not question.content.strip():
+            reasons.append(f"{reference} parks nothing: it carries no question")
+        elif not retest:
+            reasons.append(f"{reference} parks nothing: it carries no re-test command")
+        else:
+            parked.append(
+                {
+                    "card": named.pop(),
+                    "decision": reference,
+                    "question": question.content.strip(),
+                    "retest_command": retest[0],
+                }
+            )
+    return parked, reasons
+
+
+#: A decision-register row's own `#` cell, `D-nn`, opening its table line.
+DECISION_ROW = re.compile(r"^[ \t]*\|[ \t]*(D-\d+)[ \t]*\|.*$", re.MULTILINE)
+
+
+def committed_parked_cards(
+    root: Path, guide: str, cards: Iterable[str], revision: str
+) -> list[dict[str, str]]:
+    """The entry committed at *revision* that parks each of *cards*, where one does.
+
+    `repair-preflight --parked` admits an attempt omitting exactly the cards the
+    entries it is given park, and records none of them, so a replay of that
+    committed attempt reads them back: every `| D-nn |` row naming *guide* in a
+    Markdown file of a decision location at *revision*, judged by
+    :func:`parked_decision_entries` as preflight judged it. *cards* are exact
+    refs in the guide's own spelling, which each returned row keeps; a card no
+    entry parks is left out, and of several entries parking one card the first,
+    in path and row order, is kept.
+    """
+    from tools.delegated_routing import _DECISION_LOCATION
+
+    found = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "grep",
+            "-l",
+            "-z",
+            "-E",
+            r"^[[:space:]]*\|[[:space:]]*D-[0-9]+[[:space:]]*\|",
+            revision,
+            "--",
+            "docs",
+        ],
+        capture_output=True,
+        check=False,
+    )
+    if found.returncode not in {0, 1}:
+        raise RoundEvidenceError(f"Git grep refused: {found.stderr.decode().strip()}")
+    references: list[str] = []
+    for name in sorted(found.stdout.decode().split("\0")):
+        path = name.removeprefix(f"{revision}:")
+        if path.endswith(".md") and _DECISION_LOCATION.fullmatch(path):
+            text = git(root, "show", f"{revision}:{path}").decode()
+            references.extend(
+                f"{path}#{row.group(1)}"
+                for row in DECISION_ROW.finditer(text)
+                if Path(guide).name in row.group(0)
+            )
+    wanted = {tier.normalise_card(card.rpartition("#")[2]): card for card in cards}
+    parked: dict[str, dict[str, str]] = {}
+    for row in parked_decision_entries(root, guide, references, revision=revision)[0]:
+        card = wanted.get(tier.normalise_card(row["card"]))
+        if card is not None:
+            parked.setdefault(card, {**row, "card": card})
+    return list(parked.values())
+
+
 def repair_preflight(
     root: Path,
     guide: str,
@@ -2041,8 +2195,14 @@ def repair_preflight(
     recheck_readers: bool = True,
     outcomes: Sequence[str] = (),
     outcome_accounting: Mapping[str, Any] | None = None,
+    parked: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Reconstruct and price the real attempt before any execution is dispatched."""
+    """Reconstruct and price the real attempt before any execution is dispatched.
+
+    *parked* names the committed decision-register entries a repair parks a dirty
+    card behind (`parked_decision_entries`): the attempt omits exactly those cards,
+    and omitting any other dirty card is still refused, naming the card.
+    """
     from tools import round_close
 
     machine, state = round_close.resume_machine(
@@ -2079,19 +2239,53 @@ def repair_preflight(
         )
         for card in cards
     )
-    blocked = machine.begin_implementation_attempt(
-        guide=round_close.canonical_ref(guide),
-        attempted_cards=selected,
-        measurement_corrections=tuple(
-            contract.RepairMeasurementCorrection(**row) for row in corrections
-        ),
-    )
+    entries, unparked = parked_decision_entries(root, guide, parked)
+    parked_cards: list[Any] = []
+    for row in entries:
+        spelling = spelled.get(tier.normalise_card(row["card"]))
+        if spelling is None:
+            unparked.append(
+                f"{row['decision']} parks nothing: {guide} has no {row['card']}"
+            )
+            continue
+        parked_cards.append(
+            contract.ParkedDecisionCard(
+                card=f"{round_close.canonical_ref(guide)}#{spelling}",
+                decision=row["decision"],
+                question=row["question"],
+                retest_command=row["retest_command"],
+            )
+        )
+    try:
+        blocked = machine.begin_implementation_attempt(
+            guide=round_close.canonical_ref(guide),
+            attempted_cards=selected,
+            measurement_corrections=tuple(
+                contract.RepairMeasurementCorrection(**row) for row in corrections
+            ),
+            parked_cards=tuple(parked_cards),
+        )
+    except contract.ScopeViolation as error:
+        if not parked:
+            raise
+        # Name what the selection refused: each omitted card no entry parks,
+        # and why each named entry parked nothing.
+        omitted = machine.required_implementation_cards(
+            parked_cards=tuple(parked_cards)
+        )
+        details = [str(error), *unparked]
+        if omitted - selected:
+            details.insert(
+                1, "omitted and not parked: " + ", ".join(sorted(omitted - selected))
+            )
+        raise RoundEvidenceError("; ".join(details)) from error
     return {
         "launch_admitted": blocked is None,
         "reason": None if blocked is None else blocked.render(),
         "state": state,
         "attempted_cards": sorted(selected),
         "measurement_corrections": corrections,
+        **({"parked_cards": [row.card for row in parked_cards]} if parked else {}),
         "inputs": {
             "guide": guide,
             "verification": verification,
@@ -2102,6 +2296,7 @@ def repair_preflight(
                 if outcomes or outcome_accounting is not None
                 else {}
             ),
+            **({"parked": list(parked)} if parked else {}),
         },
     }
 
@@ -2138,6 +2333,11 @@ def repair_dispatch_context(
                     "outcomes": outcomes,
                     "outcome_accounting": accounting,
                 }
+            parked = inputs.get("parked", [])
+            if not isinstance(parked, list) or any(
+                not isinstance(reference, str) for reference in parked
+            ):
+                raise ValueError("attempt context has invalid parked entries")
             if (
                 inputs
                 != {
@@ -2146,6 +2346,7 @@ def repair_dispatch_context(
                     "ledger": inputs["ledger"],
                     "supplement": supplement,
                     **outcome_inputs,
+                    **({"parked": parked} if "parked" in inputs else {}),
                 }
                 or not value["launch_admitted"]
             ):
@@ -2168,6 +2369,7 @@ def repair_dispatch_context(
                 recheck_readers=recheck_readers,
                 outcomes=outcomes,
                 outcome_accounting=accounting,
+                parked=parked,
             )
             if not fresh["launch_admitted"]:
                 raise ValueError(f"attempt is no longer admitted: {fresh['reason']}")
@@ -2847,6 +3049,12 @@ def declare(
         call = next(call for call in calls if call["agent"] == agent.name)
         if agent.assigned_tier is None or not agent.cards:
             raise RoundEvidenceError("agent has no single assigned tier or cards")
+        # A writer call is an implementation launch; a role label chooses no rung.
+        role = call.get("task_class", "implementation")
+        if role != "implementation":
+            raise RoundEvidenceError(
+                f"ROUTING_ROLE_INVALID: a writer call is an implementation launch, not {role!r}"
+            )
         calibration: dict[str, str] | None = None
         # A declaration is an implementation launch, so the capability floor is
         # read here: the entry it returns is what routes every branch below.
@@ -2935,7 +3143,41 @@ def declare(
                 )
             codex_preflight(version, catalogue, resolved_model, resolved_effort)
             reason = launch_degradation_reason(call)
-            if (model, effort) == (resolved_model, resolved_effort):
+            if call.get("routing_retry") is not None:
+                from tools.delegated_routing import RoutingRefusal, codex_retry
+
+                try:
+                    rung_tier, rung_profile, *retried = codex_retry(
+                        tier=agent.assigned_tier,
+                        profile=agent.start_profile,
+                        cards=agent.cards,
+                        retry=call["routing_retry"],
+                        catalogue=catalogue,
+                        contract=contract_text,
+                    )
+                except RoutingRefusal as error:
+                    raise RoundEvidenceError(str(error)) from error
+                if [model, effort] != retried:
+                    raise RoundEvidenceError(
+                        f"ROUTING_RUNG_MISMATCH: a failed {agent.assigned_tier}/"
+                        f"{agent.start_profile} launch retries once on "
+                        f"{'/'.join(retried)}, not {model}/{effort}"
+                    )
+                codex_preflight(version, catalogue, model, effort)
+                routing["routing_retry"] = dict(call["routing_retry"])
+                resolution_reason = (
+                    f"retry: {model}/{effort} from {rung_tier}/{rung_profile} after "
+                    f"a failed {agent.assigned_tier}/{agent.start_profile} launch"
+                )
+                calibration = codex_launch_calibration(
+                    tier=rung_tier,
+                    profile=rung_profile,
+                    model=model,
+                    effort=effort,
+                    contract=contract_text,
+                    catalogue=catalogue_bytes,
+                )
+            elif (model, effort) == (resolved_model, resolved_effort):
                 resolution_reason = (
                     f"resolved: {model}/{effort} from "
                     f"{agent.assigned_tier}/{agent.start_profile}"
@@ -3179,24 +3421,60 @@ def capture(
     runtime: str | None = None,
     record: Path | None = None,
     integration_owner: str | None = None,
+    lost: str | None = None,
 ) -> dict[str, Any]:
     """Snapshot one writer's exact output at the current checkout state.
 
     The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two. The admission reader compares the collected writer union with the checkout's current ``HEAD``; a stale collection is refused and must be re-captured after the last commit.
     Native writer captures retain the pre-commit bytes; only integration is re-captured.
+
+    *lost* declares a writer the host killed before any native return: its
+    workspace must be clean at its expected base (its partial edits archived as
+    a patch and discarded first), and the capture is ``blocked`` with no entries,
+    which ``collect`` receipts as a bounded shutdown. An optional *record* is
+    retained by digest, never read: a cut native record proves no terminal event.
     """
     before = tree(root, base)
     native_ownership: list[str] | None = None
     head = git(root, "rev-parse", "HEAD").decode().strip()
     git(root, "merge-base", "--is-ancestor", base, head)
     dirty = bool(git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all"))
-    if integration_owner:
+    declared_loss: dict[str, str] | None = None
+    if lost is not None:
+        if integration_owner or not agent or runtime not in RUNTIME_REGISTRY:
+            raise RoundEvidenceError(
+                "DECLARED_LOSS: a declared loss names its writer's agent and runtime"
+            )
+        if not lost.strip():
+            raise RoundEvidenceError("DECLARED_LOSS: a declared loss states its reason")
+        admit_capability(runtime, "implementation")
+        if dirty:
+            raise RoundEvidenceError(
+                f"DECLARED_LOSS_DIRTY: writer workspace {root} is not clean; archive "
+                "its partial edits as a patch and discard them before declaring the loss"
+            )
+        if head != base:
+            raise RoundEvidenceError(
+                f"DECLARED_LOSS_NOT_AT_BASE: writer workspace {root} holds commits "
+                f"beyond its expected base {base} (HEAD {head})"
+            )
+        owner = "declared-loss:" + re.sub(r"[^A-Za-z0-9_.:@/-]+", "-", agent)
+        state = "blocked"
+        declared_loss = {"reason": lost.strip()}
+        if record is not None:
+            declared_loss["partial_record"] = str(record.resolve())
+            declared_loss["partial_record_sha256"] = hashlib.sha256(
+                record.read_bytes()
+            ).hexdigest()
+    elif integration_owner:
         if agent or dirty:
             raise RoundEvidenceError(
                 "integration capture requires its own clean committed action"
             )
         owner, state = integration_owner, "complete"
-    if not integration_owner or runtime is not None or record is not None:
+    if lost is None and (
+        not integration_owner or runtime is not None or record is not None
+    ):
         if (
             not (agent or integration_owner)
             or runtime is None
@@ -3272,6 +3550,7 @@ def capture(
             if native_ownership is not None and record is not None
             else {}
         ),
+        **({"declared_loss": declared_loss} if declared_loss is not None else {}),
         "owner": owner,
         "terminal_state": state,
         "expected_base": base,
@@ -3426,6 +3705,18 @@ def generate_round(
             "captures do not cover the card subset exactly once"
             if cards is not None
             else "captures do not cover every wave agent exactly once; retry with --cards <card ids> to collect only the affected agents"
+        )
+    conflicted = sorted(
+        {
+            str(snapshot["agent"])
+            for snapshot in snapshots
+            if "declared_loss" in snapshot and named.count(snapshot["agent"]) > 1
+        }
+    )
+    if conflicted:
+        raise RoundEvidenceError(
+            "DECLARED_LOSS_CONFLICT: a declared-loss capture and another capture "
+            f"name the same agent: {', '.join(conflicted)}; collect only one of them"
         )
     owners = [snapshot["owner"] for snapshot in snapshots]
     if len(owners) != len(set(owners)):
@@ -3948,6 +4239,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     snapshot.add_argument("--runtime", choices=tuple(RUNTIME_REGISTRY))
     snapshot.add_argument("--record", type=Path)
     snapshot.add_argument("--integration-owner")
+    snapshot.add_argument(
+        "--lost",
+        metavar="REASON",
+        help=(
+            "declare a writer the host killed: its workspace is clean at the "
+            "expected base and the capture is blocked with no entries; --record "
+            "then names an optional partial transcript, retained by digest"
+        ),
+    )
     collection = commands.add_parser("collect")
     collection.add_argument("--root", type=Path, required=True)
     collection.add_argument("--guide", type=Path, required=True)
@@ -4050,6 +4350,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--outcome-accounting",
         type=Path,
         help="provenance-bound entering-ref accounting JSON",
+    )
+    preflight.add_argument(
+        "--parked",
+        action="append",
+        default=[],
+        metavar="REGISTER#D-NN",
+        help=(
+            "a committed decision-register entry parking one dirty card (R6); "
+            "the attempt omits exactly the parked cards (repeatable)"
+        ),
     )
     for command in (declaration, collection, dry_run):
         command.add_argument(
@@ -4199,6 +4509,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 runtime=args.runtime,
                 record=args.record,
                 integration_owner=args.integration_owner,
+                lost=args.lost,
             )
         elif args.command == "collect":
             if args.verification is not None:
@@ -4335,6 +4646,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 outcome_accounting=json.loads(args.outcome_accounting.read_text())
                 if args.outcome_accounting
                 else None,
+                parked=args.parked,
             )
             if not result["launch_admitted"]:
                 print(canonical_json(result), end="")

@@ -87,6 +87,9 @@ writes `### IMPL-nn — …`), print the candidates, and ask. Similar wording is
    none yet, else 0; planned is every entry the decision register or cycle-state ledger names as
    queued but not yet started. One line per round, each carrying its own one-line subject — the
    guide's scope line for done/running, the register entry's own question for planned.
+   `round_close.py progress` counts the chain's implementation reports against the Goal doc's own
+   `**Round bound:**`; outside a Goal package it retains the phase machine's bound of 5. A newest
+   report's explicit `**Delivery round:**` value remains its displayed position.
 10. **Read the delegated implementer and agent stats.** The delegated implementer is the newest
     implementation report's `**Runtime and workspace mode:**` field. Implementation-agent stats tally
     every chain implementation report's `**Reasoning tier applied:**` entries by (tier, model).
@@ -120,7 +123,7 @@ restatement, not a replacement.
 |---|---|---:|---:|---:|---|---|
 | plan | `{chain root stem}` | {cards verified} | {cards in guide} | {p}% | guide headings ∪ verification rows | — |
 | wave / stage | {n} of {m} | {closed in wave n} | {cards in wave n} | {p}% | card `**Wave:**` field | — |
-| repair round | {n} of 5 | {rounds verified} | {rounds started} | {p}% | Source links ∪ `**Previous verification-chain head:**` | — |
+| repair round | {n} of {bound} | {rounds verified} | {rounds started} | {p}% | Source links ∪ `**Previous verification-chain head:**` | — |
 | outcome round | `{chain head stem}` | {roots measured} | {roots in the goal doc} | {p}% | goal doc `**Source reports:**` ∪ outcome `**Closing report:**` | — |
 | cards | `{newest report naming a card}` | {cards attempted} | {cards in guide} | {p}% | `## Card results` ∪ `## Card verification` | — |
 | open — repository | `{repository root}` | {open refs, whole repository} | — | — | `finding_guard.py open --root {root}` | — |
@@ -171,7 +174,8 @@ Rules the table keeps in every run, so two runs are comparable:
   table, whose shape varies between guides.
 - **`repair round`.** A `Delivery round: {N} of {bound}` line in an implementation or verification
   report is the direct read. Without it, count the chain's implementation reports — one per admitted
-  attempt — against the phase machine's bound of 5, and label the row as counted rather than read.
+  attempt — against the Goal doc's `**Round bound:**` (the phase machine's bound of 5 only for a guide
+  outside a Goal package), and label the row as counted rather than read.
 - **`outcome round`.** A guide carrying no `**Goal doc:**`, or `none`, has no outcome queue and no
   denominator: `unavailable — this guide is outside a Goal package`.
 - **`open — this cycle`.** A guide carrying no `**Parent cycle:**` field has no cycle scope to subset
@@ -186,9 +190,9 @@ Rules the table keeps in every run, so two runs are comparable:
 
 - **A guide with no implementation report.** Every card is `not attempted`: the `plan` and `cards`
   rows read `0` of the card total at `0%`, the tally line carries the whole count under
-  `not attempted`, and the `repair round` row reads `0 of 5`. `taken this round`, `closed this
-  cycle`, `added this cycle`, and `rounds` follow the same derived-zero rule. This is a derived zero,
-  not an unavailable row.
+  `not attempted`, and the `repair round` row reads `0 of {bound} (counted)`. `taken this round`,
+  `closed this cycle`, `added this cycle`, and `rounds` follow the same derived-zero rule. This is a
+  derived zero, not an unavailable row.
 - **Several verification reports for one guide.** Union them optimistically; never take the newest
   as authoritative and never average them.
 - **A card the guide added after a report was written.** It is `not attempted`, which is correct —

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -398,6 +399,7 @@ def prepare_wave(
     executor_choice: str | None = None,
     cycle_invocation: str | None = None,
     orchestrator_runtime: str | None = None,
+    routing_retries: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> PreparedWave:
     """Cut N worktrees and declare N exact app-server calls before dispatch."""
 
@@ -466,16 +468,32 @@ def prepare_wave(
     # the text `declare` resolves again and records by Git blob id.
     contract = read_runtime_contract(TOOLKIT_ROOT)
     catalogue_bytes = catalogue_path.read_bytes()
+    retries = dict(routing_retries or {})
+    unknown = sorted(set(retries) - {agent.plan.name for agent in wave_agents})
+    if unknown:
+        raise CodexWaveError(
+            f"CODEX_WAVE_RETRY: --routing-retries names no wave agent {', '.join(unknown)}"
+        )
     resolved: list[tuple[str, str]] = []
     launched: list[str] = []
     for agent, brief in zip(wave_agents, prompts, strict=True):
         assert agent.plan.assigned_tier is not None
-        model, effort = resolve_codex_pair(
-            agent.plan.assigned_tier,
-            agent.plan.start_profile,
-            catalogue,
-            contract=contract,
-        )
+        rung_tier, rung_profile = agent.plan.assigned_tier, agent.plan.start_profile
+        if agent.plan.name in retries:
+            from tools.delegated_routing import codex_retry
+
+            rung_tier, rung_profile, model, effort = codex_retry(
+                tier=rung_tier,
+                profile=rung_profile,
+                cards=agent.plan.cards,
+                retry=retries[agent.plan.name],
+                catalogue=catalogue,
+                contract=contract,
+            )
+        else:
+            model, effort = resolve_codex_pair(
+                rung_tier, rung_profile, catalogue, contract=contract
+            )
         codex_preflight(version, catalogue, model, effort)
         resolved.append((model, effort))
         # The launched prompt ends with this agent's calibration digest, so the
@@ -485,8 +503,8 @@ def prepare_wave(
             bind_launch_calibration(
                 brief,
                 codex_launch_calibration(
-                    tier=agent.plan.assigned_tier,
-                    profile=agent.plan.start_profile,
+                    tier=rung_tier,
+                    profile=rung_profile,
                     model=model,
                     effort=effort,
                     contract=contract,
@@ -541,6 +559,11 @@ def prepare_wave(
             "runtime": "codex",
             "record": str(record),
             "catalogue": str(catalogue_path),
+            **(
+                {"routing_retry": dict(retries[agent.plan.name])}
+                if agent.plan.name in retries
+                else {}
+            ),
             "argv": list(argv),
             "launcher": {
                 "argv": list(argv),
@@ -783,10 +806,14 @@ def execute_wave(
     executor_choice: str | None = None,
     cycle_invocation: str | None = None,
     orchestrator_runtime: str | None = None,
+    routing_retries: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Read one catalogue, prepare the whole wave, launch it, and summarize it."""
 
-    if orchestrator_runtime in {"claude", "claude-code"}:
+    # A Claude Code process is a Claude host whether or not it declares one.
+    if orchestrator_runtime in {"claude", "claude-code"} or (
+        orchestrator_runtime is None and "CLAUDECODE" in os.environ
+    ):
         raise CodexWaveError(
             "CLAUDE_WORKFLOW_REQUIRED: delegate through wave_driver.py prepare and its tracked Workflow launcher"
         )
@@ -866,6 +893,7 @@ def execute_wave(
         executor_choice=executor_choice,
         cycle_invocation=cycle_invocation,
         orchestrator_runtime=orchestrator_runtime,
+        routing_retries=routing_retries,
     )
     outcomes = launch_wave(prepared, socket_path=path, timeout=timeout)
     return {
@@ -1107,7 +1135,7 @@ def close_integration(
     records: Path,
     worktrees: Path,
     integration_base: str,
-    integration_owner: str = "orchestrator:integration",
+    integration_owner: str | None = None,
     runtime: str = "codex",
     cards: Sequence[str] | None = None,
     verification: str | None = None,
@@ -1126,6 +1154,7 @@ def close_integration(
     """
 
     root, guide = root.resolve(), guide.resolve()
+    integration_owner = integration_owner or f"orchestrator:integration-w{wave}"
     text = _repair_wave_guide(
         root,
         guide,
@@ -1393,6 +1422,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--orchestrator-runtime", help="runtime hosting this invocation"
     )
+    parser.add_argument(
+        "--routing-retries",
+        type=Path,
+        help="JSON object of agent name to {record, reason}: a failed starting-rung retry",
+    )
     parser.add_argument("--wave", type=int, required=True)
     parser.add_argument("--base", required=True)
     parser.add_argument("--root", type=Path, default=Path.cwd())
@@ -1507,7 +1541,7 @@ def _close_parser() -> argparse.ArgumentParser:
     close.add_argument(
         "--integration-base", help="the HEAD recorded before the integrator's writes"
     )
-    close.add_argument("--integration-owner", default="orchestrator:integration")
+    close.add_argument("--integration-owner")
     close.add_argument(
         "--prune",
         action="store_true",
@@ -1630,6 +1664,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         worktrees = args.worktrees
     guide = args.guide if args.guide.is_absolute() else args.root / args.guide
     try:
+        from tools.delegated_routing import read_routing_retries
+
         result = execute_wave(
             root=args.root,
             guide=guide,
@@ -1653,6 +1689,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             executor_choice=args.executor_choice,
             cycle_invocation=args.cycle_invocation,
             orchestrator_runtime=args.orchestrator_runtime,
+            routing_retries=read_routing_retries(args.routing_retries)
+            if args.routing_retries
+            else None,
         )
         if args.output is not None:
             _write_json(args.output, result)

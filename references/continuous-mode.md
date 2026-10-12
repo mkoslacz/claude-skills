@@ -50,6 +50,14 @@ The records this mode requires, at minimum:
 
 **This table is open.** A record added later takes one row and inherits every rule below unchanged.
 
+Decision and failure rows may be written mid-wave, but `round_close.py integrate` admits those
+register changes only when committed bytes are preserved and complete table rows are appended
+directly after the last table line. An insertion or edit inside the existing table is not an
+admitted append. Only the cycle's own register qualifies: a file directly under `docs/cycle-state/`
+named by the stem of its committed `**Cycle plan:**`, whose index holds either its committed or its
+working bytes. No writer commit may touch it; `integrate` holds its appended bytes through the
+writer picks and restages them afterwards.
+
 `round_close.py replay` is a **cost-only bootstrap** for a fresh current guide, including a
 metadata successor: it imports the committed ledger's historical count and no verdict. It refuses
 once current delivery reports exist. Repeating bootstrap after verification would erase verified
@@ -202,6 +210,11 @@ Measured failure this is written against: in one unattended run `outcome-review`
 never ran once, and two of three delivered guides still owed their implementation report and their
 verification while the run reported progress.
 
+`round_close.py stage-row` appends a guide's `impl`, `impl-verify` and `outcome-review` states:
+`**owed**`, `**in flight**` or `done —` and an exact backticked report path. In one round a state
+moves only forward; repeating the latest row is idempotent. Once verified, a `done` implementation
+report no earlier row of the guide named opens its next delivery round; reuse is refused.
+
 ### R4 — A terminator that fires
 
 **The mode composes the four terminators `review-cycle/SKILL.md` `## Termination` already defines —
@@ -224,6 +237,13 @@ it has already recorded. What depends on the entry is parked (`R6`); what does n
 **A card whose progress needs an operator answer is parked with its exact card ref, its question and
 its re-test command, and the run moves to the next card.** A parked card is visible in the decision
 register at all times; parking is a recorded act, never a silent omission from a wave.
+
+`round_evidence.py repair-preflight --parked <register>#D-nn` reads the named row as committed at
+HEAD; the flag repeats once per parked card, and one card is parked by at most one entry. A
+parkable entry has the exact `D-nn` in `#`, one guide-scoped card in `Gate / card ref`, a nonempty
+`The exact question`, and a code-spanned `Re-test command`. It parks only that named dirty card:
+the card leaves the repair selection but stays a dirty target card, so it still blocks `SUCCESS`.
+Every other dirty card remains required by the repair attempt.
 
 ### R7 — Only what awaits an operator decision is deferred
 

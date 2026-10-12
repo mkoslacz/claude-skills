@@ -2010,6 +2010,127 @@ class CumulativeClosureTests(unittest.TestCase):
             )
 
 
+class ParkedDecisionCardTests(unittest.TestCase):
+    """OP-27: continuous mode's R6 parks a decision-needed card; D-03 had no form.
+
+    The parked card leaves only the repair selection. It stays a target and
+    dirty, so no clean chain, outcome or SUCCESS is reachable while it waits.
+    """
+
+    REGISTER = "docs/cycle-state/review-cycle-decisions-20261009-1138.md"
+
+    def parked(self, card: str = CARD_B, **changes: str) -> object:
+        entry = {
+            "card": card,
+            "decision": f"{self.REGISTER}#D-02",
+            "question": "Admit the remainder's scope here, or move it elsewhere?",
+            "retest_command": "python3 -c 'print(True)'",
+            **changes,
+        }
+        return CONTRACT.ParkedDecisionCard(**entry)
+
+    def both_dirty(self) -> object:
+        subject = machine()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "partial", CARD_B: "failed"},
+            )
+        )
+        return subject
+
+    def test_a_repair_attempt_may_omit_a_dirty_card_parked_by_a_decision_entry(
+        self,
+    ) -> None:
+        subject = self.both_dirty()
+        parked = (self.parked(),)
+        self.assertEqual(subject.required_implementation_cards(), CARDS)
+        self.assertEqual(
+            subject.required_implementation_cards(parked_cards=parked),
+            frozenset({CARD_A}),
+        )
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=GUIDE, attempted_cards=frozenset({CARD_A}), parked_cards=parked
+            )
+        )
+        subject.accept_implementation(
+            implementation(IMPL_2, 2, frozenset({CARD_A}), VERIFY_1)
+        )
+        subject.accept_verification(
+            verification(
+                report=VERIFY_2,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                previous=VERIFY_1,
+                outcomes={CARD_A: "verified", CARD_B: "not checked"},
+            )
+        )
+        # Never dropped: still a target and dirty, so the chain stays dirty and
+        # neither outcome nor SUCCESS is reachable while the card is parked.
+        self.assertIn(CARD_B, subject.target_cards)
+        self.assertEqual(subject._dirty_target_cards(), frozenset({CARD_B}))
+        self.assertIs(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            copy.deepcopy(subject).enter_outcome()
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            copy.deepcopy(subject).declare_success()
+        self.assertEqual(
+            subject.required_implementation_cards(parked_cards=parked), frozenset()
+        )
+        self.assertEqual(subject.required_implementation_cards(), frozenset({CARD_B}))
+
+    def test_an_unparked_dirty_card_still_cannot_be_omitted(self) -> None:
+        subject = self.both_dirty()
+        for attempted, parked, expected in (
+            (frozenset({CARD_A}), (), CARDS),
+            # Parking one card never licenses omitting another.
+            (frozenset({CARD_B}), (self.parked(),), frozenset({CARD_A})),
+        ):
+            with (
+                self.subTest(attempted=sorted(attempted)),
+                self.assertRaises(CONTRACT.ScopeViolation) as refused,
+            ):
+                copy.deepcopy(subject).begin_implementation_attempt(
+                    guide=GUIDE, attempted_cards=attempted, parked_cards=parked
+                )
+            self.assertEqual(
+                str(refused.exception),
+                "implementation attempt must equal the repair selection; "
+                f"expected {sorted(expected)}, got {sorted(attempted)}",
+            )
+        # An entry without its register identity, question or re-test command
+        # parks nothing; neither does one naming a card outside the cycle.
+        for changes, refusal in (
+            ({"decision": f"{self.REGISTER}#E-02"}, "decision-register entry"),
+            ({"decision": "D-02"}, "decision-register entry"),
+            ({"question": "  "}, "carries no question"),
+            ({"retest_command": ""}, "carries no re-test command"),
+        ):
+            with (
+                self.subTest(changes=changes),
+                self.assertRaisesRegex(CONTRACT.EvidenceViolation, refusal),
+            ):
+                self.parked(**changes)
+        with self.assertRaisesRegex(CONTRACT.ScopeViolation, "non-target cards"):
+            subject.required_implementation_cards(
+                parked_cards=(self.parked("docs/impl-guides/other.md#IMPL-02"),)
+            )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "more than one"):
+            subject.required_implementation_cards(
+                parked_cards=(
+                    self.parked(),
+                    self.parked(decision=f"{self.REGISTER}#D-03"),
+                )
+            )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact typed tuple"):
+            subject.required_implementation_cards(parked_cards=[self.parked()])
+
+
 class DirtyMeasurementRepairTests(unittest.TestCase):
     """The OP-54 round-12 shape keeps a real recalc failure after reader repair."""
 

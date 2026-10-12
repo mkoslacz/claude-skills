@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
+import os
 import subprocess
 import tempfile
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 from tests.claude_model_fixture import evidence as model_evidence, write_cache
 from unittest.mock import patch
@@ -45,6 +48,13 @@ class RedispatchFixture(unittest.TestCase):
         (self.root / "cycle.md").write_text("# cycle\n")
         self.commit()
         self.serial = 0
+        # A relaunch reads Workflow transcripts from here, never the host's store.
+        claude = tempfile.TemporaryDirectory()
+        self.addCleanup(claude.cleanup)
+        self.claude_home = Path(claude.name)
+        environment = patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": claude.name})
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def git(self, *args: str) -> str:
         return subprocess.check_output(
@@ -129,6 +139,80 @@ class RedispatchFixture(unittest.TestCase):
             reserve=reserve,
         )
 
+    def prepared_run(
+        self, request: dict[str, object], agents: tuple[str, ...] = ("Agent 1",)
+    ) -> tuple[Path, list[dict[str, object]]]:
+        """A prepared, never-launched run of *request* outside the default root."""
+        runs = tempfile.TemporaryDirectory()
+        self.addCleanup(runs.cleanup)
+        run = (
+            Path(runs.name).resolve() / "records.noindex" / f"run-{request['dispatch']}"
+        )
+        (run / "records").mkdir(parents=True)
+        calls: list[dict[str, object]] = [
+            {
+                "agent": agent,
+                "execution_budget": request,
+                "record": str(run / "records" / f"agent{index}.jsonl"),
+                "arguments": {
+                    "prompt": f"Read {run}/briefs/agent{index}.brief.txt in full."
+                },
+            }
+            for index, agent in enumerate(agents, start=1)
+        ]
+        (run / "calls.json").write_text(json.dumps(calls))
+        (run / "tier-resolution.json").write_text(
+            json.dumps(
+                {
+                    "agents": [{"agent": agent} for agent in agents],
+                    "declared_at": datetime.now(UTC).isoformat(),
+                }
+            )
+        )
+        return run, calls
+
+    def launched_transcript(self, prompt: str) -> Path:
+        """A Workflow agent's transcript whose computed task is *prompt*."""
+        from tools import wave_driver
+
+        folder = self.claude_home / "projects/-repo/session/subagents/workflows/wf_1"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"agent-{len(list(folder.iterdir())) + 1}.jsonl"
+        rows = (
+            "[Workflow harness — user request] The harness relays it.\n  continue",
+            wave_driver.WORKFLOW_TASK_TAG + " The task text below.\n  " + prompt,
+        )
+        path.write_text(
+            "".join(
+                json.dumps(
+                    {
+                        "type": "user",
+                        "isSidechain": True,
+                        "agentId": "a1",
+                        "message": row,
+                    }
+                )
+                + "\n"
+                for row in ({"role": "user", "content": text} for text in rows)
+            )
+            + json.dumps({"type": "assistant", "message": {"role": "assistant"}})
+            + "\n"
+        )
+        return path
+
+    def abandons(self, request: dict[str, object], run: Path) -> dict[str, object]:
+        return {
+            "dispatch": request["dispatch"],
+            "run": str(run),
+            "reason": "Workflow refused the launch script before any agent started",
+        }
+
+    def planned_row(self, dispatch: str) -> str:
+        """A well-formed cost row typed by hand, as an old ledger may hold one."""
+        values = ("guide.md", "initial", "1", "0", "planned", "1", "Agent 1", dispatch)
+        digest = hashlib.sha256(json.dumps(values, separators=(",", ":")).encode())
+        return "| " + " | ".join((*values, "launch:" + digest.hexdigest())) + " |\n"
+
 
 class InnerRedispatchTests(RedispatchFixture):
     def recovery_request(self) -> dict[str, object]:
@@ -188,6 +272,26 @@ class InnerRedispatchTests(RedispatchFixture):
             "report": report.name + "@" + self.git("rev-parse", "HEAD"),
             "native": str(native),
             "message": "user-1",
+        }
+
+    def claude_row(
+        self,
+        uuid: str,
+        content: object,
+        session: str = "claude-parent-session",
+        **flags: object,
+    ) -> dict[str, object]:
+        """One Claude Code transcript user row, by default the operator's typed one."""
+        return {
+            "type": "user",
+            "userType": "external",
+            "isSidechain": False,
+            "sessionId": session,
+            "uuid": uuid,
+            "origin": {"kind": "human"},
+            "promptSource": "typed",
+            "message": {"role": "user", "content": content},
+            **flags,
         }
 
     def test_a_trailing_observation_correction_keeps_its_bytes_beside_a_new_row(
@@ -315,6 +419,136 @@ class InnerRedispatchTests(RedispatchFixture):
             budget.InnerRedispatchError, "original native user"
         ):
             budget.amend(root=self.root, guide=self.guide, request=request)
+        self.assertEqual(self.ledger.read_bytes(), original)
+
+    def test_operator_amendment_accepts_a_claude_code_native_user_message(self) -> None:
+        request = self.recovery_request()
+        session = "claude-parent-session"
+        native = Path(str(request["native"])).with_name(f"{session}.jsonl")
+        # Claude Code stores a typed message as a string beside harness rows.
+        native.write_text(
+            "".join(
+                json.dumps(row) + "\n"
+                for row in (
+                    self.claude_row(
+                        "notification-1",
+                        "<task-notification>finished</task-notification>",
+                        origin={"kind": "task-notification"},
+                    ),
+                    self.claude_row("typed-1", "Add two repair rounds and continue."),
+                    {
+                        "type": "assistant",
+                        "sessionId": session,
+                        "uuid": "assistant-1",
+                        "message": {
+                            "role": "assistant",
+                            "content": [{"type": "text", "text": "ack"}],
+                        },
+                    },
+                )
+            )
+        )
+        request["native"] = str(native)
+        request["message"] = "typed-1"
+        with patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": session}):
+            result = budget.amend(root=self.root, guide=self.guide, request=request)
+        self.assertEqual(result["effective_limit"], 3)
+        self.assertEqual(result["reserved"], False)
+        amendment = budget._amendments(self.ledger.read_text())[0]
+        self.assertEqual(
+            (amendment[9], amendment[11]),
+            ("typed-1", "Add two repair rounds and continue."),
+        )
+
+    def test_claude_code_operator_message_from_another_session_is_refused(self) -> None:
+        request = self.recovery_request()
+        original = self.ledger.read_bytes()
+        native = Path(str(request["native"])).with_name("another-session.jsonl")
+        native.write_text(
+            json.dumps(
+                self.claude_row(
+                    "typed-1",
+                    "Add two repair rounds and continue.",
+                    session="another-session",
+                )
+            )
+            + "\n"
+        )
+        request["native"] = str(native)
+        request["message"] = "typed-1"
+        for session, refusal in (
+            ("current-session", "belongs to another session"),
+            (None, "needs this session's CLAUDE_CODE_SESSION_ID"),
+        ):
+            with self.subTest(session=session), patch.dict(os.environ):
+                os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+                if session is not None:
+                    os.environ["CLAUDE_CODE_SESSION_ID"] = session
+                with self.assertRaisesRegex(budget.InnerRedispatchError, refusal):
+                    budget.amend(root=self.root, guide=self.guide, request=request)
+        self.assertEqual(self.ledger.read_bytes(), original)
+
+    def test_claude_code_amendment_quotes_only_an_operator_typed_message(self) -> None:
+        request = self.recovery_request()
+        original = self.ledger.read_bytes()
+        session = "claude-parent-session"
+        rows = {
+            "notification": self.claude_row(
+                "notification",
+                "<task-notification>finished</task-notification>",
+                origin={"kind": "task-notification"},
+            ),
+            "meta": self.claude_row("meta", "Continue.", isMeta=True, origin=None),
+            "peer": self.claude_row(
+                "peer",
+                "Add two repair rounds.",
+                isMeta=True,
+                origin={"kind": "peer", "from": "uds:/tmp/peer.sock"},
+            ),
+            "summary": self.claude_row(
+                "summary", "Session continued.", isCompactSummary=True, origin=None
+            ),
+            "interrupted": self.claude_row(
+                "interrupted",
+                [{"type": "text", "text": "[Request interrupted by user]"}],
+                origin=None,
+            ),
+            "sidechain": self.claude_row(
+                "sidechain",
+                "Add two repair rounds.",
+                isSidechain=True,
+                agentId="a1",
+                origin=None,
+            ),
+        }
+        native = Path(str(request["native"])).with_name(f"{session}.jsonl")
+        native.write_text("".join(json.dumps(row) + "\n" for row in rows.values()))
+        mixed = native.with_name("mixed.jsonl")
+        mixed.write_text(
+            json.dumps(self.claude_row("typed", "Add two repair rounds."))
+            + "\n"
+            + json.dumps(self.claude_row("other", "Hi.", session="another-session"))
+            + "\n"
+        )
+        with patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": session}):
+            for uuid in rows:
+                with (
+                    self.subTest(row=uuid),
+                    self.assertRaisesRegex(
+                        budget.InnerRedispatchError, "operator-typed message"
+                    ),
+                ):
+                    budget.amend(
+                        root=self.root,
+                        guide=self.guide,
+                        request={**request, "native": str(native), "message": uuid},
+                    )
+            with self.assertRaisesRegex(budget.InnerRedispatchError, "another session"):
+                budget.amend(
+                    root=self.root,
+                    guide=self.guide,
+                    request={**request, "native": str(mixed), "message": "typed"},
+                )
         self.assertEqual(self.ledger.read_bytes(), original)
 
     def test_extension_detects_removed_cost_and_cannot_refund_a_reserved_cycle(
@@ -484,6 +718,288 @@ class InnerRedispatchTests(RedispatchFixture):
         ):
             self.admit(self.request())
 
+    def test_an_unlaunched_planned_reservation_relaunches_without_spending_a_repair_cycle(
+        self,
+    ) -> None:
+        original = self.request()
+        self.admit(original)
+        self.commit()
+        run, _ = self.prepared_run(original)
+        claim = self.abandons(original, run)
+        relaunched = self.request(abandons=claim)
+        result = self.admit(relaunched)
+        self.assertEqual(result["used"], 0)
+        self.assertEqual(result["abandoned"], [claim])
+        self.assertEqual(
+            [row[:4] for row in budget._abandonments(self.ledger.read_text())],
+            [
+                (
+                    original["dispatch"],
+                    relaunched["dispatch"],
+                    claim["run"],
+                    claim["reason"],
+                )
+            ],
+        )
+        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        # The relaunch spent nothing: the attempt still owns exactly one repair.
+        self.assertEqual(self.admit(self.request("repair", 1))["used"], 1)
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1"):
+            self.admit(self.request("repair", 2))
+
+    def test_a_launched_planned_reservation_cannot_be_relaunched_for_free(self) -> None:
+        original = self.request()
+        self.admit(original)
+        self.commit()
+        before = self.ledger.read_bytes()
+
+        def executor(run: Path) -> dict[str, object]:
+            return {
+                "workflow_executor": str(run / "codex-A.launch.json"),
+                "workflow_stages": [
+                    {"role": "launcher", "prompt": f"Read {run}/codex-A.launcher.md."}
+                ],
+            }
+
+        cases = (
+            (
+                "retained native record",
+                lambda run: {},
+                lambda run, call: Path(call["record"]).write_text("{}\n"),
+                "holds native records",
+            ),
+            (
+                "delegated executor started",
+                executor,
+                lambda run, call: (run / "codex-A.started").write_text("4242\n"),
+                "launch evidence codex-A.started",
+            ),
+            (
+                "app-server event log opened",
+                lambda run: {"argv": ["client", "--log", str(run / "a-events.jsonl")]},
+                lambda run, call: (run / "a-events.jsonl").write_text(""),
+                "launch evidence a-events.jsonl",
+            ),
+            (
+                "Workflow agent started",
+                lambda run: {},
+                lambda run, call: self.launched_transcript(call["arguments"]["prompt"]),
+                "Workflow transcript",
+            ),
+            (
+                "Workflow stage started",
+                executor,
+                lambda run, call: self.launched_transcript(
+                    call["workflow_stages"][0]["prompt"]
+                ),
+                "Workflow transcript",
+            ),
+            (
+                "native Codex transport",
+                lambda run: {"transport": "native"},
+                lambda run, call: None,
+                "native Codex launch",
+            ),
+        )
+        for name, change, launch, refusal in cases:
+            with self.subTest(case=name):
+                run, calls = self.prepared_run(original)
+                calls[0].update(change(run))
+                (run / "calls.json").write_text(json.dumps(calls))
+                launch(run, calls[0])
+                with self.assertRaisesRegex(
+                    budget.InnerRedispatchError, "stays spent: .*" + refusal
+                ):
+                    self.admit(self.request(abandons=self.abandons(original, run)))
+                self.assertEqual(self.ledger.read_bytes(), before)
+
+    def test_a_relaunch_names_its_live_unlaunched_reservation_exactly(self) -> None:
+        self.guide.write_text(
+            self.guide.read_text().replace(
+                "### Guide execution wave 2",
+                "- **Agent 3 — Workstream Z: third** — IMPL-3 — files: `c.py` — "
+                "complexity: M — reasoning: high\n### Guide execution wave 2",
+            )
+        )
+        self.commit()
+        both = ("Agent 1", "Agent 3")
+        original = self.request()
+        self.admit(original, agents=both)
+        self.commit()
+        before = self.ledger.read_bytes()
+        run, calls = self.prepared_run(original, both)
+        claim = self.abandons(original, run)
+        for name, request, agents, refusal in (
+            ("no claim", self.request(), both, "must be an explicit repair cycle"),
+            (
+                "no claim, part of the batch",
+                self.request(),
+                ("Agent 1",),
+                "must be an explicit repair cycle",
+            ),
+            (
+                "part of the batch",
+                self.request(abandons=claim),
+                ("Agent 1",),
+                "exact writer batch",
+            ),
+            (
+                "its own dispatch identity",
+                self.request(dispatch=original["dispatch"], abandons=claim),
+                both,
+                "a relaunch takes a new dispatch identity",
+            ),
+            (
+                "another reservation",
+                self.request(abandons={**claim, "dispatch": "attempt9-wave1"}),
+                both,
+                "one live planned reservation",
+            ),
+            ("repair scope", self.request("repair", 1, abandons=claim), both, "needs"),
+            ("null claim", self.request(abandons=None), both, "needs exactly"),
+            (
+                "missing reason",
+                self.request(abandons={"dispatch": claim["dispatch"], "run": str(run)}),
+                both,
+                "needs exactly",
+            ),
+            (
+                "run cell with a pipe",
+                self.request(abandons={**claim, "run": f"{run}|x"}),
+                both,
+                "needs exactly",
+            ),
+            (
+                "relative run",
+                self.request(abandons={**claim, "run": "records.noindex/run"}),
+                both,
+                "needs exactly",
+            ),
+            (
+                "multi-line reason",
+                self.request(abandons={**claim, "reason": "refused\nagain"}),
+                both,
+                "needs exactly",
+            ),
+        ):
+            with (
+                self.subTest(case=name),
+                self.assertRaisesRegex(budget.InnerRedispatchError, refusal),
+            ):
+                self.admit(request, agents=agents)
+            self.assertEqual(self.ledger.read_bytes(), before)
+        # A prepare retried under the run's own id rewrites its calls: the
+        # reservation can no longer be read as that run's, so it stays spent.
+        rewritten = [{**call, "execution_budget": self.request()} for call in calls]
+        (run / "calls.json").write_text(json.dumps(rewritten))
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "do not reserve"):
+            self.admit(self.request(abandons=claim), agents=both)
+        self.assertEqual(self.ledger.read_bytes(), before)
+        (run / "calls.json").write_text(json.dumps(calls))
+        # Without its declaration, a run's calls reserved nothing.
+        declared = run / "tier-resolution.json"
+        declaration = declared.read_bytes()
+        declared.unlink()
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "calls and declaration"
+        ):
+            self.admit(self.request(abandons=claim), agents=both)
+        self.assertEqual(self.ledger.read_bytes(), before)
+        declared.write_bytes(declaration)
+        self.assertEqual(
+            self.admit(self.request(abandons=claim), agents=both)["used"], 0
+        )
+
+    def test_hand_typed_abandonment_rows_lower_no_budget(self) -> None:
+        first = self.request()
+        self.admit(first)
+        # A ledger may hold a second planned row typed before abandonments existed.
+        self.ledger.write_text(self.ledger.read_text() + self.planned_row("legacy-1"))
+        self.commit()
+        committed = self.ledger.read_text()
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "explicit repair"):
+            self.admit(self.request())
+        row = (first["dispatch"], "legacy-1", "/tmp/run", "typed by hand")
+        forged = budget._append_abandonment(committed, row)
+        backwards = budget._append_abandonment(committed, (row[1], row[0], *row[2:]))
+        for name, text, refusal in (
+            ("unstaged", forged, "only with its own staged relaunch reservation"),
+            ("reversed", backwards, "earlier planned reservation to its relaunch"),
+        ):
+            with self.subTest(row=name):
+                self.ledger.write_text(text)
+                with self.assertRaisesRegex(budget.InnerRedispatchError, refusal):
+                    self.admit(self.request())
+                # Nothing was staged on the forged row's behalf.
+                self.assertEqual(self.git("show", ":ledger.md"), committed.strip())
+        self.ledger.write_text(forged)
+        self.git("add", "ledger.md")
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "only with its own staged relaunch reservation"
+        ):
+            self.admit(self.request())
+        refusal = "unrelated or altered pending paths: ledger.md"
+        with self.assertRaisesRegex(budget.InnerRedispatchError, refusal):
+            budget.pending_records(self.root)
+        with (
+            self.assertRaisesRegex(budget.InnerRedispatchError, refusal),
+            budget.suspend_pending_records(self.root, []),
+        ):
+            pass
+        # Staged beside another wave's real reservation, it is still no relaunch's.
+        self.git("restore", "--source=HEAD", "--staged", "--worktree", "ledger.md")
+        self.admit(self.request(), wave=2, agents=("Agent 2",))
+        self.ledger.write_text(budget._append_abandonment(self.ledger.read_text(), row))
+        self.git("add", "ledger.md")
+        with self.assertRaisesRegex(budget.InnerRedispatchError, refusal):
+            budget.pending_records(self.root)
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "only with its own staged relaunch reservation"
+        ):
+            self.admit(self.request("integration"), wave=3, agents=("integration",))
+        # One relaunch row typed by hand cannot retire two reservations.
+        self.git("restore", "--source=HEAD", "--staged", "--worktree", "ledger.md")
+        doubled = committed + self.planned_row("forged-2")
+        for abandoned in (first["dispatch"], "legacy-1"):
+            doubled = budget._append_abandonment(
+                doubled, (abandoned, "forged-2", "/tmp/run", "typed by hand")
+            )
+        self.ledger.write_text(doubled)
+        self.git("add", "ledger.md")
+        with self.assertRaisesRegex(budget.InnerRedispatchError, refusal):
+            budget.pending_records(self.root)
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "one relaunch abandons one reservation"
+        ):
+            self.admit(self.request("integration"), wave=3, agents=("integration",))
+
+    def test_reservations_after_a_relaunch_keep_its_abandonment(self) -> None:
+        original = self.request()
+        self.admit(original)
+        self.commit()
+        run, _ = self.prepared_run(original)
+        self.admit(self.request(abandons=self.abandons(original, run)))
+        abandonment = budget._abandonments(self.ledger.read_text())
+        # A later wave reserves beside the uncommitted relaunch, then after it.
+        self.admit(self.request(), wave=2, agents=("Agent 2",))
+        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        self.commit()
+        self.admit(self.request("integration"), wave=3, agents=("integration",))
+        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        text = self.ledger.read_text()
+        self.assertEqual(budget._abandonments(text), abandonment)
+        self.assertEqual(len(budget._rows(text)), 4)
+        self.commit()
+        # Committed abandonment history is as fixed as committed cost.
+        self.ledger.write_text(
+            text.split("\n" + budget.ABANDONMENT_HEADING, 1)[0].rstrip() + "\n"
+        )
+        self.git("add", "ledger.md")
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "abandonment history was removed"
+        ):
+            self.admit(self.request("repair", 1))
+
     def test_nonconsecutive_cycle_and_wrong_wave_owner_refuse(self) -> None:
         for req, agents, pattern in (
             (self.request("hunt", 3), ("hunt",), "consecutive"),
@@ -580,19 +1096,92 @@ class InnerRedispatchTests(RedispatchFixture):
             budget.cycle_ledgers(self.root, "cycle.md", tree="worktree")
 
     def test_declare_reserves_and_refuses_before_output_for_extra_launch(self) -> None:
+        # OP-25: declare reserves a planned run before it launches; a run that
+        # never launched is relaunched through declare at no cost.
+        runs = tempfile.TemporaryDirectory()
+        self.addCleanup(runs.cleanup)
+        first, second = (Path(runs.name).resolve() / name for name in ("a", "b"))
+        planned = self.request()
         call = {
             "agent": "Agent 1",
             "runtime": "claude",
             "model_evidence": model_evidence(),
-            "record": "worker.jsonl",
+            "record": str(first / "records" / "agent1.jsonl"),
             "arguments": {"model": "claude-opus-5-5", "effort": "max"},
-            "execution_budget": self.request("repair", 1),
+            "execution_budget": planned,
         }
+        first.mkdir()
+        (first / "calls.json").write_text(json.dumps([call]))
+        round_evidence.declare(self.guide, 1, [call], first / "tier-resolution.json")
+        second.mkdir()
+        call["record"] = str(second / "records" / "agent1.jsonl")
+        call["execution_budget"] = self.request(abandons=self.abandons(planned, first))
+        round_evidence.declare(self.guide, 1, [call], second / "tier-resolution.json")
+        call["execution_budget"] = self.request("repair", 1)
         round_evidence.declare(self.guide, 1, [call], self.root / "declaration.json")
         call["execution_budget"] = self.request("repair", 2)
         with self.assertRaisesRegex(round_evidence.RoundEvidenceError, "exceeds 1/1"):
             round_evidence.declare(self.guide, 1, [call], self.root / "refused.json")
         self.assertFalse((self.root / "refused.json").exists())
+        self.assertEqual(
+            [row[4] for row in budget._rows(self.ledger.read_text())],
+            ["planned", "planned", "repair"],
+        )
+
+    def test_the_wave_driver_relaunches_a_run_under_any_records_root(self) -> None:
+        from tests.test_wave_driver import LAUNCHABLE_GUIDE
+
+        runs = tempfile.TemporaryDirectory()
+        self.addCleanup(runs.cleanup)
+        records_root = Path(runs.name).resolve() / "evidence" / "records.noindex"
+        self.guide.write_text("**Parent cycle:** `cycle.md`\n\n" + LAUNCHABLE_GUIDE)
+        self.commit()
+
+        def prepare(run_id: str, request: dict[str, object]) -> None:
+            wave_driver.prepare(
+                claude_catalogue=self.model_catalogue,
+                root=self.root,
+                guide=self.guide,
+                wave=1,
+                base=self.git("rev-parse", "HEAD"),
+                records_root=records_root,
+                run_id=run_id,
+                execution_budget=request,
+            )
+
+        first = self.request()
+        prepare("wave1", first)
+        claim = self.abandons(first, records_root / "wave1")
+        relaunched = self.request(abandons=claim)
+        prepare("wave1-relaunch", relaunched)
+        text = self.ledger.read_text()
+        self.assertEqual(
+            [row[7] for row in budget._rows(text)],
+            [first["dispatch"], relaunched["dispatch"]],
+        )
+        self.assertEqual(
+            [row[:4] for row in budget._abandonments(text)],
+            [
+                (
+                    first["dispatch"],
+                    relaunched["dispatch"],
+                    claim["run"],
+                    claim["reason"],
+                )
+            ],
+        )
+        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        # Once a writer of the relaunched run has started, that run stays spent.
+        calls = json.loads((records_root / "wave1-relaunch" / "calls.json").read_text())
+        self.launched_transcript(calls[1]["arguments"]["prompt"])
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "Workflow transcript"):
+            prepare(
+                "wave1-third",
+                self.request(
+                    abandons=self.abandons(relaunched, records_root / "wave1-relaunch")
+                ),
+            )
+        self.assertEqual(budget._rows(self.ledger.read_text()), budget._rows(text))
 
     def test_declare_requires_context_and_does_not_accept_writer_as_hunt(self) -> None:
         call = {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import tempfile
 import unittest
@@ -13,10 +14,18 @@ from tools import round_evidence as evidence
 from tools import tier_honouring as tier
 from tools.delegated_routing import (
     RoutingRefusal,
+    effort_at_or_above,
     executor_choice_proof,
+    stage_due,
     validate_request,
 )
 from tools.launch_preconditions import read_runtime_contract
+from tools.wave_driver import WaveDriverError, retain_workflow_records
+from tools.workflow_codex import LAUNCHER_REATTACH_ATTEMPTS, STAGE_ROLES
+
+#: The Claude Code session an executor act names, as `<runtime>:<session id>`.
+SESSION = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+INVOCATION = f"claude-code:{SESSION}"
 
 
 class DelegatedRoutingTests(unittest.TestCase):
@@ -24,6 +33,8 @@ class DelegatedRoutingTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+        self.register = self.root / "docs" / "cycle-state" / "decisions.md"
+        self.register.parent.mkdir(parents=True)
         self.guide = self.root / "guide.md"
         self.guide.write_text(
             "**Start profile:** default\n\n"
@@ -62,14 +73,13 @@ class DelegatedRoutingTests(unittest.TestCase):
         effort: str = "max",
         status: str = "approved",
     ) -> str:
-        path = self.root / "decisions.md"
-        path.write_text(
+        self.register.write_text(
             "# Decision register\n\n"
             "| Decision | Guide | Cards | Roles | Model | Effort | Reason | Operator | Status |\n"
             "|---|---|---|---|---|---|---|---|---|\n"
             f"| D-01 | guide.md | {cards} | {role} | {model} | {effort} | Controlled comparison | Mateusz | {status} |\n"
         )
-        return "decisions.md#D-01"
+        return "docs/cycle-state/decisions.md#D-01"
 
     def declare(self, calls: list[dict]) -> dict:
         return evidence.declare(
@@ -156,6 +166,42 @@ class DelegatedRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(RoutingRefusal, "ROUTING_VERIFICATION_FLOOR"):
             self.request(call, assigned="high", card="IMPL-3")
 
+    def test_a_writer_role_label_cannot_reroute_its_card(self) -> None:
+        def declare(call: dict, name: str) -> dict:
+            return evidence.declare(
+                self.guide, 1, [call], self.root / f"{name}.json", ["IMPL-1"]
+            )
+
+        opus = {
+            **self.calls[0],
+            "arguments": {"model": "claude-opus-5-5", "effort": "xhigh"},
+        }
+        for role in (
+            "semantic review",
+            "independent verification",
+            "outcome measurement",
+        ):
+            name = role.replace(" ", "-")
+            with self.subTest(role=role):
+                with self.assertRaisesRegex(
+                    evidence.RoundEvidenceError,
+                    "ROUTING_ROLE_INVALID: a writer call is an implementation launch",
+                ):
+                    declare({**opus, "task_class": role}, name)
+                self.assertFalse((self.root / f"{name}.json").exists())
+        declared = [
+            declare(call, name)["agents"][0]
+            for name, call in (
+                ("unlabelled", self.calls[0]),
+                ("labelled", {**self.calls[0], "task_class": "implementation"}),
+            )
+        ]
+        self.assertEqual(
+            [(a["requested_model"], a["requested_effort"]) for a in declared],
+            [("claude-haiku-5-5", "low")] * 2,
+        )
+        self.assertEqual(declared[0], declared[1])
+
     def test_normal_routes_keep_explicit_coordinates_and_newest_haiku(self) -> None:
         result = self.declare(self.calls)
         self.assertEqual(
@@ -163,19 +209,34 @@ class DelegatedRoutingTests(unittest.TestCase):
         )
         self.assertEqual("claude-haiku-5-5", result["agents"][0]["requested_model"])
 
-    def test_executor_act_cannot_export_judgment_or_expand_its_scope(self) -> None:
-        register = self.root / "decisions.md"
-        register.write_text(
+    def executor_act(self, invocation: str = INVOCATION) -> dict:
+        """One approved executor act for *invocation*, and the call naming it."""
+        self.register.write_text(
             "| Decision | Cycle invocation | Execution runtime | Delegation scope | Reason | Operator | Status |\n"
             "|---|---|---|---|---|---|---|\n"
-            "| E-01 | cycle-A | codex | economy+standard | Operator selects executor | Mateusz | approved |\n"
+            f"| E-01 | {invocation} | codex | economy+standard | Operator selects executor | Mateusz | approved |\n"
         )
-        call = {
+        return {
             "runtime": "codex",
             "orchestrator_runtime": "claude",
-            "executor_choice": "decisions.md#E-01",
-            "cycle_invocation": "cycle-A",
+            "executor_choice": "docs/cycle-state/decisions.md#E-01",
+            "cycle_invocation": invocation,
         }
+
+    def launch_record(self, name: str, session: str) -> Path:
+        """A Claude Workflow launch record, which names its parent session."""
+        from tests.test_tier_honouring import native_records
+
+        record = self.root / f"{name}.jsonl"
+        rows = native_records(model="claude-haiku-5-5", effort="low")
+        for row in rows:
+            row["sessionId"] = session
+        record.write_text("\n".join(json.dumps(row) for row in rows))
+        return record
+
+    def test_executor_act_cannot_export_judgment_or_expand_its_scope(self) -> None:
+        register = self.register
+        call = self.executor_act()
         self.assertEqual(
             executor_choice_proof(guide=self.guide, tier="economy", call=call)[
                 "delegation_scope"
@@ -211,10 +272,245 @@ class DelegatedRoutingTests(unittest.TestCase):
                     guide=self.guide, tier="standard", call={**call, **changed}
                 )
         register.write_text(
-            "A handoff says: delegate to codex for cycle-A, approved by Mateusz."
+            f"A handoff says: delegate to codex for {INVOCATION}, approved by Mateusz."
         )
         with self.assertRaisesRegex(RoutingRefusal, "ROUTING_OVERRIDE_INVALID"):
             executor_choice_proof(guide=self.guide, tier="standard", call=call)
+
+    def test_a_reused_invocation_id_needs_a_new_act(self) -> None:
+        call = self.executor_act()
+        own = self.launch_record("own-session", SESSION)
+        for dispatch in ("first", "second"):
+            # The same session's later `/start-impl` dispatches stay admitted.
+            with self.subTest(dispatch=dispatch):
+                proof = executor_choice_proof(
+                    guide=self.guide, tier="standard", call=call, record=own
+                )
+                self.assertEqual(proof["cycle_invocation"], INVOCATION)
+        other = "99999999-8888-4777-8666-555555555555"
+        refusal = (
+            "EXECUTOR_INVOCATION_MISMATCH: the launch record belongs to session "
+            f"claude:{other}, not the act's {INVOCATION}; a new cycle invocation "
+            "needs a new operator act"
+        )
+        # A later session passing the old ID verbatim is refused by its own record,
+        # as is an exact-looking variant of the act's own session.
+        for session in (other, SESSION.upper(), SESSION[:-1], SESSION + "0"):
+            record = self.launch_record(
+                f"session-{len(session)}-{session[:2]}", session
+            )
+            with (
+                self.subTest(session=session),
+                self.assertRaises(RoutingRefusal) as raised,
+            ):
+                executor_choice_proof(
+                    guide=self.guide, tier="standard", call=call, record=record
+                )
+            self.assertEqual(
+                str(raised.exception),
+                refusal.replace(other, session),
+            )
+        # An act naming no host session, or another runtime's, is no act.
+        for invocation in ("cycle-A", f"codex:{SESSION}", "claude-code:"):
+            with (
+                self.subTest(invocation=invocation),
+                self.assertRaisesRegex(RoutingRefusal, "EXECUTOR_INVOCATION_INVALID"),
+            ):
+                executor_choice_proof(
+                    guide=self.guide,
+                    tier="standard",
+                    call=self.executor_act(invocation),
+                    record=own,
+                )
+
+    def top_level_codex_record(self, name: str) -> Path:
+        """A Workflow executor's own Codex rollout: no `sessionId`, no parent thread."""
+        record = self.root / f"{name}.jsonl"
+        rows = (
+            {
+                "type": "session_meta",
+                "timestamp": "2026-10-09T10:00:00Z",
+                "payload": {"id": f"thread-{name}"},
+            },
+            {
+                "type": "turn_context",
+                "timestamp": "2026-10-09T10:00:01Z",
+                "payload": {"model": "gpt-6-luna", "effort": "max"},
+            },
+            {"type": "event_msg", "payload": {"type": "task_complete"}},
+        )
+        record.write_text("\n".join(json.dumps(row) for row in rows))
+        return record
+
+    def test_a_top_level_codex_record_binds_through_its_launcher_workflow_record(
+        self,
+    ) -> None:
+        call = self.executor_act()
+        record = self.top_level_codex_record("executor")
+        self.launch_record("executor.launcher", SESSION)
+        proof = executor_choice_proof(
+            guide=self.guide, tier="standard", call=call, record=record
+        )
+        self.assertEqual(proof["cycle_invocation"], INVOCATION)
+        other = "99999999-8888-4777-8666-555555555555"
+        # Another session's act carrying that same invocation string is refused:
+        # the launcher record, not the string, names the dispatching session.
+        with self.assertRaises(RoutingRefusal) as raised:
+            executor_choice_proof(
+                guide=self.guide,
+                tier="standard",
+                call=self.executor_act(f"claude-code:{other}"),
+                record=record,
+            )
+        self.assertEqual(
+            str(raised.exception),
+            "EXECUTOR_INVOCATION_MISMATCH: the launch record belongs to session "
+            f"claude:{SESSION}, not the act's claude-code:{other}; a new cycle "
+            "invocation needs a new operator act",
+        )
+        call = self.executor_act()
+        self.launch_record("executor.launcher", other)
+        with self.assertRaisesRegex(RoutingRefusal, "EXECUTOR_INVOCATION_MISMATCH"):
+            executor_choice_proof(
+                guide=self.guide, tier="standard", call=call, record=record
+            )
+        # A record naming its own session binds by it; a launcher beside it is moot.
+        own = self.launch_record("own", SESSION)
+        self.launch_record("own.launcher", other)
+        self.assertEqual(
+            executor_choice_proof(
+                guide=self.guide, tier="standard", call=call, record=own
+            )["cycle_invocation"],
+            INVOCATION,
+        )
+        foreign = self.launch_record("foreign", other)
+        self.launch_record("foreign.launcher", SESSION)
+        with self.assertRaisesRegex(RoutingRefusal, "EXECUTOR_INVOCATION_MISMATCH"):
+            executor_choice_proof(
+                guide=self.guide, tier="standard", call=call, record=foreign
+            )
+
+    def test_a_top_level_codex_record_without_a_launcher_record_is_refused(
+        self,
+    ) -> None:
+        # The dispatch's own invocation string matches the act every time; it
+        # never stands in for a session the records cannot name.
+        call = self.executor_act()
+        record = self.top_level_codex_record("executor")
+        with self.assertRaises(RoutingRefusal) as raised:
+            executor_choice_proof(
+                guide=self.guide, tier="standard", call=call, record=record
+            )
+        self.assertEqual(
+            str(raised.exception),
+            "EXECUTOR_SESSION_UNREADABLE: executor.jsonl names no session and its "
+            "launcher record executor.launcher.jsonl is absent",
+        )
+        launcher = self.launch_record("executor.launcher", SESSION)
+        rows = [json.loads(line) for line in launcher.read_text().splitlines()]
+        for sessions, refusal in (
+            (
+                (),
+                "EXECUTOR_SESSION_UNREADABLE: launcher record "
+                "executor.launcher.jsonl names no session",
+            ),
+            (
+                (SESSION, "99999999-8888-4777-8666-555555555555"),
+                "EXECUTOR_SESSION_UNREADABLE: executor.launcher.jsonl names no "
+                "single session",
+            ),
+        ):
+            for row, session in zip(rows, (*sessions, None, None), strict=False):
+                row.pop("sessionId", None)
+                if session is not None:
+                    row["sessionId"] = session
+            launcher.write_text("\n".join(json.dumps(row) for row in rows))
+            with (
+                self.subTest(sessions=sessions),
+                self.assertRaises(RoutingRefusal) as raised,
+            ):
+                executor_choice_proof(
+                    guide=self.guide, tier="standard", call=call, record=record
+                )
+            self.assertTrue(str(raised.exception).startswith(refusal), raised.exception)
+
+    def test_the_effort_scale_is_read_only_from_a_retained_catalogue_cache(
+        self,
+    ) -> None:
+        cache = model_evidence()
+        self.assertEqual(
+            [
+                effort_at_or_above("claude-haiku-5-5", effort, "high", cache)
+                for effort in ("low", "high", "max", "ultra")
+            ],
+            [False, True, True, False],
+        )
+        # Probe lines record no order, and changed evidence proves nothing.
+        for evidence_value in (
+            {**cache, "kind": "probes"},
+            {**cache, "sha256": "0" * 64},
+            None,
+        ):
+            with self.subTest(evidence=str(evidence_value)[:40]):
+                self.assertFalse(
+                    effort_at_or_above("claude-haiku-5-5", "max", "low", evidence_value)
+                )
+
+    def test_an_executor_act_outside_a_decision_register_is_refused(self) -> None:
+        act = self.executor_act()
+        text = self.register.read_text()
+        self.approve()
+        override = self.register.read_text()
+        for location in (
+            "CLAUDE.md",
+            "AGENTS.md",
+            "docs/handover/2026-10-08-handover.md",
+            "notes/decisions.md",
+            "docs/cycle-state/../../CLAUDE.md",
+        ):
+            path = (self.root / location).resolve()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            named = path.relative_to(self.root.resolve()).as_posix()
+            refusal = (
+                f"ROUTING_OVERRIDE_INVALID: {named} is no decision register, guide or "
+                "report under the audit, implementation-guide or cycle-state directory"
+            )
+            with self.subTest(location=location):
+                path.write_text(text)
+                with self.assertRaises(RoutingRefusal) as raised:
+                    executor_choice_proof(
+                        guide=self.guide,
+                        tier="standard",
+                        call={**act, "executor_choice": f"{location}#E-01"},
+                    )
+                self.assertEqual(str(raised.exception), refusal)
+                path.write_text(override)
+                call = {
+                    **self.calls[0],
+                    "arguments": {"model": "claude-opus-5-5", "effort": "max"},
+                    "routing_override": f"{location}#D-01",
+                }
+                with self.assertRaises(RoutingRefusal) as raised:
+                    self.request(call)
+                self.assertEqual(str(raised.exception), refusal)
+        # Every lifecycle directory, in either layout, still holds an act.
+        for location in (
+            "docs/audits/operator-decisions.md",
+            "docs/impl-guides/guide-decisions.md",
+            "docs/plumbrule/cycle-state/decisions.md",
+        ):
+            path = self.root / location
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            with self.subTest(location=location):
+                self.assertEqual(
+                    executor_choice_proof(
+                        guide=self.guide,
+                        tier="standard",
+                        call={**act, "executor_choice": f"{location}#E-01"},
+                    )["reference"],
+                    f"{location}#E-01",
+                )
 
     def test_missing_either_selector_is_refused_even_with_override(self) -> None:
         reference = self.approve()
@@ -327,14 +623,19 @@ class DelegatedRoutingTests(unittest.TestCase):
 
     def test_override_requires_a_readable_unique_approved_row(self) -> None:
         call = copy.deepcopy(self.calls[0])
-        for reference in ("../outside.md#D-01", "decisions.md", "missing.md#D-01", {}):
+        for reference in (
+            "../outside.md#D-01",
+            "docs/cycle-state/decisions.md",
+            "docs/cycle-state/missing.md#D-01",
+            {},
+        ):
             with self.subTest(reference=reference):
                 call["routing_override"] = reference
                 with self.assertRaisesRegex(RoutingRefusal, "ROUTING_OVERRIDE_INVALID"):
                     self.request(call)
         reference = self.approve(model=call["arguments"]["model"], effort="none")
         call["routing_override"] = reference
-        original = (self.root / "decisions.md").read_text()
+        original = self.register.read_text()
         for changed in (
             original + original,
             original.replace("guide.md", "foreign.md"),
@@ -342,7 +643,7 @@ class DelegatedRoutingTests(unittest.TestCase):
             "Operator says approved",
         ):
             with self.subTest(changed=changed):
-                (self.root / "decisions.md").write_text(changed)
+                self.register.write_text(changed)
                 with self.assertRaisesRegex(RoutingRefusal, "ROUTING_OVERRIDE_INVALID"):
                     self.request(call)
         call["task_class"] = "unknown"
@@ -362,7 +663,7 @@ class DelegatedRoutingTests(unittest.TestCase):
             "max",
             "2099-01-01T00:00:00Z",
         )
-        path = self.root / "decisions.md"
+        path = self.register
         path.write_text(path.read_text() + "\nUnrelated register prose\n")
         self.assertIsNone(
             tier._operator_directive(record, declaration.agents[0], declaration)
@@ -430,3 +731,125 @@ class DelegatedRoutingTests(unittest.TestCase):
                         RoutingRefusal, "ROUTING_RUNG_MISMATCH"
                     ):
                         self.request(call, assigned=assigned, card=card)
+
+
+class StageDueTests(unittest.TestCase):
+    """`stage_due` owes the stages `wave_driver.py retain` owes on the same run."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.run_dir = Path(directory.name) / "run"
+        self.workflow = Path(directory.name) / "workflow"
+        (self.run_dir / "records").mkdir(parents=True)
+        self.workflow.mkdir()
+        self.record = self.run_dir / "records" / "executor.jsonl"
+        self.spec = self.run_dir / "codex-A.launch.json"
+        self.spec.write_text("{}")
+        self.prompts = {
+            role: f"Read {role}.md. Verify SHA-256 "
+            f"{hashlib.sha256(role.encode()).hexdigest()}; stop on mismatch."
+            for role in STAGE_ROLES
+        }
+        (self.run_dir / "launch-input.json").write_text("{}")
+        (self.run_dir / "calls.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "agent": "Agent 1",
+                        "record": str(self.record),
+                        "workflow_executor": str(self.spec),
+                        "workflow_stages": [
+                            {"role": role, "prompt": prompt}
+                            for role, prompt in self.prompts.items()
+                        ],
+                    }
+                ]
+            )
+        )
+
+    def transcript(self, identity: str, task: str, returned: str) -> None:
+        path = self.workflow / f"agent-{identity}.jsonl"
+        path.write_text(
+            json.dumps({"type": "user", "message": {"content": task}})
+            + "\n"
+            + json.dumps(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [{"type": "text", "text": returned}],
+                        "stop_reason": "end_turn",
+                    },
+                }
+            )
+            + "\n"
+        )
+        path.with_suffix(".meta.json").write_text("{}")
+
+    def reattached(self, receipt: str) -> None:
+        """A launcher whose first turn ended early and whose reattach relayed *receipt*."""
+
+        launcher = self.prompts["launcher"]
+        early = "I will keep waiting"
+        self.transcript("launcher", launcher, early)
+        digest = hashlib.sha256(receipt.encode()).hexdigest()
+        self.transcript(
+            "reattach",
+            f"Reattach 2 of {LAUNCHER_REATTACH_ATTEMPTS}: the previous launcher turn "
+            f"ended without CODEX-EXIT.\n{launcher}\nPreceding stage return:\n{early}",
+            f"CODEX-OUT-SHA256={digest}\n{receipt}",
+        )
+        (self.workflow / "journal.jsonl").write_text(
+            "".join(
+                json.dumps({"type": "result", "agentId": identity}) + "\n"
+                for identity in ("launcher", "reattach")
+            )
+        )
+
+    def publish(self, receipt: str) -> None:
+        """The wrapper's published return: `.out` and the `.done` digest binding it."""
+
+        data = receipt.encode()
+        (self.run_dir / "codex-A.out").write_bytes(data)
+        (self.run_dir / "codex-A.done").write_text(
+            hashlib.sha256(data).hexdigest() + "\n"
+        )
+
+    def due(self) -> dict[str, str | None]:
+        return {
+            role: stage_due(self.record, str(self.spec), role)
+            for role in STAGE_ROLES[1:]
+        }
+
+    def test_a_reattached_launcher_owes_what_retain_owes(self) -> None:
+        receipt = (
+            "CODEX-EXIT=0\nWRAPPER-EXIT=0\nCODEX-DELIVERY={}\n"
+            "CODEX-FINAL-BEGIN\ndone\nCODEX-FINAL-END\n"
+        )
+        self.reattached(receipt.format("[]"))
+        retained = retain_workflow_records(self.run_dir, self.workflow)
+        self.assertEqual(
+            retained["not_run"],
+            [
+                {"owner": f"Agent 1/{role}", "reason": "DELEGATED_NO_DELIVERY"}
+                for role in STAGE_ROLES[1:]
+            ],
+        )
+        never_ran = dict.fromkeys(STAGE_ROLES[1:])
+        self.assertEqual(self.due(), never_ran)
+        # The wrapper's published receipt is the return the reattach relayed.
+        self.publish(receipt.format("[]"))
+        self.assertEqual(self.due(), never_ran)
+        # A reattach that delivered owes every later stage to both readers.
+        self.reattached(receipt.format('["a.txt"]'))
+        self.publish(receipt.format('["a.txt"]'))
+        with self.assertRaisesRegex(WaveDriverError, "Agent 1/integrator .* found 0"):
+            retain_workflow_records(self.run_dir, self.workflow)
+        self.assertEqual(
+            self.due(),
+            dict.fromkeys(
+                STAGE_ROLES[1:],
+                "the launcher return in codex-A.out did not end the pipeline with "
+                "DELEGATED_NO_DELIVERY, so the stage was due through fix",
+            ),
+        )

@@ -291,8 +291,8 @@ scratch inventory and execution, and require complete TAP summaries with every u
   **not a resolution**: record it verbatim, name it explicitly as off-scale, resolve the effort half
   to the strongest available option with the degradation stated, and resolve and name the model half
   independently. Never fold the off-scale answer into the model half to make the row look resolved,
-  and never add a list of accepted effort values — `references/runtime-execution.md:51` carries none
-  on purpose, because a stale list silently downgrades work. That file owns the branch.
+  and never add a list of accepted effort values — `references/runtime-execution.md` Step 2 carries
+  none on purpose, because a stale list silently downgrades work. That file owns the branch.
 - Mutation probes use `references/scratch_workspace.py`: one lazy detached worktree per explicit
   owner, a pinned full SHA, declared overlays, per-command `-c core.symlinks=true`, Git registry +
   typed lock reason only, exact cleanup/recovery, and a read-only bloat audit. The canonical
@@ -680,8 +680,8 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   (`docs/audits/operator-findings-20260903-1121-context-ceilings-limit-capability.md#OP-01`) and
   the delegated-launch round (`IMPL-1`/`IMPL-2`/`IMPL-3` of
   `docs/impl-guides/operator-findings-20260905-1040-delegated-launch-impl-guide-20260905-1040.md`) last
-  re-recorded the maxima from a live re-derivation, so `review` is 191,661 B against
-  a 214,000 B ceiling and `delivery` is 238,174 B against a 262,000 B ceiling. Every figure in that
+  re-recorded the maxima from a live re-derivation, so `review` is 191,378 B against
+  a 214,000 B ceiling and `delivery` is 238,108 B against a 262,000 B ceiling. Every figure in that
   sentence is checked against `tests/fixtures/skill-behaviour/context-budget.json` — the source of
   truth for all five families — by `tests.test_version_consistency`, which also fails when the
   raise commit named here is not the one that fixture's `headroom_rule` names. That rule is now a

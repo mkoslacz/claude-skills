@@ -170,6 +170,7 @@ class BrainMemorySetupContractTests(unittest.TestCase):
                 "BRAIN_MEMORY_TARGET_HOME",
                 "BRAIN_MEMORY_CODEX_BIN",
                 "BRAIN_MEMORY_PYTHON",
+                "PLUMBRULE_DELEGATED_SESSION",
                 "XDG_CONFIG_HOME",
             }
         }
@@ -1047,6 +1048,20 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
         "Czysto wykonawcza zmiana",
         "nie tworzy notatki",
     )
+    # OP-10. Kept apart from RUNTIME_RULES, which both hooks print as context: an
+    # undelegated session's hook output stays byte-identical, so a hook can state
+    # this rule only in a comment beside the guard that silences it.
+    DELEGATED_SESSION_RULE = (
+        "Sesja uruchomiona z briefem writera lub stage'a Plumbrule nie czyta vaulta "
+        "ani nie zapisuje notatki sesyjnej; koordynator cyklu jest właścicielem "
+        "pamięci."
+    )
+    # The guard block however its condition is spelled: the `if` line naming the
+    # variable through its `fi`.
+    DELEGATED_SESSION_GUARD = re.compile(
+        r"^if [^\n]*PLUMBRULE_DELEGATED_SESSION[^\n]*\n(?:[^\n]*\n)*?fi\n",
+        re.MULTILINE,
+    )
 
     def read(self, relative: str) -> str:
         return (ROOT / relative).read_text(encoding="utf-8")
@@ -1108,6 +1123,87 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
                 self.assertIn("# brain-memory-managed: v3", text)
                 self.assertIn("artifact://docs/...", text)
                 self.assertIn("bezpośrednio lokalnie", text)
+
+    @assertion_subject("prose-contract")
+    def test_the_block_and_both_hooks_state_the_delegated_session_rule(self) -> None:
+        setup = self.read("brain-memory/setup/setup.sh")
+        block = setup[setup.index(POINTER_START) : setup.index(POINTER_END)]
+        self.assertIn(self.DELEGATED_SESSION_RULE, block)
+        for template in ("claude-session-start.sh", "codex-session-start.sh"):
+            text = self.read(f"brain-memory/setup/templates/{template}")
+            with self.subTest(template=template):
+                self.assertIn(self.DELEGATED_SESSION_RULE, text)
+                # The guard runs before the hook resolves any config or vault path.
+                guard = self.DELEGATED_SESSION_GUARD.search(text)
+                self.assertIsNotNone(guard)
+                self.assertLess(guard.start(), text.index("CONFIG_DIR="))
+
+    def test_a_delegated_writer_or_stage_session_writes_no_session_note(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="delegated-session-hook-") as temporary:
+            root = Path(temporary)
+            home = root / "home"
+            vault = root / "vault"
+            (vault / "AI").mkdir(parents=True)
+            (vault / "AI" / "__manifest.md").write_text("# fixture\n", encoding="utf-8")
+            config = home / ".config" / "plumbrule" / "config.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                json.dumps({"brain_memory": {"vault_root": str(vault)}}),
+                encoding="utf-8",
+            )
+            base_env = dict(os.environ)
+            base_env["HOME"] = str(home)
+            base_env.pop("XDG_CONFIG_HOME", None)
+            base_env.pop("PLUMBRULE_DELEGATED_SESSION", None)
+            vault_before = tree_state(vault / "AI")
+
+            for template in ("claude-session-start.sh", "codex-session-start.sh"):
+                with self.subTest(template=template):
+                    # The undelegated baseline is this hook without its guard, so the
+                    # comparison follows any later intended change to its context.
+                    source = self.read(f"brain-memory/setup/templates/{template}")
+                    unguarded, guards = self.DELEGATED_SESSION_GUARD.subn("", source)
+                    self.assertEqual(guards, 1)
+                    baseline_script = root / f"before-{template}"
+                    baseline_script.write_text(unguarded, encoding="utf-8")
+                    before = subprocess.run(
+                        ["bash", str(baseline_script)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        env=base_env,
+                        stdin=subprocess.DEVNULL,
+                    )
+                    normal = subprocess.run(
+                        ["bash", str(ROOT / "brain-memory/setup/templates" / template)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        env=base_env,
+                        stdin=subprocess.DEVNULL,
+                    )
+                    self.assertEqual(normal.returncode, 0, normal.stderr)
+                    self.assertTrue(normal.stdout)
+                    self.assertEqual(normal.stderr, "")
+                    self.assertEqual(
+                        (normal.returncode, normal.stdout, normal.stderr),
+                        (before.returncode, before.stdout, before.stderr),
+                    )
+
+                    delegated_env = dict(base_env)
+                    delegated_env["PLUMBRULE_DELEGATED_SESSION"] = "1"
+                    delegated = subprocess.run(
+                        ["bash", str(ROOT / "brain-memory/setup/templates" / template)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        env=delegated_env,
+                        stdin=subprocess.DEVNULL,
+                    )
+                    self.assertEqual(delegated.returncode, 0, delegated.stderr)
+                    self.assertEqual((delegated.stdout, delegated.stderr), ("", ""))
+                    self.assertEqual(tree_state(vault / "AI"), vault_before)
+            self.assertFalse((vault / "AI" / "Sessions").exists())
 
     def test_the_template_marker_matches_the_pattern_lib_sh_defines(self) -> None:
         # Both sides are derived, not hand-typed: MANAGED_MARKER comes from

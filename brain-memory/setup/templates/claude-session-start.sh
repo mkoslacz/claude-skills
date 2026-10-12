@@ -1,6 +1,11 @@
 #!/bin/bash
 # brain-memory-managed: v3
 # Claude SessionStart hook. Keeps the prompt short outside the vault itself.
+# Sesja uruchomiona z briefem writera lub stage'a Plumbrule nie czyta vaulta ani nie zapisuje notatki sesyjnej; koordynator cyklu jest właścicielem pamięci.
+
+if [ "${PLUMBRULE_DELEGATED_SESSION:-0}" = "1" ]; then
+  exit 0
+fi
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/plumbrule"
 CONFIG_FILE="$CONFIG_DIR/config.json"

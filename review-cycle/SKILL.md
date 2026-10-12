@@ -39,9 +39,9 @@ Plan, first guide, goal-doc, Goal condition; changes add OP source.
 
 ## Execution ownership and pause boundary
 
-When interpreting models/dispatching: `references/runtime-execution.md` →
-`## Delegated routing authority`, `## Orchestrating runtime and execution runtime` (act),
-and `## Delegated execution` (scope, executor-column pair, sandbox, commit ownership).
+When routing: `references/runtime-execution.md` → `## Delegated routing authority`;
+`## Orchestrating runtime and execution runtime` (act, delegation scope, executor pair);
+`## Delegated execution` (sandbox, commit ownership).
 
 A target plus requested outcomes or an actionable named delivery artifact defaults to `run`; do not ask for another prompt.
 Only explicit “tylko zaplanuj” / “bez implementacji” / “plan-only” / “do not implement” selects
@@ -444,7 +444,7 @@ Every shipped tool needs a step.
 | protected launch; broker evidence, probes, measurements | `<resolved-toolkit>/tools/protected_codex.py`, `<resolved-toolkit>/tools/protected_workspace.py`, `<resolved-toolkit>/tools/managed_measurement.py` |
 | on demand: remeasure eligible queued `not read` EFFs after external infrastructure repair | `<resolved-toolkit>/tools/outcome_measurement_recovery.py` prepare/launch/collect; first read `references/outcome-measurement-recovery.md` |
 | preflight editable reports before publication; no semantic launch | `<resolved-toolkit>/tools/round_close.py draft` and `preflight`; `<resolved-toolkit>/tools/report_preflight.py`, `<resolved-toolkit>/tools/pre_admission_report.py`, `<resolved-toolkit>/tools/reader_adjudications.py`, `<resolved-toolkit>/tools/reader_dependencies.py`; `references/runtime-execution.md` → `### Draft report preflight` |
-| integrate round; render implementation report | `<resolved-toolkit>/tools/round_close.py integrate` and `report` |
+| integrate; report | `<resolved-toolkit>/tools/round_close.py integrate` and `report`; `<resolved-toolkit>/tools/implementation_authorship.py` |
 | stages, observations, corrections | `<resolved-toolkit>/tools/round_close.py` stage-row/observe/correct-observation; `<resolved-toolkit>/tools/observation_correction.py` |
 | render progress | `<resolved-toolkit>/tools/round_close.py progress` |
 | terminal owner and recovery | `<resolved-toolkit>/tools/round_close.py terminal`; `<resolved-toolkit>/tools/terminal_owner.py`, `<resolved-toolkit>/tools/terminal_recovery.py` |

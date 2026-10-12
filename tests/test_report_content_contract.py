@@ -45,6 +45,7 @@ from tests.contract_support import (
     tracked_markdown_records,
 )
 from tests.support import load_guard
+from tests.test_runtime_execution_contract import artifact_target_root
 from tools import review_evidence
 
 # IMPL-20 (`…-0902.md#IV-01`): the one content-taking entry point every identity parser
@@ -891,7 +892,9 @@ def indexed_report_inventory(
     subjects = sorted(
         path
         for path in head_paths | set(entries)
-        if path.startswith(prefix) and (role is None or role.search(path))
+        if path.startswith(prefix)
+        and PurePosixPath(path).suffix == ".md"
+        and (role is None or role.search(path))
     )
 
     snapshot = _indexed_text_snapshot(str(root.resolve()), tuple(subjects), staged)
@@ -8580,6 +8583,16 @@ def staged_failure_register_errors(*, root: Path = ROOT) -> list[str]:
     if staged is None:
         return ["failure-register index entries cannot be read"]
     entries = parse_index_entries(staged)
+    absent = next(
+        (
+            path
+            for path in subjects
+            if not any(entry.stage == 0 for entry in entries.get(path, []))
+        ),
+        None,
+    )
+    if absent is not None:
+        return [f"{absent} has no stage-0 entry in {root.resolve()}"]
     try:
         selected = [entries[path][0] for path in subjects]
         if any(
@@ -8593,7 +8606,7 @@ def staged_failure_register_errors(*, root: Path = ROOT) -> list[str]:
             )
         blobs = git_blob_batch(tuple(entry.oid for entry in selected), root=root)
         indexed = indexed_report_texts(subjects, entries, blobs.__getitem__)
-    except (AssertionError, IndexError, KeyError) as error:
+    except (AssertionError, IndexError) as error:
         return [str(error)]
     errors: list[str] = []
     for path in subjects:
@@ -9418,7 +9431,91 @@ class FailureRegisterImpossibilityEvidenceTests(unittest.TestCase):
         # This is the gate-connected entry point. The dispatcher binds staged paths;
         # an ordinary whole-tree run has no staged subject and therefore audits no
         # immutable historical row.
-        self.assertEqual(staged_failure_register_errors(), [])
+        self.assertEqual(
+            staged_failure_register_errors(root=artifact_target_root()), []
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_gate_entry_point_reads_the_bound_target_root(self) -> None:
+        # OP-29: run the gate-connected test itself under the binding the dispatcher
+        # writes for a foreign target. Only that target's index holds the register,
+        # so the toolkit's own index can neither pass the valid row nor name the
+        # invalid one, and a bound directory that is not the worktree root errors.
+        entry_point = (
+            "test_bound_staged_failure_register_rows_carry_falsifying_evidence"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            _init_test_git_repository(root)
+            record = (
+                "docs/cycle-state/review-cycle-delivery-fixture-failures-"
+                "20990101-0000.md"
+            )
+            path = root / record
+            path.parent.mkdir(parents=True)
+            baseline = (
+                "| # | Guard | Property | Reading | Against |\n"
+                "|---|---|---|---|---|\n"
+                "| F-130 | guard | property | ordinary observation | commit |\n"
+            )
+            path.write_text(baseline, encoding="utf-8")
+            _test_git(root, "add", record)
+            _test_git(root, "commit", "-qm", "register")
+            claim = (
+                "| F-131 | guard | property | The route is unavailable; falsify with "
+                "`python3 -c \"print('open')\"`"
+            )
+            outcomes: dict[str, tuple[int, int, str]] = {}
+            for case, bound, row in (
+                ("valid", root, claim + "; stdout: `open`; exit 0. | commit |\n"),
+                ("invalid", root, claim + ". | commit |\n"),
+                ("not the worktree root", root / "docs", claim + ". | commit |\n"),
+            ):
+                path.write_text(baseline + row, encoding="utf-8")
+                _test_git(root, "add", record)
+                environment = {
+                    "LIFECYCLE_GATE_TARGET_ROOT": str(bound),
+                    STAGED_SUBJECT_ENVIRONMENT: json.dumps([record]),
+                }
+                result = unittest.TestResult()
+                with patch.dict(os.environ, environment):
+                    type(self)(entry_point).run(result)
+                outcomes[case] = (
+                    len(result.failures),
+                    len(result.errors),
+                    "".join(text for _, text in result.failures + result.errors),
+                )
+        self.assertEqual(outcomes["valid"][:2], (0, 0), outcomes["valid"][2])
+        self.assertEqual(outcomes["invalid"][:2], (1, 0), outcomes["invalid"][2])
+        self.assertIn(
+            f"{record}: F-131: an impossibility/unreachability/unavailability claim "
+            "records no literal command output or exit status",
+            outcomes["invalid"][2],
+        )
+        outside = outcomes["not the worktree root"]
+        self.assertEqual(outside[:2], (0, 1), outside[2])
+        self.assertIn(
+            "LIFECYCLE_GATE_TARGET_ROOT must name the exact Git worktree root",
+            outside[2],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_register_absent_from_the_target_index_is_refused_by_name(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            _init_test_git_repository(root)
+            record = (
+                "docs/cycle-state/review-cycle-delivery-fixture-failures-"
+                "20990101-0000.md"
+            )
+            environment = {STAGED_SUBJECT_ENVIRONMENT: json.dumps([record])}
+            with patch.dict(os.environ, environment):
+                self.assertEqual(
+                    staged_failure_register_errors(root=root),
+                    [f"{record} has no stage-0 entry in {root}"],
+                )
 
 
 class DeviationGuideClaimTests(unittest.TestCase):

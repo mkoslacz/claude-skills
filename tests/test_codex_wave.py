@@ -43,6 +43,15 @@ from tools import (
 from tools.protected_runtime_record import ADAPTERS
 
 
+def setUpModule() -> None:
+    # The gate may itself run under Claude Code; these fixtures model a Codex host,
+    # and `test_workflow_codex` asserts the undeclared Claude Code host's refusal.
+    environment = patch.dict(os.environ)
+    environment.start()
+    unittest.addModuleCleanup(environment.stop)
+    os.environ.pop("CLAUDECODE", None)
+
+
 # `sun_path` is 104 bytes and holds exactly the bytes handed to bind()/connect(), never
 # the path they resolve to. `WaveFixture` changes into its own temporary root, so this
 # one-byte relative name is what the kernel measures and the fixture fits under every
@@ -572,15 +581,30 @@ class WaveServer:
             raise self.errors[0]
 
 
+#: Two Review Cycle invocations, each named as `<runtime>:<session id>`.
+CYCLE_A = "claude-code:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+CYCLE_B = "claude-code:5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b"
+EXECUTOR_ACT = "docs/cycle-state/decisions.md#E-01"
+
+
 class CodexWaveTests(unittest.TestCase):
     def executor_act(self) -> WaveFixture:
         fixture = WaveFixture(self)
-        (fixture.root / "decisions.md").write_text(
+        register = fixture.root / "docs/cycle-state/decisions.md"
+        register.parent.mkdir(parents=True, exist_ok=True)
+        register.write_text(
             "| Decision | Cycle invocation | Execution runtime | Delegation scope | Reason | Operator | Status |\n"
             "|---|---|---|---|---|---|---|\n"
-            "| E-01 | cycle-A | codex | all | Explicit cycle executor | Mateusz | approved |\n"
+            "| E-01 | claude-code:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d | codex | all "
+            "| Explicit cycle executor | Mateusz | approved |\n"
+            "\n## Handoff\n"
+            "- Source: `operator request`\n"
+            "- Scope: `E-01`\n"
+            "- State: `reviewed`\n"
+            "- Evidence: `uncommitted`\n"
+            "- Next: `/start-impl`\n"
         )
-        git(fixture.root, "add", "decisions.md")
+        git(fixture.root, "add", "docs/cycle-state/decisions.md")
         git(fixture.root, "commit", "--quiet", "-m", "fixture operator act")
         fixture.base = git(fixture.root, "rev-parse", "HEAD")
         fixture.refresh_prompts()
@@ -597,7 +621,7 @@ class CodexWaveTests(unittest.TestCase):
             worktrees=fixture.worktrees / str(wave),
             prompt_files=fixture.prompts[:2] if wave == 1 else fixture.prompts[2:],
             execution_budget=fixture.budget(),
-            executor_choice="decisions.md#E-01",
+            executor_choice=EXECUTOR_ACT,
             cycle_invocation=invocation,
             orchestrator_runtime="claude",
         )
@@ -605,18 +629,16 @@ class CodexWaveTests(unittest.TestCase):
     def test_cycle_executor_act_admits_second_start_impl_in_same_invocation(self):
         fixture = self.executor_act()
         for wave in (1, 2):
-            prepared = self.cycle_dispatch(fixture, wave, "cycle-A")
+            prepared = self.cycle_dispatch(fixture, wave, CYCLE_A)
             calls = round_evidence.read_calls(prepared.calls)
             declared = json.loads(prepared.declaration.read_text())
             for call, entry in zip(calls, declared["agents"], strict=True):
-                self.assertEqual(call["executor_choice"], "decisions.md#E-01")
-                self.assertEqual(
-                    entry["executor_choice"]["cycle_invocation"], "cycle-A"
-                )
+                self.assertEqual(call["executor_choice"], EXECUTOR_ACT)
+                self.assertEqual(entry["executor_choice"]["cycle_invocation"], CYCLE_A)
                 context = Path(call["argv"][call["argv"].index("--launch-context") + 1])
                 self.assertEqual(
                     json.loads(context.read_text())["executor_choice"],
-                    "decisions.md#E-01",
+                    EXECUTOR_ACT,
                 )
                 self.assertEqual(
                     json.loads(context.read_text())["orchestrator_runtime"], "claude"
@@ -628,8 +650,8 @@ class CodexWaveTests(unittest.TestCase):
                 )
             )
 
-        register = fixture.root / "decisions.md"
-        register.write_text(register.read_text().replace("cycle-A", "cycle-B"))
+        register = fixture.root / "docs/cycle-state/decisions.md"
+        register.write_text(register.read_text().replace(CYCLE_A, CYCLE_B))
         self.assertEqual(
             tier_honouring._executor_directive(
                 declaration.agents[0], declaration, fixture.guide
@@ -639,9 +661,9 @@ class CodexWaveTests(unittest.TestCase):
 
     def test_cycle_executor_act_refuses_new_invocation_without_new_act(self):
         fixture = self.executor_act()
-        self.cycle_dispatch(fixture, 1, "cycle-A")
+        self.cycle_dispatch(fixture, 1, CYCLE_A)
         with self.assertRaisesRegex(ValueError, "EXECUTOR_INVOCATION_MISMATCH"):
-            self.cycle_dispatch(fixture, 2, "cycle-B")
+            self.cycle_dispatch(fixture, 2, CYCLE_B)
         self.assertFalse((fixture.records / "2").exists())
         self.assertFalse((fixture.worktrees / "2").exists())
 
@@ -1481,6 +1503,99 @@ class CloseFixture:
 class CodexWaveCloseTests(unittest.TestCase):
     """IMPL-8: the closing half of a wave is this tool, not a rewritten script."""
 
+    def test_each_waves_integration_capture_defaults_to_a_wave_qualified_owner(
+        self,
+    ) -> None:
+        fixture = WaveFixture(self)
+        owners: list[str | None] = []
+
+        def capture(
+            _root: Path, _base: str, *, integration_owner: str | None = None, **_: Any
+        ) -> dict[str, Any]:
+            owners.append(integration_owner)
+            return {}
+
+        def writer(agent: Any, **_: Any) -> tuple[Path, dict[str, Any]]:
+            return fixture.records / f"{agent.plan.name}.jsonl", {
+                "agent": agent.plan.name
+            }
+
+        with (
+            patch.object(subject, "_capture_writer", side_effect=writer),
+            patch.object(round_evidence, "capture", side_effect=capture),
+            patch.object(
+                round_evidence,
+                "generate_round",
+                return_value={"manifest": {}, "terminal_records": {}, "receipts": []},
+            ),
+            patch.object(
+                subject,
+                "_run_tool",
+                return_value=subprocess.CompletedProcess(
+                    [], 0, stdout=b"{}", stderr=b""
+                ),
+            ),
+        ):
+            for wave_number in (1, 2):
+                subject.close_integration(
+                    root=fixture.root,
+                    guide=fixture.guide,
+                    wave=wave_number,
+                    base=fixture.base,
+                    records=fixture.records,
+                    worktrees=fixture.worktrees,
+                    integration_base=fixture.base,
+                )
+        self.assertEqual(
+            owners,
+            ["orchestrator:integration-w1", "orchestrator:integration-w2"],
+        )
+
+    def test_an_explicit_integration_owner_wins_over_the_wave_default(self) -> None:
+        fixture = WaveFixture(self)
+        owners: list[str | None] = []
+
+        def capture(
+            _root: Path, _base: str, *, integration_owner: str | None = None, **_: Any
+        ) -> dict[str, Any]:
+            owners.append(integration_owner)
+            return {}
+
+        with (
+            patch.object(
+                subject,
+                "_capture_writer",
+                side_effect=lambda agent, **_: (
+                    fixture.records / f"{agent.plan.name}.jsonl",
+                    {"agent": agent.plan.name},
+                ),
+            ),
+            patch.object(round_evidence, "capture", side_effect=capture),
+            patch.object(
+                round_evidence,
+                "generate_round",
+                return_value={"manifest": {}, "terminal_records": {}, "receipts": []},
+            ),
+            patch.object(
+                subject,
+                "_run_tool",
+                return_value=subprocess.CompletedProcess(
+                    [], 0, stdout=b"{}", stderr=b""
+                ),
+            ),
+        ):
+            subject.close_integration(
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.records,
+                worktrees=fixture.worktrees,
+                integration_base=fixture.base,
+                integration_owner="orchestrator:custom-integration",
+            )
+        self.assertEqual(owners, ["orchestrator:custom-integration"])
+
     def test_a_self_launched_wave_closes_through_integration(self) -> None:
         """Regression for
         ``docs/impl-guides/operator-findings-20260908-1112-round-21-package-impl-guide-20260908-1205-verify-report-20260908-1633.md#IV-01``.
@@ -1698,7 +1813,7 @@ class CodexWaveCloseTests(unittest.TestCase):
             {
                 "worker:agent-1": "complete",
                 "worker:agent-2": "complete",
-                "orchestrator:integration": "complete",
+                "orchestrator:integration-w1": "complete",
             },
         )
         for row in second["receipts"]:
@@ -2919,6 +3034,34 @@ class CodexWaveTierCalibrationTests(unittest.TestCase):
             )
             self.assertTrue(payload["refusals"])
 
+    def test_a_contract_resolving_another_pair_refuses_the_declared_launch(
+        self,
+    ) -> None:
+        # No operator-pair reason: both legacy rows reach the calibration loop,
+        # whose only candidate contract routes economy/default to Sol.
+        wave = MixedTierWave(self)
+        target = wave.variant("foreign-pair")
+        wave.legacy(target)
+        code, rows = wave.reading(target, wave.toolkit(contract=economy_at_sol()))
+        self.assertEqual(
+            (code, _without_calibrated(rows)),
+            (
+                tier_honouring.EXIT_MISMATCH,
+                [
+                    ("Agent 1", "mismatch", None),
+                    (
+                        "Agent 2",
+                        "mismatch",
+                        refused(
+                            "the contract resolves economy/default to "
+                            "gpt-6.1-sol/ultra, not the declared and launched "
+                            "gpt-6-luna/max"
+                        ),
+                    ),
+                ],
+            ),
+        )
+
     def test_declare_admits_only_the_binding_of_the_calibration_it_records(
         self,
     ) -> None:
@@ -3596,7 +3739,10 @@ class CodexWaveCardSubsetTests(unittest.TestCase):
         self.assertEqual(second["tier_honouring_exit"], 0)
         self.assertEqual(
             {row["owner"]: row["terminal_state"] for row in second["receipts"]},
-            {"worker:agent-2": "complete", "orchestrator:integration": "complete"},
+            {
+                "worker:agent-2": "complete",
+                "orchestrator:integration-w1": "complete",
+            },
         )
         workers = second["collected"]["manifest"]["workers"]
         self.assertEqual(

@@ -26,16 +26,39 @@ class RoutingRefusal(ValueError):
     """A launch lacks the binding required by Delegated routing authority."""
 
 
-def _decision_row(guide: Path, reference: str, fields: set[str]) -> dict[str, str]:
-    """Read one approved operator act from the existing Markdown authority."""
+#: Where an act or override row is authority: a lifecycle decision register,
+#: guide or report. `CLAUDE.md`, `AGENTS.md` and handovers are instructions or
+#: notes, never a recorded operator decision.
+_DECISION_LOCATION = re.compile(
+    r"docs/(?:plumbrule/)?(?:audits|impl-guides|cycle-state)/.+"
+)
+
+
+def _repository_root(anchor: Path) -> Path:
+    """The nearest directory at or above *anchor* holding `.git`, else its own."""
+    start = anchor.resolve()
+    if not start.is_dir():
+        start = start.parent
+    return next((p for p in (start, *start.parents) if (p / ".git").exists()), start)
+
+
+def _decision_row(anchor: Path, reference: str, fields: set[str]) -> dict[str, str]:
+    """Read one approved operator act from the existing Markdown authority.
+
+    *anchor* is the guide, or a directory, inside the repository *reference* names.
+    """
     path_text, separator, identifier = reference.partition("#")
-    root = next(
-        (p for p in guide.resolve().parents if (p / ".git").exists()), guide.parent
-    )
+    root = _repository_root(anchor)
     path = (root / path_text).resolve()
     if not separator or not identifier or not path.is_relative_to(root.resolve()):
         raise RoutingRefusal(
             "ROUTING_OVERRIDE_INVALID: expected repository path#decision-id"
+        )
+    relative = path.relative_to(root.resolve()).as_posix()
+    if _DECISION_LOCATION.fullmatch(relative) is None:
+        raise RoutingRefusal(
+            f"ROUTING_OVERRIDE_INVALID: {relative} is no decision register, guide or "
+            "report under the audit, implementation-guide or cycle-state directory"
         )
     try:
         raw = path.read_bytes()
@@ -84,10 +107,7 @@ def decision(guide: Path, reference: str) -> dict[str, str]:
     row = _decision_row(
         guide, reference, {"Guide", "Cards", "Roles", "Model", "Effort"}
     )
-    root = next(
-        (p for p in guide.resolve().parents if (p / ".git").exists()), guide.parent
-    )
-    if (root / row["Guide"]).resolve() != guide.resolve():
+    if (_repository_root(guide) / row["Guide"]).resolve() != guide.resolve():
         raise RoutingRefusal(
             "ROUTING_OVERRIDE_INVALID: approval or exact guide differs"
         )
@@ -96,13 +116,272 @@ def decision(guide: Path, reference: str) -> dict[str, str]:
     return row
 
 
+#: The Claude Workflow stage that starts a delegated executor; its own record is
+#: the dispatching session's proof for a top-level Codex thread.
+LAUNCHER_ROLE = "launcher"
+
+
+def stage_record(record: Path, role: str) -> Path:
+    """A delegated stage's own Workflow record, kept beside the executor *record*.
+
+    It sits in the same records directory as `<record stem>.<role>.jsonl`.
+    """
+    return record.with_name(f"{record.stem}.{role}.jsonl")
+
+
+def stage_return(run: object, role: str) -> Path:
+    """Where a delegated *role* stage saves its complete return in its pipeline's run.
+
+    *run* is the `<prefix>.launch.json` a declaration names as `workflow_executor`;
+    the stage saves `<prefix>.<role>-return.txt` beside it, the return
+    `workflow_codex.py resume` reads. A run that is not kept raises.
+    """
+    from tools.workflow_codex import completion_prefix
+
+    if not isinstance(run, str) or not Path(run).is_file():
+        raise ValueError(f"no pipeline run is kept at {run}")
+    return Path(f"{completion_prefix(Path(run))}.{role}-return.txt")
+
+
+#: Where JavaScript's multiline `^` and `$` match and its `.` stops: the lines
+#: `workflow_codex.render_workflow` reads a launcher return's header by.
+_JS_LINE_TERMINATOR = re.compile("[\n\r\u2028\u2029]")
+
+
+def _launcher_header(returned: str) -> dict[str, list[str]]:
+    """Each `KEY=value` line of a launcher return's header, read as the pipeline does."""
+    header: dict[str, list[str]] = {}
+    head = returned.split("CODEX-FINAL-BEGIN\n", 1)[0]
+    for line in _JS_LINE_TERMINATOR.split(head):
+        key, separator, value = line.partition("=")
+        if separator:
+            header.setdefault(key, []).append(value)
+    return header
+
+
+def _launcher_end(header: Mapping[str, list[str]], source: str) -> str | None:
+    """The code the generated pipeline ended at its launcher with, else ``None``.
+
+    `workflow_codex.render_workflow` checks a launcher return's *header*, in this
+    order: a `CODEX-EXIT` other than `0` (`NOT-COMPLETED` included), or no
+    `WRAPPER-EXIT=0` line, ends the pipeline with `DELEGATED_EXECUTOR_FAILED`,
+    and an empty `CODEX-DELIVERY` list with `DELEGATED_NO_DELIVERY`; a non-empty
+    list runs the later stages. A return it throws `DELEGATED_RETURN_INCOMPLETE`
+    on, read from *source*, raises ``ValueError``.
+    """
+    incomplete = f"the launcher return in {source} is incomplete"
+    exits = [value for value in header.get("CODEX-EXIT", []) if value]
+    if len(exits) != 1:
+        raise ValueError(f"{incomplete}: it holds {len(exits)} CODEX-EXIT lines")
+    if exits != ["0"] or "0" not in header.get("WRAPPER-EXIT", []):
+        return "DELEGATED_EXECUTOR_FAILED"
+    digests = [
+        value
+        for value in header.get("CODEX-OUT-SHA256", [])
+        if re.fullmatch("[0-9a-f]{64}", value)
+    ]
+    deliveries = header.get("CODEX-DELIVERY", [])
+    if len(digests) != 1 or len(deliveries) != 1:
+        raise ValueError(
+            f"{incomplete}: it holds {len(digests)} CODEX-OUT-SHA256 and "
+            f"{len(deliveries)} CODEX-DELIVERY lines"
+        )
+    try:
+        delivery = json.loads(deliveries[0])
+    except (RecursionError, ValueError):
+        delivery = None
+    if not isinstance(delivery, list) or not all(
+        isinstance(path, str) for path in delivery
+    ):
+        raise ValueError(f"{incomplete}: its CODEX-DELIVERY is no list of paths")
+    return None if delivery else "DELEGATED_NO_DELIVERY"
+
+
+def _reattached_return(run: object) -> tuple[str, str] | None:
+    """Where a reattached launcher's deciding return is kept in *run*, and that return.
+
+    `retain` keeps only the launcher's first attempt. The integrator saves the
+    return its pipeline went on with as `<prefix>.launcher-return.txt`; else a
+    launcher relays the wrapper's receipt as `wait` prints it
+    (`workflow_codex._published`). Without `.out` and `.done`, `wait` prints no
+    `CODEX-EXIT` but `NOT-COMPLETED`: ``None``, the pipeline ended at its launcher.
+    """
+    from tools.workflow_codex import _published, completion_prefix
+
+    saved = stage_return(run, LAUNCHER_ROLE)
+    if saved.is_file():
+        try:
+            return saved.name, saved.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as error:
+            raise ValueError(
+                f"the saved launcher return {saved.name} is unreadable"
+            ) from error
+    prefix = completion_prefix(Path(str(run)))
+    out = Path(prefix + ".out")
+    if not out.exists() and not Path(prefix + ".done").exists():
+        return None
+    try:
+        return out.name, _published(prefix)
+    except (OSError, ValueError) as error:
+        raise ValueError(
+            f"the wrapper receipt {out.name} is unreadable: {error}"
+        ) from error
+
+
+def stage_due(record: Path, run: object, role: str) -> str | None:
+    """Why the delegated pipeline owed its *role* stage, or ``None`` if it never ran it.
+
+    The launcher return that ended the generated pipeline decides
+    (:func:`_launcher_end`). The launcher stage's record beside the executor
+    *record* holds its first attempt; one without a `CODEX-EXIT` line was
+    reattached, and a later attempt's return decided (:func:`_reattached_return`).
+    `DELEGATED_NO_DELIVERY` owes no later stage. A delivering return owes every
+    later stage up to the run's `--through-role`: the furthest stage a
+    `workflow_codex.py resume` of *run* was rendered through, else the last. A
+    pipeline ended otherwise owes only the stages such a resume was rendered
+    through, as after `rebind`. A return that cannot be read raises ``ValueError``.
+    """
+    from tools.wave_driver import (
+        _jsonl_rows,
+        _workflow_text,
+        _workflow_transcript_complete,
+    )
+    from tools.workflow_codex import STAGE_ROLES, completion_prefix
+
+    if role not in STAGE_ROLES:
+        raise ValueError(f"{role} is no delegated pipeline stage")
+    launcher = stage_record(record, LAUNCHER_ROLE)
+    if not launcher.is_file():
+        raise ValueError(f"the launcher record {launcher.name} is absent")
+    try:
+        rows = _jsonl_rows(launcher)
+    except ValueError as error:
+        raise ValueError(
+            f"the launcher record {launcher.name} is unreadable"
+        ) from error
+    if not _workflow_transcript_complete(rows):
+        raise ValueError(
+            f"the launcher record {launcher.name} holds no completed return"
+        )
+    source = launcher.name
+    header = _launcher_header(_workflow_text(rows[-1]["message"]["content"]))
+    if not any(header.get("CODEX-EXIT", [])):
+        reattached = _reattached_return(run)
+        if reattached is None:
+            return None
+        source, returned = reattached
+        header = _launcher_header(returned)
+    ended = _launcher_end(header, source)
+    if ended == "DELEGATED_NO_DELIVERY":
+        return None
+    if not isinstance(run, str) or not Path(run).is_file():
+        raise ValueError(f"no pipeline run is kept at {run}")
+    resumed = re.compile(
+        rf"{re.escape(Path(completion_prefix(Path(run))).name)}"
+        r"\.resume-[a-z]+-through-([a-z]+)\.workflow\.js"
+    )
+    through = max(
+        (
+            match.group(1)
+            for path in Path(run).parent.iterdir()
+            if (match := resumed.fullmatch(path.name)) and match.group(1) in STAGE_ROLES
+        ),
+        key=STAGE_ROLES.index,
+        default=None if ended else STAGE_ROLES[-1],
+    )
+    if through is None or STAGE_ROLES.index(role) > STAGE_ROLES.index(through):
+        return None
+    if ended:
+        return (
+            f"the launcher return in {source} ended the pipeline with {ended}, but a "
+            f"resume of its run was rendered through {through}, so the stage was due"
+        )
+    return (
+        f"the launcher return in {source} did not end the pipeline with "
+        f"DELEGATED_NO_DELIVERY, so the stage was due through {through}"
+    )
+
+
+def launch_session(record: Path) -> tuple[str, str] | None:
+    """The `(runtime family, session)` a native launch record names, or ``None``.
+
+    A Claude Workflow record carries its parent conversation's `sessionId`; a
+    Codex child rollout names its parent thread. The dispatch passes neither, and
+    a record naming neither (a top-level Codex thread) proves no session.
+    """
+    from tools import protected_runtime_record as native
+
+    try:
+        records = native._records(record)
+        sessions = {row.get("sessionId") for row in records if "sessionId" in row}
+        if sessions:
+            (session,) = sessions
+            if not isinstance(session, str) or not session:
+                raise ValueError("sessionId is empty")
+            return "claude", session
+        parent, _ = native._codex_child_lineage(
+            native._codex_bound_rollouts(records)[0]
+        )
+    except ValueError as error:
+        raise RoutingRefusal(
+            f"EXECUTOR_SESSION_UNREADABLE: {record.name} names no single session: {error}"
+        ) from error
+    return ("codex", parent) if parent else None
+
+
+def _launcher_session(record: Path) -> tuple[str, str]:
+    """The session the launcher stage's own record names for a top-level thread."""
+    launcher = stage_record(record, LAUNCHER_ROLE)
+    if not launcher.is_file():
+        raise RoutingRefusal(
+            f"EXECUTOR_SESSION_UNREADABLE: {record.name} names no session and its "
+            f"launcher record {launcher.name} is absent"
+        )
+    session = launch_session(launcher)
+    if session is None:
+        raise RoutingRefusal(
+            f"EXECUTOR_SESSION_UNREADABLE: launcher record {launcher.name} names no session"
+        )
+    return session
+
+
+def _act_session(cell: str, host: str) -> tuple[str, str]:
+    """The act's `<runtime>:<session id>`, whose runtime is the host's family."""
+    from tools.round_evidence import registered_runtime
+
+    runtime, separator, session = cell.partition(":")
+    try:
+        family = registered_runtime(runtime).runtime_family
+    except ValueError:
+        family = None
+    if (
+        not separator
+        or not session
+        or family != registered_runtime(host).runtime_family
+    ):
+        raise RoutingRefusal(
+            "EXECUTOR_INVOCATION_INVALID: Cycle invocation must name the host runtime "
+            f"and its session as <runtime>:<session id>, not {cell!r}"
+        )
+    return family, session
+
+
 def executor_choice_proof(
-    *, guide: Path, tier: str, call: Mapping[str, Any]
+    *,
+    guide: Path,
+    tier: str,
+    call: Mapping[str, Any],
+    record: Path | None = None,
 ) -> dict[str, str] | None:
     """Bind a cross-runtime writer to the operator's active cycle invocation.
 
-    Invocation identity comes from dispatch input, never from the row or package.
-    Legacy calls without a host declaration retain their native-runtime semantics.
+    Invocation identity comes from dispatch input, never from the row or package,
+    and *record*, the launch's native record once it exists, decides the session
+    whatever invocation the dispatch passes. A cross-runtime record naming no
+    session (a top-level Codex thread) is read through its launcher stage's own
+    record; one whose session cannot be read is refused, never bound by the
+    invocation string. Legacy calls without a host declaration retain their
+    native-runtime semantics.
     """
     from tools.round_evidence import registered_runtime
 
@@ -127,9 +406,19 @@ def executor_choice_proof(
     row = _decision_row(
         guide, reference, {"Cycle invocation", "Execution runtime", "Delegation scope"}
     )
+    act = _act_session(row["Cycle invocation"], str(host))
     if row["Cycle invocation"] != invocation:
         raise RoutingRefusal(
             "EXECUTOR_INVOCATION_MISMATCH: a new cycle invocation needs a new operator act"
+        )
+    launched = launch_session(record) if record is not None else None
+    if record is not None and launched is None and cross_runtime:
+        launched = _launcher_session(record)
+    if launched is not None and launched != act:
+        raise RoutingRefusal(
+            f"EXECUTOR_INVOCATION_MISMATCH: the launch record belongs to session "
+            f"{':'.join(launched)}, not the act's {row['Cycle invocation']}; a new "
+            "cycle invocation needs a new operator act"
         )
     if registered_runtime(row["Execution runtime"]).name != runtime.name:
         raise RoutingRefusal("EXECUTOR_CHOICE_SCOPE: execution runtime differs")
@@ -186,6 +475,143 @@ def override_proof(
             "ROUTING_OVERRIDE_SCOPE: cards, role or requested pair differs"
         )
     return {"reference": reference, "sha256": row["sha256"]}
+
+
+def cardless_override_proof(
+    *, anchor: Path, task_class: str, model: str, effort: str | None, reference: object
+) -> dict[str, str]:
+    """Bind a cardless agent's operator pair to an approved row whose Cards is `none`."""
+    if reference is None:
+        raise RoutingRefusal(
+            "ROUTING_OVERRIDE_REQUIRED: --operator-pair needs --routing-override "
+            "path#decision-id; a reason is not a decision"
+        )
+    if not isinstance(reference, str):
+        raise RoutingRefusal("ROUTING_OVERRIDE_INVALID: expected path#decision-id")
+    row = _decision_row(anchor, reference, {"Cards", "Roles", "Model", "Effort"})
+    if (
+        row["Cards"] != "none"
+        or task_class not in [r.strip() for r in row["Roles"].split(",")]
+        or (row["Model"], row["Effort"]) != (model, effort or "none")
+    ):
+        raise RoutingRefusal(
+            "ROUTING_OVERRIDE_SCOPE: cardless act, task class or requested pair differs"
+        )
+    return {"reference": reference, "sha256": row["sha256"]}
+
+
+def read_routing_retries(path: Path) -> dict[str, dict[str, str]]:
+    """`--routing-retries`: a JSON object of agent name to `{record, reason}`."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise RoutingRefusal(f"ROUTING_RETRY_INVALID: {error}") from error
+    if not isinstance(payload, dict) or not all(
+        isinstance(retry, dict) for retry in payload.values()
+    ):
+        raise RoutingRefusal(
+            "ROUTING_RETRY_INVALID: expected an object of agent name to {record, reason}"
+        )
+    return payload
+
+
+def codex_retry(
+    *,
+    tier: str,
+    profile: str,
+    cards: Sequence[str],
+    retry: object,
+    catalogue: Mapping[str, Any],
+    contract: str | None = None,
+) -> tuple[str, str, str, str]:
+    """The one rung a failed Codex starting-rung launch admits: tier, profile, pair.
+
+    The `routing_retry` schema `validate_request` reads for Claude: the failed
+    record must be this card's own starting-rung launch, and only the next
+    calibrated rung whose pair differs is admitted; the top rung has none.
+    """
+    from tools import tier_honouring as tiers
+    from tools.launch_preconditions import resolve_codex_pair
+
+    if (
+        not isinstance(retry, Mapping)
+        or not retry.get("reason")
+        or not retry.get("record")
+    ):
+        raise RoutingRefusal("ROUTING_RETRY_INVALID: failed record and reason required")
+
+    def pair(rung_tier: str, rung_profile: str) -> tuple[str, str] | None:
+        try:
+            return resolve_codex_pair(
+                rung_tier, rung_profile, catalogue, contract=contract
+            )
+        except ValueError:
+            return None
+
+    start = pair(tier, profile)
+    try:
+        previous = tiers.read_record(Path(str(retry["record"])), "codex")
+    except ValueError as error:
+        raise RoutingRefusal(f"ROUTING_RETRY_INVALID: {error}") from error
+    if (
+        start is None
+        or (previous.model, previous.effort) != start
+        or set(previous.cards) != set(cards)
+    ):
+        raise RoutingRefusal(
+            "ROUTING_RETRY_INVALID: prior launch is not this card's starting rung"
+        )
+    ladder = [(t, p) for t in tiers.TIER_WORDS for p in tiers.PROFILE_WORDS]
+    for rung in ladder[ladder.index((tier, profile)) + 1 :]:
+        following = pair(*rung)
+        if following is not None and following != start:
+            return (*rung, *following)
+    raise RoutingRefusal(
+        f"ROUTING_RETRY_INVALID: {tier}/{profile} is the top Codex rung; its failure stays failed"
+    )
+
+
+def recheck_retry(
+    *,
+    guide: Path,
+    cards: Sequence[str],
+    tier: str,
+    profile: str,
+    model: str,
+    effort: str | None,
+    call: Mapping[str, Any],
+    contract: str,
+) -> None:
+    """Re-read a recorded `routing_retry` against its launch call's own runtime."""
+    from tools.round_evidence import registered_runtime
+
+    retry = call.get("routing_retry")
+    if registered_runtime(call.get("runtime")).catalogue_probe is None:
+        proof = validate_request(
+            guide=guide,
+            cards=cards,
+            tier=tier,
+            profile=profile,
+            model=model,
+            effort=effort,
+            call=call,
+            contract=contract,
+        )
+        retried = proof.get("routing_retry") == retry
+    else:
+        *_, retried_model, retried_effort = codex_retry(
+            tier=tier,
+            profile=profile,
+            cards=cards,
+            retry=retry,
+            catalogue=json.loads(Path(call["catalogue"]).read_text()),
+            contract=contract,
+        )
+        retried = (retried_model, retried_effort) == (model, effort)
+    if not retried:
+        raise RoutingRefusal(
+            "ROUTING_RETRY_INVALID: the declared pair is not the retry rung"
+        )
 
 
 def validate_request(
@@ -315,3 +741,27 @@ def validate_request(
             "session pins and artifact prose grant no override"
         )
     return proof
+
+
+def effort_at_or_above(
+    model: str, effort: object, minimum: object, evidence: object
+) -> bool:
+    """Whether *effort* is *minimum* or stronger on *model*'s retained effort scale.
+
+    The scale is the order a retained catalogue cache lists *model*'s efforts in,
+    weakest first. Probe evidence records no order, so it proves no strength;
+    unreadable evidence or an effort the scale omits proves nothing either.
+    """
+    from tools import claude_models
+
+    if not isinstance(evidence, Mapping) or evidence.get("kind") != "cache":
+        return False
+    try:
+        scale = claude_models.models(evidence).get(model, ())
+    except ValueError:
+        return False
+    return (
+        effort in scale
+        and minimum in scale
+        and scale.index(effort) >= scale.index(minimum)
+    )
