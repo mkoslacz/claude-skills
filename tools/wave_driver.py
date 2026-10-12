@@ -41,6 +41,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -1975,9 +1976,14 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
     if not isinstance(calls, list):
         raise WaveDriverError("WAVE_DRIVER_RETAIN: malformed launch artifacts")
 
-    from tools.delegated_routing import _launcher_end, _launcher_header, stage_record
+    from tools.delegated_routing import (
+        _launcher_end,
+        _launcher_header,
+        stage_due,
+        stage_record,
+    )
 
-    expected_by_call: list[tuple[str, list[tuple[str, Path, str]]]] = []
+    expected_by_call: list[tuple[str, Path, object, list[tuple[str, Path, str]]]] = []
     for call in calls:
         if not isinstance(call, Mapping):
             raise WaveDriverError("WAVE_DRIVER_RETAIN: a declared call is malformed")
@@ -2017,11 +2023,11 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
                     f"WAVE_DRIVER_RETAIN: {call.get('agent')} has no generated Workflow prompt"
                 )
             expected.append(("writer", record, prompt))
-        expected_by_call.append((agent, expected))
+        expected_by_call.append((agent, record, executor, expected))
 
     prompts = [
         prompt
-        for _agent, stages in expected_by_call
+        for _agent, _record, _executor, stages in expected_by_call
         for _role, _target, prompt in stages
     ]
     journal = workflow_dir / "journal.jsonl"
@@ -2065,10 +2071,21 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
 
     selected: list[tuple[Path, bytes, bytes, Path, str]] = []
     not_run: list[dict[str, str]] = []
+    owed: list[dict[str, str]] = []
     matched_digests: dict[str, str] = {}
 
     def has_candidate(prompt: str) -> bool:
         return any(prompt in launched for launched in launches)
+
+    def due_over_kept_launcher(
+        record: Path, run: object, launcher: bytes, role: str
+    ) -> str | None:
+        # `stage_due` itself over the launcher record kept below, read from a
+        # same-named temporary copy so nothing is written until every check passes.
+        with tempfile.TemporaryDirectory() as scratch:
+            kept = Path(scratch) / record.name
+            stage_record(kept, "launcher").write_bytes(launcher)
+            return stage_due(kept, run, role)
 
     def attempts_at(prompt: str) -> list[tuple[int, _WorkflowTranscript]]:
         return [
@@ -2113,7 +2130,7 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
         matched_digests[digest] = owner
         return source, raw, meta_bytes, target, owner
 
-    for agent, stages in expected_by_call:
+    for agent, record, executor, stages in expected_by_call:
         launcher = next((stage for stage in stages if stage[0] == "launcher"), None)
         if launcher is None:
             role, target, prompt = stages[0]
@@ -2156,7 +2173,21 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
                     f"launcher returned {ended}"
                 )
             else:
-                not_run.append({"owner": f"{agent}/{role}", "reason": ended})
+                # Owed after a rebind or a rendered resume, else never run.
+                try:
+                    due = due_over_kept_launcher(
+                        record, executor, launcher_match[1], role
+                    )
+                except ValueError as error:
+                    raise WaveDriverError(
+                        f"WAVE_DRIVER_RETAIN: {agent}/{role} has no transcript, and "
+                        "nothing shows whether it was due after its launcher returned "
+                        f"{ended}: {error}"
+                    ) from error
+                if due is None:
+                    not_run.append({"owner": f"{agent}/{role}", "reason": ended})
+                else:
+                    owed.append({"owner": f"{agent}/{role}", "reason": due})
 
     destinations = [
         destination
@@ -2186,6 +2217,7 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
             for source, _raw, _meta, target, owner in selected
         ],
         "not_run": not_run,
+        "owed": owed,
     }
 
 

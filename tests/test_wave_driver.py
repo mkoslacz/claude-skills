@@ -1911,6 +1911,8 @@ class NativeRecordRetentionTests(GitFixture):
             "base": self.base,
             "guide": str(self.root / GUIDE_PATH),
         }
+        # The run keeps its spec, as `prepare` does; `stage_due` reads a reattach there.
+        spec_path.write_text(json.dumps(spec))
         stages = workflow_codex.stages(
             agent=subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0],
             spec=spec,
@@ -2301,6 +2303,22 @@ class LauncherEndRetentionTests(unittest.TestCase):
         (launcher_receipt(["a.txt"], wrapper="1"), "DELEGATED_EXECUTOR_FAILED"),
         (launcher_receipt([]).replace("\n", "\r\n"), "DELEGATED_NO_DELIVERY"),
     )
+    #: A wrapper receipt `workflow_codex.py rebind` repairs: the executor delivered
+    #: and only its rollout binding failed, so the pipeline ended at its launcher.
+    BINDING_FAILURE = (
+        "CODEX-EXIT=0\nCODEX-MODEL=unavailable\nCODEX-EFFORT=unavailable\n"
+        'CODEX-USAGE={"type": "turn.completed", "usage": {}}\n'
+        'CODEX-DELIVERY=["a.txt"]\nWRAPPER-EXIT=1\nCODEX-FINAL-BEGIN\nfinished\n'
+        "ValueError: CODEX_RUNTIME_DISCONNECTED: app-server closed stdout\n"
+        "CODEX-FINAL-END\n"
+    )
+    #: The same receipt as `rebind` republishes it, its rollout bound.
+    REBOUND = (
+        "CODEX-EXIT=0\nCODEX-MODEL=gpt-6-luna\nCODEX-EFFORT=max\n"
+        'CODEX-USAGE={"type": "turn.completed", "usage": {}}\n'
+        'CODEX-DELIVERY=["a.txt"]\nWRAPPER-EXIT=0\nCODEX-FINAL-BEGIN\nfinished\n'
+        "CODEX-FINAL-END\n"
+    )
 
     def setUp(self) -> None:
         from tools.workflow_codex import STAGE_ROLES
@@ -2309,6 +2327,24 @@ class LauncherEndRetentionTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.directory = Path(scratch.name)
+
+    @staticmethod
+    def relayed(receipt: str) -> str:
+        """A published *receipt* as `workflow_codex.py wait` prints it, digest first."""
+
+        return f"CODEX-OUT-SHA256={hashlib.sha256(receipt.encode()).hexdigest()}\n{receipt}"
+
+    def publish(
+        self, run: SimpleNamespace, receipt: str, done: str | None = None
+    ) -> None:
+        """The run's wrapper `.out` holding *receipt*, and `.done` binding *done*."""
+
+        prefix = str(run.spec).removesuffix(".launch.json")
+        Path(prefix + ".out").write_text(receipt)
+        Path(prefix + ".done").write_text(
+            hashlib.sha256((receipt if done is None else done).encode()).hexdigest()
+            + "\n"
+        )
 
     def run_with(
         self, *returned: str, started: tuple[str, ...] = ()
@@ -2418,6 +2454,28 @@ class LauncherEndRetentionTests(unittest.TestCase):
 
     def written(self, run: SimpleNamespace) -> list[str]:
         return sorted(path.name for path in (run.run / "records").iterdir())
+
+    def assert_stage_due_reads_alike(
+        self, run: SimpleNamespace, result: dict[str, Any]
+    ) -> None:
+        """`not_run` and `owed` are what `stage_due` reads over the record kept."""
+
+        from tools.delegated_routing import stage_due
+
+        due = {
+            role: stage_due(run.record, str(run.spec), role) for role in self.roles[1:]
+        }
+        self.assertEqual(
+            (
+                [f"Agent 1/{role}" for role, reason in due.items() if reason is None],
+                [
+                    {"owner": f"Agent 1/{role}", "reason": reason}
+                    for role, reason in due.items()
+                    if reason is not None
+                ],
+            ),
+            ([row["owner"] for row in result["not_run"]], result.get("owed")),
+        )
 
     def test_every_end_at_the_launcher_keeps_both_records_and_lists_its_stages(
         self,
@@ -2579,6 +2637,120 @@ class LauncherEndRetentionTests(unittest.TestCase):
                     self.retain(run),
                 )
                 self.assertEqual([], self.written(run))
+
+    def test_a_rebind_owes_the_stages_a_reattached_launcher_ended_without(
+        self,
+    ) -> None:
+        # The reattach relayed the binding failure as `wait` printed it, which
+        # ended the pipeline; `rebind` then republishes the receipt delivering.
+        owed = [
+            {
+                "owner": f"Agent 1/{role}",
+                "reason": "the launcher return in codex-A.out did not end the "
+                "pipeline with DELEGATED_NO_DELIVERY, so the stage was due through fix",
+            }
+            for role in self.roles[1:]
+        ]
+        failed = [
+            {"owner": f"Agent 1/{role}", "reason": "DELEGATED_EXECUTOR_FAILED"}
+            for role in self.roles[1:]
+        ]
+        for published, not_run, due in (
+            (self.BINDING_FAILURE, failed, []),
+            (self.REBOUND, [], owed),
+        ):
+            with self.subTest(published=published):
+                run = self.run_with(
+                    "I will keep waiting", self.relayed(self.BINDING_FAILURE)
+                )
+                self.publish(run, published)
+                code, out, err = self.retain(run)
+                self.assertEqual((0, ""), (code, err))
+                result = json.loads(out)
+                self.assertEqual(
+                    (not_run, due), (result["not_run"], result.get("owed"))
+                )
+                self.assertEqual(
+                    [
+                        "executor.launcher.jsonl",
+                        "executor.launcher.meta.json",
+                        "writer.jsonl",
+                        "writer.meta.json",
+                    ],
+                    self.written(run),
+                )
+                self.assert_stage_due_reads_alike(run, result)
+
+    def test_a_rendered_resume_owes_the_stages_it_runs_through(self) -> None:
+        # After `rebind`, `workflow_codex.py resume --from-role integrator
+        # --through-role reviewer` renders this script beside the run.
+        for returned, reason in (
+            (
+                (self.relayed(self.BINDING_FAILURE),),
+                "the launcher return in executor.launcher.jsonl ended the pipeline "
+                "with DELEGATED_EXECUTOR_FAILED, but a resume of its run was "
+                "rendered through reviewer, so the stage was due",
+            ),
+            (
+                ("I will keep waiting", self.relayed(self.BINDING_FAILURE)),
+                "the launcher return in codex-A.out did not end the pipeline with "
+                "DELEGATED_NO_DELIVERY, so the stage was due through reviewer",
+            ),
+        ):
+            with self.subTest(attempts=len(returned)):
+                run = self.run_with(*returned)
+                self.publish(run, self.REBOUND)
+                (
+                    run.run / "codex-A.resume-integrator-through-reviewer.workflow.js"
+                ).write_text("// resumed\n")
+                code, out, err = self.retain(run)
+                self.assertEqual((0, ""), (code, err))
+                result = json.loads(out)
+                self.assertEqual(
+                    (
+                        [
+                            {
+                                "owner": "Agent 1/fix",
+                                "reason": "DELEGATED_EXECUTOR_FAILED",
+                            }
+                        ],
+                        [
+                            {"owner": f"Agent 1/{role}", "reason": reason}
+                            for role in ("integrator", "reviewer")
+                        ],
+                    ),
+                    (result["not_run"], result.get("owed")),
+                )
+                self.assertEqual(
+                    [
+                        "executor.launcher.jsonl",
+                        "executor.launcher.meta.json",
+                        "writer.jsonl",
+                        "writer.meta.json",
+                    ],
+                    self.written(run),
+                )
+                self.assert_stage_due_reads_alike(run, result)
+
+    def test_a_stage_nothing_shows_was_due_is_refused_and_nothing_is_written(
+        self,
+    ) -> None:
+        # `rebind` replaced `.out` and has not yet replaced the `.done` binding it.
+        run = self.run_with("I will keep waiting", self.relayed(self.BINDING_FAILURE))
+        self.publish(run, self.REBOUND, done=self.BINDING_FAILURE)
+        self.assertEqual(
+            (
+                2,
+                "",
+                "wave driver: WAVE_DRIVER_RETAIN: Agent 1/integrator has no "
+                "transcript, and nothing shows whether it was due after its launcher "
+                "returned DELEGATED_EXECUTOR_FAILED: the wrapper receipt codex-A.out "
+                "is unreadable: DELEGATED_RETURN_INCOMPLETE: completion digest "
+                "differs\n",
+            ),
+            self.retain(run),
+        )
+        self.assertEqual([], self.written(run))
 
 
 class RenderedGuideHeadingsTests(unittest.TestCase):
