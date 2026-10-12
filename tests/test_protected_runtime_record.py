@@ -3729,6 +3729,21 @@ class NativeEvidenceShapeTests(unittest.TestCase):
             str(raised.exception), "native evidence contains malformed JSON"
         )
 
+    def test_a_raw_line_separator_inside_a_string_stays_in_its_record(self) -> None:
+        from tools.protected_runtime_record import _records
+
+        rows = [
+            {"type": "user", "text": "split\u2028here\u2029too"},
+            {"type": "assistant"},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "record.jsonl"
+            path.write_text(
+                "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
+                encoding="utf-8",
+            )
+            self.assertEqual([dict(row) for row in _records(path)], rows)
+
 
 if __name__ == "__main__":
     unittest.main()

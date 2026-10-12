@@ -1834,7 +1834,9 @@ def _jsonl_rows(path: Path) -> list[dict[str, Any]]:
     try:
         return [
             row
-            for line in path.read_text(encoding="utf-8").splitlines()
+            # A JSONL record ends only at "\n"; str.splitlines() would also split
+            # on the U+2028 and U+2029 that JSON keeps raw inside strings.
+            for line in path.read_text(encoding="utf-8").split("\n")
             if line.strip()
             for row in [json.loads(line)]
             if isinstance(row, dict)

@@ -1212,7 +1212,9 @@ def _records(path: Path) -> list[Mapping[str, Any]]:
     if not isinstance(path, Path):
         raise ProtectedAdmissionError("native evidence must be read from a Path")
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        # A JSONL record ends only at "\n": JSON keeps U+2028 and U+2029 raw inside
+        # strings, and str.splitlines() would split a transcript line on them.
+        lines = path.read_text(encoding="utf-8").split("\n")
     except OSError as error:
         raise ProtectedAdmissionError(f"cannot read native evidence: {path}") from error
     result: list[Mapping[str, Any]] = []

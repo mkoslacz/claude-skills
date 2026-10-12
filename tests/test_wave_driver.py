@@ -3257,6 +3257,25 @@ class ReclaimWorktreesTests(StubToolkitFixture):
         )
 
 
+class JsonlRowSplittingTests(unittest.TestCase):
+    """A Workflow transcript line may hold a raw U+2028 or U+2029 inside a string."""
+
+    def test_a_raw_line_separator_inside_a_string_stays_in_its_row(self) -> None:
+        from tools.wave_driver import _jsonl_rows
+
+        rows = [
+            {"type": "user", "text": "split\u2028here\u2029too"},
+            {"type": "assistant"},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "agent.jsonl"
+            path.write_text(
+                "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
+                encoding="utf-8",
+            )
+            self.assertEqual(_jsonl_rows(path), rows)
+
+
 if __name__ == "__main__":  # pragma: no cover - direct invocation
     unittest.main()
 
