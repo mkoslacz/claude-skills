@@ -1821,6 +1821,18 @@ def stage_task(prompt: str, previous: str) -> str:
     )
 
 
+def launcher_receipt(
+    delivery: list[str], *, exit_code: str = "0", wrapper: str = "0"
+) -> str:
+    """A complete wrapper return a delegated launcher relays, digest line first."""
+
+    return (
+        f"CODEX-OUT-SHA256={'0' * 64}\nCODEX-EXIT={exit_code}\n"
+        f"WRAPPER-EXIT={wrapper}\nCODEX-DELIVERY={json.dumps(delivery)}\n"
+        "CODEX-FINAL-BEGIN\ndone\nCODEX-FINAL-END\n"
+    )
+
+
 class NativeRecordRetentionTests(GitFixture):
     """IMPL-10: retain Workflow transcripts by the exact generated prompt."""
 
@@ -2266,6 +2278,307 @@ class NativeRecordRetentionTests(GitFixture):
             str(refused.exception),
         )
         self.assertFalse(Path(second["record"]).exists())
+
+
+class LauncherEndRetentionTests(unittest.TestCase):
+    """IV-01: `retain` reads every end the generated pipeline makes at its launcher.
+
+    Agent 1 is a delegated pipeline whose launcher relayed a complete return, and
+    Agent 2 a native writer whose transcript completed.
+    """
+
+    NOT_COMPLETED = (
+        "CODEX-EXIT=NOT-COMPLETED\nWRAPPER-EXIT=NOT-COMPLETED\nCODEX-FINAL-BEGIN\n"
+        "wrapper process 7 ended without publishing codex-A.done\nCODEX-FINAL-END\n"
+    )
+    #: Every return the generated pipeline ends at its launcher on, with that end.
+    ENDS = (
+        (
+            launcher_receipt(["a.txt"], exit_code="1", wrapper="1"),
+            "DELEGATED_EXECUTOR_FAILED",
+        ),
+        (NOT_COMPLETED, "DELEGATED_EXECUTOR_FAILED"),
+        (launcher_receipt(["a.txt"], wrapper="1"), "DELEGATED_EXECUTOR_FAILED"),
+        (launcher_receipt([]).replace("\n", "\r\n"), "DELEGATED_NO_DELIVERY"),
+    )
+
+    def setUp(self) -> None:
+        from tools.workflow_codex import STAGE_ROLES
+
+        self.roles = STAGE_ROLES
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.directory = Path(scratch.name)
+
+    def run_with(
+        self, *returned: str, started: tuple[str, ...] = ()
+    ) -> SimpleNamespace:
+        """A fresh run whose launcher relayed each of *returned* in turn.
+
+        Every return after the first is a reattach, as `render_workflow` starts
+        one. Each `<role>[-n]` in *started*, and Agent 2's writer, left one
+        completed transcript.
+        """
+
+        from tools.workflow_codex import LAUNCHER_REATTACH_ATTEMPTS
+
+        case = self.directory / f"case-{len(list(self.directory.iterdir()))}"
+        run, workflow = case / "run", case / "workflow"
+        (run / "records").mkdir(parents=True)
+        workflow.mkdir()
+        spec = run / "codex-A.launch.json"
+        spec.write_text("{}")
+        prompts = {
+            role: f"Read {role}.md. Verify SHA-256 "
+            f"{hashlib.sha256(role.encode()).hexdigest()}; stop on mismatch."
+            for role in (*self.roles, "writer")
+        }
+        record = run / "records" / "executor.jsonl"
+        writer = run / "records" / "writer.jsonl"
+        (run / subject.LAUNCH_INPUT_NAME).write_text("{}")
+        (run / subject.CALLS_NAME).write_text(
+            json.dumps(
+                [
+                    {
+                        "agent": "Agent 1",
+                        "record": str(record),
+                        "workflow_executor": str(spec),
+                        "workflow_stages": [
+                            {"role": role, "prompt": prompts[role]}
+                            for role in self.roles
+                        ],
+                    },
+                    {
+                        "agent": "Agent 2",
+                        "record": str(writer),
+                        "arguments": {"prompt": prompts["writer"]},
+                    },
+                ]
+            )
+        )
+        sources: dict[str, Path] = {}
+
+        def transcript(identity: str, task: str, text: str) -> None:
+            path = workflow / f"agent-{identity}.jsonl"
+            path.write_text(
+                json.dumps({"type": "user", "message": {"content": harness_task(task)}})
+                + "\n"
+                + json.dumps(
+                    {
+                        "type": "assistant",
+                        "message": {
+                            "content": [{"type": "text", "text": text}],
+                            "stop_reason": "end_turn",
+                        },
+                    }
+                )
+                + "\n"
+            )
+            path.with_suffix(".meta.json").write_text(
+                json.dumps({"worktreePath": f"/fixture/{identity}"})
+            )
+            sources[identity] = path
+
+        previous = ""
+        for attempt, text in enumerate(returned, start=1):
+            if previous:
+                task = (
+                    f"Reattach {attempt} of {LAUNCHER_REATTACH_ATTEMPTS}: the previous "
+                    "launcher turn ended without CODEX-EXIT; follow the same brief, "
+                    "whose markers forbid a second launch.\n"
+                    + stage_task(prompts["launcher"], previous)
+                )
+            else:
+                task = prompts["launcher"]
+            transcript(f"launcher-{attempt}", task, text)
+            previous = text
+        for identity in started:
+            role = identity.partition("-")[0]
+            transcript(identity, stage_task(prompts[role], previous), "returned")
+        transcript("writer", prompts["writer"], "done")
+        (workflow / "journal.jsonl").write_text(
+            "".join(
+                json.dumps({"type": "result", "agentId": identity}) + "\n"
+                for identity in sources
+            )
+        )
+        return SimpleNamespace(
+            run=run, workflow=workflow, spec=spec, record=record, writer=writer
+        )
+
+    def retain(self, run: SimpleNamespace) -> tuple[int, str, str]:
+        return drive(
+            "retain",
+            run.run.name,
+            "--records-root",
+            str(run.run.parent),
+            "--workflow-dir",
+            str(run.workflow),
+        )
+
+    def written(self, run: SimpleNamespace) -> list[str]:
+        return sorted(path.name for path in (run.run / "records").iterdir())
+
+    def test_every_end_at_the_launcher_keeps_both_records_and_lists_its_stages(
+        self,
+    ) -> None:
+        from tools.delegated_routing import LAUNCHER_ROLE, stage_due, stage_record
+
+        for returned, end in self.ENDS:
+            with self.subTest(returned=returned):
+                run = self.run_with(returned)
+                code, out, err = self.retain(run)
+                self.assertEqual((0, ""), (code, err))
+                result = json.loads(out)
+                self.assertEqual(
+                    ["Agent 1/launcher", "Agent 2/writer"],
+                    [row["owner"] for row in result["retained"]],
+                )
+                self.assertEqual(
+                    [
+                        {"owner": f"Agent 1/{role}", "reason": end}
+                        for role in self.roles[1:]
+                    ],
+                    result["not_run"],
+                )
+                self.assertEqual(
+                    [
+                        "executor.launcher.jsonl",
+                        "executor.launcher.meta.json",
+                        "writer.jsonl",
+                        "writer.meta.json",
+                    ],
+                    self.written(run),
+                )
+                for target, source in (
+                    (stage_record(run.record, LAUNCHER_ROLE), "launcher-1"),
+                    (run.writer, "writer"),
+                ):
+                    origin = run.workflow / f"agent-{source}.jsonl"
+                    self.assertEqual(
+                        (
+                            origin.read_bytes(),
+                            origin.with_suffix(".meta.json").read_bytes(),
+                        ),
+                        (
+                            target.read_bytes(),
+                            target.with_suffix(".meta.json").read_bytes(),
+                        ),
+                    )
+                # Over the record `retain` wrote, with no resume rendered, the
+                # stages `stage_due` reads as never run are those it lists.
+                self.assertEqual(
+                    [row["owner"] for row in result["not_run"]],
+                    [
+                        f"Agent 1/{role}"
+                        for role in self.roles[1:]
+                        if stage_due(run.record, str(run.spec), role) is None
+                    ],
+                )
+
+    def test_a_later_stage_with_a_transcript_after_such_an_end_is_refused(
+        self,
+    ) -> None:
+        for returned, end in self.ENDS:
+            for role in self.roles[1:]:
+                with self.subTest(returned=returned, role=role):
+                    run = self.run_with(returned, started=(role,))
+                    self.assertEqual(
+                        (
+                            2,
+                            "",
+                            f"wave driver: WAVE_DRIVER_RETAIN: Agent 1/{role} has a "
+                            f"transcript after its launcher returned {end}\n",
+                        ),
+                        self.retain(run),
+                    )
+                    self.assertEqual([], self.written(run))
+
+    def test_a_delivering_or_incomplete_return_still_needs_every_later_stage(
+        self,
+    ) -> None:
+        brief = hashlib.sha256(b"integrator").hexdigest()
+        delivered = launcher_receipt(["a.txt"])
+        for returned, started, found in (
+            (delivered, (), 0),
+            (delivered, ("integrator-1", "integrator-2"), 2),
+            (launcher_receipt([]).replace("CODEX-EXIT=0\n", ""), (), 0),
+        ):
+            with self.subTest(returned=returned, started=started):
+                run = self.run_with(returned, started=started)
+                self.assertEqual(
+                    (
+                        2,
+                        "",
+                        "wave driver: WAVE_DRIVER_RETAIN: Agent 1/integrator needs "
+                        f"exactly one completed transcript for brief {brief}; "
+                        f"found {found}\n",
+                    ),
+                    self.retain(run),
+                )
+                self.assertEqual([], self.written(run))
+
+    def test_a_reattached_launcher_is_decided_by_its_last_attempt(self) -> None:
+        from tools.delegated_routing import stage_due
+
+        run = self.run_with("I will keep waiting", self.NOT_COMPLETED)
+        code, out, err = self.retain(run)
+        self.assertEqual((0, ""), (code, err))
+        result = json.loads(out)
+        self.assertEqual(
+            [
+                ("Agent 1/launcher", "agent-launcher-1.jsonl"),
+                ("Agent 2/writer", "agent-writer.jsonl"),
+            ],
+            [(row["owner"], Path(row["source"]).name) for row in result["retained"]],
+        )
+        self.assertEqual(
+            [
+                {"owner": f"Agent 1/{role}", "reason": "DELEGATED_EXECUTOR_FAILED"}
+                for role in self.roles[1:]
+            ],
+            result["not_run"],
+        )
+        self.assertEqual(
+            dict.fromkeys(self.roles[1:]),
+            {
+                role: stage_due(run.record, str(run.spec), role)
+                for role in self.roles[1:]
+            },
+        )
+
+    def test_two_launcher_transcripts_of_one_brief_are_refused_after_an_end(
+        self,
+    ) -> None:
+        # A copied first attempt is an ambiguous launcher match; a copied deciding
+        # attempt decides no end, so the later stages are still owed.
+        for copied, owner, found in (
+            ("launcher-1", "launcher", 2),
+            ("launcher-2", "integrator", 0),
+        ):
+            with self.subTest(copied=copied):
+                run = self.run_with("I will keep waiting", self.NOT_COMPLETED)
+                for suffix in (".jsonl", ".meta.json"):
+                    shutil.copyfile(
+                        run.workflow / f"agent-{copied}{suffix}",
+                        run.workflow / f"agent-{copied}-copy{suffix}",
+                    )
+                with (run.workflow / "journal.jsonl").open("a") as journal:
+                    journal.write(
+                        json.dumps({"type": "result", "agentId": f"{copied}-copy"})
+                        + "\n"
+                    )
+                self.assertEqual(
+                    (
+                        2,
+                        "",
+                        f"wave driver: WAVE_DRIVER_RETAIN: Agent 1/{owner} needs "
+                        "exactly one completed transcript for brief "
+                        f"{hashlib.sha256(owner.encode()).hexdigest()}; found {found}\n",
+                    ),
+                    self.retain(run),
+                )
+                self.assertEqual([], self.written(run))
 
 
 class RenderedGuideHeadingsTests(unittest.TestCase):

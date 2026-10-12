@@ -1635,7 +1635,10 @@ def stage_row(
 
     The table is append-only (`OP-33`): a row identical to the guide's latest is
     reported done, a forward move appends a row readers take as that guide's
-    latest, and a move back is refused naming the guide.
+    latest, and a move back is refused naming the guide. Once the latest row's
+    verification is done, a `done` implementation report no earlier row of the
+    guide named opens its next delivery round, whose verification starts again;
+    a report an earlier round recorded is refused.
     """
 
     for column, value in (
@@ -1660,17 +1663,33 @@ def stage_row(
         ) from error
     lines = stages.read_text(encoding="utf-8").splitlines()
     _, _, rows = _register_rows(lines, STAGE_HEADER, step="stage-row")
-    latest = next(
-        (
-            row
-            for _, row in reversed(rows)
-            if len(row) == len(cells) and row[0] == cells[0]
-        ),
-        None,
-    )
+    history = [row for _, row in rows if len(row) == len(cells) and row[0] == cells[0]]
+    latest = history[-1] if history else None
     moved = latest is not None and latest != list(cells)
     if latest is not None and moved:
+        prior = dict(zip(columns, latest, strict=True))
+        reports = ("impl", "impl-verify")
+        named = {
+            cell
+            for row in history
+            for column, cell in zip(columns, row, strict=True)
+            if column in reports and cell.startswith("done")
+        }
+        opens = (
+            "impl" in prior
+            and _stage_rank(prior.get("impl-verify", "")) == 2
+            and implementation.startswith("done")
+            and implementation not in named
+        )
+        recorded = named if opens else named - {prior.get(column) for column in reports}
         for column, old, new in zip(columns, latest, cells, strict=True):
+            if column in reports and new in recorded:
+                raise RoundCloseError(
+                    f"stage-row/{column}: `{guide}` recorded {new} in an earlier "
+                    "delivery round; a later round names its own reports"
+                )
+            if opens and column in reports:
+                continue
             before, after = _stage_rank(old), _stage_rank(new)
             if old != new and (before is None or after is None or after <= before):
                 raise RoundCloseError(

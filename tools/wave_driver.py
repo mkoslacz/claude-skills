@@ -32,6 +32,7 @@ the guide and the run's own launch input.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -1947,34 +1948,6 @@ def _workflow_transcript_complete(rows: Sequence[Mapping[str, Any]]) -> bool:
     )
 
 
-def _workflow_launcher_no_delivery(rows: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether the completed launcher return proves the pipeline ended at launch."""
-
-    if not rows or rows[-1].get("type") != "assistant":
-        return False
-    message = rows[-1].get("message")
-    if not isinstance(message, Mapping):
-        return False
-    returned = _workflow_text(message.get("content"))
-    header = returned.split("CODEX-FINAL-BEGIN\n", 1)[0]
-    exits = re.findall(r"^CODEX-EXIT=(.+)$", header, re.MULTILINE)
-    wrappers = re.findall(r"^WRAPPER-EXIT=(.+)$", header, re.MULTILINE)
-    digests = re.findall(r"^CODEX-OUT-SHA256=([0-9a-f]{64})$", header, re.MULTILINE)
-    delivery_rows = re.findall(r"^CODEX-DELIVERY=(.*)$", header, re.MULTILINE)
-    if (
-        exits != ["0"]
-        or wrappers != ["0"]
-        or len(digests) != 1
-        or len(delivery_rows) != 1
-    ):
-        return False
-    try:
-        delivery = json.loads(delivery_rows[0])
-    except json.JSONDecodeError:
-        return False
-    return isinstance(delivery, list) and not delivery
-
-
 #: A Workflow transcript: its path, bytes, `.meta.json` bytes and rows, and the
 #: attempt at each generated prompt its first prompt-carrying user record starts.
 _WorkflowTranscript = tuple[Path, bytes, bytes, list[dict[str, Any]], dict[str, int]]
@@ -2002,7 +1975,7 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
     if not isinstance(calls, list):
         raise WaveDriverError("WAVE_DRIVER_RETAIN: malformed launch artifacts")
 
-    from tools.delegated_routing import stage_record
+    from tools.delegated_routing import _launcher_end, _launcher_header, stage_record
 
     expected_by_call: list[tuple[str, list[tuple[str, Path, str]]]] = []
     for call in calls:
@@ -2158,27 +2131,32 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
             matches_for(launcher_prompt),
         )
         selected.append(launcher_match)
-        # The pipeline decides on its launcher's last attempt, a reattach included.
+        # The pipeline decides on its launcher's last attempt, a reattach included,
+        # with the launcher checks `stage_due` reads it by.
         attempts = attempts_at(launcher_prompt)
         last = max(attempt for attempt, _transcript in attempts)
         finals = [transcript for attempt, transcript in attempts if attempt == last]
-        no_delivery = len(finals) == 1 and _workflow_launcher_no_delivery(finals[0][3])
+        ended: str | None = None
+        if len(finals) == 1:
+            source, _raw, _meta, rows, _launched = finals[0]
+            header = _launcher_header(_workflow_text(rows[-1]["message"]["content"]))
+            # An incomplete return ends nothing: each later stage needs its match.
+            with contextlib.suppress(ValueError):
+                ended = _launcher_end(header, source.name)
         for role, target, prompt in stages:
             if role == "launcher":
                 continue
-            matches = matches_for(prompt)
-            candidate_exists = has_candidate(prompt)
-            if not candidate_exists and no_delivery:
-                not_run.append(
-                    {"owner": f"{agent}/{role}", "reason": "DELEGATED_NO_DELIVERY"}
+            if ended is None:
+                selected.append(
+                    retain_match(agent, role, target, prompt, matches_for(prompt))
                 )
-                continue
-            if no_delivery and candidate_exists:
+            elif has_candidate(prompt):
                 raise WaveDriverError(
                     f"WAVE_DRIVER_RETAIN: {agent}/{role} has a transcript after its "
-                    "launcher returned DELEGATED_NO_DELIVERY"
+                    f"launcher returned {ended}"
                 )
-            selected.append(retain_match(agent, role, target, prompt, matches))
+            else:
+                not_run.append({"owner": f"{agent}/{role}", "reason": ended})
 
     destinations = [
         destination

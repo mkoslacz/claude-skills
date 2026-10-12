@@ -1315,6 +1315,97 @@ class RoundCloseStageRowTests(unittest.TestCase):
                 )
                 self.assertEqual(before, self.stages.read_text(encoding="utf-8"))
 
+    #: A guide verified in its first delivery round, and the reports of its second.
+    I1, V1 = "done — `i1.md`", "done — `v1.md`"
+    I2, V2 = "done — `i2.md`", "done — `v2.md`"
+
+    def test_a_new_implementation_report_opens_the_guides_next_delivery_round(
+        self,
+    ) -> None:
+        guide = "docs/impl-guides/current.md"
+        # Another guide naming the same reports constrains nothing here.
+        succeeds(
+            self, *self.stage("docs/impl-guides/other.md", self.I2, self.V2, "**owed**")
+        )
+        succeeds(self, *self.stage(guide, self.I1, self.V1, "**owed**"))
+        for cells, state in (
+            ((self.I2, "**owed**", "**owed**"), "appended"),
+            ((self.I2, "**in flight**", "**owed**"), "appended"),
+            ((self.I2, self.V2, "**owed**"), "appended"),
+            ((self.I2, self.V2, "**owed**"), "done"),
+        ):
+            with self.subTest(cells=cells):
+                result = succeeds(self, *self.stage(guide, *cells))
+                self.assertEqual(state, result["stages"]["state"])
+                self.assertEqual(
+                    [f"`{guide}`", *cells],
+                    subject._last_row(self.stages, subject.STAGE_HEADER, step="test"),
+                )
+        rows = [
+            line
+            for line in self.stages.read_bytes().decode().splitlines()
+            if line.startswith(f"| `{guide}` |")
+        ]
+        self.assertEqual(4, len(rows), "round 1's row stays; round 2 appends three")
+
+    def test_a_new_round_never_reuses_the_verification_it_follows(self) -> None:
+        guide = "docs/impl-guides/current.md"
+        succeeds(self, *self.stage(guide, self.I1, self.V1, "**owed**"))
+        before = self.stages.read_bytes()
+        self.assertEqual(
+            f"round close blocked: stage-row/impl-verify: `{guide}` recorded {self.V1} "
+            "in an earlier delivery round; a later round names its own reports\n",
+            refuses(self, *self.stage(guide, self.I2, self.V1, "**owed**")),
+        )
+        self.assertEqual(before, self.stages.read_bytes())
+
+    def test_a_later_round_never_moves_back_or_reuses_an_earlier_rounds_report(
+        self,
+    ) -> None:
+        guide = "docs/impl-guides/current.md"
+        for cells in (
+            (self.I1, self.V1, "**owed**"),
+            (self.I2, "**owed**", "**owed**"),
+            (self.I2, self.V2, "**owed**"),
+        ):
+            succeeds(self, *self.stage(guide, *cells))
+        before = self.stages.read_bytes()
+        earlier = "in an earlier delivery round; a later round names its own reports\n"
+        for cells, refusal in (
+            (
+                (self.I2, "**in flight**", "**owed**"),
+                f"round close blocked: stage-row/impl-verify: `{guide}` is already "
+                f"{self.V2}; a stage moves only forward (owed, in flight, done), "
+                "never to **in flight**\n",
+            ),
+            (
+                (self.I1, "**owed**", "**owed**"),
+                f"round close blocked: stage-row/impl: `{guide}` recorded {self.I1} "
+                + earlier,
+            ),
+            (
+                (self.I2, self.V1, "**owed**"),
+                f"round close blocked: stage-row/impl-verify: `{guide}` recorded "
+                f"{self.V1} " + earlier,
+            ),
+        ):
+            with self.subTest(cells=cells):
+                self.assertEqual(refusal, refuses(self, *self.stage(guide, *cells)))
+                self.assertEqual(before, self.stages.read_bytes())
+
+    def test_an_outcome_review_never_moves_back_into_a_later_round(self) -> None:
+        guide = "docs/impl-guides/current.md"
+        reviewed = "done — `o1.md`"
+        succeeds(self, *self.stage(guide, self.I1, self.V1, reviewed))
+        before = self.stages.read_bytes()
+        self.assertEqual(
+            f"round close blocked: stage-row/outcome-review: `{guide}` is already "
+            f"{reviewed}; a stage moves only forward (owed, in flight, done), "
+            "never to **owed**\n",
+            refuses(self, *self.stage(guide, self.I2, "**owed**", "**owed**")),
+        )
+        self.assertEqual(before, self.stages.read_bytes())
+
 
 class RoundCloseReportTests(unittest.TestCase):
     """IMPL-1: the report is rendered from the shipped template, not from prose."""

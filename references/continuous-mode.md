@@ -210,10 +210,10 @@ Measured failure this is written against: in one unattended run `outcome-review`
 never ran once, and two of three delivered guides still owed their implementation report and their
 verification while the run reported progress.
 
-`round_close.py stage-row` appends each guide's stage state using the `impl`, `impl-verify`, and
-`outcome-review` columns. Their only status values are `**owed**`, `**in flight**`, or `done —`
-followed by an exact backticked report path. A changed status moves forward from owed to in flight to done.
-Repeating the latest row is idempotent, while moving a stage backward is refused.
+`round_close.py stage-row` appends a guide's `impl`, `impl-verify` and `outcome-review` states:
+`**owed**`, `**in flight**` or `done —` and an exact backticked report path. In one round a state
+moves only forward; repeating the latest row is idempotent. Once verified, a `done` implementation
+report no earlier row of the guide named opens its next delivery round; reuse is refused.
 
 ### R4 — A terminator that fires
 
