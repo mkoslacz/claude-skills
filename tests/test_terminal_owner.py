@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,13 @@ from tests.test_launch_preconditions import launch_fixture
 from tests import test_round_close as round_tests
 from tests.test_round_close import git
 from tests.test_round_close_outcome_resume import OutcomeResumeFixture
-from tools import codex_runtime, round_close, round_evidence, terminal_owner as subject
+from tools import (
+    codex_runtime,
+    context_packet,
+    round_close,
+    round_evidence,
+    terminal_owner as subject,
+)
 from tools.durable_projection import PROJECTION_FIELDS, project_artifact
 from tools.protected_runtime_record import canonical_json, validate_record_bytes
 from tools.report_preflight import _bind_cost_digest, bind_cost_receipt
@@ -324,9 +331,13 @@ class TerminalOwnerTests(unittest.TestCase):
         return result, SimpleNamespace(messages=messages)
 
     def claude_fixture(
-        self, *, delay=0, error=False, bootstrap=True, model_evidence=True
+        self, *, delay=0, error=False, bootstrap=True, model_evidence=True, reads=()
     ):
-        """An account-free CLI protocol fixture, never live Claude validation."""
+        """An account-free CLI protocol fixture, never live Claude validation.
+
+        Each ``reads`` template, ``{prefix}`` standing for the recorded read-source
+        command, runs for real and is returned as one more Bash call.
+        """
         metadata = json.loads(self.context.read_text())
         metadata.update(orchestrator_runtime="claude-code", execution_runtime="claude")
         metadata.pop("catalogue")
@@ -378,6 +389,12 @@ for number, command in enumerate(commands.values() if os.environ["TERMINAL_FIXTU
     tool = "bootstrap-" + str(number)
     rows.append({"type": "assistant", "cwd": str(root), "sessionId": session, "timestamp": "2099-01-01T00:00:01Z", "effort": value("--effort"), "message": {"model": value("--model"), "role": "assistant", "stop_reason": "tool_use", "content": [{"type": "tool_use", "name": "Bash", "id": tool, "input": {"command": command}}]}})
     rows.append({"type": "user", "cwd": str(root), "sessionId": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool, "content": checked.stdout, "is_error": False}]}, "toolUseResult": {"stdout": checked.stdout, "stderr": checked.stderr, "interrupted": False}})
+for number, template in enumerate(json.loads(os.environ["TERMINAL_FIXTURE_READS"])):
+    command = template.replace("{prefix}", envelope["envelope"].get("read_source_command", ""))
+    read = subprocess.run(shlex.split(command), capture_output=True, text=True)
+    tool = "read-" + str(number)
+    rows.append({"type": "assistant", "cwd": str(root), "sessionId": session, "timestamp": "2099-01-01T00:00:01Z", "effort": value("--effort"), "message": {"model": value("--model"), "role": "assistant", "stop_reason": "tool_use", "content": [{"type": "tool_use", "name": "Bash", "id": tool, "input": {"command": command}}]}})
+    rows.append({"type": "user", "cwd": str(root), "sessionId": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool, "content": read.stdout, "is_error": read.returncode != 0}]}, "toolUseResult": {"stdout": read.stdout, "stderr": read.stderr, "interrupted": False}})
 rows.append(final)
 native.parent.mkdir(parents=True, exist_ok=True)
 native.write_text("".join(json.dumps(row) + "\\n" for row in rows))
@@ -394,6 +411,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
                 "TERMINAL_FIXTURE_DELAY": str(delay),
                 "TERMINAL_FIXTURE_ERROR": "yes" if error else "no",
                 "TERMINAL_FIXTURE_BOOTSTRAP": "yes" if bootstrap else "no",
+                "TERMINAL_FIXTURE_READS": json.dumps(list(reads)),
                 "CLAUDECODE": "fixture-parent-must-not-be-inherited",
             },
         ).start()
@@ -2695,6 +2713,297 @@ class TerminalOwnerOperatorDecisionTests(unittest.TestCase):
                 result["round_bound"],
             ),
         )
+
+
+class TerminalOnDemandDispatchTests(unittest.TestCase):
+    """OP-01: the Claude terminal owner reads its bound originals on demand.
+
+    A long cycle's originals overflow one native session, so the owner fetches each
+    through ``context_packet.py read-source``. The transport is the account-free
+    fixture of ``TerminalOwnerTests``, never a live owner.
+    """
+
+    admission_record = TerminalOwnerTests.admission_record
+    bind_context = TerminalOwnerTests.bind_context
+    dispatch = TerminalOwnerTests.dispatch
+    codex_fixture = TerminalOwnerTests.codex_fixture
+    claude_fixture = TerminalOwnerTests.claude_fixture
+    fixture_gate = TerminalOwnerTests.fixture_gate
+    setUp = TerminalOwnerTests.setUp
+
+    SOURCE = "docs/audits/source.md"
+
+    def launch_claude(self, *, reads=()):
+        self.claude_fixture(reads=reads)
+        self.real_step = round_close.run_step
+        with patch.object(round_close, "run_step", side_effect=self.fixture_gate):
+            return subject.launch(self.context)
+
+    def launched(self):
+        """The retained context, its one recorded call and the native rows."""
+        metadata = json.loads(self.context.read_text())
+        call = json.loads((self.records / "calls.json").read_text())[0]
+        native = Path(call["launcher"]["native_path"]).read_text().splitlines()
+        return metadata, call, [json.loads(line) for line in native]
+
+    @staticmethod
+    def bash_rules(call):
+        argv = call["launcher"]["argv"]
+        rules = argv[argv.index("--allowedTools") + 1 : argv.index("--settings")]
+        return [rule.removeprefix("Bash(").removesuffix(")") for rule in rules]
+
+    @staticmethod
+    def with_read(rows, command, **flags):
+        """The native rows with one more Bash call before the final answer."""
+        read = {
+            "type": "assistant",
+            "message": {
+                "role": "assistant",
+                "stop_reason": "tool_use",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "name": "Bash",
+                        "id": "read-0",
+                        "input": {"command": command, **flags},
+                    }
+                ],
+            },
+        }
+        return [*rows[:-1], read, rows[-1]]
+
+    def test_the_terminal_dispatch_is_the_on_demand_request(self):
+        # The launch binds its payload while HEAD is still the admitted base; the
+        # collected output then advances HEAD, so the real recomputation is recorded.
+        recomputed = []
+        real = context_packet.validate_protected_payload
+
+        def recording(request, payload, binding):
+            bound = real(request, payload, binding)
+            recomputed.append((request["schema"], payload, bound))
+            return bound
+
+        with patch.object(
+            context_packet, "validate_protected_payload", side_effect=recording
+        ):
+            self.launch_claude()
+        request = json.loads(self.context.read_text())["protected_dispatch"]
+        on_demand = context_packet.PROTECTED_ON_DEMAND_REQUEST_SCHEMA
+        self.assertEqual(on_demand, request["schema"])
+        binding = json.loads(self.context.with_suffix(".binding.json").read_text())
+        payload = self.context.with_suffix(".prompt.txt").read_bytes()
+        self.assertEqual([(on_demand, payload, binding)], recomputed)
+        self.assertEqual(
+            request["source_paths"], [row["path"] for row in binding["source_tuple"]]
+        )
+        self.assertNotEqual(
+            subject.BOOTSTRAP_GUIDANCE, subject.ON_DEMAND_BOOTSTRAP_GUIDANCE
+        )
+        self.assertEqual(
+            subject.ON_DEMAND_BOOTSTRAP_GUIDANCE,
+            request["envelope"]["bootstrap_guidance"],
+        )
+
+    def test_the_claude_owner_may_run_read_source_for_its_bound_originals(self):
+        self.launch_claude()
+        metadata, call, _ = self.launched()
+        request = metadata["protected_dispatch"]
+        grants = [rule for rule in self.bash_rules(call) if "read-source" in rule]
+        self.assertEqual(2 * len(request["source_paths"]), len(grants))
+        command = request["envelope"]["read_source_command"]
+        binding = self.context.with_suffix(".binding.json")
+        self.assertEqual(
+            [
+                "--context",
+                str(self.context.resolve()),
+                "--payload-binding",
+                str(binding.resolve()),
+            ],
+            shlex.split(command)[-4:],
+        )
+        self.assertEqual(
+            [
+                rule
+                for path in request["source_paths"]
+                for rule in (
+                    f"{command} --source {path}",
+                    f"{command} --source {path} --selector *",
+                )
+            ],
+            grants,
+        )
+
+    def test_a_read_source_naming_another_context_binding_or_source_is_refused(self):
+        self.launch_claude()
+        metadata, call, rows = self.launched()
+        binding = call["dispatch_payload_binding"]
+        command = metadata["protected_dispatch"]["envelope"]["read_source_command"]
+        context = str(self.context.resolve())
+        bound = str(self.context.with_suffix(".binding.json").resolve())
+        other = str(self.records / "other")
+        for name, tail in (
+            ("whole original", f" --source {self.SOURCE}"),
+            ("ID selector", f" --source {self.SOURCE} --selector OP-01"),
+            ("heading selector", f" --source {self.SOURCE} --selector '## Findings'"),
+            ("quoted apostrophe", f' --source {self.SOURCE} --selector "## Owner\'s"'),
+        ):
+            with self.subTest(admitted=name):
+                subject._validate_bootstrap(
+                    self.with_read(rows, command + tail), metadata, binding
+                )
+        for name, refused in (
+            (
+                "another launch context",
+                command.replace(context, other + "/context.json")
+                + f" --source {self.SOURCE}",
+            ),
+            (
+                "another payload binding",
+                command.replace(bound, other + "/binding.json")
+                + f" --source {self.SOURCE}",
+            ),
+            ("an unbound source", f"{command} --source docs/audits/not-bound.md"),
+            ("a path outside the root", f"{command} --source ../{self.SOURCE}"),
+            ("no source", command),
+            ("a second context", f"{command} --source {self.SOURCE} --context {other}"),
+            (
+                "a command after the selector",
+                f"{command} --source {self.SOURCE} --selector 'OP-01'; touch forbidden",
+            ),
+            (
+                "a substitution in the selector",
+                f'{command} --source {self.SOURCE} --selector "$(touch forbidden)"',
+            ),
+            (
+                "a chained command",
+                f"{command} --source {self.SOURCE} && touch forbidden",
+            ),
+        ):
+            with (
+                self.subTest(refused=name),
+                self.assertRaisesRegex(ValueError, "exceeded the read-only bootstrap"),
+            ):
+                subject._validate_bootstrap(
+                    self.with_read(rows, refused), metadata, binding
+                )
+        for flag in ("dangerouslyDisableSandbox", "run_in_background"):
+            with (
+                self.subTest(refused=flag),
+                self.assertRaisesRegex(ValueError, "exceeded the read-only bootstrap"),
+            ):
+                subject._validate_bootstrap(
+                    self.with_read(
+                        rows, f"{command} --source {self.SOURCE}", **{flag: True}
+                    ),
+                    metadata,
+                    binding,
+                )
+
+    def test_a_bound_read_source_cannot_stand_in_for_the_bootstrap_checks(self):
+        self.launch_claude()
+        metadata, call, rows = self.launched()
+        command = metadata["protected_dispatch"]["envelope"]["read_source_command"]
+        only_reads = self.with_read(
+            [rows[0], rows[-1]], f"{command} --source {self.SOURCE}"
+        )
+        with self.assertRaisesRegex(
+            ValueError, "lacks successful protocol/source hash"
+        ):
+            subject._validate_bootstrap(
+                only_reads, metadata, call["dispatch_payload_binding"]
+            )
+
+    def test_a_native_return_with_bound_read_source_calls_passes_collection(self):
+        reads = (
+            "{prefix} --source " + self.SOURCE + " --selector '## Findings'",
+            "{prefix} --source docs/impl-guides/first-guide-goal.md",
+            "{prefix} --source " + self.SOURCE + ' --selector "## Handoff"',
+        )
+        result = self.launch_claude(reads=reads)
+        self.assertEqual(result, subject.collect(self.context))
+        self.assertTrue(self.output.exists())
+        metadata, call, rows = self.launched()
+        command = metadata["protected_dispatch"]["envelope"]["read_source_command"]
+        rules = self.bash_rules(call)
+        for template in reads:
+            run = template.replace("{prefix}", command)
+            self.assertTrue(
+                run in rules
+                or any(
+                    rule.endswith(" --selector *") and run.startswith(rule[:-1])
+                    for rule in rules
+                ),
+                run,
+            )
+        returned = {
+            block["tool_use_id"]: block
+            for row in rows
+            if isinstance(row["message"]["content"], list)
+            for block in row["message"]["content"]
+            if block["type"] == "tool_result"
+        }
+        readings = [
+            (
+                returned[f"read-{number}"]["is_error"],
+                json.loads(returned[f"read-{number}"]["content"].splitlines()[0])[
+                    "decision"
+                ],
+            )
+            for number in range(len(reads))
+        ]
+        self.assertEqual(
+            [
+                (False, "selected-original"),
+                (False, "full-read"),
+                (False, "selected-original"),
+            ],
+            readings,
+        )
+
+    def test_an_unbound_read_source_call_in_the_native_return_cannot_publish(self):
+        with self.assertRaisesRegex(ValueError, "exceeded the read-only bootstrap"):
+            self.launch_claude(reads=("{prefix} --source docs/audits/not-bound.md",))
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.head, git(self.root, "rev-parse", "HEAD"))
+
+    def test_a_dispatch_without_its_read_source_grant_is_refused_at_collection(self):
+        self.launch_claude()
+        metadata = json.loads(self.context.read_text())
+        del metadata["protected_dispatch"]["envelope"]["read_source_command"]
+        self.context.write_text(json.dumps(metadata))
+        with self.assertRaisesRegex(ValueError, "read-source grant"):
+            subject.collect(self.context)
+
+    def test_a_retained_complete_reads_claude_context_stays_valid(self):
+        self.launch_claude()
+        metadata, call, rows = self.launched()
+        command = metadata["protected_dispatch"]["envelope"]["read_source_command"]
+        legacy = json.loads(json.dumps(metadata))
+        request = legacy["protected_dispatch"]
+        machine, summary = subject._subject(legacy)
+        request["schema"] = context_packet.PROTECTED_REQUEST_SCHEMA
+        request["instruction"] = subject.instruction(
+            machine,
+            summary.get("operator_gate_evidence"),
+            summary.get("outcome_accounting"),
+        )
+        del request["envelope"]["read_source_command"]
+        request["envelope"]["bootstrap_guidance"] = subject.BOOTSTRAP_GUIDANCE
+        subject.validate_context(legacy)
+        binding = call["dispatch_payload_binding"]
+        subject._validate_bootstrap(rows, legacy, binding)
+        with self.assertRaisesRegex(ValueError, "exceeded the read-only bootstrap"):
+            subject._validate_bootstrap(
+                self.with_read(rows, f"{command} --source {self.SOURCE}"),
+                legacy,
+                binding,
+            )
+
+    def test_the_codex_terminal_keeps_the_complete_reads_dispatch(self):
+        self.dispatch()
+        request = json.loads(self.context.read_text())["protected_dispatch"]
+        self.assertEqual(context_packet.PROTECTED_REQUEST_SCHEMA, request["schema"])
+        self.assertIsNone(request["envelope"].get("read_source_command"))
 
 
 if __name__ == "__main__":

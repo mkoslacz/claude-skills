@@ -22,6 +22,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+import markdown_it
+
 from tools import (
     claude_models,
     context_packet,
@@ -56,6 +58,16 @@ BOOTSTRAP_GUIDANCE = (
     "capability, tool error or mismatch requires an explanatory refusal. A tool_result "
     "marked is_error is a failed check even when stdout contains the expected hashes: "
     "a runtime bookkeeping failure is an environment refusal, not a product verdict."
+)
+# The on-demand dispatch swaps only the originals clause: a long cycle's bound
+# originals do not fit one native session when each is read in full.
+ON_DEMAND_BOOTSTRAP_GUIDANCE = BOOTSTRAP_GUIDANCE.replace(
+    "Read the canonical protocol and originals in full with Read. ",
+    "Read the canonical protocol in full with Read. Read each bound original you need "
+    "through the recorded read_source_command, as one separate Bash call that appends "
+    "--source <bound path> and, for one section, --selector <finding or card ID, or "
+    "the exact heading line in single quotes>; omit --selector for the whole original, "
+    "and use Read for an original whose Bash output is truncated. ",
 )
 
 # The first exec of a newly written `claude` binary waits for macOS's first-launch
@@ -622,24 +634,35 @@ def validate_context(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         raise ValueError(
             "terminal owner: protected source inventory differs from replay"
         )
+    on_demand = (
+        request.get("schema") == context_packet.PROTECTED_ON_DEMAND_REQUEST_SCHEMA
+    )
     if request["instruction"] != instruction(
         machine,
         summary.get("operator_gate_evidence"),
         summary.get("outcome_accounting"),
+        on_demand=on_demand,
     ):
         raise ValueError(
             "terminal owner: instruction differs from the driver-owned task"
         )
     if request["expected_base"] != spec["expected_base"]:
         raise ValueError("terminal owner: admission HEAD differs from dispatch")
-    if round_evidence.registered_runtime(
-        metadata["execution_runtime"]
-    ).runtime_family == "claude" and (
+    claude = (
+        round_evidence.registered_runtime(metadata["execution_runtime"]).runtime_family
+        == "claude"
+    )
+    if claude and (
         request["envelope"].get("read_only_bootstrap") != _bootstrap_commands(request)
-        or request["envelope"].get("bootstrap_guidance") != BOOTSTRAP_GUIDANCE
+        or request["envelope"].get("bootstrap_guidance")
+        != (ON_DEMAND_BOOTSTRAP_GUIDANCE if on_demand else BOOTSTRAP_GUIDANCE)
     ):
         raise ValueError(
             "terminal owner: Claude bootstrap capabilities differ from dispatch"
+        )
+    if claude and (_read_source_grant(request) is not None) != on_demand:
+        raise ValueError(
+            "terminal owner: read-source grant differs from the dispatch schema"
         )
     round_evidence.admit_capability(
         metadata.get("execution_runtime"),
@@ -795,11 +818,19 @@ def instruction(
     machine: Any,
     gate: dict[str, Any] | None = None,
     accounting: dict[str, Any] | None = None,
+    on_demand: bool = False,
 ) -> str:
     return (
         "Act as the independent final review-cycle terminal owner. Perform this assessment yourself; "
-        "do not spawn, delegate to, or consult child agents. Read all bound originals; "
-        "check the phase snapshot, report provenance, every business criterion, global gates, "
+        "do not spawn, delegate to, or consult child agents. "
+        + (
+            "Read the bound originals you need through the recorded read_source_command, "
+            "selecting sections or refs where they suffice and the whole original when "
+            "context is uncertain; "
+            if on_demand
+            else "Read all bound originals; "
+        )
+        + "check the phase snapshot, report provenance, every business criterion, global gates, "
         "remaining target refs and costs. No product edits, report edits, new attempt, approvals, "
         "or lifecycle closure. BOUND is blocked, never product success. Return only JSON with "
         f"schema={RESULT!r}, state={machine.phase.value!r}, assessment as one non-empty STRING "
@@ -998,6 +1029,21 @@ def _launched_pair_allowed(
     )
 
 
+_RULE_METACHARACTERS = "\n\r*?[]()"
+_GIT_ENVIRONMENT = (
+    "GIT_CONFIG_NOSYSTEM=1",
+    "GIT_ATTR_NOSYSTEM=1",
+    "GIT_CONFIG_GLOBAL=/dev/null",
+)
+
+
+def _read_only_git() -> str:
+    # The macOS /usr/bin/git shim can try to populate xcrun caches before Git
+    # starts. Use the installed toolchain binary directly in the read-only child.
+    direct_git = Path("/Library/Developer/CommandLineTools/usr/bin/git")
+    return str(direct_git) if direct_git.is_file() else "/usr/bin/git"
+
+
 def _bootstrap_commands(request: dict[str, Any]) -> dict[str, str]:
     root = Path(request["root"])
     protocol = Path(request["toolkit_root"]) / context_packet.PROTOCOL_PATH
@@ -1010,20 +1056,15 @@ def _bootstrap_commands(request: dict[str, Any]) -> dict[str, str]:
         paths.extend(
             root / gate[key]["path"] for key in ("authorization", "measurement")
         )
-    if any(any(char in str(path) for char in "\n\r*?[]()") for path in paths):
+    if any(any(char in str(path) for char in _RULE_METACHARACTERS) for path in paths):
         raise ValueError(
             "terminal owner: bootstrap path contains permission-rule metacharacters"
         )
-    # The macOS /usr/bin/git shim can try to populate xcrun caches before Git
-    # starts. Use the installed toolchain binary directly in the read-only child.
-    direct_git = Path("/Library/Developer/CommandLineTools/usr/bin/git")
     git_command = shlex.join(
         [
             "/usr/bin/env",
-            "GIT_CONFIG_NOSYSTEM=1",
-            "GIT_ATTR_NOSYSTEM=1",
-            "GIT_CONFIG_GLOBAL=/dev/null",
-            str(direct_git) if direct_git.is_file() else "/usr/bin/git",
+            *_GIT_ENVIRONMENT,
+            _read_only_git(),
             "--no-optional-locks",
             "-c",
             "core.hooksPath=/dev/null",
@@ -1040,6 +1081,114 @@ def _bootstrap_commands(request: dict[str, Any]) -> dict[str, str]:
         "head": git_command + " rev-parse HEAD",
         "clean": git_command + " status --porcelain --untracked-files=all",
     }
+
+
+# A selector is a finding or card ID, or one exact heading line quoted so the shell
+# expands nothing; `read_source` recomputes the selection and refuses any other.
+_SELECTOR = re.compile(
+    r"[A-Za-z0-9_.:-]+"
+    r"|'[^'\n\r]*'"
+    r'|"[^"$`\\!\n\r]*"'
+)
+
+
+def _read_source_tokens(
+    python: str, site: str, git_dir: str, script: str, context: str, binding: str
+) -> list[str]:
+    return [
+        "/usr/bin/env",
+        f"PATH={git_dir}",
+        f"PYTHONPATH={site}",
+        "PYTHONDONTWRITEBYTECODE=1",
+        *_GIT_ENVIRONMENT,
+        python,
+        script,
+        "read-source",
+        "--context",
+        context,
+        "--payload-binding",
+        binding,
+    ]
+
+
+def _read_source_command(request: dict[str, Any], context: Path) -> str:
+    """The one invocation a launch grants its owner for reading bound originals.
+
+    It names this launch's own context and payload binding; the owner appends only
+    a bound `--source` and an optional `--selector`.
+    """
+    command = shlex.join(
+        _read_source_tokens(
+            round_close._python(),
+            str(Path(markdown_it.__file__).resolve().parent.parent),
+            str(Path(_read_only_git()).parent),
+            str(Path(request["toolkit_root"]) / "tools/context_packet.py"),
+            str(context.resolve()),
+            str(context.with_suffix(".binding.json").resolve()),
+        )
+    )
+    if any(char in command for char in _RULE_METACHARACTERS):
+        raise ValueError(
+            "terminal owner: read-source path contains permission-rule metacharacters"
+        )
+    return command
+
+
+def _read_source_grant(request: dict[str, Any]) -> tuple[str, list[str]] | None:
+    """The recorded read-source invocation and the host paths it reads, or None.
+
+    The invocation is re-rendered from its own parts, so an added environment
+    variable, a chained command or another script never validates.
+    """
+    grant = request["envelope"].get("read_source_command")
+    if grant is None:
+        return None
+    try:
+        tokens = shlex.split(grant) if isinstance(grant, str) else []
+    except ValueError:
+        tokens = []
+    if len(tokens) == 14:
+        python, script, context, binding = tokens[7], tokens[8], tokens[11], tokens[13]
+        git_dir = tokens[1].removeprefix("PATH=")
+        site = tokens[2].removeprefix("PYTHONPATH=")
+        reads = [str(Path(python).parent.parent), site, script, context, binding]
+        if (
+            all(
+                Path(path).is_absolute() and len(Path(path).parts) > 1
+                for path in (python, git_dir, *reads)
+            )
+            and script == str(Path(request["toolkit_root"]) / "tools/context_packet.py")
+            and shlex.join(
+                _read_source_tokens(python, site, git_dir, script, context, binding)
+            )
+            == grant
+            and not any(char in grant for char in _RULE_METACHARACTERS)
+        ):
+            return grant, reads
+    raise ValueError("terminal owner: malformed read-source grant")
+
+
+def _read_source_commands(request: dict[str, Any]) -> list[str]:
+    """The granted read of each bound original in full, before any selector."""
+    grant = _read_source_grant(request)
+    if grant is None:
+        return []
+    return [
+        f"{grant[0]} --source {shlex.quote(path)}" for path in request["source_paths"]
+    ]
+
+
+def _bound_read_source(command: Any, request: dict[str, Any]) -> bool:
+    """Whether a native Bash command is a granted read, exactly and with no chaining."""
+    return isinstance(command, str) and any(
+        command == read
+        or (
+            command.startswith(f"{read} --selector ")
+            and _SELECTOR.fullmatch(command.removeprefix(f"{read} --selector "))
+            is not None
+        )
+        for read in _read_source_commands(request)
+    )
 
 
 def _check_claude_runtime_scratch(scratch: Path) -> None:
@@ -1088,6 +1237,7 @@ def _claude_sandbox_settings(request: dict[str, Any]) -> dict[str, Any]:
         )
         for option in ("--absolute-git-dir", "--git-common-dir")
     ]
+    grant = _read_source_grant(request)
     return {
         # --restricted already fences Read/Glob/Grep. The redundant
         # blockReadsOutsideWorkingDirectories flag hangs CLI 2.1.280 startup
@@ -1139,6 +1289,7 @@ def _claude_sandbox_settings(request: dict[str, Any]) -> dict[str, Any]:
                             "/dev/stdin",
                             "/dev/stdout",
                             "/dev/stderr",
+                            *(grant[1] if grant else []),
                         ]
                     )
                 ),
@@ -1178,6 +1329,11 @@ def _claude_argv(
         str(Path(request["toolkit_root"]) / "references"),
         "--allowedTools",
         *[f"Bash({command})" for command in commands.values()],
+        *[
+            f"Bash({read}{selector})"
+            for read in _read_source_commands(request)
+            for selector in ("", " --selector *")
+        ],
         "--settings",
         json.dumps(_claude_sandbox_settings(request), sort_keys=True),
         "--permission-mode",
@@ -1224,15 +1380,17 @@ def _validate_bootstrap(
                 continue
             arguments = block.get("input", {})
             command = arguments.get("command")
+            bootstrap = command in commands.values()
             if (
-                command not in commands.values()
+                not (bootstrap or _bound_read_source(command, request))
                 or arguments.get("dangerouslyDisableSandbox")
                 or arguments.get("run_in_background")
             ):
                 raise ValueError(
                     "terminal owner: native Bash exceeded the read-only bootstrap grant"
                 )
-            uses[block["id"]] = command
+            if bootstrap:
+                uses[block["id"]] = command
     completed = set()
     for row in rows:
         if row.get("type") != "user" or not isinstance(
@@ -1655,8 +1813,18 @@ def launch(
         raise ValueError("terminal owner: Claude Code runtime is unavailable")
     model, effort = _resolved_pair(metadata, machine)
     source_paths = _source_paths(root, machine, summary, spec)
+    # A Claude owner reads its bound originals on demand: a long cycle's originals
+    # do not fit one native session read in full. The Codex transport keeps v1.
+    claude = (
+        round_evidence.registered_runtime(metadata["execution_runtime"]).runtime_family
+        == "claude"
+    )
     metadata["protected_dispatch"] = {
-        "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
+        "schema": (
+            context_packet.PROTECTED_ON_DEMAND_REQUEST_SCHEMA
+            if claude
+            else context_packet.PROTECTED_REQUEST_SCHEMA
+        ),
         "root": str(root),
         "toolkit_root": str(round_close.TOOLKIT_ROOT),
         "expected_base": head,
@@ -1665,6 +1833,7 @@ def launch(
             machine,
             summary.get("operator_gate_evidence"),
             summary.get("outcome_accounting"),
+            on_demand=claude,
         ),
         "envelope": {
             "task_class": "verification",
@@ -1692,10 +1861,7 @@ def launch(
         ]
     if recovery is not None:
         metadata["protected_dispatch"]["envelope"]["terminal_recovery"] = recovery
-    if (
-        round_evidence.registered_runtime(metadata["execution_runtime"]).runtime_family
-        == "claude"
-    ):
+    if claude:
         metadata["protected_dispatch"]["envelope"]["runtime_scratch"] = str(
             _new_claude_runtime_scratch()
         )
@@ -1703,7 +1869,10 @@ def launch(
             _bootstrap_commands(metadata["protected_dispatch"])
         )
         metadata["protected_dispatch"]["envelope"]["bootstrap_guidance"] = (
-            BOOTSTRAP_GUIDANCE
+            ON_DEMAND_BOOTSTRAP_GUIDANCE
+        )
+        metadata["protected_dispatch"]["envelope"]["read_source_command"] = (
+            _read_source_command(metadata["protected_dispatch"], context)
         )
     validate_context(metadata)
     # This is the caller's retained launch context, never a second lifecycle store.
@@ -1717,10 +1886,7 @@ def launch(
     round_close._write_exclusive(
         binding_path, round_close.canonical_json(binding), step="terminal/binding"
     )
-    if (
-        round_evidence.registered_runtime(metadata["execution_runtime"]).runtime_family
-        == "claude"
-    ):
+    if claude:
         if socket is not None:
             raise ValueError("terminal owner: Claude CLI takes no Codex socket")
         _launch_claude(context, metadata, payload, binding, timeout)
