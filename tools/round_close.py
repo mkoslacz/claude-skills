@@ -3191,15 +3191,11 @@ def _replay_outcome_group(
             f"resume: a {machine.terminal_reason} stop cannot consume closing outcomes"
         )
     named = history.named
-    for path, text in _head_texts(
-        root,
-        ("docs/audits/outcome-review*.md", "docs/plumbrule/audits/outcome-review*.md"),
+    for path, text in _committed_closing_outcomes(
+        root, machine.pointers.verification_chain_head
     ).items():
         if (
-            _unquoted(_field(text, "Mode")) == "closing"
-            and canonical_ref(_unquoted(_field(text, "Closing report")) or "")
-            == machine.pointers.verification_chain_head
-            and canonical_ref(_unquoted(_field(text, "Source report")) or "")
+            canonical_ref(_unquoted(_field(text, "Source report")) or "")
             in {ref.rpartition("#")[0] for ref in machine.terminal_target_lineage}
             and canonical_ref(path) not in named
         ):
@@ -3219,9 +3215,7 @@ def _replay_outcome_group(
         raise RoundCloseError(
             "resume/outcome: closing verification admission is missing"
         )
-    history.used_owners.add(
-        json.loads(payload)["direct_launch_receipt"]["no_history_run_id"]
-    )
+    history.used_owners.update(report_preflight.launch_identities(payload).values())
     used_owners = history.used_owners
     consumed, done = history.consumed, history.done
     previous_commit = history.previous_commit
@@ -3354,17 +3348,12 @@ def _replay_outcome_group(
             raise RoundCloseError(
                 "resume/outcome: protected independent admission is missing or invalid"
             )
-        receipt = json.loads(payload)["direct_launch_receipt"]
-        owner = receipt["no_history_run_id"]
-        if (
-            owner in used_owners
-            or owner != receipt["execution_owner"]
-            or owner != receipt["verdict_owner"]
-        ):
+        identities = report_preflight.launch_identities(payload)
+        if report_preflight.unfresh_launch_identities(identities, used_owners):
             raise RoundCloseError(
                 "resume/outcome: outcome needs a fresh independent owner"
             )
-        used_owners.add(owner)
+        used_owners.update(identities.values())
         machine.finish_outcome(
             outcome_report=canonical_ref(physical),
             emitted_effect_refs=emitted,
@@ -3373,6 +3362,68 @@ def _replay_outcome_group(
         )
         consumed.update(emitted)
         done.append(physical)
+
+
+def _committed_closing_outcomes(root: Path, closing_head: str) -> dict[str, str]:
+    """Committed closing outcome reports measuring ``closing_head``, by path.
+
+    The one reader of "which closing outcomes already exist at this head": the
+    replay's omitted-report refusal and the draft owner check both consume it.
+    """
+    return {
+        path: text
+        for path, text in _head_texts(root, OUTCOME_REPORT_PATTERNS).items()
+        if _unquoted(_field(text, "Mode")) == "closing"
+        and canonical_ref(_unquoted(_field(text, "Closing report")) or "")
+        == closing_head
+    }
+
+
+def closing_outcome_owner_errors(
+    root: Path, text: str, payload: str, artifact_path: str
+) -> list[str]:
+    """Owner freshness of an editable closing outcome, by the replay's own rule.
+
+    The replay refuses a closing outcome whose `no_history_run_id`,
+    `execution_owner` or `verdict_owner` is blank or already used by its closing
+    verification or by another closing outcome of that head, but only after the
+    report is committed and immutable. This reads the same committed identities
+    through `report_preflight.unfresh_launch_identities` while the draft can
+    still change. Any other mode has no closing head and is not judged here; a
+    head or admission that cannot be read is an error, never a pass.
+    """
+    root = root.resolve()
+    try:
+        if _unquoted(_package_field(text, "Mode")) != "closing":
+            return []
+        closing = _unquoted(_package_field(text, "Closing report"))
+        if closing is None:
+            return []
+        head = canonical_ref(closing)
+        _, verification = _committed_text(root, head)
+        verifier, defects = report_preflight.admission_payload(verification)
+        if verifier is None or defects:
+            raise RoundCloseError("closing verification admission is missing")
+        holders: dict[str, str] = {}
+        for identity in report_preflight.launch_identities(verifier).values():
+            holders.setdefault(identity, f"closing verification {head}")
+        own = canonical_ref(artifact_path)
+        for path, outcome in _committed_closing_outcomes(root, head).items():
+            if canonical_ref(path) == own:
+                continue
+            measured, _ = report_preflight.admission_payload(outcome)
+            for identity in report_preflight.launch_identities(measured or "").values():
+                holders.setdefault(identity, f"closing outcome {path}")
+    except RoundCloseError as error:
+        return [f"closing outcome owner freshness cannot be checked: {error}"]
+    identities = report_preflight.launch_identities(payload)
+    return [
+        f"outcome needs a fresh independent owner: {field} is blank"
+        if field not in identities
+        else f"outcome needs a fresh independent owner: {field} "
+        f"{identities[field]!r} is already used by {holders[identities[field]]}"
+        for field in report_preflight.unfresh_launch_identities(identities, holders)
+    ]
 
 
 def _decisions_by_identity(analysis: Any) -> dict[str, list[tuple[str, str]]]:
@@ -3666,6 +3717,10 @@ IMPLEMENTATION_REPORT_PATTERNS = (
 VERIFICATION_REPORT_PATTERNS = (
     "docs/impl-guides/*-verify-report-*.md",
     "docs/plumbrule/impl-guides/*-verify-report-*.md",
+)
+OUTCOME_REPORT_PATTERNS = (
+    "docs/audits/outcome-review*.md",
+    "docs/plumbrule/audits/outcome-review*.md",
 )
 SUPERSEDES = re.compile(r"This report supersedes `([^`]+)`")
 SUPERSEDED_HEADING = "## Superseded report"

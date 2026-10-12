@@ -1,16 +1,48 @@
-"""Committed closing effects must not rewrite the observation that preceded them."""
+"""Committed closing effects must not rewrite the observation that preceded them.
+
+A closing outcome's launch identities must each be fresh, in the replay and in the
+preflight of its draft.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
 
 from tests.test_round_close import LEDGER, REPORT, drive, git
+from tools import report_preflight
 from tools import round_close as subject
 from tools.protected_runtime_record import canonical_json
+
+#: The three identities a protected launch records, each of which must be fresh.
+IDENTITY_FIELDS = ("no_history_run_id", "execution_owner", "verdict_owner")
+#: Each position paired with the identity another position of an earlier launch holds.
+ROTATED = (
+    ("no_history_run_id", "execution_owner"),
+    ("execution_owner", "verdict_owner"),
+    ("verdict_owner", "no_history_run_id"),
+)
+FRESH = {field: f"fresh:{field}" for field in IDENTITY_FIELDS}
+#: A path no committed report holds, so a draft there collides with no history of its own.
+DRAFT_PATH = "docs/audits/outcome-review-second-20260101-1400.md"
+REFUSED_AS_REUSED = (
+    "round close blocked: resume/outcome: outcome needs a fresh independent owner\n"
+)
+REFUSED_AS_INVALID = "round close blocked: resume/outcome: protected independent admission is missing or invalid\n"
+
+
+def with_identity(text: str, field: str, value: str) -> str:
+    """``text`` with the one launch-receipt ``field`` of its admission set to ``value``."""
+    return re.sub(rf'("{field}":)"[^"]*"', rf'\1"{value}"', text)
+
+
+def refusal(field: str, value: str, holder: str) -> str:
+    """The draft preflight's refusal of one reused identity, naming who holds it."""
+    return f"outcome needs a fresh independent owner: {field} {value!r} is already used by {holder}"
 
 
 class OutcomeResumeFixture:
@@ -130,6 +162,13 @@ class OutcomeResumeFixture:
     def handoff(self, source: str, state: str, scope: str = "none") -> str:
         return f"\n## Handoff\n- Source: `{source}`\n- Scope: {scope}\n- State: `{state}`\n- Evidence: `fixture`\n- Next: `none`\n"
 
+    def identities(self, owner: str) -> dict[str, str]:
+        """The identities a launch named ``owner`` records: here one repeated value.
+
+        The terminal owner and the Codex route name one value for all three.
+        """
+        return dict.fromkeys(IDENTITY_FIELDS, owner)
+
     def admission(self, owner: str) -> str:
         record = {
             "schema": "direct-protected-admission-v1",
@@ -140,11 +179,9 @@ class OutcomeResumeFixture:
                 "accepted_model": "fixture",
                 "accepted_effort": "high",
                 "admitted_writer_owners": ["fixture-writer"],
-                "execution_owner": owner,
-                "verdict_owner": owner,
+                **self.identities(owner),
                 "expected_base": self.base,
                 "issued_at": "2026-01-01T02:00:00Z",
-                "no_history_run_id": owner,
             },
             "admitted_writer_rows": [
                 {
@@ -195,12 +232,11 @@ class OutcomeResumeFixture:
             ),
         )
 
-    def add_outcome(self, *, second: bool = False) -> None:
-        path, source = (
-            (self.second_outcome, self.sources[1])
-            if second
-            else (self.outcome, self.sources[0])
-        )
+    def closing_outcome_text(
+        self, *, second: bool = False, owner: str | None = None
+    ) -> str:
+        """A protected closing outcome's bytes; ``owner`` names the launch that admitted it."""
+        source = self.sources[1] if second else self.sources[0]
         classification = "achieved" if second else "not read"
         text = (
             f"# Outcome review\n\n**Source report:** `{source}`\n"
@@ -215,11 +251,50 @@ class OutcomeResumeFixture:
                 "\n## Expected effects\n\n| Finding | Observable | Read how | Value at emission |\n|---|---|---|---|\n"
                 f"| `{self.effect}` | product marker | independent fixture read | unavailable |\n"
             )
-        text += self.admission("outcome-second" if second else "outcome-first")
+        text += self.admission(
+            owner or ("outcome-second" if second else "outcome-first")
+        )
         text += self.handoff(
             source, "achieved" if second else "open", "none" if second else "`EFF-01`"
         )
-        self.write(path, text)
+        return text
+
+    def draft_text(self, *, owner: str) -> str:
+        """The second root's closing outcome as an editable draft that preflight admits.
+
+        A report still in review carries its review moment and names the closing
+        verification in its handoff.
+        """
+        source = self.sources[1]
+        moment = (
+            "\n## Review moment\n\n"
+            f"- **Source report:** `{source}`\n"
+            f"- **Verification report:** `{self.verification}`\n\n"
+        )
+        text = self.closing_outcome_text(second=True, owner=owner)
+        return text.replace("\n## Measurements", moment + "## Measurements", 1).replace(
+            f"- Source: `{source}`\n", f"- Source: `{source}`, `{self.verification}`\n"
+        )
+
+    def set_identities(self, path: str, identities: dict[str, str]) -> None:
+        """Recommit a committed outcome naming ``identities`` in its launch receipt.
+
+        The accounting row pins the first outcome by digest, so it follows the rewrite.
+        """
+        report = self.root / path
+        text = report.read_text()
+        for field, value in identities.items():
+            text = with_identity(text, field, value)
+        report.write_text(text)
+        self.commit(f"rewrite the launch identities of {path}")
+        if path == self.outcome:
+            self.accounting["rows"][0]["provenance"][0]["sha256"] = hashlib.sha256(
+                report.read_bytes()
+            ).hexdigest()
+
+    def add_outcome(self, *, second: bool = False) -> None:
+        path = self.second_outcome if second else self.outcome
+        self.write(path, self.closing_outcome_text(second=second))
         self.commit("publish protected closing outcome")
         self.accounting = {
             "schema": "outcome-entering-ref-accounting-v1",
@@ -293,6 +368,17 @@ class OutcomeResumeFixture:
         if accounting:
             argv += ["--outcome-accounting", str(path)]
         return drive(*argv)
+
+
+class WorkflowRouteFixture(OutcomeResumeFixture):
+    """A Claude Workflow launch records three distinct labels, never one repeated value."""
+
+    def identities(self, owner: str) -> dict[str, str]:
+        return {
+            "no_history_run_id": f"run:{owner}",
+            "execution_owner": f"exec:{owner}",
+            "verdict_owner": f"verdict:{owner}",
+        }
 
 
 class OutcomeResumeTests(unittest.TestCase):
@@ -509,6 +595,288 @@ class OutcomeResumeTests(unittest.TestCase):
         status, _, error = fixture.cli()
         self.assertEqual(status, 1)
         self.assertIn("current canonical open set", error)
+
+
+class ClosingOutcomeOwnerReplayTests(unittest.TestCase):
+    """The replay asks each owner identity to be fresh, not the three to be equal."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.fixture = WorkflowRouteFixture(Path(temporary.name))
+
+    def test_distinct_workflow_labels_replay_in_both_roots(self):
+        fixture = self.fixture
+        status, out, err = fixture.cli()
+        self.assertEqual((status, err), (0, ""))
+        result = json.loads(out)
+        self.assertEqual(
+            (result["phase"], result["outcome_pending"]),
+            ("outcome", [fixture.sources[1]]),
+        )
+        fixture.add_outcome(second=True)
+        status, out, err = fixture.cli(second=True)
+        self.assertEqual((status, err), (0, ""))
+        result = json.loads(out)
+        self.assertEqual(
+            (result["phase"], result["outcome_pending"]), ("effect plan", [])
+        )
+
+    def test_a_closing_verifications_identity_is_refused_in_any_position(self):
+        fixture = self.fixture
+        for position, donor in ROTATED:
+            with self.subTest(position=position, donor=donor):
+                fixture.set_identities(
+                    fixture.outcome,
+                    {**FRESH, position: fixture.identities("verification")[donor]},
+                )
+                status, _, error = fixture.cli()
+                self.assertEqual((status, error), (1, REFUSED_AS_REUSED))
+
+    def test_an_earlier_outcomes_identity_is_refused_in_any_position(self):
+        fixture = self.fixture
+        fixture.add_outcome(second=True)
+        for position, donor in ROTATED:
+            with self.subTest(position=position, donor=donor):
+                fixture.set_identities(
+                    fixture.second_outcome,
+                    {**FRESH, position: fixture.identities("outcome-first")[donor]},
+                )
+                status, _, error = fixture.cli(second=True)
+                self.assertEqual((status, error), (1, REFUSED_AS_REUSED))
+
+    def test_a_blank_execution_or_verdict_owner_is_never_fresh(self):
+        fixture = self.fixture
+        for field in ("execution_owner", "verdict_owner"):
+            with self.subTest(field=field):
+                fixture.set_identities(fixture.outcome, {**FRESH, field: ""})
+                status, _, error = fixture.cli()
+                self.assertEqual((status, error), (1, REFUSED_AS_INVALID))
+
+
+class ClosingOutcomeOwnerPreflightTests(unittest.TestCase):
+    """A closing draft is refused for a reused owner while the report is still editable.
+
+    The tests share one committed history and only read it; a test that needs another
+    commit builds its own fixture.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        cls.fixture = WorkflowRouteFixture(Path(temporary.name))
+
+    def errors(
+        self,
+        draft: str,
+        path: str = DRAFT_PATH,
+        fixture: OutcomeResumeFixture | None = None,
+    ) -> list[str]:
+        return report_preflight.draft_errors(
+            draft,
+            artifact_path=path,
+            role="outcome",
+            root=(fixture or self.fixture).root,
+        )
+
+    def test_a_closing_draft_reusing_its_verifications_owner_is_refused(self):
+        fixture = self.fixture
+        holder = f"closing verification {fixture.verification}"
+        self.assertEqual(
+            self.errors(fixture.draft_text(owner="verification")),
+            [
+                refusal(field, fixture.identities("verification")[field], holder)
+                for field in IDENTITY_FIELDS
+            ],
+        )
+        for position, donor in ROTATED:
+            with self.subTest(position=position, donor=donor):
+                value = fixture.identities("verification")[donor]
+                draft = with_identity(
+                    fixture.draft_text(owner="fresh"), position, value
+                )
+                self.assertEqual(self.errors(draft), [refusal(position, value, holder)])
+
+    def test_a_closing_draft_with_fresh_owner_labels_is_admitted(self):
+        fixture = self.fixture
+        draft = fixture.draft_text(owner="fresh")
+        self.assertEqual(self.errors(draft), [])
+        for field in IDENTITY_FIELDS:
+            draft = with_identity(draft, field, "fresh-terminal-owner")
+        self.assertEqual(self.errors(draft), [])
+
+    def test_a_closing_draft_reusing_a_committed_outcomes_owner_is_refused(self):
+        fixture = self.fixture
+        holder = f"closing outcome {fixture.outcome}"
+        self.assertEqual(
+            self.errors(fixture.draft_text(owner="outcome-first")),
+            [
+                refusal(field, fixture.identities("outcome-first")[field], holder)
+                for field in IDENTITY_FIELDS
+            ],
+        )
+
+    def test_a_committed_outcome_is_not_its_own_earlier_user(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = WorkflowRouteFixture(Path(directory))
+            fixture.add_outcome(second=True)
+            draft = fixture.draft_text(owner="outcome-second")
+            self.assertEqual(self.errors(draft, fixture.second_outcome, fixture), [])
+            holder = f"closing outcome {fixture.second_outcome}"
+            self.assertEqual(
+                self.errors(draft, DRAFT_PATH, fixture),
+                [
+                    refusal(field, fixture.identities("outcome-second")[field], holder)
+                    for field in IDENTITY_FIELDS
+                ],
+            )
+
+    def test_the_preflight_command_applies_the_same_rule(self):
+        fixture = self.fixture
+        draft = fixture.root / ".git" / "draft.md"
+        holder = f"closing verification {fixture.verification}"
+        for owner, expected_status in (("verification", 1), ("fresh", 0)):
+            with self.subTest(owner=owner):
+                draft.write_text(fixture.draft_text(owner=owner))
+                status, out, err = drive(
+                    "preflight",
+                    "--role",
+                    "outcome",
+                    "--root",
+                    str(fixture.root),
+                    "--draft",
+                    str(draft),
+                    "--artifact-path",
+                    DRAFT_PATH,
+                )
+                report = json.loads(out)
+                self.assertEqual(
+                    (status, err, report["errors"], report["mechanically_valid"]),
+                    (
+                        expected_status,
+                        "",
+                        [
+                            refusal(field, fixture.identities(owner)[field], holder)
+                            for field in IDENTITY_FIELDS
+                        ]
+                        if expected_status
+                        else [],
+                        expected_status == 0,
+                    ),
+                )
+
+    def test_a_head_that_cannot_be_read_is_an_error_not_a_pass(self):
+        unreadable = "closing outcome owner freshness cannot be checked: "
+        fixture = self.fixture
+        draft = fixture.draft_text(owner="fresh")
+        payload, _ = report_preflight.admission_payload(draft)
+        missing = "docs/impl-guides/missing-verify-report-20260101-1100.md"
+        self.assertEqual(
+            subject.closing_outcome_owner_errors(
+                fixture.root,
+                draft.replace(fixture.verification, missing),
+                payload,
+                DRAFT_PATH,
+            ),
+            [f"{unreadable}artifact path '{missing}' resolves to 0 files"],
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            private = WorkflowRouteFixture(Path(directory))
+            report = private.root / private.verification
+            report.write_text(
+                report.read_text().replace(
+                    "## Protected independent admission", "## Unadmitted claim"
+                )
+            )
+            private.commit("withdraw the closing verification's admission")
+            self.assertEqual(
+                self.errors(draft, fixture=private),
+                [f"{unreadable}closing verification admission is missing"],
+            )
+
+    def test_only_a_closing_outcome_is_judged_for_owner_freshness(self):
+        fixture = self.fixture
+        draft = fixture.draft_text(owner="verification")
+        payload, _ = report_preflight.admission_payload(draft)
+        scoped = draft.replace("**Mode:** closing", "**Mode:** scoped")
+        self.assertEqual(
+            (
+                subject.closing_outcome_owner_errors(
+                    fixture.root, scoped, payload, DRAFT_PATH
+                ),
+                len(
+                    subject.closing_outcome_owner_errors(
+                        fixture.root, draft, payload, DRAFT_PATH
+                    )
+                ),
+            ),
+            ([], len(IDENTITY_FIELDS)),
+        )
+
+    def test_without_a_root_the_draft_is_not_judged_for_owner_freshness(self):
+        fixture = self.fixture
+        reused, fresh = (
+            report_preflight.draft_errors(
+                fixture.draft_text(owner=owner),
+                artifact_path=DRAFT_PATH,
+                role="outcome",
+            )
+            for owner in ("verification", "fresh")
+        )
+        self.assertEqual(reused, fresh)
+
+
+class LaunchIdentityReaderTests(unittest.TestCase):
+    """The one rule the replay and the draft preflight share, read without a repository."""
+
+    def test_only_named_non_blank_string_identities_are_read(self):
+        def receipt(**fields):
+            return json.dumps({"direct_launch_receipt": fields})
+
+        for payload, expected in (
+            (
+                receipt(no_history_run_id="a", execution_owner="b", verdict_owner="c"),
+                {
+                    "no_history_run_id": "a",
+                    "execution_owner": "b",
+                    "verdict_owner": "c",
+                },
+            ),
+            (
+                receipt(no_history_run_id="a", execution_owner="", verdict_owner="  "),
+                {"no_history_run_id": "a"},
+            ),
+            (receipt(no_history_run_id=7, execution_owner=None), {}),
+            (json.dumps({"direct_launch_receipt": ["a"]}), {}),
+            (json.dumps({"schema": "no receipt"}), {}),
+            (json.dumps(["not an object"]), {}),
+            ("not json", {}),
+        ):
+            with self.subTest(payload=payload):
+                self.assertEqual(report_preflight.launch_identities(payload), expected)
+
+    def test_an_absent_or_used_identity_is_unfresh_and_equal_values_are_not(self):
+        self.assertEqual(report_preflight.OWNER_IDENTITY_FIELDS, IDENTITY_FIELDS)
+        one_value = dict.fromkeys(IDENTITY_FIELDS, "a")
+        distinct = {
+            "no_history_run_id": "a",
+            "execution_owner": "b",
+            "verdict_owner": "c",
+        }
+        for identities, used, expected in (
+            (one_value, set(), []),
+            (distinct, set(), []),
+            (one_value, {"a"}, list(IDENTITY_FIELDS)),
+            (distinct, {"b"}, ["execution_owner"]),
+            ({"no_history_run_id": "a"}, set(), ["execution_owner", "verdict_owner"]),
+            ({}, {"a"}, list(IDENTITY_FIELDS)),
+        ):
+            with self.subTest(identities=identities, used=used):
+                self.assertEqual(
+                    report_preflight.unfresh_launch_identities(identities, used),
+                    expected,
+                )
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ import importlib.util
 import json
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from types import ModuleType
@@ -46,6 +46,7 @@ from tools.protected_runtime_record import (
 SCHEMA = "mechanical-report-v1"
 ROLES = ("implementation", "verification", "outcome", "source", "decision")
 ADMISSION_HEADING = "## Protected independent admission"
+OWNER_IDENTITY_FIELDS = ("no_history_run_id", "execution_owner", "verdict_owner")
 PROTECTED_ENVELOPE_FIELD = re.compile(
     r"^\s*-\s+\*\*Protected admission:?\*\*\s*(?P<value>.*)$", re.IGNORECASE
 )
@@ -160,6 +161,44 @@ def admission_payload(
     if fence.info != "json":
         errors.append("direct protected-admission fence must be lower-case `json`")
     return fence.content, errors
+
+
+def launch_identities(payload: str) -> dict[str, str]:
+    """The non-blank owner identities a direct-admission payload names, by field.
+
+    A field the receipt omits, leaves blank or fills with a non-string is absent,
+    so a caller needing all three reads that absence as a missing identity, never
+    a fresh one. An unparsable payload names none.
+    """
+    try:
+        receipt = json.loads(payload)["direct_launch_receipt"]
+    except (ValueError, KeyError, TypeError):
+        return {}
+    if not isinstance(receipt, Mapping):
+        return {}
+    return {
+        field: value
+        for field in OWNER_IDENTITY_FIELDS
+        if isinstance(value := receipt.get(field), str) and value.strip()
+    }
+
+
+def unfresh_launch_identities(
+    identities: Mapping[str, str], used: Container[str]
+) -> list[str]:
+    """The owner-identity fields that are absent or already in ``used``.
+
+    The one freshness rule of an independent launch, shared by the closing-outcome
+    replay and its draft preflight: each of `no_history_run_id`, `execution_owner`
+    and `verdict_owner` must be named and unused. The three may equal one another
+    (a terminal owner or Codex route names one value for all three, a Workflow
+    launch distinct labels), so only a collision with ``used`` refuses.
+    """
+    return [
+        field
+        for field in OWNER_IDENTITY_FIELDS
+        if field not in identities or identities[field] in used
+    ]
 
 
 def _visible(text: str) -> list[str]:
@@ -982,15 +1021,22 @@ def draft_errors(
         if payload is not None:
             commit = _field(_section(lines, "## Verification moment"), "Commit")
             match = re.match(r"`?([0-9a-f]{40})(?:`|\s|$)", commit or "")
-            errors.extend(
-                validate_record_bytes(
-                    payload,
-                    admitted_head=match[1] if match else None,
-                    full_envelope=current_protected_envelope(text),
-                    require_envelope=role == "verification",
-                    root=root,
-                )
+            record_errors = validate_record_bytes(
+                payload,
+                admitted_head=match[1] if match else None,
+                full_envelope=current_protected_envelope(text),
+                require_envelope=role == "verification",
+                root=root,
             )
+            errors.extend(record_errors)
+            if role == "outcome" and root is not None and not record_errors:
+                from tools import round_close
+
+                errors.extend(
+                    round_close.closing_outcome_owner_errors(
+                        root, text, payload, artifact_path
+                    )
+                )
     carries_receipt = _receipt_fenced(text) or f"## {COST_HEADING}" in headings
     if require_cost_receipt and not carries_receipt:
         errors.append(
