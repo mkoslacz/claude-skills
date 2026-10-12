@@ -128,8 +128,11 @@ reattach, read with the generated pipeline's own launcher checks, which `stage_d
 that attempt shows no delivery, each later stage without a transcript is listed in the returned
 `not_run` field with reason `DELEGATED_NO_DELIVERY`, and a later stage that has one refuses
 retention; an attempt that ends the pipeline with `DELEGATED_EXECUTOR_FAILED` lists them with that
-reason the same way. An incomplete launcher return ends nothing, so each later stage still needs its
-one match.
+reason the same way. Each such stage is judged by `stage_due` itself over the launcher record retain
+keeps: a stage it still owes (after `workflow_codex.py rebind` republished a delivering receipt, or
+once a resume was rendered through it) goes to the returned `owed` field with that reason instead, and
+the records are still written. An incomplete launcher return ends nothing, so each later stage still
+needs its one match.
 
 ### Wait, resume and attribution
 
