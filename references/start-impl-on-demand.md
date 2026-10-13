@@ -13,7 +13,7 @@ IMPL-3 + IMPL-7 (merged — same root cause): Add input validation ✅
   Root cause/Fix: no shared layer → one validator, 5 consumers migrated
   DoD: 3/3 + 2/2 | Tests: 4 new, all passing | Files: exact paths
   Warning: same separate two-occurrence pattern at exact paths
-  Walk: 5 bullets → 5 rows (2 match; 1 green-control gap; 1 cited, not covered; 1 unnameable) | 1 unnameable → deviations
+  Targeted tests: 4 new + 2 reached modules pass | Reading: re-run, output pasted
 
 Progress: 5/7 done | Wave 1: 5/5 | Wave 2: 0/2
 ✅ IMPL-1, IMPL-2, IMPL-4, IMPL-3+7

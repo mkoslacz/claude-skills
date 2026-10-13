@@ -2507,6 +2507,14 @@ def integration_flags(paths: Sequence[str], repairs: Sequence[str]) -> list[str]
     ]
 
 
+def round_cards(
+    requested: Sequence[str], declared: Mapping[str, Any]
+) -> tuple[str, ...]:
+    """The cards a round's collect and readings cover: `--cards`, else the subset prepare declared."""
+
+    return tuple(requested) or tuple(declared.get("cards") or ())
+
+
 def collect_flags(
     cards: Sequence[str],
     closed_by: Sequence[str],
@@ -2623,7 +2631,7 @@ def close(
     guide = str(declared["guide"])
     worktrees = run_dir / "worktrees"
     records = inputs.records or run_dir / RECORDS_DIRNAME
-    cards = inputs.cards or tuple(declared.get("cards") or ())
+    cards = round_cards(inputs.cards, declared)
     verification = declared.get("verification")
     measurement_repairs = declared.get("measurement_repairs")
     attempt_context = declared.get("attempt_context")
@@ -3357,7 +3365,10 @@ def close_round(
                 artifact=log.directory / f"{name}.record.json",
             )
         elif name == "readings":
-            chosen = {tier.normalise_card(card) for card in inputs.cards}
+            chosen = {
+                tier.normalise_card(card)
+                for card in round_cards(inputs.cards, declared)
+            }
             rows: list[dict[str, str]] = []
             transcript: list[str] = []
             for card, command in guide_readings(
@@ -3527,7 +3538,7 @@ def close_round(
                 for part in ("--capture", str(path))
             ),
             *collect_flags(
-                inputs.cards or tuple(declared.get("cards") or ()),
+                round_cards(inputs.cards, declared),
                 inputs.closed_by,
                 inputs.integration_paths,
                 inputs.integration_repairs,
@@ -3708,6 +3719,12 @@ def launch_verify(
             "WAVE_DRIVER_VERIFY: every --integration-repair needs its matching "
             "--integration-path and every path its repair"
         )
+    for flag, repair_input in (
+        ("--measurement-repairs", inputs.measurement_repairs),
+        ("--attempt-context", inputs.attempt_context),
+    ):
+        if repair_input and not inputs.verification:
+            raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {flag} needs --verification")
     host_facts = None
     if inputs.host_facts is not None:
         try:

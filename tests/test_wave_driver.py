@@ -3616,6 +3616,7 @@ class CloseRoundTests(StubToolkitFixture):
         "test_the_final_handover_of_a_repair_round_hands_launch_verify_its_verification_inputs": (
             "IMPL-1",
         ),
+        "test_the_final_readings_follow_the_round_s_declared_card_subset": ("IMPL-1",),
     }
 
     def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -4194,6 +4195,34 @@ class CloseRoundTests(StubToolkitFixture):
             (self.own(closed), self.own(launched), command),
         )
 
+    def test_the_final_readings_follow_the_round_s_declared_card_subset(self) -> None:
+        """OP-02: a repair round closed without `--cards` reads the subset its collect receives."""
+
+        readings_file = self.run_dir / "close-round" / "required-readings.json"
+
+        def read_cards() -> list[str]:
+            return [
+                row["card"].rpartition("#")[2]
+                for row in json.loads(readings_file.read_text())
+            ]
+
+        code, result, err = self.close_round("--final")
+        self.assertEqual(0, code, (result, err))
+        collected = self.collect_argv()
+        self.assertEqual(
+            (["IMPL-1"], ["IMPL-1"]),
+            (collected[collected.index("--cards") + 1].split(","), read_cards()),
+        )
+
+        # An explicit `--cards` still wins, for the readings as for the collect.
+        code, result, err = self.close_round("--final", "--cards", "IMPL-2")
+        self.assertEqual(0, code, (result, err))
+        collected = self.collect_argv()
+        self.assertEqual(
+            (["IMPL-2"], ["IMPL-2"]),
+            (collected[collected.index("--cards") + 1].split(","), read_cards()),
+        )
+
     def test_a_final_handover_without_declared_inputs_hands_on_only_the_writer_captures(
         self,
     ) -> None:
@@ -4520,6 +4549,49 @@ class LaunchVerifyTests(StubToolkitFixture):
                     self.launch_verify(*unmatched),
                 )
                 self.assertEqual([], self.calls())
+
+    def test_repair_inputs_without_a_verification_are_refused_before_any_step(
+        self,
+    ) -> None:
+        """OP-03: a repair input needs the verification it repairs, refused before `capture` runs."""
+
+        supplement = "docs/impl-guides/fixture-measurement-repairs-20260907-1440.md"
+        context = str(self.directory / "attempt-context.json")
+        for flag, value in (
+            ("--measurement-repairs", supplement),
+            ("--attempt-context", context),
+        ):
+            with self.subTest(flag=flag):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(
+                    (
+                        2,
+                        {},
+                        f"wave driver: WAVE_DRIVER_VERIFY: {flag} needs --verification\n",
+                    ),
+                    self.launch_verify(flag, value),
+                )
+                self.assertEqual(([], False), (self.calls(), self.out.exists()))
+
+        # `--verification` alone, or beside both repair inputs, launches as before.
+        verification = f"{GUIDE_PATH[:-3]}-verify-report-20260907-1430.md"
+        for extra in (
+            ["--verification", verification],
+            [
+                "--verification",
+                verification,
+                "--measurement-repairs",
+                supplement,
+                "--attempt-context",
+                context,
+            ],
+        ):
+            with self.subTest(extra=extra):
+                self.log.unlink(missing_ok=True)
+                code, result, err = self.launch_verify(*extra)
+                self.assertEqual(0, code, (result, err))
+                collect = self.tool_argv("round_evidence.py", "collect")
+                self.assertEqual(extra, collect[collect.index("--verification") :])
 
     def test_launch_verify_hands_closed_by_declarations_to_collect(self) -> None:
         closed_by = [
