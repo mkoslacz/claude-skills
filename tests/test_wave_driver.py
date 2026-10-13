@@ -170,6 +170,11 @@ if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["collect"]:
     print(pathlib.Path(collected).read_text() if collected else json.dumps({"manifest": {"workers": []}, "terminal_records": []}))
 if tool == "round_evidence.py" and sys.argv[1:2] == ["gate-run"]:
     code = int(os.environ.get("WAVE_DRIVER_STUB_GATE_RUN_EXIT", str(code)))
+    if code == 0 and os.environ.get("WAVE_DRIVER_STUB_GATE_ENVIRONMENT") == "1":
+        log_path = sys.argv[sys.argv.index("--log") + 1]
+        pathlib.Path(log_path + ".environment.json").write_text(json.dumps({
+            "schema": "full-gate-environment-v1", "measured": "a" * 40, "environment": {"PATH": "/usr/bin"},
+        }))
 if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["capture"]:
     argv = sys.argv
     base = argv[argv.index("--expected-base") + 1]
@@ -3960,6 +3965,41 @@ class CloseRoundTests(StubToolkitFixture):
         self.assertEqual("full-gate", result["failed_step"])
         self.assertEqual("full-gate", self.names(result)[-1])
         self.assertEqual("failed at full-gate", self.handover()[0]["Status"])
+
+    def test_the_final_handover_hands_launch_verify_the_full_gate_s_environment(
+        self,
+    ) -> None:
+        """OP-02: the final close's full-gate environment file reaches the printed launch-verify."""
+
+        install = self.root / "install.sh"
+        install.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        install.chmod(0o755)
+        directory = self.run_dir / "close-round"
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_GATE_ENVIRONMENT", None)
+        for written in (False, True):
+            with self.subTest(written=written):
+                self.log.unlink(missing_ok=True)
+                for stale in directory.glob("*.environment.json"):
+                    stale.unlink()
+                if written:
+                    os.environ["WAVE_DRIVER_STUB_GATE_ENVIRONMENT"] = "1"
+                code, result, err = self.close_round("--final")
+                self.assertEqual(0, code, (result, err))
+                words = shlex.split(result["next_command"])
+                at = (
+                    words.index("--gate-environment")
+                    if "--gate-environment" in words
+                    else None
+                )
+                self.assertEqual(
+                    [
+                        "--gate-environment",
+                        str(directory / "full-gate.log.environment.json"),
+                    ]
+                    if written
+                    else [],
+                    words[at : at + 2] if at is not None else [],
+                )
 
     def test_the_final_handover_command_carries_the_integration_pairs_its_collect_received(
         self,

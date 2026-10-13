@@ -282,7 +282,7 @@ record is a refusal, named on stderr. Paste each record verbatim as one `json` f
 implementation report's `## Full-gate runs`. A round without a record writes `none — {reason}`
 there, and its verifier reruns both gates.
 
-**Consumer.** The verifier reuses a record only when
+**Consumer.** The verifier reuses a record whenever
 
 ```text
 python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R> --implementation-report <I> --gate <check> --command '<exact command it would run>'
@@ -291,9 +291,11 @@ python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --me
 exits 0. That requires three things. No gate input changed between the committed trees (see
 **Boundary**). `<I>` is committed and holds exactly one exit-0 `<check>` record at `<R>` with the same
 argv. Re-probing the recorded executables, interpreters and environment selectors returns identical
-values, so the verifier runs it from a checkout of the same commit, in a shell exporting the
-producer's selectors; a session with another `PATH`, such as a runtime that prepends its own
-directory, reruns instead. The consumer never runs the recorded argv. It starts only a recorded
+values: `gate-run` writes the producer's selector values beside its log as `<log>.environment.json`,
+the launch hands that file over, and `--environment <file>` makes `gate-reuse` check each value against
+the record's digest and re-probe under exactly those values, so a session with another `PATH`, such as
+a runtime that prepends its own directory, still reads the recorded run. The verifier runs a gate
+itself only for a reason it records in that row. The consumer never runs the recorded argv. It starts only a recorded
 interpreter named like `python*`, through its own path, from an empty directory, with the toolkit's
 identity snippet; draft preflight does the same. The Global checks cell then names that command, the
 `tests N/N` of the report's `Final tests:` (or the `stages N/N` the gate's own summary printed) and
@@ -317,10 +319,14 @@ refused, and so is the sweep's reuse from a block record that lacks the `accepta
 red block is reused for none of its gates.
 
 **Boundary.** A report commit after `<R>` changes a gate input until the gate's owner commits
-`.plumbrule/full-gate-boundary.json`, which is done only after checking what the gate actually reads.
+`.plumbrule/full-gate-boundary.json` — an `unread` prefix, or in v2 a `receipt_roles` list whose
+receipted commits leave the inputs — which is done only after checking what the gate actually reads.
 It is never a blanket `docs/` exemption. Without it no run can be reused: record `none — no committed
 boundary` and name the one-time declaration as operator-side work instead of expecting reuse. This
-toolkit's own gate reads its corpus and commits no boundary, so here the verifier reruns.
+toolkit's own gate reads its corpus, so its v2 boundary declares only `receipt_roles` `implementation`
+and `verification`, after `ReceiptRoleCensusTests` in `tests/test_round_evidence.py` pinned every
+whole-tree reader of report paths inside those roles' staged gates; here the verifier reuses the run
+across a receipted report commit.
 
 **What it does not prove.** The record is the producer's claim that a completed run produced it: the
 consumer re-checks the tree and the identity, not the log, and a hand-edited record is a reporting

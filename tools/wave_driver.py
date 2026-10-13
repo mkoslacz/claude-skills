@@ -3520,24 +3520,28 @@ def close_round(
     elif inputs.final:
         # Every input the final close's collect received but its own head and integration
         # capture, or launch-verify's collect refuses what that collect admitted.
-        handed = shlex.join(
-            [
-                *(
-                    part
-                    for path in (*inputs.captures, *captures)
-                    for part in ("--capture", str(path))
-                ),
-                *collect_flags(
-                    inputs.cards or tuple(declared.get("cards") or ()),
-                    inputs.closed_by,
-                    inputs.integration_paths,
-                    inputs.integration_repairs,
-                    verification=declared.get("verification"),
-                    measurement_repairs=declared.get("measurement_repairs"),
-                    attempt_context=declared.get("attempt_context"),
-                ),
-            ]
-        )
+        handed_parts = [
+            *(
+                part
+                for path in (*inputs.captures, *captures)
+                for part in ("--capture", str(path))
+            ),
+            *collect_flags(
+                inputs.cards or tuple(declared.get("cards") or ()),
+                inputs.closed_by,
+                inputs.integration_paths,
+                inputs.integration_repairs,
+                verification=declared.get("verification"),
+                measurement_repairs=declared.get("measurement_repairs"),
+                attempt_context=declared.get("attempt_context"),
+            ),
+        ]
+        # The full gate's own environment values: without them a verifier whose `PATH`
+        # differs cannot reuse this close's run (`gate-reuse --environment`).
+        environment = log.directory / "full-gate.log.environment.json"
+        if environment.is_file():
+            handed_parts.extend(("--gate-environment", str(environment)))
+        handed = shlex.join(handed_parts)
         next_command = (
             f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} launch-verify --root {shlex.quote(str(root))} "
             f"--guide {shlex.quote(guide)} --report <implementation report path> --head <report commit> "

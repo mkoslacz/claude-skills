@@ -636,11 +636,17 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   recorded interpreter named like `python*` starts the toolkit's identity snippet, through its own
   path and from an empty directory. Draft preflight repeats that comparison for every Global checks
   `reused from` claim from the Verification moment's `Implementation report`; resume of
-  committed history passes no root and is unchanged. This repository commits no boundary, because
-  its whole-tree gate reads its lifecycle corpus; instead a lifecycle-only commit the dispatcher's
-  `--execute --then-commit` makes carries a `Gate-Receipt` trailer, and gate-reuse keeps its paths
-  out of the gate inputs when the receipt's digest re-derives from that commit's own diff and its
-  gates cover each path's role, so a verifier reuses the orchestrator's run across a report commit. See the
+  committed history passes no root and is unchanged. This repository's whole-tree gate reads its
+  lifecycle corpus, so its v2 boundary declares no `unread` prefix, only `receipt_roles`
+  `implementation` and `verification`: a lifecycle-only commit the dispatcher's
+  `--execute --then-commit` makes carries a `Gate-Receipt` trailer, and gate-reuse keeps a report
+  path out of the gate inputs when the receipt's digest re-derives from that commit's own diff, the
+  role re-derives from the committed blob and its gates cover that role. `ReceiptRoleCensusTests`
+  in `tests/test_round_evidence.py` pins every whole-tree reader of report paths inside those
+  roles' staged gates. `gate-run` writes the run's environment values beside its log,
+  `launch-verify --gate-environment` hands them over, and the verifier reuses the run whenever
+  `gate-reuse` v3 with `--environment` admits it, so it reruns no whole-tree gate across a report
+  commit. See the
   [first repair](docs/diagnostics/20260925-0122-gate-reuse-and-committed-report-repair.md) and the
   [identity repair](docs/diagnostics/20260925-1315-full-measurement-ownership-and-gate-identity.md).
 - A target's whole-set acceptance sweep has one owner per round, the verifier by default:
