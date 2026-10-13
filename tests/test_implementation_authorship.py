@@ -1077,6 +1077,76 @@ class SingleAuthorReportTests(unittest.TestCase):
         self.assertIsNotNone(record)
         return record, route
 
+    def test_the_report_route_cli_reaches_the_class_through_its_report(self):
+        """Integration repair of IMPL-5: `report-route --report` reads the draft's outcomes."""
+
+        cache = write_cache(self.root / "catalogue.json")
+        small = self.root / "small.md"
+        small.write_text(report_of("implemented"), encoding="utf-8")
+        large = self.root / "large.md"
+        large.write_text(
+            report_of("implemented", "implemented", "implemented"), encoding="utf-8"
+        )
+
+        def model(*extra):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = round_close.main(
+                    [
+                        "report-route",
+                        "--role",
+                        "signer",
+                        "--runtime",
+                        "claude-code",
+                        "--catalogue",
+                        str(cache),
+                        *extra,
+                    ]
+                )
+            self.assertEqual(code, 0)
+            return json.loads(out.getvalue())["arguments"]["model"]
+
+        strict = subject.resolve_route("signer", "claude-code", catalogue=cache)
+        single = subject.resolve_route(
+            "signer", "claude-code", catalogue=cache, report=report_of("implemented")
+        )
+        self.assertNotEqual(strict["arguments"], single["arguments"])
+        self.assertEqual(
+            [
+                single["arguments"]["model"],
+                strict["arguments"]["model"],
+                strict["arguments"]["model"],
+            ],
+            [model("--report", str(small)), model("--report", str(large)), model()],
+        )
+
+    def test_report_author_hands_the_signer_floor_its_draft(self):
+        """Integration repair of IMPL-5: the signer's record is judged with its draft."""
+
+        draft = self.root / "draft.md"
+        draft.write_text(report_of("implemented"), encoding="utf-8")
+        resolution = self.root / "route.json"
+        resolution.write_text("{}", encoding="utf-8")
+        seen = {}
+
+        def record(role, route, native, *, report=None):
+            seen[role] = report
+            raise subject.AuthorshipError("recorded")
+
+        with patch.object(subject, "record_author", side_effect=record):
+            for role, draft_path in (("signer", draft), ("drafter", None)):
+                with self.assertRaisesRegex(subject.AuthorshipError, "recorded"):
+                    round_close.report_author(
+                        role=role,
+                        resolution=resolution,
+                        native=self.root / "native.jsonl",
+                        root=self.root,
+                        draft=draft_path,
+                    )
+        self.assertEqual(
+            {"signer": draft.read_text(encoding="utf-8"), "drafter": None}, seen
+        )
+
     def test_a_small_report_without_a_downgrade_admits_one_standard_author(self):
         for outcomes in (("implemented",), ("implemented", "implemented")):
             with self.subTest(cards=len(outcomes)):

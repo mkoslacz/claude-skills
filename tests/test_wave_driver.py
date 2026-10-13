@@ -2276,6 +2276,86 @@ class NativeRecordRetentionTests(GitFixture):
                 role,
             )
 
+    def delegated_run_without_fix(self, integrator_return: str) -> dict[str, Any]:
+        """A delegated run whose launcher and integrator ran and whose fix stage did not."""
+
+        from tools import claude_models, workflow_codex
+        from tools.delegated_routing import stage_return
+
+        call = self.calls[0]
+        prefix = self.run_dir / "codex-A"
+        spec_path = Path(str(prefix) + workflow_codex.SPEC_SUFFIX)
+        spec = {
+            "prefix": str(prefix),
+            "stdin": str(prefix) + ".brief.txt",
+            "brief_source": str(prefix) + ".generated.txt",
+            "interpreter": sys.executable,
+            "model": "gpt-6-luna",
+            "effort": "max",
+            "worktree": str(self.run_dir / "worktrees" / "A"),
+            "base": self.base,
+            "guide": str(self.root / GUIDE_PATH),
+        }
+        spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        stages = workflow_codex.stages(
+            agent=subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0],
+            spec=spec,
+            spec_path=spec_path,
+            model_evidence=claude_models.capture(self.claude_catalogue),
+            toolkit=ROOT,
+        )
+        call["workflow_executor"] = str(spec_path)
+        call["workflow_stages"] = stages
+        Path(self.launch["calls"]).write_text(json.dumps(self.calls))
+        events = []
+        previous = ""
+        for index, stage in enumerate(stages, start=1):
+            if stage["role"] == "fix":
+                continue
+            identity = f"stage-{index}"
+            task = (
+                stage_task(stage["prompt"], previous) if previous else stage["prompt"]
+            )
+            self.transcript(identity, task)
+            previous = f"{stage['role']} returned\n\nwith a blank line"
+            events.append(self.result_event(identity))
+        self.transcript("writer-2", self.calls[1]["arguments"]["prompt"])
+        events.append(self.result_event("writer-2"))
+        (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
+        stage_return(str(spec_path), "integrator").write_text(
+            integrator_return, encoding="utf-8"
+        )
+        return call
+
+    def test_retain_records_a_fix_stage_a_passing_integrator_never_started(
+        self,
+    ) -> None:
+        """Integration repair of IMPL-8: a fix stage starts only on `REMEASUREMENT=FAIL`."""
+
+        call = self.delegated_run_without_fix("re-measured\nREMEASUREMENT=PASS\n")
+
+        result = subject.retain_workflow_records(self.run_dir, self.workflow)
+
+        self.assertEqual(
+            [
+                {
+                    "owner": f"{call['agent']}/fix",
+                    "reason": "the integrator's re-measurement passed",
+                }
+            ],
+            result["not_run"],
+        )
+
+    def test_retain_still_owes_the_fix_transcript_after_a_failed_remeasurement(
+        self,
+    ) -> None:
+        self.delegated_run_without_fix("re-measured\nREMEASUREMENT=FAIL\n")
+
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "fix needs exactly one completed transcript"
+        ):
+            subject.retain_workflow_records(self.run_dir, self.workflow)
+
     def test_retain_binds_only_the_exact_generated_prompt_inside_the_framing(
         self,
     ) -> None:
@@ -3606,6 +3686,37 @@ class CloseRoundTests(StubToolkitFixture):
         )
         self.assertEqual(0, self.called("round_evidence.py gate-run"))
         self.assertFalse((directory / "required-readings.json").exists())
+
+    def test_close_round_after_the_last_wave_names_the_final_close(self) -> None:
+        """Integration repair of IMPL-4: no `prepare` for a wave the guide lacks; bounded cells."""
+
+        code, result, _ = self.close_round("--next", "3")
+        self.assertEqual(0, code, result)
+        _, note, words = self.handover()
+        self.assertEqual(
+            ["close-round", "1", "run-1", "--final"],
+            words[words.index("close-round") :][:4],
+        )
+        self.assertEqual(result["next_command"], shlex.join(words))
+        self.assertEqual(
+            "The guide has no wave 3: run the final close (official gates and readings)."
+            " Start it in a fresh orchestrator session from this file.",
+            note,
+        )
+        text = (self.run_dir / "close-round" / "handover.md").read_text()
+        cells = [
+            line.rsplit(" | ", 1)[1].rstrip(" |")
+            for line in text.splitlines()
+            if line.startswith("| ") and not line.startswith(("| #", "|---"))
+        ]
+        self.assertEqual(
+            [],
+            [
+                cell
+                for cell in cells
+                if len(cell) > subject.HANDOVER_CELL_CHARS or "\n" in cell
+            ],
+        )
 
     def test_close_round_without_a_workflow_dir_or_skip_names_retain(self) -> None:
         code, out, _ = drive(

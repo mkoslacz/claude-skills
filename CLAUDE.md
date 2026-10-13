@@ -133,7 +133,9 @@ verification-chain head for closing outcome and then accounts for each root in a
 Scoped outcome may already measure each current verification report's explicitly verified subset
 beside dirty repair, without consuming a root. Closing reuses scoped `achieved` evidence iff none
 of its cards' declared scope files changed since its named measured commit, under the existing card
-re-measurement rule; ordinary scoped EFF findings remain queued work. Any
+re-measurement rule, and reuses a verification report's `## Effect readings` row under the same rule
+(cited `reused: <report> at <commit>`; the report reader refuses one after a covering scope change);
+ordinary scoped EFF findings remain queued work. Any
 emitted `EFF-nn` replaces only its own branch; `references/prototype-delivery-phase-machine.md` owns
 that queue and its blocked gates, so no skill or package adds a second executor or state store.
 
@@ -508,6 +510,20 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 ## Current state
 
 - Version: `15.5.0`.
+- **Delivery overhead cuts** (operator-approved 2026-10-13;
+  `docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md` and its guide). A Review
+  Cycle ends at a clean verification chain plus achieved closing outcomes: `resume_machine`
+  reconciles only the cycle's own refs (an open finding outside the cycle is reported, never
+  refused) and owes no terminal; the protected terminal is an operator-requested attestation.
+  `wave_driver.py close-round` closes a wave — retain, each writer's captures and `--commit-index`
+  commit, the `close` steps, and with `--final` the official gates in a clean shared clone plus the
+  cards' readings — and writes `close-round/handover.md` for the next round's fresh orchestrator
+  session; `wave_driver.py launch-verify` assembles a protected verifier launch. A wave whose
+  file-owning writers committed nothing ends `wave N: blocked — no writer commit` (exit 3). A writer
+  walks only a card whose DoD names a probe. A one- or two-card report whose outcomes are all
+  `implemented` admits a standard-tier signer (`report-route --report`). The delegated Codex
+  pipeline is launcher, integrator and a fix stage that runs only on the integrator's
+  `REMEASUREMENT=FAIL`.
 - Ordinary measurement capture survives process-group and workspace cleanup failures. The broker
   retains bounded streams, exact native argv, observed status and primary/cleanup failures separately;
   unproved cleanup or an unperformed snapshot check still makes the reading invalid. Available
@@ -621,7 +637,10 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   path and from an empty directory. Draft preflight repeats that comparison for every Global checks
   `reused from` claim from the Verification moment's `Implementation report`; resume of
   committed history passes no root and is unchanged. This repository commits no boundary, because
-  its whole-tree gate reads its lifecycle corpus, so its verifier still reruns. See the
+  its whole-tree gate reads its lifecycle corpus; instead a lifecycle-only commit the dispatcher's
+  `--execute --then-commit` makes carries a `Gate-Receipt` trailer, and gate-reuse keeps its paths
+  out of the gate inputs when the receipt's digest re-derives from that commit's own diff and its
+  gates cover each path's role, so a verifier reuses the orchestrator's run across a report commit. See the
   [first repair](docs/diagnostics/20260925-0122-gate-reuse-and-committed-report-repair.md) and the
   [identity repair](docs/diagnostics/20260925-1315-full-measurement-ownership-and-gate-identity.md).
 - A target's whole-set acceptance sweep has one owner per round, the verifier by default:

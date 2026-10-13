@@ -993,8 +993,17 @@ def report_author(
     The signer also requires every attempted card's readings in the draft
     (`OP-26`), the check readiness would otherwise first run on immutable bytes.
     """
+    # A signer's floor follows its draft's own card outcomes (the single-author class);
+    # an unreadable outcome map keeps the strict floor, and preflight names it below.
+    floor_report: str | None = None
+    if role == "signer" and draft is not None:
+        floor_report = draft.read_text(encoding="utf-8")
+        try:
+            implementation_authorship.card_outcomes(floor_report)
+        except implementation_authorship.AuthorshipError:
+            floor_report = None
     author = implementation_authorship.record_author(
-        role, json.loads(resolution.read_text()), native
+        role, json.loads(resolution.read_text()), native, report=floor_report
     )
     if role == "drafter":
         if any(
@@ -6820,6 +6829,11 @@ def _parser() -> argparse.ArgumentParser:
     route.add_argument("--runtime", choices=("claude-code", "codex"), required=True)
     route.add_argument("--catalogue", type=Path)
     route.add_argument("--claude-probes", type=Path)
+    route.add_argument(
+        "--report",
+        type=Path,
+        help="the signer's draft: its own card outcomes may admit the single-author class",
+    )
     author = commands.add_parser(
         "report-author",
         help="emit the report's authorship JSON; signer runs mechanical admission",
@@ -7132,6 +7146,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.runtime,
                 catalogue=args.catalogue,
                 probes=args.claude_probes,
+                report=(
+                    args.report.read_text(encoding="utf-8")
+                    if args.report is not None
+                    else None
+                ),
             )
         elif args.command == "report-author":
             result = report_author(

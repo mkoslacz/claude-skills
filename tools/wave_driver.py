@@ -1979,8 +1979,10 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
     from tools.delegated_routing import (
         _launcher_end,
         _launcher_header,
+        _remeasurement_failed,
         stage_due,
         stage_record,
+        stage_return,
     )
 
     expected_by_call: list[tuple[str, Path, object, list[tuple[str, Path, str]]]] = []
@@ -2164,6 +2166,26 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
             if role == "launcher":
                 continue
             if ended is None:
+                if role == "fix" and not has_candidate(prompt):
+                    # The fix stage starts only on the integrator's failing
+                    # re-measurement, the predicate `stage_due` reads.
+                    try:
+                        fix_due = _remeasurement_failed(
+                            stage_return(executor, "integrator")
+                        )
+                    except ValueError as error:
+                        raise WaveDriverError(
+                            f"WAVE_DRIVER_RETAIN: {agent}/{role} has no transcript, and "
+                            f"the integrator's return cannot show whether it was due: {error}"
+                        ) from error
+                    if not fix_due:
+                        not_run.append(
+                            {
+                                "owner": f"{agent}/{role}",
+                                "reason": "the integrator's re-measurement passed",
+                            }
+                        )
+                        continue
                 selected.append(
                     retain_match(agent, role, target, prompt, matches_for(prompt))
                 )
@@ -3138,8 +3160,16 @@ def close_round_plan(declared: Mapping[str, Any], final: bool) -> list[str]:
     return [*names, *CLOSE_ROUND_FINAL_STEPS] if final else names
 
 
+#: A handover step cell keeps the first line of a step's detail, bounded: the full
+#: output stays in the step record the handover names.
+HANDOVER_CELL_CHARS = 160
+
+
 def _table_cell(text: str) -> str:
-    return text.replace("|", "/").replace("\n", " ").strip()
+    first = text.strip().splitlines()[0] if text.strip() else ""
+    if len(first) > HANDOVER_CELL_CHARS:
+        first = first[: HANDOVER_CELL_CHARS - 1] + "…"
+    return first.replace("|", "/").strip()
 
 
 def close_round(
@@ -3470,11 +3500,19 @@ def close_round(
         )
     else:
         following = inputs.next_wave or wave + 1
-        next_command = (
-            f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} prepare {shlex.quote(guide)} {following} {integrated} "
-            f"--root {shlex.quote(str(root))} --records-root {shlex.quote(str(records_root))}"
-        )
-        next_note = "Prepare and launch the next wave."
+        plan = plan_section((root / guide).read_text(encoding="utf-8"))
+        if re.search(rf"(?m)^### Guide execution wave {following}\b", plan):
+            next_command = (
+                f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} prepare {shlex.quote(guide)} {following} {integrated} "
+                f"--root {shlex.quote(str(root))} --records-root {shlex.quote(str(records_root))}"
+            )
+            next_note = "Prepare and launch the next wave."
+        else:
+            next_command = (
+                f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} close-round {wave} {shlex.quote(run_id)} --final "
+                f"--root {shlex.quote(str(root))} --records-root {shlex.quote(str(records_root))}"
+            )
+            next_note = f"The guide has no wave {following}: run the final close (official gates and readings)."
     rows = "\n".join(
         f"| {number} | {step.name} | {step.status} | {step.exit_code if step.exit_code is not None else ''} | {_table_cell(step.detail)} |"
         for number, step in enumerate(log.steps, 1)
