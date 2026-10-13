@@ -2498,6 +2498,44 @@ class CloseInputs:
     integration_repairs: tuple[str, ...] = ()
 
 
+def integration_flags(paths: Sequence[str], repairs: Sequence[str]) -> list[str]:
+    """The `--integration-path` and `--integration-repair` flags `collect` takes, paths first."""
+
+    return [
+        *(part for value in paths for part in ("--integration-path", value)),
+        *(part for value in repairs for part in ("--integration-repair", value)),
+    ]
+
+
+def collect_flags(
+    cards: Sequence[str],
+    closed_by: Sequence[str],
+    integration_paths: Sequence[str],
+    integration_repairs: Sequence[str],
+    *,
+    verification: str | None = None,
+    measurement_repairs: str | None = None,
+    attempt_context: str | None = None,
+) -> list[str]:
+    """The flags `collect` takes after its captures, in the order `close` passes them."""
+
+    return [
+        *(("--cards", ",".join(cards)) if cards else ()),
+        *(part for value in closed_by for part in ("--closed-by", value)),
+        *integration_flags(integration_paths, integration_repairs),
+        *(
+            part
+            for flag, value in (
+                ("--verification", verification),
+                ("--measurement-repairs", measurement_repairs),
+                ("--attempt-context", attempt_context),
+            )
+            if value
+            for part in (flag, str(value))
+        ),
+    ]
+
+
 def _run(argv: Sequence[str], *, cwd: Path) -> tuple[int, str]:
     result = subprocess.run(
         list(argv), cwd=cwd, capture_output=True, text=True, check=False
@@ -2660,21 +2698,17 @@ def close(
         ]
         for capture in (*inputs.captures, integration_capture):
             arguments.extend(("--capture", str(capture)))
-        if cards:
-            arguments.extend(("--cards", ",".join(cards)))
-        for value in inputs.closed_by:
-            arguments.extend(("--closed-by", value))
-        for value in inputs.integration_paths:
-            arguments.extend(("--integration-path", value))
-        for value in inputs.integration_repairs:
-            arguments.extend(("--integration-repair", value))
-        for flag, value in (
-            ("--verification", verification),
-            ("--measurement-repairs", measurement_repairs),
-            ("--attempt-context", attempt_context),
-        ):
-            if value:
-                arguments.extend((flag, str(value)))
+        arguments.extend(
+            collect_flags(
+                cards,
+                inputs.closed_by,
+                inputs.integration_paths,
+                inputs.integration_repairs,
+                verification=verification,
+                measurement_repairs=measurement_repairs,
+                attempt_context=attempt_context,
+            )
+        )
         result = subprocess.run(
             arguments, cwd=root, capture_output=True, text=True, check=False
         )
@@ -2998,6 +3032,8 @@ READING_COMMAND = re.compile(
 READING_TIMEOUT_SECONDS = 1800
 SOURCE_LINE = re.compile(r"^\*\*Source:\*\* `([^`]+)`", re.MULTILINE)
 FINAL_INTEGRATION_OWNER = "orchestrator:integration-final"
+#: What `round_evidence.py gate-run` writes beside its log: the run's selector values.
+GATE_ENVIRONMENT_SCHEMA = "full-gate-environment-v1"
 
 
 def quality_gate_script() -> str:
@@ -3482,11 +3518,30 @@ def close_round(
         next_command = "none"
         next_note = f"wave {wave}: blocked — no writer commit. The round ends here with no gate, report or verification; re-plan the wave with the operator."
     elif inputs.final:
-        captured = " ".join(f"--capture {shlex.quote(str(path))}" for path in captures)
+        # Every input the final close's collect received but its own head and integration
+        # capture, or launch-verify's collect refuses what that collect admitted.
+        handed = shlex.join(
+            [
+                *(
+                    part
+                    for path in (*inputs.captures, *captures)
+                    for part in ("--capture", str(path))
+                ),
+                *collect_flags(
+                    inputs.cards or tuple(declared.get("cards") or ()),
+                    inputs.closed_by,
+                    inputs.integration_paths,
+                    inputs.integration_repairs,
+                    verification=declared.get("verification"),
+                    measurement_repairs=declared.get("measurement_repairs"),
+                    attempt_context=declared.get("attempt_context"),
+                ),
+            ]
+        )
         next_command = (
             f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} launch-verify --root {shlex.quote(str(root))} "
             f"--guide {shlex.quote(guide)} --report <implementation report path> --head <report commit> "
-            f"--wave {wave} --integration-base {integrated} {captured} "
+            f"--wave {wave} --integration-base {integrated} {handed} "
             f"--required-readings {shlex.quote(str(readings_file))} "
             "--model <family alias> --effort <effort> --run-nonce <nonce> "
             f"--target <clean checkout at the report commit> --out {shlex.quote(str(run_dir / 'launch-verify'))}"
@@ -3561,6 +3616,7 @@ class LaunchVerifyInputs:
     out: Path
     target: Path
     cards: tuple[str, ...] = ()
+    closed_by: tuple[str, ...] = ()
     claude_catalogue: Path | None = None
     claude_probes: Path | None = None
     integration_paths: tuple[str, ...] = ()
@@ -3568,6 +3624,10 @@ class LaunchVerifyInputs:
     host_facts: Path | None = None
     invocation_mode: str | None = None
     tier_declarations: tuple[Path, ...] = ()
+    verification: str | None = None
+    measurement_repairs: str | None = None
+    attempt_context: str | None = None
+    gate_environment: Path | None = None
 
 
 def validate_verify_call(
@@ -3626,8 +3686,10 @@ def launch_verify(
     if not inputs.effort.strip():
         raise WaveDriverError("WAVE_DRIVER_VERIFY: --effort must be explicit")
     from tools.round_evidence import (
+        FULL_GATE_RUNS_HEADING,
         RoundEvidenceError,
         card_sections,
+        full_gate_records,
         merge_collections,
         parse_integration_repairs,
     )
@@ -3659,6 +3721,41 @@ def launch_verify(
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --tier-declaration {declaration} is no file"
             )
+    gate_environment: bytes | None = None
+    if inputs.gate_environment is not None:
+        try:
+            gate_environment = inputs.gate_environment.read_bytes()
+            recorded = json.loads(gate_environment)
+        except (OSError, ValueError) as error:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: --gate-environment: {error}"
+            ) from error
+        if not (
+            isinstance(recorded, dict)
+            and set(recorded) == {"schema", "measured", "environment"}
+            and recorded["schema"] == GATE_ENVIRONMENT_SCHEMA
+            and isinstance(recorded["measured"], str)
+            and FULL_SHA.fullmatch(recorded["measured"])
+            and isinstance(recorded["environment"], dict)
+            and all(
+                value is None or isinstance(value, str)
+                for value in recorded["environment"].values()
+            )
+        ):
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: --gate-environment holds no {GATE_ENVIRONMENT_SCHEMA} "
+                "object of exactly schema, measured and environment"
+            )
+        runs, _ = full_gate_records(
+            _git(root, "show", f"{inputs.head}:{inputs.report}")
+        )
+        named = sorted({run["measured"] for run in runs})
+        if recorded["measured"] not in named:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: --gate-environment measured {recorded['measured']}, "
+                f"not a commit the {FULL_GATE_RUNS_HEADING} records of {inputs.report} "
+                f"name ({', '.join(named) or 'none'})"
+            )
     out = inputs.out
     log = StepLog(out)
     tools = toolkit / "tools"
@@ -3682,6 +3779,7 @@ def launch_verify(
             "binding",
             "dispatch-calls",
             "args",
+            "gate-environment",
         )
     }
     prompt = out / "prompt.txt"
@@ -3702,12 +3800,15 @@ def launch_verify(
             for part in ("--capture", str(path))
         ),
     ]
-    if inputs.cards:
-        collect_argv += ["--cards", cards]
-    for value in inputs.integration_paths:
-        collect_argv += ["--integration-path", value]
-    for value in inputs.integration_repairs:
-        collect_argv += ["--integration-repair", value]
+    collect_argv += collect_flags(
+        inputs.cards,
+        inputs.closed_by,
+        inputs.integration_paths,
+        inputs.integration_repairs,
+        verification=inputs.verification,
+        measurement_repairs=inputs.measurement_repairs,
+        attempt_context=inputs.attempt_context,
+    )
     collected = [str(path) for path in (*inputs.collections, paths["collect-final"])]
     collected_flags = [part for path in collected for part in ("--collected", path)]
     resolved: dict[str, Any] = {}
@@ -3988,6 +4089,12 @@ def launch_verify(
                 envelope["tier_declarations"] = [
                     str(path) for path in inputs.tier_declarations
                 ]
+            if gate_environment is not None:
+                paths["gate-environment"].write_bytes(gate_environment)
+                envelope["gate_environment"] = {
+                    "path": str(paths["gate-environment"]),
+                    "sha256": hashlib.sha256(gate_environment).hexdigest(),
+                }
             sources = [
                 inputs.guide,
                 inputs.report,
@@ -4205,6 +4312,9 @@ def _parser() -> argparse.ArgumentParser:
     verifying.add_argument("--collection", action="append", type=Path, default=[])
     verifying.add_argument("--required-readings", type=Path, required=True)
     verifying.add_argument("--cards", action="append", default=[])
+    verifying.add_argument(
+        "--closed-by", action="append", default=[], metavar="CARD=SIBLING"
+    )
     verifying.add_argument("--model", required=True)
     verifying.add_argument("--effort", required=True)
     verifying.add_argument("--run-nonce", required=True)
@@ -4234,6 +4344,15 @@ def _parser() -> argparse.ArgumentParser:
         default=[],
         metavar="PATH",
         help="a passed run's tier-resolution.json, recorded in the envelope",
+    )
+    verifying.add_argument("--verification")
+    verifying.add_argument("--measurement-repairs")
+    verifying.add_argument("--attempt-context")
+    verifying.add_argument(
+        "--gate-environment",
+        type=Path,
+        metavar="PATH",
+        help="a gate run's full-gate-environment-v1 file, copied and recorded in the envelope",
     )
     retention = commands.add_parser("retain")
     retention.add_argument("run_id")
@@ -4460,6 +4579,7 @@ def main(
                     out=args.out.resolve(),
                     target=args.target.resolve(),
                     cards=selected_cards,
+                    closed_by=tuple(args.closed_by),
                     claude_catalogue=args.claude_catalogue,
                     claude_probes=args.claude_probes,
                     integration_paths=tuple(args.integration_path),
@@ -4467,6 +4587,10 @@ def main(
                     host_facts=args.host_facts,
                     invocation_mode=args.invocation_mode,
                     tier_declarations=tuple(args.tier_declaration),
+                    verification=args.verification,
+                    measurement_repairs=args.measurement_repairs,
+                    attempt_context=args.attempt_context,
+                    gate_environment=args.gate_environment,
                 ),
                 toolkit=args.toolkit,
             )

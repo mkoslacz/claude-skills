@@ -35,6 +35,7 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -3544,6 +3545,56 @@ class NoWriterCommitTests(StubToolkitFixture):
         )
 
 
+class CollectFlagsTests(unittest.TestCase):
+    """IMPL-1: the one flag order `close`, its final handover and `launch-verify` hand `collect`."""
+
+    def test_collect_flags_emits_each_input_in_the_order_close_hands_them(self) -> None:
+        repair = "src/a.py=the integrator's fix"
+        self.assertEqual(
+            [
+                "--cards",
+                "IMPL-1,IMPL-2",
+                "--closed-by",
+                "IMPL-3=IMPL-1",
+                "--integration-path",
+                "src/a.py",
+                "--integration-repair",
+                repair,
+                "--verification",
+                "docs/v.md",
+                "--measurement-repairs",
+                "docs/m.md",
+                "--attempt-context",
+                "/tmp/context.json",
+            ],
+            subject.collect_flags(
+                ("IMPL-1", "IMPL-2"),
+                ("IMPL-3=IMPL-1",),
+                ("src/a.py",),
+                (repair,),
+                verification="docs/v.md",
+                measurement_repairs="docs/m.md",
+                attempt_context="/tmp/context.json",
+            ),
+        )
+        # An input the round lacks is left out, beside the others or alone.
+        self.assertEqual(
+            (["--verification", "docs/v.md"], []),
+            (
+                subject.collect_flags(
+                    (),
+                    (),
+                    (),
+                    (),
+                    verification="docs/v.md",
+                    measurement_repairs=None,
+                    attempt_context="",
+                ),
+                subject.collect_flags((), (), (), ()),
+            ),
+        )
+
+
 class CloseRoundTests(StubToolkitFixture):
     """`OP-04`: one command retains, commits, closes and gates a wave, or names its failing step."""
 
@@ -3553,6 +3604,14 @@ class CloseRoundTests(StubToolkitFixture):
         "Value at emission: nothing\n"
     )
     COMMIT_EXIT = "WAVE_DRIVER_STUB_EXIT_LIFECYCLE_GATE_DISPATCH"
+    PREPARE_CARDS_BY_TEST = {
+        "test_the_final_handover_of_a_repair_subset_hands_launch_verify_every_collect_input": (
+            "IMPL-1",
+        ),
+        "test_the_final_handover_of_a_repair_round_hands_launch_verify_its_verification_inputs": (
+            "IMPL-1",
+        ),
+    }
 
     def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         guide = self.root / GUIDE_PATH
@@ -3573,9 +3632,12 @@ class CloseRoundTests(StubToolkitFixture):
         self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_GATE_RUN_EXIT", None)
         self.run_dir = self.records_root / "run-1"
         for name, edited in (("A", "a"), ("B", "b")):
-            (self.run_dir / "worktrees" / name / "src" / f"{edited}.py").write_text(
-                f"# {edited} edited\n", encoding="utf-8"
-            )
+            worktree = self.run_dir / "worktrees" / name
+            # A repair subset provisions only its own agents' worktrees.
+            if worktree.is_dir():
+                (worktree / "src" / f"{edited}.py").write_text(
+                    f"# {edited} edited\n", encoding="utf-8"
+                )
 
     def close_round(self, *extra: str) -> tuple[int, dict[str, Any], str]:
         skips = ("re-test", "commit", "prepare-next", "context", "install")
@@ -3621,6 +3683,89 @@ class CloseRoundTests(StubToolkitFixture):
         return [
             f"{call['tool']} {call['argv'][0]}" for call in self.calls() if call["argv"]
         ]
+
+    def collect_argv(self) -> list[str]:
+        """The argv the last `round_evidence.py collect` call received."""
+
+        return [
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][:1] == ["collect"]
+        ][-1]
+
+    @staticmethod
+    def integration_arguments(argv: list[str]) -> list[str]:
+        """Each `--integration-path`/`--integration-repair` flag of an argv with its value, in order."""
+
+        return [
+            part
+            for flag, value in pairwise(argv)
+            if flag in {"--integration-path", "--integration-repair"}
+            for part in (flag, value)
+        ]
+
+    @staticmethod
+    def own(argv: list[str]) -> tuple[list[str], str, str]:
+        """The argv less the head and the integration capture each collect supplies itself."""
+
+        head = argv.index("--admitted-head") + 1
+        capture = len(argv) - argv[::-1].index("--capture")
+        kept = [part for index, part in enumerate(argv) if index not in {head, capture}]
+        return kept, argv[head], argv[capture]
+
+    def launch_verify_from_handover(self, command: str) -> list[str]:
+        """Commit a report, fill in a final handover's command, run it on the stub toolkit; its collect argv."""
+
+        report = "docs/impl-guides/fixture-impl-report-20260907-1500.md"
+        (self.root / report).write_text("# report\n", encoding="utf-8")
+        git(self.root, "add", "--", report)
+        git(self.root, "commit", "--quiet", "--message", "report")
+        target = self.directory / "verify-target"
+        target.mkdir()
+        printed = command.split(" (add --collection", 1)[0]
+        for placeholder, value in (
+            ("<implementation report path>", report),
+            ("<report commit>", git(self.root, "rev-parse", "HEAD")),
+            ("<family alias>", "opus"),
+            ("<effort>", "max"),
+            ("<nonce>", "nonce-1"),
+            ("<clean checkout at the report commit>", str(target)),
+        ):
+            printed = printed.replace(placeholder, shlex.quote(value))
+        words = shlex.split(printed)
+        self.assertEqual(
+            [
+                "python3",
+                str(self.toolkit / "tools" / "wave_driver.py"),
+                "launch-verify",
+            ],
+            words[:3],
+        )
+        collect_out = self.directory / "collect-out.json"
+        collect_out.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": "Agent 1"}],
+                    "receipts": [],
+                    "manifest": {"workers": []},
+                    "terminal_records": [],
+                }
+            )
+        )
+        os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(collect_out)
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COLLECT_OUT", None)
+        self.log.unlink(missing_ok=True)
+        # In process, --toolkit is the printed script's own toolkit, and the fixture's
+        # model catalogue stands in for the session's live one.
+        code, out, err = drive(
+            *words[2:],
+            "--toolkit",
+            str(self.toolkit),
+            "--claude-catalogue",
+            str(self.claude_catalogue),
+        )
+        self.assertEqual(0, code, (out, err))
+        return self.collect_argv()
 
     def test_close_round_runs_its_steps_in_order_and_stops_at_the_first_failure(
         self,
@@ -3815,6 +3960,223 @@ class CloseRoundTests(StubToolkitFixture):
         self.assertEqual("full-gate", result["failed_step"])
         self.assertEqual("full-gate", self.names(result)[-1])
         self.assertEqual("failed at full-gate", self.handover()[0]["Status"])
+
+    def test_the_final_handover_command_carries_the_integration_pairs_its_collect_received(
+        self,
+    ) -> None:
+        """IMPL-2 repair: a fresh session runs the named launch-verify, so it needs the round's pairs."""
+
+        declared = [
+            "--integration-path",
+            "src/a.py",
+            "--integration-repair",
+            "src/a.py=integration fix of a writer file",
+        ]
+        for pairs in (declared, []):
+            with self.subTest(pairs=pairs):
+                self.log.unlink(missing_ok=True)
+                code, result, err = self.close_round("--final", *pairs)
+                self.assertEqual(0, code, (result, err))
+                _, _, words = self.handover()
+                self.assertEqual(
+                    (pairs, pairs, words),
+                    (
+                        self.integration_arguments(self.collect_argv()),
+                        self.integration_arguments(words),
+                        shlex.split(result["next_command"]),
+                    ),
+                )
+
+    def test_the_printed_final_handover_command_hands_launch_verify_the_same_pairs(
+        self,
+    ) -> None:
+        """IMPL-2 repair: the named command, filled in and run, reaches collect with those pairs."""
+
+        repair_a = "src/a.py=integration fix of a writer file"
+        repair_b = "src/b.py=the writer's own file, kept by the integrator"
+        declared = [
+            "--integration-path",
+            "src/a.py",
+            "--integration-path",
+            "src/b.py",
+            "--integration-repair",
+            repair_a,
+            "--integration-repair",
+            repair_b,
+        ]
+        code, result, err = self.close_round("--final", *declared)
+        self.assertEqual(0, code, (result, err))
+        collected = self.integration_arguments(self.collect_argv())
+        launched = self.launch_verify_from_handover(result["next_command"])
+        self.assertEqual(
+            (declared, declared),
+            (collected, self.integration_arguments(launched)),
+        )
+        # The shared mechanism itself: every path, then every repair.
+        self.assertEqual(
+            declared,
+            subject.integration_flags(["src/a.py", "src/b.py"], [repair_a, repair_b]),
+        )
+
+    def test_the_final_handover_of_a_repair_subset_hands_launch_verify_every_collect_input(
+        self,
+    ) -> None:
+        """IMPL-2 repair: run from the handover file, launch-verify's collect gets the final close's inputs."""
+
+        extra = self.directory / "capture-delegated.json"
+        extra.write_text("{}", encoding="utf-8")
+        repair = "src/a.py=integration fix of a writer file"
+        code, result, err = self.close_round(
+            "--final",
+            "--capture",
+            str(extra),
+            "--closed-by",
+            "IMPL-2=IMPL-1",
+            "--integration-path",
+            "src/a.py",
+            "--integration-repair",
+            repair,
+        )
+        self.assertEqual(0, code, (result, err))
+        closed = self.collect_argv()
+        handover = (self.run_dir / "close-round" / "handover.md").read_text()
+        command = handover.split("```\n", 1)[1].split("\n```", 1)[0]
+        launched = self.launch_verify_from_handover(command)
+
+        # The subset comes from the run's own declaration, every other input from close-round.
+        received = [
+            "collect",
+            "--root",
+            str(self.root.resolve()),
+            "--guide",
+            GUIDE_PATH,
+            "--wave",
+            "1",
+            "--admitted-head",
+            "--capture",
+            str(extra),
+            "--capture",
+            str(self.run_dir / "close-round" / "capture-agent-1.json"),
+            "--capture",
+            "--cards",
+            "IMPL-1",
+            "--closed-by",
+            "IMPL-2=IMPL-1",
+            "--integration-path",
+            "src/a.py",
+            "--integration-repair",
+            repair,
+        ]
+        out = (self.run_dir / "launch-verify").resolve()
+        self.assertEqual(
+            (
+                (
+                    received,
+                    result["integration_head"],
+                    str(self.run_dir / "capture-integration.json"),
+                ),
+                (
+                    received,
+                    git(self.root, "rev-parse", "HEAD"),
+                    str(out / "capture-integration-final.json"),
+                ),
+                result["next_command"],
+            ),
+            (self.own(closed), self.own(launched), command),
+        )
+
+    def test_the_final_handover_of_a_repair_round_hands_launch_verify_its_verification_inputs(
+        self,
+    ) -> None:
+        """IMPL-1: the repair round's verification inputs reach launch-verify's collect as close hands them."""
+
+        verification = f"{GUIDE_PATH[:-3]}-verify-report-20260907-1430.md"
+        supplement = "docs/impl-guides/fixture-measurement-repairs-20260907-1440.md"
+        context = str(self.directory / "the round's attempt context.json")
+        launch_input = self.run_dir / "launch-input.json"
+        # The keys a repair prepare records; close and close-round read them from here alone.
+        launch_input.write_text(
+            json.dumps(
+                {
+                    **json.loads(launch_input.read_text(encoding="utf-8")),
+                    "verification": verification,
+                    "measurement_repairs": supplement,
+                    "attempt_context": context,
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        code, result, err = self.close_round("--final")
+        self.assertEqual(0, code, (result, err))
+        closed = self.collect_argv()
+        handover = (self.run_dir / "close-round" / "handover.md").read_text()
+        command = handover.split("```\n", 1)[1].split("\n```", 1)[0]
+        launched = self.launch_verify_from_handover(command)
+        received = [
+            "collect",
+            "--root",
+            str(self.root.resolve()),
+            "--guide",
+            GUIDE_PATH,
+            "--wave",
+            "1",
+            "--admitted-head",
+            "--capture",
+            str(self.run_dir / "close-round" / "capture-agent-1.json"),
+            "--capture",
+            "--cards",
+            "IMPL-1",
+            "--verification",
+            verification,
+            "--measurement-repairs",
+            supplement,
+            "--attempt-context",
+            context,
+        ]
+        out = (self.run_dir / "launch-verify").resolve()
+        self.assertEqual(
+            (
+                (
+                    received,
+                    result["integration_head"],
+                    str(self.run_dir / "capture-integration.json"),
+                ),
+                (
+                    received,
+                    git(self.root, "rev-parse", "HEAD"),
+                    str(out / "capture-integration-final.json"),
+                ),
+                result["next_command"],
+            ),
+            (self.own(closed), self.own(launched), command),
+        )
+
+    def test_a_final_handover_without_declared_inputs_hands_on_only_the_writer_captures(
+        self,
+    ) -> None:
+        """IMPL-2 repair: given no subset, sibling closure, extra capture or pair, none is handed on."""
+
+        code, result, err = self.close_round("--final")
+        self.assertEqual(0, code, (result, err))
+        words = shlex.split(result["next_command"])
+        self.assertEqual(
+            [
+                part
+                for agent in ("agent-1", "agent-2")
+                for part in (
+                    "--capture",
+                    str(self.run_dir / "close-round" / f"capture-{agent}.json"),
+                )
+            ],
+            words[
+                words.index("--integration-base") + 2 : words.index(
+                    "--required-readings"
+                )
+            ],
+        )
 
     def test_a_close_round_over_a_wave_without_a_writer_commit_ends_blocked(
         self,
@@ -4119,6 +4481,30 @@ class LaunchVerifyTests(StubToolkitFixture):
                 )
                 self.assertEqual([], self.calls())
 
+    def test_launch_verify_hands_closed_by_declarations_to_collect(self) -> None:
+        closed_by = [
+            part
+            for value in ("IMPL-2=IMPL-1", "IMPL-3=IMPL-1")
+            for part in ("--closed-by", value)
+        ]
+        pair = [
+            "--integration-path",
+            "tools/a.py",
+            "--integration-repair",
+            "tools/a.py=wave 1 owns the file",
+        ]
+        code, result, err = self.launch_verify("--cards", "IMPL-1", *closed_by, *pair)
+        self.assertEqual(0, code, (result, err))
+        collect = self.tool_argv("round_evidence.py", "collect")
+        recorded = shlex.split(self.envelope()["collection_commands"][0])
+        # After the repair subset and before the integration pairs, as `close` hands them.
+        for name, argv in (("collect", collect), ("recorded", recorded)):
+            with self.subTest(argv=name):
+                self.assertEqual(
+                    ["--cards", "IMPL-1", *closed_by, *pair],
+                    argv[argv.index("--cards") :],
+                )
+
     def test_launch_verify_passes_each_collection_with_its_own_flag(self) -> None:
         second = self.directory / "second-collect.json"
         second.write_text(
@@ -4197,6 +4583,138 @@ class LaunchVerifyTests(StubToolkitFixture):
                     self.launch_verify(*flags),
                 )
                 self.assertEqual([], self.calls())
+
+    def commit_full_gate_run(self, measured: str) -> None:
+        """Commit the report holding one full-gate-run-v1 record at *measured*; the launch's head moves to it."""
+
+        from tools.round_evidence import FULL_GATE_ENVIRONMENT
+
+        python = {"path": "/usr/bin/python3", "sha256": "b" * 64}
+        record = {
+            "schema": "full-gate-run-v1",
+            "gates": ["full regression"],
+            "argv": ["python3", "tools/concurrent_test_run.py"],
+            "measured": measured,
+            "exit": 0,
+            "started_at": "2026-10-13T16:00:00Z",
+            "ended_at": "2026-10-13T16:30:00Z",
+            "log_sha256": "a" * 64,
+            "log_bytes": 1,
+            "last_line": "ok",
+            "executables": {"python3": python},
+            "pythons": {
+                "python3": {
+                    "path": python["path"],
+                    "version": "3.14.5",
+                    "distributions": 1,
+                    "distributions_sha256": "c" * 64,
+                }
+            },
+            "environment": dict.fromkeys(FULL_GATE_ENVIRONMENT),
+        }
+        (self.root / self.REPORT).write_text(
+            f"# report\n\n## Full-gate runs\n\n```json\n{json.dumps(record, indent=1)}\n```\n",
+            encoding="utf-8",
+        )
+        git(self.root, "commit", "--quiet", "--all", "--message", "full-gate run")
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+    def test_launch_verify_records_the_gate_environment_in_the_envelope(self) -> None:
+        measured = self.head
+        self.commit_full_gate_run(measured)
+        copy = self.out / "gate-environment.json"
+        code, result, err = self.launch_verify()
+        self.assertEqual(0, code, (result, err))
+        without = self.envelope()
+        self.assertEqual(
+            (set(), False), ({"gate_environment"} & set(without), copy.exists())
+        )
+        environment = self.directory / "full-gate.log.environment.json"
+        environment.write_text(
+            json.dumps(
+                {
+                    "schema": "full-gate-environment-v1",
+                    "measured": measured,
+                    "environment": {"PATH": "/opt/gate/bin:/usr/bin", "LANG": None},
+                }
+            ),
+            encoding="utf-8",
+        )
+        code, result, err = self.launch_verify("--gate-environment", str(environment))
+        self.assertEqual(0, code, (result, err))
+        envelope = self.envelope()
+        recorded = envelope.pop("gate_environment")
+        # The copy beside the launch outputs is what the envelope names; nothing else changes.
+        self.assertEqual(
+            (
+                {
+                    "path": str(self.out.resolve() / "gate-environment.json"),
+                    "sha256": hashlib.sha256(environment.read_bytes()).hexdigest(),
+                },
+                environment.read_bytes(),
+                without,
+                {"ok"},
+                True,
+            ),
+            (
+                recorded,
+                copy.read_bytes(),
+                envelope,
+                {step["status"] for step in result["steps"]},
+                (self.out / "dispatch-calls.json").is_file(),
+            ),
+        )
+
+    def test_a_gate_environment_of_another_measured_commit_is_refused_before_any_step(
+        self,
+    ) -> None:
+        measured = self.head
+        environment = self.directory / "full-gate.log.environment.json"
+        valid = {
+            "schema": "full-gate-environment-v1",
+            "measured": measured,
+            "environment": {"PATH": "/usr/bin"},
+        }
+        runs = f"not a commit the ## Full-gate runs records of {self.REPORT} name"
+        shape = (
+            " holds no full-gate-environment-v1 object of exactly schema, measured "
+            "and environment"
+        )
+
+        def refused(path: Path, refusal: str) -> None:
+            self.log.unlink(missing_ok=True)
+            self.assertEqual(
+                (
+                    2,
+                    {},
+                    f"wave driver: WAVE_DRIVER_VERIFY: --gate-environment{refusal}\n",
+                ),
+                self.launch_verify("--gate-environment", str(path)),
+            )
+            self.assertEqual(([], False), (self.calls(), self.out.exists()))
+
+        # A report that records no run names no commit the file could be measured at.
+        environment.write_text(json.dumps(valid), encoding="utf-8")
+        refused(environment, f" measured {measured}, {runs} (none)")
+        self.commit_full_gate_run(measured)
+        for label, content, refusal in (
+            (
+                "another measured commit",
+                {**valid, "measured": self.base},
+                f" measured {self.base}, {runs} ({measured})",
+            ),
+            ("an extra key", {**valid, "values": {}}, shape),
+            ("a missing key", {"schema": valid["schema"], "measured": measured}, shape),
+            ("another schema", {**valid, "schema": "full-gate-environment-v2"}, shape),
+            ("a short commit", {**valid, "measured": measured[:7]}, shape),
+            ("a value no string", {**valid, "environment": {"PATH": 1}}, shape),
+            ("no JSON object", [valid], shape),
+        ):
+            with self.subTest(case=label):
+                environment.write_text(json.dumps(content), encoding="utf-8")
+                refused(environment, refusal)
+        absent = self.directory / "absent.environment.json"
+        refused(absent, f": [Errno 2] No such file or directory: {str(absent)!r}")
 
     def tools_called(self) -> list[str]:
         return [
