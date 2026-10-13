@@ -1778,7 +1778,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
         self,
         declared: str,
         recorded: str,
-        roles: tuple[str, ...] = ("launcher", "reviewer"),
+        roles: tuple[str, ...] = ("launcher", "integrator"),
         delivery: tuple[str, ...] = (),
     ) -> Path:
         """A delegated round whose launcher returned *delivery*; none ends it there."""
@@ -1928,21 +1928,21 @@ class DelegatedStageEffortTests(TierHonouringFixture):
             self.reading(guide)[1][0][0], TIER.MISMATCH, "a stage below its effort"
         )
         # A kept stage record that cannot be read is a refusal, never agreement.
-        self.records.joinpath("executor.reviewer.jsonl").write_text("not json\n")
+        self.records.joinpath("executor.integrator.jsonl").write_text("not json\n")
         status, rows = self.reading(guide)
         self.assertEqual((status, rows[0][0]), (TIER.EXIT_REFUSED, TIER.REFUSED))
         self.assertTrue(
             rows[0][1][-1].startswith(
-                "STAGE_RECORD_UNREADABLE: executor.reviewer.jsonl: "
+                "STAGE_RECORD_UNREADABLE: executor.integrator.jsonl: "
             ),
             rows[0][1],
         )
 
     def test_an_unkept_record_of_a_stage_that_ran_is_refused_by_name(self) -> None:
         guide = self.delegated("low", "low")
-        self.ran("reviewer")
+        self.ran("integrator")
         missing = (
-            "STAGE_RECORD_MISSING: reviewer stage record executor.reviewer.jsonl "
+            "STAGE_RECORD_MISSING: integrator stage record executor.integrator.jsonl "
             "was not kept; "
         )
         self.assertEqual(
@@ -1953,7 +1953,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
                     (
                         TIER.REFUSED,
                         [
-                            missing + "its saved return codex-A.reviewer-return.txt "
+                            missing + "its saved return codex-A.integrator-return.txt "
                             "shows the stage ran"
                         ],
                     )
@@ -1994,7 +1994,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
                     ),
                 )
         resolution.write_text(kept)
-        self.keep("reviewer", "low")
+        self.keep("integrator", "low")
         self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
         # Every pipeline starts with its launcher, which started this executor.
         (self.records / "executor.launcher.jsonl").unlink()
@@ -2018,7 +2018,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
             ),
         )
 
-    STAGES = ("launcher", "integrator", "reviewer", "fix")
+    STAGES = ("launcher", "integrator", "fix")
 
     def due(
         self, role: str, through: str = "fix", source: str = "executor.launcher.jsonl"
@@ -2068,8 +2068,53 @@ class DelegatedStageEffortTests(TierHonouringFixture):
 
     def test_a_delivering_launcher_owes_every_later_stage_record(self) -> None:
         # OP-35: with no later stage record and no saved return, a launcher whose
-        # return delivered read `agree`, as if its pipeline had ended there.
+        # return delivered read `agree`, as if its pipeline had ended there. The
+        # fix stage is owed only after a failed integrator re-measurement.
         guide = self.delegated("low", "low", roles=self.STAGES, delivery=("a.txt",))
+        self.assertEqual(
+            self.reading(guide),
+            (TIER.EXIT_REFUSED, [(TIER.REFUSED, [self.due("integrator")])]),
+        )
+        # The run owes its stages through the furthest stage it was resumed to.
+        self.resumed("launcher", "launcher")
+        self.resumed("integrator", "integrator")
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [(TIER.REFUSED, [self.due("integrator", through="integrator")])],
+            ),
+        )
+        self.keep("integrator", "low")
+        self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
+
+    def test_the_fix_stage_is_owed_only_after_a_failed_remeasurement(self) -> None:
+        guide = self.delegated("low", "low", roles=self.STAGES, delivery=("a.txt",))
+        self.keep("integrator", "low")
+        returned = self.root / "codex-A.integrator-return.txt"
+        agree = (TIER.EXIT_OK, [(TIER.AGREE, [])])
+        # No integrator return, a passing one and a marker inside a longer line
+        # never start the fix stage, as in the generated pipeline.
+        self.assertEqual(self.reading(guide), agree)
+        for text in (
+            "REMEASUREMENT=PASS\n",
+            "all rows green\n",
+            "was REMEASUREMENT=FAIL, now fine\n",
+        ):
+            returned.write_text(text)
+            with self.subTest(returned=text):
+                self.assertEqual(self.reading(guide), agree)
+        # The pipeline reads lines as JavaScript does: a CRLF-ended marker counts.
+        returned.write_text("row 2 missed\r\nREMEASUREMENT=FAIL\r\n")
+        self.assertEqual(
+            self.reading(guide),
+            (TIER.EXIT_REFUSED, [(TIER.REFUSED, [self.due("fix")])]),
+        )
+        self.keep("fix", "low")
+        self.assertEqual(self.reading(guide), agree)
+        # A return that cannot be read never shows that the fix did not run.
+        (self.records / "executor.fix.jsonl").unlink()
+        returned.write_bytes(b"\xff\n")
         self.assertEqual(
             self.reading(guide),
             (
@@ -2077,24 +2122,16 @@ class DelegatedStageEffortTests(TierHonouringFixture):
                 [
                     (
                         TIER.REFUSED,
-                        [self.due("integrator"), self.due("reviewer"), self.due("fix")],
+                        [
+                            "STAGE_RECORD_MISSING: fix stage record "
+                            "executor.fix.jsonl was not kept; nothing shows whether "
+                            "the stage ran: the saved integrator return "
+                            "codex-A.integrator-return.txt is unreadable"
+                        ],
                     )
                 ],
             ),
         )
-        # The run owes its stages through the furthest stage it was resumed to.
-        self.keep("integrator", "low")
-        self.resumed("launcher", "launcher")
-        self.resumed("integrator", "reviewer")
-        self.assertEqual(
-            self.reading(guide),
-            (
-                TIER.EXIT_REFUSED,
-                [(TIER.REFUSED, [self.due("reviewer", through="reviewer")])],
-            ),
-        )
-        self.keep("reviewer", "low")
-        self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
 
     def test_an_unreadable_launcher_return_never_shows_a_stage_did_not_run(
         self,
@@ -2103,7 +2140,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
         launcher = self.records / "executor.launcher.jsonl"
         rows = [json.loads(line) for line in launcher.read_text().splitlines()]
         missing = (
-            "STAGE_RECORD_MISSING: reviewer stage record executor.reviewer.jsonl was "
+            "STAGE_RECORD_MISSING: integrator stage record executor.integrator.jsonl was "
             "not kept; nothing shows whether the stage ran: the launcher record "
             "executor.launcher.jsonl "
         )
@@ -2139,7 +2176,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
             self.reading(guide),
             (
                 TIER.EXIT_REFUSED,
-                [(TIER.REFUSED, [self.due(role) for role in self.STAGES[1:]])],
+                [(TIER.REFUSED, [self.due(role) for role in self.STAGES[1:2]])],
             ),
         )
         not_completed = (
@@ -2157,11 +2194,11 @@ class DelegatedStageEffortTests(TierHonouringFixture):
                     self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])])
                 )
         # After `rebind`, a resume of the run starts the stages it renders.
-        self.resumed("integrator", "reviewer")
+        self.resumed("integrator", "fix")
         resumed = (
             " stage record executor.{0}.jsonl was not kept; the launcher return in "
             "executor.launcher.jsonl ended the pipeline with DELEGATED_EXECUTOR_FAILED, "
-            "but a resume of its run was rendered through reviewer, so the stage was due"
+            "but a resume of its run was rendered through fix, so the stage was due"
         )
         self.assertEqual(
             self.reading(guide),
@@ -2172,7 +2209,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
                         TIER.REFUSED,
                         [
                             "STAGE_RECORD_MISSING: " + role + resumed.format(role)
-                            for role in ("integrator", "reviewer")
+                            for role in ("integrator",)
                         ],
                     )
                 ],
@@ -2206,7 +2243,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
                         TIER.REFUSED,
                         [
                             self.due(role, source="codex-A.out")
-                            for role in self.STAGES[1:]
+                            for role in self.STAGES[1:2]
                         ],
                     )
                 ],
@@ -2227,7 +2264,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
                         TIER.REFUSED,
                         [
                             self.due(role, source="codex-A.launcher-return.txt")
-                            for role in self.STAGES[1:]
+                            for role in self.STAGES[1:2]
                         ],
                     )
                 ],
@@ -2239,7 +2276,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
     ) -> None:
         guide = self.delegated("low", "low")
         unknown = (
-            "STAGE_RECORD_MISSING: reviewer stage record executor.reviewer.jsonl was "
+            "STAGE_RECORD_MISSING: integrator stage record executor.integrator.jsonl was "
             "not kept; nothing shows whether the stage ran: "
         )
         kept = "the launcher return in executor.launcher.jsonl is incomplete: "

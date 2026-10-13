@@ -840,16 +840,24 @@ class StageDueTests(unittest.TestCase):
         # The wrapper's published receipt is the return the reattach relayed.
         self.publish(receipt.format("[]"))
         self.assertEqual(self.due(), never_ran)
-        # A reattach that delivered owes every later stage to both readers.
+        # A reattach that delivered owes the integrator to both readers, and the
+        # fix stage only once the integrator's re-measurement failed.
         self.reattached(receipt.format('["a.txt"]'))
         self.publish(receipt.format('["a.txt"]'))
         with self.assertRaisesRegex(WaveDriverError, "Agent 1/integrator .* found 0"):
             retain_workflow_records(self.run_dir, self.workflow)
-        self.assertEqual(
-            self.due(),
-            dict.fromkeys(
-                STAGE_ROLES[1:],
-                "the launcher return in codex-A.out did not end the pipeline with "
-                "DELEGATED_NO_DELIVERY, so the stage was due through fix",
-            ),
+        owed = (
+            "the launcher return in codex-A.out did not end the pipeline with "
+            "DELEGATED_NO_DELIVERY, so the stage was due through fix"
         )
+        self.assertEqual(self.due(), {"integrator": owed, "fix": None})
+        returned = self.run_dir / "codex-A.integrator-return.txt"
+        for text in ("REMEASUREMENT=PASS\n", "REMEASUREMENT=FAIL extra\n"):
+            returned.write_text(text)
+            with self.subTest(returned=text):
+                self.assertEqual(self.due(), {"integrator": owed, "fix": None})
+        returned.write_text("row 1 missed\r\nREMEASUREMENT=FAIL\r\n")
+        self.assertEqual(self.due(), {"integrator": owed, "fix": owed})
+        returned.write_bytes(b"\xff\n")
+        with self.assertRaisesRegex(ValueError, "integrator return .* is unreadable"):
+            self.due()

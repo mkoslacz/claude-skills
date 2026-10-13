@@ -27,6 +27,11 @@ from tools.protected_runtime_record import (
 SCHEMA = "implementation-report-authorship-v1"
 HEADING = "Implementation report authorship"
 ROLES = {"drafter": "mechanical evidence gathering", "signer": "synthesis/integration"}
+#: A report this small whose every card is `implemented` has nothing for the promoted
+#: signer to judge that the staged readers do not read; its signer needs only the
+#: standard tier. Three cards, or any other outcome, keep the `standard/promoted` floor.
+SINGLE_AUTHOR_CARDS = 2
+SINGLE_AUTHOR_FLOOR = ("standard", "default")
 
 
 class AuthorshipError(ValueError):
@@ -117,6 +122,26 @@ def embed(text: str, record: Mapping[str, Any]) -> str:
     return rendered
 
 
+def single_author_class(outcomes: Mapping[str, str]) -> bool:
+    """Whether a report's own card-outcome map lets a standard-tier author sign it."""
+    return 1 <= len(outcomes) <= SINGLE_AUTHOR_CARDS and all(
+        outcome == "implemented" for outcome in outcomes.values()
+    )
+
+
+def _signer_floor(
+    runtime: str, contract: str, outcomes: Mapping[str, str] | None
+) -> tuple[str, str]:
+    """The lowest rung a final signer may hold; the class lowers it for that class only.
+
+    *outcomes* is the report's card-outcome map, read from its bytes: no map keeps the
+    runtime floor, so a caller that has not read the report can never reach the class.
+    """
+    if outcomes is not None and single_author_class(outcomes):
+        return SINGLE_AUTHOR_FLOOR
+    return routes.resolve_judgment_route(runtime, "standard", "promoted", contract)
+
+
 def resolve_route(
     role: str,
     runtime: str,
@@ -124,10 +149,29 @@ def resolve_route(
     catalogue: Path | None = None,
     probes: Path | None = None,
     contract: str | None = None,
+    report: str | None = None,
 ) -> dict[str, Any]:
     if role not in ROLES:
         raise AuthorshipError("REPORT_AUTHORSHIP_ROLE: expected drafter or signer")
     contract = contract or routes.read_runtime_contract()
+    if (
+        role == "signer"
+        and report is not None
+        and single_author_class(card_outcomes(report))
+    ):
+        # The signer keeps its `final` authority; only its rung is the class floor.
+        single = routes.resolve_cardless_rung(
+            contract,
+            task_class="coordination",
+            runtime=runtime,
+            selectors="model,effort",
+            catalogue=catalogue,
+            claude_probes=probes,
+        )
+        single.update(task_class=ROLES[role], authority="final")
+        if runtime == "codex" and catalogue is not None:
+            single["catalogue"] = json.loads(catalogue.read_text())
+        return single
     alternative = role == "drafter" and runtime == "claude-code"
     reason = re.search(r"^\*\*Report drafter reason:\*\* (.+)$", contract, re.M)
     if alternative and reason is None:
@@ -310,6 +354,7 @@ def _validate_author(
     contract: str | None = None,
     recheck_native: bool = False,
     require_placement: bool = False,
+    outcomes: Mapping[str, str] | None = None,
 ) -> None:
     if not isinstance(author, Mapping) or set(author) != {
         "resolution",
@@ -359,7 +404,7 @@ def _validate_author(
             "REPORT_DRAFTER_CALIBRATION: draft has no economy evidence route"
         )
     if role == "signer" and runtime == "codex":
-        floor = routes.resolve_judgment_route(runtime, "standard", "promoted", contract)
+        floor = _signer_floor(runtime, contract, outcomes)
         if (TIER_WORDS.index(tier), PROFILE_WORDS.index(profile)) < (
             TIER_WORDS.index(floor[0]),
             PROFILE_WORDS.index(floor[1]),
@@ -398,9 +443,7 @@ def _validate_author(
                 "REPORT_DRAFTER_CALIBRATION: model/effort does not resolve to the declared rung"
             )
         if role == "signer":
-            floor = routes.resolve_judgment_route(
-                runtime, "standard", "promoted", contract
-            )
+            floor = _signer_floor(runtime, contract, outcomes)
             floor_position = (
                 TIER_WORDS.index(floor[0]),
                 PROFILE_WORDS.index(floor[1]),
@@ -488,10 +531,18 @@ def _validate_author(
 
 
 def record_author(
-    role: str, resolution: Mapping[str, Any], native: Path
+    role: str,
+    resolution: Mapping[str, Any],
+    native: Path,
+    *,
+    report: str | None = None,
 ) -> dict[str, Any]:
+    """Record one author's native launch; a signer's floor may follow *report*'s outcomes."""
     if role not in ROLES:
         raise AuthorshipError("REPORT_AUTHORSHIP_ROLE: expected drafter or signer")
+    outcomes = (
+        card_outcomes(report) if role == "signer" and report is not None else None
+    )
     observed = read_launch_coordinates(str(resolution.get("runtime")), native)
     receipt = {
         **observed,
@@ -512,6 +563,7 @@ def record_author(
         recheck_native=True,
         require_placement=role == "signer"
         and resolution.get("runtime") == "claude-code",
+        outcomes=outcomes,
     )
     return author
 
@@ -576,11 +628,17 @@ def errors(
                     "REPORT_UNSIGNED_DECISIONS: drafter cannot sign decisions"
                 )
             return []
+        try:
+            report_outcomes: dict[str, str] | None = card_outcomes(subject)
+        except AuthorshipError:
+            # The decisions check below names an unreadable map; the floor stays strict.
+            report_outcomes = None
         _validate_author(
             record["signer"],
             "signer",
             contract=contract,
             recheck_native=recheck_native,
+            outcomes=report_outcomes,
         )
         d, s = record["drafter"]["launch_receipt"], record["signer"]["launch_receipt"]
         if d["no_history_run_id"] == s["no_history_run_id"]:
@@ -654,6 +712,7 @@ def sign(
             and isinstance(author.get("resolution"), Mapping)
             and author["resolution"].get("runtime") == "claude-code"
         ),
+        outcomes=card_outcomes(text),
     )
     digest = content_digest(text)
     signed_decisions = dict(decisions)

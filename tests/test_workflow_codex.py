@@ -104,7 +104,9 @@ raise SystemExit(int(os.environ.get('FIXTURE_EXEC_EXIT','0')))
     return path
 
 
-class WorkflowCodexTests(fixtures.GitFixture):
+class DelegatedRunFixture(fixtures.GitFixture):
+    """Prepares delegated Codex runs and executes their generated Workflow on Node."""
+
     def setUp(self):
         super().setUp()
         durable = tempfile.TemporaryDirectory(
@@ -145,6 +147,36 @@ class WorkflowCodexTests(fixtures.GitFixture):
             **kwargs,
         )
 
+    def node_run(self, script, response, *, launched_at, advance_to=None):
+        """Run the generated program on Node; every agent call returns *response*.
+
+        The harness clock starts at *launched_at* and, when *advance_to* is given,
+        jumps there once a launcher stage returns: a script reading the clock would
+        see its executor outlive the evidence window. A completed run prints the
+        prompts, the result and the options, one JSON line each.
+        """
+        launch = None if launched_at is None else {"launchedAt": launched_at}
+        harness = (
+            f"const args = {json.dumps(launch)}; let clock = {json.dumps(launched_at)};\n"
+            "Date.now = () => clock;\n"
+            f"const responses = {json.dumps(response)}; let responseIndex = 0;\n"
+            "const seen = []; const prompts = []; const phase = () => {};\n"
+            "const parallel = (tasks) => Promise.all(tasks.map((task) => task()));\n"
+            "const agent = async (prompt, options) => { seen.push(options); prompts.push(prompt); "
+            f"if ({json.dumps(advance_to)} !== null && options.label.startsWith('impl:')) "
+            f"clock = {json.dumps(advance_to)}; return Array.isArray(responses) ? responses[Math.min(responseIndex++, responses.length - 1)] : responses; }};\n"
+            "(async () => {\n"
+            + script.replace("export const meta =", "const meta =")
+            + "\n})().then((value) => { console.log(JSON.stringify(prompts)); "
+            "console.log(JSON.stringify(value)); console.log(JSON.stringify(seen)); })"
+            ".catch((e) => { console.log(e.message); console.log(JSON.stringify(seen)); "
+            "process.exitCode = 1; });"
+        )
+        result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+        return result, json.loads(result.stdout.splitlines()[-1])
+
+
+class WorkflowCodexTests(DelegatedRunFixture):
     def test_an_npm_codex_js_launcher_is_admitted_by_prepare(self):
         binary = fake_codex(self.directory / "codex.js")
         with patch.dict(os.environ, {"PLUMBRULE_CODEX_BINARY": str(binary)}):
@@ -173,9 +205,8 @@ class WorkflowCodexTests(fixtures.GitFixture):
             [(s["role"], s["model"], s["effort"]) for s in stage],
             [
                 ("launcher", "claude-haiku-5-5", "low"),
-                ("integrator", "claude-opus-5-5", "xhigh"),
-                ("reviewer", "claude-opus-5-5", "xhigh"),
-                ("fix", "claude-opus-5-5", "xhigh"),
+                ("integrator", "claude-sonnet-5-5", "xhigh"),
+                ("fix", "claude-sonnet-5-5", "xhigh"),
             ],
         )
         self.assertEqual(stage[0]["label"], "impl:A:standard:codex-gpt-6-luna-max")
@@ -216,7 +247,7 @@ class WorkflowCodexTests(fixtures.GitFixture):
         # Every stage's agent() call names its label, model and effort, and nothing else.
         self.assertEqual(
             (len(seen), {tuple(sorted(options)) for options in seen}),
-            (8, {("effort", "label", "model")}),
+            (4, {("effort", "label", "model")}),
         )
 
     def test_every_stage_brief_states_its_real_workspace_mode(self):
@@ -422,34 +453,6 @@ class WorkflowCodexTests(fixtures.GitFixture):
             time.sleep(0.01)
         self.assertTrue(done.is_file(), f"wrapper did not publish {done}")
         return subject._published(spec["prefix"])
-
-    def node_run(self, script, response, *, launched_at, advance_to=None):
-        """Run the generated program on Node; every agent call returns *response*.
-
-        The harness clock starts at *launched_at* and, when *advance_to* is given,
-        jumps there once a launcher stage returns: a script reading the clock would
-        see its executor outlive the evidence window. A completed run prints the
-        prompts, the result and the options, one JSON line each.
-        """
-        launch = None if launched_at is None else {"launchedAt": launched_at}
-        harness = (
-            f"const args = {json.dumps(launch)}; let clock = {json.dumps(launched_at)};\n"
-            "Date.now = () => clock;\n"
-            f"const responses = {json.dumps(response)}; let responseIndex = 0;\n"
-            "const seen = []; const prompts = []; const phase = () => {};\n"
-            "const parallel = (tasks) => Promise.all(tasks.map((task) => task()));\n"
-            "const agent = async (prompt, options) => { seen.push(options); prompts.push(prompt); "
-            f"if ({json.dumps(advance_to)} !== null && options.label.startsWith('impl:')) "
-            f"clock = {json.dumps(advance_to)}; return Array.isArray(responses) ? responses[Math.min(responseIndex++, responses.length - 1)] : responses; }};\n"
-            "(async () => {\n"
-            + script.replace("export const meta =", "const meta =")
-            + "\n})().then((value) => { console.log(JSON.stringify(prompts)); "
-            "console.log(JSON.stringify(value)); console.log(JSON.stringify(seen)); })"
-            ".catch((e) => { console.log(e.message); console.log(JSON.stringify(seen)); "
-            "process.exitCode = 1; });"
-        )
-        result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
-        return result, json.loads(result.stdout.splitlines()[-1])
 
     def test_wrapper_exec_pins_sandbox_and_returns_native_usage_and_pair(self):
         prepared = self.prepare(
@@ -810,7 +813,7 @@ class WorkflowCodexTests(fixtures.GitFixture):
         pipeline, returns = rendered(later_path)
         self.assertEqual(
             ([stage["role"] for stage in pipeline], returns),
-            (["integrator", "reviewer", "fix"], [subject._published(spec["prefix"])]),
+            (["integrator", "fix"], [subject._published(spec["prefix"])]),
         )
         self.assertEqual(
             [stage["prompt"] for stage in pipeline],
@@ -833,14 +836,14 @@ class WorkflowCodexTests(fixtures.GitFixture):
         briefs = {s["brief"]: Path(s["brief"]).read_bytes() for s in agent["stages"]}
         newer = write_cache(
             self.directory / "newer-catalogue.json",
-            extra={"claude-opus-5-6": ["low", "medium", "high", "xhigh", "max"]},
+            extra={"claude-sonnet-5-6": ["low", "medium", "high", "xhigh", "max"]},
         )
         with self.assertRaises(ValueError) as refused:
             subject.resume_workflow(spec_path, from_role="fix", catalogue=newer)
         self.assertEqual(
             str(refused.exception),
             "DELEGATED_RESUME_ROUTE: the fix stage no longer renders its retained "
-            "claude-opus-5-5 xhigh brief (now claude-opus-5-6 xhigh); prepare a "
+            "claude-sonnet-5-5 xhigh brief (now claude-sonnet-5-6 xhigh); prepare a "
             "successor run",
         )
         self.assertEqual({path: Path(path).read_bytes() for path in briefs}, briefs)
@@ -1053,7 +1056,7 @@ class WorkflowCodexTests(fixtures.GitFixture):
         self.assertEqual(closed(stage["model"], stage["effort"]), (["Agent 1"], []))
         for model, effort in (
             (stage["model"], "max"),
-            ("claude-sonnet-5-5", stage["effort"]),
+            ("claude-opus-5-5", stage["effort"]),
         ):
             with self.subTest(model=model, effort=effort):
                 self.assertEqual(
@@ -1074,7 +1077,7 @@ class WorkflowCodexTests(fixtures.GitFixture):
             (["Agent 1"], []),
         )
         self.assertEqual(
-            closed("claude-sonnet-5-5", "max", session_effort_override="max")[0], []
+            closed("claude-opus-5-5", "max", session_effort_override="max")[0], []
         )
         # A kept record no orchestrator runtime names the format of is refused.
         self.assertEqual(
@@ -1387,7 +1390,7 @@ class WorkflowCodexTests(fixtures.GitFixture):
                 (stage["model"], stage["effort"])
                 for stage in second["agents"][0]["stages"]
             ],
-            [("claude-haiku-5-5", "low"), *([("claude-opus-5-5", "max")] * 3)],
+            [("claude-haiku-5-5", "low"), *([("claude-opus-5-5", "max")] * 2)],
         )
         with self.assertRaisesRegex(ValueError, "EXECUTOR_INVOCATION_MISMATCH"):
             self.prepare(run_id="foreign", invocation=CYCLE_B)
@@ -1412,9 +1415,10 @@ class WorkflowCodexTests(fixtures.GitFixture):
                 self.assertEqual(len(seen), 2 * subject.LAUNCHER_REATTACH_ATTEMPTS)
             else:
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(len(seen), 8)
+                self.assertEqual(len(seen), 4)
                 self.assertEqual(
-                    {s["model"] for s in seen}, {"claude-haiku-5-5", "claude-opus-5-5"}
+                    {s["model"] for s in seen},
+                    {"claude-haiku-5-5", "claude-sonnet-5-5"},
                 )
 
     @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
@@ -1429,14 +1433,19 @@ class WorkflowCodexTests(fixtures.GitFixture):
         )
         result, seen = self.node_run(
             script,
-            ["I will keep waiting", LAUNCHER_RETURN, "integrated", "reviewed", "fixed"],
+            [
+                "I will keep waiting",
+                LAUNCHER_RETURN,
+                "integrated\nREMEASUREMENT=FAIL",
+                "fixed",
+            ],
             launched_at=int(time.time() * 1000),
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(len(seen), 5)
+        self.assertEqual(len(seen), 4)
         self.assertEqual(
             [item["label"].split(":", 1)[0] for item in seen],
-            ["impl", "impl", "integrator", "reviewer", "fix"],
+            ["impl", "impl", "integrator", "fix"],
         )
 
     @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
@@ -1452,7 +1461,12 @@ class WorkflowCodexTests(fixtures.GitFixture):
             early = ["I will keep waiting"] if index == 0 else []
             result, _ = self.node_run(
                 script,
-                [*early, LAUNCHER_RETURN, "integrated", "reviewed", "fixed"],
+                [
+                    *early,
+                    LAUNCHER_RETURN,
+                    "integrated\nREMEASUREMENT=FAIL",
+                    "fixed",
+                ],
                 launched_at=int(time.time() * 1000),
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1493,12 +1507,10 @@ class WorkflowCodexTests(fixtures.GitFixture):
             [
                 ("Agent 1/launcher", "agent-stage-0.jsonl"),
                 ("Agent 1/integrator", "agent-stage-2.jsonl"),
-                ("Agent 1/reviewer", "agent-stage-3.jsonl"),
-                ("Agent 1/fix", "agent-stage-4.jsonl"),
-                ("Agent 2/launcher", "agent-stage-5.jsonl"),
-                ("Agent 2/integrator", "agent-stage-6.jsonl"),
-                ("Agent 2/reviewer", "agent-stage-7.jsonl"),
-                ("Agent 2/fix", "agent-stage-8.jsonl"),
+                ("Agent 1/fix", "agent-stage-3.jsonl"),
+                ("Agent 2/launcher", "agent-stage-4.jsonl"),
+                ("Agent 2/integrator", "agent-stage-5.jsonl"),
+                ("Agent 2/fix", "agent-stage-6.jsonl"),
             ],
         )
 
@@ -1521,7 +1533,7 @@ class WorkflowCodexTests(fixtures.GitFixture):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
             sorted(options["label"].split(":", 1)[0] for options in seen),
-            sorted(["impl", "integrator", "reviewer", "fix"] * 2),
+            sorted(["impl", "integrator"] * 2),
         )
         # Checked once per pipeline, at launch: a stale launch starts no stage.
         result, seen = self.node_run(script, LAUNCHER_RETURN, launched_at=expires)
@@ -1937,6 +1949,98 @@ class WorkflowCodexTests(fixtures.GitFixture):
             ],
             [(0, 0, digest) for digest in digests],
         )
+
+
+class DelegatedStageTests(DelegatedRunFixture):
+    """The delegated pipeline is launcher, integrator and a fix pass only after a failure."""
+
+    def stages_of(self, prepared, index=0):
+        return prepared["agents"][index]["stages"]
+
+    def test_a_delegated_card_renders_no_reviewer_and_card_tier_integrator_and_fix(
+        self,
+    ):
+        self.assertEqual(subject.STAGE_ROLES, ("launcher", "integrator", "fix"))
+        standard = self.prepare(run_id="standard-card")
+        # A card of the higher tier is delegated by the all-tier scope, nothing else.
+        self.register.write_text(
+            self.register.read_text().replace("economy+standard", "all")
+        )
+        fixtures.git(self.root, "add", "docs/cycle-state/decisions.md")
+        fixtures.git(self.root, "commit", "-qm", "all-tier cycle scope")
+        self.base = fixtures.git(self.root, "rev-parse", "HEAD")
+        high = self.prepare(run_id="high-card", wave=2)
+        for name, prepared, pair in (
+            ("standard", standard, ("claude-sonnet-5-5", "xhigh")),
+            ("high", high, ("claude-opus-5-5", "max")),
+        ):
+            with self.subTest(card=name):
+                stages = self.stages_of(prepared)
+                self.assertEqual(
+                    [(s["role"], s["model"], s["effort"]) for s in stages],
+                    [
+                        ("launcher", "claude-haiku-5-5", "low"),
+                        ("integrator", *pair),
+                        ("fix", *pair),
+                    ],
+                )
+                # Every stage names its effort explicitly; none inherits the session.
+                self.assertEqual(
+                    [
+                        bool(s["effort"]) and isinstance(s["effort"], str)
+                        for s in stages
+                    ],
+                    [True, True, True],
+                )
+                self.assertEqual(
+                    sorted(
+                        path.name
+                        for path in Path(prepared["run_dir"]).glob("*reviewer*")
+                    ),
+                    [],
+                )
+                self.assertEqual(
+                    "reviewer" in Path(prepared["launch_script"]).read_text(), False
+                )
+        call = round_evidence.read_calls(Path(standard["calls"]))[0]
+        guide = (self.root / fixtures.GUIDE_PATH).read_text()
+        subject.validate_stages(call, guide, 1, None)
+        reviewed = json.loads(json.dumps(call))
+        reviewed["workflow_stages"].insert(
+            2, {**reviewed["workflow_stages"][1], "role": "reviewer"}
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "DELEGATED_WORKFLOW_STAGES: launcher, integrator and a conditional fix "
+            "pass are required",
+        ):
+            subject.validate_stages(reviewed, guide, 1, None)
+
+    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
+    def test_the_fix_stage_runs_only_after_a_failed_integrator_remeasurement(self):
+        prepared = self.prepare()
+        script = subject.render_workflow(
+            guide=Path(fixtures.GUIDE_PATH), wave=1, agents=prepared["agents"][:1]
+        )
+        for integrated, labels in (
+            ("integrated\nREMEASUREMENT=PASS\n", ["impl", "integrator"]),
+            ("integrated, every reading green", ["impl", "integrator"]),
+            (
+                "a prose line mentioning REMEASUREMENT=FAIL later\n",
+                ["impl", "integrator"],
+            ),
+            ("integrated\nREMEASUREMENT=FAIL\n", ["impl", "integrator", "fix"]),
+        ):
+            with self.subTest(integrator=integrated):
+                result, seen = self.node_run(
+                    script,
+                    [LAUNCHER_RETURN, integrated],
+                    launched_at=int(time.time() * 1000),
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(
+                    [item["label"].split(":", 1)[0] for item in seen], labels
+                )
 
 
 if __name__ == "__main__":

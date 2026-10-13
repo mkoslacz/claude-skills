@@ -42,6 +42,13 @@ and resolve at or above its declared rung. The signer is therefore stronger than
 evidence-only `economy/default` drafter. For Claude, the route also retains newest-in-family model
 evidence.
 
+One class lowers that signer floor. A report whose own `card_outcomes` map holds one or two cards,
+every one `implemented`, needs only a `standard/default` signer, so one standard-tier author
+signs it on either runtime. `sign()` and the report reader derive the class from the signed report's
+bytes, never from a caller flag, and `resolve_route` and `record_author` take the draft as `report`
+to resolve and record that rung. A third card, any other outcome, an unreadable map, or no `report`
+keeps `REPORT_SIGNER_BELOW_FLOOR` at `standard/promoted`.
+
 The signer runs `round_close.py report-author --role signer --resolution <resolution.json>
 --native <launch-record> --draft <draft> --artifact-path <report path> --decisions
 <decisions.json> --required-readings <readings.json>`. The required-reading list is defined in
@@ -169,8 +176,12 @@ card), or `none — record-only` for an explicit measure-only card. The executor
 `Executed-by: codex <model> <effort> (delegated)`; a commit holding only a stage's own bytes carries
 that generated stage's `Fixed-by: <model> <effort> (delegated <stage> stage)` line, never both.
 Every card needs its own test and reading rows. An unchanged worktree result is
-`DELEGATED_NO_DELIVERY` and cannot be closed as delivered. A fresh semantic review and one fix pass
-follow, preserving role and input floors. Independent verification owns closure.
+`DELEGATED_NO_DELIVERY` and cannot be closed as delivered. The pipeline has three stages, launcher,
+integrator and fix, and no reviewer: the integrator runs at the card's own resolved tier pair with
+an explicit effort and ends its return with `REMEASUREMENT=PASS` or `REMEASUREMENT=FAIL`. The fix
+stage, at that same pair, starts only after an exact `REMEASUREMENT=FAIL` line; a passing
+re-measurement ends the pipeline without it. `impl-verify` is the one review, and independent
+verification owns closure.
 
 Wave close writes each admitted workstream's receipt into its run's `close.json`. Its `commits` rows
 carry `commit`, `card`, and `attribution`; `partial_result` carries `status` (`complete`, `partial`,

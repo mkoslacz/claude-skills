@@ -228,6 +228,25 @@ def _reattached_return(run: object) -> tuple[str, str] | None:
         ) from error
 
 
+def _remeasurement_failed(saved: Path) -> bool:
+    """Whether the integrator's saved return holds the line that starts the fix stage.
+
+    It reads the lines as the generated pipeline's `/^REMEASUREMENT=FAIL$/m` does.
+    An integrator that saved no return owes no fix: its own stage is the missing one.
+    """
+    from tools.workflow_codex import REMEASUREMENT_FAILED
+
+    if not saved.is_file():
+        return False
+    try:
+        text = saved.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise ValueError(
+            f"the saved integrator return {saved.name} is unreadable"
+        ) from error
+    return REMEASUREMENT_FAILED in _JS_LINE_TERMINATOR.split(text)
+
+
 def stage_due(record: Path, run: object, role: str) -> str | None:
     """Why the delegated pipeline owed its *role* stage, or ``None`` if it never ran it.
 
@@ -239,7 +258,10 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
     later stage up to the run's `--through-role`: the furthest stage a
     `workflow_codex.py resume` of *run* was rendered through, else the last. A
     pipeline ended otherwise owes only the stages such a resume was rendered
-    through, as after `rebind`. A return that cannot be read raises ``ValueError``.
+    through, as after `rebind`. The `fix` stage is owed only when the integrator's
+    saved return carries the `REMEASUREMENT=FAIL` line the generated pipeline starts
+    it on; a passing re-measurement ends the pipeline without it. A return that
+    cannot be read raises ``ValueError``.
     """
     from tools.wave_driver import (
         _jsonl_rows,
@@ -290,6 +312,8 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
         default=None if ended else STAGE_ROLES[-1],
     )
     if through is None or STAGE_ROLES.index(role) > STAGE_ROLES.index(through):
+        return None
+    if role == "fix" and not _remeasurement_failed(stage_return(run, "integrator")):
         return None
     if ended:
         return (

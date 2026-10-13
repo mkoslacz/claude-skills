@@ -49,6 +49,25 @@ none
 """
 
 
+def report_of(*outcomes):
+    """REPORT widened to one card per outcome; card N is `IMPL-N` of the same guide."""
+    cards = [f"docs/impl-guides/guide.md#IMPL-{n}" for n in range(1, len(outcomes) + 1)]
+    return (
+        REPORT.replace(
+            f"`{CARD}`\n\n## Card results",
+            ", ".join(f"`{c}`" for c in cards) + "\n\n## Card results",
+        )
+        .replace(
+            f"| `{CARD}` | implemented | named test exit 0 |",
+            "\n".join(
+                f"| `{c}` | {o} | named test exit 0 |"
+                for c, o in zip(cards, outcomes, strict=True)
+            ),
+        )
+        .replace(f"- Scope: `{CARD}`", "- Scope: " + ", ".join(f"`{c}`" for c in cards))
+    )
+
+
 class ImplementationAuthorshipTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -70,13 +89,18 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         )
 
     def test_signer_below_standard_promoted_is_refused(self):
+        # Outside the single-author class: a third card keeps the promoted floor.
+        report = report_of("implemented", "implemented", "implemented")
+        base = self.root / "three-cards"
+        base.mkdir()
+        three = signed_authorship(report, base)
         for tier, profile, model, effort in [
             ("economy", "default", "claude-haiku-5-5", "low"),
             ("standard", "default", "claude-sonnet-5-5", "xhigh"),
             ("standard", "promoted", "claude-sonnet-5-5", "xhigh"),
         ]:
             with self.subTest(tier=tier, profile=profile):
-                record = copy.deepcopy(self.record)
+                record = copy.deepcopy(three)
                 r = record["signer"]["resolution"]
                 r.update(
                     tier=tier,
@@ -84,7 +108,10 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                     resolved={"model": model, "effort": effort},
                     arguments={"model": model, "effort": effort},
                 )
-                self.assertIn("REPORT_SIGNER_BELOW_FLOOR", self.errors(record))
+                self.assertIn(
+                    "REPORT_SIGNER_BELOW_FLOOR",
+                    "; ".join(subject.errors(subject.embed(report, record))),
+                )
 
     def test_drafter_alias_is_refused(self):
         record = copy.deepcopy(self.record)
@@ -579,7 +606,12 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             subject.errors(subject.embed(REPORT, record), recheck_native=True), []
         )
         record["signer"]["resolution"].update(tier="standard", profile="promoted")
-        self.assertIn("REPORT_SIGNER_BELOW_FLOOR", self.errors(record))
+        # A three-card report is outside the single-author class: the floor holds.
+        three = report_of("implemented", "implemented", "implemented")
+        self.assertIn(
+            "REPORT_SIGNER_BELOW_FLOOR",
+            "; ".join(subject.errors(subject.embed(three, record))),
+        )
 
     def _history_repository(self, root, *, with_contract=True):
         root.mkdir(parents=True, exist_ok=True)
@@ -691,7 +723,11 @@ class ImplementationAuthorshipTests(unittest.TestCase):
     def test_a_committed_signed_report_survives_a_later_calibration_change(self):
         report_path = "docs/impl-guides/committed.md"
         staged_path = "docs/impl-guides/staged-old-calibration.md"
-        signed = subject.embed(REPORT, signed_authorship(REPORT, self.root))
+        # Three cards keep the promoted signer floor the `floor` edit moves.
+        three = report_of("implemented", "implemented", "implemented")
+        base = self.root / "three-cards-history"
+        base.mkdir()
+        signed = subject.embed(three, signed_authorship(three, base))
         live = subject.routes.read_runtime_contract()
         reason = next(
             line
@@ -966,6 +1002,188 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             ),
             [],
         )
+
+
+class SingleAuthorReportTests(unittest.TestCase):
+    """A one- or two-card report whose cards are all implemented needs no promoted signer."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def author(self, role, runtime, report=None):
+        directory = self.root / runtime
+        directory.mkdir(exist_ok=True)
+        if runtime == "claude-code":
+            catalogue = write_cache(directory / "catalogue.json")
+        else:
+            from tests.test_launch_preconditions import model_catalogue_fixture
+
+            catalogue = directory / "catalogue.json"
+            catalogue.write_text(
+                json.dumps(
+                    {
+                        "status": "ready",
+                        "version": "codex-cli 0.159.2",
+                        "catalogue": model_catalogue_fixture(),
+                    }
+                )
+            )
+        route = subject.resolve_route(role, runtime, catalogue=catalogue, report=report)
+        native = directory / f"{role}.jsonl"
+        pair = tuple(route["resolved"].values())
+        if runtime == "claude-code":
+            rows = [
+                {
+                    "type": "system",
+                    "subtype": "init",
+                    "agentId": f"report-{role}",
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    **route["arguments"],
+                }
+            ]
+        else:
+            rows = [
+                {"type": "session_meta", "payload": {"id": f"report-{role}"}},
+                {
+                    "type": "turn_context",
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "payload": {"model": pair[0], "effort": pair[1]},
+                },
+            ]
+        native.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+        return subject.record_author(role, route, native, report=report), route
+
+    def signed(self, report, runtime="claude-code"):
+        drafter, _ = self.author("drafter", runtime)
+        draft = subject.embed(report, {"schema": subject.SCHEMA, "drafter": drafter})
+        signer, route = self.author("signer", runtime, report)
+        signed = subject.sign(
+            draft,
+            author=signer,
+            decisions={
+                "signer_run_id": signer["launch_receipt"]["no_history_run_id"],
+                "card_outcomes": subject.card_outcomes(draft),
+            },
+            admission={
+                "head": "a" * 40,
+                "preflight": 0,
+                "finding_guard": 0,
+                "report_sha256": subject.content_digest(draft),
+            },
+        )
+        record = subject.payload(signed)
+        self.assertIsNotNone(record)
+        return record, route
+
+    def test_a_small_report_without_a_downgrade_admits_one_standard_author(self):
+        for outcomes in (("implemented",), ("implemented", "implemented")):
+            with self.subTest(cards=len(outcomes)):
+                self.assertTrue(
+                    subject.single_author_class(
+                        subject.card_outcomes(report_of(*outcomes))
+                    )
+                )
+        for runtime, pair in (
+            ("claude-code", ("claude-sonnet-5-5", "xhigh")),
+            ("codex", ("gpt-6-luna", "max")),
+        ):
+            for outcomes in (("implemented",), ("implemented", "implemented")):
+                with self.subTest(runtime=runtime, cards=len(outcomes)):
+                    report = report_of(*outcomes)
+                    record, route = self.signed(report, runtime)
+                    resolution = record["signer"]["resolution"]
+                    self.assertEqual(
+                        (resolution["tier"], resolution["profile"]),
+                        ("standard", "default"),
+                    )
+                    self.assertEqual(resolution["authority"], "final")
+                    self.assertEqual(tuple(route["resolved"].values()), pair)
+                    self.assertEqual(
+                        subject.errors(
+                            subject.embed(report, record), recheck_native=True
+                        ),
+                        [],
+                    )
+        # The class is the report's own map: a recorded route with no report stays strict.
+        _, standard = self.author("signer", "claude-code", report_of("implemented"))
+        native = self.root / "claude-code" / "signer.jsonl"
+        with self.assertRaisesRegex(
+            subject.AuthorshipError, "REPORT_SIGNER_BELOW_FLOOR"
+        ):
+            subject.record_author("signer", standard, native)
+
+    def test_a_downgraded_or_three_card_report_keeps_the_promoted_signer(self):
+        for outcomes in (
+            ("implemented", "implemented", "implemented"),
+            ("implemented", "blocked"),
+            ("failed",),
+            ("blocked",),
+            ("skipped",),
+        ):
+            with self.subTest(outcomes=outcomes):
+                self.assertFalse(
+                    subject.single_author_class(
+                        subject.card_outcomes(report_of(*outcomes))
+                    )
+                )
+        clean = report_of("implemented")
+        for runtime, promoted in (
+            ("claude-code", ("claude-opus-5-5", "xhigh")),
+            ("codex", ("gpt-6-astra", "ultra")),
+        ):
+            standard = self.signed(clean, runtime)[0]["signer"]
+            for name, outcomes in (
+                ("three cards", ("implemented",) * 3),
+                ("one blocked beside one implemented", ("implemented", "blocked")),
+                ("failed", ("failed",)),
+                ("blocked", ("blocked",)),
+            ):
+                with self.subTest(runtime=runtime, report=name):
+                    report = report_of(*outcomes)
+                    record, route = self.signed(report, runtime)
+                    self.assertEqual(
+                        (route["tier"], route["profile"]),
+                        ("high", "promoted")
+                        if runtime == "codex"
+                        else ("standard", "promoted"),
+                    )
+                    self.assertEqual(tuple(route["resolved"].values()), promoted)
+                    self.assertEqual(
+                        subject.errors(
+                            subject.embed(report, record), recheck_native=True
+                        ),
+                        [],
+                    )
+                    # A standard author recorded for a clean report cannot sign this one.
+                    forged = copy.deepcopy(record)
+                    forged["signer"] = standard
+                    forged["decisions"]["signer_run_id"] = standard["launch_receipt"][
+                        "no_history_run_id"
+                    ]
+                    self.assertIn(
+                        "REPORT_SIGNER_BELOW_FLOOR",
+                        "; ".join(subject.errors(subject.embed(report, forged))),
+                    )
+                    draft = subject.embed(
+                        report,
+                        {"schema": subject.SCHEMA, "drafter": record["drafter"]},
+                    )
+                    with self.assertRaisesRegex(
+                        subject.AuthorshipError, "REPORT_SIGNER_BELOW_FLOOR"
+                    ):
+                        subject.sign(
+                            draft,
+                            author=standard,
+                            decisions={
+                                "signer_run_id": standard["launch_receipt"][
+                                    "no_history_run_id"
+                                ],
+                                "card_outcomes": subject.card_outcomes(draft),
+                            },
+                            admission=record["admission"],
+                        )
 
 
 if __name__ == "__main__":

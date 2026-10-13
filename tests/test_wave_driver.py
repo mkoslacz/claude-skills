@@ -2026,7 +2026,6 @@ class NativeRecordRetentionTests(GitFixture):
         )
         not_run = [
             {"owner": "Agent 1/integrator", "reason": "DELEGATED_NO_DELIVERY"},
-            {"owner": "Agent 1/reviewer", "reason": "DELEGATED_NO_DELIVERY"},
             {"owner": "Agent 1/fix", "reason": "DELEGATED_NO_DELIVERY"},
         ]
         self.assertEqual(not_run, result["not_run"])
@@ -2268,9 +2267,7 @@ class NativeRecordRetentionTests(GitFixture):
 
         subject.retain_workflow_records(self.run_dir, self.workflow)
 
-        self.assertEqual(
-            [LAUNCHER_ROLE, "integrator", "reviewer", "fix"], list(retained)
-        )
+        self.assertEqual([LAUNCHER_ROLE, "integrator", "fix"], list(retained))
         for role, (raw, meta) in retained.items():
             target = stage_record(Path(call["record"]), role)
             self.assertEqual(
@@ -2666,13 +2663,14 @@ class LauncherEndRetentionTests(unittest.TestCase):
     ) -> None:
         # The reattach relayed the binding failure as `wait` printed it, which
         # ended the pipeline; `rebind` then republishes the receipt delivering.
+        # The fix stage runs only after a failed re-measurement, so a rebound
+        # delivery owes the integrator alone and records the fix stage not run.
         owed = [
             {
-                "owner": f"Agent 1/{role}",
+                "owner": "Agent 1/integrator",
                 "reason": "the launcher return in codex-A.out did not end the "
                 "pipeline with DELEGATED_NO_DELIVERY, so the stage was due through fix",
             }
-            for role in self.roles[1:]
         ]
         failed = [
             {"owner": f"Agent 1/{role}", "reason": "DELEGATED_EXECUTOR_FAILED"}
@@ -2680,7 +2678,7 @@ class LauncherEndRetentionTests(unittest.TestCase):
         ]
         for published, not_run, due in (
             (self.BINDING_FAILURE, failed, []),
-            (self.REBOUND, [], owed),
+            (self.REBOUND, failed[1:], owed),
         ):
             with self.subTest(published=published):
                 run = self.run_with(
@@ -2706,25 +2704,25 @@ class LauncherEndRetentionTests(unittest.TestCase):
 
     def test_a_rendered_resume_owes_the_stages_it_runs_through(self) -> None:
         # After `rebind`, `workflow_codex.py resume --from-role integrator
-        # --through-role reviewer` renders this script beside the run.
+        # --through-role integrator` renders this script beside the run.
         for returned, reason in (
             (
                 (self.relayed(self.BINDING_FAILURE),),
                 "the launcher return in executor.launcher.jsonl ended the pipeline "
                 "with DELEGATED_EXECUTOR_FAILED, but a resume of its run was "
-                "rendered through reviewer, so the stage was due",
+                "rendered through integrator, so the stage was due",
             ),
             (
                 ("I will keep waiting", self.relayed(self.BINDING_FAILURE)),
                 "the launcher return in codex-A.out did not end the pipeline with "
-                "DELEGATED_NO_DELIVERY, so the stage was due through reviewer",
+                "DELEGATED_NO_DELIVERY, so the stage was due through integrator",
             ),
         ):
             with self.subTest(attempts=len(returned)):
                 run = self.run_with(*returned)
                 self.publish(run, self.REBOUND)
                 (
-                    run.run / "codex-A.resume-integrator-through-reviewer.workflow.js"
+                    run.run / "codex-A.resume-integrator-through-integrator.workflow.js"
                 ).write_text("// resumed\n")
                 code, out, err = self.retain(run)
                 self.assertEqual((0, ""), (code, err))
@@ -2737,10 +2735,7 @@ class LauncherEndRetentionTests(unittest.TestCase):
                                 "reason": "DELEGATED_EXECUTOR_FAILED",
                             }
                         ],
-                        [
-                            {"owner": f"Agent 1/{role}", "reason": reason}
-                            for role in ("integrator", "reviewer")
-                        ],
+                        [{"owner": "Agent 1/integrator", "reason": reason}],
                     ),
                     (result["not_run"], result.get("owed")),
                 )

@@ -40,7 +40,10 @@ START_GRACE_SECONDS = 120
 RESERVE_SECONDS = 10
 ROLLOUT_ATTEMPTS = 3
 LAUNCHER_REATTACH_ATTEMPTS = 60
-STAGE_ROLES = ("launcher", "integrator", "reviewer", "fix")
+STAGE_ROLES = ("launcher", "integrator", "fix")
+#: The line an integrator ends its return with when a re-run test or reading missed
+#: its card's expectation. Only this exact line starts the `fix` stage.
+REMEASUREMENT_FAILED = "REMEASUREMENT=FAIL"
 
 
 def completion_prefix(spec_path: Path) -> str:
@@ -534,32 +537,24 @@ def stages(
     toolkit: Path,
     write: bool = True,
 ) -> list[dict[str, Any]]:
-    from tools import (
-        claude_models,
-        launch_preconditions as pre,
-        wave_driver,
-        tier_honouring,
-    )
+    from tools import claude_models, launch_preconditions as pre, wave_driver
 
     contract = pre.read_runtime_contract(toolkit)
+    mechanical = "mechanical evidence gathering"
+    launcher_route = pre._task_class_routes(contract, mechanical)[0]
     output = []
     for role, task in (
-        ("launcher", "mechanical evidence gathering"),
-        ("integrator", "synthesis/integration"),
-        ("reviewer", "semantic review"),
-        ("fix", "synthesis/integration"),
+        ("launcher", mechanical),
+        ("integrator", "implementation"),
+        ("fix", "implementation"),
     ):
-        route = pre._task_class_routes(contract, task)[0]
-        tier, profile = route.tier, route.profile
-        if role != "launcher":
-            tier, profile = max(
-                (tier, profile),
-                (agent.plan.assigned_tier, agent.plan.start_profile),
-                key=lambda pair: (
-                    tier_honouring.TIER_WORDS.index(pair[0]),
-                    tier_honouring.PROFILE_WORDS.index(pair[1]),
-                ),
-            )
+        # Only the launcher keeps a task-class rung; the later stages run at the
+        # pair a native writer of the card gets, so no floor lifts a standard card.
+        tier, profile = (
+            (launcher_route.tier, launcher_route.profile)
+            if role == "launcher"
+            else (agent.plan.assigned_tier, agent.plan.start_profile)
+        )
         pair = wave_driver.resolve_launch_pair(tier, profile, toolkit=toolkit)
         model, effort = claude_models.resolve(*pair, model_evidence)
         prefix = Path(spec["prefix"])
@@ -613,24 +608,21 @@ def stages(
                     + f"Save your complete stage return verbatim to `{prefix}.integrator-return.txt`. "
                     f"Wave close persists the executor receipt and this table in `{spec_path.parent / CLOSE_RECORD}`, "
                     "the durable record the implementation report cites; never transcribe them by hand. "
+                    f"End your return with exactly one line, `{REMEASUREMENT_FAILED}` if any re-run test or reading exited non-zero "
+                    "or missed its card's expectation, else `REMEASUREMENT=PASS`; only the failing line starts a fix stage. "
                     "Return the card commits, table path and unresolved claims.\n"
-                )
-            elif role == "reviewer":
-                text += (
-                    f"Read `{prefix}.integration.md`. Adversarially review the card changes, named tests and readings; "
-                    "do not implement or commit. Return concrete defects by exact card/path, or no defects with evidence. "
-                    f"Save your complete stage return verbatim to `{prefix}.reviewer-return.txt`.\n"
                 )
             else:
                 text += (
-                    "Make at most one fix pass over the preceding review's concrete defects in delivered changes only; "
+                    "You run only because the integrator's re-measurement failed. Make at most one fix pass over the failing "
+                    f"rows of `{prefix}.integration.md` (a non-zero Exit or an Observed that misses the card's expectation) in delivered changes only; "
                     "never implement a card the Codex executor did not deliver and never launch another agent. "
                     f"Re-run affected named tests/readings and attribute each fix commit with `Fixed-by: {model} {effort} (delegated fix stage)`. "
                     f"Update `{prefix}.integration.md` with your re-measurements using `| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |`; "
                     "Commit is the card's own commit, Measured at is a full commit ID inside base..HEAD and may be shared. "
                     + record_only
                     + f"Save your complete stage return verbatim to `{prefix}.fix-return.txt`. "
-                    "If no defects were found, make no edits or commits. Return remaining defects explicitly; "
+                    "If you find nothing to fix, make no edits or commits. Return remaining failures explicitly; "
                     "the ordinary independent verification still owns closure.\n"
                 )
         path = spec_path.parent / f"{prefix.name}.{role}.md"
@@ -664,14 +656,9 @@ def validate_stages(
     if call["argv"] != spec["argv"]:
         raise ValueError("DELEGATED_EXECUTOR_INPUT: call differs from wrapper input")
     stages_ = call.get("workflow_stages", [])
-    if [stage.get("role") for stage in stages_] != [
-        "launcher",
-        "integrator",
-        "reviewer",
-        "fix",
-    ]:
+    if [stage.get("role") for stage in stages_] != list(STAGE_ROLES):
         raise ValueError(
-            "DELEGATED_WORKFLOW_STAGES: launcher, integrator, reviewer and one fix pass are required"
+            "DELEGATED_WORKFLOW_STAGES: launcher, integrator and a conditional fix pass are required"
         )
     agent = next(
         a
@@ -767,6 +754,9 @@ def render_workflow(
         "  let previous = INITIAL_RETURNS[pipelineIndex] || '';\n"
         "  const results = [];\n"
         "  for (const stage of stages) {\n"
+        "    if (stage.role === 'fix' && !/^"
+        + REMEASUREMENT_FAILED
+        + "$/m.test(previous)) continue;\n"
         "    const attempts = stage.role === 'launcher' ? "
         + str(LAUNCHER_REATTACH_ATTEMPTS)
         + " : 1;\n"
