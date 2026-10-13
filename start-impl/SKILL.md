@@ -227,11 +227,11 @@ with `wave_driver.py prepare --native-capabilities`. Native children are not del
 For Claude Workflow, render with `python3 <resolved-toolkit>/tools/wave_driver.py prepare <guide> <N> <SHA>`.
 It writes each agent's brief and launch input; the host harness launches. For Codex delegation,
 apply `references/runtime-execution.md` → `### Claude Workflow delegated pipeline`.
-Before close, retain the run's transcripts with
-`python3 <resolved-toolkit>/tools/wave_driver.py retain <run-id> --workflow-dir <dir>`.
-Close with `python3 <resolved-toolkit>/tools/wave_driver.py close <N> <run-id> [--next M]`:
-integrate, re-test, reclaim, context re-record, install, commit, collect, gate, honouring,
-prepare-next. Each delegated step reads its exit status and stops at the first failure.
+Close with `python3 <resolved-toolkit>/tools/wave_driver.py close-round <N> <run-id> --workflow-dir <dir> [--next M] [--final]`:
+it retains transcripts, commits each writer, runs `close` and, with `--final`, the official gates and card
+readings; it stops at the first failing step and writes `<run>/close-round/handover.md`. Start each round in
+a fresh orchestrator session from that file. `launch-verify` writes the verifier's launch inputs. A wave with
+no writer commit ends `wave N: blocked — no writer commit`; no gate, report or verification follows.
 
 For cycle guides, supply `--execution-budget` per `references/runtime-execution.md` → `Internal redispatch bound`.
 Use generated `writer_dispatch` unchanged. Missing fast/wave lanes never authorize whole-suite
@@ -243,8 +243,7 @@ Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> -
 
 1. Identify the workstreams in that wave, and **state the guide execution wave's place in the whole
    plan before launching anything** — cards done of total, wave N of M, and this wave's agents with
-   their card IDs. A wave can run for tens of minutes; without this the operator cannot tell working
-   from stuck.
+   their card IDs.
  2. **Launch one agent per workstream** at its tier/profile in the resolved mode. Missing tier means
    `high`; `standard` uses the mandatory guide profile, while high/economy retain that global
    identity. A disagreeing projection, tier range, or mixed profile is a plan defect. Resolve a
@@ -280,7 +279,7 @@ Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> -
  - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
  - Card merges from step 7 of "Before you start"
  - Path to CLAUDE.md for project conventions
- - Host facts: toolchain resolution on `PATH`, mandated-gate wall clocks, and explicit bounds above the harness default, with the brief naming each module the card's DoD runs at its measured seconds from the last whole-tree runner output — the number, not the category — and the background-then-block-once rule for any module above the foreground bound; a bound-kill is not a gate failure. Background a command that would exceed the foreground bound, then **block once** — an `until` loop on a completion marker, or a single wait on the job — never by re-reading the log, because each poll is a full model turn and a 4-second cadence spends the agent's budget, not the machine's. Never a detached process (`nohup`, `setsid`): it survives a stop, unconsumed
+ - Host facts: toolchain resolution on `PATH`, mandated-gate wall clocks, and explicit bounds above the harness default, with the brief naming each module the card's DoD runs at its measured seconds from the last whole-tree runner output — the number, not the category — and the background-then-block-once rule for any module above the foreground bound; a bound-kill is not a gate failure. Background a command that would exceed the foreground bound, then **block once** — an `until` loop on a completion marker, or a single wait on the job — never by re-reading the log: each poll is a full model turn. Never a detached process (`nohup`, `setsid`): it survives a stop, unconsumed
  - For delegated execution, carry `references/runtime-execution.md` → `## Delegated execution`'s
    process-inspection denial and measured module instances. Assign targeted tests; the delegated
    runtime does not run the whole-tree command or take its verdict. The orchestrator runs it on

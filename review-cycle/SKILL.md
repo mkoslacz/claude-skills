@@ -317,7 +317,7 @@ target-lineage and drained-queue rules.
 
 | Terminator | Condition | The closing report says |
 |---|---|---|
-| floor met | no open ref at or above the severity floor | converged only after any dispatched phase machine also reaches `success` |
+| floor met | no open ref of the cycle's own at or above the severity floor | converged at a clean verification chain plus achieved closing outcomes (`round_close.py resume` reports `cycle_complete`); no terminal is owed |
 | stall | `K` consecutive ledger observations with `left(n)` empty | `BLOCKED`, naming the exact refs that would not move |
 | bound | an attempt to begin `/start-impl` round `bound + 1` after `bound` fresh verifications | `BLOCKED`, with the whole open set |
 | gate | an operator gate fired | `BLOCKED`, with the exact question and complete handover |
@@ -415,8 +415,8 @@ No byte ceiling: floor and round bound constrain scope; caps can reject legitima
 7. `run` activates Goal or drives phases directly through outcome and IV/EFF work. Stop only at a
    terminator. Persist every complete snapshot in its authoritative report; return only the
    eight-field compact projection after staged-role check, commit, and digest. At the terminator,
-   write the accumulated full ledger exactly once before the protected owner mints its frozen v1
-   attestation.
+   write the accumulated full ledger exactly once. The protected terminal is an optional
+   attestation, run only when the operator asks for one.
 
 ## Which tool performs each step of a round
 
@@ -626,14 +626,8 @@ It is never appended to this plan file: the immutability guard forbids rewriting
 At a terminator (floor met, stall, bound, or gate), write rows
 once to `{implementation-guide-directory}/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md`:
 a new minute-stamped artifact, never a day stamp, never appended again.
-Use `round_close.py terminal --context <launch-context.json>` per
-`references/prototype-delivery-phase-machine.md` → Public terminal-owner driver; `--collect`
-receives the same native result. Stage-role check, commit, and digest that full artifact before the
-protected phase owner mints the frozen v1 terminal attestation. The direct driver calls
-`terminal_goal_handoff` with the sealed expected object and observed marker; only its reserved
-matched line joins the compact projection in chat.
-The evaluator exact-matches that line and never interprets ledger, projection, or raw marker.
-BOUND remains blocked, never product success.
+An attestation, when requested, follows `references/prototype-delivery-phase-machine.md` → Public
+terminal-owner driver.
 
 ## Edge cases
 

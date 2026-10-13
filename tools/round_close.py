@@ -5262,7 +5262,23 @@ def resume_machine(
     outcome_summary = outcome_history.summary()
     if machine.phase is contract.Phase.EFFECT_PLAN:
         _refuse_successor_guide(root, machine.outcomes.effect_pending[0].source_report)
-    if machine.pointers.global_open_set != opened:
+    outside: frozenset[str] = frozenset()
+    if unaccounted := opened - machine.pointers.global_open_set:
+        in_cycle = cycle_membership(
+            root,
+            frozenset(
+                [
+                    canonical_ref(ref).rpartition("#")[0]
+                    for segment in segments
+                    for ref in REF_TOKEN.findall(segment.text)
+                ]
+                + list(roots)
+            ),
+            parent,
+            package["Goal doc"],
+        )
+        outside = frozenset(ref for ref in unaccounted if not in_cycle(ref))
+    if machine.pointers.global_open_set != opened - outside:
         raise RoundCloseError(
             "resume/outcome: replay does not reconcile the current canonical open set"
         )
@@ -5300,6 +5316,15 @@ def resume_machine(
         spent < bound
         and str(machine.phase) == str(contract.Phase.VERIFY_DIRTY)
         and machine._target_iv_replan_due()
+    )
+    # A cycle ends at a clean chain plus achieved closing outcomes: every root
+    # accounted for, no EFF queued, no target ref open. No terminal is owed.
+    cycle_complete = bool(
+        outcomes
+        and machine.outcomes.empty
+        and not machine.pointers.target_open_refs
+        and not dirty
+        and not stopped
     )
     return machine, {
         "schema": "round-close-resume-v1",
@@ -5355,6 +5380,8 @@ def resume_machine(
             prefix: sum(f"#{prefix}-" in ref for ref in opened)
             for prefix in ("OP", "IV", "EFF")
         },
+        "open_outside_cycle": sorted(outside),
+        "cycle_complete": cycle_complete,
         "next_action": (
             f"{str(stopped[0].stop_reason).upper()}: {stopped[0].next_action}; "
             "no further attempt is admitted"
@@ -5372,7 +5399,10 @@ def resume_machine(
             if outcomes and machine.outcomes.root_pending
             else "plan the remaining emitted effects; success is not established"
             if machine.phase is contract.Phase.EFFECT_PLAN
-            else "closing outcomes consumed; independent terminal assessment remains required"
+            else "cycle complete: clean verification chain and achieved closing outcomes; "
+            "no terminal is owed (an attestation runs only on operator request)"
+            if cycle_complete
+            else "closing outcomes consumed; open target refs or dirty cards remain, so the cycle is not complete"
             if outcomes and machine.outcomes.empty
             else "BOUND: no further attempt without an operator-approved budget"
             if spent >= bound
@@ -5533,6 +5563,38 @@ def _open_refs_or_empty(root: Path) -> tuple[str, ...]:
 
 def _closed_refs(root: Path) -> tuple[str, ...]:
     return tuple(dict.fromkeys(REF_TOKEN.findall(_guard_output(root, "closed"))))
+
+
+def cycle_membership(
+    root: Path,
+    sources: frozenset[str],
+    parent_cycle: str,
+    goal_doc: str | None = None,
+) -> Callable[[str], bool]:
+    """The one predicate that attributes an open ref to a Review Cycle.
+
+    A ref is the cycle's own when its report is one of ``sources``, or when it is
+    an ``IV-``/``EFF-`` ref whose report names this cycle as ``Parent cycle``. A
+    standalone goal shares that sentinel with every other one, so ``goal_doc``
+    must then also equal the report's own ``Goal doc``.
+    """
+
+    def in_cycle(ref: str) -> bool:
+        report = canonical_ref(ref).rpartition("#")[0]
+        if report in sources:
+            return True
+        if not ref.rpartition("#")[2].startswith(("IV-", "EFF-")):
+            return False
+        text = artifact_file(root, report).read_text(encoding="utf-8")
+        parent = _unquoted(_field(text, "Parent cycle"))
+        if canonical_ref(parent or "") != canonical_ref(parent_cycle):
+            return False
+        if goal_doc is None or parent_cycle != "none — standalone goal":
+            return True
+        recorded = _unquoted(_field(text, "Goal doc"))
+        return canonical_ref(recorded or "") == canonical_ref(goal_doc)
+
+    return in_cycle
 
 
 def _report_texts(root: Path, paths: Sequence[str]) -> dict[str, str]:
@@ -6513,25 +6575,13 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
             )
         )
     else:
-        sources = {
-            canonical_ref(ref).rpartition("#")[0] for ref in REF_TOKEN.findall(text)
-        }
-
-        def in_cycle(ref: str) -> bool:
-            report = canonical_ref(ref).rpartition("#")[0]
-            if report in sources:
-                return True
-            identity = ref.rpartition("#")[2]
-            if not identity.startswith(("IV-", "EFF-")):
-                return False
-            parent = _unquoted(
-                _field(
-                    artifact_file(root, report).read_text(encoding="utf-8"),
-                    "Parent cycle",
-                )
-            )
-            return canonical_ref(parent or "") == canonical_ref(parent_cycle)
-
+        in_cycle = cycle_membership(
+            root,
+            frozenset(
+                canonical_ref(ref).rpartition("#")[0] for ref in REF_TOKEN.findall(text)
+            ),
+            parent_cycle,
+        )
         cycle_open = [ref for ref in opened if in_cycle(ref)]
         ever = {ref for ref in [*opened, *_closed_refs(root)] if in_cycle(ref)}
         rows.append(

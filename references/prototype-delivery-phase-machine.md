@@ -475,8 +475,8 @@ authenticated observation corrections; neither can replace the branch with a suc
 `finish_not_read_recovery` accepts validated `NotReadRecoveryEvidence` for the exact first
 unavailable batch from `EFFECT_PLAN`, after all original roots complete. It removes only achieved
 refs and preserves identity, cost, observations and stop counters. Read
-`references/outcome-measurement-recovery.md` for admission and proof; an empty queue still needs
-independent terminal assessment.
+`references/outcome-measurement-recovery.md` for admission and proof; an empty queue ends the cycle at
+its achieved closing outcomes, and an independent terminal assessment runs only on operator request.
 
 EFF-plan admission receives one immutable guide/source/card map: every target card belongs to the
 proposed guide, maps only to the first queued outcome report's EFF rows, and the target-card union
@@ -526,12 +526,14 @@ clean cumulative chain, an empty target OP/IV/EFF set, all global checks, every 
 no pending scoped measurement,
 and a fully drained effect queue whose latest measurement on every branch emits no further EFF.
 Unrelated legacy refs may remain in global `O(n)`; they are reported, not adopted and not a success
-condition.
+condition. `round_close.py resume` reconciles only the cycle's own refs, lists any other open ref as
+`open_outside_cycle`, and reports `cycle_complete` at a clean chain plus drained, achieved outcomes.
 
 ## Frozen v1 terminal attestation
 
-The full terminal artifact remains authoritative. After the oracle first reaches `success` or
-`blocked`, the protected phase owner writes exactly one new immutable terminal ledger. A SUCCESS
+The cycle ends at `cycle_complete`; this attestation is optional and runs only when the operator
+requests one. The full terminal artifact remains authoritative. After the oracle first reaches
+`success` or `blocked`, the protected phase owner writes exactly one new immutable terminal ledger. A SUCCESS
 ledger contains the complete phase snapshot, exact report inventory, routing/admission receipt, all
 BC and global-gate rows, target proof, and four-dimension cost evidence. A BLOCKED ledger is the
 complete `BlockedHandover` plus the same retained evidence. Stage-role check and commit that ledger,

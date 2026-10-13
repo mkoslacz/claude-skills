@@ -2336,7 +2336,9 @@ def terminal_projection_integration_defects(
         f"Goal evaluator contract omits {fragment}"
         for fragment in (
             "cheap mechanical evaluator checks the condition",
-            "exact-match the protected frozen-v1 terminal marker and required terminal state",
+            "exact-match the protected frozen-v1 terminal marker and required terminal state, or the `cycle_complete` field `round_close.py resume` prints",
+            "protected frozen v1 terminal attestation, or `cycle_complete`, satisfies the evaluator",
+            "only when the operator requests one, and a cycle that ends at `cycle_complete` owes none",
         )
         if fragment not in collapsed_goal
     )
@@ -2369,6 +2371,7 @@ def terminal_projection_integration_defects(
             "Tylko jego exact matched line spełnia Goal",
             "raw marker nie",
             "BLOCKED nigdy nie pasuje do SUCCESS",
+            "Bez żądanego terminala Goal spełnia też exact `cycle_complete: true` z round_close.py resume",
         )
         if fragment not in collapsed_condition
     )
@@ -2386,6 +2389,7 @@ def terminal_projection_integration_defects(
             "process-local handoff, not a registry, cache, sidecar, or lifecycle artifact",
             "`target_refs` is the immutable cycle-wide union of every admitted OP/IV/EFF/CR identity",
             "`target_open_refs` is the exact terminal open snapshot within the union",
+            "this attestation is optional and runs only when the operator requests one",
         )
         if fragment not in collapsed_terminal
     )
@@ -2395,9 +2399,8 @@ def terminal_projection_integration_defects(
         for fragment in (
             "eight-field compact projection after staged-role check, commit, and digest",
             "write the accumulated full ledger exactly once",
-            "protected phase owner mints the frozen v1 terminal attestation",
-            "direct driver calls `terminal_goal_handoff` with the sealed expected object and observed marker",
-            "evaluator exact-matches that line and never interprets ledger, projection, or raw marker",
+            "The protected terminal is an optional attestation, run only when the operator asks for one",
+            "An attestation, when requested, follows `references/prototype-delivery-phase-machine.md` → Public terminal-owner driver",
         )
         if fragment not in review_collapsed
     )
@@ -3028,8 +3031,13 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
             ),
             (
                 "review",
-                "evaluator exact-matches that line and never interprets ledger, projection, or raw marker",
-                "evaluator interprets the projection",
+                "write the accumulated full ledger exactly once",
+                "write an optional summary",
+            ),
+            (
+                "review",
+                "An attestation, when requested, follows",
+                "An attestation always follows",
             ),
         )
         sources = {

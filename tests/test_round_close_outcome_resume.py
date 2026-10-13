@@ -40,6 +40,20 @@ def with_identity(text: str, field: str, value: str) -> str:
     return re.sub(rf'("{field}":)"[^"]*"', rf'\1"{value}"', text)
 
 
+def iv_report(name: str, goal_doc: str) -> str:
+    """A report whose `IV-01` names the standalone goal `goal_doc` as its package."""
+    return (
+        REPORT.format(name=name)
+        .replace("OP-01", "IV-01")
+        .replace(
+            "*fixture*\n",
+            "*fixture*\n\n**Parent cycle:** `none — standalone goal`\n"
+            f"**Goal doc:** `{goal_doc}`\n",
+            1,
+        )
+    )
+
+
 def refusal(field: str, value: str, holder: str) -> str:
     """The draft preflight's refusal of one reused identity, naming who holds it."""
     return f"outcome needs a fresh independent owner: {field} {value!r} is already used by {holder}"
@@ -233,18 +247,27 @@ class OutcomeResumeFixture:
         )
 
     def closing_outcome_text(
-        self, *, second: bool = False, owner: str | None = None
+        self,
+        *,
+        second: bool = False,
+        owner: str | None = None,
+        achieved: bool = False,
     ) -> str:
-        """A protected closing outcome's bytes; ``owner`` names the launch that admitted it."""
+        """A protected closing outcome's bytes; ``owner`` names the launch that admitted it.
+
+        The second root's outcome is always achieved; ``achieved`` makes the first one
+        achieved too, so it emits no effect.
+        """
         source = self.sources[1] if second else self.sources[0]
-        classification = "achieved" if second else "not read"
+        achieved = achieved or second
+        classification = "achieved" if achieved else "not read"
         text = (
             f"# Outcome review\n\n**Source report:** `{source}`\n"
             f"**Closing report:** `{self.verification}`\n**Mode:** closing\n\n"
             "## Measurements\n\n| Finding | Class | Observable | Value at emission | Value now | Read how |\n|---|---|---|---|---|---|\n"
-            f"| `{source}#OP-01` | {classification} | product marker | absent | {'present' if second else 'unavailable'} | independent fixture read |\n"
+            f"| `{source}#OP-01` | {classification} | product marker | absent | {'present' if achieved else 'unavailable'} | independent fixture read |\n"
         )
-        if not second:
+        if not achieved:
             text += (
                 "\n## Findings\n\n| ID | Class | Severity | Closed finding | Card | Problem | Recommendation |\n|---|---|---|---|---|---|---|\n"
                 f"| EFF-01 | not read | medium | `{source}#OP-01` | `{self.guide}#IMPL-1` | reading unavailable | obtain authorized reading |\n"
@@ -255,7 +278,9 @@ class OutcomeResumeFixture:
             owner or ("outcome-second" if second else "outcome-first")
         )
         text += self.handoff(
-            source, "achieved" if second else "open", "none" if second else "`EFF-01`"
+            source,
+            "achieved" if achieved else "open",
+            "none" if achieved else "`EFF-01`",
         )
         return text
 
@@ -343,6 +368,18 @@ class OutcomeResumeFixture:
             ledger=self.ledger,
             outcomes=[self.outcome, *([self.second_outcome] if second else [])],
             outcome_accounting=self.accounting,
+        )
+
+    def resume_with_open_set(self, opened: frozenset[str]):
+        """Resume as if the repository's open set were ``opened``."""
+        return subject.resume_machine(
+            root=self.root,
+            guide=self.guide,
+            verification=self.verification,
+            ledger=self.ledger,
+            outcomes=[self.outcome],
+            outcome_accounting=self.accounting,
+            _prospective_open_set=opened,
         )
 
     def cli(self, *, second: bool = False, accounting=True, outcomes=None):
@@ -590,9 +627,63 @@ class OutcomeResumeTests(unittest.TestCase):
 
     def test_unaccounted_current_ref_refuses(self):
         fixture = self.fixture
-        fixture.write("docs/audits/foreign.md", REPORT.format(name="foreign.md"))
+        fixture.write("docs/audits/extra.md", iv_report("extra.md", fixture.goal))
         fixture.commit()
         status, _, error = fixture.cli()
+        self.assertEqual(status, 1)
+        self.assertIn("current canonical open set", error)
+
+
+class CycleScopedReconcileTests(unittest.TestCase):
+    """Resume reconciles the cycle's own refs; any other open finding is reported."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.fixture = OutcomeResumeFixture(Path(temporary.name))
+
+    def test_an_open_finding_outside_the_cycle_does_not_block_resume(self):
+        fixture = self.fixture
+        fixture.write("docs/audits/foreign.md", REPORT.format(name="foreign.md"))
+        fixture.write(
+            "docs/audits/other-goal.md",
+            iv_report("other-goal.md", "docs/impl-guides/another-goal.md"),
+        )
+        fixture.commit()
+        status, out, err = fixture.cli()
+        self.assertEqual((status, err), (0, ""))
+        result = json.loads(out)
+        self.assertEqual(
+            result["open_outside_cycle"],
+            ["docs/audits/foreign.md#OP-01", "docs/audits/other-goal.md#IV-01"],
+        )
+        self.assertEqual(result["open_set_cardinality"], 1)
+        self.assertIs(result["cycle_complete"], False)
+        with self.assertRaisesRegex(
+            subject.RoundCloseError, "current canonical open set"
+        ):
+            fixture.resume_with_open_set(frozenset())
+
+    def test_achieved_closing_outcomes_end_the_cycle_without_a_terminal(self):
+        fixture = self.fixture
+        fixture.write(fixture.outcome, fixture.closing_outcome_text(achieved=True))
+        fixture.write(fixture.second_outcome, fixture.closing_outcome_text(second=True))
+        fixture.write("docs/audits/foreign.md", REPORT.format(name="foreign.md"))
+        fixture.commit()
+        status, out, err = fixture.cli(second=True, accounting=False)
+        self.assertEqual((status, err), (0, ""))
+        result = json.loads(out)
+        self.assertEqual(result["phase"], "outcome")
+        self.assertEqual(result["open_outside_cycle"], ["docs/audits/foreign.md#OP-01"])
+        self.assertIs(result["cycle_complete"], True)
+        self.assertEqual(
+            result["next_action"],
+            "cycle complete: clean verification chain and achieved closing outcomes; "
+            "no terminal is owed (an attestation runs only on operator request)",
+        )
+        fixture.write("docs/audits/extra.md", iv_report("extra.md", fixture.goal))
+        fixture.commit()
+        status, _, error = fixture.cli(second=True, accounting=False)
         self.assertEqual(status, 1)
         self.assertIn("current canonical open set", error)
 

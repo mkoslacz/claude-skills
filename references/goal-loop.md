@@ -21,7 +21,8 @@ These come from the `/goal` contract and they shape every template below:
 - `/goal <condition>` takes a natural-language condition (**≤ 4000 chars**). The condition **is the directive** — setting it starts a turn immediately, no separate prompt.
 - After each turn a cheap mechanical evaluator checks the condition **from the transcript only** —
   it does **not** run commands, read files, interpret evidence, or mint authority. It can only
-  exact-match the protected frozen-v1 terminal marker and required terminal state.
+  exact-match the protected frozen-v1 terminal marker and required terminal state, or the
+  `cycle_complete` field `round_close.py resume` prints when no attestation was requested.
 - A "no" verdict starts another turn, passing the reason as guidance. A "yes" clears the goal.
 - The loop is bounded **inside the condition** (e.g. "or stop after N iterations").
 
@@ -30,8 +31,9 @@ Two consequences are baked into the templates:
 1. **Every nonterminal turn writes complete evidence to its authoritative report/ledger first, then
    returns only the eight-field compact projection.** Exact target deltas and evidence paths stay
    visible without copying full card, BC, gate, routing, or cost rows into the transcript.
-2. **Only a protected frozen v1 terminal attestation satisfies the evaluator.** The cheap evaluator
-   exact-matches its marker for SUCCESS or BLOCKED and interprets neither prose nor projection.
+2. **Only a protected frozen v1 terminal attestation, or `cycle_complete`, satisfies the evaluator.**
+   The cheap evaluator exact-matches the marker for SUCCESS or BLOCKED, or that resume field, and
+   interprets neither prose nor projection.
 
 ## The verifiable-condition requirement (MUST, do this first)
 
@@ -248,7 +250,8 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
   every admitted OP/IV/EFF/CR ref and the current open subset. It never shrinks to the active
   IV/EFF/re-review branch or drops the original roots.
 - At SUCCESS or BLOCKED, write the accumulated full terminal ledger exactly once, stage-role check,
-  commit, and digest it, then let the protected phase owner mint the frozen v1 terminal attestation.
+  commit, and digest it; the protected phase owner mints the frozen v1 terminal attestation only when
+  the operator requests one, and a cycle that ends at `cycle_complete` owes none.
   The direct phase driver passes the sealed expected object and marker to `terminal_goal_handoff`;
   only its reserved matched line reaches the transcript. The cheap evaluator exact-matches that
   line and never judges prose, BC rows, snapshots, costs, projections, or raw markers.
@@ -322,7 +325,7 @@ card/non-converging subject/paperwork gate, niezielony gate lub zero kart: BLOCK
 Przy SUCCESS/BLOCKED zapisz accumulated full terminal ledger dokładnie raz, staged-role check,
 commit i digest; protected owner mintuje attestation; driver: terminal_goal_handoff(expected, marker, state).
 Tylko jego exact matched line spełnia Goal; raw marker nie. BLOCKED nigdy nie pasuje do SUCCESS,
-choć kończy Goal.
+choć kończy Goal. Bez żądanego terminala Goal spełnia też exact `cycle_complete: true` z round_close.py resume.
 ```
 
 The success branch and every stop branch are all "condition met" — that is what makes `/goal` terminate instead of looping forever on a plateau.

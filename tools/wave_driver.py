@@ -2234,6 +2234,7 @@ class StepResult:
     detail: str = ""
     argv: tuple[str, ...] = ()
     skip_reason: str | None = None
+    log: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         result = {
@@ -2245,6 +2246,8 @@ class StepResult:
         }
         if self.skip_reason is not None:
             result["skip_reason"] = self.skip_reason
+        if self.log:
+            result["log"] = self.log
         return result
 
 
@@ -2481,6 +2484,48 @@ def _run(argv: Sequence[str], *, cwd: Path) -> tuple[int, str]:
     return result.returncode, detail[-1] if detail else ""
 
 
+#: The exit status of a wave that ends blocked, kept apart from 1 (a step failed)
+#: and 2 (the driver refused its input) so a caller reads which of the three it got.
+NO_WRITER_COMMIT_EXIT = 3
+
+
+def no_writer_commit(
+    declared: Mapping[str, Any], captures: Sequence[Path], guide: str
+) -> bool:
+    """Whether some card owns files and every writer that owns one produced none.
+
+    A measure-only card names no file in its `#### Scope`, so an agent carrying
+    only such cards is no owner; a writer declared lost keeps its bounded shutdown,
+    and one writer that committed lifts the rule for its siblings.  A capture that
+    cannot be read proves nothing either way, so it never blocks.
+    """
+
+    from tools.round_evidence import card_scope_paths, card_sections
+
+    bodies = card_sections(guide)
+    owners = {
+        str(agent["name"])
+        for agent in declared.get("agents") or ()
+        if isinstance(agent, Mapping)
+        and any(
+            card_scope_paths(bodies.get(tier.normalise_card(str(card)), ""))
+            for card in agent.get("cards") or ()
+        )
+    }
+    produced: dict[str, bool] = {}
+    for path in captures:
+        try:
+            capture = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        name = capture.get("agent") if isinstance(capture, Mapping) else None
+        if isinstance(name, str) and name in owners:
+            produced[name] = produced.get(name, False) or bool(
+                capture.get("produced_entries") or capture.get("declared_loss")
+            )
+    return bool(owners) and set(produced) == owners and not any(produced.values())
+
+
 def close(
     *,
     root: Path,
@@ -2532,6 +2577,19 @@ def close(
     integration_head: str | None = None
     collected = False
     reclamation: dict[str, Any] | None = None
+    try:
+        guide_text = _git(root, "show", f"{base}:{guide}")
+    except WaveDriverError:
+        guide_text = ""
+    blocked = no_writer_commit(declared, inputs.captures, guide_text)
+    if blocked:
+        steps.append(
+            StepResult(
+                "integrate",
+                "blocked",
+                detail=f"wave {wave}: blocked — no writer commit",
+            )
+        )
 
     def deferred(name: str, omission: str) -> StepResult:
         reason = skips.get(name)
@@ -2660,7 +2718,7 @@ def close(
             )
         return step
 
-    for name in CLOSE_STEPS:
+    for name in () if blocked else CLOSE_STEPS:
         if name in skips:
             omitted_input = {
                 "re-test": "--retest would supply this step",
@@ -2872,8 +2930,1088 @@ def close(
         "delegated_execution": delegated_receipts,
         "reclamation": reclamation,
         "steps": [step.as_dict() for step in steps],
+        "status": "blocked" if blocked else "failed" if failed is not None else "ok",
+        "failed_step": failed.name if failed is not None else None,
+    }
+
+
+# --- close-round and launch-verify ------------------------------------------------------
+
+CLOSE_ROUND_DIRNAME = "close-round"
+CLOSE_ROUND_FINAL_STEPS = ("clone", "full-gate", "quality-gate", "readings")
+LAUNCH_VERIFY_STEPS = (
+    "capture",
+    "collect",
+    "merge",
+    "readiness",
+    "before-verifier",
+    "launch-preconditions",
+    "admitted-state",
+    "preflight",
+    "launch-context",
+    "payload",
+    "dispatch-calls",
+)
+#: CLAUDE.md `## Quality gates`, in order, run after the whole-tree run in the same
+#: clone because the coverage floors read the dataset that run combined.
+QUALITY_GATE_COMMANDS = (
+    "python3 -m coverage report --include='references/finding_guard.py' --fail-under=91",
+    "python3 -m coverage report --include='tools/*' --fail-under=83",
+    "python3 -m coverage report --include='references/scratch_workspace.py' --fail-under=83",
+    "python3 -m coverage report --include='references/review-cycle-phase-contract.py' --fail-under=85",
+    "python3 -m coverage report --include='references/learning_report_guard.py' --fail-under=95",
+    "python3 references/finding_guard.py check --root . --base HEAD",
+    "python3 tools/skill_payload_budget.py",
+    "python3 -m ruff format --check .",
+    "python3 -m ruff check .",
+    "python3 -m mypy",
+    "sh -c \"git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=error\"",
+)
+READING_BLOCK = re.compile(
+    r"^#### Reading at guide time\s*\n(.*?)(?=^#{3,4} |\Z)", re.MULTILINE | re.DOTALL
+)
+READING_COMMAND = re.compile(
+    r"^`[^`]+` — From the repository root: `([^`]+)`\s*$", re.MULTILINE
+)
+READING_TIMEOUT_SECONDS = 1800
+SOURCE_LINE = re.compile(r"^\*\*Source:\*\* `([^`]+)`", re.MULTILINE)
+FINAL_INTEGRATION_OWNER = "orchestrator:integration-final"
+
+
+def quality_gate_script() -> str:
+    """The quality block as one script that runs every gate and fails if any did."""
+
+    lines = [
+        "#!/bin/sh",
+        "# Generated by wave_driver.py close-round from CLAUDE.md `## Quality gates`.",
+        'failed=""',
+        "run() {",
+        '  label="$1"; shift',
+        '  echo "=== GATE $label: $*"',
+        '  "$@"',
+        "  rc=$?",
+        '  echo "=== GATE $label EXIT=$rc"',
+        '  [ "$rc" -eq 0 ] || failed="$failed $label"',
+        "}",
+        *(
+            f"run {number:02d} {command}"
+            for number, command in enumerate(QUALITY_GATE_COMMANDS, 1)
+        ),
+        'if [ -n "$failed" ]; then echo "QUALITY GATES FAILED:$failed"; exit 1; fi',
+        'echo "QUALITY GATES OK"',
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def guide_readings(guide: str) -> list[tuple[str, str]]:
+    """Each card's `#### Reading at guide time` commands, as (card, command)."""
+
+    from tools.round_evidence import card_sections
+
+    readings: list[tuple[str, str]] = []
+    for card, body in card_sections(guide).items():
+        block = READING_BLOCK.search(body)
+        if block is not None:
+            readings.extend(
+                (card, command) for command in READING_COMMAND.findall(block[1])
+            )
+    return readings
+
+
+def _launch_declaration(run_dir: Path, wave: int) -> dict[str, Any]:
+    launch_input = run_dir / LAUNCH_INPUT_NAME
+    try:
+        declared = json.loads(launch_input.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise WaveDriverError(f"WAVE_DRIVER_RUN: {launch_input}: {error}") from error
+    if declared.get("wave") != wave:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_RUN: {run_dir.name} declares wave {declared.get('wave')}, not {wave}"
+        )
+    return dict(declared)
+
+
+class StepLog:
+    """Runs a command's steps in order and keeps each step's argv, exit status and output."""
+
+    def __init__(self, directory: Path) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        self.directory = directory
+        self.steps: list[StepResult] = []
+
+    def stopped(self) -> bool:
+        return any(step.status in {"failed", "blocked"} for step in self.steps)
+
+    def _write(self) -> None:
+        (self.directory / "steps.json").write_text(
+            json.dumps(
+                [step.as_dict() for step in self.steps], indent=2, sort_keys=True
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    def keep(self, step: StepResult, output: str = "", errors: str = "") -> StepResult:
+        stem = f"{self.directory / f'{len(self.steps) + 1:02d}-{step.name}'}"
+        Path(f"{stem}.out").write_text(output, encoding="utf-8")
+        Path(f"{stem}.err").write_text(errors, encoding="utf-8")
+        step.log = stem
+        self.steps.append(step)
+        self._write()
+        return step
+
+    def reject(self, step: StepResult, detail: str) -> None:
+        step.status, step.detail = "failed", detail
+        self._write()
+
+    def command(
+        self,
+        name: str,
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        artifact: Path | None = None,
+        parse: bool = False,
+    ) -> tuple[StepResult, dict[str, Any]]:
+        """Run one argv; `parse` reads its stdout as the JSON object the next step needs."""
+
+        try:
+            done = subprocess.run(
+                list(argv), cwd=cwd, capture_output=True, text=True, check=False
+            )
+        except OSError as error:
+            return self.keep(
+                StepResult(name, "failed", 127, str(error), tuple(argv))
+            ), {}
+        if artifact is not None:
+            artifact.write_text(done.stdout, encoding="utf-8")
+        lines = (done.stderr or done.stdout).strip().splitlines()
+        step = self.keep(
+            StepResult(
+                name,
+                "ok" if done.returncode == 0 else "failed",
+                done.returncode,
+                lines[-1] if lines else "",
+                tuple(argv),
+            ),
+            done.stdout,
+            done.stderr,
+        )
+        payload: dict[str, Any] = {}
+        if parse and step.status == "ok":
+            try:
+                value = json.loads(done.stdout)
+                if not isinstance(value, dict):
+                    raise ValueError("expected a JSON object")
+                payload = value
+            except ValueError as error:
+                self.reject(step, f"WAVE_DRIVER_OUTPUT: {name}: {error}")
+        return step, payload
+
+
+def local_writers(declared: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The agents whose worktree this driver provisioned; a delegated writer closes through its own receipts."""
+
+    return [
+        agent
+        for agent in declared.get("agents") or ()
+        if isinstance(agent, Mapping)
+        and agent.get("worktree")
+        and "workflow_executor" not in agent
+    ]
+
+
+def _slug(agent: Mapping[str, Any]) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", str(agent["name"]).lower()).strip("-")
+
+
+def close_round_plan(declared: Mapping[str, Any], final: bool) -> list[str]:
+    """The ordered step names `close-round` runs for this run's launch input."""
+
+    names = ["retain"]
+    for agent in local_writers(declared):
+        slug = _slug(agent)
+        names += [
+            f"{kind}-{slug}" for kind in ("precommit", "stage", "commit", "capture")
+        ]
+    names.append("close")
+    return [*names, *CLOSE_ROUND_FINAL_STEPS] if final else names
+
+
+def _table_cell(text: str) -> str:
+    return text.replace("|", "/").replace("\n", " ").strip()
+
+
+def close_round(
+    *,
+    root: Path,
+    records_root: Path,
+    run_id: str,
+    wave: int,
+    inputs: CloseInputs,
+    workflow_dir: Path | None,
+    trailers: Sequence[str] = (),
+    invocation: Sequence[str] = (),
+    toolkit: Path = TOOLKIT_ROOT,
+) -> dict[str, Any]:
+    """Retain, commit every writer, close the wave and, with `--final`, run the official gates."""
+
+    try:
+        skips = parse_skip_declarations(
+            inputs.skip_declarations, allowed_steps=("retain", *CLOSE_STEPS)
+        )
+    except ValueError as error:
+        raise WaveDriverError(str(error)) from error
+    run_dir = records_root / run_id
+    declared = _launch_declaration(run_dir, wave)
+    base, guide = str(declared["base"]), str(declared["guide"])
+    log = StepLog(run_dir / CLOSE_ROUND_DIRNAME)
+    tools = toolkit / "tools"
+    evidence = [sys.executable, str(tools / "round_evidence.py")]
+    writers = {_slug(agent): agent for agent in local_writers(declared)}
+    precommit: dict[str, dict[str, Any]] = {}
+    captures: list[Path] = []
+    heads: list[str] = []
+    closed: dict[str, Any] = {}
+    final_head = ""
+    clone = log.directory / "final-clone"
+    readings_file = log.directory / "required-readings.json"
+
+    def perform(name: str) -> None:
+        nonlocal final_head
+        if name == "retain":
+            if "retain" in skips:
+                log.keep(
+                    StepResult(
+                        name,
+                        "skipped",
+                        detail=skips["retain"],
+                        skip_reason=skips["retain"],
+                    )
+                )
+            elif workflow_dir is None:
+                log.keep(
+                    StepResult(
+                        name,
+                        "failed",
+                        1,
+                        "no --workflow-dir declared; pass --skip retain=REASON to record and authorize this omission",
+                    )
+                )
+            else:
+                kept = retain_workflow_records(run_dir, workflow_dir)
+                log.keep(
+                    StepResult(name, "ok", 0, "workflow transcripts retained"),
+                    json.dumps(kept, indent=2, sort_keys=True),
+                )
+        elif name == "close":
+            result = close(
+                root=root,
+                records_root=records_root,
+                run_id=run_id,
+                wave=wave,
+                inputs=replace(
+                    inputs,
+                    writers=(*inputs.writers, *heads),
+                    captures=(*inputs.captures, *captures),
+                    skip_declarations=tuple(
+                        declaration
+                        for declaration in inputs.skip_declarations
+                        if declaration.partition("=")[0].strip() != "retain"
+                    ),
+                ),
+                toolkit=toolkit,
+            )
+            closed.update(result)
+            inner = next(
+                (
+                    step
+                    for step in result["steps"]
+                    if step["status"] in {"failed", "blocked"}
+                ),
+                None,
+            )
+            if result["status"] == "ok":
+                final_head = _git(root, "rev-parse", "HEAD")
+            log.keep(
+                StepResult(
+                    name,
+                    result["status"],
+                    {"ok": 0, "blocked": NO_WRITER_COMMIT_EXIT}.get(
+                        result["status"], 1
+                    ),
+                    f"{len(result['steps'])} close step(s)"
+                    if inner is None
+                    else f"close:{inner['step']}: {inner['detail']}",
+                ),
+                json.dumps(result, indent=2, sort_keys=True),
+            )
+        elif name == "clone":
+            if clone.exists():
+                shutil.rmtree(clone)
+            step, _ = log.command(
+                name,
+                ["git", "clone", "--shared", "--quiet", str(root), str(clone)],
+                cwd=root,
+            )
+            if step.status == "ok" and _git(clone, "rev-parse", "HEAD") != final_head:
+                log.reject(
+                    step,
+                    f"WAVE_DRIVER_CLONE: the clone is not at the integrated head {final_head}",
+                )
+        elif name in {"full-gate", "quality-gate"}:
+            full = name == "full-gate"
+            gate = ["python3", "tools/concurrent_test_run.py"]
+            if not full:
+                script = log.directory / "quality-gates.sh"
+                script.write_text(quality_gate_script(), encoding="utf-8")
+                gate = ["/bin/sh", str(script)]
+            log.command(
+                name,
+                [
+                    *evidence,
+                    "gate-run",
+                    "--root",
+                    str(clone),
+                    "--gate",
+                    "full regression" if full else "quality gates",
+                    "--python",
+                    "python3",
+                    *(
+                        ("--env", "ASYSTENT_REPRO_ROOT")
+                        if "ASYSTENT_REPRO_ROOT" in os.environ
+                        else ()
+                    ),
+                    "--log",
+                    str(log.directory / f"{name}.log"),
+                    "--",
+                    *gate,
+                ],
+                cwd=root,
+                artifact=log.directory / f"{name}.record.json",
+            )
+        elif name == "readings":
+            chosen = {tier.normalise_card(card) for card in inputs.cards}
+            rows: list[dict[str, str]] = []
+            transcript: list[str] = []
+            for card, command in guide_readings(
+                (clone / guide).read_text(encoding="utf-8")
+            ):
+                if chosen and tier.normalise_card(card) not in chosen:
+                    continue
+                done = subprocess.run(
+                    shlex.split(command),
+                    cwd=clone,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=READING_TIMEOUT_SECONDS,
+                )
+                if not done.stdout.strip():
+                    raise WaveDriverError(
+                        f"{card}: the reading printed nothing (exit {done.returncode}): {command}"
+                    )
+                rows.append(
+                    {
+                        "card": f"{guide}#{card}",
+                        "command": command,
+                        "result": done.stdout.strip(),
+                    }
+                )
+                transcript.append(f"{card}: exit {done.returncode}: {command}")
+            if not rows:
+                raise WaveDriverError(
+                    f"{guide} holds no `#### Reading at guide time` command for the selected cards"
+                )
+            readings_file.write_text(
+                json.dumps(rows, indent=2) + "\n", encoding="utf-8"
+            )
+            log.keep(
+                StepResult(name, "ok", 0, f"{len(rows)} reading(s) in {readings_file}"),
+                "\n".join(transcript) + "\n",
+            )
+        else:
+            kind, _, slug = name.partition("-")
+            agent, before = writers[slug], precommit.get(slug)
+            worktree = Path(str(agent["worktree"]))
+            paths = sorted(before["produced_entries"]) if before else []
+            if kind in {"precommit", "capture"}:
+                argv = [
+                    *evidence,
+                    "capture",
+                    "--root",
+                    str(worktree),
+                    "--expected-base",
+                    base,
+                    "--agent",
+                    str(agent["name"]),
+                    "--runtime",
+                    LAUNCH_RUNTIME,
+                ]
+                if agent.get("record"):
+                    argv += ["--record", str(agent["record"])]
+                artifact = log.directory / (
+                    f"capture-{slug}-precommit.json"
+                    if kind == "precommit"
+                    else f"capture-{slug}.json"
+                )
+                step, payload = log.command(
+                    name, argv, cwd=root, artifact=artifact, parse=True
+                )
+                if step.status != "ok":
+                    return
+                if kind == "precommit":
+                    precommit[slug] = payload
+                    return
+                captures.append(artifact)
+                if payload.get("committed"):
+                    heads.append(str(payload["observed_head"]))
+                elif paths:
+                    log.reject(
+                        step,
+                        f"WAVE_DRIVER_COMMIT: {agent['name']} produced {len(paths)} path(s) and none was committed",
+                    )
+            elif before is None or before.get("committed") or not paths:
+                note = (
+                    "already committed"
+                    if before and before.get("committed")
+                    else "nothing produced"
+                )
+                log.keep(StepResult(name, "ok", 0, f"done: {note}"))
+            elif kind == "stage":
+                log.command(name, ["git", "add", "-A", "--", *paths], cwd=worktree)
+            else:
+                message = log.directory / f"commit-{slug}-message.txt"
+                subject = f"wave {wave} writer {agent['name']}: {agent['label']} [{', '.join(agent['cards'])}]"
+                message.write_text(
+                    f"{subject}\n\nCommitted verbatim by wave_driver.py close-round from the bytes {agent['name']} captured in {guide}.\n"
+                    + ("\n" + "\n".join(trailers) + "\n" if trailers else ""),
+                    encoding="utf-8",
+                )
+                log.command(
+                    name,
+                    [
+                        sys.executable,
+                        str(tools / "lifecycle_gate_dispatch.py"),
+                        "--root",
+                        str(worktree),
+                        "--commit-index",
+                        "--message-file",
+                        str(message),
+                        *(part for path in paths for part in ("--path", path)),
+                    ],
+                    cwd=worktree,
+                    artifact=log.directory / f"commit-{slug}.json",
+                )
+
+    for name in close_round_plan(declared, inputs.final):
+        if log.stopped():
+            break
+        try:
+            perform(name)
+        except (
+            WaveDriverError,
+            OSError,
+            ValueError,
+            KeyError,
+            subprocess.SubprocessError,
+        ) as error:
+            log.keep(
+                StepResult(name, "failed", 1, f"{type(error).__name__}: {error}"),
+                "",
+                str(error),
+            )
+
+    failed = next((step for step in log.steps if step.status == "failed"), None)
+    blocked = next((step for step in log.steps if step.status == "blocked"), None)
+    status = (
+        "failed" if failed is not None else "blocked" if blocked is not None else "ok"
+    )
+    failed_name = None
+    if failed is not None:
+        failed_name = failed.name
+        if failed.name == "close" and closed:
+            failed_name = f"close:{closed['failed_step']}"
+    prepared = next(
+        (
+            step["detail"]
+            for step in closed.get("steps", ())
+            if step["step"] == "prepare-next" and step["status"] == "ok"
+        ),
+        None,
+    )
+    integrated = final_head or str(closed.get("integration_head") or "")
+    if status == "failed":
+        next_command = (
+            shlex.join(invocation)
+            if invocation
+            else "rerun this close-round invocation"
+        )
+        next_note = f"Repair {failed_name} (see {failed.log if failed else ''}.out), then rerun this invocation; completed commits are detected and not repeated."
+    elif status == "blocked":
+        next_command = "none"
+        next_note = f"wave {wave}: blocked — no writer commit. The round ends here with no gate, report or verification; re-plan the wave with the operator."
+    elif inputs.final:
+        captured = " ".join(f"--capture {shlex.quote(str(path))}" for path in captures)
+        next_command = (
+            f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} launch-verify --root {shlex.quote(str(root))} "
+            f"--guide {shlex.quote(guide)} --report <implementation report path> --head <report commit> "
+            f"--wave {wave} --integration-base {integrated} {captured} "
+            f"--required-readings {shlex.quote(str(readings_file))} "
+            "--model <family alias> --effort <effort> --run-nonce <nonce> "
+            f"--target <clean checkout at the report commit> --out {shlex.quote(str(run_dir / 'launch-verify'))}"
+            " (add --collection <run>/collect.json for every earlier wave)"
+        )
+        next_note = "Write the implementation report from this record, commit it, then launch the verifier."
+    elif prepared is not None:
+        next_command, next_note = (
+            f"launch the prepared wave: {prepared}",
+            "The next wave's launch input is written.",
+        )
+    else:
+        following = inputs.next_wave or wave + 1
+        next_command = (
+            f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} prepare {shlex.quote(guide)} {following} {integrated} "
+            f"--root {shlex.quote(str(root))} --records-root {shlex.quote(str(records_root))}"
+        )
+        next_note = "Prepare and launch the next wave."
+    rows = "\n".join(
+        f"| {number} | {step.name} | {step.status} | {step.exit_code if step.exit_code is not None else ''} | {_table_cell(step.detail)} |"
+        for number, step in enumerate(log.steps, 1)
+    )
+    handover = log.directory / "handover.md"
+    handover.write_text(
+        f"# Handover: wave {wave} close-round\n\n"
+        f"- Guide: {guide}\n- Wave: {wave} (run {run_id})\n- Base: {base}\n"
+        f"- Integrated head: {integrated or 'none'}\n- Status: {status}"
+        f"{'' if failed_name is None else f' at {failed_name}'}\n"
+        f"- Step records: {log.directory}\n\n"
+        f"## Steps\n\n| # | Step | Status | Exit | Detail |\n|---|---|---|---|---|\n{rows}\n\n"
+        f"## Next command\n\n{next_note} Start it in a fresh orchestrator session from this file.\n\n```\n{next_command}\n```\n",
+        encoding="utf-8",
+    )
+    return {
+        "command": "close-round",
+        "wave": wave,
+        "run_id": run_id,
+        "base": base,
+        "guide": guide,
+        "integration_head": integrated or None,
+        "steps": [step.as_dict() for step in log.steps],
+        "status": status,
+        "failed_step": failed_name,
+        "handover": str(handover),
+        "next_command": next_command,
+    }
+
+
+@dataclass(frozen=True)
+class LaunchVerifyInputs:
+    """What `launch-verify` is given: the guide and report, the round's evidence and the verifier's pair."""
+
+    guide: str
+    report: str
+    head: str
+    wave: int
+    integration_base: str
+    captures: tuple[Path, ...]
+    collections: tuple[Path, ...]
+    required_readings: Path
+    model: str
+    effort: str
+    run_nonce: str
+    out: Path
+    target: Path
+    cards: tuple[str, ...] = ()
+    claude_catalogue: Path | None = None
+    claude_probes: Path | None = None
+
+
+def validate_verify_call(
+    call: Mapping[str, Any], resolved_model: str, efforts: Sequence[str]
+) -> None:
+    """Refuse a verification dispatch call the protected consumer would refuse, before it is written."""
+
+    from tools.launch_preconditions import claude_model
+
+    if "agent" in call:
+        raise WaveDriverError(
+            "WAVE_DRIVER_DISPATCH: a verification call carries no `agent` key"
+        )
+    arguments = call.get("arguments")
+    if not isinstance(arguments, Mapping):
+        raise WaveDriverError("WAVE_DRIVER_DISPATCH: the call needs its arguments")
+    model, effort = arguments.get("model"), arguments.get("effort")
+    resolved = claude_model(resolved_model)
+    if resolved is None or model != resolved.family:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_DISPATCH: arguments.model must be the family alias {resolved.family if resolved else '?'}, not {model!r}"
+        )
+    if not isinstance(effort, str) or effort not in efforts:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_DISPATCH: arguments.effort must be an explicit {resolved_model} effort ({', '.join(efforts)}), not {effort!r}"
+        )
+    if (
+        call.get("provenance") != "verification"
+        or call.get("runtime") != LAUNCH_RUNTIME
+    ):
+        raise WaveDriverError(
+            "WAVE_DRIVER_DISPATCH: the call needs verification provenance on claude-code"
+        )
+    if not isinstance(call.get("dispatch_payload_binding"), Mapping):
+        raise WaveDriverError(
+            "WAVE_DRIVER_DISPATCH: the call needs its dispatch_payload_binding"
+        )
+
+
+def launch_verify(
+    *, root: Path, inputs: LaunchVerifyInputs, toolkit: Path = TOOLKIT_ROOT
+) -> dict[str, Any]:
+    """Write every protected-launch input of the final verification, in order, and print its call."""
+
+    from tools import claude_models
+    from tools.launch_preconditions import claude_model
+
+    if not FULL_SHA.match(inputs.head):
+        raise WaveDriverError("WAVE_DRIVER_VERIFY: --head must be a full commit SHA")
+    if claude_model(inputs.model) is not None or not re.fullmatch(
+        r"[a-z]+", inputs.model
+    ):
+        raise WaveDriverError(
+            f"WAVE_DRIVER_VERIFY: --model must be the family alias, not {inputs.model!r}"
+        )
+    if not inputs.effort.strip():
+        raise WaveDriverError("WAVE_DRIVER_VERIFY: --effort must be explicit")
+    out = inputs.out
+    log = StepLog(out)
+    tools = toolkit / "tools"
+    evidence = [sys.executable, str(tools / "round_evidence.py")]
+    guide_text = _git(root, "show", f"{inputs.head}:{inputs.guide}")
+    from tools.round_evidence import card_sections, merge_collections
+
+    cards = ",".join(inputs.cards or tuple(card_sections(guide_text)))
+    paths = {
+        key: out / f"{key}.json"
+        for key in (
+            "capture-integration-final",
+            "collect-final",
+            "merged-collection",
+            "readiness",
+            "before-verifier",
+            "launch-preconditions",
+            "probe",
+            "inventory",
+            "preflight-launch",
+            "launch-context",
+            "binding",
+            "dispatch-calls",
+            "args",
+        )
+    }
+    prompt = out / "prompt.txt"
+    collect_argv = [
+        *evidence,
+        "collect",
+        "--root",
+        str(root),
+        "--guide",
+        inputs.guide,
+        "--wave",
+        str(inputs.wave),
+        "--admitted-head",
+        inputs.head,
+        *(
+            part
+            for path in (*inputs.captures, paths["capture-integration-final"])
+            for part in ("--capture", str(path))
+        ),
+    ]
+    if inputs.cards:
+        collect_argv += ["--cards", cards]
+    resolved: dict[str, Any] = {}
+    launch: dict[str, Any] = {}
+
+    def perform(name: str) -> None:
+        if name == "capture":
+            current = _git(root, "rev-parse", "HEAD")
+            if current != inputs.head:
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_VERIFY: {root} is at {current}, not --head {inputs.head}"
+                )
+            log.command(
+                name,
+                [
+                    *evidence,
+                    "capture",
+                    "--root",
+                    str(root),
+                    "--expected-base",
+                    inputs.integration_base,
+                    "--integration-owner",
+                    FINAL_INTEGRATION_OWNER,
+                ],
+                cwd=root,
+                artifact=paths["capture-integration-final"],
+                parse=True,
+            )
+        elif name == "collect":
+            log.command(
+                name,
+                collect_argv,
+                cwd=root,
+                artifact=paths["collect-final"],
+                parse=True,
+            )
+        elif name == "merge":
+            merged = merge_collections(
+                [
+                    *(
+                        json.loads(path.read_text(encoding="utf-8"))
+                        for path in inputs.collections
+                    ),
+                    json.loads(paths["collect-final"].read_text(encoding="utf-8")),
+                ]
+            )
+            paths["merged-collection"].write_text(
+                json.dumps(merged, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            log.keep(
+                StepResult(
+                    name, "ok", 0, f"{len(merged['writers'])} writer(s) admitted"
+                ),
+                json.dumps(sorted(w["owner"] for w in merged["writers"])),
+            )
+        elif name == "readiness":
+            readings = json.loads(inputs.required_readings.read_text(encoding="utf-8"))
+            paths["readiness"].write_text(
+                json.dumps(
+                    {
+                        "admitted_head": inputs.head,
+                        "collection": json.loads(
+                            paths["merged-collection"].read_text(encoding="utf-8")
+                        ),
+                        "required_readings": readings,
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            log.keep(StepResult(name, "ok", 0, f"{len(readings)} required reading(s)"))
+        elif name == "before-verifier":
+            log.command(
+                name,
+                [
+                    sys.executable,
+                    str(tools / "round_close.py"),
+                    "preflight",
+                    "--root",
+                    str(root),
+                    "--draft",
+                    str(root / inputs.report),
+                    "--artifact-path",
+                    inputs.report,
+                    "--role",
+                    "implementation",
+                    "--before-verifier",
+                    str(paths["readiness"]),
+                ],
+                cwd=root,
+                artifact=paths["before-verifier"],
+            )
+        elif name == "launch-preconditions":
+            log.command(
+                name,
+                [
+                    sys.executable,
+                    str(tools / "launch_preconditions.py"),
+                    "--root",
+                    str(root),
+                    "--expected-base",
+                    inputs.head,
+                    "--admission-collection",
+                    str(paths["merged-collection"]),
+                ],
+                cwd=root,
+                artifact=paths["launch-preconditions"],
+            )
+        elif name == "admitted-state":
+            log.command(
+                name,
+                [
+                    *evidence,
+                    "admitted-state",
+                    "--probe",
+                    "--root",
+                    str(root),
+                    "--guide",
+                    inputs.guide,
+                    "--cards",
+                    cards,
+                    "--collected",
+                    *(
+                        str(path)
+                        for path in (*inputs.collections, paths["collect-final"])
+                    ),
+                    "--head",
+                    inputs.head,
+                ],
+                cwd=root,
+                artifact=paths["probe"],
+            )
+        elif name == "preflight":
+            model_evidence = claude_models.capture(
+                inputs.claude_catalogue, inputs.claude_probes
+            )
+            canonical = claude_models.newest(f"claude-{inputs.model}-1", model_evidence)
+            claude_models.require_pair(canonical, inputs.effort, model_evidence)
+            resolved.update(
+                model=canonical,
+                efforts=list(claude_models.models(model_evidence)[canonical]),
+            )
+            paths["inventory"].write_text(
+                json.dumps(
+                    {
+                        "launch_calls": [
+                            {
+                                "id": "workflow-agent",
+                                "selected": True,
+                                "runtime": LAUNCH_RUNTIME,
+                                "command": "agent(prompt, {label, phase, model, effort})",
+                                "parameters": {
+                                    "model": canonical,
+                                    "effort": inputs.effort,
+                                },
+                                "proves": [
+                                    "accepted_model",
+                                    "accepted_effort",
+                                    "no_history_run_id",
+                                    "admitted_writer_owners",
+                                    "writer_terminal_evidence",
+                                ],
+                                "model_evidence": model_evidence,
+                            },
+                            {
+                                "id": "agent-tool",
+                                "selected": False,
+                                "runtime": LAUNCH_RUNTIME,
+                                "command": "Agent(description, prompt, subagent_type, model)",
+                                "parameters": {"model": canonical},
+                                "proves": ["accepted_model", "no_history_run_id"],
+                            },
+                        ]
+                    },
+                    indent=1,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            step, _ = log.command(
+                name,
+                [
+                    sys.executable,
+                    str(tools / "protected_runtime_record.py"),
+                    "--preflight",
+                    str(paths["inventory"]),
+                ],
+                cwd=root,
+                artifact=paths["preflight-launch"],
+                parse=True,
+            )
+            if (
+                step.status == "ok"
+                and json.loads(
+                    paths["preflight-launch"].read_text(encoding="utf-8")
+                ).get("status")
+                != "ready"
+            ):
+                log.reject(
+                    step, "WAVE_DRIVER_PREFLIGHT: the launch preflight is not ready"
+                )
+        elif name == "launch-context":
+            probe = {
+                "command": shlex.join(
+                    [
+                        "python3",
+                        "tools/round_evidence.py",
+                        "admitted-state",
+                        "--probe",
+                        "--root",
+                        ".",
+                        "--guide",
+                        inputs.guide,
+                        "--cards",
+                        cards,
+                        "--collected",
+                        *(
+                            str(path)
+                            for path in (*inputs.collections, paths["collect-final"])
+                        ),
+                        "--head",
+                        inputs.head,
+                    ]
+                ),
+                "exit": 0,
+                "output": str(paths["probe"]),
+            }
+            merged = json.loads(paths["merged-collection"].read_text(encoding="utf-8"))
+            scratch = out / "verifier"
+            scratch.mkdir(exist_ok=True)
+            envelope = {
+                "admitted_state_probe": probe,
+                "admitted_writer_owners": sorted(
+                    writer["owner"] for writer in merged["writers"]
+                ),
+                "authority": "final",
+                "before_verifier_readiness": {
+                    "exit": 0,
+                    "input": str(paths["readiness"]),
+                    "result": str(paths["before-verifier"]),
+                },
+                "canonical_cwd": str(inputs.target),
+                "collection_commands": [shlex.join(collect_argv)],
+                "collections": [
+                    str(path) for path in (*inputs.collections, paths["collect-final"])
+                ],
+                "dispatch_calls": str(paths["dispatch-calls"]),
+                "execution_owner": f"verifier:{inputs.run_nonce}",
+                "expected_base": inputs.head,
+                "launch_call": "Workflow agent(prompt, {label, phase, model, effort})",
+                "launch_preconditions": {
+                    "command": shlex.join(
+                        [
+                            "python3",
+                            "tools/launch_preconditions.py",
+                            "--root",
+                            ".",
+                            "--expected-base",
+                            inputs.head,
+                            "--admission-collection",
+                            str(paths["merged-collection"]),
+                        ]
+                    ),
+                    "exit": 0,
+                },
+                "launch_preflight": {
+                    "inventory": str(paths["inventory"]),
+                    "result": str(paths["preflight-launch"]),
+                    "status": "ready",
+                },
+                "payload_binding": str(paths["binding"]),
+                "publication": "host-owned: return the complete report text between the exact lines =====BEGIN VERIFICATION REPORT===== and =====END VERIFICATION REPORT===== with the SHA-256 of those bytes, after round_close.py preflight --role verification on a temporary rendering under verifier_scratch; the orchestrator writes, stages, gates and commits. Do not stage, commit or modify the target checkout.",
+                "resolved_effort": inputs.effort,
+                "resolved_model": resolved["model"],
+                "run_nonce": inputs.run_nonce,
+                "task_class": "independent verification",
+                "verdict_owner": f"verdict:{inputs.run_nonce}",
+                "verifier_scratch": str(scratch),
+                "workspace_mode": "dedicated clean checkout, read-only for the verifier; drafts and logs under verifier_scratch",
+            }
+            sources = [
+                inputs.guide,
+                inputs.report,
+                *SOURCE_LINE.findall(guide_text)[:1],
+            ]
+            paths["launch-context"].write_text(
+                json.dumps(
+                    {
+                        "protected_dispatch": {
+                            "schema": "protected-dispatch-request-v1",
+                            "root": str(inputs.target),
+                            "toolkit_root": str(toolkit),
+                            "expected_base": inputs.head,
+                            "source_paths": sources,
+                            "envelope": envelope,
+                            "instruction": f"/impl-verify {inputs.guide} {inputs.report}",
+                        }
+                    },
+                    indent=1,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            log.keep(
+                StepResult(
+                    name, "ok", 0, f"envelope resolved_model {resolved['model']}"
+                )
+            )
+        elif name == "payload":
+            log.command(
+                name,
+                [
+                    sys.executable,
+                    str(tools / "context_packet.py"),
+                    "protected-payload",
+                    "--context",
+                    str(paths["launch-context"]),
+                    "--output",
+                    str(prompt),
+                    "--binding-output",
+                    str(paths["binding"]),
+                ],
+                cwd=root,
+            )
+        else:
+            binding = json.loads(paths["binding"].read_text(encoding="utf-8"))
+            message = (
+                f"run_nonce: {inputs.run_nonce}\nYour complete protected dispatch payload is the file {prompt} "
+                f"({binding['payload_bytes']} bytes, SHA-256 {binding['payload_sha256']}). As your first act, verify its byte count "
+                "and digest with `wc -c` and `shasum -a 256`, then read it in full with the Read tool. On any mismatch stop and "
+                "return the pre-admission-blocked-v1 form. That file is your entire task and instruction; this message adds nothing to it."
+            )
+            arguments = {
+                "effort": inputs.effort,
+                "label": f"impl-verify {Path(inputs.guide).stem}"[:60],
+                "model": inputs.model,
+                "phase": "Verify",
+                "prompt": message,
+            }
+            call = {
+                "arguments": arguments,
+                "dispatch_payload_binding": binding,
+                "provenance": "verification",
+                "runtime": LAUNCH_RUNTIME,
+            }
+            validate_verify_call(call, resolved["model"], resolved["efforts"])
+            paths["dispatch-calls"].write_text(
+                json.dumps([call], indent=1, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            paths["args"].write_text(
+                json.dumps(arguments, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            launch.update(
+                arguments=arguments, dispatch_calls=str(paths["dispatch-calls"])
+            )
+            log.keep(StepResult(name, "ok", 0, f"{paths['dispatch-calls']}"))
+
+    for name in LAUNCH_VERIFY_STEPS:
+        if log.stopped():
+            break
+        try:
+            perform(name)
+        except (
+            WaveDriverError,
+            OSError,
+            ValueError,
+            KeyError,
+            subprocess.SubprocessError,
+            claude_models.ModelRefusal,
+        ) as error:
+            log.keep(
+                StepResult(name, "failed", 1, f"{type(error).__name__}: {error}"),
+                "",
+                str(error),
+            )
+    failed = next((step for step in log.steps if step.status == "failed"), None)
+    return {
+        "command": "launch-verify",
+        "guide": inputs.guide,
+        "head": inputs.head,
+        "steps": [step.as_dict() for step in log.steps],
         "status": "failed" if failed is not None else "ok",
         "failed_step": failed.name if failed is not None else None,
+        "launch": launch or None,
     }
 
 
@@ -2962,6 +4100,46 @@ def _parser() -> argparse.ArgumentParser:
     render.add_argument("--json", action="store_true")
 
     closing = commands.add_parser("close")
+    _add_close_options(closing)
+    closing_round = commands.add_parser(
+        "close-round",
+        help="retain, commit every writer, close the wave and, with --final, run the official gates",
+    )
+    _add_close_options(closing_round)
+    closing_round.add_argument("--workflow-dir", type=Path)
+    closing_round.add_argument(
+        "--trailer", action="append", default=[], help="a commit trailer line"
+    )
+    verifying = commands.add_parser(
+        "launch-verify",
+        help="write every protected-launch input of the final verification",
+    )
+    verifying.add_argument("--root", type=Path, default=Path.cwd())
+    verifying.add_argument("--toolkit", type=Path, default=TOOLKIT_ROOT)
+    verifying.add_argument("--guide", required=True)
+    verifying.add_argument("--report", required=True)
+    verifying.add_argument("--head", required=True)
+    verifying.add_argument("--wave", type=int, required=True)
+    verifying.add_argument("--integration-base", required=True)
+    verifying.add_argument("--capture", action="append", type=Path, default=[])
+    verifying.add_argument("--collection", action="append", type=Path, default=[])
+    verifying.add_argument("--required-readings", type=Path, required=True)
+    verifying.add_argument("--cards", action="append", default=[])
+    verifying.add_argument("--model", required=True)
+    verifying.add_argument("--effort", required=True)
+    verifying.add_argument("--run-nonce", required=True)
+    verifying.add_argument("--target", type=Path, required=True)
+    verifying.add_argument("--out", type=Path, required=True)
+    verifying.add_argument("--claude-catalogue", type=Path)
+    verifying.add_argument("--claude-probes", type=Path)
+    retention = commands.add_parser("retain")
+    retention.add_argument("run_id")
+    retention.add_argument("--records-root", type=Path, default=_default_records_root())
+    retention.add_argument("--workflow-dir", type=Path, required=True)
+    return parser
+
+
+def _add_close_options(closing: argparse.ArgumentParser) -> None:
     closing.add_argument("wave", type=int)
     closing.add_argument("run_id")
     closing.add_argument("--root", type=Path, default=Path.cwd())
@@ -3004,11 +4182,6 @@ def _parser() -> argparse.ArgumentParser:
     closing.add_argument(
         "--integration-repair", action="append", default=[], metavar="PATH=REASON"
     )
-    retention = commands.add_parser("retain")
-    retention.add_argument("run_id")
-    retention.add_argument("--records-root", type=Path, default=_default_records_root())
-    retention.add_argument("--workflow-dir", type=Path, required=True)
-    return parser
 
 
 def _alternatives(declared: Sequence[str]) -> dict[str, str]:
@@ -3166,28 +4339,72 @@ def main(
             for card in selection.split(",")
             if card.strip()
         )
-        result = close(
-            root=args.root.resolve(),
-            records_root=args.records_root,
-            run_id=args.run_id,
-            wave=args.wave,
-            inputs=CloseInputs(
-                retest=tuple(shlex.split(args.retest)) if args.retest else (),
-                writers=tuple(args.writers),
-                message_file=args.message_file,
-                captures=tuple(Path(capture) for capture in args.captures),
-                workspace_mode=args.workspace_mode,
-                records=args.records,
-                next_wave=args.next_wave,
-                final=args.final,
-                skip_declarations=tuple(args.skip),
-                cards=selected_cards,
-                closed_by=tuple(args.closed_by),
-                integration_paths=tuple(args.integration_path),
-                integration_repairs=tuple(args.integration_repair),
-            ),
-            toolkit=args.toolkit,
+        if args.command == "launch-verify":
+            result = launch_verify(
+                root=args.root.resolve(),
+                inputs=LaunchVerifyInputs(
+                    guide=args.guide,
+                    report=args.report,
+                    head=args.head,
+                    wave=args.wave,
+                    integration_base=args.integration_base,
+                    captures=tuple(args.capture),
+                    collections=tuple(args.collection),
+                    required_readings=args.required_readings,
+                    model=args.model,
+                    effort=args.effort,
+                    run_nonce=args.run_nonce,
+                    out=args.out.resolve(),
+                    target=args.target.resolve(),
+                    cards=selected_cards,
+                    claude_catalogue=args.claude_catalogue,
+                    claude_probes=args.claude_probes,
+                ),
+                toolkit=args.toolkit,
+            )
+            json.dump(result, sys.stdout, indent=2, sort_keys=True)
+            sys.stdout.write("\n")
+            return 0 if result["status"] == "ok" else 1
+        close_inputs = CloseInputs(
+            retest=tuple(shlex.split(args.retest)) if args.retest else (),
+            writers=tuple(args.writers),
+            message_file=args.message_file,
+            captures=tuple(Path(capture) for capture in args.captures),
+            workspace_mode=args.workspace_mode,
+            records=args.records,
+            next_wave=args.next_wave,
+            final=args.final,
+            skip_declarations=tuple(args.skip),
+            cards=selected_cards,
+            closed_by=tuple(args.closed_by),
+            integration_paths=tuple(args.integration_path),
+            integration_repairs=tuple(args.integration_repair),
         )
+        if args.command == "close-round":
+            result = close_round(
+                root=args.root.resolve(),
+                records_root=args.records_root,
+                run_id=args.run_id,
+                wave=args.wave,
+                inputs=close_inputs,
+                workflow_dir=args.workflow_dir,
+                trailers=tuple(args.trailer),
+                invocation=(
+                    "python3",
+                    str(Path(__file__).resolve()),
+                    *(argv or sys.argv[1:]),
+                ),
+                toolkit=args.toolkit,
+            )
+        else:
+            result = close(
+                root=args.root.resolve(),
+                records_root=args.records_root,
+                run_id=args.run_id,
+                wave=args.wave,
+                inputs=close_inputs,
+                toolkit=args.toolkit,
+            )
     except (
         WaveDriverError,
         ValueError,
@@ -3198,7 +4415,7 @@ def main(
         return 2
     json.dump(result, sys.stdout, indent=2, sort_keys=True)
     sys.stdout.write("\n")
-    return 0 if result["status"] == "ok" else 1
+    return {"ok": 0, "blocked": NO_WRITER_COMMIT_EXIT}.get(result["status"], 1)
 
 
 if __name__ == "__main__":  # pragma: no cover - CLI entry point

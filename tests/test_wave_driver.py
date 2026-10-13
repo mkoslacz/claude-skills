@@ -167,6 +167,29 @@ if code == 0 and tool == "lifecycle_gate_dispatch.py" and os.environ.get("WAVE_D
 if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["collect"]:
     collected = os.environ.get("WAVE_DRIVER_STUB_COLLECT_OUT")
     print(pathlib.Path(collected).read_text() if collected else json.dumps({"manifest": {"workers": []}, "terminal_records": []}))
+if tool == "round_evidence.py" and sys.argv[1:2] == ["gate-run"]:
+    code = int(os.environ.get("WAVE_DRIVER_STUB_GATE_RUN_EXIT", str(code)))
+if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["capture"]:
+    argv = sys.argv
+    base = argv[argv.index("--expected-base") + 1]
+    def out(*arguments):
+        return subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, text=True).stdout
+    changed = out("diff", "--name-only", base).split()
+    head = out("rev-parse", "HEAD").strip()
+    print(json.dumps({
+        "agent": argv[argv.index("--agent") + 1] if "--agent" in argv else None,
+        "committed": head != base,
+        "observed_head": head,
+        "produced_entries": {path: "100644 blob " + "a" * 40 for path in changed},
+    }))
+if code == 0 and tool == "protected_runtime_record.py":
+    print(json.dumps({"route": {}, "status": os.environ.get("WAVE_DRIVER_STUB_PREFLIGHT_STATUS", "ready")}))
+if code == 0 and tool == "context_packet.py":
+    output = pathlib.Path(sys.argv[sys.argv.index("--output") + 1])
+    output.write_text("protected payload\\n")
+    pathlib.Path(sys.argv[sys.argv.index("--binding-output") + 1]).write_text(json.dumps({
+        "schema": "protected-payload-binding-v1", "payload_bytes": output.stat().st_size, "payload_sha256": "f" * 64,
+    }))
 raise SystemExit(code)
 """
 
@@ -2786,6 +2809,9 @@ class StubToolkitFixture(GitFixture):
         "context_budget_rerecord.py",
         "wave_driver.py",
         "lifecycle_gate_dispatch.py",
+        "launch_preconditions.py",
+        "protected_runtime_record.py",
+        "context_packet.py",
     )
     DEFAULT_SKIP_STEPS = ("re-test", "context", "install", "commit", "prepare-next")
     PREPARE_CARDS_BY_TEST: dict[str, tuple[str, ...]] = {}
@@ -3304,6 +3330,624 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         )
         self.assertEqual(2, code)
         self.assertIn("declares wave 1, not 2", err)
+
+
+class NoWriterCommitTests(StubToolkitFixture):
+    """`OP-07`: a wave whose file-owning writers committed nothing ends blocked."""
+
+    BLOCKED = "wave 1: blocked — no writer commit"
+    ENTRY = {"src/a.py": "100644 blob " + "a" * 40}
+    MEASURE_ONLY = "test_a_measure_only_card_does_not_block_its_wave"
+
+    def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """Prepare the wave; the measure-only case first strips its cards' files."""
+
+        if self._testMethodName == self.MEASURE_ONLY:
+            guide = self.root / GUIDE_PATH
+            guide.write_text(
+                guide.read_text(encoding="utf-8")
+                .replace("- Files: `src/a.py`", "- Files: none")
+                .replace("- Files: `src/b.py`", "- Files: none"),
+                encoding="utf-8",
+            )
+            git(self.root, "commit", "--quiet", "--all", "--message", "measure-only")
+            self.base = git(self.root, "rev-parse", "HEAD")
+        return super().prepare(*args, **kwargs)
+
+    def captures(self, tag: str, **by_agent: dict[str, Any]) -> list[Path]:
+        """One capture per named agent, in a directory of this case's own."""
+
+        directory = self.directory / f"captures-{tag}"
+        directory.mkdir()
+        paths = []
+        for agent, fields in by_agent.items():
+            path = directory / f"{agent}.json"
+            capture = {"agent": agent.replace("_", " "), "produced_entries": {}}
+            path.write_text(json.dumps({**capture, **fields}), encoding="utf-8")
+            paths.append(path)
+        return paths
+
+    def launch_input(self) -> dict[str, Any]:
+        return dict(
+            json.loads((self.records_root / "run-1" / "launch-input.json").read_text())
+        )
+
+    def guide_at_base(self) -> str:
+        return git(self.root, "show", f"{self.base}:{GUIDE_PATH}")
+
+    def test_a_wave_without_a_writer_commit_ends_blocked_before_integration(
+        self,
+    ) -> None:
+        declared, guide = self.launch_input(), self.guide_at_base()
+        committed = {"produced_entries": self.ENTRY}
+        lost = {"declared_loss": {"reason": "host killed it"}}
+        for tag, captures, expected in (
+            ("empty", self.captures("empty", Agent_1={}, Agent_2={}), True),
+            (
+                "committed",
+                self.captures("committed", Agent_1={}, Agent_2=committed),
+                False,
+            ),
+            ("lost", self.captures("lost", Agent_1=lost, Agent_2={}), False),
+            ("one", self.captures("one", Agent_1={}), False),
+            ("none", [], False),
+        ):
+            with self.subTest(case=tag):
+                self.assertEqual(
+                    expected, subject.no_writer_commit(declared, captures, guide)
+                )
+        # A measure-only sibling is no owner, so the file-owning writer decides.
+        measure_a = guide.replace("- Files: `src/a.py`", "- Files: none")
+        self.assertTrue(
+            subject.no_writer_commit(
+                declared, self.captures("mixed", Agent_1={}, Agent_2={}), measure_a
+            )
+        )
+        self.assertFalse(
+            subject.no_writer_commit(
+                declared,
+                self.captures("mixed-committed", Agent_1={}, Agent_2=committed),
+                measure_a,
+            )
+        )
+
+        empty = self.captures("close-empty", Agent_1={}, Agent_2={})
+        code, result = self.close(*(a for c in empty for a in ("--capture", str(c))))
+        self.assertEqual(subject.NO_WRITER_COMMIT_EXIT, code)
+        self.assertEqual("blocked", result["status"])
+        self.assertIsNone(result["failed_step"])
+        self.assertEqual(
+            [("integrate", "blocked", self.BLOCKED)],
+            [(s["step"], s["status"], s["detail"]) for s in result["steps"]],
+        )
+        # No integration, re-test, collection or gate ran for the empty wave.
+        self.assertEqual([], self.calls())
+
+        one = self.captures("close-one", Agent_1={}, Agent_2=committed)
+        code, result = self.close(*(a for c in one for a in ("--capture", str(c))))
+        self.assertNotEqual(subject.NO_WRITER_COMMIT_EXIT, code)
+        self.assertEqual(
+            ("integrate", "ok"),
+            (result["steps"][0]["step"], result["steps"][0]["status"]),
+        )
+        self.assertEqual("round_close.py", self.calls()[0]["tool"])
+
+    def test_a_measure_only_card_does_not_block_its_wave(self) -> None:
+        captures = self.captures("measure", Agent_1={}, Agent_2={})
+        self.assertFalse(
+            subject.no_writer_commit(
+                self.launch_input(), captures, self.guide_at_base()
+            )
+        )
+
+        code, result = self.close(*(a for c in captures for a in ("--capture", str(c))))
+        self.assertNotEqual("blocked", result["status"])
+        self.assertNotEqual(subject.NO_WRITER_COMMIT_EXIT, code)
+        self.assertEqual(
+            ("integrate", "ok"),
+            (result["steps"][0]["step"], result["steps"][0]["status"]),
+        )
+
+
+class CloseRoundTests(StubToolkitFixture):
+    """`OP-04`: one command retains, commits, closes and gates a wave, or names its failing step."""
+
+    READING = (
+        "\n#### Reading at guide time\n\n"
+        "`docs/audits/fixture.md#OP-01` — From the repository root: `echo reading-{n}`\n\n"
+        "Value at emission: nothing\n"
+    )
+    COMMIT_EXIT = "WAVE_DRIVER_STUB_EXIT_LIFECYCLE_GATE_DISPATCH"
+
+    def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        guide = self.root / GUIDE_PATH
+        text = guide.read_text(encoding="utf-8")
+        for number in ("1", "2"):
+            files = f"- Files: `src/{'ab'[int(number) - 1]}.py`\n- New files: none\n"
+            text = text.replace(files, files + self.READING.format(n=number), 1)
+        guide.write_text(text, encoding="utf-8")
+        git(self.root, "commit", "--quiet", "--all", "--message", "readings")
+        self.base = git(self.root, "rev-parse", "HEAD")
+        return super().prepare(*args, **kwargs)
+
+    def setUp(self) -> None:
+        super().setUp()
+        os.environ["WAVE_DRIVER_STUB_COMMIT_INDEX"] = "1"
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COMMIT_INDEX", None)
+        self.addCleanup(os.environ.pop, self.COMMIT_EXIT, None)
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_GATE_RUN_EXIT", None)
+        self.run_dir = self.records_root / "run-1"
+        for name, edited in (("A", "a"), ("B", "b")):
+            (self.run_dir / "worktrees" / name / "src" / f"{edited}.py").write_text(
+                f"# {edited} edited\n", encoding="utf-8"
+            )
+
+    def close_round(self, *extra: str) -> tuple[int, dict[str, Any], str]:
+        skips = ("re-test", "commit", "prepare-next", "context", "install")
+        code, out, err = drive(
+            "close-round",
+            "1",
+            "run-1",
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--toolkit",
+            str(self.toolkit),
+            "--records",
+            str(self.records),
+            "--skip",
+            "retain=the fixture launched no workflow",
+            *(a for step in skips for a in ("--skip", f"{step}=fixture omits {step}")),
+            *extra,
+        )
+        return code, dict(json.loads(out)) if out else {}, err
+
+    def names(self, result: dict[str, Any]) -> list[str]:
+        return [step["step"] for step in result["steps"]]
+
+    def handover(self) -> tuple[dict[str, str], str, list[str]]:
+        """The handover's `- Key: value` fields, its next-command note and its fenced command words."""
+
+        text = (self.run_dir / "close-round" / "handover.md").read_text()
+        fields = dict(
+            line[2:].split(": ", 1)
+            for line in text.splitlines()
+            if line.startswith("- ") and ": " in line
+        )
+        note = text.split("## Next command\n\n", 1)[1].split("\n\n```", 1)[0]
+        command = text.split("```\n", 1)[1].split("\n```", 1)[0]
+        return fields, note, shlex.split(command)
+
+    def called(self, tool: str) -> int:
+        return self.tools_called().count(tool)
+
+    def tools_called(self) -> list[str]:
+        return [
+            f"{call['tool']} {call['argv'][0]}" for call in self.calls() if call["argv"]
+        ]
+
+    def test_close_round_runs_its_steps_in_order_and_stops_at_the_first_failure(
+        self,
+    ) -> None:
+        agents = ("agent-1", "agent-2")
+        expected = [
+            "retain",
+            *(
+                f"{kind}-{agent}"
+                for agent in agents
+                for kind in ("precommit", "stage", "commit", "capture")
+            ),
+            "close",
+        ]
+        declared = json.loads((self.run_dir / "launch-input.json").read_text())
+        self.assertEqual(expected, subject.close_round_plan(declared, False))
+        self.assertEqual(
+            [*expected, *subject.CLOSE_ROUND_FINAL_STEPS],
+            subject.close_round_plan(declared, True),
+        )
+
+        os.environ[self.COMMIT_EXIT] = "7"
+        code, result, _ = self.close_round()
+        self.assertEqual(1, code)
+        self.assertEqual("failed", result["status"])
+        self.assertEqual("commit-agent-1", result["failed_step"])
+        # Nothing after the failing step ran: no second writer, no integration.
+        self.assertEqual(
+            ["retain", "precommit-agent-1", "stage-agent-1", "commit-agent-1"],
+            self.names(result),
+        )
+        self.assertEqual(
+            [7], [s["exit"] for s in result["steps"] if s["status"] == "failed"]
+        )
+        self.assertEqual(0, self.called("round_close.py integrate"))
+        directory = self.run_dir / "close-round"
+        self.assertTrue((directory / "04-commit-agent-1.err").is_file())
+        self.assertEqual(4, len(json.loads((directory / "steps.json").read_text())))
+        fields, _, words = self.handover()
+        self.assertEqual("failed at commit-agent-1", fields["Status"])
+        self.assertEqual(
+            ["close-round", "1", "run-1"], words[words.index("close-round") :][:3]
+        )
+        self.assertEqual(result["next_command"], shlex.join(words))
+
+        # Repaired, the same invocation resumes and closes the wave.
+        del os.environ[self.COMMIT_EXIT]
+        code, result, _ = self.close_round()
+        self.assertEqual(0, code, result)
+        self.assertEqual(expected, self.names(result))
+        self.assertEqual({"skipped", "ok"}, {s["status"] for s in result["steps"]})
+        self.assertEqual(
+            ["retain"], [s["step"] for s in result["steps"] if s["status"] == "skipped"]
+        )
+        head = git(self.root, "rev-parse", "HEAD")
+        self.assertEqual(head, result["integration_head"])
+        for agent in ("A", "B"):
+            writer = git(self.run_dir / "worktrees" / agent, "rev-parse", "HEAD")
+            self.assertNotEqual(self.base, writer)
+        integrate = next(
+            c
+            for c in self.calls()
+            if c["tool"] == "round_close.py" and c["argv"][0] == "integrate"
+        )
+        self.assertEqual(2, integrate["argv"].count("--writer"))
+        fields, _, words = self.handover()
+        self.assertEqual(
+            [GUIDE_PATH, self.base, head, "ok"],
+            [
+                fields["Guide"],
+                fields["Base"],
+                fields["Integrated head"],
+                fields["Status"],
+            ],
+        )
+        self.assertEqual(
+            ["prepare", GUIDE_PATH, "2", head], words[words.index("prepare") :][:4]
+        )
+
+        # Without --final no official gate, clone or reading ran.
+        self.assertFalse(
+            {"clone", "full-gate", "quality-gate", "readings"} & set(self.names(result))
+        )
+        self.assertEqual(0, self.called("round_evidence.py gate-run"))
+        self.assertFalse((directory / "required-readings.json").exists())
+
+    def test_close_round_without_a_workflow_dir_or_skip_names_retain(self) -> None:
+        code, out, _ = drive(
+            "close-round",
+            "1",
+            "run-1",
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--toolkit",
+            str(self.toolkit),
+        )
+        result = json.loads(out)
+        self.assertEqual(1, code)
+        self.assertEqual("retain", result["failed_step"])
+        self.assertIn("--skip retain=REASON", result["steps"][0]["detail"])
+        self.assertEqual([], self.calls())
+
+    def test_close_round_final_runs_the_official_gates_in_a_clean_clone_and_writes_the_readings(
+        self,
+    ) -> None:
+        install = self.root / "install.sh"
+        install.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        install.chmod(0o755)
+        code, result, err = self.close_round("--final")
+        self.assertEqual(0, code, (result, err))
+        self.assertEqual(list(subject.CLOSE_ROUND_FINAL_STEPS), self.names(result)[-4:])
+        directory = self.run_dir / "close-round"
+        gates = [
+            c["argv"]
+            for c in self.calls()
+            if c["tool"] == "round_evidence.py" and c["argv"][0] == "gate-run"
+        ]
+        clone = str(directory / "final-clone")
+        self.assertEqual(
+            [["full regression", "quality gates"], [clone, clone]],
+            [
+                [argv[argv.index("--gate") + 1] for argv in gates],
+                [argv[argv.index("--root") + 1] for argv in gates],
+            ],
+        )
+        self.assertEqual(
+            ["tools/concurrent_test_run.py"], gates[0][gates[0].index("--") + 2 :]
+        )
+        script = (directory / "quality-gates.sh").read_text()
+        self.assertEqual(
+            subject.QUALITY_GATE_COMMANDS,
+            tuple(
+                line.split(" ", 2)[2]
+                for line in script.splitlines()
+                if line.startswith("run ")
+            ),
+        )
+        self.assertEqual(
+            git(self.root, "rev-parse", "HEAD"), git(Path(clone), "rev-parse", "HEAD")
+        )
+        readings = json.loads((directory / "required-readings.json").read_text())
+        self.assertEqual(
+            [
+                {
+                    "card": f"{GUIDE_PATH}#IMPL-{n}",
+                    "command": f"echo reading-{n}",
+                    "result": f"reading-{n}",
+                }
+                for n in (1, 2)
+            ],
+            readings,
+        )
+        self.assertEqual("launch-verify", self.handover()[2][2])
+
+        # A failing official gate stops the round at that gate, before the quality block.
+        os.environ["WAVE_DRIVER_STUB_GATE_RUN_EXIT"] = "1"
+        code, result, _ = self.close_round("--final")
+        self.assertEqual(1, code)
+        self.assertEqual("full-gate", result["failed_step"])
+        self.assertEqual("full-gate", self.names(result)[-1])
+        self.assertEqual("failed at full-gate", self.handover()[0]["Status"])
+
+    def test_a_close_round_over_a_wave_without_a_writer_commit_ends_blocked(
+        self,
+    ) -> None:
+        for name in ("A", "B"):
+            git(self.run_dir / "worktrees" / name, "checkout", "--quiet", "--", ".")
+        code, result, _ = self.close_round("--final")
+        self.assertEqual(subject.NO_WRITER_COMMIT_EXIT, code)
+        self.assertEqual("blocked", result["status"])
+        self.assertEqual("close", self.names(result)[-1])
+        self.assertEqual(
+            "wave 1: blocked — no writer commit",
+            result["steps"][-1]["detail"].split(": ", 1)[1],
+        )
+        self.assertEqual(0, self.called("round_close.py integrate"))
+        self.assertEqual(0, self.called("round_evidence.py gate-run"))
+        fields, note, words = self.handover()
+        self.assertEqual("blocked", fields["Status"])
+        self.assertEqual(
+            "wave 1: blocked — no writer commit. The round ends here with no gate, report or verification; "
+            "re-plan the wave with the operator. Start it in a fresh orchestrator session from this file.",
+            note,
+        )
+        self.assertEqual(["none"], words)
+
+
+class LaunchVerifyTests(StubToolkitFixture):
+    """`OP-04`: the final verification's protected-launch inputs, written in order."""
+
+    REPORT = "docs/impl-guides/fixture-impl-report-20260907-1500.md"
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / self.REPORT).write_text("# report\n", encoding="utf-8")
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "report")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        self.out = self.directory / "launch-verify"
+        self.target = self.directory / "verify-target"
+        self.target.mkdir()
+        collect = self.directory / "collect-out.json"
+        collect.write_text(
+            json.dumps(
+                {
+                    "writers": [
+                        {"owner": "Agent 1"},
+                        {"owner": "orchestrator:integration-final"},
+                    ],
+                    "receipts": [],
+                    "manifest": {"workers": []},
+                    "terminal_records": [],
+                }
+            )
+        )
+        earlier = self.directory / "earlier-collect.json"
+        earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": "orchestrator:integration-w1"}],
+                    "receipts": [],
+                    "manifest": {"workers": []},
+                }
+            )
+        )
+        self.earlier = earlier
+        os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(collect)
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COLLECT_OUT", None)
+        for variable in (
+            "WAVE_DRIVER_STUB_EXIT_LAUNCH_PRECONDITIONS",
+            "WAVE_DRIVER_STUB_PREFLIGHT_STATUS",
+        ):
+            self.addCleanup(os.environ.pop, variable, None)
+        self.readings = self.directory / "readings.json"
+        self.readings.write_text(
+            json.dumps(
+                [{"card": f"{GUIDE_PATH}#IMPL-1", "command": "echo 1", "result": "1"}]
+            )
+        )
+        (self.directory / "capture-1.json").write_text("{}")
+
+    def launch_verify(
+        self, *extra: str, model: str = "opus"
+    ) -> tuple[int, dict[str, Any], str]:
+        code, out, err = drive(
+            "launch-verify",
+            "--root",
+            str(self.root),
+            "--toolkit",
+            str(self.toolkit),
+            "--guide",
+            GUIDE_PATH,
+            "--report",
+            self.REPORT,
+            "--head",
+            self.head,
+            "--wave",
+            "2",
+            "--integration-base",
+            self.base,
+            "--capture",
+            str(self.directory / "capture-1.json"),
+            "--collection",
+            str(self.earlier),
+            "--required-readings",
+            str(self.readings),
+            "--model",
+            model,
+            "--effort",
+            "max",
+            "--run-nonce",
+            "nonce-1",
+            "--target",
+            str(self.target),
+            "--out",
+            str(self.out),
+            "--claude-catalogue",
+            str(self.claude_catalogue),
+            *extra,
+        )
+        return code, dict(json.loads(out)) if out else {}, err
+
+    def test_launch_verify_writes_every_launch_input_and_the_dispatch_call(
+        self,
+    ) -> None:
+        code, result, err = self.launch_verify()
+        self.assertEqual(0, code, (result, err))
+        self.assertEqual(
+            list(subject.LAUNCH_VERIFY_STEPS), [s["step"] for s in result["steps"]]
+        )
+        self.assertEqual({"ok"}, {s["status"] for s in result["steps"]})
+        for name in (
+            "capture-integration-final",
+            "collect-final",
+            "merged-collection",
+            "readiness",
+            "before-verifier",
+            "launch-preconditions",
+            "probe",
+            "inventory",
+            "preflight-launch",
+            "launch-context",
+            "binding",
+            "dispatch-calls",
+            "args",
+        ):
+            self.assertTrue((self.out / f"{name}.json").is_file(), name)
+        self.assertTrue((self.out / "prompt.txt").is_file())
+        self.assertEqual(
+            [
+                "round_evidence.py capture",
+                "round_evidence.py collect",
+                "round_close.py preflight",
+                "launch_preconditions.py --root",
+                "round_evidence.py admitted-state",
+                "protected_runtime_record.py --preflight",
+                "context_packet.py protected-payload",
+            ],
+            self.tools_called(),
+        )
+        capture = next(c["argv"] for c in self.calls() if c["argv"][0] == "capture")
+        self.assertEqual(
+            ["--integration-owner", "orchestrator:integration-final"], capture[-2:]
+        )
+        readiness = json.loads((self.out / "readiness.json").read_text())
+        self.assertEqual(
+            {"admitted_head", "collection", "required_readings"}, set(readiness)
+        )
+        self.assertEqual(self.head, readiness["admitted_head"])
+        self.assertEqual(
+            [
+                "Agent 1",
+                "orchestrator:integration-final",
+                "orchestrator:integration-w1",
+            ],
+            [w["owner"] for w in readiness["collection"]["writers"]],
+        )
+        context = json.loads((self.out / "launch-context.json").read_text())[
+            "protected_dispatch"
+        ]
+        self.assertEqual("claude-opus-5-5", context["envelope"]["resolved_model"])
+        self.assertEqual("max", context["envelope"]["resolved_effort"])
+        self.assertEqual(
+            f"/impl-verify {GUIDE_PATH} {self.REPORT}", context["instruction"]
+        )
+        calls = json.loads((self.out / "dispatch-calls.json").read_text())
+        self.assertEqual(1, len(calls))
+        self.assertEqual(
+            ["arguments", "dispatch_payload_binding", "provenance", "runtime"],
+            sorted(calls[0]),
+        )
+        self.assertEqual("opus", calls[0]["arguments"]["model"])
+        self.assertEqual("max", calls[0]["arguments"]["effort"])
+        self.assertEqual(
+            json.loads((self.out / "binding.json").read_text()),
+            calls[0]["dispatch_payload_binding"],
+        )
+        self.assertEqual({**calls[0]["arguments"]}, result["launch"]["arguments"])
+
+    def test_launch_verify_stops_at_the_first_failing_step_and_names_it(self) -> None:
+        os.environ["WAVE_DRIVER_STUB_EXIT_LAUNCH_PRECONDITIONS"] = "1"
+        code, result, _ = self.launch_verify()
+        self.assertEqual(1, code)
+        self.assertEqual("launch-preconditions", result["failed_step"])
+        self.assertEqual("launch-preconditions", result["steps"][-1]["step"])
+        self.assertFalse((self.out / "dispatch-calls.json").exists())
+        self.assertNotIn(
+            "round_evidence.py admitted-state",
+            [f"{c['tool']} {c['argv'][0]}" for c in self.calls()],
+        )
+        os.environ.pop("WAVE_DRIVER_STUB_EXIT_LAUNCH_PRECONDITIONS")
+
+        os.environ["WAVE_DRIVER_STUB_PREFLIGHT_STATUS"] = "refused"
+        code, result, _ = self.launch_verify()
+        self.assertEqual(1, code)
+        self.assertEqual("preflight", result["failed_step"])
+
+    def test_a_dispatch_call_with_an_agent_key_an_inherited_effort_or_a_canonical_model_is_refused(
+        self,
+    ) -> None:
+        good = {
+            "arguments": {
+                "model": "opus",
+                "effort": "max",
+                "phase": "Verify",
+                "label": "x",
+                "prompt": "p",
+            },
+            "dispatch_payload_binding": {"schema": "protected-payload-binding-v1"},
+            "provenance": "verification",
+            "runtime": "claude-code",
+        }
+        efforts = ["high", "max"]
+        subject.validate_verify_call(good, "claude-opus-5-5", efforts)
+        for label, change in (
+            ("agent key", {"agent": "orchestrator"}),
+            (
+                "canonical model",
+                {"arguments": {**good["arguments"], "model": "claude-opus-5-5"}},
+            ),
+            ("inherited effort", {"arguments": {**good["arguments"], "effort": ""}}),
+            (
+                "unenumerated effort",
+                {"arguments": {**good["arguments"], "effort": "ultra"}},
+            ),
+            ("other family", {"arguments": {**good["arguments"], "model": "sonnet"}}),
+        ):
+            with self.subTest(case=label), self.assertRaises(subject.WaveDriverError):
+                subject.validate_verify_call(
+                    {**good, **change}, "claude-opus-5-5", efforts
+                )
+        code, _, err = self.launch_verify(model="claude-opus-5-5")
+        self.assertEqual(2, code)
+        self.assertIn("family alias", err)
+        self.assertEqual([], self.calls())
+
+    def tools_called(self) -> list[str]:
+        return [
+            f"{call['tool']} {call['argv'][0]}" for call in self.calls() if call["argv"]
+        ]
 
 
 class CloseRetestSubjectTests(StubToolkitFixture):
