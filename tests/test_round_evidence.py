@@ -3082,7 +3082,12 @@ class RoundEvidenceTests(unittest.TestCase):
 
 BOUNDARY = ".plumbrule/full-gate-boundary.json"
 STALE_GATE = "grep -qx bound=18 docs/cycle-state/budget.md\n"
-RECEIPT_GATES = ("lossless", "markdown-finding-reader", "markdown-report-reader")
+RECEIPT_GATES = (
+    "lossless",
+    "markdown-finding-reader",
+    "markdown-lightweight-reader",
+    "markdown-report-reader",
+)
 RECEIPTED_REPORT = "docs/impl-guides/x-impl-report-20261013-1200.md"
 
 
@@ -3534,6 +3539,54 @@ class FullGateReuseTests(unittest.TestCase):
             ],
             result["reasons"],
         )
+
+    def test_a_receipt_without_a_gate_its_role_selects_leaves_the_path_a_gate_input(
+        self,
+    ) -> None:
+        """IV-01: a receipt vouches only for the readers it carries.
+
+        A 234-byte implementation-report basename was `reusable: true` under a receipt
+        that never ran the lightweight reader, whose corpus sweep is the one that rejects
+        it. Each lifecycle role is checked with the reader dropped and with the role's
+        full set, so the refusal is not a receipt that fails everything.
+        """
+        planner = evidence._staged_gate_planner()
+        roles = (
+            "source",
+            "guide-goal-plan",
+            "implementation",
+            "verification",
+            "outcome-decision-merge",
+        )
+        for role in roles:
+            full = tuple(
+                gate.value
+                for gate in planner._gates_for_path_role(
+                    RECEIPTED_REPORT, planner.StagedRole(role)
+                )
+            )
+            self.assertIn("markdown-lightweight-reader", full, role)
+            without = tuple(g for g in full if g != "markdown-lightweight-reader")
+            with self.subTest(role=role, receipt="without the lightweight reader"):
+                self.restart()
+                self.receipted_commit(
+                    {RECEIPTED_REPORT: "# report\n"}, gates=without, role=role
+                )
+                status, result = self.run_cli("--measured", self.measured)
+                self.assertEqual(1, status)
+                self.assertFalse(result["reusable"])
+                self.assertEqual([RECEIPTED_REPORT], result["changed_gate_inputs"])
+                self.assertEqual([], result["changed_receipted"])
+            with self.subTest(role=role, receipt="with the role's full set"):
+                self.restart()
+                self.receipted_commit(
+                    {RECEIPTED_REPORT: "# report\n"}, gates=full, role=role
+                )
+                status, result = self.run_cli("--measured", self.measured)
+                self.assertEqual(0, status)
+                self.assertTrue(result["reusable"])
+                self.assertEqual([], result["changed_gate_inputs"])
+                self.assertEqual([RECEIPTED_REPORT], result["changed_receipted"])
 
     def test_the_receipt_digest_is_stable_and_binds_every_path_blob_and_gate(
         self,

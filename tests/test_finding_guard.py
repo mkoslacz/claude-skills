@@ -5961,6 +5961,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
             (
                 GUARD.GateId.LOSSLESS,
                 GUARD.GateId.FINDING_READER,
+                GUARD.GateId.LIGHTWEIGHT_READER,
                 GUARD.GateId.REPORT_READER,
             ),
         )
@@ -6041,6 +6042,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                 (
                     GUARD.GateId.LOSSLESS,
                     GUARD.GateId.FINDING_READER,
+                    GUARD.GateId.LIGHTWEIGHT_READER,
                     GUARD.GateId.REPORT_READER,
                 ),
             ),
@@ -6052,7 +6054,10 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                 (
                     GUARD.GateId.LOSSLESS,
                     GUARD.GateId.FINDING_READER,
+                    GUARD.GateId.FALSIFIABILITY_READER,
                     GUARD.GateId.GOAL_READER,
+                    GUARD.GateId.LIGHTWEIGHT_READER,
+                    GUARD.GateId.REPORT_READER,
                     GUARD.GateId.REVIEW_CYCLE_READER,
                     GUARD.GateId.RUNTIME_READER,
                 ),
@@ -6070,7 +6075,10 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                 (
                     GUARD.GateId.LOSSLESS,
                     GUARD.GateId.FINDING_READER,
+                    GUARD.GateId.FALSIFIABILITY_READER,
                     GUARD.GateId.GOAL_READER,
+                    GUARD.GateId.LIGHTWEIGHT_READER,
+                    GUARD.GateId.REPORT_READER,
                     GUARD.GateId.REVIEW_CYCLE_READER,
                     GUARD.GateId.RUNTIME_READER,
                 ),
@@ -6084,6 +6092,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                     GUARD.GateId.LOSSLESS,
                     GUARD.GateId.FINDING_READER,
                     GUARD.GateId.FALSIFIABILITY_READER,
+                    GUARD.GateId.LIGHTWEIGHT_READER,
                     GUARD.GateId.REPORT_READER,
                     GUARD.GateId.RUNTIME_READER,
                 ),
@@ -6097,6 +6106,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                     GUARD.GateId.LOSSLESS,
                     GUARD.GateId.FINDING_READER,
                     GUARD.GateId.FALSIFIABILITY_READER,
+                    GUARD.GateId.LIGHTWEIGHT_READER,
                     GUARD.GateId.REPORT_READER,
                     GUARD.GateId.RUNTIME_READER,
                 ),
@@ -6112,7 +6122,9 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                 (
                     GUARD.GateId.LOSSLESS,
                     GUARD.GateId.FINDING_READER,
+                    GUARD.GateId.FALSIFIABILITY_READER,
                     GUARD.GateId.GOAL_READER,
+                    GUARD.GateId.LIGHTWEIGHT_READER,
                     GUARD.GateId.REPORT_READER,
                     GUARD.GateId.REVIEW_CYCLE_READER,
                 ),
@@ -6139,6 +6151,42 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                 self.assertEqual(plan.gates.count(GUARD.GateId.LOSSLESS), 1)
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_every_lifecycle_role_runs_the_readers_whose_sweeps_read_its_path(
+        self,
+    ) -> None:
+        # IV-01: a receipt only vouches for the readers its role selected, so a
+        # lifecycle role that omits a reader whose whole-tree sweep reads its path
+        # gets a reusable receipt for a path the whole-tree gate would reject.
+        lifecycle = (
+            GUARD.StagedRole.SOURCE,
+            GUARD.StagedRole.GUIDE_PACKAGE,
+            GUARD.StagedRole.IMPLEMENTATION,
+            GUARD.StagedRole.VERIFICATION,
+            GUARD.StagedRole.OUTCOME_DECISION_MERGE,
+        )
+        for role in lifecycle:
+            with self.subTest(role=role.value, reader="lightweight"):
+                self.assertIn(
+                    GUARD.GateId.LIGHTWEIGHT_READER,
+                    GUARD._gates_for_path_role("docs/audits/x.md", role),
+                )
+        # Reading every other reader the same way found only these three pairs:
+        # the report reader's `Read how` sweeps and the falsifiability reader's
+        # command-parse sweep each cover `docs/*.md` these roles did not run them for.
+        for role, gate in (
+            (GUARD.StagedRole.GUIDE_PACKAGE, GUARD.GateId.REPORT_READER),
+            (GUARD.StagedRole.GUIDE_PACKAGE, GUARD.GateId.FALSIFIABILITY_READER),
+            (
+                GUARD.StagedRole.OUTCOME_DECISION_MERGE,
+                GUARD.GateId.FALSIFIABILITY_READER,
+            ),
+        ):
+            with self.subTest(role=role.value, reader=gate.value):
+                self.assertIn(
+                    gate, GUARD._gates_for_path_role("docs/audits/x.md", role)
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_mixed_roles_take_the_deduplicated_union(self) -> None:
         plan = self.staged_plan(
             {
@@ -6153,7 +6201,9 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
             (
                 GUARD.GateId.LOSSLESS,
                 GUARD.GateId.FINDING_READER,
+                GUARD.GateId.FALSIFIABILITY_READER,
                 GUARD.GateId.GOAL_READER,
+                GUARD.GateId.LIGHTWEIGHT_READER,
                 GUARD.GateId.REPORT_READER,
                 GUARD.GateId.REVIEW_CYCLE_READER,
                 GUARD.GateId.RUNTIME_READER,

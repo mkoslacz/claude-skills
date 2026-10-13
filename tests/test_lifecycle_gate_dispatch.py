@@ -50,6 +50,27 @@ SOURCE_WITH_MARKER = """# Review
 - Next: `/impl-guide docs/audits/review.md`
 """
 
+IMPLEMENTATION_REPORT = """# Implementation
+
+**Goal doc:** `docs/impl-guides/guide-goal.md`
+**First guide:** `docs/impl-guides/guide.md`
+**Parent cycle:** `docs/impl-guides/cycle.md`
+**Severity floor:** medium
+**Start profile:** promoted
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | implemented | test |
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`
+- Scope: `docs/impl-guides/guide.md#IMPL-01`
+- State: `implemented`
+- Evidence: `test`
+- Next: `/impl-verify docs/impl-guides/guide.md`
+"""
+
 # LCR-25: the three copies of the toolkit version, spelled independently of the
 # dispatcher's own constants so a rename there reddens a test instead of moving it.
 VERSION_FILES = ("version.txt", "CHANGELOG.md", "CLAUDE.md")
@@ -1317,6 +1338,93 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             self.assertIn("staged set mixes lifecycle roles", message)
             self.assertIn("docs/audits/review.md -> source", message)
             self.assertIn("docs/impl-guides/guide.md -> guide-goal-plan", message)
+
+    def lightweight_ceiling_reading(
+        self, stem: str
+    ) -> tuple[finding_guard.StagedGatePlan, subprocess.CompletedProcess[str]]:
+        """The real lightweight reader's ceiling sweep over a staged implementation report.
+
+        The sweep lists `ROOT`'s own tracked paths, so a foreign target's staged name never
+        reaches it. A throwaway `GIT_INDEX_FILE` stages the name in the toolkit's index
+        without touching the real one, and the argv gains `-k` so only the ceiling reading
+        runs: the dispatcher's fixed argv, environment overlay and return code are the
+        subject, not the other 76 tests of the module.
+        """
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        target = Path(directory.name)
+        for args in (
+            ("init", "-q"),
+            ("config", "user.email", "test@example.com"),
+            ("config", "user.name", "Test"),
+        ):
+            self.git(target, *args)
+        relative = f"docs/impl-guides/{stem}-impl-report-20261013-1200.md"
+        (target / relative).parent.mkdir(parents=True)
+        (target / relative).write_text(IMPLEMENTATION_REPORT, encoding="utf-8")
+        self.git(target, "add", "--", relative)
+        plan = dispatch.derive_staged_gate_plan(target)
+        self.assertEqual(
+            [item.role for item in plan.evidence],
+            [finding_guard.StagedRole.IMPLEMENTATION],
+        )
+        self.assertIn(dispatch.GateId.LIGHTWEIGHT_READER, plan.gates)
+        only_lightweight = finding_guard.StagedGatePlan(
+            plan.disposition, (dispatch.GateId.LIGHTWEIGHT_READER,), plan.evidence
+        )
+        index = Path(directory.name) / "toolkit-index"
+        blob = self.git(ROOT, "rev-parse", "HEAD:README.md").stdout.strip()
+        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+        for args in (
+            ["git", "-C", str(ROOT), "read-tree", "HEAD"],
+            [
+                "git",
+                "-C",
+                str(ROOT),
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                f"100644,{blob},{relative}",
+            ],
+        ):
+            subprocess.run(args, check=True, capture_output=True, env=env)
+
+        def ceiling_only(argv: tuple[str, ...], **kwargs: object) -> object:
+            return subprocess.run(
+                (
+                    *argv,
+                    "-k",
+                    "test_no_tracked_path_component_exceeds_the_write_path_ceiling",
+                ),
+                capture_output=True,
+                text=True,
+                **kwargs,  # type: ignore[arg-type]
+            )
+
+        with patch.dict(os.environ, {"GIT_INDEX_FILE": str(index)}):
+            (result,) = dispatch.dispatch_plan(ROOT, only_lightweight, ceiling_only)
+        return plan, result  # type: ignore[return-value]
+
+    def test_a_staged_implementation_report_over_the_write_ceiling_is_refused(
+        self,
+    ) -> None:
+        """IV-01: the lifecycle role runs the reader that sweeps its own path.
+
+        Before the fix a 234-byte implementation-report basename planned no lightweight
+        reader at all, so the commit gate passed a name the write path cannot create. The
+        within-ceiling control keeps the refusal from being a reader that fails everything.
+        """
+
+        over_plan, over = self.lightweight_ceiling_reading("x" * 205)
+        self.assertEqual(len(Path(over_plan.evidence[0].path).name.encode()), 234)
+        self.assertNotEqual(over.returncode, 0, over.stderr)
+        self.assertIn("is 234 bytes, over the 229-byte ceiling", over.stderr)
+
+        _within_plan, within = self.lightweight_ceiling_reading("x")
+        self.assertEqual(within.returncode, 0, within.stderr)
+        self.assertIn("Ran 1 test", within.stderr)
+        self.assertNotIn("skipped", within.stderr)
 
     def test_unknown_duplicate_and_refused_plans_start_no_subprocess(self) -> None:
         with self.assertRaisesRegex(dispatch.DispatchRefused, "closed GateId"):

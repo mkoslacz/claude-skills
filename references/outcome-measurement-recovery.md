@@ -109,6 +109,8 @@ subject history and all original-root identities remain unchanged. Later genuine
 at their actual position; recovery creates no observation and resets no STALL, recurrence, scope or
 round-bound guard. Repeated read-only reconstruction spends nothing.
 
-Draining the effect queue is evidence for a fresh independent terminal assessment, never a terminal
-SUCCESS verdict. Pass the same ordered outcome and accounting inputs to the protected terminal owner,
-which still assesses the original Goal criteria, complete global checks and original target lineage.
+A queue drained by not-read recovery ends the cycle at its achieved closing outcomes; no terminal
+assessment is owed. A fresh independent terminal assessment runs only on the operator's request. It
+takes the same ordered outcome and accounting inputs and still assesses the original Goal criteria,
+complete global checks and original target lineage, so a drained queue alone is never its SUCCESS
+verdict.
