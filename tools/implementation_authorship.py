@@ -28,8 +28,9 @@ SCHEMA = "implementation-report-authorship-v1"
 HEADING = "Implementation report authorship"
 ROLES = {"drafter": "mechanical evidence gathering", "signer": "synthesis/integration"}
 #: A report this small whose every card is `implemented` has nothing for the promoted
-#: signer to judge that the staged readers do not read; its signer needs only the
-#: standard tier. Three cards, or any other outcome, keep the `standard/promoted` floor.
+#: signer to judge that the staged readers do not read; its one author is a standard-tier
+#: signer, with no separate drafter. Three cards, or any other outcome, keep the drafter
+#: and the `standard/promoted` floor.
 SINGLE_AUTHOR_CARDS = 2
 SINGLE_AUTHOR_FLOOR = ("standard", "default")
 
@@ -599,10 +600,17 @@ def errors(
         # admitted it; a transcript cleaned up since cannot refuse it now.
         recheck_native = recheck_native and not committed
         record = payload(subject)
-        if record is None or "drafter" not in record:
+        try:
+            report_outcomes: dict[str, str] | None = card_outcomes(subject)
+        except AuthorshipError:
+            # The decisions check below names an unreadable map; the floor stays strict.
+            report_outcomes = None
+        single = report_outcomes is not None and single_author_class(report_outcomes)
+        if (record is None or "drafter" not in record) and not single:
             raise AuthorshipError(
                 "REPORT_DRAFTER_REQUIRED: no recorded evidence-only drafter"
             )
+        record = record or {"schema": SCHEMA}
         if set(record) - {
             "schema",
             "drafter",
@@ -614,12 +622,13 @@ def errors(
             raise AuthorshipError(
                 "REPORT_AUTHORSHIP_SHAPE: unexpected authorship fields"
             )
-        _validate_author(
-            record["drafter"],
-            "drafter",
-            contract=contract,
-            recheck_native=recheck_native,
-        )
+        if "drafter" in record:
+            _validate_author(
+                record["drafter"],
+                "drafter",
+                contract=contract,
+                recheck_native=recheck_native,
+            )
         if "signer" not in record:
             if require_signer:
                 raise AuthorshipError("REPORT_UNSIGNED_DRAFT: no recorded final signer")
@@ -628,11 +637,6 @@ def errors(
                     "REPORT_UNSIGNED_DECISIONS: drafter cannot sign decisions"
                 )
             return []
-        try:
-            report_outcomes: dict[str, str] | None = card_outcomes(subject)
-        except AuthorshipError:
-            # The decisions check below names an unreadable map; the floor stays strict.
-            report_outcomes = None
         _validate_author(
             record["signer"],
             "signer",
@@ -640,16 +644,20 @@ def errors(
             recheck_native=recheck_native,
             outcomes=report_outcomes,
         )
-        d, s = record["drafter"]["launch_receipt"], record["signer"]["launch_receipt"]
-        if d["no_history_run_id"] == s["no_history_run_id"]:
-            raise AuthorshipError("REPORT_SIGNER_SESSION: signer needs its own launch")
-        if (
-            record["drafter"]["resolution"]["runtime"]
-            != record["signer"]["resolution"]["runtime"]
-        ):
-            raise AuthorshipError(
-                "REPORT_SIGNER_RUNTIME: report roles stay in the orchestrator family"
-            )
+        s = record["signer"]["launch_receipt"]
+        if "drafter" in record:
+            d = record["drafter"]["launch_receipt"]
+            if d["no_history_run_id"] == s["no_history_run_id"]:
+                raise AuthorshipError(
+                    "REPORT_SIGNER_SESSION: signer needs its own launch"
+                )
+            if (
+                record["drafter"]["resolution"]["runtime"]
+                != record["signer"]["resolution"]["runtime"]
+            ):
+                raise AuthorshipError(
+                    "REPORT_SIGNER_RUNTIME: report roles stay in the orchestrator family"
+                )
         decisions = record.get("decisions")
         if not isinstance(decisions, Mapping) or set(decisions) != {
             "signer_run_id",
@@ -696,8 +704,10 @@ def sign(
 ) -> str:
     record = payload(text)
     defects = errors(text, require_signer=False)
-    if defects or record is None:
+    if defects:
         raise AuthorshipError("; ".join(defects))
+    # Only a single-author draft passes `errors` without an authorship record.
+    record = record or {"schema": SCHEMA}
     if "signer" in record:
         raise AuthorshipError("REPORT_ALREADY_SIGNED: correct an unsigned draft")
     # The contract judged here is recorded, since a consumer's history holds none.

@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.test_round_close import LEDGER, REPORT, drive, git
+from tests.test_round_close import LEDGER, REPORT, decision_report, drive, git
 from tools import report_preflight
 from tools import round_close as subject
 from tools.protected_runtime_record import canonical_json
@@ -213,13 +213,17 @@ class OutcomeResumeFixture:
             + "\n```\n"
         )
 
+    #: Refs outside the cycle that every observation also records open.
+    backlog: tuple[str, ...] = ()
+
     def observation(
         self, number: int, delivery: int, opened: set[str], left: set[str]
     ) -> None:
+        target, opened = opened, set(opened) | set(self.backlog)
         self.rows.append(
             f"| {number} | {delivery} | {'intake' if not number else 'verify-complete'} | "
             f"`{subject.open_set_digest(opened)}` · {len(opened)} | {subject._ref_cell(sorted(left))} | "
-            f"none | {subject._ref_cell(sorted(opened))} | `{self.guide}` | {delivery} | measured | none | none |"
+            f"none | {subject._ref_cell(sorted(target))} | `{self.guide}` | {delivery} | measured | none | none |"
         )
         self.ledger.write_text(
             "**Cycle plan:** `none — standalone goal`\n\n"
@@ -405,6 +409,29 @@ class OutcomeResumeFixture:
         if accounting:
             argv += ["--outcome-accounting", str(path)]
         return drive(*argv)
+
+
+class BacklogResumeFixture(OutcomeResumeFixture):
+    """An unrelated finding open in the backlog from intake (O(0)) through O(1)."""
+
+    backlog = ("docs/audits/backlog.md#OP-01",)
+
+    def observation(
+        self, number: int, delivery: int, opened: set[str], left: set[str]
+    ) -> None:
+        if number == 0:
+            self.write("docs/audits/backlog.md", REPORT.format(name="backlog.md"))
+        super().observation(number, delivery, opened, left)
+
+    def close_backlog(self) -> None:
+        """Other work closes the backlog finding after the cycle's last observation."""
+        self.write(
+            "docs/audits/operator-decisions-20260101-1400.md",
+            decision_report(
+                self.backlog[0], git(self.root, "rev-parse", "HEAD"), word="rejected"
+            ),
+        )
+        self.commit("an operator decision closes the backlog finding")
 
 
 class WorkflowRouteFixture(OutcomeResumeFixture):
@@ -686,6 +713,83 @@ class CycleScopedReconcileTests(unittest.TestCase):
         status, _, error = fixture.cli(second=True, accounting=False)
         self.assertEqual(status, 1)
         self.assertIn("current canonical open set", error)
+
+    def test_a_backlog_ref_closed_after_the_last_observation_does_not_block_resume(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = BacklogResumeFixture(Path(directory))
+            fixture.write(fixture.outcome, fixture.closing_outcome_text(achieved=True))
+            fixture.write(
+                fixture.second_outcome, fixture.closing_outcome_text(second=True)
+            )
+            fixture.commit()
+            fixture.close_backlog()
+            status, out, err = fixture.cli(second=True, accounting=False)
+        self.assertEqual((status, err), (0, ""))
+        result = json.loads(out)
+        self.assertEqual(result["open_outside_cycle"], [])
+        self.assertIs(result["cycle_complete"], True)
+        self.assertTrue(result["next_action"].startswith("cycle complete:"))
+        # The Goal condition exact-matches this printed form (`references/goal-loop.md`).
+        self.assertIn(canonical_json({"cycle_complete": True})[1:-1], out)
+
+    def test_an_observed_backlog_ref_still_open_is_listed_outside_the_cycle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = BacklogResumeFixture(Path(directory))
+            status, out, err = fixture.cli()
+            self.assertEqual((status, err), (0, ""))
+            result = json.loads(out)
+            self.assertEqual(result["open_outside_cycle"], list(fixture.backlog))
+            self.assertIs(result["cycle_complete"], False)
+            # The cycle's own effect, missing from the open set, still refuses.
+            with self.assertRaisesRegex(
+                subject.RoundCloseError, "current canonical open set"
+            ):
+                fixture.resume_with_open_set(frozenset(fixture.backlog))
+
+    def test_cycle_membership_attributes_source_rows_and_parent_cycle_iv_eff_refs(
+        self,
+    ):
+        plan, goal = "docs/impl-guides/cycle-plan.md", self.fixture.goal
+
+        def report(name: str, identity: str, parent: str, goal_doc: str = "") -> str:
+            path = f"docs/audits/{name}.md"
+            header = f"**Parent cycle:** `{parent}`\n" + (
+                f"**Goal doc:** `{goal_doc}`\n" if goal_doc else ""
+            )
+            self.fixture.write(
+                path,
+                REPORT.format(name=f"{name}.md")
+                .replace("OP-01", identity)
+                .replace("*fixture*\n", f"*fixture*\n\n{header}", 1),
+            )
+            return f"{path}#{identity}"
+
+        standalone = "none — standalone goal"
+        own = [
+            f"{self.fixture.sources[0]}#OP-01",
+            report("cycle-verify", "IV-01", plan),
+            report("cycle-outcome", "EFF-01", plan),
+        ]
+        foreign = [
+            report("other-cycle", "IV-01", "docs/impl-guides/other-plan.md"),
+            report("unrelated", "OP-01", plan),
+        ]
+        in_cycle = subject.cycle_membership(
+            self.fixture.root, frozenset([self.fixture.sources[0]]), plan
+        )
+        self.assertEqual([in_cycle(ref) for ref in own], [True, True, True])
+        self.assertEqual([in_cycle(ref) for ref in foreign], [False, False])
+        # A standalone goal shares the Parent cycle sentinel: its Goal doc decides.
+        mine = report("own-goal", "IV-01", standalone, goal)
+        theirs = report("other-goal", "EFF-01", standalone, "docs/impl-guides/x.md")
+        scoped = subject.cycle_membership(
+            self.fixture.root, frozenset(), standalone, goal
+        )
+        self.assertEqual([scoped(mine), scoped(theirs)], [True, False])
+        unscoped = subject.cycle_membership(self.fixture.root, frozenset(), standalone)
+        self.assertEqual([unscoped(mine), unscoped(theirs)], [True, True])
 
 
 class ClosingOutcomeOwnerReplayTests(unittest.TestCase):

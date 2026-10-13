@@ -33,7 +33,7 @@ coordinates; a drafter supplies no final decisions.
 The draft handed to the signer must already embed that drafter record: put the drafter's
 `report-author` output under the facts' `authorship` key and render the draft with
 `round_close.py draft --facts <facts.json> --artifact-path <report path>`. A draft without it is
-refused `REPORT_DRAFTER_REQUIRED`.
+refused `REPORT_DRAFTER_REQUIRED`, unless it belongs to the single-author class below.
 
 A fresh final synthesis/integration signer independently checks the cited evidence, corrects
 transcription, and decides outcomes, deviations, warnings, and Handoff State. The signer must use a
@@ -42,12 +42,15 @@ and resolve at or above its declared rung. The signer is therefore stronger than
 evidence-only `economy/default` drafter. For Claude, the route also retains newest-in-family model
 evidence.
 
-One class lowers that signer floor. A report whose own `card_outcomes` map holds one or two cards,
-every one `implemented`, needs only a `standard/default` signer, so one standard-tier author
-signs it on either runtime. `sign()` and the report reader derive the class from the signed report's
-bytes, never from a caller flag, and `resolve_route` and `record_author` take the draft as `report`
-to resolve and record that rung. A third card, any other outcome, an unreadable map, or no `report`
-keeps `REPORT_SIGNER_BELOW_FLOOR` at `standard/promoted`.
+One class has one author. A report whose own `card_outcomes` map holds one or two cards, every
+one `implemented`, needs no drafter and only a `standard/default` signer, so one standard-tier
+author signs it on either runtime: its draft embeds no drafter record, `report-author --role
+signer` signs that draft and `round_close.py report` publishes the signer-only record. `sign()`
+and the report reader derive the class from the signed report's bytes, never from a caller flag,
+and `resolve_route` and `record_author` take the draft as `report` to resolve and record that
+rung. A third card, any other outcome or an unreadable map keeps the drafter
+(`REPORT_DRAFTER_REQUIRED`) and the `standard/promoted` signer floor (`REPORT_SIGNER_BELOW_FLOOR`),
+and a route or record taken without `report` keeps that floor.
 
 The signer runs `round_close.py report-author --role signer --resolution <resolution.json>
 --native <launch-record> --draft <draft> --artifact-path <report path> --decisions

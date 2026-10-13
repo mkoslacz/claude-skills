@@ -2356,6 +2356,26 @@ class NativeRecordRetentionTests(GitFixture):
         ):
             subject.retain_workflow_records(self.run_dir, self.workflow)
 
+    def test_retain_owes_the_fix_transcript_after_a_javascript_line_terminator(
+        self,
+    ) -> None:
+        # IV-02: `Path.read_text` turns CR and CRLF into LF, so only U+2028 and
+        # U+2029 tell the generated gate's line split from a plain LF split.
+        for name, separator in (
+            ("U+2028", "\u2028"),
+            ("U+2029", "\u2029"),
+            ("CRLF", "\r\n"),
+        ):
+            with self.subTest(separator=name):
+                self.delegated_run_without_fix(
+                    f"re-measured{separator}REMEASUREMENT=FAIL{separator}"
+                )
+                with self.assertRaisesRegex(
+                    subject.WaveDriverError,
+                    "fix needs exactly one completed transcript",
+                ):
+                    subject.retain_workflow_records(self.run_dir, self.workflow)
+
     def test_retain_binds_only_the_exact_generated_prompt_inside_the_framing(
         self,
     ) -> None:
@@ -4049,6 +4069,134 @@ class LaunchVerifyTests(StubToolkitFixture):
         self.assertEqual(2, code)
         self.assertIn("family alias", err)
         self.assertEqual([], self.calls())
+
+    def envelope(self) -> dict[str, Any]:
+        context = json.loads((self.out / "launch-context.json").read_text())
+        return dict(context["protected_dispatch"]["envelope"])
+
+    def tool_argv(self, tool: str, command: str) -> list[str]:
+        return next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == tool and call["argv"][:1] == [command]
+        )
+
+    def test_launch_verify_hands_declared_integration_repairs_to_collect(self) -> None:
+        declared = {
+            "tools/a.py": "wave 1 owns the file",
+            "tests/test_a.py": "the regression test of that repair",
+        }
+        paths = [part for path in declared for part in ("--integration-path", path)]
+        repairs = [
+            part
+            for path, reason in declared.items()
+            for part in ("--integration-repair", f"{path}={reason}")
+        ]
+        code, result, err = self.launch_verify(*paths, *repairs)
+        self.assertEqual(0, code, (result, err))
+        collect = self.tool_argv("round_evidence.py", "collect")
+        # Handed over unchanged, in the order `close` hands them.
+        self.assertEqual(
+            paths + repairs, collect[collect.index("--integration-path") :]
+        )
+        recorded = shlex.split(self.envelope()["collection_commands"][0])
+        self.assertEqual(
+            paths + repairs, recorded[recorded.index("--integration-path") :]
+        )
+        # A repair without its path, or a path without its repair, is refused before any step.
+        for unmatched in (repairs[:2], paths[:2], [*paths, *repairs[:2]]):
+            with self.subTest(unmatched=unmatched):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(
+                    (
+                        2,
+                        {},
+                        "wave driver: WAVE_DRIVER_VERIFY: every --integration-repair "
+                        "needs its matching --integration-path and every path its "
+                        "repair\n",
+                    ),
+                    self.launch_verify(*unmatched),
+                )
+                self.assertEqual([], self.calls())
+
+    def test_launch_verify_passes_each_collection_with_its_own_flag(self) -> None:
+        second = self.directory / "second-collect.json"
+        second.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": "orchestrator:integration-w2"}],
+                    "receipts": [],
+                    "manifest": {"workers": []},
+                }
+            )
+        )
+        code, result, err = self.launch_verify("--collection", str(second))
+        self.assertEqual(0, code, (result, err))
+        final = self.out.resolve() / "collect-final.json"
+        collected = [str(self.earlier), str(second), str(final)]
+        flags = [part for path in collected for part in ("--collected", path)]
+        admitted = self.tool_argv("round_evidence.py", "admitted-state")
+        probe = shlex.split(self.envelope()["admitted_state_probe"]["command"])
+        for argv in (admitted, probe):
+            with self.subTest(argv=argv[:3]):
+                self.assertEqual(
+                    flags, argv[argv.index("--collected") : argv.index("--head")]
+                )
+        self.assertEqual(collected, self.envelope()["collections"])
+
+    def test_launch_verify_records_host_facts_invocation_mode_and_tier_declarations(
+        self,
+    ) -> None:
+        facts = {"python": "python3 is 3.14", "foreground_bound": "10 minutes"}
+        host = self.directory / "host-facts.json"
+        host.write_text(json.dumps(facts))
+        tiers = [self.directory / f"w{n}-tier-resolution.json" for n in (1, 2)]
+        for path in tiers:
+            path.write_text("{}")
+        mode = "repair: attempted set IMPL-1; previous verification-chain head none"
+        recorded = (
+            "--host-facts",
+            str(host),
+            "--invocation-mode",
+            mode,
+            *(part for path in tiers for part in ("--tier-declaration", str(path))),
+        )
+        code, result, err = self.launch_verify(*recorded)
+        self.assertEqual(0, code, (result, err))
+        envelope = self.envelope()
+        self.assertEqual(
+            (facts, mode, [str(path) for path in tiers]),
+            (
+                envelope["host_facts"],
+                envelope["invocation_mode"],
+                envelope["tier_declarations"],
+            ),
+        )
+        # Without the three flags the launch still writes its envelope, without them.
+        code, result, err = self.launch_verify()
+        self.assertEqual(0, code, (result, err))
+        self.assertEqual(
+            set(),
+            {"host_facts", "invocation_mode", "tier_declarations"}
+            & set(self.envelope()),
+        )
+        # Host facts that are no JSON object, and a missing declaration, refuse before any step.
+        host.write_text("[1]")
+        absent = self.directory / "absent.json"
+        for flags, refusal in (
+            (("--host-facts", str(host)), "--host-facts holds no JSON object"),
+            (
+                ("--tier-declaration", str(absent)),
+                f"--tier-declaration {absent} is no file",
+            ),
+        ):
+            with self.subTest(refusal=refusal):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(
+                    (2, {}, f"wave driver: WAVE_DRIVER_VERIFY: {refusal}\n"),
+                    self.launch_verify(*flags),
+                )
+                self.assertEqual([], self.calls())
 
     def tools_called(self) -> list[str]:
         return [

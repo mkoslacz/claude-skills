@@ -49,6 +49,10 @@ none
 """
 
 
+#: A signed single-author record: its one author signs, and no drafter is recorded.
+ONE_AUTHOR_FIELDS = {"schema", "signer", "decisions", "admission", "contract"}
+
+
 def report_of(*outcomes):
     """REPORT widened to one card per outcome; card N is `IMPL-N` of the same guide."""
     cards = [f"docs/impl-guides/guide.md#IMPL-{n}" for n in range(1, len(outcomes) + 1)]
@@ -706,11 +710,11 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                         successor.replace("named test exit 0", "changed evidence")
                     )
                     subprocess.run(["git", "add", new], cwd=root, check=True)
+                    # One implemented card is the single-author class: unsigned, it
+                    # lacks its one author, never a drafter.
                     with self.assertRaisesRegex(
                         AssertionError,
-                        "REPORT_SIGNATURE_STALE"
-                        if signed
-                        else "REPORT_DRAFTER_REQUIRED",
+                        "REPORT_SIGNATURE_STALE" if signed else "REPORT_UNSIGNED_DRAFT",
                     ):
                         staged_reader(root)
                     # Committed authorship was read natively when it was admitted.
@@ -1254,6 +1258,201 @@ class SingleAuthorReportTests(unittest.TestCase):
                             },
                             admission=record["admission"],
                         )
+
+    def sign_alone(self, report, runtime="claude-code"):
+        """One author resolved for *report* signs it; the report embeds no drafter."""
+        signer, route = self.author("signer", runtime, report)
+        signed = subject.sign(
+            report,
+            author=signer,
+            decisions={
+                "signer_run_id": signer["launch_receipt"]["no_history_run_id"],
+                "card_outcomes": subject.card_outcomes(report),
+            },
+            admission={
+                "head": "a" * 40,
+                "preflight": 0,
+                "finding_guard": 0,
+                "report_sha256": subject.content_digest(report),
+            },
+        )
+        return signed, route
+
+    def test_one_standard_author_signs_a_small_report_without_a_drafter(self):
+        for runtime, pair in (
+            ("claude-code", ("claude-sonnet-5-5", "xhigh")),
+            ("codex", ("gpt-6-luna", "max")),
+        ):
+            for outcomes in (("implemented",), ("implemented", "implemented")):
+                with self.subTest(runtime=runtime, cards=len(outcomes)):
+                    report = report_of(*outcomes)
+                    self.assertEqual(subject.errors(report, require_signer=False), [])
+                    signed, route = self.sign_alone(report, runtime)
+                    record = subject.payload(signed)
+                    assert record is not None
+                    self.assertEqual(ONE_AUTHOR_FIELDS, set(record))
+                    resolution = record["signer"]["resolution"]
+                    self.assertEqual(
+                        (resolution["tier"], resolution["profile"]),
+                        ("standard", "default"),
+                    )
+                    self.assertEqual(tuple(route["resolved"].values()), pair)
+                    self.assertEqual(subject.errors(signed, recheck_native=True), [])
+        # Its one author still meets the class floor: an economy signer is refused.
+        report = report_of("implemented")
+        record = subject.payload(self.sign_alone(report)[0])
+        assert record is not None
+        pair = {"model": "claude-haiku-5-5", "effort": "low"}
+        record["signer"]["resolution"].update(
+            tier="economy", profile="default", resolved=pair, arguments=dict(pair)
+        )
+        self.assertIn(
+            "REPORT_SIGNER_BELOW_FLOOR",
+            "; ".join(subject.errors(subject.embed(report, record))),
+        )
+
+    def test_a_signer_without_a_drafter_is_refused_outside_the_class(self):
+        refusal = "REPORT_DRAFTER_REQUIRED: no recorded evidence-only drafter"
+        for runtime in ("claude-code", "codex"):
+            for name, outcomes in (
+                ("three cards", ("implemented",) * 3),
+                ("one blocked beside one implemented", ("implemented", "blocked")),
+                ("failed", ("failed",)),
+            ):
+                with self.subTest(runtime=runtime, report=name):
+                    report = report_of(*outcomes)
+                    self.assertEqual(
+                        subject.errors(report, require_signer=False), [refusal]
+                    )
+                    with self.assertRaisesRegex(subject.AuthorshipError, refusal):
+                        self.sign_alone(report, runtime)
+                    record, _ = self.signed(report, runtime)
+                    del record["drafter"]
+                    self.assertEqual(
+                        subject.errors(subject.embed(report, record)), [refusal]
+                    )
+
+    def test_report_author_and_report_publish_a_one_author_report(self):
+        from tests.test_round_close import RoundCloseReportCommandTests
+
+        fixture = RoundCloseReportCommandTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        artifact = fixture.output.relative_to(fixture.root).as_posix()
+        facts = fixture.facts()
+        draft = self.root / "draft.md"
+        draft.write_text(
+            round_close.render_report(fixture.template, fixture.guide, facts)
+        )
+        cache = write_cache(self.root / "catalogue.json")
+
+        def cli(*args):
+            output, errors = io.StringIO(), io.StringIO()
+            with redirect_stdout(output), redirect_stderr(errors):
+                code = round_close.main(list(args))
+            self.assertEqual(0, code, errors.getvalue())
+            return json.loads(output.getvalue())
+
+        route = self.root / "route.json"
+        route.write_text(
+            json.dumps(
+                cli(
+                    "report-route",
+                    "--role",
+                    "signer",
+                    "--runtime",
+                    "claude-code",
+                    "--catalogue",
+                    str(cache),
+                    "--report",
+                    str(draft),
+                )
+            )
+        )
+        native = self.root / "signer.jsonl"
+        native.write_text(
+            json.dumps(
+                {
+                    "type": "system",
+                    "subtype": "init",
+                    "agentId": "report-signer",
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    **json.loads(route.read_text())["arguments"],
+                }
+            )
+            + "\n"
+        )
+        decisions = self.root / "decisions.json"
+        decisions.write_text(
+            json.dumps(
+                {
+                    "signer_run_id": "report-signer",
+                    "card_outcomes": subject.card_outcomes(draft.read_text()),
+                }
+            )
+        )
+        readings = self.root / "readings.json"
+        readings.write_text("[]")
+        facts_path = self.root / "facts.json"
+        original = round_close.run_step
+
+        def gate(step, argv, **kwargs):
+            if step == "report/finding-guard":
+                return "finding guard: ok"
+            if step == "report/gate":
+                return "chore: report\n" + "c" * 40
+            return original(step, argv, **kwargs)
+
+        with patch.object(round_close, "run_step", side_effect=gate):
+            record = cli(
+                "report-author",
+                "--role",
+                "signer",
+                "--resolution",
+                str(route),
+                "--native",
+                str(native),
+                "--root",
+                str(fixture.root),
+                "--draft",
+                str(draft),
+                "--artifact-path",
+                artifact,
+                "--decisions",
+                str(decisions),
+                "--required-readings",
+                str(readings),
+            )
+            facts_path.write_text(json.dumps({**facts, "authorship": record}))
+            published = cli(
+                "report",
+                "--root",
+                str(fixture.root),
+                "--guide",
+                str(fixture.guide),
+                "--facts",
+                str(facts_path),
+                "--output",
+                str(fixture.output),
+                "--message-file",
+                str(fixture.message),
+                "--capture-base",
+                fixture.base,
+                "--capture-output",
+                str(fixture.capture_output),
+            )
+        self.assertEqual(ONE_AUTHOR_FIELDS, set(record))
+        self.assertEqual(
+            ("standard", "default"),
+            (
+                record["signer"]["resolution"]["tier"],
+                record["signer"]["resolution"]["profile"],
+            ),
+        )
+        self.assertEqual(artifact, published["report"])
+        report = fixture.output.read_text()
+        self.assertEqual(record, subject.payload(report))
+        self.assertEqual(subject.errors(report, recheck_native=True), [])
 
 
 if __name__ == "__main__":

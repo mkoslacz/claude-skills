@@ -3563,6 +3563,11 @@ class LaunchVerifyInputs:
     cards: tuple[str, ...] = ()
     claude_catalogue: Path | None = None
     claude_probes: Path | None = None
+    integration_paths: tuple[str, ...] = ()
+    integration_repairs: tuple[str, ...] = ()
+    host_facts: Path | None = None
+    invocation_mode: str | None = None
+    tier_declarations: tuple[Path, ...] = ()
 
 
 def validate_verify_call(
@@ -3620,12 +3625,45 @@ def launch_verify(
         )
     if not inputs.effort.strip():
         raise WaveDriverError("WAVE_DRIVER_VERIFY: --effort must be explicit")
+    from tools.round_evidence import (
+        RoundEvidenceError,
+        card_sections,
+        merge_collections,
+        parse_integration_repairs,
+    )
+
+    # Refused here, before any step, as `collect` would refuse them after one.
+    try:
+        repaired = set(parse_integration_repairs(inputs.integration_repairs))
+    except RoundEvidenceError as error:
+        raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {error}") from error
+    if repaired != set(inputs.integration_paths):
+        raise WaveDriverError(
+            "WAVE_DRIVER_VERIFY: every --integration-repair needs its matching "
+            "--integration-path and every path its repair"
+        )
+    host_facts = None
+    if inputs.host_facts is not None:
+        try:
+            host_facts = json.loads(inputs.host_facts.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: --host-facts: {error}"
+            ) from error
+        if not isinstance(host_facts, dict):
+            raise WaveDriverError(
+                "WAVE_DRIVER_VERIFY: --host-facts holds no JSON object"
+            )
+    for declaration in inputs.tier_declarations:
+        if not declaration.is_file():
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: --tier-declaration {declaration} is no file"
+            )
     out = inputs.out
     log = StepLog(out)
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
     guide_text = _git(root, "show", f"{inputs.head}:{inputs.guide}")
-    from tools.round_evidence import card_sections, merge_collections
 
     cards = ",".join(inputs.cards or tuple(card_sections(guide_text)))
     paths = {
@@ -3666,6 +3704,12 @@ def launch_verify(
     ]
     if inputs.cards:
         collect_argv += ["--cards", cards]
+    for value in inputs.integration_paths:
+        collect_argv += ["--integration-path", value]
+    for value in inputs.integration_repairs:
+        collect_argv += ["--integration-repair", value]
+    collected = [str(path) for path in (*inputs.collections, paths["collect-final"])]
+    collected_flags = [part for path in collected for part in ("--collected", path)]
     resolved: dict[str, Any] = {}
     launch: dict[str, Any] = {}
 
@@ -3787,11 +3831,7 @@ def launch_verify(
                     inputs.guide,
                     "--cards",
                     cards,
-                    "--collected",
-                    *(
-                        str(path)
-                        for path in (*inputs.collections, paths["collect-final"])
-                    ),
+                    *collected_flags,
                     "--head",
                     inputs.head,
                 ],
@@ -3881,11 +3921,7 @@ def launch_verify(
                         inputs.guide,
                         "--cards",
                         cards,
-                        "--collected",
-                        *(
-                            str(path)
-                            for path in (*inputs.collections, paths["collect-final"])
-                        ),
+                        *collected_flags,
                         "--head",
                         inputs.head,
                     ]
@@ -3909,9 +3945,7 @@ def launch_verify(
                 },
                 "canonical_cwd": str(inputs.target),
                 "collection_commands": [shlex.join(collect_argv)],
-                "collections": [
-                    str(path) for path in (*inputs.collections, paths["collect-final"])
-                ],
+                "collections": collected,
                 "dispatch_calls": str(paths["dispatch-calls"]),
                 "execution_owner": f"verifier:{inputs.run_nonce}",
                 "expected_base": inputs.head,
@@ -3946,6 +3980,14 @@ def launch_verify(
                 "verifier_scratch": str(scratch),
                 "workspace_mode": "dedicated clean checkout, read-only for the verifier; drafts and logs under verifier_scratch",
             }
+            if host_facts is not None:
+                envelope["host_facts"] = host_facts
+            if inputs.invocation_mode is not None:
+                envelope["invocation_mode"] = inputs.invocation_mode
+            if inputs.tier_declarations:
+                envelope["tier_declarations"] = [
+                    str(path) for path in inputs.tier_declarations
+                ]
             sources = [
                 inputs.guide,
                 inputs.report,
@@ -4170,6 +4212,29 @@ def _parser() -> argparse.ArgumentParser:
     verifying.add_argument("--out", type=Path, required=True)
     verifying.add_argument("--claude-catalogue", type=Path)
     verifying.add_argument("--claude-probes", type=Path)
+    verifying.add_argument(
+        "--integration-path", action="append", default=[], metavar="PATH"
+    )
+    verifying.add_argument(
+        "--integration-repair", action="append", default=[], metavar="PATH=REASON"
+    )
+    verifying.add_argument(
+        "--host-facts",
+        type=Path,
+        help="a JSON object recorded as the envelope's host_facts",
+    )
+    verifying.add_argument(
+        "--invocation-mode",
+        help="the verified attempt's mode, recorded in the envelope",
+    )
+    verifying.add_argument(
+        "--tier-declaration",
+        action="append",
+        type=Path,
+        default=[],
+        metavar="PATH",
+        help="a passed run's tier-resolution.json, recorded in the envelope",
+    )
     retention = commands.add_parser("retain")
     retention.add_argument("run_id")
     retention.add_argument("--records-root", type=Path, default=_default_records_root())
@@ -4397,6 +4462,11 @@ def main(
                     cards=selected_cards,
                     claude_catalogue=args.claude_catalogue,
                     claude_probes=args.claude_probes,
+                    integration_paths=tuple(args.integration_path),
+                    integration_repairs=tuple(args.integration_repair),
+                    host_facts=args.host_facts,
+                    invocation_mode=args.invocation_mode,
+                    tier_declarations=tuple(args.tier_declaration),
                 ),
                 toolkit=args.toolkit,
             )

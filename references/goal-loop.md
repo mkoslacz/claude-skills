@@ -323,9 +323,9 @@ begin_implementation_attempt dla próby {N + 1} po {N}-tym verify, dwa puste lef
 proposed decision (rejected/discharged/landed)/version bump/scope change/decision-needed
 card/non-converging subject/paperwork gate, niezielony gate lub zero kart: BLOCKED z immutable handoverem.
 Przy SUCCESS/BLOCKED zapisz accumulated full terminal ledger dokładnie raz, staged-role check,
-commit i digest; protected owner mintuje attestation; driver: terminal_goal_handoff(expected, marker, state).
+commit i digest; na żądanie operatora protected owner mintuje attestation; driver: terminal_goal_handoff(expected, marker, state).
 Tylko jego exact matched line spełnia Goal; raw marker nie. BLOCKED nigdy nie pasuje do SUCCESS,
-choć kończy Goal. Bez żądanego terminala Goal spełnia też exact `cycle_complete: true` z round_close.py resume.
+choć kończy Goal. Bez żądania wystarczy exact `"cycle_complete":true` z round_close.py resume.
 ```
 
 The success branch and every stop branch are all "condition met" — that is what makes `/goal` terminate instead of looping forever on a plateau.

@@ -5271,23 +5271,30 @@ def resume_machine(
     outcome_summary = outcome_history.summary()
     if machine.phase is contract.Phase.EFFECT_PLAN:
         _refuse_successor_guide(root, machine.outcomes.effect_pending[0].source_report)
-    outside: frozenset[str] = frozenset()
-    if unaccounted := opened - machine.pointers.global_open_set:
-        in_cycle = cycle_membership(
-            root,
-            frozenset(
-                [
-                    canonical_ref(ref).rpartition("#")[0]
-                    for segment in segments
-                    for ref in REF_TOKEN.findall(segment.text)
-                ]
-                + list(roots)
-            ),
-            parent,
-            package["Goal doc"],
-        )
-        outside = frozenset(ref for ref in unaccounted if not in_cycle(ref))
-    if machine.pointers.global_open_set != opened - outside:
+    # The reconcile covers only the cycle's own refs, in both directions: those
+    # `cycle_membership` attributes to it and every target its replay admitted.
+    # A ref outside the cycle never refuses, whether it opened or closed since the
+    # last observation, and each one still open is reported.
+    member = cycle_membership(
+        root,
+        frozenset(
+            [
+                canonical_ref(ref).rpartition("#")[0]
+                for segment in segments
+                for ref in REF_TOKEN.findall(segment.text)
+            ]
+            + list(roots)
+        ),
+        parent,
+        package["Goal doc"],
+    )
+    lineage = machine.terminal_target_lineage
+    own = {
+        ref: ref in lineage or member(ref)
+        for ref in opened | machine.pointers.global_open_set
+    }
+    outside = frozenset(ref for ref in opened if not own[ref])
+    if any(own[ref] for ref in opened ^ machine.pointers.global_open_set):
         raise RoundCloseError(
             "resume/outcome: replay does not reconcile the current canonical open set"
         )

@@ -70,6 +70,7 @@ from tests.gate_scope import (
 )
 from tests.support import load_guard
 from tools import context_packet
+from tools.protected_runtime_record import canonical_json
 
 GUARD = load_guard("finding_guard_goal_loop_contract")
 
@@ -80,6 +81,9 @@ GUARD = load_guard("finding_guard_goal_loop_contract")
 load_tests = gate_scope_load_tests()
 
 GOAL_LOOP_REFERENCE = ROOT / "references" / "goal-loop.md"
+#: `cycle_complete` exactly as `round_close.py resume` prints it, in compact canonical
+#: JSON: the only form the Goal evaluator's exact match can see.
+PRINTED_CYCLE_COMPLETE = canonical_json({"cycle_complete": True})[1:-1]
 REVIEW_CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
 PROTOTYPE_PHASE_REFERENCE = ROOT / "references" / "prototype-delivery-phase-machine.md"
 
@@ -2371,7 +2375,8 @@ def terminal_projection_integration_defects(
             "Tylko jego exact matched line spełnia Goal",
             "raw marker nie",
             "BLOCKED nigdy nie pasuje do SUCCESS",
-            "Bez żądanego terminala Goal spełnia też exact `cycle_complete: true` z round_close.py resume",
+            "na żądanie operatora protected owner mintuje attestation",
+            f"Bez żądania wystarczy exact `{PRINTED_CYCLE_COMPLETE}` z round_close.py resume",
         )
         if fragment not in collapsed_condition
     )
@@ -3038,6 +3043,16 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                 "review",
                 "An attestation, when requested, follows",
                 "An attestation always follows",
+            ),
+            (
+                "goal",
+                "na żądanie operatora protected owner",
+                "protected owner",
+            ),
+            (
+                "goal",
+                f"`{PRINTED_CYCLE_COMPLETE}`",
+                "`cycle_complete: true`",
             ),
         )
         sources = {

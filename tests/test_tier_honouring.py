@@ -2088,6 +2088,37 @@ class DelegatedStageEffortTests(TierHonouringFixture):
         self.keep("integrator", "low")
         self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
 
+    def test_a_marker_after_a_javascript_line_terminator_owes_the_fix_stage(
+        self,
+    ) -> None:
+        # IV-02: `Path.read_text` turns CR and CRLF into LF, so only U+2028 and
+        # U+2029 tell the generated gate's line split from a plain LF split.
+        from tools.delegated_routing import stage_due
+
+        guide = self.delegated("low", "low", roles=self.STAGES, delivery=("a.txt",))
+        self.keep("integrator", "low")
+        returned = self.root / "codex-A.integrator-return.txt"
+        run = str(self.root / "codex-A.launch.json")
+        for name, separator in (
+            ("U+2028", "\u2028"),
+            ("U+2029", "\u2029"),
+            ("CRLF", "\r\n"),
+        ):
+            with self.subTest(separator=name):
+                returned.write_text(
+                    f"row 2 missed{separator}REMEASUREMENT=FAIL{separator}",
+                    encoding="utf-8",
+                )
+                self.assertEqual(
+                    "the launcher return in executor.launcher.jsonl did not end the "
+                    "pipeline with DELEGATED_NO_DELIVERY, so the stage was due through fix",
+                    stage_due(self.records / "executor.jsonl", run, "fix"),
+                )
+                self.assertEqual(
+                    self.reading(guide),
+                    (TIER.EXIT_REFUSED, [(TIER.REFUSED, [self.due("fix")])]),
+                )
+
     def test_the_fix_stage_is_owed_only_after_a_failed_remeasurement(self) -> None:
         guide = self.delegated("low", "low", roles=self.STAGES, delivery=("a.txt",))
         self.keep("integrator", "low")
