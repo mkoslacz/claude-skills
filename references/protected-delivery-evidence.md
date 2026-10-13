@@ -83,14 +83,19 @@ run at the implementation's result commit (`Final tests:` count and commit), rec
 unread in `.plumbrule/full-gate-boundary.json`, a committed regular file unchanged since the run.
 v1 has exactly `schema` `plumbrule-full-gate-boundary-v1`, `unread` (a non-empty list of unique
 canonical directories ending `/` at or below one of those roots) and a non-empty `reason`.
-A lifecycle path is also outside it when every commit after the run that touches it changes only those roots and carries one `Gate-Receipt` trailer, written by `lifecycle_gate_dispatch.py --execute --then-commit` and never by `--commit-index`: its digest re-derives from the commit's own diff and blobs, it names exactly the changed paths, and its gates include every gate each path's role selects. A merge, hand or mixed commit admits nothing.
+A lifecycle path is also outside it when every commit after the run that touches it changes only those roots and carries one `Gate-Receipt` trailer, written by `lifecycle_gate_dispatch.py --execute --then-commit` and never by `--commit-index`: its digest re-derives from the commit's own diff and blobs, it names exactly the changed paths, and its gates include every gate each path's role selects. A merge, hand or mixed commit admits nothing. A receipt keeps a path out only for a role the committed boundary lists in `receipt_roles` (a v2 boundary).
 
 Without `--implementation-report`, `gate-reuse` compares committed trees only. The verifier reuses
-the run only when `python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R>`
-exits 0 with `--implementation-report <I> --gate <check> --command <cmd>`: the implementation report
+the run whenever `python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R>`
+exits 0 with `--implementation-report <I> --gate <check> --command <cmd>` and the launch's
+`--environment <file>`: it records both full-gate rows as ``reused from `<R>` `` and runs a gate itself
+only for a reason it records in that row. `gate-run` writes the run's environment values beside its log
+as `<log>.environment.json`, the file the launch hands over. `gate-reuse` admits the run when the implementation report
 records the same command, runtime, tool versions and environment the verifier would run; if any is
-unrecorded or differs, the verifier runs both gates at the verified commit and draft preflight
-refuses the reuse claim (`references/full-measurements.md` when recording or reusing a run). A stale PASS is never evidence; its targeted tests, behaviour checks, negative controls,
+unrecorded or differs, the verifier runs both gates at the verified commit and records the refusal
+reason in the row, and draft preflight
+refuses the reuse claim (`references/full-measurements.md` when recording or reusing a run; an
+acceptance sweep keeps that file's rule). A stale PASS is never evidence; its targeted tests, behaviour checks, negative controls,
 readings, audit and staged gate always run. A PASS names only the verified commit, or
 ``reused from `<R>` `` per gate-reuse.
 

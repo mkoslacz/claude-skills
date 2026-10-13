@@ -205,12 +205,15 @@ The regression sweep is never scoped by this mode: the full test suite, the full
 block, and the holistic regression audit cover the whole tree, every time, because the `IV-nn`
 downgrade rule needs that full look to catch a card an earlier committed report marked `verified`
 being regressed by the very repair made for a `partial` one. Reuse the orchestrator's `Final tests:`
-run at `<R>` only when
+run at `<R>` whenever
 `python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R>`
-exits 0 given `--implementation-report <I> --gate <check> --command <cmd>`: the implementation report
+exits 0 given `--implementation-report <I> --gate <check> --command <cmd>` and the launch's
+`--environment <file>`: the implementation report
 records the same command, runtime, tool versions and environment you would run (unrecorded counts
 as different), else run both yourself at the verified
-commit (`references/protected-delivery-evidence.md` → `## Full-gate evidence`). If one half is
+commit and record the refusal reason in the row. Admitted, write both rows as ``reused from `<R>` ``
+and run a gate yourself only for a reason written in its row
+(`references/protected-delivery-evidence.md` → `## Full-gate evidence`). If one half is
 missing, write neither. Depth: `full`.
 
 ### Verification cost and fan-out
