@@ -3082,6 +3082,8 @@ class RoundEvidenceTests(unittest.TestCase):
 
 BOUNDARY = ".plumbrule/full-gate-boundary.json"
 STALE_GATE = "grep -qx bound=18 docs/cycle-state/budget.md\n"
+RECEIPT_GATES = ("lossless", "markdown-finding-reader", "markdown-report-reader")
+RECEIPTED_REPORT = "docs/impl-guides/x-impl-report-20261013-1200.md"
 
 
 def boundary(*unread: str, reason: str = "check.sh never reads them") -> str:
@@ -3134,6 +3136,38 @@ class FullGateReuseTests(unittest.TestCase):
         """Return to the first commit, so one failed case never feeds the next."""
         self.git("reset", "-q", "--hard", self.measured)
         self.git("clean", "-qfdx")
+
+    def receipted_commit(
+        self,
+        files: dict[str, str],
+        *,
+        gates: tuple[str, ...] = RECEIPT_GATES,
+        role: str = "source",
+        rows_edit: Callable[[list[tuple[str, str, str, str]]], Any] = list,
+        receipt_edit: Callable[[dict[str, Any]], Any] = dict,
+    ) -> str:
+        """A commit shaped like ``lifecycle_gate_dispatch.py --then-commit``'s.
+
+        The staged files, then the trailer ``evidence.staged_gate_receipt`` builds from
+        the index's own (path, change, blob, role) rows; the two hooks forge it.
+        """
+        for path, text in files.items():
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text)
+        self.git("add", "-A")
+        rows = []
+        for line in self.git(
+            "diff", "--cached", "--no-renames", "--no-abbrev", "--raw"
+        ).splitlines():
+            meta, path = line.split("\t")
+            change = meta.split()[-1]
+            rows.append((path, change, "" if change == "D" else meta.split()[3], role))
+        receipt = receipt_edit(
+            json.loads(evidence.staged_gate_receipt(gates, rows_edit(rows)))
+        )
+        trailer = f"{evidence.STAGED_GATE_RECEIPT_TRAILER}: {json.dumps(receipt, separators=(',', ':'))}"
+        self.git("commit", "-qm", "step", "--trailer", trailer)
+        return self.git("rev-parse", "HEAD")
 
     def run_cli(self, *args: str) -> tuple[int, dict]:
         with redirect_stdout(io.StringIO()) as output:
@@ -3468,6 +3502,201 @@ class FullGateReuseTests(unittest.TestCase):
         self.assertEqual(
             ["docs/impl-guides/x-impl-report-20260924-1200.md"],
             result["changed_gate_inputs"],
+        )
+
+    def test_a_staged_role_gate_commit_keeps_its_lifecycle_paths_out_of_the_gate_inputs(
+        self,
+    ) -> None:
+        head = self.receipted_commit({RECEIPTED_REPORT: "# report\n"})
+        self.assertEqual((0, 0), (self.gate_exit(self.measured), self.gate_exit(head)))
+        status, result = self.run_cli("--measured", self.measured)
+        self.assertEqual(0, status)
+        self.assertTrue(result["reusable"])
+        self.assertEqual([], result["changed_gate_inputs"])
+        self.assertEqual([RECEIPTED_REPORT], result["changed_receipted"])
+        self.assertEqual([], result["changed_declared_unread"])
+        self.assertEqual([], result["reasons"])
+        # The boundary keeps its meaning: none is declared, and none was needed.
+        self.assertFalse(result["boundary"]["declared"])
+
+    def test_a_lifecycle_commit_without_a_staged_role_gate_receipt_stays_a_gate_input(
+        self,
+    ) -> None:
+        self.commit({RECEIPTED_REPORT: "# report\n"})
+        status, result = self.run_cli("--measured", self.measured)
+        self.assertEqual(1, status)
+        self.assertEqual([RECEIPTED_REPORT], result["changed_gate_inputs"])
+        self.assertEqual([], result["changed_receipted"])
+        self.assertEqual(
+            [
+                f"gate input changed: {RECEIPTED_REPORT} (no committed boundary "
+                f"{BOUNDARY} declares it unread)"
+            ],
+            result["reasons"],
+        )
+
+    def test_the_receipt_digest_is_stable_and_binds_every_path_blob_and_gate(
+        self,
+    ) -> None:
+        gates = ("lossless", "markdown-report-reader")
+        rows = [("docs/audits/a.md", "A", "1" * 40, "source")]
+        digest = evidence.staged_gate_receipt_digest(gates, rows)
+        self.assertEqual(digest, evidence.staged_gate_receipt_digest(gates, rows))
+        two = [*rows, ("docs/audits/b.md", "A", "2" * 40, "source")]
+        self.assertEqual(
+            evidence.staged_gate_receipt_digest(gates, two),
+            evidence.staged_gate_receipt_digest(gates, two[::-1]),
+        )
+        for label, changed in {
+            "path": (gates, [("docs/audits/b.md", "A", "1" * 40, "source")]),
+            "blob": (gates, [("docs/audits/a.md", "A", "2" * 40, "source")]),
+            "change": (gates, [("docs/audits/a.md", "M", "1" * 40, "source")]),
+            "role": (gates, [("docs/audits/a.md", "A", "1" * 40, "guide-goal-plan")]),
+            "gate": (gates[:1], rows),
+            "gate order": (gates[::-1], rows),
+            "extra row": (
+                gates,
+                [*rows, ("docs/audits/b.md", "A", "2" * 40, "source")],
+            ),
+        }.items():
+            with self.subTest(changed=label):
+                self.assertNotEqual(
+                    digest, evidence.staged_gate_receipt_digest(*changed)
+                )
+
+    def test_a_receipt_that_does_not_re_derive_from_its_commit_admits_nothing(
+        self,
+    ) -> None:
+        second = "docs/impl-guides/x-guide.md"
+
+        def digest_differs(receipt: dict[str, Any]) -> dict[str, Any]:
+            return {**receipt, "digest": "0" * 64}
+
+        def schema_differs(receipt: dict[str, Any]) -> dict[str, Any]:
+            return {**receipt, "schema": "staged-gate-receipt-v0"}
+
+        def extra_key(receipt: dict[str, Any]) -> dict[str, Any]:
+            return {**receipt, "note": "x"}
+
+        def empty_gates(receipt: dict[str, Any]) -> dict[str, Any]:
+            return {**receipt, "gates": []}
+
+        cases: dict[str, dict[str, Any]] = {
+            "a digest the diff does not give": {"receipt_edit": digest_differs},
+            "another schema": {"receipt_edit": schema_differs},
+            "an extra key": {"receipt_edit": extra_key},
+            "no gate": {"receipt_edit": empty_gates},
+            "gates short of the role": {"gates": ("lossless",)},
+            "a role the planner does not know": {"role": "not-a-role"},
+            "fewer paths than the commit": {"rows_edit": lambda rows: rows[:1]},
+            "other paths than the commit": {
+                "rows_edit": lambda rows: [
+                    ("docs/audits/elsewhere.md", *row[1:]) for row in rows
+                ]
+            },
+        }
+        for label, forged in cases.items():
+            with self.subTest(forged=label):
+                self.restart()
+                self.receipted_commit(
+                    {RECEIPTED_REPORT: "# report\n", second: "# guide\n"}, **forged
+                )
+                status, result = self.run_cli("--measured", self.measured)
+                self.assertEqual(1, status)
+                self.assertEqual(
+                    sorted([RECEIPTED_REPORT, second]), result["changed_gate_inputs"]
+                )
+                self.assertEqual([], result["changed_receipted"])
+
+    def test_a_malformed_or_repeated_receipt_admits_nothing(self) -> None:
+        for label, trailers in {
+            "not JSON": ["Gate-Receipt: nope"],
+            "a non-JSON constant": ["Gate-Receipt: NaN"],
+            "a list": ["Gate-Receipt: []"],
+            "none": [],
+        }.items():
+            with self.subTest(receipt=label):
+                self.restart()
+                self.commit({RECEIPTED_REPORT: "# report\n"})
+                self.git("commit", "--amend", "-qm", "\n".join(["step", "", *trailers]))
+                self.assertEqual(
+                    [RECEIPTED_REPORT],
+                    self.run_cli("--measured", self.measured)[1]["changed_gate_inputs"],
+                )
+        self.restart()
+        self.receipted_commit({RECEIPTED_REPORT: "# report\n"})
+        message = self.git("log", "-1", "--format=%B")
+        self.git("commit", "--amend", "-qm", f"{message}\n{message.splitlines()[-1]}")
+        self.assertEqual(
+            [RECEIPTED_REPORT],
+            self.run_cli("--measured", self.measured)[1]["changed_gate_inputs"],
+        )
+
+    def test_a_receipted_commit_that_also_changes_code_admits_nothing(self) -> None:
+        self.receipted_commit({RECEIPTED_REPORT: "# report\n", "src/app.py": "x = 2\n"})
+        status, result = self.run_cli("--measured", self.measured)
+        self.assertEqual(1, status)
+        self.assertEqual(
+            sorted([RECEIPTED_REPORT, "src/app.py"]), result["changed_gate_inputs"]
+        )
+        self.assertEqual([], result["changed_receipted"])
+
+    def test_a_later_unreceipted_commit_on_a_receipted_path_makes_it_a_gate_input(
+        self,
+    ) -> None:
+        self.receipted_commit({RECEIPTED_REPORT: "# report\n"})
+        self.commit({RECEIPTED_REPORT: "# report\n\nhand edit\n"})
+        status, result = self.run_cli("--measured", self.measured)
+        self.assertEqual(1, status)
+        self.assertEqual([RECEIPTED_REPORT], result["changed_gate_inputs"])
+        self.assertEqual([], result["changed_receipted"])
+
+    def test_a_merge_or_a_parentless_commit_in_the_range_admits_nothing(self) -> None:
+        base = self.git("branch", "--show-current")
+        self.git("checkout", "-q", "-b", "side")
+        self.receipted_commit({RECEIPTED_REPORT: "# report\n"})
+        self.git("checkout", "-q", base)
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "side")
+        status, result = self.run_cli("--measured", self.measured)
+        self.assertEqual(1, status)
+        self.assertEqual([RECEIPTED_REPORT], result["changed_gate_inputs"])
+        self.restart()
+        self.git("checkout", "-q", "--orphan", "other")
+        self.git("rm", "-rfq", ".")
+        self.receipted_commit({"docs/impl-guides/other.md": "# other\n"})
+        self.git("checkout", "-q", base)
+        self.git(
+            "merge", "-q", "--allow-unrelated-histories", "--no-ff", "-m", "m", "other"
+        )
+        self.assertEqual(
+            ["docs/impl-guides/other.md"],
+            self.run_cli("--measured", self.measured)[1]["changed_gate_inputs"],
+        )
+
+    def test_a_receipted_deletion_is_admitted_and_an_unreceipted_one_is_not(
+        self,
+    ) -> None:
+        measured = self.commit({RECEIPTED_REPORT: "# report\n"})
+        self.git("rm", "-q", RECEIPTED_REPORT)
+        markdown_readers = (
+            "lossless",
+            "markdown-finding-reader",
+            "markdown-falsifiability-reader",
+            "markdown-goal-reader",
+            "markdown-lightweight-reader",
+            "markdown-report-reader",
+            "markdown-review-cycle-reader",
+            "markdown-runtime-reader",
+        )
+        self.receipted_commit({}, gates=markdown_readers, role="documentation")
+        status, result = self.run_cli("--measured", measured)
+        self.assertEqual((0, [RECEIPTED_REPORT]), (status, result["changed_receipted"]))
+        self.git("reset", "-q", "--hard", measured)
+        self.git("rm", "-q", RECEIPTED_REPORT)
+        self.git("commit", "-qm", "step")
+        status, result = self.run_cli("--measured", measured)
+        self.assertEqual(
+            (1, [RECEIPTED_REPORT]), (status, result["changed_gate_inputs"])
         )
 
     def test_the_measured_commit_itself_is_reusable(self) -> None:

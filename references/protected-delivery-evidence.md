@@ -83,6 +83,7 @@ run at the implementation's result commit (`Final tests:` count and commit), rec
 unread in `.plumbrule/full-gate-boundary.json`, a committed regular file unchanged since the run.
 v1 has exactly `schema` `plumbrule-full-gate-boundary-v1`, `unread` (a non-empty list of unique
 canonical directories ending `/` at or below one of those roots) and a non-empty `reason`.
+A lifecycle path is also outside it when every commit after the run that touches it changes only those roots and carries one `Gate-Receipt` trailer, written by `lifecycle_gate_dispatch.py --execute --then-commit` and never by `--commit-index`: its digest re-derives from the commit's own diff and blobs, it names exactly the changed paths, and its gates include every gate each path's role selects. A merge, hand or mixed commit admits nothing.
 
 Without `--implementation-report`, `gate-reuse` compares committed trees only. The verifier reuses
 the run only when `python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R>`

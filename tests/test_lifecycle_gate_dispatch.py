@@ -2171,8 +2171,11 @@ class GateCommitTests(unittest.TestCase):
             plan_records[-1]["capture_path"], str(self.capture_output.resolve())
         )
         self.assertEqual(plan_records[-1]["resolved_commit"], head)
+        # The message file, then the one receipt trailer the commit appends.
         self.assertEqual(
-            self.git(self.root, "log", "-1", "--format=%B").stdout.strip(),
+            self.git(self.root, "log", "-1", "--format=%B")
+            .stdout.rpartition("\n\nGate-Receipt: ")[0]
+            .strip(),
             self.message.read_text().strip(),
         )
         self.assertFalse((self.root / "MARKER").exists())
@@ -2180,9 +2183,18 @@ class GateCommitTests(unittest.TestCase):
             call.args for call in calls.call_args_list if call.args[1] == "commit"
         ]
         self.assertEqual(
-            commit_calls,
-            [(self.root.resolve(), "commit", "-F", str(self.message.resolve()))],
+            [call[:5] for call in commit_calls],
+            [
+                (
+                    self.root.resolve(),
+                    "commit",
+                    "-F",
+                    str(self.message.resolve()),
+                    "--trailer",
+                )
+            ],
         )
+        self.assertTrue(commit_calls[0][5].startswith("Gate-Receipt: {"))
         _, transcript = dispatch.split_executed_gate_observer_output(output)
         self.assertEqual(
             transcript.gate_ids,
@@ -2196,6 +2208,63 @@ class GateCommitTests(unittest.TestCase):
                 "--then-commit" not in command.argv and "commit" not in command.argv
                 for command in dispatch.GATE_COMMANDS.values()
             )
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_then_commit_carries_a_staged_gate_receipt_and_commit_index_does_not(
+        self,
+    ) -> None:
+        def receipt_of(commit: str) -> str:
+            return self.git(
+                self.root,
+                "show",
+                "-s",
+                "--format=%(trailers:key=Gate-Receipt,valueonly)",
+                commit,
+            ).stdout.strip()
+
+        status, output, error = self.invoke(*self.commit_flags())
+        self.assertEqual(status, 0, error)
+        gated = self.git(self.root, "rev-parse", "HEAD").stdout.strip()
+        blob = self.git(self.root, "rev-parse", f"{gated}:{self.path}").stdout.strip()
+        receipt = json.loads(receipt_of(gated))
+        self.assertEqual(
+            receipt,
+            {
+                "schema": "staged-gate-receipt-v1",
+                "gates": json.loads(output.splitlines()[0])["gates"],
+                "roles": {self.path: "source"},
+                "digest": dispatch.round_evidence.staged_gate_receipt_digest(
+                    receipt["gates"], [(self.path, "A", blob, "source")]
+                ),
+            },
+        )
+        # The writer and the reader agree: this commit alone keeps the run reusable.
+        reuse = dispatch.round_evidence.full_gate_reuse(self.root, self.base)
+        self.assertEqual(
+            (
+                reuse["reusable"],
+                reuse["changed_receipted"],
+                reuse["changed_gate_inputs"],
+            ),
+            (True, [self.path], []),
+        )
+
+        other = "docs/audits/other.md"
+        (self.root / other).write_text(SOURCE_WITH_MARKER)
+        self.git(self.root, "add", "--", other)
+        unchecked = dispatch.admitted_commit(
+            self.root, self.message, declared_paths=[other]
+        )
+        self.assertEqual("", receipt_of(unchecked))
+        reuse = dispatch.round_evidence.full_gate_reuse(self.root, self.base)
+        self.assertEqual(
+            (
+                reuse["reusable"],
+                reuse["changed_receipted"],
+                reuse["changed_gate_inputs"],
+            ),
+            (False, [self.path], [other]),
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)

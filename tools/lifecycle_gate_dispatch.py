@@ -1462,7 +1462,28 @@ def _commit_gated_plan(
         if entry.index not in (" ", "?") and entry.source_path is not None
     )
     staged_paths_match_dispatch(root, admitted_paths)
-    result = _GUARD_MODULE._git(root, "commit", "-F", str(message_file.resolve()))
+    # Every planned gate exited 0 before this call, so the commit records them.
+    # `--commit-index` runs no gate and never reaches this line.
+    receipt = round_evidence.staged_gate_receipt(
+        [gate.value for gate in after.gates],
+        [
+            (
+                item.path,
+                "D" if item.change == "deleted" else item.change,
+                item.blob,
+                item.role.value,
+            )
+            for item in after.evidence
+        ],
+    )
+    result = _GUARD_MODULE._git(
+        root,
+        "commit",
+        "-F",
+        str(message_file.resolve()),
+        "--trailer",
+        f"{round_evidence.STAGED_GATE_RECEIPT_TRAILER}: {receipt}",
+    )
     if isinstance(result, str):
         raise DispatchRefused(result)
     if result.stdout:

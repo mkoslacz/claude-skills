@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -27,7 +28,9 @@ import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
+from types import ModuleType
 from typing import Any
 
 from markdown_it import MarkdownIt
@@ -120,6 +123,158 @@ FULL_GATE_BOUNDARY = ".plumbrule/full-gate-boundary.json"
 FULL_GATE_BOUNDARY_SCHEMA = "plumbrule-full-gate-boundary-v1"
 FULL_GATE_BOUNDARY_KEYS = ("schema", "unread", "reason")
 FULL_GATE_NOT_CHECKED = ("command", "runtime", "tool versions", "environment")
+# A lifecycle-only commit that `lifecycle_gate_dispatch.py --execute --then-commit`
+# made carries this trailer: the gates it ran and a digest of exactly the
+# (path, change, blob, role) rows it committed. `--commit-index` runs no gate and
+# writes none. The reader below re-derives the digest from the commit's own diff.
+STAGED_GATE_RECEIPT_SCHEMA = "staged-gate-receipt-v1"
+STAGED_GATE_RECEIPT_TRAILER = "Gate-Receipt"
+_STAGED_GATE_RECEIPT_KEYS = {"schema", "gates", "roles", "digest"}
+_REGULAR_MODES = {"100644", "100755"}
+
+
+def staged_gate_receipt_digest(
+    gates: Iterable[str], rows: Iterable[tuple[str, str, str, str]]
+) -> str:
+    """SHA-256 over the ordered gate IDs and the sorted (path, change, blob, role) rows."""
+    body = {
+        "schema": STAGED_GATE_RECEIPT_SCHEMA,
+        "gates": list(gates),
+        "evidence": sorted([list(row) for row in rows]),
+    }
+    return hashlib.sha256(canonical_json(body).encode("utf-8")).hexdigest()
+
+
+def staged_gate_receipt(
+    gates: Sequence[str], rows: Sequence[tuple[str, str, str, str]]
+) -> str:
+    """The one-line trailer value naming ``gates`` and each row's role."""
+    return canonical_json(
+        {
+            "schema": STAGED_GATE_RECEIPT_SCHEMA,
+            "gates": list(gates),
+            "roles": {path: role for path, _change, _blob, role in rows},
+            "digest": staged_gate_receipt_digest(gates, rows),
+        }
+    ).rstrip("\n")
+
+
+@lru_cache(maxsize=1)
+def _staged_gate_planner() -> ModuleType:
+    path = Path(__file__).resolve().parents[1] / "references" / "finding_guard.py"
+    spec = importlib.util.spec_from_file_location("_receipt_finding_guard", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _receipt_covers(
+    receipt: Mapping[str, Any], rows: Sequence[tuple[str, str, str, str]]
+) -> bool:
+    """Whether the receipt's digest re-derives from ``rows`` and its gates cover every role."""
+    gates = receipt["gates"]
+    if not (
+        isinstance(gates, list)
+        and gates
+        and all(isinstance(gate, str) for gate in gates)
+        and receipt["digest"] == staged_gate_receipt_digest(gates, rows)
+    ):
+        return False
+    planner = _staged_gate_planner()
+    for path, _change, _blob, role in rows:
+        try:
+            required = planner._gates_for_path_role(path, planner.StagedRole(role))
+        except ValueError:
+            return False
+        if not {gate.value for gate in required} <= set(gates):
+            return False
+    return True
+
+
+def _staged_gate_commit_proof(root: Path, commit: str) -> tuple[set[str], bool]:
+    """The paths one single-parent commit changes, and whether its receipt proves them.
+
+    Proven only when the commit changes nothing outside the lifecycle roots,
+    holds exactly one well-formed receipt naming exactly those paths, and that
+    receipt's digest and gate list re-derive from the commit's own diff and blobs.
+    """
+    tokens = git(
+        root,
+        *("diff-tree", "-r", "--no-renames", "--no-abbrev", "--no-commit-id"),
+        *("-z", "--raw", commit),
+    ).split(b"\0")
+    changes: dict[str, tuple[str, str]] = {}
+    lifecycle_only = True
+    for meta, name in zip(tokens[0::2], tokens[1::2], strict=False):
+        _old_mode, new_mode, _old, blob, change = meta.decode().lstrip(":").split()
+        path = name.decode()
+        deleted = change == "D"
+        changes[path] = (change, "" if deleted else blob)
+        lifecycle_only = lifecycle_only and (
+            path.startswith(LIFECYCLE_ROOTS)
+            and (deleted or (change in {"A", "M"} and new_mode in _REGULAR_MODES))
+        )
+    paths = set(changes)
+    if not lifecycle_only or not paths:
+        return paths, False
+    trailers = [
+        line
+        for line in git(
+            root,
+            "show",
+            "-s",
+            f"--format=%(trailers:key={STAGED_GATE_RECEIPT_TRAILER},valueonly,unfold)",
+            commit,
+        )
+        .decode()
+        .splitlines()
+        if line.strip()
+    ]
+    if len(trailers) != 1:
+        return paths, False
+    try:
+        receipt = json.loads(
+            trailers[0],
+            object_pairs_hook=_unique_json_object,
+            parse_constant=_refuse_constant,
+        )
+        if not (
+            isinstance(receipt, dict)
+            and set(receipt) == _STAGED_GATE_RECEIPT_KEYS
+            and receipt["schema"] == STAGED_GATE_RECEIPT_SCHEMA
+            and isinstance(receipt["roles"], dict)
+            and set(receipt["roles"]) == paths
+            and all(isinstance(role, str) for role in receipt["roles"].values())
+        ):
+            return paths, False
+        rows = [
+            (path, change, blob, receipt["roles"][path])
+            for path, (change, blob) in changes.items()
+        ]
+        return paths, _receipt_covers(receipt, rows)
+    except (ValueError, RecursionError):
+        return paths, False
+
+
+def staged_gate_receipted_paths(root: Path, measured: str, head: str) -> frozenset[str]:
+    """Lifecycle paths changed after ``measured`` only by commits a staged role gate receipted.
+
+    A path qualifies when every commit in ``measured..head`` that touches it is
+    proven; a merge or a parentless commit anywhere in the range admits nothing.
+    """
+    admitted: set[str] = set()
+    refused: set[str] = set()
+    for line in (
+        git(root, "rev-list", "--parents", f"{measured}..{head}").decode().splitlines()
+    ):
+        commit, *parents = line.split()
+        if len(parents) != 1:
+            return frozenset()
+        paths, proven = _staged_gate_commit_proof(root, commit)
+        (admitted if proven else refused).update(paths)
+    return frozenset(admitted - refused)
 
 
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -205,6 +360,7 @@ def _full_gate_tree_reuse(root: Path, measured: str, head: str) -> dict[str, Any
         "not_checked": list(FULL_GATE_NOT_CHECKED),
         "changed_gate_inputs": [],
         "changed_declared_unread": [],
+        "changed_receipted": [],
         "boundary": _undeclared_boundary(),
         "reasons": [],
     }
@@ -237,12 +393,24 @@ def _full_gate_tree_reuse(root: Path, measured: str, head: str) -> dict[str, Any
     unread = tuple(boundary["unread"])
     reasons: list[str] = []
     undeclared_lifecycle = False
+    receipted: frozenset[str] | None = None
     for path in sorted(before.keys() | after.keys()):
         if before.get(path) == after.get(path):
             continue
         if path != FULL_GATE_BOUNDARY and unread and path.startswith(unread):
             result["changed_declared_unread"].append(path)
             continue
+        if path.startswith(LIFECYCLE_ROOTS):
+            if receipted is None:
+                try:
+                    receipted = staged_gate_receipted_paths(
+                        root, result["measured"], result["head"]
+                    )
+                except RoundEvidenceError:
+                    receipted = frozenset()
+            if path in receipted:
+                result["changed_receipted"].append(path)
+                continue
         result["changed_gate_inputs"].append(path)
         if path == FULL_GATE_BOUNDARY:
             reasons.append(
