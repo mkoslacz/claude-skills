@@ -124,6 +124,7 @@ from tests.test_report_content_contract import (
     waiver_finding_reference,
     without_non_probe_table_text,
 )
+from tests.test_runtime_execution_contract import trimmed_guide_plan_baseline
 
 
 STAGED_ARTIFACT_SCOPE = "staged-artifact"
@@ -9132,3 +9133,36 @@ class InstallationEvidenceFieldTests(unittest.TestCase):
         self.assertEqual(
             offenders, {}, f"post-rule reports break the rule: {offenders}"
         )
+
+
+class LiveWaveGateFieldTests(unittest.TestCase):
+    """The wave-gate field reader over the live post-rule implementation reports.
+
+    Moved from `tests/test_worker_terminal_record.py`, a module no gate runs (OP-01 of
+    `docs/audits/operator-findings-20261013-1616-verifier-gate-reuse-effect.md`): a
+    staged report missing its `Wave gate exit status` passed every gate its role selects
+    and failed only the whole tree. Here the staged gate narrows the sweep to the staged
+    report and keeps its per-report ceiling; the fixture tests stay in that module.
+    """
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_the_live_post_rule_reports_fit_their_per_report_ceiling(self) -> None:
+        # Imported here: that module imports the first shard, which imports this one.
+        from tests.test_worker_terminal_record import (
+            live_wave_gate_field_sweep,
+            wave_gate_field_ceiling,
+            wave_gate_field_ceiling_failures,
+        )
+
+        live = live_wave_gate_field_sweep()
+        recorded = wave_gate_field_ceiling()
+        # The floors read the ungated corpus; see `sweeping_the_whole_corpus`.
+        if sweeping_the_whole_corpus():
+            self.assertEqual(len(live), 12)
+            self.assertEqual(set(live), set(recorded))
+            self.assertEqual(
+                trimmed_guide_plan_baseline(recorded, live),
+                recorded,
+                "every recorded ceiling must still be produced by the live reader",
+            )
+        self.assertEqual(wave_gate_field_ceiling_failures(live, recorded), [])

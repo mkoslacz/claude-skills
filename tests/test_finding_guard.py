@@ -6092,6 +6092,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                     GUARD.GateId.LOSSLESS,
                     GUARD.GateId.FINDING_READER,
                     GUARD.GateId.FALSIFIABILITY_READER,
+                    GUARD.GateId.GOAL_READER,
                     GUARD.GateId.LIGHTWEIGHT_READER,
                     GUARD.GateId.REPORT_READER,
                     GUARD.GateId.RUNTIME_READER,
@@ -6106,6 +6107,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                     GUARD.GateId.LOSSLESS,
                     GUARD.GateId.FINDING_READER,
                     GUARD.GateId.FALSIFIABILITY_READER,
+                    GUARD.GateId.GOAL_READER,
                     GUARD.GateId.LIGHTWEIGHT_READER,
                     GUARD.GateId.REPORT_READER,
                     GUARD.GateId.RUNTIME_READER,
@@ -6173,6 +6175,8 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         # Reading every other reader the same way found only these three pairs:
         # the report reader's `Read how` sweeps and the falsifiability reader's
         # command-parse sweep each cover `docs/*.md` these roles did not run them for.
+        # OP-01 (`…-1616-verifier-gate-reuse-effect.md`): the goal reader's sweep
+        # reads every report path, so both report roles run it too.
         for role, gate in (
             (GUARD.StagedRole.GUIDE_PACKAGE, GUARD.GateId.REPORT_READER),
             (GUARD.StagedRole.GUIDE_PACKAGE, GUARD.GateId.FALSIFIABILITY_READER),
@@ -6180,6 +6184,8 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                 GUARD.StagedRole.OUTCOME_DECISION_MERGE,
                 GUARD.GateId.FALSIFIABILITY_READER,
             ),
+            (GUARD.StagedRole.IMPLEMENTATION, GUARD.GateId.GOAL_READER),
+            (GUARD.StagedRole.VERIFICATION, GUARD.GateId.GOAL_READER),
         ):
             with self.subTest(role=role.value, reader=gate.value):
                 self.assertIn(

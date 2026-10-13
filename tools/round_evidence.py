@@ -112,7 +112,8 @@ def tree(root: Path, ref: str) -> dict[str, str]:
 # Every tracked path is a whole-tree gate input, lifecycle documents included:
 # a target gate may read them (a guide-identity script globbing guides does).
 # Only the gate's owner knows it does not, so a lifecycle path leaves the inputs
-# solely under that owner's committed boundary, which is itself always an input.
+# solely under that owner's committed boundary, which is itself always an input:
+# by `unread` prefix, or by a receipt for a role the boundary lists in `receipt_roles`.
 LIFECYCLE_ROOTS = (
     "docs/audits/",
     "docs/impl-guides/",
@@ -122,11 +123,23 @@ LIFECYCLE_ROOTS = (
 FULL_GATE_BOUNDARY = ".plumbrule/full-gate-boundary.json"
 FULL_GATE_BOUNDARY_SCHEMA = "plumbrule-full-gate-boundary-v1"
 FULL_GATE_BOUNDARY_KEYS = ("schema", "unread", "reason")
+FULL_GATE_BOUNDARY_SCHEMA_V2 = "plumbrule-full-gate-boundary-v2"
+# The staged roles of a lifecycle artifact: the only ones a boundary may list as
+# receipt-admissible. `documentation`, `retained-evidence` and the rest never are.
+LIFECYCLE_STAGED_ROLES = (
+    "source",
+    "guide-goal-plan",
+    "implementation",
+    "verification",
+    "outcome-decision-merge",
+)
 FULL_GATE_NOT_CHECKED = ("command", "runtime", "tool versions", "environment")
 # A lifecycle-only commit that `lifecycle_gate_dispatch.py --execute --then-commit`
 # made carries this trailer: the gates it ran and a digest of exactly the
 # (path, change, blob, role) rows it committed. `--commit-index` runs no gate and
 # writes none. The reader below re-derives the digest from the commit's own diff.
+# A staged gate vouches only for the readers it ran, never for a target's whole-tree
+# gate, so the receipt admits a path only for a role the gate's owner has declared.
 STAGED_GATE_RECEIPT_SCHEMA = "staged-gate-receipt-v1"
 STAGED_GATE_RECEIPT_TRAILER = "Gate-Receipt"
 _STAGED_GATE_RECEIPT_KEYS = {"schema", "gates", "roles", "digest"}
@@ -193,12 +206,34 @@ def _receipt_covers(
     return True
 
 
-def _staged_gate_commit_proof(root: Path, commit: str) -> tuple[set[str], bool]:
-    """The paths one single-parent commit changes, and whether its receipt proves them.
+def _receipted_role_holds(
+    root: Path, path: str, change: str, blob: str, role: str
+) -> bool:
+    """Whether a receipted path's committed blob is what its receipt calls it.
+
+    Read by the staged planner's own classifier, so a receipt cannot relabel a
+    guide as a report; a deletion leaves no blob to classify and never holds.
+    """
+    if change == "D":
+        return False
+    try:
+        text = git(root, "cat-file", "blob", blob).decode("utf-8")
+        derived = _staged_gate_planner()._classify_lifecycle(path, text)[0]
+    except Exception:  # the planner refuses an unparseable blob, and so does this
+        return False
+    return str(derived.value) == role
+
+
+def _staged_gate_commit_proof(
+    root: Path, commit: str, receipt_roles: frozenset[str]
+) -> tuple[set[str], set[str]]:
+    """The paths one single-parent commit changes, and the ones its receipt admits.
 
     Proven only when the commit changes nothing outside the lifecycle roots,
     holds exactly one well-formed receipt naming exactly those paths, and that
     receipt's digest and gate list re-derive from the commit's own diff and blobs.
+    A proven path is admitted when the role its receipt records is one of
+    ``receipt_roles`` and its committed blob classifies to that role.
     """
     tokens = git(
         root,
@@ -218,7 +253,7 @@ def _staged_gate_commit_proof(root: Path, commit: str) -> tuple[set[str], bool]:
         )
     paths = set(changes)
     if not lifecycle_only or not paths:
-        return paths, False
+        return paths, set()
     trailers = [
         line
         for line in git(
@@ -233,7 +268,7 @@ def _staged_gate_commit_proof(root: Path, commit: str) -> tuple[set[str], bool]:
         if line.strip()
     ]
     if len(trailers) != 1:
-        return paths, False
+        return paths, set()
     try:
         receipt = json.loads(
             trailers[0],
@@ -248,22 +283,36 @@ def _staged_gate_commit_proof(root: Path, commit: str) -> tuple[set[str], bool]:
             and set(receipt["roles"]) == paths
             and all(isinstance(role, str) for role in receipt["roles"].values())
         ):
-            return paths, False
+            return paths, set()
         rows = [
             (path, change, blob, receipt["roles"][path])
             for path, (change, blob) in changes.items()
         ]
-        return paths, _receipt_covers(receipt, rows)
+        if not _receipt_covers(receipt, rows):
+            return paths, set()
     except (ValueError, RecursionError):
-        return paths, False
+        return paths, set()
+    return paths, {
+        path
+        for path, change, blob, role in rows
+        if role in receipt_roles
+        and _receipted_role_holds(root, path, change, blob, role)
+    }
 
 
-def staged_gate_receipted_paths(root: Path, measured: str, head: str) -> frozenset[str]:
+def staged_gate_receipted_paths(
+    root: Path, measured: str, head: str, receipt_roles: frozenset[str]
+) -> frozenset[str]:
     """Lifecycle paths changed after ``measured`` only by commits a staged role gate receipted.
 
     A path qualifies when every commit in ``measured..head`` that touches it is
-    proven; a merge or a parentless commit anywhere in the range admits nothing.
+    proven and admits it: its receipt records a role in ``receipt_roles``, the roles
+    the gate's owner declared, and its committed blob is of that role. With none
+    declared nothing qualifies. A merge or a parentless commit anywhere in the range
+    admits nothing.
     """
+    if not receipt_roles:
+        return frozenset()
     admitted: set[str] = set()
     refused: set[str] = set()
     for line in (
@@ -272,8 +321,9 @@ def staged_gate_receipted_paths(root: Path, measured: str, head: str) -> frozens
         commit, *parents = line.split()
         if len(parents) != 1:
             return frozenset()
-        paths, proven = _staged_gate_commit_proof(root, commit)
-        (admitted if proven else refused).update(paths)
+        paths, proven = _staged_gate_commit_proof(root, commit, receipt_roles)
+        admitted.update(proven)
+        refused.update(paths - proven)
     return frozenset(admitted - refused)
 
 
@@ -289,7 +339,13 @@ def _refuse_constant(name: str) -> Any:
 
 
 def _undeclared_boundary() -> dict[str, Any]:
-    return {"path": FULL_GATE_BOUNDARY, "declared": False, "unread": [], "error": None}
+    return {
+        "path": FULL_GATE_BOUNDARY,
+        "declared": False,
+        "unread": [],
+        "receipt_roles": [],
+        "error": None,
+    }
 
 
 def full_gate_boundary(root: Path, head_tree: Mapping[str, str]) -> dict[str, Any]:
@@ -299,7 +355,9 @@ def full_gate_boundary(root: Path, head_tree: Mapping[str, str]) -> dict[str, An
     true only for a well-formed declaration. Missing, it declares nothing;
     malformed, it declares nothing and says why in ``error``. Each prefix must be
     a canonical directory at or below a lifecycle root, so the declaration,
-    outside them all, can never declare itself unread.
+    outside them all, can never declare itself unread. A v2 declaration may also
+    list ``receipt_roles``, unique lifecycle staged roles whose receipted commits
+    leave the gate inputs; v1 declares none.
     """
     found = _undeclared_boundary()
     entry = head_tree.get(FULL_GATE_BOUNDARY)
@@ -314,12 +372,25 @@ def full_gate_boundary(root: Path, head_tree: Mapping[str, str]) -> dict[str, An
             object_pairs_hook=_unique_json_object,
             parse_constant=_refuse_constant,
         )
-        if not isinstance(data, dict) or set(data) != set(FULL_GATE_BOUNDARY_KEYS):
-            raise ValueError("must be an object of exactly schema, unread and reason")
-        if data["schema"] != FULL_GATE_BOUNDARY_SCHEMA:
-            raise ValueError(f"schema must be {FULL_GATE_BOUNDARY_SCHEMA}")
-        unread = data["unread"]
-        if not isinstance(unread, list) or not unread:
+        if not isinstance(data, dict):
+            raise ValueError("must be a JSON object")
+        v2 = data.get("schema") == FULL_GATE_BOUNDARY_SCHEMA_V2
+        if not v2 and data.get("schema") != FULL_GATE_BOUNDARY_SCHEMA:
+            raise ValueError(
+                f"schema must be {FULL_GATE_BOUNDARY_SCHEMA} or "
+                f"{FULL_GATE_BOUNDARY_SCHEMA_V2}"
+            )
+        required = {"schema", "reason"} if v2 else set(FULL_GATE_BOUNDARY_KEYS)
+        optional = {"unread", "receipt_roles"} if v2 else set()
+        if not required <= set(data) <= required | optional:
+            raise ValueError(
+                "must be an object of schema and reason, optionally unread and "
+                "receipt_roles"
+                if v2
+                else "must be an object of exactly schema, unread and reason"
+            )
+        unread = data.get("unread", [])
+        if not isinstance(unread, list) or not (unread or v2):
             raise ValueError("unread must be a non-empty list")
         for prefix in unread:
             if not (
@@ -335,6 +406,19 @@ def full_gate_boundary(root: Path, head_tree: Mapping[str, str]) -> dict[str, An
                 )
         if len(unread) != len(set(unread)):
             raise ValueError("unread repeats a prefix")
+        receipt_roles = data.get("receipt_roles", [])
+        if not isinstance(receipt_roles, list):
+            raise ValueError("receipt_roles must be a list")
+        for role in receipt_roles:
+            if role not in LIFECYCLE_STAGED_ROLES:
+                raise ValueError(
+                    f"receipt_roles value {role!r} is not one of the lifecycle "
+                    f"staged roles {', '.join(LIFECYCLE_STAGED_ROLES)}"
+                )
+        if len(receipt_roles) != len(set(receipt_roles)):
+            raise ValueError("receipt_roles repeats a role")
+        if not (unread or receipt_roles):
+            raise ValueError("must declare a non-empty unread or receipt_roles")
         if not isinstance(data["reason"], str) or not data["reason"].strip():
             raise ValueError("reason must say why the full gate does not read them")
     except (
@@ -345,7 +429,7 @@ def full_gate_boundary(root: Path, head_tree: Mapping[str, str]) -> dict[str, An
     ) as error:
         found["error"] = str(error)
         return found
-    found.update(declared=True, unread=unread)
+    found.update(declared=True, unread=unread, receipt_roles=receipt_roles)
     return found
 
 
@@ -391,6 +475,7 @@ def _full_gate_tree_reuse(root: Path, measured: str, head: str) -> dict[str, Any
     before, after = tree(root, result["measured"]), tree(root, result["head"])
     boundary = result["boundary"] = full_gate_boundary(root, after)
     unread = tuple(boundary["unread"])
+    receipt_roles = frozenset(boundary["receipt_roles"])
     reasons: list[str] = []
     undeclared_lifecycle = False
     receipted: frozenset[str] | None = None
@@ -404,7 +489,7 @@ def _full_gate_tree_reuse(root: Path, measured: str, head: str) -> dict[str, Any
             if receipted is None:
                 try:
                     receipted = staged_gate_receipted_paths(
-                        root, result["measured"], result["head"]
+                        root, result["measured"], result["head"], receipt_roles
                     )
                 except RoundEvidenceError:
                     receipted = frozenset()
@@ -496,6 +581,12 @@ FULL_GATE_PYTHON_NAME = re.compile(r"^python[0-9.]*$")
 FULL_GATE_INSTANT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 FULL_GATE_HEX64 = re.compile(r"^[0-9a-f]{64}$")
 FULL_GATE_ENV_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+# The selector values themselves, written by `gate-run` beside its log and never
+# into a report: the record's digests alone cannot be re-probed by a verifier whose
+# own PATH differs. `gate-reuse --environment` adopts them only after each value
+# re-derives its recorded digest.
+FULL_GATE_ENVIRONMENT_SCHEMA = "full-gate-environment-v1"
+FULL_GATE_ENVIRONMENT_SUFFIX = ".environment.json"
 FULL_GATE_LAST_LINE = 240
 FULL_GATE_PYTHON_TIMEOUT = 60
 FULL_GATE_PYTHON_SNIPPET = """\
@@ -534,11 +625,12 @@ def _repository_relative(name: str) -> bool:
     )
 
 
-def _child_path(root: Path) -> str:
+def _child_path(root: Path, environ: Mapping[str, str] | None = None) -> str:
     """PATH as the gate's own child resolves it: relative entries against ``root``."""
+    path = (os.environ if environ is None else environ).get("PATH", os.defpath)
     return os.pathsep.join(
         entry if os.path.isabs(entry) else os.path.join(root, entry)
-        for entry in os.environ.get("PATH", os.defpath).split(os.pathsep)
+        for entry in path.split(os.pathsep)
     )
 
 
@@ -553,7 +645,9 @@ def _recorded_path(root: Path, located: Path) -> str:
     return real.relative_to(base).as_posix() if real.is_relative_to(base) else str(real)
 
 
-def _resolve_gate_name(root: Path, name: object, kind: str) -> Path:
+def _resolve_gate_name(
+    root: Path, name: object, kind: str, environ: Mapping[str, str] | None = None
+) -> Path:
     """Locate a NAME without running it: the absolute path the gate would start.
 
     A bare name resolves on PATH the way the gate's child resolves it, relative
@@ -567,7 +661,7 @@ def _resolve_gate_name(root: Path, name: object, kind: str) -> Path:
     if not isinstance(name, str) or not name or "\0" in name:
         raise RoundEvidenceError(f"{kind} name must be a non-empty string")
     if "/" not in name:
-        found = shutil.which(name, path=_child_path(root))
+        found = shutil.which(name, path=_child_path(root, environ))
         if found is None:
             raise RoundEvidenceError(f"{kind} {name!r} does not resolve on PATH")
         candidate = Path(os.path.abspath(found))
@@ -596,8 +690,10 @@ def _resolve_gate_name(root: Path, name: object, kind: str) -> Path:
     return candidate
 
 
-def _python_identity(root: Path, name: str) -> dict[str, Any]:
-    interpreter = _resolve_gate_name(root, name, "python")
+def _python_identity(
+    root: Path, name: str, environ: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    interpreter = _resolve_gate_name(root, name, "python", environ)
     try:
         # Started through the located path, so a virtual environment it belongs
         # to answers with its own distributions, as the gate's would; and from an
@@ -607,7 +703,7 @@ def _python_identity(root: Path, name: str) -> dict[str, Any]:
             answer = subprocess.run(
                 [str(interpreter), "-c", FULL_GATE_PYTHON_SNIPPET],
                 cwd=empty,
-                env=os.environ,
+                env=os.environ if environ is None else dict(environ),
                 timeout=FULL_GATE_PYTHON_TIMEOUT,
                 capture_output=True,
                 check=False,
@@ -655,8 +751,7 @@ def _environment_name_error(name: object) -> str | None:
     return None
 
 
-def _environment_digest(name: str) -> str | None:
-    value = os.environ.get(name)
+def _selector_digest(value: str | None) -> str | None:
     if value is None:
         return None
     encoded = value.encode("utf-8", "surrogateescape")
@@ -668,18 +763,21 @@ def full_gate_identity(
     executables: Sequence[str],
     pythons: Sequence[str],
     environment_names: Sequence[str],
+    environ: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The executables, pythons and environment sub-objects of a run record.
 
-    Probed in the current process environment: executables are resolved and
-    hashed, never run; each Python interpreter runs only the code-owned identity
-    snippet; environment values are recorded as digests, never in clear. The
-    consumer calls this same function to re-probe what a record names.
+    Probed in the current process environment, or in ``environ`` when given:
+    executables are resolved and hashed, never run; each Python interpreter runs
+    only the code-owned identity snippet; environment values are recorded as
+    digests, never in clear. The consumer calls this same function to re-probe
+    what a record names.
     """
+    environment = os.environ if environ is None else environ
     root = Path(os.path.realpath(root))
     found: dict[str, Any] = {"executables": {}, "pythons": {}, "environment": {}}
     for name in executables:
-        located = _resolve_gate_name(root, name, "executable")
+        located = _resolve_gate_name(root, name, "executable", environment)
         try:
             digest = _file_sha256(Path(os.path.realpath(located)))
         except OSError as unreadable:
@@ -691,12 +789,12 @@ def full_gate_identity(
             "sha256": digest,
         }
     for name in pythons:
-        found["pythons"][name] = _python_identity(root, name)
+        found["pythons"][name] = _python_identity(root, name, environment)
     for name in sorted({*FULL_GATE_ENVIRONMENT, *environment_names}):
         error = _environment_name_error(name)
         if error is not None:
             raise RoundEvidenceError(error)
-        found["environment"][name] = _environment_digest(name)
+        found["environment"][name] = _selector_digest(environment.get(name))
     return found
 
 
@@ -771,7 +869,9 @@ def full_gate_run(
     The identity is captured before the run from the real environment the gate
     inherits, the checkout must be clean before and after, and the combined
     output lands in ``log`` outside the repository. The record's ``exit`` is the
-    gate process's own return code; a non-zero exit is still recorded.
+    gate process's own return code; a non-zero exit is still recorded. Beside the
+    log, ``<log>.environment.json`` holds the value of every selector the record
+    digests, from the same environment snapshot the gate inherited.
     """
     root = Path(os.path.realpath(root))
     gate_names = list(gates)
@@ -816,11 +916,16 @@ def full_gate_run(
             raise RoundEvidenceError(
                 f"log {log} lies inside the repository and would dirty the measured tree"
             )
+        values = log.with_name(log.name + FULL_GATE_ENVIRONMENT_SUFFIX)
+        if values.exists() or values.is_symlink():
+            raise RoundEvidenceError(f"environment file {values} already exists")
+        environ = os.environ.copy()
         identity = full_gate_identity(
             root,
             list(dict.fromkeys([command[0], *executables])),
             interpreters,
             environment,
+            environ,
         )
         started_at = _utc_instant()
         try:
@@ -830,7 +935,7 @@ def full_gate_run(
                     cwd=root,
                     stdout=stream,
                     stderr=subprocess.STDOUT,
-                    env=os.environ.copy(),
+                    env=environ,
                 )
         except (FileNotFoundError, PermissionError) as error:
             log.unlink(missing_ok=True)
@@ -851,6 +956,22 @@ def full_gate_run(
             for line in output.decode("utf-8", "replace").splitlines()
             if line.strip()
         ]
+        # ASCII-escaped, so a value holding undecodable bytes (surrogateescape)
+        # survives the round trip and still re-derives its recorded digest.
+        with values.open("x", encoding="ascii") as stream:
+            json.dump(
+                {
+                    "schema": FULL_GATE_ENVIRONMENT_SCHEMA,
+                    "measured": measured,
+                    "environment": {
+                        name: environ.get(name) for name in identity["environment"]
+                    },
+                },
+                stream,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            stream.write("\n")
         return {
             "schema": FULL_GATE_RUN_SCHEMA,
             "gates": sorted(gate_names),
@@ -1084,12 +1205,66 @@ def _report_path_error(path: str) -> str | None:
     return None
 
 
-def _identity_mismatches(root: Path, record: Mapping[str, Any]) -> list[str]:
-    """Re-probe what ``record`` names in the current environment and compare."""
+def recorded_environment(
+    path: Path, record: Mapping[str, Any]
+) -> tuple[dict[str, str | None], list[str]]:
+    """The selector values ``gate-run`` wrote beside the log of ``record``'s run.
+
+    Refused unless the file is exactly a full-gate-environment-v1 object whose
+    ``measured`` and selector names are the record's and whose every value
+    re-derives the record's digest; a refusal yields no values to re-probe under.
+    """
+    label = f"environment file {path}"
+    try:
+        data = json.loads(
+            Path(path).read_text(encoding="utf-8"),
+            object_pairs_hook=_unique_json_object,
+            parse_constant=_refuse_constant,
+        )
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as error:
+        return {}, [f"{label} cannot be read: {error}"]
+    if not isinstance(data, dict) or set(data) != {"schema", "measured", "environment"}:
+        return {}, [
+            f"{label} must be an object of exactly schema, measured and environment"
+        ]
+    reasons: list[str] = []
+    if data["schema"] != FULL_GATE_ENVIRONMENT_SCHEMA:
+        reasons.append(f"{label}: schema must be {FULL_GATE_ENVIRONMENT_SCHEMA}")
+    if data["measured"] != record["measured"]:
+        reasons.append(
+            f"{label} measures {data['measured']!r}, not the reused run's "
+            f"{record['measured']}"
+        )
+    values = data["environment"]
+    if not isinstance(values, dict):
+        return {}, [*reasons, f"{label}: environment must be an object"]
+    recorded = record["environment"]
+    reasons.extend(
+        f"{label} names {name}, a selector the run did not record"
+        for name in sorted(set(values) - set(recorded))
+    )
+    reasons.extend(
+        f"{label} omits {name}, a selector the run recorded"
+        for name in sorted(set(recorded) - set(values))
+    )
+    for name in sorted(set(values) & set(recorded)):
+        value = values[name]
+        if value is not None and not isinstance(value, str):
+            reasons.append(f"{label}: {name} must be a string or null")
+        elif _selector_digest(value) != recorded[name]:
+            reasons.append(f"{label}: {name} does not re-derive the recorded digest")
+    return ({} if reasons else values), reasons
+
+
+def _identity_mismatches(
+    root: Path, record: Mapping[str, Any], environ: Mapping[str, str] | None = None
+) -> list[str]:
+    """Re-probe what ``record`` names in the current environment, or in ``environ``
+    when given, and compare."""
     mismatches: list[str] = []
     for name, recorded in record["executables"].items():
         try:
-            now = full_gate_identity(root, [name], [], [])["executables"][name]
+            now = full_gate_identity(root, [name], [], [], environ)["executables"][name]
         except RoundEvidenceError as error:
             mismatches.append(f"executable {name}: {error}")
             continue
@@ -1105,7 +1280,7 @@ def _identity_mismatches(root: Path, record: Mapping[str, Any]) -> list[str]:
             )
     for name, recorded in record["pythons"].items():
         try:
-            now = full_gate_identity(root, [], [name], [])["pythons"][name]
+            now = full_gate_identity(root, [], [name], [], environ)["pythons"][name]
         except RoundEvidenceError as error:
             mismatches.append(f"python {name}: {error}")
             continue
@@ -1114,9 +1289,9 @@ def _identity_mismatches(root: Path, record: Mapping[str, Any]) -> list[str]:
             for key in ("path", "version", "distributions", "distributions_sha256")
             if now[key] != recorded[key]
         )
-    environment = full_gate_identity(root, [], [], list(record["environment"]))[
-        "environment"
-    ]
+    environment = full_gate_identity(
+        root, [], [], list(record["environment"]), environ
+    )["environment"]
     for name, recorded in sorted(record["environment"].items()):
         now = environment[name]
         if now != recorded:
@@ -1137,6 +1312,7 @@ def full_gate_reuse(
     implementation_report: str | None = None,
     gate: str | None = None,
     command: str | None = None,
+    environment: Path | None = None,
 ) -> dict[str, Any]:
     """Whether any gate input differs between the committed trees of ``measured``
     and ``head``, and, in identity mode, whether the recorded run is the one the
@@ -1144,9 +1320,10 @@ def full_gate_reuse(
 
     Reusable only when both resolve to commits, ``measured`` is ``head`` or its
     ancestor, and every path differing between the two trees lies under a prefix
-    the committed full-gate boundary at ``head`` declares unread. The boundary is
-    itself a gate input, so reuse admits only a declaration unchanged since the
-    run. Without ``implementation_report``, ``gate`` and ``command`` this
+    the committed full-gate boundary at ``head`` declares unread or was changed
+    only by commits receipted for a role it lists in ``receipt_roles``. The
+    boundary is itself a gate input, so reuse admits only a declaration unchanged
+    since the run. Without ``implementation_report``, ``gate`` and ``command`` this
     compares committed trees and nothing else: the command, runtime, tool
     versions and environment the recorded run used are ``not_checked`` here.
 
@@ -1154,7 +1331,15 @@ def full_gate_reuse(
     exactly one full-gate-run-v1 record of ``gate`` at ``measured`` that exited 0,
     whose argv equals ``command`` and whose executables, pythons and environment
     selectors re-probe identically now. The recorded argv is never executed.
+    With ``environment``, the run's ``<log>.environment.json``, the re-probe runs
+    under the recorded selector values instead of this process's own, once every
+    value re-derives the record's digest; a refused file re-probes nothing.
     """
+    if environment is not None and implementation_report is None:
+        raise RoundEvidenceError(
+            "gate-reuse --environment needs --implementation-report, --gate and "
+            "--command"
+        )
     identity_mode = (implementation_report, gate, command)
     if any(value is not None for value in identity_mode):
         missing = [
@@ -1247,7 +1432,18 @@ def full_gate_reuse(
             f"command `{shlex.join(identity['argv'])}` differs from the recorded "
             f"argv `{shlex.join(record['argv'])}`"
         )
-    identity["mismatches"] = _identity_mismatches(root, record)
+    environ: dict[str, str] | None = None
+    if environment is not None:
+        identity["environment"] = str(environment)
+        values, refused = recorded_environment(environment, record)
+        if refused:
+            reasons.extend(refused)
+            return result
+        environ = {
+            **{name: value for name, value in os.environ.items() if name not in values},
+            **{name: value for name, value in values.items() if value is not None},
+        }
+    identity["mismatches"] = _identity_mismatches(root, record, environ)
     reasons.extend(identity["mismatches"])
     result["reusable"] = not reasons
     return result
@@ -4590,6 +4786,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         dest="gate_command",
         help="the gate command the verifier would run; compared, never executed",
     )
+    reuse.add_argument(
+        "--environment",
+        type=Path,
+        help=(
+            "the run's <log>.environment.json from gate-run; with "
+            "--implementation-report, re-probe under its recorded selector values"
+        ),
+    )
     run = commands.add_parser(
         "gate-run",
         help=(
@@ -4760,6 +4964,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 implementation_report=args.implementation_report,
                 gate=args.gate,
                 command=args.gate_command,
+                environment=args.environment,
             )
             if not result["reusable"]:
                 print(canonical_json(result), end="")

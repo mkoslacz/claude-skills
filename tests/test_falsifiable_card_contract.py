@@ -45,6 +45,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import unittest
 import warnings
 from pathlib import Path
@@ -4500,6 +4501,17 @@ def control_key_scope_defects(blocks: list[tuple[str, str]]) -> list[str]:
 # clean.
 CONTROL_KEY_RULE_COMMIT = "a3cf542"
 
+# OP-01 (`docs/audits/operator-findings-20261013-1616-verifier-gate-reuse-effect.md`):
+# a report's name extends its guide's (`…-impl-guide-<stamp>-impl-report-<stamp>.md`),
+# so the `*-impl-guide-*.md` these sweeps once listed matched every implementation and
+# verification report too, and a whole-tree sweep judged reports no report role's
+# staged gate runs. The pathspec ends at the guide's own stamp, so Git lists guide
+# names only, for the sweep and its pre/post partition alike.
+GUIDE_PATHSPEC = (
+    "docs/impl-guides/*-impl-guide-"
+    "[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9].md"
+)
+
 
 def _paths_added_before(
     boundary: str, pathspec: str, root: Path = ROOT
@@ -5652,9 +5664,7 @@ class ControlKeyScopeTests(unittest.TestCase):
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_round_8_guide_is_classified_pre_rule(self) -> None:
-        before = _paths_added_before(
-            CONTROL_KEY_RULE_COMMIT, "docs/impl-guides/*-impl-guide-*.md"
-        )
+        before = _paths_added_before(CONTROL_KEY_RULE_COMMIT, GUIDE_PATHSPEC)
         if before is None:
             self.skipTest(
                 "no Git work tree: pre/post-rule guides cannot be partitioned"
@@ -5668,12 +5678,10 @@ class ControlKeyScopeTests(unittest.TestCase):
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_post_rule_guide_is_swept_and_clean(self) -> None:
-        records = tracked_records("docs/impl-guides/*-impl-guide-*.md")
+        records = tracked_records(GUIDE_PATHSPEC)
         if records is None:
             self.skipTest("no Git work tree: the guide corpus cannot be derived")
-        before = _paths_added_before(
-            CONTROL_KEY_RULE_COMMIT, "docs/impl-guides/*-impl-guide-*.md"
-        )
+        before = _paths_added_before(CONTROL_KEY_RULE_COMMIT, GUIDE_PATHSPEC)
         if before is None:
             self.skipTest(
                 "no Git work tree: pre/post-rule guides cannot be partitioned"
@@ -5855,9 +5863,7 @@ class PinnedLiteralKeyTests(unittest.TestCase):
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_round_16_guide_is_classified_pre_rule(self) -> None:
-        before = _paths_added_before(
-            PINNED_LITERAL_RULE_COMMIT, "docs/impl-guides/*-impl-guide-*.md"
-        )
+        before = _paths_added_before(PINNED_LITERAL_RULE_COMMIT, GUIDE_PATHSPEC)
         if before is None:
             self.skipTest(
                 "no Git work tree: pre/post-rule guides cannot be partitioned"
@@ -5872,12 +5878,10 @@ class PinnedLiteralKeyTests(unittest.TestCase):
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_post_rule_guide_is_swept_and_clean(self) -> None:
-        records = tracked_records("docs/impl-guides/*-impl-guide-*.md")
+        records = tracked_records(GUIDE_PATHSPEC)
         if records is None:
             self.skipTest("no Git work tree: the guide corpus cannot be derived")
-        before = _paths_added_before(
-            PINNED_LITERAL_RULE_COMMIT, "docs/impl-guides/*-impl-guide-*.md"
-        )
+        before = _paths_added_before(PINNED_LITERAL_RULE_COMMIT, GUIDE_PATHSPEC)
         if before is None:
             self.skipTest(
                 "no Git work tree: pre/post-rule guides cannot be partitioned"
@@ -5938,6 +5942,61 @@ class PinnedLiteralKeyTests(unittest.TestCase):
             "unchanged is a defect of the **card**",
             step,
         )
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class GuidePathspecTests(unittest.TestCase):
+    """OP-01: both guide sweeps, and the partition they share, list guide names only.
+
+    `whole-tree`: the subject is the pathspec itself, read by real Git in a scratch
+    repository whose guides and reports share one name stem.
+    """
+
+    def test_a_report_path_is_never_swept_or_partitioned(self) -> None:
+        stem = "docs/impl-guides/x-impl-guide-20990101-0000"
+        replan = f"{stem}-verify-report-20990101-0200-impl-guide-20990101-0300"
+        before = {f"{stem}.md", f"{stem}-impl-report-20990101-0100.md"}
+        after = {
+            f"{replan}.md",
+            f"{stem}-verify-report-20990101-0200.md",
+            f"{replan}-impl-report-20990101-0400.md",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-C", str(root), *args],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+
+            def commit(batch: set[str]) -> str:
+                for record in batch:
+                    (root / record).parent.mkdir(parents=True, exist_ok=True)
+                    (root / record).write_text("# fixture\n", encoding="utf-8")
+                git("add", "-A")
+                git("commit", "-qm", "batch")
+                return git("rev-parse", "HEAD").strip()
+
+            git("init", "-q")
+            git("config", "user.email", "fixture@example.invalid")
+            git("config", "user.name", "fixture")
+            boundary = commit(before)
+            commit(after)
+
+            def listed(pathspec: str) -> set[str]:
+                return set(git("ls-files", "-z", "--", pathspec).split("\0")) - {""}
+
+            # The pathspec the sweeps used before matched every report as well.
+            self.assertEqual(
+                before | after, listed("docs/impl-guides/*-impl-guide-*.md")
+            )
+            self.assertEqual({f"{stem}.md", f"{replan}.md"}, listed(GUIDE_PATHSPEC))
+            self.assertEqual(
+                {f"{stem}.md"}, _paths_added_before(boundary, GUIDE_PATHSPEC, root)
+            )
 
 
 # --- OP-10 (round-13 package): a reading that did not execute is not a value ---------

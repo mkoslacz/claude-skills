@@ -7,20 +7,22 @@ import copy
 import hashlib
 import inspect
 import contextlib
+import fnmatch
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PurePosixPath
+from typing import Any, ClassVar
 from unittest.mock import patch
 
 from tools import round_evidence as evidence
@@ -3082,13 +3084,38 @@ class RoundEvidenceTests(unittest.TestCase):
 
 BOUNDARY = ".plumbrule/full-gate-boundary.json"
 STALE_GATE = "grep -qx bound=18 docs/cycle-state/budget.md\n"
-RECEIPT_GATES = (
-    "lossless",
-    "markdown-finding-reader",
-    "markdown-lightweight-reader",
-    "markdown-report-reader",
-)
 RECEIPTED_REPORT = "docs/impl-guides/x-impl-report-20261013-1200.md"
+# One committed blob per lifecycle staged role, each one the planner classifies to that
+# role: a receipt's recorded role must hold for the blob it names.
+ROLE_BLOBS = {
+    "source": (
+        "docs/audits/review-20261013-1200.md",
+        "# Review\n\n## Findings\n| ID | Severity | Problem |\n|---|---|---|\n"
+        "| CR-01 | medium | fixture |\n",
+    ),
+    "guide-goal-plan": (
+        "docs/impl-guides/x-impl-guide-20261013-1200.md",
+        "# Guide\n\n### IMPL-01: First\n**Source:** `docs/audits/review.md#CR-01`\n",
+    ),
+    "implementation": (
+        RECEIPTED_REPORT,
+        "# Implementation\n\n## Card results\n| Card | Outcome | Evidence |\n"
+        "|---|---|---|\n| `docs/impl-guides/guide.md#IMPL-01` | implemented | abc123 |\n",
+    ),
+    "verification": (
+        "docs/impl-guides/x-impl-guide-20261013-1200-verify-report-20261013-1300.md",
+        "# Verification\n\n## Card verification\n| Card | Outcome | Evidence |\n"
+        "|---|---|---|\n| `docs/impl-guides/guide.md#IMPL-01` | verified | test |\n",
+    ),
+    "outcome-decision-merge": (
+        "docs/audits/operator-decisions-20261013-1200.md",
+        "# Decision\n\n## Finding decisions\n"
+        "| Finding | Decision | Confirmed by | Reason | Revisit when |\n"
+        "|---|---|---|---|---|\n"
+        "| `docs/audits/review.md#CR-01` | rejected | operator | no | trigger |\n",
+    ),
+}
+REPORT_TEXT = ROLE_BLOBS["implementation"][1]
 
 
 def boundary(*unread: str, reason: str = "check.sh never reads them") -> str:
@@ -3100,6 +3127,23 @@ def boundary(*unread: str, reason: str = "check.sh never reads them") -> str:
             "reason": reason,
         }
     )
+
+
+def boundary_v2(
+    *unread: str,
+    receipt_roles: Sequence[str] = (),
+    reason: str = "check.sh never reads them",
+) -> str:
+    """A well-formed v2 boundary: ``unread`` prefixes and the roles whose receipts it admits."""
+    declaration: dict[str, Any] = {
+        "schema": "plumbrule-full-gate-boundary-v2",
+        "reason": reason,
+    }
+    if unread:
+        declaration["unread"] = list(unread)
+    if receipt_roles:
+        declaration["receipt_roles"] = list(receipt_roles)
+    return json.dumps(declaration)
 
 
 def raw(declaration: object) -> bytes:
@@ -3142,12 +3186,16 @@ class FullGateReuseTests(unittest.TestCase):
         self.git("reset", "-q", "--hard", self.measured)
         self.git("clean", "-qfdx")
 
+    def declare_receipt_roles(self, *roles: str) -> None:
+        """The gate's owner commits a v2 boundary admitting ``roles``; the run is measured on it."""
+        self.measured = self.commit({BOUNDARY: boundary_v2(receipt_roles=roles)})
+
     def receipted_commit(
         self,
         files: dict[str, str],
         *,
-        gates: tuple[str, ...] = RECEIPT_GATES,
-        role: str = "source",
+        gates: tuple[str, ...] | None = None,
+        role: str = "implementation",
         rows_edit: Callable[[list[tuple[str, str, str, str]]], Any] = list,
         receipt_edit: Callable[[dict[str, Any]], Any] = dict,
     ) -> str:
@@ -3167,6 +3215,8 @@ class FullGateReuseTests(unittest.TestCase):
             meta, path = line.split("\t")
             change = meta.split()[-1]
             rows.append((path, change, "" if change == "D" else meta.split()[3], role))
+        if gates is None:
+            gates = self.full_gates(RECEIPTED_REPORT, "implementation")
         receipt = receipt_edit(
             json.loads(evidence.staged_gate_receipt(gates, rows_edit(rows)))
         )
@@ -3231,7 +3281,13 @@ class FullGateReuseTests(unittest.TestCase):
         )
         self.assertEqual([], result["changed_declared_unread"])
         self.assertEqual(
-            {"path": BOUNDARY, "declared": False, "unread": [], "error": None},
+            {
+                "path": BOUNDARY,
+                "declared": False,
+                "unread": [],
+                "receipt_roles": [],
+                "error": None,
+            },
             result["boundary"],
         )
         self.assertEqual("committed trees", result["compares"])
@@ -3272,6 +3328,7 @@ class FullGateReuseTests(unittest.TestCase):
                 "path": BOUNDARY,
                 "declared": True,
                 "unread": ["docs/impl-guides/"],
+                "receipt_roles": [],
                 "error": None,
             },
             result["boundary"],
@@ -3337,7 +3394,13 @@ class FullGateReuseTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertFalse(result["reusable"])
         self.assertEqual(
-            {"path": BOUNDARY, "declared": False, "unread": [], "error": None},
+            {
+                "path": BOUNDARY,
+                "declared": False,
+                "unread": [],
+                "receipt_roles": [],
+                "error": None,
+            },
             result["boundary"],
         )
         self.assert_refused_for(result, "docs/cycle-state/budget.md")
@@ -3384,6 +3447,7 @@ class FullGateReuseTests(unittest.TestCase):
                         "path": BOUNDARY,
                         "declared": True,
                         "unread": ["docs/impl-guides/"],
+                        "receipt_roles": [],
                         "error": None,
                     },
                     result["boundary"],
@@ -3426,7 +3490,8 @@ class FullGateReuseTests(unittest.TestCase):
         malformed = {
             "bad JSON": "{not json",
             "not an object": "[]",
-            "wrong schema": {**valid, "schema": "plumbrule-full-gate-boundary-v2"},
+            "wrong schema": {**valid, "schema": "plumbrule-full-gate-boundary-v3"},
+            "v1 with receipt_roles": {**valid, "receipt_roles": ["source"]},
             "extra key": {**valid, "paths": []},
             "missing key": {"schema": valid["schema"], "unread": valid["unread"]},
             "empty unread": {**valid, "unread": []},
@@ -3470,6 +3535,51 @@ class FullGateReuseTests(unittest.TestCase):
                     result["reasons"],
                 )
 
+    def test_a_malformed_v2_declaration_exempts_nothing_and_is_named(self) -> None:
+        valid = json.loads(
+            boundary_v2("docs/impl-guides/", receipt_roles=["implementation"])
+        )
+        malformed = {
+            "declares neither list": {"schema": valid["schema"], "reason": "r"},
+            "both lists empty": {**valid, "unread": [], "receipt_roles": []},
+            "missing reason": {k: v for k, v in valid.items() if k != "reason"},
+            "extra key": {**valid, "paths": []},
+            "unread not a list": {**valid, "unread": "docs/impl-guides/"},
+            "unread outside the lifecycle roots": {**valid, "unread": ["src/"]},
+            "duplicate prefix": {**valid, "unread": ["docs/impl-guides/"] * 2},
+            "receipt_roles not a list": {**valid, "receipt_roles": "implementation"},
+            "role not a string": {**valid, "receipt_roles": [1]},
+            "unknown role": {**valid, "receipt_roles": ["bogus"]},
+            "duplicate role": {
+                **valid,
+                "receipt_roles": ["implementation", "implementation"],
+            },
+            "empty reason": {**valid, "reason": " "},
+        }
+        # A non-lifecycle role names a path no lifecycle reader owns: never listable.
+        for role in ("documentation", "retained-evidence", "executable", "unknown"):
+            malformed[f"non-lifecycle role {role}"] = {**valid, "receipt_roles": [role]}
+        for case, declaration in malformed.items():
+            with self.subTest(case=case):
+                self.restart()
+                measured = self.commit({BOUNDARY: json.dumps(declaration)})
+                self.receipted_commit({RECEIPTED_REPORT: REPORT_TEXT})
+                status, result = self.run_cli("--measured", measured)
+                self.assertEqual(1, status)
+                self.assertEqual([RECEIPTED_REPORT], result["changed_gate_inputs"])
+                self.assertEqual([], result["changed_receipted"])
+                self.assertEqual(
+                    {
+                        "path": BOUNDARY,
+                        "declared": False,
+                        "unread": [],
+                        "receipt_roles": [],
+                        "error": result["boundary"]["error"],
+                    },
+                    result["boundary"],
+                )
+                self.assertIsInstance(result["boundary"]["error"], str)
+
     def test_a_declaration_not_committed_as_a_regular_file_exempts_nothing(
         self,
     ) -> None:
@@ -3496,12 +3606,14 @@ class FullGateReuseTests(unittest.TestCase):
     def test_the_toolkit_s_own_repository_reruns_after_lifecycle_publication(
         self,
     ) -> None:
-        # Its whole-tree gate reads its lifecycle corpus, so it commits no
-        # boundary and reruns like every undeclared repository — no marker file
-        # names it an exception.
-        self.assertFalse((ROOT / BOUNDARY).exists())
-        self.commit({"docs/impl-guides/x-impl-report-20260924-1200.md": "report\n"})
-        status, result = self.run_cli("--measured", self.measured)
+        # Its whole-tree gate reads its lifecycle corpus, so its boundary declares no
+        # `unread` prefix: only a receipted report leaves the inputs (OP-01), and a
+        # publication without a receipt reruns like every undeclared repository.
+        measured = self.commit(
+            {BOUNDARY: boundary_v2(receipt_roles=CENSUS_REPORT_ROLES)}
+        )
+        self.commit({"docs/impl-guides/x-impl-report-20260924-1200.md": REPORT_TEXT})
+        status, result = self.run_cli("--measured", measured)
         self.assertEqual(1, status)
         self.assertNotIn("lifecycle_exempt", result)
         self.assertEqual(
@@ -3512,7 +3624,8 @@ class FullGateReuseTests(unittest.TestCase):
     def test_a_staged_role_gate_commit_keeps_its_lifecycle_paths_out_of_the_gate_inputs(
         self,
     ) -> None:
-        head = self.receipted_commit({RECEIPTED_REPORT: "# report\n"})
+        self.declare_receipt_roles("implementation")
+        head = self.receipted_commit({RECEIPTED_REPORT: REPORT_TEXT})
         self.assertEqual((0, 0), (self.gate_exit(self.measured), self.gate_exit(head)))
         status, result = self.run_cli("--measured", self.measured)
         self.assertEqual(0, status)
@@ -3521,8 +3634,9 @@ class FullGateReuseTests(unittest.TestCase):
         self.assertEqual([RECEIPTED_REPORT], result["changed_receipted"])
         self.assertEqual([], result["changed_declared_unread"])
         self.assertEqual([], result["reasons"])
-        # The boundary keeps its meaning: none is declared, and none was needed.
-        self.assertFalse(result["boundary"]["declared"])
+        # The path leaves the inputs by the owner's declaration, not by `unread`.
+        self.assertEqual(["implementation"], result["boundary"]["receipt_roles"])
+        self.assertEqual([], result["boundary"]["unread"])
 
     def test_a_lifecycle_commit_without_a_staged_role_gate_receipt_stays_a_gate_input(
         self,
@@ -3540,6 +3654,145 @@ class FullGateReuseTests(unittest.TestCase):
             result["reasons"],
         )
 
+    def full_gates(self, path: str, role: str) -> tuple[str, ...]:
+        """Every gate the planner selects for ``role``: a receipt that covers the role."""
+        planner = evidence._staged_gate_planner()
+        return tuple(
+            gate.value
+            for gate in planner._gates_for_path_role(path, planner.StagedRole(role))
+        )
+
+    def test_a_valid_receipt_with_no_declared_boundary_stays_a_gate_input(
+        self,
+    ) -> None:
+        """A staged gate vouches only for the readers it ran, not for the target's gate.
+
+        The target's own gate reads the document and changes verdict, as the verifier's
+        counterexample did: the receipt re-derives from the commit and covers its role,
+        and only the gate's owner can say the whole-tree gate never reads that path.
+        """
+        path = "docs/cycle-state/budget.md"
+        measured = self.commit({"check.sh": STALE_GATE, path: "bound=18\n"})
+        head = self.receipted_commit({path: "bound=19\n"})
+        self.assertEqual((0, 1), (self.gate_exit(measured), self.gate_exit(head)))
+        status, result = self.run_cli("--measured", measured)
+        self.assertEqual(1, status)
+        self.assert_refused_for(result, path)
+        self.assertEqual([path], result["changed_gate_inputs"])
+        self.assertEqual([], result["changed_receipted"])
+        self.assertEqual(
+            [
+                f"gate input changed: {path} (no committed boundary "
+                f"{BOUNDARY} declares it unread)"
+            ],
+            result["reasons"],
+        )
+
+    def test_a_boundary_that_omits_the_path_s_role_keeps_it_a_gate_input(self) -> None:
+        guide = "docs/impl-guides/x-impl-guide-20261013-1200.md"
+        readme = "docs/cycle-state/evidence/README.md"
+        every_lifecycle_role = boundary_v2(
+            receipt_roles=evidence.LIFECYCLE_STAGED_ROLES
+        )
+        cases = {
+            "another lifecycle role": (
+                boundary_v2(receipt_roles=["source"]),
+                guide,
+                "guide-goal-plan",
+            ),
+            "a v1 boundary, which declares no receipt roles": (
+                boundary("docs/audits/"),
+                guide,
+                "guide-goal-plan",
+            ),
+            "a v2 boundary with unread prefixes only": (
+                boundary_v2("docs/audits/"),
+                guide,
+                "guide-goal-plan",
+            ),
+            # The verifier's second defect case: no boundary can list this role.
+            "documentation under every lifecycle role": (
+                every_lifecycle_role,
+                readme,
+                "documentation",
+            ),
+        }
+        for label, (declaration, path, role) in cases.items():
+            with self.subTest(case=label):
+                self.restart()
+                measured = self.commit({BOUNDARY: declaration})
+                self.receipted_commit(
+                    {path: "# changed\n"}, gates=self.full_gates(path, role), role=role
+                )
+                status, result = self.run_cli("--measured", measured)
+                self.assertEqual(1, status)
+                self.assert_refused_for(result, path)
+                self.assertEqual([path], result["changed_gate_inputs"])
+                self.assertEqual([], result["changed_receipted"])
+                self.assertTrue(result["boundary"]["declared"])
+
+    def test_a_boundary_changed_since_the_run_admits_nothing(self) -> None:
+        declared = boundary_v2(receipt_roles=["implementation"])
+        cases: dict[str, tuple[str | None, str | None]] = {
+            "added": (None, declared),
+            "widened": (boundary_v2(receipt_roles=["verification"]), declared),
+            "removed": (declared, None),
+        }
+        for case, (before, after) in cases.items():
+            with self.subTest(case=case):
+                self.restart()
+                measured = self.commit({BOUNDARY: before}) if before else self.measured
+                if after is None:
+                    self.git("rm", "-q", BOUNDARY)
+                    self.git("commit", "-qm", "step")
+                else:
+                    self.commit({BOUNDARY: after})
+                self.receipted_commit({RECEIPTED_REPORT: REPORT_TEXT})
+                status, result = self.run_cli("--measured", measured)
+                self.assertEqual(1, status)
+                self.assertFalse(result["reusable"])
+                self.assertIn(BOUNDARY, result["changed_gate_inputs"])
+                self.assertIn(
+                    f"gate input changed: {BOUNDARY} (the committed full-gate "
+                    "boundary is always a gate input)",
+                    result["reasons"],
+                )
+
+    def test_a_v2_boundary_lists_unread_prefixes_and_receipt_roles_independently(
+        self,
+    ) -> None:
+        unread, receipted = "docs/audits/a.md", RECEIPTED_REPORT
+        cases = {
+            "both": (
+                boundary_v2("docs/audits/", receipt_roles=["implementation"]),
+                ([], [unread], [receipted]),
+            ),
+            "receipt roles alone": (
+                boundary_v2(receipt_roles=["implementation"]),
+                ([unread], [], [receipted]),
+            ),
+            "unread alone": (
+                boundary_v2("docs/audits/"),
+                ([receipted], [unread], []),
+            ),
+        }
+        for label, (declaration, expected) in cases.items():
+            with self.subTest(case=label):
+                self.restart()
+                measured = self.commit({BOUNDARY: declaration})
+                self.commit({unread: "# a\n"})
+                self.receipted_commit({receipted: REPORT_TEXT})
+                status, result = self.run_cli("--measured", measured)
+                self.assertEqual(0 if not expected[0] else 1, status)
+                self.assertEqual(
+                    expected,
+                    (
+                        result["changed_gate_inputs"],
+                        result["changed_declared_unread"],
+                        result["changed_receipted"],
+                    ),
+                )
+
     def test_a_receipt_without_a_gate_its_role_selects_leaves_the_path_a_gate_input(
         self,
     ) -> None:
@@ -3550,43 +3803,30 @@ class FullGateReuseTests(unittest.TestCase):
         it. Each lifecycle role is checked with the reader dropped and with the role's
         full set, so the refusal is not a receipt that fails everything.
         """
-        planner = evidence._staged_gate_planner()
-        roles = (
-            "source",
-            "guide-goal-plan",
-            "implementation",
-            "verification",
-            "outcome-decision-merge",
-        )
+        roles = evidence.LIFECYCLE_STAGED_ROLES
+        self.assertEqual(set(roles), set(ROLE_BLOBS))
+        self.declare_receipt_roles(*roles)
         for role in roles:
-            full = tuple(
-                gate.value
-                for gate in planner._gates_for_path_role(
-                    RECEIPTED_REPORT, planner.StagedRole(role)
-                )
-            )
+            path, text = ROLE_BLOBS[role]
+            full = self.full_gates(path, role)
             self.assertIn("markdown-lightweight-reader", full, role)
             without = tuple(g for g in full if g != "markdown-lightweight-reader")
             with self.subTest(role=role, receipt="without the lightweight reader"):
                 self.restart()
-                self.receipted_commit(
-                    {RECEIPTED_REPORT: "# report\n"}, gates=without, role=role
-                )
+                self.receipted_commit({path: text}, gates=without, role=role)
                 status, result = self.run_cli("--measured", self.measured)
                 self.assertEqual(1, status)
                 self.assertFalse(result["reusable"])
-                self.assertEqual([RECEIPTED_REPORT], result["changed_gate_inputs"])
+                self.assertEqual([path], result["changed_gate_inputs"])
                 self.assertEqual([], result["changed_receipted"])
             with self.subTest(role=role, receipt="with the role's full set"):
                 self.restart()
-                self.receipted_commit(
-                    {RECEIPTED_REPORT: "# report\n"}, gates=full, role=role
-                )
+                self.receipted_commit({path: text}, gates=full, role=role)
                 status, result = self.run_cli("--measured", self.measured)
                 self.assertEqual(0, status)
                 self.assertTrue(result["reusable"])
                 self.assertEqual([], result["changed_gate_inputs"])
-                self.assertEqual([RECEIPTED_REPORT], result["changed_receipted"])
+                self.assertEqual([path], result["changed_receipted"])
 
     def test_the_receipt_digest_is_stable_and_binds_every_path_blob_and_gate(
         self,
@@ -3620,7 +3860,9 @@ class FullGateReuseTests(unittest.TestCase):
     def test_a_receipt_that_does_not_re_derive_from_its_commit_admits_nothing(
         self,
     ) -> None:
-        second = "docs/impl-guides/x-guide.md"
+        second = (
+            "docs/impl-guides/x-impl-guide-20261013-1200-impl-report-20261013-1300.md"
+        )
 
         def digest_differs(receipt: dict[str, Any]) -> dict[str, Any]:
             return {**receipt, "digest": "0" * 64}
@@ -3648,11 +3890,12 @@ class FullGateReuseTests(unittest.TestCase):
                 ]
             },
         }
+        self.declare_receipt_roles("implementation")
         for label, forged in cases.items():
             with self.subTest(forged=label):
                 self.restart()
                 self.receipted_commit(
-                    {RECEIPTED_REPORT: "# report\n", second: "# guide\n"}, **forged
+                    {RECEIPTED_REPORT: REPORT_TEXT, second: REPORT_TEXT}, **forged
                 )
                 status, result = self.run_cli("--measured", self.measured)
                 self.assertEqual(1, status)
@@ -3662,6 +3905,7 @@ class FullGateReuseTests(unittest.TestCase):
                 self.assertEqual([], result["changed_receipted"])
 
     def test_a_malformed_or_repeated_receipt_admits_nothing(self) -> None:
+        self.declare_receipt_roles("implementation")
         for label, trailers in {
             "not JSON": ["Gate-Receipt: nope"],
             "a non-JSON constant": ["Gate-Receipt: NaN"],
@@ -3670,14 +3914,14 @@ class FullGateReuseTests(unittest.TestCase):
         }.items():
             with self.subTest(receipt=label):
                 self.restart()
-                self.commit({RECEIPTED_REPORT: "# report\n"})
+                self.commit({RECEIPTED_REPORT: REPORT_TEXT})
                 self.git("commit", "--amend", "-qm", "\n".join(["step", "", *trailers]))
                 self.assertEqual(
                     [RECEIPTED_REPORT],
                     self.run_cli("--measured", self.measured)[1]["changed_gate_inputs"],
                 )
         self.restart()
-        self.receipted_commit({RECEIPTED_REPORT: "# report\n"})
+        self.receipted_commit({RECEIPTED_REPORT: REPORT_TEXT})
         message = self.git("log", "-1", "--format=%B")
         self.git("commit", "--amend", "-qm", f"{message}\n{message.splitlines()[-1]}")
         self.assertEqual(
@@ -3686,7 +3930,8 @@ class FullGateReuseTests(unittest.TestCase):
         )
 
     def test_a_receipted_commit_that_also_changes_code_admits_nothing(self) -> None:
-        self.receipted_commit({RECEIPTED_REPORT: "# report\n", "src/app.py": "x = 2\n"})
+        self.declare_receipt_roles("implementation")
+        self.receipted_commit({RECEIPTED_REPORT: REPORT_TEXT, "src/app.py": "x = 2\n"})
         status, result = self.run_cli("--measured", self.measured)
         self.assertEqual(1, status)
         self.assertEqual(
@@ -3697,17 +3942,19 @@ class FullGateReuseTests(unittest.TestCase):
     def test_a_later_unreceipted_commit_on_a_receipted_path_makes_it_a_gate_input(
         self,
     ) -> None:
-        self.receipted_commit({RECEIPTED_REPORT: "# report\n"})
-        self.commit({RECEIPTED_REPORT: "# report\n\nhand edit\n"})
+        self.declare_receipt_roles("implementation")
+        self.receipted_commit({RECEIPTED_REPORT: REPORT_TEXT})
+        self.commit({RECEIPTED_REPORT: f"{REPORT_TEXT}\nhand edit\n"})
         status, result = self.run_cli("--measured", self.measured)
         self.assertEqual(1, status)
         self.assertEqual([RECEIPTED_REPORT], result["changed_gate_inputs"])
         self.assertEqual([], result["changed_receipted"])
 
     def test_a_merge_or_a_parentless_commit_in_the_range_admits_nothing(self) -> None:
+        self.declare_receipt_roles("implementation")
         base = self.git("branch", "--show-current")
         self.git("checkout", "-q", "-b", "side")
-        self.receipted_commit({RECEIPTED_REPORT: "# report\n"})
+        self.receipted_commit({RECEIPTED_REPORT: REPORT_TEXT})
         self.git("checkout", "-q", base)
         self.git("merge", "-q", "--no-ff", "-m", "merge", "side")
         status, result = self.run_cli("--measured", self.measured)
@@ -3716,7 +3963,7 @@ class FullGateReuseTests(unittest.TestCase):
         self.restart()
         self.git("checkout", "-q", "--orphan", "other")
         self.git("rm", "-rfq", ".")
-        self.receipted_commit({"docs/impl-guides/other.md": "# other\n"})
+        self.receipted_commit({"docs/impl-guides/other.md": REPORT_TEXT})
         self.git("checkout", "-q", base)
         self.git(
             "merge", "-q", "--allow-unrelated-histories", "--no-ff", "-m", "m", "other"
@@ -3726,24 +3973,26 @@ class FullGateReuseTests(unittest.TestCase):
             self.run_cli("--measured", self.measured)[1]["changed_gate_inputs"],
         )
 
-    def test_a_receipted_deletion_is_admitted_and_an_unreceipted_one_is_not(
-        self,
-    ) -> None:
-        measured = self.commit({RECEIPTED_REPORT: "# report\n"})
-        self.git("rm", "-q", RECEIPTED_REPORT)
-        markdown_readers = (
-            "lossless",
-            "markdown-finding-reader",
-            "markdown-falsifiability-reader",
-            "markdown-goal-reader",
-            "markdown-lightweight-reader",
-            "markdown-report-reader",
-            "markdown-review-cycle-reader",
-            "markdown-runtime-reader",
-        )
-        self.receipted_commit({}, gates=markdown_readers, role="documentation")
-        status, result = self.run_cli("--measured", measured)
-        self.assertEqual((0, [RECEIPTED_REPORT]), (status, result["changed_receipted"]))
+    def test_a_deletion_admits_nothing_under_any_receipt(self) -> None:
+        """A deleted lifecycle path leaves no blob to classify, so no role it is
+        receipted under can be shown to hold — the planner's own `unknown` included."""
+        self.declare_receipt_roles(*evidence.LIFECYCLE_STAGED_ROLES)
+        measured = self.commit({RECEIPTED_REPORT: REPORT_TEXT})
+        markdown_readers = self.full_gates(RECEIPTED_REPORT, "documentation")
+        for role in ("implementation", "documentation", "unknown"):
+            with self.subTest(receipted_role=role):
+                self.git("reset", "-q", "--hard", measured)
+                self.git("rm", "-q", RECEIPTED_REPORT)
+                self.receipted_commit({}, gates=markdown_readers, role=role)
+                status, result = self.run_cli("--measured", measured)
+                self.assertEqual(
+                    (1, [RECEIPTED_REPORT], []),
+                    (
+                        status,
+                        result["changed_gate_inputs"],
+                        result["changed_receipted"],
+                    ),
+                )
         self.git("reset", "-q", "--hard", measured)
         self.git("rm", "-q", RECEIPTED_REPORT)
         self.git("commit", "-qm", "step")
@@ -3751,6 +4000,82 @@ class FullGateReuseTests(unittest.TestCase):
         self.assertEqual(
             (1, [RECEIPTED_REPORT]), (status, result["changed_gate_inputs"])
         )
+
+    def test_a_receipt_that_relabels_its_blob_admits_nothing(self) -> None:
+        """Every role the receipt records is read back from the committed blob, so a
+        guide or a verification receipted as an implementation report stays a gate
+        input, while a real implementation report under the same receipt leaves."""
+        self.declare_receipt_roles("implementation")
+        gates = self.full_gates(RECEIPTED_REPORT, "implementation")
+        for label, (text, admitted) in {
+            "a guide": (ROLE_BLOBS["guide-goal-plan"][1], False),
+            "a verification report": (ROLE_BLOBS["verification"][1], False),
+            "a source report": (ROLE_BLOBS["source"][1], False),
+            "text no reader classifies": ("# report\n", False),
+            "an implementation report": (REPORT_TEXT, True),
+        }.items():
+            with self.subTest(blob=label):
+                self.restart()
+                self.receipted_commit({RECEIPTED_REPORT: text}, gates=gates)
+                status, result = self.run_cli("--measured", self.measured)
+                self.assertEqual(
+                    (0, [RECEIPTED_REPORT]) if admitted else (1, []),
+                    (status, result["changed_receipted"]),
+                )
+
+    def test_this_repository_s_boundary_admits_report_receipts_and_no_other_role(
+        self,
+    ) -> None:
+        """OP-01 step 8: under the boundary this repository commits, a receipted report
+        leaves the gate inputs and a guide, source, decision, documentation or
+        evidence path stays one, whatever receipt it carries."""
+        declaration = (ROOT / BOUNDARY).read_text(encoding="utf-8")
+        documentation = ("docs/cycle-state/evidence/README.md", "# Evidence\n")
+        evidence_path = ("docs/cycle-state/evidence/round-1/reading.json", "{}\n")
+        cases = {
+            **{
+                role: (*ROLE_BLOBS[role], role in CENSUS_REPORT_ROLES)
+                for role in ROLE_BLOBS
+            },
+            "documentation": (*documentation, False),
+            "retained-evidence": (*evidence_path, False),
+        }
+        for role, (path, text, admitted) in cases.items():
+            with self.subTest(role=role):
+                self.restart()
+                measured = self.commit({BOUNDARY: declaration})
+                self.receipted_commit(
+                    {path: text}, gates=self.full_gates(path, role), role=role
+                )
+                status, result = self.run_cli("--measured", measured)
+                self.assertEqual(
+                    (0, [path], []) if admitted else (1, [], [path]),
+                    (
+                        status,
+                        result["changed_receipted"],
+                        result["changed_gate_inputs"],
+                    ),
+                )
+
+    def test_a_report_receipt_made_before_the_goal_reader_joined_admits_nothing(
+        self,
+    ) -> None:
+        """A receipt written while the report roles still omitted the goal reader
+        covers no gate set either role now selects."""
+        self.declare_receipt_roles(*CENSUS_REPORT_ROLES)
+        for role in CENSUS_REPORT_ROLES:
+            path, text = ROLE_BLOBS[role]
+            full = self.full_gates(path, role)
+            self.assertIn("markdown-goal-reader", full)
+            with self.subTest(role=role):
+                self.restart()
+                self.receipted_commit(
+                    {path: text},
+                    gates=tuple(g for g in full if g != "markdown-goal-reader"),
+                    role=role,
+                )
+                status, result = self.run_cli("--measured", self.measured)
+                self.assertEqual((1, [path]), (status, result["changed_gate_inputs"]))
 
     def test_the_measured_commit_itself_is_reusable(self) -> None:
         status, result = self.run_cli("--measured", self.measured[:7])
@@ -3832,6 +4157,1228 @@ class FullGateReuseTests(unittest.TestCase):
         self.assertEqual(
             [f"measured {'0' * 40!r} does not resolve to a commit"], result["reasons"]
         )
+
+
+# --- OP-01: the receipt-role census ---------------------------------------------------
+#
+# `docs/audits/operator-findings-20261013-1616-verifier-gate-reuse-effect.md#OP-01`: this
+# repository's boundary lists the report roles in `receipt_roles`, so a receipted
+# implementation or verification report commit leaves the full gate's inputs. That is
+# sound only while every whole-tree test that can read a report path either runs in a
+# staged gate both report roles select, under a scope whose narrowed verdict is its
+# whole-tree one, or cannot change its verdict for a new path.
+#
+# The census reads every module `tools/concurrent_test_run.py` discovers by AST, never
+# importing it, and follows each test into the helpers it calls with their arguments
+# bound: test helpers anywhere under `tests/`, toolkit code only where the test hands
+# it a live path. A live read of report paths takes one of the four shapes OP-01 names:
+# a direct read of a fixed path, a glob or tracked-path pattern reaching a report name
+# under a lifecycle root, a report-corpus helper performing either, or a lifecycle
+# reader handed the live repository root (toolkit code entered that way, or a toolkit
+# script started with it). A path is live when it starts at this checkout
+# (`Path(__file__).resolve().parents[1]`, `Path.cwd()`, a relative `Path("docs/…")`);
+# a fixture root is unknown, and unknown is never live.
+#
+# Each reader is classified: staged in a gate both report roles select, a fixed
+# committed path, or one of `RECEIPT_ROLE_EXEMPTIONS` with its named reason. Anything
+# else is unclassified and reddens the pin by name. The reading is static, a
+# vocabulary rather than a proof, so the planted-reader test plants one reader of each
+# shape as its negative control.
+CENSUS_REPORT_ROLES = ("implementation", "verification")
+CENSUS_SAMPLE_REPORTS = tuple(
+    f"{root}sample-impl-guide-20990101-0000-{kind}-report-20990101-0001.md"
+    for root in ("docs/impl-guides/", "docs/plumbrule/impl-guides/")
+    for kind in ("impl", "verify")
+)
+CENSUS_LIFECYCLE_DIRECTORIES = tuple(
+    root.rstrip("/") for root in evidence.LIFECYCLE_ROOTS
+)
+CENSUS_GIT_LISTINGS = frozenset(
+    {"ls-files", "ls-tree", "log", "diff", "diff-tree", "grep", "whatchanged"}
+)
+CENSUS_PINNED_REVISION = re.compile(r"^[0-9a-f]{7,40}$")
+CENSUS_SCOPES = {
+    "STAGED_ARTIFACT_SCOPE": "staged-artifact",
+    "WHOLE_TREE_SCOPE": "whole-tree",
+    "CORPUS_SWEEP_SCOPE": "corpus-sweep",
+}
+# Helpers whose own result names no report path, so the census does not enter them.
+CENSUS_REPORTLESS_HELPERS = {
+    "tests.test_runtime_execution_contract.tracked_guide_additions": (
+        "keeps only `GUIDE_BASENAME` names, so its listing of `docs/impl-guides` "
+        "returns guides and never a report"
+    ),
+    "tests.test_runtime_execution_contract.tracked_repository_paths": (
+        "a membership oracle: a reader asks whether a path a card names is tracked, "
+        "and no card names a report that does not exist yet"
+    ),
+}
+_STAGED_TWIN = (
+    "its post-rule half applies the per-report predicate of the staged corpus-sweep "
+    "`{sweep}`, which refuses a new report failing it; the rest reads the frozen "
+    "pre-rule set, fixed committed reports and lower floors a new report only raises"
+)
+RECEIPT_ROLE_EXEMPTIONS = {
+    "tests/test_report_content_contract.py::PostRuleSubjectReadingTests": (
+        "compares the published readings with the sweep's own counts over one "
+        "corpus, and lower floors; a new report moves both sides alike"
+    ),
+    "tests/test_report_content_contract.py::SettledSubjectGateTests": (
+        "a new report is never settled, so the gate drops no more, and its floors "
+        "are lower floors a new report only raises"
+    ),
+    "tests/test_report_content_contract.py::NamedModelInReportsTests": (
+        _STAGED_TWIN.format(
+            sweep="test_every_post_rule_report_names_the_model_its_tier_resolved_to"
+        )
+    ),
+    "tests/test_report_content_contract.py::ConfirmationEvidenceInReportsTests": (
+        "reads only the frozen pre-rule set and the four pre-rule reports it names"
+    ),
+    "tests/test_report_content_contract.py::AbsoluteLineRangeInExpectedEffectsTests": (
+        _STAGED_TWIN.format(
+            sweep="test_no_post_rule_read_how_cell_pins_an_absolute_line_range"
+        )
+    ),
+    "tests/test_report_content_contract.py::BasicRegexAlternationInExpectedEffectsTests": (
+        _STAGED_TWIN.format(
+            sweep="test_no_post_rule_read_how_cell_selects_a_basic_regex_alternation"
+        )
+    ),
+    "tests/test_report_content_contract.py::ChainHeadInImplementationReportsTests": (
+        _STAGED_TWIN.format(
+            sweep="test_no_post_rule_report_violates_the_chain_head_rule"
+        )
+    ),
+    "tests/test_report_content_contract.py::SourceIntegrityGitResidueInImplementationReportsTests": (
+        _STAGED_TWIN.format(
+            sweep="test_no_post_rule_report_violates_the_source_integrity_rule"
+        )
+    ),
+    "tests/test_report_content_contract.py::TotalCardsAgreesWithCardResultsInImplementationReportsTests": (
+        _STAGED_TWIN.format(
+            sweep="test_no_post_rule_report_disagrees_with_its_own_card_results_count"
+        )
+    ),
+    "tests/test_report_content_contract.py::ProbeResultsTableInImplementationReportsTests": (
+        _STAGED_TWIN.format(
+            sweep="test_no_post_rule_report_claims_a_probe_without_the_mandated_table"
+        )
+    ),
+    "tests/test_report_content_contract.py::NoncanonicalPayloadWaiverTests": (
+        _STAGED_TWIN.format(
+            sweep="test_report_content_contract_2.CanonicalProbePayloadEvidenceTests."
+            "test_every_git_derived_post_rule_probe_row_replays_at_its_report_commit"
+        )
+    ),
+    "tests/test_report_content_contract_2.py::GoalTupleLabelsInImplementationReportsTests": (
+        _STAGED_TWIN.format(sweep="test_no_post_rule_report_omits_a_goal_tuple_label")
+    ),
+    "tests/test_report_content_contract_2.py::DirectProtectedAdmissionInVerificationReportsTests": (
+        _STAGED_TWIN.format(
+            sweep="test_every_post_rule_verification_report_has_one_valid_direct_record"
+        )
+    ),
+    "tests/test_report_content_contract_2.py::PreAdmissionBlockedVerificationReportsTests": (
+        "reads the pinned pre-boundary legacy report and a synthetic one"
+    ),
+    "tests/test_report_content_contract_2.py::CanonicalProbePayloadEvidenceTests": (
+        _STAGED_TWIN.format(
+            sweep="test_every_git_derived_post_rule_probe_row_replays_at_its_report_commit"
+        )
+    ),
+    "tests/test_report_content_contract_2.py::ProducedReportSectionContractTests": (
+        _STAGED_TWIN.format(
+            sweep="test_each_role_has_a_nonvacuous_clean_post_rule_corpus"
+        )
+    ),
+    "tests/test_report_content_contract_2.py::CostVectorStatesItsNumberTests": (
+        _STAGED_TWIN.format(
+            sweep="test_every_post_boundary_report_states_its_prompt_context_number"
+        )
+    ),
+    "tests/test_report_content_contract_2.py::CostVectorReadingTests": (
+        "the reading applies `cost_vector_defect`, by which the staged corpus-sweep "
+        "`CostVectorStatesItsNumberTests.test_every_post_boundary_report_states_its_"
+        "prompt_context_number` refuses a new report, and the command is compared "
+        "with that same reading"
+    ),
+    "tests/test_runtime_execution_contract.py::ProbeResultsReportTests."
+    "test_the_committed_corpus_carries_the_defect_this_rule_post_dates": (
+        "lower floors over the committed probe tables and one pinned report"
+    ),
+    "tests/test_goal_loop_contract.py::GoalConditionLengthContractTests."
+    "test_the_narrowed_sweep_judges_a_new_report_as_the_whole_sweep_does": (
+        "judges synthetic reports; a committed path could separate the two reads only "
+        "by carrying a Migration predecessor row, which the staged corpus-sweep "
+        "`test_only_the_pinned_lcr_roots_carry_a_migration_predecessor_row` refuses"
+    ),
+    "tests/test_lightweight_contract.py::RepeatableArtifactTests."
+    "test_historical_filename_exception_protects_every_other_path": (
+        "judges synthetic paths against the frozen pre-boundary exemption set"
+    ),
+    "tests/test_lightweight_contract.py::RepeatableArtifactTests."
+    "test_the_path_component_ceiling_is_measuring_something": (
+        "a lower floor a new path only raises, and one synthetic path"
+    ),
+    "tests/test_review_cycle_change_brief_contract.py::ReviewCycleChangeBriefContractTests."
+    "test_the_source_report_template_has_exactly_one_non_docs_owner": (
+        "`active_instruction_markdown` drops every `docs/` path before the count"
+    ),
+    "tests/test_wave_driver.py::RenderedGuideHeadingsTests."
+    "test_the_newest_stamped_guide_carries_distinct_card_headings": (
+        "selects the newest name `GUIDE_STAMP` matches, a guide and never a report"
+    ),
+    "tests/test_probe_runner.py::CommandLineTests": (
+        "the probe runner started with the live root reads its spec's target file, "
+        "never a lifecycle path"
+    ),
+    "tests/test_round_evidence.py::RoundEvidenceTests."
+    "test_real_round_two_requires_its_integration_writer": (
+        "reads the trees of the pinned round-two commits"
+    ),
+    "tests/test_round_evidence.py::RuntimeRegistryTests."
+    "test_an_admission_refuses_a_verifier_record_from_a_delegated_runtime": (
+        "refused for its capability before any tree is read"
+    ),
+    "tests/test_round_evidence.py::ReceiptRoleCensusTests."
+    "test_this_repository_s_boundary_declares_exactly_the_report_roles": (
+        "reads the committed boundary file at HEAD and nothing else"
+    ),
+    "tests/test_skill_behaviour.py::ContextCostTests": (
+        "measures the context files at the commits the context-budget fixture records"
+    ),
+}
+
+
+def _census_dotted(node: ast.AST) -> str:
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    return ".".join([node.id, *reversed(parts)]) if isinstance(node, ast.Name) else ""
+
+
+def _census_file_path(node: ast.AST) -> bool:
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "resolve"
+    ):
+        node = node.func.value
+    return (
+        isinstance(node, ast.Call)
+        and _census_dotted(node.func) in {"Path", "pathlib.Path"}
+        and len(node.args) == 1
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == "__file__"
+    )
+
+
+def _census_live_root(node: ast.AST) -> bool:
+    """`Path(__file__).resolve().parents[1]` and its `.parent.parent` spelling."""
+    if isinstance(node, ast.Subscript):
+        return (
+            isinstance(node.slice, ast.Constant)
+            and node.slice.value == 1
+            and isinstance(node.value, ast.Attribute)
+            and node.value.attr == "parents"
+            and _census_file_path(node.value.value)
+        )
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "parent"
+        and isinstance(node.value, ast.Attribute)
+        and node.value.attr == "parent"
+        and _census_file_path(node.value.value)
+    )
+
+
+def _census_report_name(name: str) -> bool:
+    """Whether a file name's last role marker is a report's rather than a guide's."""
+    report = max(name.rfind("-impl-report"), name.rfind("-verify-report"))
+    guide = max(name.rfind("-impl-guide-"), name.rfind("-iv-guide-"))
+    return name.endswith(".md") and report > guide
+
+
+def _census_relation(segments: tuple[str | None, ...]) -> bool | None:
+    """True at or under a lifecycle root; None above one or unknown; else False."""
+    known: list[str] = []
+    for segment in segments:
+        if segment is None:
+            break
+        known.append(segment)
+    joined = "/".join(known)
+    roots = CENSUS_LIFECYCLE_DIRECTORIES
+    if any(joined == root or joined.startswith(f"{root}/") for root in roots):
+        return True
+    if not joined or any(root.startswith(f"{joined}/") for root in roots):
+        return None
+    return False
+
+
+def _census_glob_matches(pattern: Sequence[str], path: Sequence[str]) -> bool:
+    """`pathlib` glob semantics over path parts: `*` stays in a part, `**` spans parts."""
+    if not pattern:
+        return not path
+    if pattern[0] == "**":
+        return any(
+            _census_glob_matches(pattern[1:], path[index:])
+            for index in range(len(path) + 1)
+        )
+    return (
+        bool(path)
+        and fnmatch.fnmatchcase(path[0], pattern[0])
+        and _census_glob_matches(pattern[1:], path[1:])
+    )
+
+
+def _census_listing_reaches_a_report(
+    segments: tuple[str | None, ...], pattern: str | None
+) -> bool:
+    if _census_relation(segments) is False:
+        return False
+    if pattern is not None:
+        last = pattern.rsplit("/", 1)[-1]
+        names = (PurePosixPath(sample).name for sample in CENSUS_SAMPLE_REPORTS)
+        if last != "**" and not any(fnmatch.fnmatchcase(name, last) for name in names):
+            return False
+    if None in segments or pattern is None:
+        return True
+    parts = [*(segment for segment in segments if segment), *pattern.split("/")]
+    return any(
+        _census_glob_matches(parts, sample.split("/"))
+        for sample in CENSUS_SAMPLE_REPORTS
+    )
+
+
+def _census_pathspec_reaches_a_report(spec: str) -> bool:
+    for magic in (":(glob)", ":(top)", ":/"):
+        spec = spec.removeprefix(magic)
+    stripped = spec.rstrip("/")
+    if spec.startswith(":") or stripped in {"", "."}:
+        return True
+    if not any(character in spec for character in "*?["):
+        return any(
+            sample == stripped or sample.startswith(f"{stripped}/")
+            for sample in CENSUS_SAMPLE_REPORTS
+        )
+    return any(fnmatch.fnmatchcase(sample, spec) for sample in CENSUS_SAMPLE_REPORTS)
+
+
+def _census_options(value: Any) -> tuple[Any, ...]:
+    """The values a loop target may hold, or the one value it is."""
+    return value[1] if value is not None and value[0] == "alts" else (value,)
+
+
+def _census_relevant(value: Any) -> Any:
+    """A binding as far as a path read depends on it: text holding a newline, or
+    longer than any path, is document content and never a pathspec."""
+    if value is None or value[0] in {"live", "none"}:
+        return value
+    if value[0] == "str":
+        return value if "\n" not in value[1] and len(value[1]) <= 240 else None
+    return (value[0], tuple(_census_relevant(item) for item in value[1]))
+
+
+def _census_declared_scopes(
+    node: ast.ClassDef | ast.FunctionDef,
+) -> tuple[str, ...] | None:
+    for decorator in node.decorator_list:
+        if isinstance(decorator, ast.Call) and _census_dotted(decorator.func).endswith(
+            "gate_scope"
+        ):
+            return tuple(
+                str(argument.value)
+                if isinstance(argument, ast.Constant)
+                else CENSUS_SCOPES.get(_census_dotted(argument).rsplit(".", 1)[-1], "")
+                for argument in decorator.args
+            )
+    return None
+
+
+class _CensusModule:
+    """What one module's top level binds: roots, constants, functions, imports."""
+
+    def __init__(self, name: str, source: str) -> None:
+        self.name = name
+        self.toolkit = not name.startswith("tests.")
+        self.live_roots: set[str] = set()
+        self.constants: dict[str, ast.expr] = {}
+        self.functions: dict[str, ast.FunctionDef] = {}
+        self.classes: dict[str, ast.ClassDef] = {}
+        self.members: dict[str, tuple[str, str]] = {}
+        self.modules: dict[str, str] = {}
+        tree = ast.parse(source)
+        for node in tree.body:
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = (
+                    node.targets if isinstance(node, ast.Assign) else [node.target]
+                )
+                if len(targets) != 1 or not isinstance(targets[0], ast.Name):
+                    continue
+                if node.value is None:
+                    continue
+                self.constants[targets[0].id] = node.value
+                if _census_live_root(node.value):
+                    self.live_roots.add(targets[0].id)
+                elif isinstance(node.value, ast.Call) and _census_dotted(
+                    node.value.func
+                ) in {"load_guard", "_load_guard"}:
+                    self.modules[targets[0].id] = "references.finding_guard"
+            elif isinstance(node, ast.FunctionDef):
+                self.functions[node.name] = node
+            elif isinstance(node, ast.ClassDef):
+                self.classes[node.name] = node
+            elif isinstance(node, ast.ImportFrom):
+                self.bind_import(node)
+        # A function-local import, the way a module breaks an import cycle, binds too;
+        # a top-level binding of the same name keeps precedence.
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node not in tree.body:
+                self.bind_import(node, shadowed=True)
+
+    def bind_import(self, node: ast.ImportFrom, *, shadowed: bool = False) -> None:
+        if (
+            not node.module
+            or node.level
+            or node.module.split(".")[0] not in {"tests", "tools", "references"}
+        ):
+            return
+        for alias in node.names:
+            name = alias.asname or alias.name
+            if shadowed and any(
+                name in bound
+                for bound in (
+                    self.constants,
+                    self.functions,
+                    self.classes,
+                    self.members,
+                    self.modules,
+                )
+            ):
+                continue
+            nested = f"{node.module}.{alias.name}"
+            if (ROOT / f"{nested.replace('.', '/')}.py").is_file():
+                self.modules[name] = nested
+            else:
+                self.members[name] = (node.module, alias.name)
+
+
+class ReportReadCensus:
+    """The live reads of report paths each test reaches, read by abstract interpretation.
+
+    A value is `("live", segments)` for a path under this checkout (a segment is None
+    where it is not a constant), `("str", text)`, `("tuple", values)`, `("alts",
+    values)` for a loop target, `("none",)` for `None`, and None when unknown. Unknown is
+    never live, which keeps every fixture root out. Reads are `(shape, detail)` pairs.
+    """
+
+    def __init__(self, sources: Mapping[str, str] | None = None) -> None:
+        self.sources = dict(sources or {})
+        self.loaded: dict[str, _CensusModule | None] = {}
+        self.plans: dict[
+            int, tuple[dict[str, ast.expr], list[ast.Call], list[ast.expr]]
+        ] = {}
+        self.memo: dict[tuple[Any, ...], frozenset[tuple[str, str]]] = {}
+        self.active: set[tuple[Any, ...]] = set()
+
+    def module(self, name: str) -> _CensusModule | None:
+        if name not in self.loaded:
+            source = self.sources.get(name)
+            path = ROOT / f"{name.replace('.', '/')}.py"
+            if source is None and path.is_file():
+                source = path.read_text(encoding="utf-8")
+            self.loaded[name] = None if source is None else _CensusModule(name, source)
+        return self.loaded[name]
+
+    def value(
+        self,
+        node: ast.AST | None,
+        module: _CensusModule,
+        bindings: Mapping[str, Any],
+        local: Mapping[str, ast.expr],
+        klass: ast.ClassDef | None,
+        depth: int = 0,
+    ) -> Any:
+        if node is None or depth > 12:
+            return None
+
+        def recur(child: ast.AST) -> Any:
+            return self.value(child, module, bindings, local, klass, depth + 1)
+
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, str):
+                return ("str", node.value)
+            return ("none",) if node.value is None else None
+        if isinstance(node, ast.Name):
+            return self.name_value(node.id, module, bindings, local, klass, depth)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            owner = (
+                klass
+                if node.value.id in {"self", "cls"}
+                else module.classes.get(node.value.id)
+            )
+            found = None if owner is None else self.attribute(module, owner, node.attr)
+            if found is None:
+                return None
+            return self.value(found[2], found[0], {}, {}, found[1], depth + 1)
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+            for operand in node.values:
+                answer = recur(operand)
+                if answer not in {("none",), ("str", "")}:
+                    return answer
+            return None
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            left = recur(node.left)
+            if left is None or left[0] != "live":
+                return None
+            right = recur(node.right)
+            if right is not None and right[0] == "str":
+                return ("live", left[1] + tuple(p for p in right[1].split("/") if p))
+            return ("live", (*left[1], None))
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left, right = recur(node.left), recur(node.right)
+            if left is not None and right is not None and left[0] == right[0] == "str":
+                return ("str", left[1] + right[1])
+            return None
+        if isinstance(node, ast.JoinedStr):
+            pieces = [piece for piece in node.values if isinstance(piece, ast.Constant)]
+            if len(pieces) == len(node.values):
+                return ("str", "".join(str(piece.value) for piece in pieces))
+            return None
+        if isinstance(node, (ast.Tuple, ast.List)):
+            return ("tuple", tuple(recur(element) for element in node.elts))
+        if (
+            isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.SetComp))
+            and len(node.generators) == 1
+            and isinstance(node.generators[0].target, ast.Name)
+        ):
+            element = {
+                **local,
+                node.generators[0].target.id: ast.Starred(
+                    value=node.generators[0].iter
+                ),
+            }
+            return (
+                "tuple",
+                (self.value(node.elt, module, bindings, element, klass, depth + 1),),
+            )
+        if isinstance(node, ast.Starred):
+            items = recur(node.value)
+            return (
+                ("alts", items[1])
+                if items is not None and items[0] == "tuple"
+                else None
+            )
+        if isinstance(node, ast.Call):
+            return self.call_value(node, recur)
+        return None
+
+    def name_value(
+        self,
+        name: str,
+        module: _CensusModule,
+        bindings: Mapping[str, Any],
+        local: Mapping[str, ast.expr],
+        klass: ast.ClassDef | None,
+        depth: int,
+    ) -> Any:
+        if name in bindings:
+            return bindings[name]
+        if name in local:
+            return self.value(local[name], module, bindings, {}, klass, depth + 1)
+        if name in module.live_roots:
+            return ("live", ())
+        if name in module.constants:
+            return self.value(module.constants[name], module, {}, {}, None, depth + 1)
+        if name in module.members:
+            other_name, attribute = module.members[name]
+            other = self.module(other_name)
+            if other is not None and attribute in other.live_roots:
+                return ("live", ())
+            if other is not None and attribute in other.constants:
+                return self.value(
+                    other.constants[attribute], other, {}, {}, None, depth + 1
+                )
+        return None
+
+    @staticmethod
+    def call_value(node: ast.Call, recur: Callable[[ast.AST], Any]) -> Any:
+        callee = _census_dotted(node.func)
+        if callee in {"str", "os.fspath"} and node.args:
+            return recur(node.args[0])
+        if callee in {"Path.cwd", "pathlib.Path.cwd", "os.getcwd"} and not node.args:
+            return ("live", ())
+        if callee in {"Path", "pathlib.Path"} and len(node.args) == 1:
+            inner = recur(node.args[0])
+            if inner is not None and inner[0] == "str" and not inner[1].startswith("/"):
+                parts = inner[1].split("/")
+                return ("live", tuple(p for p in parts if p not in {"", "."}))
+            return inner
+        if isinstance(node.func, ast.Attribute) and node.func.attr in {
+            "resolve",
+            "absolute",
+        }:
+            return recur(node.func.value)
+        return None
+
+    def lineage(
+        self, module: _CensusModule, klass: ast.ClassDef
+    ) -> Iterator[tuple[_CensusModule, ast.ClassDef]]:
+        seen: set[tuple[str, str]] = set()
+        pending = [(module, klass)]
+        while pending:
+            owner, current = pending.pop(0)
+            if (owner.name, current.name) in seen:
+                continue
+            seen.add((owner.name, current.name))
+            yield owner, current
+            for base in current.bases:
+                name = _census_dotted(base)
+                if name in owner.classes:
+                    pending.append((owner, owner.classes[name]))
+                elif name in owner.members:
+                    other = self.module(owner.members[name][0])
+                    if other is not None and owner.members[name][1] in other.classes:
+                        pending.append((other, other.classes[owner.members[name][1]]))
+
+    def attribute(
+        self, module: _CensusModule, klass: ast.ClassDef, name: str
+    ) -> tuple[_CensusModule, ast.ClassDef, ast.expr] | None:
+        for owner, current in self.lineage(module, klass):
+            for member in current.body:
+                if isinstance(member, ast.Assign) and any(
+                    isinstance(target, ast.Name) and target.id == name
+                    for target in member.targets
+                ):
+                    return owner, current, member.value
+        return None
+
+    def method(
+        self, module: _CensusModule, klass: ast.ClassDef, name: str
+    ) -> tuple[_CensusModule, ast.FunctionDef, ast.ClassDef | None] | None:
+        for owner, current in self.lineage(module, klass):
+            for member in current.body:
+                if isinstance(member, ast.FunctionDef) and member.name == name:
+                    return owner, member, current
+        return None
+
+    def resolve(
+        self,
+        func: ast.expr,
+        module: _CensusModule,
+        klass: ast.ClassDef | None,
+        mocked: frozenset[str],
+    ) -> tuple[_CensusModule, ast.FunctionDef, ast.ClassDef | None] | None:
+        if isinstance(func, ast.Name) and func.id not in mocked:
+            if func.id in module.functions:
+                return module, module.functions[func.id], None
+            if func.id in module.members:
+                other = self.module(module.members[func.id][0])
+                attribute = module.members[func.id][1]
+                if other is not None and attribute in other.functions:
+                    return other, other.functions[attribute], None
+        elif (
+            isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and func.attr not in mocked
+        ):
+            head = func.value.id
+            if head in {"self", "cls"} and klass is not None:
+                return self.method(module, klass, func.attr)
+            if head in module.classes:
+                return self.method(module, module.classes[head], func.attr)
+            if head in module.modules:
+                other = self.module(module.modules[head])
+                if other is not None and func.attr in other.functions:
+                    return other, other.functions[func.attr], None
+        return None
+
+    def bind(
+        self,
+        function: ast.FunctionDef,
+        call: ast.Call,
+        caller: tuple[
+            _CensusModule,
+            Mapping[str, Any],
+            Mapping[str, ast.expr],
+            ast.ClassDef | None,
+        ],
+        target: _CensusModule,
+    ) -> dict[str, Any]:
+        arguments = function.args
+        positional = [
+            argument.arg for argument in (*arguments.posonlyargs, *arguments.args)
+        ]
+        if positional and positional[0] in {"self", "cls"}:
+            positional = positional[1:]
+        values = [
+            self.value(argument, *caller)
+            for argument in call.args
+            if not isinstance(argument, ast.Starred)
+        ]
+        bound: dict[str, Any] = dict(zip(positional, values, strict=False))
+        if arguments.vararg is not None:
+            bound[arguments.vararg.arg] = ("tuple", tuple(values[len(positional) :]))
+        for keyword in call.keywords:
+            if keyword.arg is not None:
+                bound[keyword.arg] = self.value(keyword.value, *caller)
+        defaults = dict(
+            zip(
+                positional[len(positional) - len(arguments.defaults) :],
+                arguments.defaults,
+                strict=True,
+            )
+        )
+        defaults.update(
+            (keyword.arg, default)
+            for keyword, default in zip(
+                arguments.kwonlyargs, arguments.kw_defaults, strict=True
+            )
+            if default is not None
+        )
+        for name, default in defaults.items():
+            bound.setdefault(name, self.value(default, target, {}, {}, None))
+        for name in (*positional, *(argument.arg for argument in arguments.kwonlyargs)):
+            bound.setdefault(name, None)
+        return {name: _census_relevant(value) for name, value in bound.items()}
+
+    def plan(
+        self, function: ast.FunctionDef, toolkit: bool
+    ) -> tuple[dict[str, ast.expr], list[ast.Call], list[ast.expr]]:
+        cached = self.plans.get(id(function))
+        if cached is None:
+            local: dict[str, ast.expr] = {}
+            calls: list[ast.Call] = []
+            paths: list[ast.expr] = []
+            for node in ast.walk(function):
+                if (
+                    isinstance(node, ast.Assign)
+                    and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name)
+                ):
+                    local[node.targets[0].id] = node.value
+                elif isinstance(node, (ast.For, ast.comprehension)) and isinstance(
+                    node.target, ast.Name
+                ):
+                    local[node.target.id] = ast.Starred(value=node.iter)
+                elif isinstance(node, ast.Call):
+                    calls.append(node)
+                elif not toolkit and isinstance(node, (ast.BinOp, ast.Attribute)):
+                    paths.append(node)
+            cached = self.plans[id(function)] = (local, calls, paths)
+        return cached
+
+    def reads(
+        self,
+        module: _CensusModule,
+        function: ast.FunctionDef,
+        klass: ast.ClassDef | None,
+        bindings: Mapping[str, Any],
+        mocked: frozenset[str],
+    ) -> frozenset[tuple[str, str]]:
+        key = (module.name, function.lineno, tuple(sorted(bindings.items())), mocked)
+        if key in self.memo or key in self.active:
+            return self.memo.get(key, frozenset())
+        self.active.add(key)
+        planned, calls, paths = self.plan(function, module.toolkit)
+        local = {name: value for name, value in planned.items() if name not in bindings}
+        caller = (module, bindings, local, klass)
+        found: set[tuple[str, str]] = set()
+        for call in calls:
+            found.update(self.call_reads(call, caller, mocked))
+        for node in paths:
+            path = self.value(node, *caller)
+            if (
+                path is not None
+                and path[0] == "live"
+                and path[1]
+                and None not in path[1]
+                and _census_report_name(path[1][-1])
+                and _census_relation(path[1]) is True
+            ):
+                found.add(("direct", "/".join(path[1])))
+        self.active.discard(key)
+        self.memo[key] = frozenset(found)
+        return self.memo[key]
+
+    def call_reads(
+        self,
+        node: ast.Call,
+        caller: tuple[
+            _CensusModule,
+            Mapping[str, Any],
+            Mapping[str, ast.expr],
+            ast.ClassDef | None,
+        ],
+        mocked: frozenset[str],
+    ) -> set[tuple[str, str]]:
+        module = caller[0]
+        found: set[tuple[str, str]] = set()
+        if node.args and isinstance(node.args[0], (ast.List, ast.Tuple)):
+            argv: list[Any] = []
+            for element in node.args[0].elts:
+                if isinstance(element, ast.Starred):
+                    items = self.value(element.value, *caller)
+                    argv.extend(
+                        items[1]
+                        if items is not None and items[0] == "tuple"
+                        else [None]
+                    )
+                else:
+                    argv.append(self.value(element, *caller))
+            keywords = {
+                keyword.arg: self.value(keyword.value, *caller)
+                for keyword in node.keywords
+                if keyword.arg is not None
+            }
+            found.update(_census_git_listing(argv, keywords))
+            found.update(_census_toolkit_script(argv))
+        callee = _census_dotted(node.func)
+        if isinstance(node.func, ast.Attribute) and node.func.attr in {
+            "glob",
+            "rglob",
+            "iterdir",
+        }:
+            receiver = self.value(node.func.value, *caller)
+            pattern = self.value(node.args[0], *caller) if node.args else ("str", "*")
+            texts = [
+                option[1] if option is not None and option[0] == "str" else None
+                for option in _census_options(pattern)
+            ]
+            if node.func.attr == "rglob":
+                texts = [None if text is None else f"**/{text}" for text in texts]
+            if any(
+                directory is not None
+                and directory[0] == "live"
+                and _census_listing_reaches_a_report(directory[1], text)
+                for directory in _census_options(receiver)
+                for text in texts
+            ):
+                found.add(("pattern", ast.unparse(node)))
+        elif (
+            callee in {"os.listdir", "os.scandir", "os.walk", "glob.glob"} and node.args
+        ):
+            directory = self.value(node.args[0], *caller)
+            if (
+                directory is not None
+                and directory[0] == "live"
+                and _census_listing_reaches_a_report(directory[1], "*")
+            ):
+                found.add(("pattern", ast.unparse(node)))
+        resolved = self.resolve(node.func, module, caller[3], mocked)
+        if resolved is None:
+            return found
+        target, function, klass = resolved
+        if f"{target.name}.{function.name}" in CENSUS_REPORTLESS_HELPERS:
+            return found
+        handed = [*node.args, *(keyword.value for keyword in node.keywords)]
+        if (
+            target.toolkit
+            and not module.toolkit
+            and not any(
+                (argument := self.value(child, *caller)) is not None
+                and argument[0] == "live"
+                for child in handed
+            )
+        ):
+            return found
+        inner = self.reads(
+            target, function, klass, self.bind(function, node, caller, target), mocked
+        )
+        if target.toolkit and not module.toolkit:
+            found.update(
+                ("live-root-reader", f"{callee}: {detail}") for _shape, detail in inner
+            )
+        else:
+            found.update(inner)
+        return found
+
+    def tests(
+        self, module_name: str
+    ) -> Iterator[tuple[str, ast.ClassDef, ast.FunctionDef]]:
+        module = self.module(module_name)
+        if module is None:
+            return
+        for klass in module.classes.values():
+            for member in klass.body:
+                if isinstance(member, ast.FunctionDef) and member.name.startswith(
+                    "test"
+                ):
+                    path = module_name.replace(".", "/")
+                    yield f"{path}.py::{klass.name}.{member.name}", klass, member
+
+    def test_reads(
+        self, module_name: str, klass: ast.ClassDef, method: ast.FunctionDef
+    ) -> frozenset[tuple[str, str]]:
+        module = self.module(module_name)
+        assert module is not None
+        _local, calls, _paths = self.plan(method, False)
+        return self.reads(module, method, klass, {}, _census_mocked(calls))
+
+
+def _census_mocked(calls: list[ast.Call]) -> frozenset[str]:
+    """Names a test patches: a read through them is the fixture's, never live."""
+    names: set[str] = set()
+    for call in calls:
+        callee = _census_dotted(call.func)
+        if callee in {"patch", "mock.patch", "unittest.mock.patch"} and call.args:
+            target = call.args[0]
+            if isinstance(target, ast.BinOp):
+                target = target.right
+            if isinstance(target, ast.Constant) and isinstance(target.value, str):
+                names.add(target.value.rsplit(".", 1)[-1])
+        elif callee in {"patch.object", "mock.patch.object"} and len(call.args) > 1:
+            attribute = call.args[1]
+            if isinstance(attribute, ast.Constant) and isinstance(attribute.value, str):
+                names.add(attribute.value)
+    return frozenset(names)
+
+
+def _census_git_listing(
+    argv: list[Any], keywords: Mapping[str, Any]
+) -> set[tuple[str, str]]:
+    if not argv or argv[0] != ("str", "git"):
+        return set()
+    words = [
+        item[1] if item is not None and item[0] == "str" else None for item in argv
+    ]
+    if "-C" in words:
+        index = words.index("-C")
+        target = argv[index + 1] if index + 1 < len(argv) else None
+        live = target == ("live", ())
+    else:
+        live = "cwd" not in keywords or keywords["cwd"] == ("live", ())
+    command = next((word for word in words[1:] if word in CENSUS_GIT_LISTINGS), None)
+    if not live or command is None:
+        return set()
+    if command in {"ls-tree", "diff", "diff-tree"} and any(
+        word and CENSUS_PINNED_REVISION.fullmatch(word) for word in words
+    ):
+        return set()
+    if "--" in words:
+        specs = argv[words.index("--") + 1 :]
+    elif command == "ls-files":
+        specs = [
+            item
+            for item in argv[words.index("ls-files") + 1 :]
+            if not (item is not None and item[0] == "str" and item[1].startswith("-"))
+        ]
+    else:
+        specs = []
+    flat = [option for spec in specs for option in _census_options(spec)]
+    if flat and all(
+        spec is not None
+        and spec[0] == "str"
+        and not _census_pathspec_reaches_a_report(spec[1])
+        for spec in flat
+    ):
+        return set()
+    shown = " ".join(
+        spec[1] if spec is not None and spec[0] == "str" else "?" for spec in flat
+    )
+    return {("pattern", f"git {command} -- {shown or '<whole tree>'}")}
+
+
+def _census_toolkit_script(argv: list[Any]) -> set[tuple[str, str]]:
+    scripts = [
+        "/".join(item[1])
+        for item in argv
+        if item is not None
+        and item[0] == "live"
+        and item[1]
+        and None not in item[1]
+        and item[1][0] in {"tools", "references"}
+        and item[1][-1].endswith(".py")
+    ]
+    if scripts and ("live", ()) in argv:
+        return {("live-root-reader", f"{scripts[0]} started with the live root")}
+    return set()
+
+
+def report_role_gate_modules() -> dict[str, str]:
+    """`tests.<module>` → gate, for every reader both report roles' staged gates run.
+
+    Keyed by gate value: the dispatcher loads the guard a second time, so its `GateId`
+    members are not the planner's.
+    """
+    from tools import lifecycle_gate_dispatch as dispatch
+
+    planner = evidence._staged_gate_planner()
+    selected = set.intersection(
+        *(
+            {gate.value for gate in planner._ROLE_GATES[planner.StagedRole(role)]}
+            for role in CENSUS_REPORT_ROLES
+        )
+    )
+    return {
+        part: gate.value
+        for gate, command in dispatch.GATE_COMMANDS.items()
+        if gate.value in selected
+        for part in command.argv
+        if part.startswith("tests.")
+    }
+
+
+def receipt_role_census(
+    census: ReportReadCensus,
+    modules: Sequence[str],
+    gate_modules: Mapping[str, str],
+) -> dict[str, tuple[str, frozenset[tuple[str, str]]]]:
+    """`test id` → (classification, reads) for every test reading report paths."""
+    classified: dict[str, tuple[str, frozenset[tuple[str, str]]]] = {}
+    for name in modules:
+        for test, klass, method in census.tests(name):
+            reads = census.test_reads(name, klass, method)
+            if not reads:
+                continue
+            scopes = _census_declared_scopes(method)
+            if scopes is None:
+                scopes = _census_declared_scopes(klass)
+            staged = scopes is None or bool(
+                {"staged-artifact", "corpus-sweep"} & set(scopes)
+            )
+            reason = RECEIPT_ROLE_EXEMPTIONS.get(
+                test, RECEIPT_ROLE_EXEMPTIONS.get(test.rsplit(".", 1)[0])
+            )
+            if name in gate_modules and staged:
+                verdict = f"staged in {gate_modules[name]}"
+            elif all(shape == "direct" for shape, _detail in reads):
+                verdict = "fixed committed path"
+            elif reason is not None:
+                verdict = f"exempt: {reason}"
+            else:
+                verdict = "unclassified"
+            classified[test] = (verdict, reads)
+    return classified
+
+
+class ReceiptRoleCensusTests(unittest.TestCase):
+    """OP-01: the census over every discovered module, its pin and its negative control.
+
+    The census itself runs once for the class; each test reads its classification.
+    """
+
+    census: ClassVar[ReportReadCensus]
+    modules: ClassVar[list[str]]
+    gate_modules: ClassVar[dict[str, str]]
+    classified: ClassVar[dict[str, tuple[str, frozenset[tuple[str, str]]]]]
+
+    PLANTED = (
+        "import subprocess\n"
+        "import unittest\n"
+        "from tests.contract_support import ROOT, tracked_records\n"
+        "from tests.support import load_guard\n"
+        "from tests.test_report_content_contract import tracked_report_corpus\n"
+        "GUARD = load_guard('planted')\n"
+        "\n"
+        "\n"
+        "def local_corpus():\n"
+        "    from tests.test_report_content_contract import tracked_report_corpus as c\n"
+        "    return c('a3cf542')\n"
+        "\n"
+        "\n"
+        "class PlantedTests(unittest.TestCase):\n"
+        "    {scope}\n"
+        "    def test_planted(self) -> None:\n"
+        "        self.assertFalse({reader})\n"
+    )
+    PLANTED_READERS = {
+        "a glob over a lifecycle root": (
+            "sorted((ROOT / 'docs' / 'impl-guides').glob('*-impl-report-*.md'))"
+        ),
+        "a tracked-path pattern": "tracked_records('docs/impl-guides/*.md')",
+        "a report-corpus helper": "tracked_report_corpus('a3cf542')",
+        "a report-corpus helper imported inside a function": "local_corpus()",
+        "a lifecycle reader handed the live root": "GUARD.analyze(ROOT)",
+        "a git listing of a lifecycle root": (
+            "subprocess.run(['git', '-C', str(ROOT), 'ls-files', '--', "
+            "'docs/impl-guides'], check=False)"
+        ),
+    }
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from tools.concurrent_test_run import discover_modules
+
+        cls.modules = discover_modules(ROOT)
+        cls.gate_modules = report_role_gate_modules()
+        cls.census = ReportReadCensus()
+        cls.classified = receipt_role_census(cls.census, cls.modules, cls.gate_modules)
+
+    def planted(self, index: int, reader: str, *, scope: str, gate: str | None) -> str:
+        """One planted module's classification, through the census the pin reads."""
+        name = f"tests.test_planted_report_reader_{index}"
+        self.census.sources[name] = self.PLANTED.format(scope=scope, reader=reader)
+        gates = {**self.gate_modules, **({name: gate} if gate else {})}
+        found = receipt_role_census(self.census, [name], gates)
+        test = f"tests/test_planted_report_reader_{index}.py::PlantedTests.test_planted"
+        self.assertEqual({test}, set(found), found)
+        return found[test][0]
+
+    def test_every_live_report_reader_runs_staged_or_names_why_it_cannot_move(
+        self,
+    ) -> None:
+        self.assertGreaterEqual(len(self.modules), 100)
+        self.assertEqual(
+            [],
+            sorted(
+                test
+                for test, (verdict, _reads) in self.classified.items()
+                if verdict == "unclassified"
+            ),
+        )
+        exempted = [
+            test
+            for test, (verdict, _reads) in self.classified.items()
+            if verdict.startswith("exempt: ")
+        ]
+        # A recorded exemption no reader still needs is stale, never silently kept.
+        self.assertEqual(
+            [],
+            sorted(
+                key
+                for key in RECEIPT_ROLE_EXEMPTIONS
+                if not any(
+                    test == key or test.startswith(f"{key}.") for test in exempted
+                )
+            ),
+        )
+        # A staged sweep a reason names exists and runs in a report-role gate.
+        staged = {
+            test.rsplit(".", 1)[-1]
+            for test, (verdict, _reads) in self.classified.items()
+            if verdict.startswith("staged in ")
+        }
+        self.assertEqual(
+            [],
+            sorted(
+                name
+                for reason in RECEIPT_ROLE_EXEMPTIONS.values()
+                for name in re.findall(r"`(?:[\w.]+\.)?(test_\w+)`", reason)
+                if name not in staged
+            ),
+        )
+
+    def test_a_reportless_helper_returns_no_report_name(self) -> None:
+        """The premise the census skips `tracked_guide_additions` on, read by Git."""
+        from tests.test_runtime_execution_contract import tracked_guide_additions
+
+        guide = "docs/impl-guides/x-impl-guide-20261013-1200.md"
+        report = (
+            "docs/impl-guides/x-impl-guide-20261013-1200-impl-report-20261013-1300.md"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for argv in (
+                ["init", "-q"],
+                ["config", "user.email", "fixture@example.invalid"],
+                ["config", "user.name", "fixture"],
+            ):
+                evidence.git(root, *argv)
+            for path in (guide, report):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text("# fixture\n")
+            evidence.git(root, "add", "-A")
+            evidence.git(root, "commit", "-qm", "both")
+            additions = tracked_guide_additions(root)
+        self.assertEqual({guide}, set(additions or {}))
+
+    def test_the_census_classifies_each_known_reader_and_exemption_by_name(
+        self,
+    ) -> None:
+        staged = "staged in markdown-"
+        expected = {
+            "tests/test_report_content_contract_2.py::LiveWaveGateFieldTests."
+            "test_the_live_post_rule_reports_fit_their_per_report_ceiling": f"{staged}report-reader",
+            "tests/test_goal_loop_contract.py::GoalConditionLengthContractTests."
+            "test_lcr_successor_run_plan_has_one_activated_direct_driver_package": f"{staged}goal-reader",
+            "tests/test_falsifiable_card_contract.py::ExecutableReadHowTests."
+            "test_every_committed_command_shaped_reading_parses": f"{staged}falsifiability-reader",
+            "tests/test_finding_guard.py::FindingGuardTests."
+            "test_both_parsers_read_every_tracked_document_identically": f"{staged}finding-reader",
+            "tests/test_report_content_contract.py::ChainHeadInImplementationReportsTests."
+            "test_no_post_rule_report_violates_the_chain_head_rule": f"{staged}report-reader",
+            "tests/test_falsifiable_card_contract.py::NonExecutingReadingTests."
+            "test_the_round_12_cells_are_the_fixtures": "fixed committed path",
+            "tests/test_report_content_contract.py::ChainHeadInImplementationReportsTests."
+            "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing": "exempt: "
+            + RECEIPT_ROLE_EXEMPTIONS[
+                "tests/test_report_content_contract.py::ChainHeadInImplementationReportsTests"
+            ],
+            "tests/test_wave_driver.py::RenderedGuideHeadingsTests."
+            "test_the_newest_stamped_guide_carries_distinct_card_headings": "exempt: "
+            + RECEIPT_ROLE_EXEMPTIONS[
+                "tests/test_wave_driver.py::RenderedGuideHeadingsTests."
+                "test_the_newest_stamped_guide_carries_distinct_card_headings"
+            ],
+        }
+        for test, verdict in expected.items():
+            with self.subTest(test=test):
+                self.assertEqual(verdict, self.classified[test][0][: len(verdict)])
+        # The readers OP-01 moved or narrowed read no report path from where they were.
+        for test in (
+            "tests/test_worker_terminal_record.py::LiveWaveGateFieldTests."
+            "test_the_live_post_rule_reports_fit_their_per_report_ceiling",
+            "tests/test_falsifiable_card_contract.py::ControlKeyScopeTests."
+            "test_every_post_rule_guide_is_swept_and_clean",
+            "tests/test_falsifiable_card_contract.py::PinnedLiteralKeyTests."
+            "test_every_post_rule_guide_is_swept_and_clean",
+            "tests/test_worker_terminal_record.py::LiveWaveGateFieldTests."
+            "test_a_staged_new_report_without_the_field_is_refused",
+        ):
+            with self.subTest(test=test):
+                self.assertNotIn(test, self.classified)
+
+    def test_a_planted_whole_tree_report_reader_outside_the_report_gates_reddens_the_pin(
+        self,
+    ) -> None:
+        whole = "@gate_scope(WHOLE_TREE_SCOPE)"
+        for index, (shape, reader) in enumerate(self.PLANTED_READERS.items()):
+            with self.subTest(shape=shape, where="a module no gate runs"):
+                self.assertEqual(
+                    "unclassified", self.planted(index, reader, scope="", gate=None)
+                )
+        reader = self.PLANTED_READERS["a report-corpus helper"]
+        gate = "markdown-report-reader"
+        # Inside a report-role gate, declared `whole-tree`, it still reddens; declared a
+        # corpus-sweep, it runs staged — the control that the pin can also pass.
+        self.assertEqual(
+            "unclassified", self.planted(90, reader, scope=whole, gate=gate)
+        )
+        self.assertEqual(
+            f"staged in {gate}",
+            self.planted(
+                91, reader, scope="@gate_scope(CORPUS_SWEEP_SCOPE)", gate=gate
+            ),
+        )
+        # A guide-only pathspec and a fixture root read no report.
+        quiet = {
+            "a guide-name pathspec": (
+                "tracked_records('docs/impl-guides/*-impl-guide-"
+                "[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9].md')"
+            ),
+            "a fixture root": (
+                "sorted((self.root / 'docs' / 'impl-guides').glob('*.md'))"
+            ),
+        }
+        for offset, (shape, quiet_reader) in enumerate(quiet.items(), start=92):
+            with self.subTest(shape=shape):
+                name = f"tests.test_planted_report_reader_{offset}"
+                self.census.sources[name] = self.PLANTED.format(
+                    scope="", reader=quiet_reader
+                )
+                self.assertEqual(
+                    {}, receipt_role_census(self.census, [name], self.gate_modules)
+                )
+
+    def test_this_repository_s_boundary_declares_exactly_the_report_roles(self) -> None:
+        head = evidence.git(ROOT, "rev-parse", "HEAD").decode().strip()
+        declared = evidence.full_gate_boundary(ROOT, evidence.tree(ROOT, head))
+        self.assertEqual((True, None), (declared["declared"], declared["error"]))
+        self.assertEqual(list(CENSUS_REPORT_ROLES), declared["receipt_roles"])
+        self.assertEqual([], declared["unread"])
 
 
 FULL_GATE_REPORT = "docs/impl-guides/x-impl-report-20260925-1200.md"
@@ -4799,6 +6346,210 @@ class FullGateIdentityReuseTests(GateRunFixture, unittest.TestCase):
         ):
             evidence.full_gate_reuse(self.root, self.measured, gate="full regression")
         self.assertEqual(1, self.gate_runs())
+
+
+class GateEnvironmentHandoverTests(GateRunFixture, unittest.TestCase):
+    """OP-02: the run's selector values travel beside its log, and reuse adopts them.
+
+    The record keeps each selector only as a digest, so a verifier whose own PATH
+    differs could never match it; `gate-run` therefore writes the values, and
+    `gate-reuse --environment` re-probes under them once each re-derives its digest.
+    """
+
+    def setUp(self) -> None:
+        self.build_gate_fixture()
+        self.log = self.next_log()
+        self.values = self.log.with_name(self.log.name + ".environment.json")
+        with patch.dict(os.environ, {"FIXTURE_SELECTOR": "clear-xyz"}):
+            status, output, error = self.run_gate(
+                "--env", "FIXTURE_SELECTOR", log=self.log
+            )
+        self.assertEqual((0, ""), (status, error))
+        self.record = json.loads(output)
+        self.head = self.publish(full_gate_section(self.record))
+
+    def reuse(self, *extra: str) -> tuple[int, dict, str]:
+        status, output, error = self.reuse_cli(
+            "--measured",
+            self.measured,
+            "--head",
+            self.head,
+            "--implementation-report",
+            FULL_GATE_REPORT,
+            "--gate",
+            "full regression",
+            "--command",
+            "sh check.sh",
+            *extra,
+        )
+        return status, json.loads(output) if output else {}, error
+
+    def test_gate_run_writes_every_recorded_selector_value_beside_its_log(
+        self,
+    ) -> None:
+        self.assertEqual(set(evidence.FULL_GATE_RUN_KEYS), set(self.record))
+        data = json.loads(self.values.read_text(encoding="ascii"))
+        self.assertEqual({"schema", "measured", "environment"}, set(data))
+        self.assertEqual("full-gate-environment-v1", data["schema"])
+        self.assertEqual(self.record["measured"], data["measured"])
+        self.assertEqual(set(self.record["environment"]), set(data["environment"]))
+        self.assertEqual("clear-xyz", data["environment"]["FIXTURE_SELECTOR"])
+        self.assertIsNone(data["environment"]["TZ"])
+        for name, value in data["environment"].items():
+            with self.subTest(selector=name):
+                digest = (
+                    None
+                    if value is None
+                    else "sha256:"
+                    + hashlib.sha256(
+                        value.encode("utf-8", "surrogateescape")
+                    ).hexdigest()
+                )
+                self.assertEqual(self.record["environment"][name], digest)
+        self.assertFalse(self.values.resolve().is_relative_to(self.root.resolve()))
+
+    def test_gate_reuse_under_the_recorded_environment_admits_a_run_from_a_process_with_another_path(
+        self,
+    ) -> None:
+        with patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+            refused = self.reuse()
+            status, result, error = self.reuse("--environment", str(self.values))
+        self.assertEqual(1, refused[0])
+        self.assertIn(
+            "environment selector PATH differs from the recorded run "
+            "(recorded set, now set)",
+            refused[1]["reasons"],
+        )
+        self.assertEqual((0, ""), (status, error))
+        self.assertTrue(result["reusable"])
+        self.assertEqual("full-gate-reuse-v3", result["schema"])
+        self.assertEqual(str(self.values), result["identity"]["environment"])
+        self.assertEqual([], result["identity"]["mismatches"])
+        self.assertEqual(1, self.gate_runs())
+
+    def test_a_changed_executable_under_the_recorded_values_still_refuses(
+        self,
+    ) -> None:
+        self.tool.write_text("#!/bin/sh\nexit 1\n")
+        status, result, _ = self.reuse("--environment", str(self.values))
+        self.assertEqual(1, status)
+        self.assertFalse(result["reusable"])
+        self.assertTrue(
+            any(
+                reason.startswith("executable fixture-tool: sha256")
+                for reason in result["reasons"]
+            ),
+            result["reasons"],
+        )
+
+    def test_a_selector_unset_in_the_run_stays_unset_in_the_re_probe(self) -> None:
+        with patch.dict(os.environ, {"TZ": "Pacific/Drift-value"}):
+            refused = self.reuse()
+            status, result, _ = self.reuse("--environment", str(self.values))
+        self.assertIn(
+            "environment selector TZ differs from the recorded run "
+            "(recorded unset, now set)",
+            refused[1]["reasons"],
+        )
+        self.assertEqual(0, status, result.get("reasons"))
+        self.assertNotIn("Pacific/Drift-value", json.dumps(result))
+
+    def test_the_file_is_checked_against_the_record_before_any_re_probe(
+        self,
+    ) -> None:
+        good = json.loads(self.values.read_text(encoding="ascii"))
+        selectors = good["environment"]
+        cases: dict[str, tuple[object, str]] = {
+            "another schema": (
+                {**good, "schema": "full-gate-environment-v2"},
+                "schema must be full-gate-environment-v1",
+            ),
+            "another measured commit": (
+                {**good, "measured": "f" * 40},
+                f"measures {'f' * 40!r}, not the reused run's {self.measured}",
+            ),
+            "an extra selector": (
+                {**good, "environment": {**selectors, "EXTRA_SELECTOR": "x"}},
+                "names EXTRA_SELECTOR, a selector the run did not record",
+            ),
+            "a missing selector": (
+                {
+                    **good,
+                    "environment": {
+                        name: value
+                        for name, value in selectors.items()
+                        if name != "FIXTURE_SELECTOR"
+                    },
+                },
+                "omits FIXTURE_SELECTOR, a selector the run recorded",
+            ),
+            "a value that is not the recorded one": (
+                {**good, "environment": {**selectors, "FIXTURE_SELECTOR": "other"}},
+                "FIXTURE_SELECTOR does not re-derive the recorded digest",
+            ),
+            "a set value for an unset selector": (
+                {**good, "environment": {**selectors, "TZ": "UTC"}},
+                "TZ does not re-derive the recorded digest",
+            ),
+            "a value that is not a string": (
+                {**good, "environment": {**selectors, "FIXTURE_SELECTOR": 7}},
+                "FIXTURE_SELECTOR must be a string or null",
+            ),
+            "an extra key": (
+                {**good, "values": {}},
+                "must be an object of exactly schema, measured and environment",
+            ),
+            "not JSON": ("{not json", "cannot be read"),
+        }
+        probes = self.runs(self.python_counter)
+        for index, (label, (content, message)) in enumerate(cases.items()):
+            with self.subTest(case=label):
+                path = self.outside / f"case-{index}.environment.json"
+                path.write_text(
+                    content if isinstance(content, str) else json.dumps(content)
+                )
+                status, result, _ = self.reuse("--environment", str(path))
+                self.assertEqual(1, status)
+                self.assertFalse(result["reusable"])
+                self.assertTrue(
+                    any(message in reason for reason in result["reasons"]),
+                    result["reasons"],
+                )
+                self.assertEqual([], result["identity"]["mismatches"])
+        missing = self.outside / "missing.environment.json"
+        status, result, _ = self.reuse("--environment", str(missing))
+        self.assertEqual(1, status)
+        self.assertTrue(any("cannot be read" in reason for reason in result["reasons"]))
+        # No interpreter answered an identity probe for any refused file.
+        self.assertEqual(probes, self.runs(self.python_counter))
+
+    def test_the_environment_needs_the_identity_flags(self) -> None:
+        status, output, error = self.reuse_cli(
+            "--measured", self.measured, "--environment", str(self.values)
+        )
+        self.assertEqual((1, ""), (status, output))
+        self.assertIn(
+            "round evidence blocked: gate-reuse --environment needs "
+            "--implementation-report, --gate and --command",
+            error,
+        )
+
+    def test_an_existing_environment_file_refuses_before_the_gate_runs(
+        self,
+    ) -> None:
+        log = self.next_log()
+        values = log.with_name(log.name + ".environment.json")
+        values.write_text("{}\n")
+        status, output, error = self.run_gate(log=log)
+        self.assertEqual((1, ""), (status, output))
+        self.assertIn(f"environment file {values} already exists", error)
+        self.assertEqual(1, self.gate_runs())
+        self.assertFalse(log.exists())
+        secret = self.next_log()
+        status, _, error = self.run_gate("--env", "GITHUB_TOKEN", log=secret)
+        self.assertEqual(1, status)
+        self.assertIn("looks secret", error)
+        self.assertFalse(secret.with_name(secret.name + ".environment.json").exists())
 
 
 class FullGateBlockSweepTests(GateRunFixture, unittest.TestCase):

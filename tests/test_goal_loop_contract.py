@@ -463,6 +463,45 @@ def _require_unique_active_migration_successors(
     return successors_by_predecessor
 
 
+MIGRATION_PREDECESSOR_MARKER = "**Migration predecessor:**"
+
+
+def goal_sweep_corpus(staged: frozenset[str] | None) -> dict[str, str]:
+    """The `docs/impl-guides/*.md` texts the successor sweep judges, by path.
+
+    Whole with no staged subject; narrowed to the pinned LCR roots plus every
+    staged `docs/impl-guides/*.md` path otherwise (see the IMPL-6 note where the
+    sweep calls this).
+    """
+    if staged is None:
+        candidate_paths = sorted((ROOT / "docs" / "impl-guides").glob("*.md"))
+    else:
+        required = set(LCR_LEGACY_PACKAGE_PATHS.values()) | set(
+            LCR_SUCCESSOR_PACKAGE_PATHS.values()
+        )
+        wanted = {
+            record
+            for record in staged
+            if record.startswith("docs/impl-guides/") and record.endswith(".md")
+        } | required
+        candidate_paths = sorted(
+            ROOT / record for record in wanted if (ROOT / record).is_file()
+        )
+    return {
+        path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
+        for path in candidate_paths
+    }
+
+
+def migration_verdict(artifacts: Mapping[str, str]) -> str:
+    """The successor reader's verdict over `artifacts`: `admitted`, or its refusal."""
+    try:
+        _require_unique_active_migration_successors(artifacts)
+    except GoalPackageResolutionBlocked as refusal:
+        return str(refusal)
+    return "admitted"
+
+
 def _goal_package_labels(surface: str) -> dict[str, str]:
     labels = dict(GOAL_PACKAGE_LABELS)
     if surface in {"guide", "first guide", "current guide"}:
@@ -1663,29 +1702,12 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         # predecessor:**" row conflicted with one of the pinned predecessors
         # below, `_require_unique_active_migration_successors` would raise here,
         # unguarded, exactly as it does today over the full corpus.
-        staged = staged_subject_paths()
-        if staged is None:
-            candidate_paths = sorted((ROOT / "docs" / "impl-guides").glob("*.md"))
-        else:
-            required = set(LCR_LEGACY_PACKAGE_PATHS.values()) | set(
-                LCR_SUCCESSOR_PACKAGE_PATHS.values()
-            )
-            wanted = {
-                record
-                for record in staged
-                if record.startswith("docs/impl-guides/") and record.endswith(".md")
-            } | required
-            candidate_paths = sorted(
-                ROOT / record for record in wanted if (ROOT / record).is_file()
-            )
-        all_impl_guide_artifacts: dict[str, str] = {}
-        migration_artifacts: dict[str, str] = {}
-        for path in candidate_paths:
-            markdown = path.read_text(encoding="utf-8")
-            relative_path = path.relative_to(ROOT).as_posix()
-            all_impl_guide_artifacts[relative_path] = markdown
-            if "**Migration predecessor:**" in markdown:
-                migration_artifacts[relative_path] = markdown
+        all_impl_guide_artifacts = goal_sweep_corpus(staged_subject_paths())
+        migration_artifacts = {
+            path: markdown
+            for path, markdown in all_impl_guide_artifacts.items()
+            if MIGRATION_PREDECESSOR_MARKER in markdown
+        }
         successors = _require_unique_active_migration_successors(
             all_impl_guide_artifacts
         )
@@ -1851,6 +1873,70 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             r"BLOCKED: active successor root surface does not self-identify",
         ):
             _require_unique_active_migration_successors(same_tuple_clone)
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_only_the_pinned_lcr_roots_carry_a_migration_predecessor_row(
+        self,
+    ) -> None:
+        """The condition under which the narrowed sweep judges a new path as the
+        whole sweep does (OP-01 of `…-1616-verifier-gate-reuse-effect.md`).
+
+        Another artifact can move a path's verdict only through a Migration
+        predecessor row: the rows supply the legacy first guides an attempt report
+        may not name and the predecessors a second successor may not claim. The
+        narrowed read holds every pinned root, so while no other artifact carries a
+        row the two reads judge any new path alike. Checked per path, so the staged
+        gate refuses the first artifact that would break it.
+        """
+        pinned = set(LCR_LEGACY_PACKAGE_PATHS.values()) | set(
+            LCR_SUCCESSOR_PACKAGE_PATHS.values()
+        )
+        carriers = {
+            path
+            for path, markdown in goal_sweep_corpus(staged_subject_paths()).items()
+            if MIGRATION_PREDECESSOR_MARKER in markdown
+        }
+        self.assertEqual(set(), carriers - pinned)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_narrowed_sweep_judges_a_new_report_as_the_whole_sweep_does(
+        self,
+    ) -> None:
+        """OP-01: the report roles run the successor sweep staged and narrowed; for a
+        new report path its verdict over the narrowed read equals the whole one."""
+        report = (
+            "docs/impl-guides/new-impl-guide-20991231-2359-impl-report-20991231-2359.md"
+        )
+        whole = goal_sweep_corpus(None)
+        narrowed = goal_sweep_corpus(frozenset({report}))
+        self.assertLess(len(narrowed), len(whole))
+        legacy = LCR_LEGACY_PACKAGE_PATHS["first guide"]
+        verdicts = {}
+        for label, text in {
+            "clean": (
+                "# Implementation Report — new\n\n- **Source guide:** "
+                "`docs/impl-guides/new-impl-guide-20991231-2359.md`\n"
+            ),
+            "naming the legacy first guide": (
+                f"# Implementation Report — new\n\n- **Source guide:** `{legacy}`\n"
+            ),
+        }.items():
+            readings = [
+                migration_verdict({**corpus, report: text})
+                for corpus in (whole, narrowed)
+            ]
+            with self.subTest(report=label):
+                self.assertEqual(readings[0], readings[1])
+            verdicts[label] = readings[0]
+        # The reading discriminates: the two reports are not judged alike.
+        self.assertEqual(
+            {
+                "clean": "admitted",
+                "naming the legacy first guide": "BLOCKED: legacy first guide has "
+                f"implementation or verification evidence: {report} names {legacy}",
+            },
+            verdicts,
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_parent_review_cycle_activates_goal_without_a_second_user_prompt(

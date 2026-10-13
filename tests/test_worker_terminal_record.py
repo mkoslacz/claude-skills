@@ -13,7 +13,6 @@ from tests.test_report_content_contract import tracked_report_corpus
 from tests.test_runtime_execution_contract import (
     guide_plan_baseline_failures,
     load_fixture,
-    trimmed_guide_plan_baseline,
 )
 from tools.worker_terminal_record import (
     SCHEMA,
@@ -1449,19 +1448,13 @@ def wave_gate_field_ceiling_failures(
 
 
 class LiveWaveGateFieldTests(unittest.TestCase):
-    """The existing wave-gate reader is exercised against produced reports."""
+    """The existing wave-gate reader is exercised against produced reports.
 
-    def test_the_live_post_rule_reports_fit_their_per_report_ceiling(self) -> None:
-        live = live_wave_gate_field_sweep()
-        recorded = wave_gate_field_ceiling()
-        self.assertEqual(len(live), 12)
-        self.assertEqual(set(live), set(recorded))
-        self.assertEqual(
-            trimmed_guide_plan_baseline(recorded, live),
-            recorded,
-            "every recorded ceiling must still be produced by the live reader",
-        )
-        self.assertEqual(wave_gate_field_ceiling_failures(live, recorded), [])
+    The live sweep itself runs in `tests/test_report_content_contract_2.py`, a reader
+    the report roles' staged gates run (OP-01 of
+    `docs/audits/operator-findings-20261013-1616-verifier-gate-reuse-effect.md`); these
+    fixture tests keep the sweep's own behaviour pinned here.
+    """
 
     def test_a_staged_new_report_without_the_field_is_refused(self) -> None:
         record = "docs/impl-guides/synthetic-impl-report-20260908-9999.md"

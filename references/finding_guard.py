@@ -493,10 +493,13 @@ _ROLE_GATES: Mapping[StagedRole, tuple[GateId, ...]] = {
         GateId.REVIEW_CYCLE_READER,
         GateId.RUNTIME_READER,
     ),
+    # The goal reader's sweep reads every report path (OP-01 of
+    # `…-1616-verifier-gate-reuse-effect.md`), so a report role runs it too.
     StagedRole.IMPLEMENTATION: (
         GateId.LOSSLESS,
         GateId.FALSIFIABILITY_READER,
         GateId.FINDING_READER,
+        GateId.GOAL_READER,
         GateId.LIGHTWEIGHT_READER,
         GateId.REPORT_READER,
         GateId.RUNTIME_READER,
@@ -505,6 +508,7 @@ _ROLE_GATES: Mapping[StagedRole, tuple[GateId, ...]] = {
         GateId.LOSSLESS,
         GateId.FALSIFIABILITY_READER,
         GateId.FINDING_READER,
+        GateId.GOAL_READER,
         GateId.LIGHTWEIGHT_READER,
         GateId.REPORT_READER,
         GateId.RUNTIME_READER,
