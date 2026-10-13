@@ -564,15 +564,12 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 |-------|------|------|-----------------------------|----------------|
 | `edge 1` | `{exact guide path}#IMPL-01` | `tests.test_x.Klass.test_name` | `old` → `new` | `match` — that one went red, restore byte-identical |
 
-Each attempted bullet has exactly one row; only a card with zero bullets has an **empty table**.
-`Applied result` says what the change did when it ran, never a prediction. Group IDs/counters go in
-existing cells. Runner-executed rows use the runner-derived verdict
-vocabulary: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`, `skipped`.
-`green-control` means a named mutation ran from a collected baseline and the runner recorded an
-empty reddened set: it is a non-satisfied assertion gap for independent verifier follow-up, never a
-pass. If no falsifying change can be named, write a visibly non-satisfied `unnameable` row and repeat why in `## Deviations from plan`.
-If two named independent mechanisms hold the bullet, use the separate non-runner disposition
-`cited, not covered`; never call it a runner verdict. A missing row is a skipped walk.
+Rows exist only for a card whose DoD names a probe; every other card, and a probe-naming card with
+zero bullets, leaves an **empty table**, the default. A probe-naming card has exactly one row per
+attempted bullet, and a missing row is a skipped walk. `Applied result` says what the change did
+when it ran, never a prediction. Group IDs/counters go in existing cells. Step 9 of
+`references/worker-execution-protocol.md` owns the verdict vocabulary and the `unnameable` and
+`cited, not covered` rows.
 
 ## Probe results
 

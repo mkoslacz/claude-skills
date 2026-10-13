@@ -60,14 +60,17 @@ from tests.contract_support import (
 )
 from tests.gate_scope import (
     CORPUS_SWEEP_SCOPE,
+    PROSE_CONTRACT_SUBJECT,
     STAGED_ARTIFACT_SCOPE,
     WHOLE_TREE_SCOPE,
+    assertion_subject,
     gate_scope,
     gate_scope_load_tests,
     narrow_to_staged_subject,
     staged_subject_paths,
     sweeping_the_whole_corpus,
 )
+from tests.test_report_content_contract_2 import probe_naming_dod_bullets
 from tools import probe_runner
 
 # OP-01 (`docs/audits/operator-findings-20260904-0800-gate-readers-run-whole.md`):
@@ -890,20 +893,34 @@ class CardPointStatesAClaimTests(unittest.TestCase):
                 )
 
 
+def card_walk_step(steps: list[str]) -> str:
+    """The one numbered step of the card procedure that walks the card's points."""
+    walking = [
+        normalized(step)
+        for step in steps
+        if re.search(r"(?i)redden", step) and "walk" in step.lower()
+    ]
+    if len(walking) != 1:
+        raise AssertionError(
+            f"expected one card-walk step in the procedure, found {len(walking)}"
+        )
+    return walking[0]
+
+
 @gate_scope(STAGED_ARTIFACT_SCOPE)
 class MandatoryCardWalkTests(unittest.TestCase):
-    """IMPL-02 / OP-02 — the card walk is unconditional, and it is a measurement.
+    """IMPL-02 / OP-02 — a walk is a measurement, never a prediction.
 
     `redden` used to occur once in the whole of `## HOW TO IMPLEMENT A CARD`,
     inside a step that fired only "where a DoD names a revert probe": whether
     falsifiability was ever checked was a property of the planner, and the
-    measurement in `OP-02` says planners did not. The subject set here is the
-    numbered steps of that procedure, derived from the section itself.
+    measurement in `OP-02` says planners did not. Which cards owe the walk is
+    `ProbeConditionedWalkTests`' subject; what a walk is, and the rows it leaves,
+    stay here. The subject set is the numbered steps of that procedure, derived
+    from the section itself.
     """
 
     FALSIFIABILITY = re.compile(r"(?i)redden")
-    CONDITIONAL_LEAD = re.compile(r"(?i)^\*\*(?:where|if|when|unless)\b")
-    UNIVERSAL = re.compile(r"(?i)\b(?:every|each)\b")
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -916,49 +933,10 @@ class MandatoryCardWalkTests(unittest.TestCase):
         procedure = section_outside_fences(cls.text, "## HOW TO IMPLEMENT A CARD")
         cls.steps = numbered_steps(procedure)
         cls.report = template_block("start-impl", "implementation-report")
-        walking = [
-            normalized(step)
-            for step in cls.steps
-            if cls.FALSIFIABILITY.search(step) and "walk" in step.lower()
-        ]
-        if len(walking) != 1:
-            raise AssertionError(
-                f"expected one card-walk step in the procedure, found {len(walking)}"
-            )
-        cls.walk_surfaces = {
-            "card procedure": walking[0],
-            "report format": normalized(section_of_block(cls.report, "## Card walk")),
-        }
-        cls.walk_clauses = {
-            name: tuple(
-                clause for clause in re.split(r"(?<=[.!?])\s+", surface) if clause
-            )
-            for name, surface in cls.walk_surfaces.items()
-        }
-
-    @staticmethod
-    def lead(step: str) -> str:
-        return normalized(re.sub(r"^\d+\. ", "", step))
-
-    def test_a_falsifiability_obligation_in_the_card_procedure_is_unconditional(
-        self,
-    ) -> None:
-        obliging = [step for step in self.steps if self.FALSIFIABILITY.search(step)]
-        self.assertTrue(
-            obliging,
-            "the mandatory card procedure names no falsifiability obligation at all",
-        )
-        unconditional = [
-            step
-            for step in obliging
-            if not self.CONDITIONAL_LEAD.match(self.lead(step))
-            and self.UNIVERSAL.search(self.lead(step).split(".")[0])
-        ]
-        self.assertTrue(
-            unconditional,
-            "every falsifiability obligation in the card procedure is scoped by a "
-            "condition, so whether it fires is a property of the planner — the "
-            "state OP-02 measured",
+        cls.walk_step = card_walk_step(cls.steps)
+        cls.report_walk = normalized(section_of_block(cls.report, "## Card walk"))
+        cls.walk_clauses = tuple(
+            clause for clause in re.split(r"(?<=[.!?])\s+", cls.walk_step) if clause
         )
 
     def test_the_walk_step_demands_an_applied_result_rather_than_a_prediction(
@@ -1000,8 +978,9 @@ class MandatoryCardWalkTests(unittest.TestCase):
             "non-satisfied row",
         )
 
-    def test_step_nine_and_report_format_share_the_unnameable_row_rule(self) -> None:
-        dispositions: dict[str, str] = {}
+    def test_step_nine_owns_the_unnameable_row_rule_and_the_report_points_to_it(
+        self,
+    ) -> None:
         row_rule = re.compile(
             r"(?i)\b(?:each|every)(?: attempted)? bullet (?:gets|has) exactly one"
             r"(?: `## Card walk`)? row\b"
@@ -1010,42 +989,52 @@ class MandatoryCardWalkTests(unittest.TestCase):
             r"(?i)^if no falsifying change can be named, write a visibly non-satisfied "
             r"`([^`]+)` row and repeat why in `## Deviations from plan`\.$"
         )
-        for name, surface in self.walk_surfaces.items():
-            with self.subTest(surface=name):
-                self.assertRegex(surface, row_rule)
-                unnameable_clauses = [
-                    clause
-                    for clause in self.walk_clauses[name]
-                    if "`unnameable`" in clause
-                    or "no falsifying change can be named" in clause
-                ]
-                self.assertEqual(
-                    len(unnameable_clauses),
-                    1,
-                    f"{name} must have exactly one unnameable disposition clause, "
-                    f"found {unnameable_clauses!r}",
-                )
-                match = unnameable_rule.fullmatch(unnameable_clauses[0])
-                self.assertIsNotNone(
-                    match,
-                    f"{name} does not keep an unnameable bullet in a visibly "
-                    "non-satisfied row and repeat its reason in deviations",
-                )
-                assert match is not None
-                dispositions[name] = match.group(1)
+        self.assertRegex(self.walk_step, row_rule)
+        unnameable_clauses = [
+            clause
+            for clause in self.walk_clauses
+            if "`unnameable`" in clause or "no falsifying change can be named" in clause
+        ]
         self.assertEqual(
-            len(set(dispositions.values())),
+            len(unnameable_clauses),
             1,
-            f"the two authored surfaces name different disposals: {dispositions}",
+            "the card procedure must have exactly one unnameable disposition "
+            f"clause, found {unnameable_clauses!r}",
         )
+        match = unnameable_rule.fullmatch(unnameable_clauses[0])
+        self.assertIsNotNone(
+            match,
+            "the card procedure does not keep an unnameable bullet in a visibly "
+            "non-satisfied row and repeat its reason in deviations",
+        )
+        assert match is not None
+        self.assertEqual(match.group(1), "unnameable")
+        # The report format restates nothing: one owner, so the two cannot drift.
+        self.assertRegex(
+            self.report_walk,
+            r"Step 9 of `references/worker-execution-protocol\.md` owns the verdict "
+            r"vocabulary and the `unnameable` and `cited, not covered` rows\.",
+        )
+        self.assertNotIn("no falsifying change can be named", self.report_walk)
+        self.assertNotIn("runner-derived verdict vocabulary", self.report_walk)
 
     def test_runner_vocabulary_excludes_both_non_runner_dispositions(self) -> None:
+        # The card procedure and the `## Probe results` verdict list are the two
+        # authored surfaces that name the runner's verdicts; they must agree.
+        surfaces = {
+            "card procedure": (
+                self.walk_step,
+                r"runner-derived verdict vocabulary:\s*(.*?)\. ",
+            ),
+            "report format": (
+                normalized(section_of_block(self.report, "## Probe results")),
+                r"Verdicts:\s*(.*?)\. ",
+            ),
+        }
         vocabularies: dict[str, frozenset[str]] = {}
-        for name, surface in self.walk_surfaces.items():
+        for name, (surface, pattern) in surfaces.items():
             with self.subTest(surface=name):
-                match = re.search(
-                    r"runner-derived verdict vocabulary:\s*(.*?)\. ", surface
-                )
+                match = re.search(pattern, surface)
                 self.assertIsNotNone(
                     match, f"{name} does not identify its runner-derived vocabulary"
                 )
@@ -1055,52 +1044,47 @@ class MandatoryCardWalkTests(unittest.TestCase):
                 self.assertIn("green-control", vocabulary)
                 self.assertNotIn("cited, not covered", vocabulary)
                 self.assertNotIn("unnameable", vocabulary)
-                green_control_clauses = [
-                    clause
-                    for clause in self.walk_clauses[name]
-                    if "`green-control`" in clause
-                ]
-                cited_not_covered_clauses = [
-                    clause
-                    for clause in self.walk_clauses[name]
-                    if "`cited, not covered`" in clause
-                ]
-                self.assertEqual(
-                    len(green_control_clauses),
-                    2,
-                    f"{name} must have exactly one vocabulary clause and one "
-                    f"meaning clause for `green-control`, found "
-                    f"{green_control_clauses!r}",
-                )
-                self.assertEqual(
-                    len(cited_not_covered_clauses),
-                    1,
-                    f"{name} must have exactly one `cited, not covered` meaning "
-                    f"clause, found {cited_not_covered_clauses!r}",
-                )
-                self.assertFalse(
-                    set(green_control_clauses) & set(cited_not_covered_clauses),
-                    f"{name} puts the runner verdict and dual-mechanism disposal "
-                    "in one clause",
-                )
-                self.assertRegex(
-                    surface,
-                    r"(?i)`green-control` means a named mutation ran from a "
-                    r"collected baseline and the runner recorded an empty reddened set.{0,120}"
-                    r"non-satisfied assertion gap.{0,80}independent verifier "
-                    r"follow-up.{0,40}never a pass",
-                )
-                self.assertRegex(
-                    surface,
-                    r"(?i)two named independent mechanisms hold the bullet.{0,160}"
-                    r"separate non-runner disposition `cited, not covered`.{0,100}"
-                    r"never call it a runner verdict",
-                )
                 vocabularies[name] = vocabulary
         self.assertEqual(
             len(set(vocabularies.values())),
             1,
             f"runner vocabulary drifted between authored surfaces: {vocabularies}",
+        )
+        green_control_clauses = [
+            clause for clause in self.walk_clauses if "`green-control`" in clause
+        ]
+        cited_not_covered_clauses = [
+            clause for clause in self.walk_clauses if "`cited, not covered`" in clause
+        ]
+        self.assertEqual(
+            len(green_control_clauses),
+            2,
+            "the card procedure must have exactly one vocabulary clause and one "
+            f"meaning clause for `green-control`, found {green_control_clauses!r}",
+        )
+        self.assertEqual(
+            len(cited_not_covered_clauses),
+            1,
+            "the card procedure must have exactly one `cited, not covered` meaning "
+            f"clause, found {cited_not_covered_clauses!r}",
+        )
+        self.assertFalse(
+            set(green_control_clauses) & set(cited_not_covered_clauses),
+            "the card procedure puts the runner verdict and dual-mechanism disposal "
+            "in one clause",
+        )
+        self.assertRegex(
+            self.walk_step,
+            r"(?i)`green-control` means a named mutation ran from a "
+            r"collected baseline and the runner recorded an empty reddened set.{0,120}"
+            r"non-satisfied assertion gap.{0,80}independent verifier "
+            r"follow-up.{0,40}never a pass",
+        )
+        self.assertRegex(
+            self.walk_step,
+            r"(?i)two named independent mechanisms hold the bullet.{0,160}"
+            r"separate non-runner disposition `cited, not covered`.{0,100}"
+            r"never call it a runner verdict",
         )
 
     def test_every_section_the_walk_step_names_is_documented_somewhere(self) -> None:
@@ -1156,14 +1140,130 @@ class MandatoryCardWalkTests(unittest.TestCase):
     def test_an_empty_card_walk_table_is_distinguishable_from_a_missing_one(
         self,
     ) -> None:
-        prose = normalized(section_of_block(self.report, "## Card walk"))
+        prose = self.report_walk
         self.assertRegex(
             prose,
-            r"(?i)only a card with zero bullets has an \*\*empty table\*\*",
+            r"(?i)every other card, and a probe-naming card with zero bullets, "
+            r"leaves an \*\*empty table\*\*, the default",
             'without this, "nothing to walk" and "walk not done" read alike — the '
             "defect this round exists to end, one level up",
         )
         self.assertRegex(prose, r"(?i)a missing row is a skipped walk")
+
+
+@gate_scope(STAGED_ARTIFACT_SCOPE)
+class ProbeConditionedWalkTests(unittest.TestCase):
+    """IMPL-2 / OP-02 — the walk binds a card whose DoD names a probe, and only it.
+
+    `OP-02` of `docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md`
+    measured 370 of 1,379 writer minutes after the writer's last product edit, the
+    unconditional walk duplicating the verifier's own probes and falsifiability
+    samples. The walk therefore follows the `## Probe results` rule, whose reader is
+    `probe_naming_dod_bullets`: a card whose DoD names no probe outside backticks
+    runs its scoped run, its reading and the modules its change reaches, and leaves
+    mutation and falsifiability checks to the verifier. The obligation itself is
+    unchanged for a card that does name one, so each test below fails by name when
+    its half of that sentence is removed.
+    """
+
+    CONDITION = re.compile(
+        r"(?i)\bonly a card whose DoD names a probe outside backticks "
+        r"\(the `## Probe results` rule\) walks;"
+    )
+    OBLIGATION = re.compile(r"(?i)\beach bullet gets exactly one `## Card walk` row\.")
+    OTHER_CARDS = re.compile(
+        r"(?i)\bany other card runs item 6's scoped run, its reading and the modules "
+        r"its change reaches, leaves `## Card walk` empty, and leaves mutation and "
+        r"falsifiability checks to the verifier\."
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        procedure = section_outside_fences(
+            worker_protocol_text(), "## HOW TO IMPLEMENT A CARD"
+        )
+        cls.steps = numbered_steps(procedure)
+        cls.walk_step = card_walk_step(cls.steps)
+        cls.report = template_block("start-impl", "implementation-report")
+
+    @classmethod
+    def condition_defects(cls, step: str) -> list[str]:
+        """What is wrong with how *step* scopes the walk and keeps its obligation."""
+        condition = cls.CONDITION.search(step)
+        obligation = cls.OBLIGATION.search(step)
+        defects: list[str] = []
+        if condition is None:
+            defects.append("the walk is not bound to a card whose DoD names a probe")
+        if obligation is None:
+            defects.append("a probe-naming card is no longer owed one row per bullet")
+        if condition and obligation and obligation.start() < condition.start():
+            defects.append(
+                "the per-bullet obligation precedes the condition scoping it"
+            )
+        return defects
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_walk_step_binds_only_a_card_whose_dod_names_a_probe(self) -> None:
+        self.assertEqual(self.condition_defects(self.walk_step), [])
+        for part in (self.CONDITION, self.OBLIGATION):
+            with self.subTest(removed=part.pattern[:40]):
+                self.assertTrue(
+                    self.condition_defects(part.sub("", self.walk_step)),
+                    "removing half of the rule must be visible to this reader",
+                )
+        # The `## Probe results` rule the step names is the one the report gate
+        # reads: a probe word inside backticks binds nothing, outside it binds.
+        self.assertEqual(
+            probe_naming_dod_bullets(
+                [
+                    "The reading prints `{'run': 2}`",
+                    "A revert probe reddens the named set",
+                    "Quote `--spec probe.json` and nothing else",
+                    "The card is probe-naming",
+                ]
+            ),
+            [2, 4],
+        )
+        report = normalized(self.report)
+        self.assertRegex(
+            report,
+            r"Each probe-naming DoD bullet owns one `## Probe results` row or a "
+            r"stated no-probe reason; a missing row is a skipped probe\.",
+        )
+        card_walk = normalized(section_of_block(self.report, "## Card walk"))
+        self.assertRegex(
+            card_walk,
+            r"Rows exist only for a card whose DoD names a probe;.*"
+            r"A probe-naming card has exactly one row per attempted bullet, and",
+        )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_a_card_without_a_probe_owes_targeted_tests_and_its_reading(self) -> None:
+        self.assertRegex(self.walk_step, self.OTHER_CARDS)
+        scoped = [
+            normalized(step)
+            for step in self.steps
+            if step.startswith("6. **Run tests scoped to your role.**")
+        ]
+        self.assertEqual(
+            len(scoped),
+            1,
+            f"item 6's scoped run must be one numbered step, found {scoped!r}",
+        )
+        self.assertRegex(
+            scoped[0],
+            r"A wave agent runs only what its own modules and declared file scope "
+            r"reach, never the whole suite",
+        )
+        # What the writer stops doing is not lost: the verifier still samples it.
+        verification = normalized(
+            section_outside_fences(skill_text("impl-verify"), "#### 2c. Tests")
+        )
+        self.assertRegex(
+            verification,
+            r"\*\*Can they fail\?\*\* A green test that cannot be reddened clears "
+            r"those checks; sample it\.",
+        )
 
 
 @gate_scope(STAGED_ARTIFACT_SCOPE)

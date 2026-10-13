@@ -198,8 +198,7 @@ it absent rather than estimating one from a module total.
 belongs to a tree state, so re-running it over an unchanged tree buys nothing: **do not re-run** a
 gate whose inputs have not moved since it last ran. A re-run is admissible only after a change that
 could alter the result — an edit to a file that gate reads, a path entering its staged scope, a
-dependency change. Measured: 24 unchanged reruns of the slowest module and 12 of the staged-role
-dispatcher, 864 s to 1,711 s each, all `OK` — a re-verification loop, not a repair loop. The orchestrator's run on the integrated tree is
+dependency change. The orchestrator's run on the integrated tree is
 the **verdict of record**; an agent's green run on its own worktree never is. The bound is on
 repeating an unchanged verdict and on nothing else: the breadth of a single pass stays unbounded,
 and a worker may run a module outside its named file set in that one pass whenever its own change
@@ -288,36 +287,37 @@ host that ran it has measured that host, not the change.
 Gate-depth citation for item 6: the recall admission in `references/gate-depth.md` has been run
 against this toolkit and no gate point earned a depth below `full`, so every gate point keeps the
 whole-repository selection — the wave boundary, final integration and independent verification each
-run `python3 tools/concurrent_test_run.py --depth full`. Item 6's own file scope stays what it is, a
-scoping rule for one worker's own modules, never a declared depth. Cost admits nothing on its own.
+run `python3 tools/concurrent_test_run.py --depth full`. Item 6's file scope is a scoping rule for one
+worker's modules, never a declared depth.
 7. **Run linter** if the project has one.
 8. **Verify DoD** — check every criterion from the card. A bullet naming the whole-set acceptance
    sweep is never run by a worker: record it for the verifier's run, or the orchestrator's single
    run when the guide names the implementer. If you can't
    satisfy one, note why.
-9. **Walk every point of both card lists, and measure the walk.** For each edge/scenario bullet,
-   record its assertion, exact change, and **what applying that change actually did**—apply, run,
-   restore. A predicted redden is not a measured one. Each bullet gets exactly one `## Card walk`
-   row. A valid ephemeral top-level `evidence_plan` selects grouped evidence; a spec without one
-   measures every `Probe` singly, a statically invalid plan is refused before allocation rather
-   than degraded into that singleton batch, and the retired `grouping_route` key is refused by
-   name. Retain raw
-   `A`, integer `S = ceil(sqrt(A))`, full ordered assertion IDs, exactly-once membership and disjoint member red sets;
-   each `Probe` is one evidence group/product mutation/command/predicted red set equal to the direct
-   member union, and observation must discriminate all members. Plan: command groups, planned
-   measured/inherited baselines, mutation/total actions; cells carry actual `G`, `C`, `F`,
-   predicted/observed, reset/restore. One serial owner pilots the first one or two compile-safe groups; matches count.
-   Baseline reuse needs exact command+target+verified restore; unsafe spec boundaries reset. Any grouped mismatch, neutral,
-   uncollected, compile/refusal or restore failure stops: record remaining `skipped`, recommend a
-   later all-singleton run, never fallback in-run. No cache/store/routing state or
-   tier/verdict selection.
-   Runner-executed rows use the runner-derived verdict
-   vocabulary: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`, `skipped`.
-   `green-control` means a named mutation ran from a collected baseline and the runner recorded an
-   empty reddened set: mark a non-satisfied assertion gap for independent verifier follow-up, never
-   a pass. If no falsifying change can be named, write a visibly non-satisfied `unnameable` row and repeat why in `## Deviations from plan`.
-   If two named independent mechanisms hold the bullet, write the separate non-runner disposition
-   `cited, not covered`; never call it a runner verdict.
+9. **Walk every point of both card lists, and measure the walk.** Only a card whose DoD names a
+   probe outside backticks (the `## Probe results` rule) walks; any other card runs item 6's scoped
+   run, its reading and the modules its change reaches, leaves `## Card walk` empty, and leaves
+   mutation and falsifiability checks to the verifier. For each edge/scenario bullet, record its
+   assertion, exact change, and **what applying that change actually did**—apply, run, restore. A
+   predicted redden is not a measured one. Each bullet gets exactly one `## Card walk` row. A valid
+   ephemeral top-level `evidence_plan` selects grouped evidence; a spec without one measures every
+   `Probe` singly, a statically invalid plan is refused before allocation rather than degraded into
+   that singleton batch, and the retired `grouping_route` key is refused by name. Retain raw `A`,
+   integer `S = ceil(sqrt(A))`, full ordered assertion IDs, exactly-once membership and disjoint
+   member red sets; each `Probe` is one evidence group/product mutation/command/predicted red set
+   equal to the direct member union, and observation must discriminate all members. Plan: command
+   groups, planned measured/inherited baselines, mutation/total actions; cells carry actual `G`,
+   `C`, `F`, predicted/observed, reset/restore. One serial owner pilots the first one or two compile-safe
+   groups; matches count. Baseline reuse needs exact command+target+verified restore; unsafe spec
+   boundaries reset. Any grouped mismatch, neutral, uncollected, compile/refusal or restore failure
+   stops: record remaining `skipped`, recommend a later all-singleton run, never fallback in-run.
+   Runner-executed rows use the runner-derived verdict vocabulary: `match`, `mismatch`,
+   `green-control`, `refused`, `restore-failed`, `skipped`. `green-control` means a named mutation
+   ran from a collected baseline and the runner recorded an empty reddened set: mark a non-satisfied
+   assertion gap for independent verifier follow-up, never a pass. If no falsifying change can be
+   named, write a visibly non-satisfied `unnameable` row and repeat why in
+   `## Deviations from plan`. If two named independent mechanisms hold the bullet, write the
+   separate non-runner disposition `cited, not covered`; never call it a runner verdict.
 10. **Where a DoD names a revert probe, specify it.** The spec's shape lives with the
     sibling rubric in `references/review-lifecycle.md` (`## Expected effects`): target path,
     byte-exact payload old → new, the command, the predicted reddened set, and no prose inside the
