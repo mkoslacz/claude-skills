@@ -299,8 +299,11 @@ itself only for a reason it records in that row. The consumer never runs the rec
 interpreter named like `python*`, through its own path, from an empty directory, with the toolkit's
 identity snippet; draft preflight does the same. The Global checks cell then names that command, the
 `tests N/N` of the report's `Final tests:` (or the `stages N/N` the gate's own summary printed) and
-``reused from `<R>` `` per gate-reuse. Draft preflight repeats the comparison from the Verification
-moment's `Implementation report` and refuses the claim when anything is missing or differs.
+``reused from `<R>` under environment `<file>` SHA-256 `<sha256>` `` per gate-reuse. Draft preflight
+rereads that file, refuses it missing or with another digest, repeats the comparison under its values
+from the Verification moment's `Implementation report`, and refuses the claim when anything is missing
+or differs. A record also binds `git`, `node` and `shellcheck` when they resolve, and every argv file
+outside the repository, so a changed tool or gate script refuses reuse.
 
 **A block that runs the sweep.** When one command runs the whole-tree tests, the quality stages and
 the sweep, such as a `./check.sh` that ends with `python3 acceptance/run.py --strict`, the

@@ -645,8 +645,11 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   in `tests/test_round_evidence.py` pins every whole-tree reader of report paths inside those
   roles' staged gates. `gate-run` writes the run's environment values beside its log,
   `launch-verify --gate-environment` hands them over, and the verifier reuses the run whenever
-  `gate-reuse` v3 with `--environment` admits it, so it reruns no whole-tree gate across a report
-  commit. See the
+  `gate-reuse` v3 with `--environment` admits it, naming that file and its SHA-256 in each reused
+  Global checks row, which draft preflight and the staged readers re-check under its values; a run
+  record also binds `git`, `node`, `shellcheck` and every argv file outside the repository. So a
+  verifier reruns no whole-tree gate across a report commit (measured on the cut-3 delivery's own
+  verification). See the
   [first repair](docs/diagnostics/20260925-0122-gate-reuse-and-committed-report-repair.md) and the
   [identity repair](docs/diagnostics/20260925-1315-full-measurement-ownership-and-gate-identity.md).
 - A target's whole-set acceptance sweep has one owner per round, the verifier by default:
