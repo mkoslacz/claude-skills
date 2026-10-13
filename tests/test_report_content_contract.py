@@ -17,6 +17,7 @@ than one artifact class — and each carries its own docstring below.
 from __future__ import annotations
 
 import ast
+import fnmatch
 import functools
 import importlib
 import json
@@ -46,7 +47,7 @@ from tests.contract_support import (
 )
 from tests.support import load_guard
 from tests.test_runtime_execution_contract import artifact_target_root
-from tools import review_evidence
+from tools import review_evidence, round_evidence
 
 # IMPL-20 (`…-0902.md#IV-01`): the one content-taking entry point every identity parser
 # in this repository consumes, `references/finding_guard.py`'s own `_visible_lines`,
@@ -8219,6 +8220,535 @@ class WaveGateEvidenceBindingTests(unittest.TestCase):
                     [],
                     f"{record}: Handoff Evidence upgrades a blocked wave gate",
                 )
+
+
+# OP-06 (`operator-findings-20261013-0618-delivery-overhead-cuts.md`): a closing outcome
+# may carry a verification report's `## Effect readings` row instead of re-reading it,
+# only while the row still matches and no covering card's declared scope changed since
+# the commit it was measured at. That comparison is `<commit>` against HEAD, so it holds
+# only for a report not yet committed: HEAD moves, and a committed report would redden on
+# the next edit of a scope file it was right about. The binding sweep therefore reads
+# only reports new to HEAD, and the rule is prospective without a boundary of its own —
+# no committed report carries a `reused:` cell.
+CLOSING_READING_REUSE_RULE_COMMIT = "76a01deba1e9da80c8e6336f4fdd4c869993990c"
+
+
+OUTCOME_REPORT_ROLE = re.compile(r"(?:\A|/)outcome-review-.+-\d{8}-\d{4}\.md$")
+
+
+EFFECT_READINGS_HEADING = "## Effect readings"
+
+
+EFFECT_READINGS_COLUMNS = ("Finding", "Read how", "Value now", "Measured commit")
+
+
+CLOSING_REUSE_MARKER = re.compile(r"\breused:", re.IGNORECASE)
+
+
+CLOSING_REUSE_CITATION = re.compile(
+    r"\breused:\s*(?P<report>\S+\.md)\s+at\s+(?P<commit>[0-9a-f]{7,40})\b"
+)
+
+
+IMPL_GUIDE_FIELD = re.compile(
+    r"^-\s+\*\*Impl guide:\*\*\s*(?P<value>.*)$", re.IGNORECASE
+)
+
+
+CARD_SOURCE_LINE = re.compile(r"^\*\*Source:\*\*(?P<value>.*)$", re.MULTILINE)
+
+
+def _plain_cell(cell: str) -> str:
+    """A table cell without code-span marks and with whitespace runs collapsed."""
+    return " ".join(cell.replace("`", "").split())
+
+
+def _plain_rows(
+    table: ReportTable | None, *required: str
+) -> list[dict[str, str]] | None:
+    """Each row as a column-to-plain-cell mapping, or None without the columns."""
+    if table is None or not set(required) <= set(table.columns):
+        return None
+    return [
+        {
+            column: _plain_cell(cell)
+            for column, cell in zip(table.columns, row, strict=True)
+        }
+        for row in table.rows
+    ]
+
+
+def _repo_text(root: Path, relative: str) -> str | None:
+    """A repository-relative file's text, or None for an escaping or unreadable path."""
+    path = PurePosixPath(relative)
+    if not relative or path.is_absolute() or ".." in path.parts:
+        return None
+    try:
+        return (root / relative).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _same_commit(left: str, right: str) -> bool:
+    """Equal commit ids, one possibly an abbreviation of at least seven characters."""
+    short, full = sorted((left, right), key=len)
+    return len(short) >= 7 and full.startswith(short)
+
+
+def _scope_hit(scope: str, changed: str) -> bool:
+    """Whether a changed file lies inside one declared scope entry (file, dir, glob)."""
+    directory = scope.rstrip("/")
+    return (
+        changed == directory
+        or changed.startswith(directory + "/")
+        or fnmatch.fnmatchcase(changed, scope)
+    )
+
+
+def _card_cites(body: str, ref: str) -> bool:
+    """Whether a card's own `**Source:**` line cites exactly this finding ref."""
+    cited = re.compile(r"(?<![\w./-])" + re.escape(ref) + r"(?![\w-])")
+    return any(cited.search(line) for line in CARD_SOURCE_LINE.findall(body))
+
+
+def _expected_effect_read_how(ref: str, root: Path) -> str | None:
+    """The `Read how` its source report's `## Expected effects` row records."""
+    source = _repo_text(root, ref.partition("#")[0])
+    rows = _plain_rows(
+        None if source is None else report_section_table(source, "## Expected effects"),
+        "Finding",
+        "Read how",
+    )
+    return next((row["Read how"] for row in rows or [] if row["Finding"] == ref), None)
+
+
+def _matching_effect_reading(
+    rows: list[dict[str, str]] | None, ref: str, commit: str
+) -> dict[str, str] | None:
+    """The verification row for this finding measured at the cited commit, if any."""
+    return next(
+        (
+            row
+            for row in rows or []
+            if row["Finding"] == ref and _same_commit(row["Measured commit"], commit)
+        ),
+        None,
+    )
+
+
+def _reuse_scope_errors(
+    ref: str, verification: str, commit: str, root: Path
+) -> list[str]:
+    """Errors when a card covering `ref` declares no scope or one changed since `commit`."""
+    guides = _section_field_values(
+        verification, "## Verification moment", IMPL_GUIDE_FIELD
+    )
+    guide_path = _plain_cell(guides[0]) if len(guides) == 1 else ""
+    guide = _repo_text(root, guide_path)
+    if guide is None:
+        return [
+            f"{ref}: the verification report names no readable `Impl guide`, so no "
+            "covering card's declared scope can be read"
+        ]
+    declared = [
+        (card, path)
+        for card, body in round_evidence.card_sections(guide).items()
+        if _card_cites(body, ref)
+        for path in round_evidence.card_scope_paths(body)
+    ]
+    if not declared:
+        return [
+            f"{ref}: no card of {guide_path} that cites it declares a scope file, so "
+            "an unchanged scope proves nothing"
+        ]
+    changed = git_output(
+        "diff", "--name-only", "--no-renames", "-z", commit, "HEAD", root=root
+    )
+    if changed is None:
+        return [
+            f"{ref}: Git cannot compare {commit} with HEAD, so scope change is unproven"
+        ]
+    files = [name for name in changed.split("\0") if name]
+    return [
+        f"{ref}: {path} of card {card} changed since {commit} ({hit}), so the "
+        "reading is stale and is measured fresh"
+        for card, path in declared
+        if (hit := next((name for name in files if _scope_hit(path, name)), None))
+    ]
+
+
+def _reused_row_errors(row: dict[str, str], root: Path) -> list[str]:
+    """Errors for one `## Measurements` row whose Value now cites a reused reading."""
+    ref = row["Finding"]
+    citation = CLOSING_REUSE_CITATION.search(row["Value now"])
+    if citation is None:
+        return [
+            f"{ref}: Value now cites `reused:` without "
+            "`reused: <verification report> at <commit>`"
+        ]
+    report, commit = citation["report"], citation["commit"]
+    errors: list[str] = []
+    if row["Class"] != "achieved":
+        errors.append(
+            f"{ref}: a reused reading is carried only as `achieved`, not "
+            f"{row['Class']!r}"
+        )
+    source_read_how = _expected_effect_read_how(ref, root)
+    if source_read_how is None:
+        errors.append(f"{ref}: its source report carries no `## Expected effects` row")
+    elif source_read_how != row["Read how"]:
+        errors.append(
+            f"{ref}: Read how differs from its source row's {source_read_how!r}"
+        )
+    verification = _repo_text(root, report)
+    if verification is None:
+        return [*errors, f"{ref}: names {report}, which this tree does not carry"]
+    reading = _matching_effect_reading(
+        _plain_rows(
+            report_section_table(verification, EFFECT_READINGS_HEADING),
+            *EFFECT_READINGS_COLUMNS,
+        ),
+        ref,
+        commit,
+    )
+    if reading is None:
+        errors.append(
+            f"{ref}: {report} has no `{EFFECT_READINGS_HEADING}` row for it "
+            f"measured at {commit}"
+        )
+    else:
+        if reading["Read how"] != row["Read how"]:
+            errors.append(
+                f"{ref}: Read how differs from the verification row's "
+                f"{reading['Read how']!r}"
+            )
+        carried = CLOSING_REUSE_CITATION.sub("", row["Value now"])
+        if re.search(r"\w", carried) and reading["Value now"] not in carried:
+            errors.append(
+                f"{ref}: Value now differs from the verification row's "
+                f"{reading['Value now']!r}"
+            )
+    return [*errors, *_reuse_scope_errors(ref, verification, commit, root)]
+
+
+def closing_reading_reuse_errors(text: str, *, root: Path = ROOT) -> list[str]:
+    """Errors for every `reused:` row of a closing outcome report's Measurements.
+
+    A row is admitted only as `achieved`, with its Read how equal to its source row's,
+    backed by a verification `## Effect readings` row of the same finding, Read how and
+    commit, while no file in the declared scope of any card citing the finding as
+    Source changed between that commit and HEAD. Rows without `reused:` are not this
+    reader's subject.
+    """
+    rows = _plain_rows(
+        report_section_table(text, "## Measurements"),
+        "Finding",
+        "Class",
+        "Value now",
+        "Read how",
+    )
+    return [
+        error
+        for row in rows or []
+        if CLOSING_REUSE_MARKER.search(row["Value now"])
+        for error in _reused_row_errors(row, root)
+    ]
+
+
+class ClosingReadingReuseTests(unittest.TestCase):
+    """OP-06: a verification's reading is reused at closing only while it stays true."""
+
+    SOURCE = "docs/audits/example-report.md"
+    FINDING = f"{SOURCE}#OP-01"
+    OTHER_FINDING = f"{SOURCE}#OP-02"
+    GUIDE = "docs/impl-guides/example-impl-guide-20261013-1200.md"
+    VERIFICATION = "docs/impl-guides/example-impl-guide-20261013-1200-verify-report-20261013-1300.md"
+    READ_HOW = "python3 tools/example.py --count"
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory(prefix="closing-reuse-")
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        _init_test_git_repository(self.root)
+
+    def write(self, relative: str, text: str) -> None:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        _test_git(self.root, "add", relative)
+
+    def commit(self, message: str) -> str:
+        _test_git(self.root, "commit", "-q", "-m", message)
+        return _test_git(self.root, "rev-parse", "HEAD")
+
+    def card(self, number: int, cites: str, scope: str) -> str:
+        return (
+            f"### IMPL-{number}: card {number}\n\n**Source:** `{cites}`\n\n"
+            f"#### Scope\n- Files: {scope}\n- New files: none\n\n"
+            "#### Definition of Done\n- [ ] done\n\n"
+        )
+
+    def build(
+        self,
+        *,
+        second_card_cites: str | None = None,
+        first_card_scope: str = "`src/a.py`",
+        reading_read_how: str = READ_HOW,
+        reading_finding: str = FINDING,
+    ) -> str:
+        """Commit the measured tree, then a verification report that measured it."""
+        self.write(
+            self.SOURCE,
+            "# Operator Findings Report — fixture\n\n## Expected effects\n"
+            "| Finding | Observable | Read how | Value at emission |\n|---|---|---|---|\n"
+            f"| `{self.FINDING}` | the count | `{self.READ_HOW}` | 9 |\n",
+        )
+        self.write(
+            self.GUIDE,
+            "# Implementation Guide — fixture\n\n"
+            + self.card(1, self.FINDING, first_card_scope)
+            + self.card(2, second_card_cites or self.OTHER_FINDING, "`src/b.py`"),
+        )
+        self.write("src/a.py", "a = 1\n")
+        self.write("src/b.py", "b = 1\n")
+        measured = self.commit("measured tree")
+        self.write(
+            self.VERIFICATION,
+            "# Implementation Verification Report\n\n## Verification moment\n"
+            f"- **Impl guide:** {self.GUIDE}\n\n{EFFECT_READINGS_HEADING}\n\n"
+            "| Finding | Read how | Value now | Measured commit |\n|---|---|---|---|\n"
+            f"| `{reading_finding}` | `{reading_read_how}` | 5 | `{measured}` |\n",
+        )
+        self.commit("verification report")
+        return measured
+
+    def outcome(
+        self,
+        commit: str,
+        *,
+        klass: str = "achieved",
+        read_how: str = READ_HOW,
+        value: str = "5",
+        citation: str | None = None,
+    ) -> str:
+        cited = citation or f"reused: `{self.VERIFICATION}` at `{commit}`"
+        return (
+            "# Outcome Review — fixture\n\n## Measurements\n\n"
+            "| Finding | Class | Observable | Value at emission | Value now | Read how |\n"
+            "|---|---|---|---|---|---|\n"
+            f"| `{self.FINDING}` | {klass} | the count | 9 | {value} — {cited} | "
+            f"`{read_how}` |\n"
+        )
+
+    def touch(self, relative: str) -> None:
+        self.write(relative, f"{relative} changed\n")
+        self.commit(f"edit {relative}")
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_reused_verification_reading_with_unchanged_scope_is_admitted(
+        self,
+    ) -> None:
+        measured = self.build()
+        self.touch("README.md")
+        self.assertEqual(
+            closing_reading_reuse_errors(self.outcome(measured), root=self.root), []
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_reused_verification_reading_after_a_scope_change_is_refused(
+        self,
+    ) -> None:
+        measured = self.build()
+        draft = self.outcome(measured)
+        self.touch("src/a.py")
+        errors = closing_reading_reuse_errors(draft, root=self.root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("src/a.py of card IMPL-1 changed since", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_finding_covered_by_two_cards_is_reusable_while_neither_scope_changed(
+        self,
+    ) -> None:
+        measured = self.build(second_card_cites=self.FINDING)
+        draft = self.outcome(measured)
+        self.touch("src/unrelated.py")
+        self.assertEqual(closing_reading_reuse_errors(draft, root=self.root), [])
+        self.touch("src/b.py")
+        errors = closing_reading_reuse_errors(draft, root=self.root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("src/b.py of card IMPL-2 changed since", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_reused_row_with_no_matching_verification_row_is_refused(self) -> None:
+        measured = self.build(reading_finding=self.OTHER_FINDING)
+        errors = closing_reading_reuse_errors(self.outcome(measured), root=self.root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("has no `## Effect readings` row", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_verification_row_measured_at_another_commit_is_not_the_cited_one(
+        self,
+    ) -> None:
+        measured = self.build()
+        other = "0" * 40
+        self.assertNotEqual(measured, other)
+        errors = closing_reading_reuse_errors(self.outcome(other), root=self.root)
+        self.assertTrue(
+            any("has no `## Effect readings` row" in error for error in errors), errors
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_verification_row_with_another_read_how_is_refused(self) -> None:
+        measured = self.build(reading_read_how="python3 tools/example.py --other")
+        errors = closing_reading_reuse_errors(self.outcome(measured), root=self.root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("differs from the verification row's", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_read_how_that_is_not_the_source_rows_is_refused(self) -> None:
+        measured = self.build()
+        errors = closing_reading_reuse_errors(
+            self.outcome(measured, read_how="python3 tools/example.py --other"),
+            root=self.root,
+        )
+        self.assertTrue(
+            any("differs from its source row's" in error for error in errors), errors
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_value_the_verification_row_did_not_record_is_refused(self) -> None:
+        measured = self.build()
+        errors = closing_reading_reuse_errors(
+            self.outcome(measured, value="7"), root=self.root
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("Value now differs from the verification row's", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_reading_that_is_not_the_effects_target_is_never_carried_as_achieved(
+        self,
+    ) -> None:
+        measured = self.build()
+        errors = closing_reading_reuse_errors(
+            self.outcome(measured, klass="A"), root=self.root
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("carried only as `achieved`", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_covering_card_declaring_no_scope_file_proves_nothing(self) -> None:
+        measured = self.build(first_card_scope="none")
+        errors = closing_reading_reuse_errors(self.outcome(measured), root=self.root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("declares a scope file", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_reused_cell_without_a_report_and_commit_is_refused(self) -> None:
+        measured = self.build()
+        errors = closing_reading_reuse_errors(
+            self.outcome(measured, citation="reused: the verification"),
+            root=self.root,
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("without `reused: <verification report> at <commit>`", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_freshly_measured_row_is_not_this_readers_subject(self) -> None:
+        draft = self.outcome("0" * 40, citation="`python3 tools/example.py` printed 5")
+        self.assertEqual(closing_reading_reuse_errors(draft, root=self.root), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_declared_scope_entry_matches_a_file_a_directory_and_a_glob(self) -> None:
+        for scope, changed, expected in (
+            ("src/a.py", "src/a.py", True),
+            ("src/a.py", "src/ab.py", False),
+            ("tools/test/", "tools/test/seam.py", True),
+            ("tools/test", "tools/tester.py", False),
+            ("*/SKILL.md", "impl-verify/SKILL.md", True),
+            ("*/SKILL.md", "impl-verify/README.md", False),
+        ):
+            with self.subTest(scope=scope, changed=changed):
+                self.assertIs(_scope_hit(scope, changed), expected)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_reuse_predicate_matches_only_the_cited_finding_and_commit(
+        self,
+    ) -> None:
+        rows = [
+            {"Finding": "a.md#OP-01", "Measured commit": "abcdef1234"},
+            {"Finding": "a.md#OP-02", "Measured commit": "1234567890"},
+        ]
+        self.assertEqual(
+            _matching_effect_reading(rows, "a.md#OP-01", "abcdef1"), rows[0]
+        )
+        self.assertIsNone(_matching_effect_reading(rows, "a.md#OP-01", "1234567"))
+        self.assertIsNone(_matching_effect_reading(rows, "a.md#OP-01", "abcdef"))
+        self.assertIsNone(_matching_effect_reading(None, "a.md#OP-01", "abcdef1"))
+
+
+class ClosingReadingReuseBindingTests(unittest.TestCase):
+    """A staged closing outcome reuses only what its verification still carries."""
+
+    def outcome_reports(
+        self,
+    ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        corpus = tracked_report_corpus(
+            CLOSING_READING_REUSE_RULE_COMMIT,
+            prefix="docs/audits/",
+            role=OUTCOME_REPORT_ROLE,
+            subtree="docs/audits",
+        )
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {CLOSING_READING_REUSE_RULE_COMMIT} does not "
+                "resolve here; the prospective boundary cannot be derived"
+            )
+        return corpus
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_new_outcome_report_reuses_only_what_its_verification_carries(
+        self,
+    ) -> None:
+        post, _ = self.outcome_reports()
+        new = [
+            (record, text)
+            for record, text in post
+            if git_output("cat-file", "-e", f"HEAD:{record}") is None
+        ]
+        if not new:
+            self.skipTest(
+                "no outcome report is new to HEAD; a committed report is judged when "
+                "it is staged, and HEAD moving afterwards is not a defect of it"
+            )
+        for record, text in new:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    closing_reading_reuse_errors(text),
+                    [],
+                    f"{record}: a reused reading its verification does not carry",
+                )
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_no_outcome_report_committed_before_the_rule_reuses_a_reading(self) -> None:
+        _, pre = self.outcome_reports()
+        for record, text in pre:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    closing_reading_reuse_errors(text),
+                    [],
+                    f"{record}: predates the rule and cannot carry a `reused:` cell",
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_verification_template_carries_the_effect_readings_columns(
+        self,
+    ) -> None:
+        self.assertEqual(
+            mandated_report_columns(
+                IMPL_VERIFY_SKILL, VERIFICATION_TEMPLATE_ANCHOR, EFFECT_READINGS_HEADING
+            ),
+            EFFECT_READINGS_COLUMNS,
+        )
 
 
 TOOLKIT_VERSION_RULE_COMMIT = "b7427b6ed7e2b7aa8cd84389a7de7d68d890b9a5"

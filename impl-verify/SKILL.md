@@ -552,6 +552,15 @@ a skipped sample, not a passed one**. Keep headers; encode plan IDs, ordered mem
 formula, pilots, `G/C/F`, actions/baselines, predicted/observed, resets and restoration in existing
 cells. `Reddened` is measured, never predicted; partial discrimination invalidates the group.
 
+## Effect readings
+
+| Finding | Read how | Value now | Measured commit |
+|---------|----------|-----------|-----------------|
+| `{source report}#{ID}` | `{the source row's Read how, verbatim}` | {value it printed} | `{SHA it ran at}` |
+
+One row per Source finding of a verified card whose `## Expected effects` reading you ran; none for
+one you did not run. `outcome-review` carries a row only when its value is the effect's target.
+
 ---
 
 ## Per-card verification

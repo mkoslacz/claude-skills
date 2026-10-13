@@ -142,6 +142,12 @@ rule. Otherwise carry the exact scoped report/ref/commit evidence as an achieved
 re-reading it. Missing provenance or scope-change evidence cannot authorize reuse. Every other
 admitted finding follows the unchanged measurement procedure below.
 
+A verification report's `## Effect readings` row is reused the same way at closing: carry it as an
+`achieved` `## Measurements` row whose Value-now cell cites `reused: <verification report> at <commit>`
+when its value is the effect's target, its Read how equals the source row's, and
+`git diff --name-only <commit> HEAD` touches no file in the declared scope of any card covering that
+finding. Measure every other finding fresh.
+
 ## Procedure
 
 ### Step 1 — build the measurable set
