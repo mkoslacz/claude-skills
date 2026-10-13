@@ -428,7 +428,12 @@ def source_errors(
 GLOBAL_CHECK_NAMES = ("full regression", "quality gates", "holistic audit")
 
 
-REUSED_FROM = re.compile(r"\breused from `?([0-9a-f]{7,40})`?")
+# ``reused from `<R>` ``, with beside it the gate environment file the reuse was
+# admitted under: ``reused from `<R>` under environment `<file>` SHA-256 `<sha256>` ``.
+REUSED_FROM = re.compile(
+    r"\breused from `?([0-9a-f]{7,40})`?"
+    r"( under environment `([^`\r\n]+)` SHA-256 `([0-9a-f]{64})`)?"
+)
 
 
 def _reused_command(evidence: str) -> str | None:
@@ -453,7 +458,9 @@ def full_gate_currency_error(
     With ``implementation_report`` (draft preflight of a new verification), a
     `reused from` claim must also name the report whose committed full-gate-run-v1
     record gate-reuse admits for the backticked command, even at ``commit``
-    itself; ``None`` keeps the committed-tree comparison alone.
+    itself; ``None`` keeps the committed-tree comparison alone. The claim's
+    commit and environment file are read from their own spans, and neither the
+    environment clause nor the recorded command ever names a commit.
     """
     from tools.round_evidence import RoundEvidenceError, full_gate_reuse, git
 
@@ -471,7 +478,17 @@ def full_gate_currency_error(
     verified = resolve(commit) if commit else None
     if verified is None:
         return "full-gate PASS needs the report's own Verification moment Commit"
-    tokens = list(dict.fromkeys(re.findall(r"\b[0-9a-f]{7,40}\b", evidence)))
+    claim = REUSED_FROM.search(evidence)
+    environment: tuple[str, str] | None = None
+    rest = evidence
+    if claim is not None and claim[2]:
+        environment = claim[3], claim[4]
+        rest = evidence[: claim.start(2)] + " " + evidence[claim.end(2) :]
+    command = _reused_command(rest)
+    if command is not None:
+        rest = rest.replace(f"`{command}`", " ", 1)
+    named = [claim[1]] if claim is not None else []
+    tokens = list(dict.fromkeys([*named, *re.findall(r"\b[0-9a-f]{7,40}\b", rest)]))
     if not tokens:
         return "full-gate PASS names no measured commit"
     resolved: dict[str, str] = {}
@@ -481,7 +498,6 @@ def full_gate_currency_error(
             return f"full-gate PASS names {token}, which resolves to no commit"
         resolved[token] = sha
     others = set(resolved.values()) - {verified}
-    claim = REUSED_FROM.search(evidence)
     if claim is None:
         if not others:
             return None
@@ -492,7 +508,13 @@ def full_gate_currency_error(
             return "reused full-gate PASS must name exactly one measured commit"
         if implementation_report is not None:
             return _reused_identity_error(
-                root, measured, verified, evidence, name, implementation_report
+                root,
+                measured,
+                verified,
+                command,
+                environment,
+                name,
+                implementation_report,
             )
         if measured == verified:
             return None
@@ -510,12 +532,18 @@ def _reused_identity_error(
     root: Path,
     measured: str,
     verified: str,
-    evidence: str,
+    command: str | None,
+    environment: tuple[str, str] | None,
     name: str | None,
     implementation_report: str,
 ) -> str | None:
-    """The identity half of a reuse claim, after the unchanged tree half."""
-    from tools.round_evidence import RoundEvidenceError, full_gate_reuse
+    """The identity half of a reuse claim, after the unchanged tree half.
+
+    A claim naming its environment file re-probes under that file's values once
+    its bytes hash to the claimed SHA-256; a claim naming none re-probes in this
+    process's own environment.
+    """
+    from tools.round_evidence import RoundEvidenceError, _file_sha256, full_gate_reuse
 
     if measured != verified:
         tree = full_gate_reuse(root, measured, verified)
@@ -529,11 +557,26 @@ def _reused_identity_error(
             "reused full-gate PASS names no Implementation report whose recorded "
             "run it reuses"
         )
-    command = _reused_command(evidence)
     if command is None:
         return "reused full-gate PASS names no backticked command"
     if name is None:
         return "reused full-gate PASS names no gate"
+    values = None
+    if environment is not None:
+        path, digest = environment
+        try:
+            actual = _file_sha256(Path(path))
+        except OSError as error:
+            return (
+                f"reused full-gate PASS names environment file {path}, which "
+                f"cannot be read: {error.strerror or error}"
+            )
+        if actual != digest:
+            return (
+                f"reused full-gate PASS names environment file {path} with SHA-256 "
+                f"{digest}, but its bytes hash to {actual}"
+            )
+        values = Path(path)
     try:
         reuse = full_gate_reuse(
             root,
@@ -542,6 +585,7 @@ def _reused_identity_error(
             implementation_report=implementation_report,
             gate=name,
             command=command,
+            environment=values,
         )
     except RoundEvidenceError as error:
         return f"reused full-gate PASS from {measured} is not admitted: {error}"

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -403,6 +404,44 @@ class FullGateCurrencyTests(unittest.TestCase):
             self.read(f"reused from `{self.measured}` (gate-reuse exit 0)", head),
         )
 
+    def test_the_claim_s_spans_are_read_apart_and_a_command_names_no_commit(self):
+        # IMPL-2: the claim's commit and environment file come from their own
+        # spans; a digit run in the recorded command or the file's path, such as
+        # a date, is never a commit, while one in the prose still counts.
+        self.declare_reports_unread()
+        head = self.commit(REPORT, "r\n")
+        command = "`/bin/sh /x/routing-review-cycle-20261008/quality_gates.sh` exit 0"
+        file = f"`/x/cuts-20261013/env.json` SHA-256 `{'a' * 64}`"
+        for evidence in (
+            f"{command}; stages 3/3; `{head[:7]}`",
+            f"{command}; stages 3/3; reused from `{self.measured}`",
+            f"{command}; stages 3/3; reused from `{self.measured}` under environment "
+            f"{file} per gate-reuse",
+        ):
+            with self.subTest(evidence=evidence):
+                self.assertIsNone(
+                    report_preflight.full_gate_currency_error(
+                        self.root, head, evidence, name="quality gates"
+                    )
+                )
+        self.assertEqual(
+            "full-gate PASS names 20261008, which resolves to no commit",
+            report_preflight.full_gate_currency_error(
+                self.root,
+                head,
+                f"{command}; reused from `{self.measured}`, logged 20261008",
+                name="quality gates",
+            ),
+        )
+        claim = report_preflight.REUSED_FROM.search(
+            f"reused from `{self.measured[:7]}` under environment {file}"
+        )
+        assert claim is not None
+        self.assertEqual(
+            (self.measured[:7], "/x/cuts-20261013/env.json", "a" * 64),
+            (claim[1], claim[3], claim[4]),
+        )
+
     def test_a_stale_pass_over_a_read_lifecycle_document_is_refused(self):
         # The gate reads a lifecycle document; only that document changed, and
         # the gate's own verdict with it. The reused PASS is stale.
@@ -521,22 +560,34 @@ class FullGateIdentityPreflightTests(GateRunFixture, unittest.TestCase):
         self.build_gate_fixture()
 
     def produce_and_publish(self, text=None):
-        status, output, error = self.run_gate()
+        log = self.next_log()
+        status, output, error = self.run_gate(log=log)
         self.assertEqual((0, ""), (status, error))
+        self.values = log.with_name(
+            log.name + round_evidence.FULL_GATE_ENVIRONMENT_SUFFIX
+        )
         self.record = json.loads(output)
         self.head = self.publish(
             full_gate_section(self.record) if text is None else text
         )
         self.assertEqual(1, self.gate_runs())
 
-    def draft(self, *, report=FULL_GATE_REPORT, command="sh check.sh", reused=None):
+    def draft(
+        self,
+        *,
+        report=FULL_GATE_REPORT,
+        command="sh check.sh",
+        reused=None,
+        environment="",
+    ):
         reused = reused or self.measured[:7]
         moment = f"## Verification moment\n- **Commit:** `{self.head}`\n"
         if report is not None:
             moment += f"- **Implementation report:** `{report}`\n"
         table = TABLE.replace(
             "`python3 -m unittest` exit 0; tests 4/4",
-            f"`{command}` exit 0; tests 3/3; reused from `{reused}` per gate-reuse",
+            f"`{command}` exit 0; tests 3/3; reused from `{reused}`{environment} "
+            "per gate-reuse",
         ).replace(
             "`./check.sh` exit 0; stages 3/3",
             f"`./check.sh` exit 0; stages 3/3; run at `{self.head[:7]}`",
@@ -551,6 +602,103 @@ class FullGateIdentityPreflightTests(GateRunFixture, unittest.TestCase):
             )
             if error.startswith("global-check evidence")
         ]
+
+    @staticmethod
+    def environment_claim(path, digest=None):
+        """The clause beside the reuse claim naming the environment file it used."""
+        digest = digest or hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        return f" under environment `{path}` SHA-256 `{digest}`"
+
+    def public_preflight_errors(self, text, environment):
+        """The public `round_close.py preflight` global-check errors, as a process."""
+        draft = self.outside / f"draft-{self.next_log().stem}.md"
+        draft.write_text(text)
+        process = subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).resolve().parents[1] / "tools" / "round_close.py"),
+                "preflight",
+                "--root",
+                str(self.root),
+                "--draft",
+                str(draft),
+                "--artifact-path",
+                VERIFY_REPORT,
+                "--role",
+                "verification",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=environment,
+        )
+        return [
+            error
+            for error in json.loads(process.stdout)["errors"]
+            if error.startswith("global-check evidence")
+        ]
+
+    def test_a_claim_naming_its_environment_file_is_admitted_from_another_path(self):
+        # IMPL-2: the verifier's own process, whose PATH is not the run's,
+        # publishes the reuse its `gate-reuse --environment` admitted; a claim
+        # naming no file keeps the comparison in the reader's own environment.
+        self.produce_and_publish()
+        named = self.draft(environment=self.environment_claim(self.values))
+        other = {**os.environ, "PATH": "/usr/bin:/bin"}
+        with patch.dict(os.environ, other):
+            refused = self.global_errors(self.draft())
+            self.assertEqual([], self.global_errors(named))
+        self.assertEqual(1, len(refused), refused)
+        self.assertIn(
+            "environment selector PATH differs from the recorded run "
+            "(recorded set, now set)",
+            refused[0],
+        )
+        self.assertEqual([], self.public_preflight_errors(named, other))
+        self.assertEqual(refused, self.public_preflight_errors(self.draft(), other))
+        self.assertEqual(1, self.gate_runs())
+
+    def test_a_claim_whose_environment_file_is_missing_altered_or_another_refuses(
+        self,
+    ):
+        self.produce_and_publish()
+        digest = hashlib.sha256(self.values.read_bytes()).hexdigest()
+        missing = self.outside / "missing.environment.json"
+        another = self.outside / "another.environment.json"
+        values = json.loads(self.values.read_text(encoding="ascii"))
+        another.write_text(
+            json.dumps(
+                {**values, "environment": {**values["environment"], "TZ": "UTC"}}
+            )
+        )
+        claim = "global-check evidence: full regression: reused full-gate PASS"
+        cases = {
+            "a missing file": (
+                self.environment_claim(missing, digest),
+                f"{claim} names environment file {missing}, which cannot be read: "
+                "No such file or directory",
+            ),
+            "another digest": (
+                self.environment_claim(self.values, "0" * 64),
+                f"{claim} names environment file {self.values} with SHA-256 "
+                f"{'0' * 64}, but its bytes hash to {digest}",
+            ),
+            "another environment": (
+                self.environment_claim(another),
+                f"{claim} from {self.measured} is not admitted for {self.head}: "
+                f"environment file {another}: TZ does not re-derive the recorded "
+                "digest",
+            ),
+        }
+        for case, (clause, message) in cases.items():
+            with (
+                self.subTest(case=case),
+                patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}),
+            ):
+                self.assertEqual(
+                    [message], self.global_errors(self.draft(environment=clause))
+                )
+        self.assertEqual(1, self.gate_runs())
 
     def test_a_recorded_run_travels_from_producer_to_the_verifier_decision(self):
         self.produce_and_publish()

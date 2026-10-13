@@ -551,6 +551,9 @@ FULL_GATE_ENVIRONMENT = (
     "TZ",
     "VIRTUAL_ENV",
 )
+# Tools the suite and the quality block start beside argv[0]: an identity records
+# each one that resolves on its PATH, so reuse sees their drift too (OP-01).
+FULL_GATE_TOOLS = ("git", "node", "shellcheck")
 FULL_GATE_RUN_KEYS = frozenset(
     {
         "schema",
@@ -690,6 +693,22 @@ def _resolve_gate_name(
     return candidate
 
 
+def _argv_files(root: Path, argv: Sequence[str]) -> list[str]:
+    """Each argument after argv[0] naming an existing file outside ``root``.
+
+    A relative argument is read from ``root``, where the gate starts, and each
+    is named by its absolute path. A file inside the repository is the
+    committed-tree comparison's and is never digested twice.
+    """
+    base = Path(os.path.realpath(root))
+    return [
+        located
+        for located in (os.path.join(base, part) for part in argv[1:])
+        if os.path.isfile(located)
+        and not Path(os.path.realpath(located)).is_relative_to(base)
+    ]
+
+
 def _python_identity(
     root: Path, name: str, environ: Mapping[str, str] | None = None
 ) -> dict[str, Any]:
@@ -758,6 +777,20 @@ def _selector_digest(value: str | None) -> str | None:
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
 
 
+def _executable_identity(
+    root: Path, name: str, environ: Mapping[str, str]
+) -> dict[str, str]:
+    """One executable's recorded path and SHA-256: resolved and hashed, never run."""
+    located = _resolve_gate_name(root, name, "executable", environ)
+    try:
+        digest = _file_sha256(Path(os.path.realpath(located)))
+    except OSError as unreadable:
+        raise RoundEvidenceError(
+            f"executable {name!r} cannot be read: {unreadable}"
+        ) from unreadable
+    return {"path": _recorded_path(root, located), "sha256": digest}
+
+
 def full_gate_identity(
     root: Path,
     executables: Sequence[str],
@@ -768,7 +801,8 @@ def full_gate_identity(
     """The executables, pythons and environment sub-objects of a run record.
 
     Probed in the current process environment, or in ``environ`` when given:
-    executables are resolved and hashed, never run; each Python interpreter runs
+    executables are resolved and hashed, never run, and so is each of
+    ``FULL_GATE_TOOLS`` that resolves on that PATH; each Python interpreter runs
     only the code-owned identity snippet; environment values are recorded as
     digests, never in clear. The consumer calls this same function to re-probe
     what a record names.
@@ -776,18 +810,13 @@ def full_gate_identity(
     environment = os.environ if environ is None else environ
     root = Path(os.path.realpath(root))
     found: dict[str, Any] = {"executables": {}, "pythons": {}, "environment": {}}
-    for name in executables:
-        located = _resolve_gate_name(root, name, "executable", environment)
-        try:
-            digest = _file_sha256(Path(os.path.realpath(located)))
-        except OSError as unreadable:
-            raise RoundEvidenceError(
-                f"executable {name!r} cannot be read: {unreadable}"
-            ) from unreadable
-        found["executables"][name] = {
-            "path": _recorded_path(root, located),
-            "sha256": digest,
-        }
+    tools = [
+        name
+        for name in FULL_GATE_TOOLS
+        if shutil.which(name, path=_child_path(root, environment))
+    ]
+    for name in dict.fromkeys([*executables, *tools]):
+        found["executables"][name] = _executable_identity(root, name, environment)
     for name in pythons:
         found["pythons"][name] = _python_identity(root, name, environment)
     for name in sorted({*FULL_GATE_ENVIRONMENT, *environment_names}):
@@ -871,7 +900,9 @@ def full_gate_run(
     output lands in ``log`` outside the repository. The record's ``exit`` is the
     gate process's own return code; a non-zero exit is still recorded. Beside the
     log, ``<log>.environment.json`` holds the value of every selector the record
-    digests, from the same environment snapshot the gate inherited.
+    digests, from the same environment snapshot the gate inherited. Each later
+    argv element naming a file outside the repository is recorded as an
+    executable too (``_argv_files``), so a changed script refuses reuse.
     """
     root = Path(os.path.realpath(root))
     gate_names = list(gates)
@@ -922,7 +953,9 @@ def full_gate_run(
         environ = os.environ.copy()
         identity = full_gate_identity(
             root,
-            list(dict.fromkeys([command[0], *executables])),
+            list(
+                dict.fromkeys([command[0], *executables, *_argv_files(root, command)])
+            ),
             interpreters,
             environment,
             environ,
@@ -1261,10 +1294,12 @@ def _identity_mismatches(
 ) -> list[str]:
     """Re-probe what ``record`` names in the current environment, or in ``environ``
     when given, and compare."""
+    environment = os.environ if environ is None else environ
+    root = Path(os.path.realpath(root))
     mismatches: list[str] = []
     for name, recorded in record["executables"].items():
         try:
-            now = full_gate_identity(root, [name], [], [], environ)["executables"][name]
+            now = _executable_identity(root, name, environment)
         except RoundEvidenceError as error:
             mismatches.append(f"executable {name}: {error}")
             continue
@@ -1280,7 +1315,7 @@ def _identity_mismatches(
             )
     for name, recorded in record["pythons"].items():
         try:
-            now = full_gate_identity(root, [], [name], [], environ)["pythons"][name]
+            now = _python_identity(root, name, environment)
         except RoundEvidenceError as error:
             mismatches.append(f"python {name}: {error}")
             continue
@@ -1289,14 +1324,12 @@ def _identity_mismatches(
             for key in ("path", "version", "distributions", "distributions_sha256")
             if now[key] != recorded[key]
         )
-    environment = full_gate_identity(
-        root, [], [], list(record["environment"]), environ
-    )["environment"]
+    # The record's selector names were validated when it was read.
     for name, recorded in sorted(record["environment"].items()):
-        now = environment[name]
-        if now != recorded:
+        digest = _selector_digest(environment.get(name))
+        if digest != recorded:
             before = "unset" if recorded is None else "set"
-            after = "unset" if now is None else "set"
+            after = "unset" if digest is None else "set"
             mismatches.append(
                 f"environment selector {name} differs from the recorded run "
                 f"(recorded {before}, now {after})"
@@ -1329,8 +1362,9 @@ def full_gate_reuse(
 
     With all three, the ``implementation_report`` committed at ``head`` must hold
     exactly one full-gate-run-v1 record of ``gate`` at ``measured`` that exited 0,
-    whose argv equals ``command`` and whose executables, pythons and environment
-    selectors re-probe identically now. The recorded argv is never executed.
+    whose argv equals ``command`` and binds each file outside the repository it
+    names, and whose executables, pythons and environment selectors re-probe
+    identically now. The recorded argv is never executed.
     With ``environment``, the run's ``<log>.environment.json``, the re-probe runs
     under the recorded selector values instead of this process's own, once every
     value re-derives the record's digest; a refused file re-probes nothing.
@@ -1432,6 +1466,12 @@ def full_gate_reuse(
             f"command `{shlex.join(identity['argv'])}` differs from the recorded "
             f"argv `{shlex.join(record['argv'])}`"
         )
+    reasons.extend(
+        f"recorded argv names {name}, a file outside the repository the record "
+        "does not bind"
+        for name in _argv_files(root, record["argv"])
+        if name not in record["executables"]
+    )
     environ: dict[str, str] | None = None
     if environment is not None:
         identity["environment"] = str(environment)

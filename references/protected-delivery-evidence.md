@@ -88,9 +88,12 @@ A lifecycle path is also outside it when every commit after the run that touches
 Without `--implementation-report`, `gate-reuse` compares committed trees only. The verifier reuses
 the run whenever `python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R>`
 exits 0 with `--implementation-report <I> --gate <check> --command <cmd>` and the launch's
-`--environment <file>`: it records both full-gate rows as ``reused from `<R>` `` and runs a gate itself
+`--environment <file>`: it records both full-gate rows as
+``reused from `<R>` under environment `<file>` SHA-256 `<sha256>` `` and runs a gate itself
 only for a reason it records in that row. `gate-run` writes the run's environment values beside its log
-as `<log>.environment.json`, the file the launch hands over. `gate-reuse` admits the run when the implementation report
+as `<log>.environment.json`, the file the launch hands over. Draft preflight rereads the file a row
+names, refuses it missing or with another digest, and re-checks the claim under its values; a row
+naming none is re-checked in the reader's own environment. `gate-reuse` admits the run when the implementation report
 records the same command, runtime, tool versions and environment the verifier would run; if any is
 unrecorded or differs, the verifier runs both gates at the verified commit and records the refusal
 reason in the row, and draft preflight

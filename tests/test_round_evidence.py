@@ -12,6 +12,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -3689,7 +3690,9 @@ class FullGateReuseTests(unittest.TestCase):
         )
 
     def test_a_boundary_that_omits_the_path_s_role_keeps_it_a_gate_input(self) -> None:
-        guide = "docs/impl-guides/x-impl-guide-20261013-1200.md"
+        """IV-01: each case commits a blob of its own receipt role, so the boundary's
+        role list is what refuses it, and the test fails when that list is ignored."""
+        guide, text = ROLE_BLOBS["guide-goal-plan"]
         readme = "docs/cycle-state/evidence/README.md"
         every_lifecycle_role = boundary_v2(
             receipt_roles=evidence.LIFECYCLE_STAGED_ROLES
@@ -3698,31 +3701,41 @@ class FullGateReuseTests(unittest.TestCase):
             "another lifecycle role": (
                 boundary_v2(receipt_roles=["source"]),
                 guide,
+                text,
                 "guide-goal-plan",
             ),
             "a v1 boundary, which declares no receipt roles": (
                 boundary("docs/audits/"),
                 guide,
+                text,
                 "guide-goal-plan",
             ),
             "a v2 boundary with unread prefixes only": (
                 boundary_v2("docs/audits/"),
                 guide,
+                text,
                 "guide-goal-plan",
             ),
             # The verifier's second defect case: no boundary can list this role.
             "documentation under every lifecycle role": (
                 every_lifecycle_role,
                 readme,
+                "# Evidence\n\nWhat this directory retains.\n",
                 "documentation",
             ),
         }
-        for label, (declaration, path, role) in cases.items():
+        planner = evidence._staged_gate_planner()
+        for label, (declaration, path, blob, role) in cases.items():
             with self.subTest(case=label):
                 self.restart()
                 measured = self.commit({BOUNDARY: declaration})
+                (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+                (self.root / path).write_text(blob)
+                self.git("add", "-A")
+                planned = planner.derive_staged_gate_plan(self.root).evidence
+                self.assertEqual([role], [row.role.value for row in planned])
                 self.receipted_commit(
-                    {path: "# changed\n"}, gates=self.full_gates(path, role), role=role
+                    {path: blob}, gates=self.full_gates(path, role), role=role
                 )
                 status, result = self.run_cli("--measured", measured)
                 self.assertEqual(1, status)
@@ -5380,6 +5393,28 @@ class ReceiptRoleCensusTests(unittest.TestCase):
         self.assertEqual(list(CENSUS_REPORT_ROLES), declared["receipt_roles"])
         self.assertEqual([], declared["unread"])
 
+    def test_the_receipt_roles_equal_finding_guard_s_lifecycle_roles(self) -> None:
+        """OP-04: a role added to one side alone would silently admit no receipt.
+
+        The planner's other roles name a non-lifecycle path, or no single role.
+        """
+        planner = evidence._staged_gate_planner()
+        not_lifecycle = {
+            "documentation",
+            "retained-evidence",
+            "executable",
+            "unknown",
+            "ambiguous",
+        }
+        self.assertEqual(
+            tuple(
+                role.value
+                for role in planner.StagedRole
+                if role.value not in not_lifecycle
+            ),
+            evidence.LIFECYCLE_STAGED_ROLES,
+        )
+
 
 FULL_GATE_REPORT = "docs/impl-guides/x-impl-report-20260925-1200.md"
 FIXTURE_PYTHON_ANSWER = {
@@ -5555,7 +5590,12 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
         self.assertEqual(len(data), record["log_bytes"])
         self.assertEqual("OK", record["last_line"])
         self.assertLessEqual(record["started_at"], record["ended_at"])
-        self.assertEqual({"sh", "fixture-tool"}, set(record["executables"]))
+        tools = {
+            name
+            for name in evidence.FULL_GATE_TOOLS
+            if shutil.which(name, path=os.environ["PATH"])
+        }
+        self.assertEqual({"sh", "fixture-tool", *tools}, set(record["executables"]))
         self.assertEqual(
             {
                 "path": str(self.tool),
@@ -5809,6 +5849,55 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
         self.assertIn("python3.99", record["executables"])
         self.assertEqual(
             ([record], []), evidence.full_gate_records(full_gate_section(record))
+        )
+
+    def test_the_tools_the_gates_start_are_recorded_whenever_they_resolve(
+        self,
+    ) -> None:
+        # OP-01: each of `git`, `node` and `shellcheck` that resolves on the run's
+        # PATH is recorded beside argv[0] and re-probed at reuse; a name that
+        # resolves nowhere is skipped, never a refusal.
+        self.assertEqual(("git", "node", "shellcheck"), evidence.FULL_GATE_TOOLS)
+        for name in ("node", "shellcheck"):
+            (self.bin / name).write_text(f"#!/bin/sh\necho {name}\n")
+            (self.bin / name).chmod(0o755)
+        tools = (*evidence.FULL_GATE_TOOLS, "no-such-tool-anywhere")
+        with patch.object(evidence, "FULL_GATE_TOOLS", tools):
+            status, output, error = self.run_gate()
+        self.assertEqual((0, ""), (status, error))
+        recorded = json.loads(output)["executables"]
+        for name in ("node", "shellcheck"):
+            self.assertEqual(
+                {
+                    "path": str(self.bin / name),
+                    "sha256": hashlib.sha256(
+                        (self.bin / name).read_bytes()
+                    ).hexdigest(),
+                },
+                recorded[name],
+            )
+        git = shutil.which("git")
+        assert git is not None
+        self.assertEqual(os.path.realpath(git), recorded["git"]["path"])
+        self.assertNotIn("no-such-tool-anywhere", recorded)
+        head = self.publish(full_gate_section(json.loads(output)))
+
+        def reuse() -> dict:
+            return evidence.full_gate_reuse(
+                self.root,
+                self.measured,
+                head,
+                implementation_report=FULL_GATE_REPORT,
+                gate="full regression",
+                command="sh check.sh",
+            )
+
+        self.assertEqual([], reuse()["reasons"])
+        (self.bin / "node").write_text("#!/bin/sh\necho drifted\n")
+        self.assertIn(
+            f"executable node: sha256 {recorded['node']['sha256']} recorded, "
+            f"{hashlib.sha256((self.bin / 'node').read_bytes()).hexdigest()} now",
+            reuse()["reasons"],
         )
 
     def test_the_identity_probe_never_imports_from_the_repository(self) -> None:
@@ -6269,6 +6358,53 @@ class FullGateIdentityReuseTests(GateRunFixture, unittest.TestCase):
         unreadable.chmod(0)
         self.addCleanup(unreadable.chmod, 0o644)
         self.assert_refused(self.reuse(head=head), "cannot be read")
+
+    def test_a_file_outside_the_repository_the_argv_runs_is_bound_by_its_bytes(
+        self,
+    ) -> None:
+        # IV-02: a recorded `sh <script>` binds the script's bytes, so an edit after
+        # the run refuses reuse; an argument inside the repository stays the
+        # committed-tree comparison's and is not digested twice.
+        script = self.outside / "gates.sh"
+        script.write_text("echo OK\n")
+        argv = ("sh", str(script), "check.sh")
+        status, output, error = self.run_gate(argv=argv)
+        self.assertEqual((0, ""), (status, error))
+        record = json.loads(output)
+        self.assertEqual(
+            {
+                "path": str(script),
+                "sha256": hashlib.sha256(script.read_bytes()).hexdigest(),
+            },
+            record["executables"][str(script)],
+        )
+        self.assertEqual(
+            set(),
+            {"check.sh", str(self.root / "check.sh")} & set(record["executables"]),
+        )
+        self.measured = record["measured"]
+        head = self.publish(full_gate_section(record))
+        command = shlex.join(argv)
+        self.assertEqual([], self.reuse(head=head, command=command)["reasons"])
+        script.write_text("exit 1\n")
+        self.assert_refused(
+            self.reuse(head=head, command=command), f"executable {script}: sha256"
+        )
+        # A record that never bound the script, as every earlier one, is refused.
+        unbound = {
+            **record,
+            "executables": {
+                name: entry
+                for name, entry in record["executables"].items()
+                if name != str(script)
+            },
+        }
+        head = self.publish(full_gate_section(unbound))
+        self.assert_refused(
+            self.reuse(head=head, command=command),
+            f"recorded argv names {script}, a file outside the repository the "
+            "record does not bind",
+        )
 
     def test_a_verifier_on_another_path_reruns_by_design(self) -> None:
         # PATH is a recorded selector: an equivalent but different PATH refuses,

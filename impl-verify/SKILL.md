@@ -211,8 +211,9 @@ exits 0 given `--implementation-report <I> --gate <check> --command <cmd>` and t
 `--environment <file>`: the implementation report
 records the same command, runtime, tool versions and environment you would run (unrecorded counts
 as different), else run both yourself at the verified
-commit and record the refusal reason in the row. Admitted, write both rows as ``reused from `<R>` ``
-and run a gate yourself only for a reason written in its row
+commit and record the refusal reason in the row. Admitted, write both rows as
+``reused from `<R>` under environment `<file>` SHA-256 `<sha256>` ``, naming the launch's environment
+file and digest, and run a gate yourself only for a reason written in its row
 (`references/protected-delivery-evidence.md` → `## Full-gate evidence`). If one half is
 missing, write neither. Depth: `full`.
 
@@ -465,8 +466,8 @@ Run that check through `python3 <resolved-toolkit>/tools/launch_preconditions.py
 
 | Check | Outcome | Evidence |
 |---|---|---|
-| full regression | PASS | `{exact suite command}` exit 0; tests N/N; `{verified commit}` or reused from `{R}` per gate-reuse |
-| quality gates | PASS | `{complete gate command}` exit 0; stages N/N; `{verified commit}` or reused from `{R}` per gate-reuse |
+| full regression | PASS | `{exact suite command}` exit 0; tests N/N; `{verified commit}` or reused from `{R}` under environment `{file}` SHA-256 `{sha256}` per gate-reuse |
+| quality gates | PASS | `{complete gate command}` exit 0; stages N/N; `{verified commit}` or reused from `{R}` under environment `{file}` SHA-256 `{sha256}` per gate-reuse |
 | holistic audit | PASS | `## Holistic audit`; completed independent walk at `{measured commit}` |
 
 Use all three exact check names and `PASS`, `FAIL`, or `NOT RUN`; record the measured result or
