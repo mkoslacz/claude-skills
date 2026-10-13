@@ -509,7 +509,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `15.5.0`.
+- Version: `16.0.0`.
 - **Delivery overhead cuts** (operator-approved 2026-10-13;
   `docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md` and its guide). A Review
   Cycle ends at a clean verification chain plus achieved closing outcomes: `resume_machine`
@@ -646,7 +646,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   roles' staged gates. `gate-run` writes the run's environment values beside its log,
   `launch-verify --gate-environment` hands them over, and the verifier reuses the run whenever
   `gate-reuse` v3 with `--environment` admits it, naming that file and its SHA-256 in each reused
-  Global checks row, which draft preflight and the staged readers re-check under its values; a run
+  Global checks row, which draft preflight re-checks under its values; a run
   record also binds `git`, `node`, `shellcheck` and every argv file outside the repository. So a
   verifier reruns no whole-tree gate across a report commit (measured on the cut-3 delivery's own
   verification). See the

@@ -5,6 +5,110 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.0.0] - 2026-10-14
+
+Evidence for every item: the [outcome-recovery eligibility](docs/audits/operator-findings-20261005-2313-recovery-partial-source-eligibility.md), [probe external storage](docs/audits/operator-findings-20261006-1112-probe-external-temporary-storage.md), [EFF replan dispatch budget](docs/audits/operator-findings-20261006-1817-eff-replan-dispatch-budget.md), [EFF report Source reports](docs/audits/operator-findings-20261007-1035-eff-report-source-reports.md), [EFF branch terminal stop](docs/audits/operator-findings-20261008-1208-eff-branch-terminal-stop.md), [routing/binding repair](docs/audits/operator-findings-20261008-2231-routing-binding-repair.md), [toolkit defect repair](docs/audits/operator-findings-20261009-1122-toolkit-defect-repair.md) (cards `IMPL-1`-`IMPL-18` of its [guide](docs/impl-guides/operator-findings-20261009-1122-toolkit-defect-repair-impl-guide-20261009-1137.md)), [closing-outcome owner replay](docs/audits/operator-findings-20261012-1130-closing-outcome-owner-replay.md), [terminal on-demand reads](docs/audits/operator-findings-20261012-1701-terminal-owner-on-demand-reads.md) [delivery overhead cuts](docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md) [verifier gate-reuse effect](docs/audits/operator-findings-20261013-1616-verifier-gate-reuse-effect.md) and [gate-identity polish](docs/audits/operator-findings-20261013-2143-gate-identity-and-launch-polish.md) reports.
+
+### Added
+- `references/scratch_workspace.py run-probes` accepts an opt-in `--capability external-temporary-storage`, so a
+  managed probe whose test builds Git fixtures under the temporary root gets a scored verdict instead of an
+  automatic `temp-root-contained` refusal (`OP-01`, `OP-02` of the probe external-storage repair).
+- `wave_driver.py close-round` closes a wave — retain, writer captures and commits, the `close` steps and, with
+  `--final`, the official gates in a clean shared clone and the cards' readings — and writes a compact handover for the
+  next round's fresh orchestrator session; `wave_driver.py launch-verify` assembles the whole protected verifier launch
+  (integration-final capture through the dispatch call), carrying declared integration repairs, each collection's
+  own flag, the launch's host facts and the gate run's environment values; the final close's handover names it with
+  every input that close's collect received. Together they replace about twenty hand-run orchestrator commands a round
+  used to need (`OP-04` of the delivery overhead cuts).
+- A lost writer can be captured as a declared loss with its card parked on a decision, an unlaunched reservation
+  can be relaunched at no extra cost, the terminal gains a `committed-operator-decision-v1` gate that stops
+  `BLOCKED`/`MATERIAL_DECISION` (never `SUCCESS`) for a card a committed decision explicitly moved, and
+  `claude_models.py refresh`/`record-probes` capture fresh per-host Claude evidence from native transcripts
+  (`OP-24`, `OP-25`, `OP-27`, `OP-34`, `OP-36`).
+
+### Changed
+- **BREAKING — the delegated Codex pipeline drops its reviewer stage.** A delegated card now renders only
+  launcher, integrator and fix: the integrator applies the executor's bytes and re-runs the card's own tests and
+  reading itself, and the fix pass runs only on that re-measurement's `REMEASUREMENT=FAIL`; `impl-verify` remains
+  the one independent review. The launcher renders on `claude-haiku-5-5` `low`, integrator and fix at the card's
+  own tier, every effort explicit (`OP-08` of the delivery overhead cuts).
+- A Review Cycle now ends at a clean verification chain plus achieved closing outcomes: `resume_machine`
+  reconciles only the cycle's own refs — an open finding outside the cycle is reported, never a blocker — and
+  owes no terminal; the protected terminal becomes an optional, operator-requested attestation (`OP-01` of the
+  delivery overhead cuts).
+- Delegated card routing is bound against a plain session-model pin or artifact prose: model and effort derive
+  only from the card's tier, the Start profile and the routing table, and an override needs a recorded operator
+  decision naming exact cards, roles, model and effort; an execution runtime/delegation-scope choice now binds
+  only the one Review Cycle invocation that recorded it (`OP-01`-`OP-03` of the routing/binding repair).
+- Codex calibration moves to the live-catalogue-resolved `gpt-6.1-sol`, with a sanctioned Luna `max` → Sol 6.1
+  retry rung; every Claude launch the toolkit makes, terminal owner included, now resolves to the newest
+  evidenced release of its family through `tools/claude_models.py` rather than an alias or a stale table entry
+  (`OP-04`, `OP-06` of the routing/binding repair).
+- Implementation reports split authorship: an evidence-only drafter (`claude-sonnet-5-5`, calibrated effort)
+  assembles the draft from durable round records, and a `standard/promoted` signer (`claude-opus-5-5` `xhigh`)
+  decides outcomes and deviations and signs; a draft-only or below-floor-signed report is refused. A one- or
+  two-card report whose outcomes are all `implemented` has one standard-tier author who signs it with no separate
+  drafter (`report-route --report`), behind the same staged readers (`OP-09`, `OP-10` of the routing/binding repair;
+  `OP-05` of the delivery overhead cuts).
+- Every lifecycle role's staged gate now also runs the lightweight reader, guide and outcome commits the
+  falsifiability and report readers, and implementation and verification commits the goal reader and the wave-gate
+  field sweep; the guide sweeps read guides only, and the outcome-recovery reference no longer owes a terminal after
+  a drained effect queue (`IV-01`, `IV-03` of the overhead cuts' first verification; `OP-01` of the gate-reuse report).
+- A writer walks and mutation-measures a card only when its DoD names a probe, otherwise running targeted tests
+  and its own reading; a protected verifier reuses the orchestrator's `full-gate-run-v1` records across a receipted
+  report commit by default instead of running the whole tree again — a receipt counts only for a role a v2
+  `.plumbrule/full-gate-boundary.json` lists in `receipt_roles` (this repository lists implementation and verification,
+  after `ReceiptRoleCensusTests` pinned every whole-tree reader of report paths inside those roles' staged gates), and
+  `gate-run` writes the run's environment values beside its log, which `launch-verify --gate-environment` hands over
+  and `gate-reuse --environment` re-probes under, so a verifier with another `PATH` still reads the run; a closing outcome reuses a verification's
+  reading of an effect whose covering scope is unchanged; and a wave whose writers committed nothing ends
+  `wave N: blocked — no writer commit` before integration (`OP-02`, `OP-03`, `OP-06`, `OP-07` of the delivery
+  overhead cuts; `OP-02`, `OP-03` of the gate-reuse report).
+
+### Fixed
+- A verification's reuse claim names the environment file it was admitted under (path and SHA-256), and draft
+  preflight re-checks it under those values instead of the reader's own environment; the
+  claim's commit is read from the claim, never from a digit run in the recorded command. A full-gate run record also
+  binds `git`, `node` and `shellcheck` when they resolve and every argv file outside the repository, so a changed
+  tool or gate script refuses reuse (`OP-02` of the gate-reuse report and `IV-01`, `IV-02` of its verification;
+  `OP-01`, `OP-04` of the gate-identity polish).
+- `close-round`'s final readings follow the round's declared card subset, and `launch-verify` refuses
+  `--measurement-repairs` or `--attempt-context` without `--verification` before its first step (`OP-02`, `OP-03`,
+  `OP-05` of the gate-identity polish).
+- Outcome recovery's `prepare` no longer refuses a consumer whose accepted Goal selects a subset of a historical
+  source: eligibility, measurement and exclusion rows derive from the Goal/guide/closing chain's selected subset
+  instead of demanding coverage of every source finding (`OP-01`, `OP-02` of the outcome-recovery eligibility
+  repair).
+- An EFF replan guide's first dispatch is now admitted and budgeted from its own closing-outcome source, its
+  reports may declare that source as `Source reports`, and the protected terminal owner can reach the stall or
+  bound stop a replay derives after consuming an EFF branch's closing outcomes (`OP-01`/`OP-02` of the
+  dispatch-budget, Source-reports and branch-terminal-stop reports).
+- `round_close.py resume --outcome` and the protected terminal owner now replay a closing outcome whose owner
+  identities are fresh distinct labels — the convention Claude Workflow outcome launches use — instead of
+  requiring all three equal, and the terminal dispatches its bound originals on demand
+  (`protected-dispatch-request-v2`) so a long cycle's terminal fits one native session (`OP-01`, `OP-02` of the
+  owner-replay repair; `OP-01` of the on-demand-reads repair).
+- The delegated Claude→Codex pipeline no longer loses a finished executor run to an unretried rollout bind or an
+  early launcher return it cannot reattach, and records the launcher's installed CLI so an npm `codex.js` is
+  admitted. It also stops starting later stages after an executor delivered nothing, attributes a Claude fix-stage
+  commit to that stage rather than the executor, closes each delegated workstream on its own instead of aborting
+  the whole wave, launches stages without harness isolation they could not use, and reads a zero-padded card id
+  the same as the plan's own spelling (`OP-01`-`OP-08`, `OP-11`, `OP-37` of the toolkit defect repair).
+- Writer briefs gain a declared install command and a fence against the operator's session memory; native Claude
+  writer worktrees are provisioned at the exact expected base, and a native writer's transcript is retained to
+  its declared record path by the generated brief's digest (`OP-09`, `OP-10`, `OP-12`, `OP-13` of the toolkit
+  defect repair).
+- Wave close re-tests the writers' integrated HEAD instead of the pre-integration wave base, takes its
+  integration capture and collects in one pass instead of three hand-run steps, derives tier-honouring's inputs
+  and each capture's owner from the run itself, and reclaims the wave's own worktrees wherever the run put them
+  (`OP-14`-`OP-22`).
+- Readiness derives its required cards from the report's own Card-results rows; lifecycle readers read only
+  Markdown as Markdown and name a missing target-repository index entry instead of a bare `KeyError`;
+  `CLAUDE_CODE_EFFORT_LEVEL`/`CLAUDE_EFFORT` overrides are dropped from every Claude child the toolkit starts; and
+  a committed signed implementation report now records the signing contract identity (toolkit commit plus the
+  judged `runtime-execution.md` digest) it was judged under, so a later calibration edit cannot turn it red
+  (`OP-23`, `OP-26`, `OP-28`-`OP-33`, `OP-35`, `OP-38`).
+
 ## [15.5.0] - 2026-10-05
 
 Evidence for every item: the projection [`merged-review-v8`](docs/audits/merged-review-v8.md), its
