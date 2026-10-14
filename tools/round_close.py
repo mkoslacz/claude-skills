@@ -5408,6 +5408,11 @@ def resume_machine(
             if admission_only and segments[-1].source_outcome is not None
             else "admitted target-IV replan: first attempt of the new guide"
             if admission_only
+            else "after the committed post-verification O(n) observation, launch "
+            f"/outcome-review {machine.outcomes.root_pending[0]} {verification} "
+            "with wave_driver.py launch-outcome"
+            if machine.phase in {contract.Phase.VERIFY_CLEAN, contract.Phase.OUTCOME}
+            and machine.outcomes.root_pending
             else "fresh independent closing outcome required for the verified effect branch"
             if machine.phase is contract.Phase.VERIFY_CLEAN
             and machine.outcomes.effect_pending

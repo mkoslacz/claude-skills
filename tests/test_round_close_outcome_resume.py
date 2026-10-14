@@ -37,7 +37,13 @@ REFUSED_AS_INVALID = "round close blocked: resume/outcome: protected independent
 
 def with_identity(text: str, field: str, value: str) -> str:
     """``text`` with the one launch-receipt ``field`` of its admission set to ``value``."""
-    return re.sub(rf'("{field}":)"[^"]*"', rf'\1"{value}"', text)
+    text = re.sub(rf'("{field}":)"[^"]*"', rf'\1"{value}"', text)
+    return re.sub(
+        rf"(?<=`){re.escape(field)}=[^`\r\n]+(?=`)",
+        f"{field}={value}",
+        text,
+        count=1,
+    )
 
 
 def iv_report(name: str, goal_doc: str) -> str:
@@ -294,13 +300,22 @@ class OutcomeResumeFixture:
         A report still in review carries its review moment and names the closing
         verification in its handoff.
         """
+        from tools import report_preflight
+
         source = self.sources[1]
+        text = self.closing_outcome_text(second=True, owner=owner)
+        payload, defects = report_preflight.admission_payload(text)
+        if payload is None or defects:
+            raise AssertionError(defects)
+        envelope = report_preflight.protected_envelope_value(
+            json.loads(payload), root=self.root
+        )
         moment = (
             "\n## Review moment\n\n"
             f"- **Source report:** `{source}`\n"
-            f"- **Verification report:** `{self.verification}`\n\n"
+            f"- **Verification report:** `{self.verification}`\n"
+            f"- **Protected admission:** {envelope}\n\n"
         )
-        text = self.closing_outcome_text(second=True, owner=owner)
         return text.replace("\n## Measurements", moment + "## Measurements", 1).replace(
             f"- Source: `{source}`\n", f"- Source: `{source}`, `{self.verification}`\n"
         )
@@ -504,6 +519,35 @@ class OutcomeResumeTests(unittest.TestCase):
         ):
             machine.declare_success()
         self.assertEqual(fixture.ledger.read_bytes(), fixture.historical_bytes)
+
+    def test_clean_verification_without_an_outcome_names_the_first_pending_root(self):
+        fixture = self.fixture
+        (fixture.root / fixture.outcome).unlink()
+        git(fixture.root, "add", "--all", "--")
+        git(fixture.root, "commit", "--quiet", "--message", "remove closing outcome")
+        _machine, result = subject.resume_machine(
+            root=fixture.root,
+            guide=fixture.guide,
+            verification=fixture.verification,
+            ledger=fixture.ledger,
+            outcomes=(),
+        )
+        self.assertEqual(
+            "after the committed post-verification O(n) observation, launch "
+            f"/outcome-review {fixture.sources[0]} {fixture.verification} "
+            "with wave_driver.py launch-outcome",
+            result["next_action"],
+        )
+
+    def test_two_root_resume_names_the_next_root_after_the_first_outcome(self):
+        fixture = self.fixture
+        _machine, result = fixture.resume()
+        self.assertEqual(
+            "after the committed post-verification O(n) observation, launch "
+            f"/outcome-review {fixture.sources[1]} {fixture.verification} "
+            "with wave_driver.py launch-outcome",
+            result["next_action"],
+        )
 
     def test_missing_accounting_or_outcome_and_duplicate_outcome_refuse(self):
         fixture = self.fixture
