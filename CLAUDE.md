@@ -509,7 +509,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.1.2`.
+- Version: `16.2.0`.
 - **Effort calibration** (operator-approved 2026-10-14;
   `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
   The `standard` tier's default rung and a multi-card report signer's effort were lowered;
@@ -521,6 +521,18 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 - Workflow transcripts may end with harness `attachment` rows (`prompt_snapshot`) after the final
   reply; retain and the delegated launcher readers take the final reply through
   `wave_driver._workflow_final_reply` (16.1.2), never the last row.
+- **Consumer delivery gaps** (operator-approved 2026-10-14;
+  `docs/audits/operator-findings-20261014-1827-consumer-delivery-gaps.md` and its guide).
+  `wave_driver.py close` integrates every commit a delegated admission records, oldest first,
+  not only the declared `--writer` heads; a close reruns after reclaim and after HEAD moved; a
+  repeatable `--with-run RUN_ID` closes a mixed native-plus-delegated wave in one pass; and
+  `launch-verify` refuses an `--integration-base` the last collection does not reach. Every new
+  `IV-nn` row ends its Problem cell with `Reach: {class}; trigger: {input}; evidence: {source}`
+  (`iv_reach_defects` in `tests/test_falsifiable_card_contract.py`, staged and prospective), and
+  `impl-guide` triage proposes `rejected` for a `synthetic` or `none` IV no active card plans. A
+  delegated run prepared before 16.2.0 cannot `resume` after it. Until the next release fixes it,
+  a delegated integrator can commit in whichever checkout its shell resets to, so pass each card
+  a `--decisions` line telling it to commit only in its own worktree.
 - **Delivery overhead cuts** (operator-approved 2026-10-13;
   `docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md` and its guide). A Review
   Cycle ends at a clean verification chain plus achieved closing outcomes: `resume_machine`

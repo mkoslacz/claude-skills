@@ -5,6 +5,56 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.2.0] - 2026-10-14
+
+Evidence for every item: the [consumer delivery gaps](docs/audits/operator-findings-20261014-1827-consumer-delivery-gaps.md) report.
+
+### Added
+- `wave_driver.py close` and `close-round` take a repeatable `--with-run RUN_ID`, so a mixed wave (a native run plus a
+  delegated run at the same guide, wave and base) closes in one pass: collect gets the union of the runs' cards and
+  tier honouring runs once per run with that run's own resolution, records and cards (`OP-06`).
+- Every new `IV-nn` finding ends its Problem cell with `Reach: {class}; trigger: {input}; evidence: {source}`, the class
+  one of `production`, `reachable`, `synthetic` or `none`. A staged reader in `tests/test_falsifiable_card_contract.py`
+  refuses a new verification report whose IV lacks it, and `impl-guide`'s triage proposes `rejected` by default, with
+  the declared trigger as `Revisit when`, for a `synthetic` or `none` IV that no active card plans (`OP-17`, operator
+  decision D1-B).
+
+### Fixed
+- A delegated workstream's commits reach integration: `close` integrates every commit its delegated admission records,
+  oldest first, instead of only the declared `--writer` heads, so a multi-commit workstream no longer lands partially
+  with no error (`OP-01`). `close-round` captures each delegated worktree with `--runtime codex` (`OP-02`).
+- A non-final `close-round` supplies its own skips for `context`, `install`, `commit` and, without `--next`,
+  `prepare-next` (`OP-03`).
+- A close reruns after reclaim and after HEAD moved: retain accepts identical bytes, a reclaimed writer reuses its
+  retained capture and its recorded delegated receipt, and an existing integration capture is set aside and
+  re-captured from its recorded base (`OP-04`, `OP-05`).
+- The final `close-round` handover prints the run's declared base as `--integration-base`, and `launch-verify` refuses
+  a base other than the head the last `--collection` reaches (`OP-07`); it binds every guide source through the
+  progress reader, quoted or not (`OP-08`).
+- `prepare`'s free-disk check counts the primary checkout's ignored files per worktree when an install command is
+  declared (`OP-09`).
+- The integration boundary admits `docs/plumbrule/audits/`, `docs/plumbrule/cycle-state/` and
+  `docs/plumbrule/impl-guides/`, never `docs/plumbrule/` itself (`OP-10`).
+- A native writer's capture reads its transcript's final reply, so a completed writer whose transcript the harness ends
+  with a `prompt_snapshot` row captures as complete (`OP-11`, 16.1.2's `IV-01`).
+- The terminal owner's references state its grant, the bootstrap commands plus its launch-bound `read-source` reads,
+  and `read-source` refuses a repeated binding option (`OP-12`, `OP-13`).
+- `report-route` records its model evidence's stale time and seconds left and refuses `CLAUDE_CATALOGUE_EXPIRING`
+  under a 600 s launch margin (`OP-14`); a signer's card keys are compared in card identity, so `docs/plumbrule` paths
+  sign (`OP-15`); the delegated integrator brief names the `test` row of a card with no test of its own (`OP-16`).
+
+### Migration
+- A delegated run prepared before this release cannot `resume` after it (its integrator brief changed:
+  `DELEGATED_RESUME_ROUTE`); prepare a successor run. Closing such a run is unaffected.
+- A verification report committed after installing this release needs the `Reach:` clause on every new IV row, or the
+  staged gate refuses it; a verifier that ran under 16.1.x and emitted IVs must add the clause before its report is
+  committed.
+
+### Known
+- The final `close-round` handover's printed `--integration-base` (the run's declared base) is pinned by `OP-07`'s
+  reading but by no unit test: the two tests `IMPL-5` planned were not written (`IV-01` of this round's verification,
+  `Reach: none`). Its triage proposes `rejected` by default under this release's IV rule.
+
 ## [16.1.2] - 2026-10-14
 
 Evidence for every item: the [transcript retain](docs/audits/operator-findings-20261014-1405-transcript-retain.md) report.
