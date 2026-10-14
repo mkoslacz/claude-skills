@@ -3933,15 +3933,18 @@ class StagedSourceProxyReadingTests(unittest.TestCase):
         staged = staged_subject_paths()
         if staged is None:
             return None
+        from tests.test_runtime_execution_contract import artifact_target_root
+
+        target = artifact_target_root()
         return tuple(
             path
             for path in sorted(staged)
             if path.endswith(".md")
             and path.startswith(cls.AUDIT_ROOTS)
-            and (ROOT / path).is_file()
+            and (target / path).is_file()
         )
 
-    def test_staged_source_reports_have_no_undeclared_proxy_readings(self) -> None:
+    def _assert_staged_source_reports_have_no_undeclared_proxy_readings(self) -> None:
         reports = self.staged_source_reports()
         if reports is None:
             self.skipTest("the staged gate has no bound subject")
@@ -3949,11 +3952,14 @@ class StagedSourceProxyReadingTests(unittest.TestCase):
             self.skipTest(
                 "the staged subject names no readable source report under an audit root"
             )
+        from tests.test_runtime_execution_contract import artifact_target_root
+
+        target = artifact_target_root()
         defects = [
             f"{path}: {defect}"
             for path in reports
             for defect in proxy_reading_defects(
-                (ROOT / path).read_text(encoding="utf-8")
+                (target / path).read_text(encoding="utf-8")
             )
         ]
         self.assertEqual(
@@ -3961,6 +3967,89 @@ class StagedSourceProxyReadingTests(unittest.TestCase):
             [],
             "staged source report carries an undeclared proxy reading",
         )
+
+    def test_staged_source_reports_have_no_undeclared_proxy_readings(self) -> None:
+        self._assert_staged_source_reports_have_no_undeclared_proxy_readings()
+
+    def test_unbound_subject_stays_none(self) -> None:
+        with mock.patch(f"{__name__}.staged_subject_paths", return_value=None):
+            self.assertIsNone(self.staged_source_reports())
+
+    def test_non_audit_and_non_markdown_subjects_are_excluded(self) -> None:
+        existing_paths = (
+            "docs/impl-guides/consumer.md",
+            "docs/audits/consumer.txt",
+        )
+        paths = frozenset((*existing_paths, "docs/audits/missing.md"))
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            for path in existing_paths:
+                report = target / path
+                report.parent.mkdir(parents=True, exist_ok=True)
+                report.write_text("# ignored\n", encoding="utf-8")
+            with (
+                mock.patch(f"{__name__}.staged_subject_paths", return_value=paths),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+            ):
+                self.assertEqual(self.staged_source_reports(), ())
+
+    def test_target_only_staged_report_is_read_by_the_proxy_reader(self) -> None:
+        path = "docs/audits/operator-findings-20991231-2359-target-only.md"
+        text = "# target-only\n"
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            report = target / path
+            report.parent.mkdir(parents=True)
+            report.write_text(text, encoding="utf-8")
+            with (
+                mock.patch(
+                    f"{__name__}.staged_subject_paths",
+                    return_value=frozenset({path}),
+                ),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+                mock.patch(
+                    f"{__name__}.proxy_reading_defects",
+                    wraps=proxy_reading_defects,
+                ) as reader,
+            ):
+                self.assertEqual(self.staged_source_reports(), (path,))
+                self._assert_staged_source_reports_have_no_undeclared_proxy_readings()
+                reader.assert_called_once_with(text)
+
+    def test_target_report_wins_when_path_also_exists_in_toolkit_root(self) -> None:
+        path = (
+            "docs/audits/operator-findings-20261015-0015-delivery-speed-and-quality.md"
+        )
+        text = "# target wins\n"
+        self.assertTrue((ROOT / path).is_file())
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            report = target / path
+            report.parent.mkdir(parents=True)
+            report.write_text(text, encoding="utf-8")
+            with (
+                mock.patch(
+                    f"{__name__}.staged_subject_paths",
+                    return_value=frozenset({path}),
+                ),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+                mock.patch(
+                    f"{__name__}.proxy_reading_defects",
+                    wraps=proxy_reading_defects,
+                ) as reader,
+            ):
+                self.assertEqual(self.staged_source_reports(), (path,))
+                self._assert_staged_source_reports_have_no_undeclared_proxy_readings()
+                reader.assert_called_once_with(text)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_dispatcher_adds_this_reader_to_a_source_role_plan(self) -> None:
