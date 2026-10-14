@@ -43,7 +43,7 @@ from unittest.mock import patch
 
 from tests.claude_model_fixture import write_cache
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
-from tools import round_close, tier_honouring
+from tools import round_close, round_evidence, tier_honouring
 from tools import wave_driver as subject
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -170,11 +170,13 @@ if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["collect"]:
     print(pathlib.Path(collected).read_text() if collected else json.dumps({"manifest": {"workers": []}, "terminal_records": []}))
 if tool == "round_evidence.py" and sys.argv[1:2] == ["gate-run"]:
     code = int(os.environ.get("WAVE_DRIVER_STUB_GATE_RUN_EXIT", str(code)))
-    if code == 0 and os.environ.get("WAVE_DRIVER_STUB_GATE_ENVIRONMENT") == "1":
+    if os.environ.get("WAVE_DRIVER_STUB_GATE_ENVIRONMENT") == "1":
         log_path = sys.argv[sys.argv.index("--log") + 1]
         pathlib.Path(log_path + ".environment.json").write_text(json.dumps({
             "schema": "full-gate-environment-v1", "measured": "a" * 40, "environment": {"PATH": "/usr/bin"},
         }))
+    if os.environ.get("WAVE_DRIVER_STUB_GATE_RECORD") == "1":
+        print(json.dumps({"schema": "full-gate-run-v1", "gates": ["full regression"], "exit": code}))
 if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["capture"]:
     argv = sys.argv
     base = argv[argv.index("--expected-base") + 1]
@@ -3874,6 +3876,12 @@ class CloseRoundTests(StubToolkitFixture):
             "IMPL-1",
             "IMPL-2",
         ),
+        "test_final_handover_uses_the_launch_input_base_for_integration_base": (
+            "IMPL-1",
+        ),
+        "test_real_single_wave_collection_is_admitted_from_the_handover_base": (
+            "IMPL-1",
+        ),
     }
 
     def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -3915,8 +3923,12 @@ class CloseRoundTests(StubToolkitFixture):
                     f"# {edited} edited\n", encoding="utf-8"
                 )
 
-    def close_round(self, *extra: str) -> tuple[int, dict[str, Any], str]:
-        skips = ("re-test", "commit", "prepare-next", "context", "install")
+    def close_round(
+        self, *extra: str, skip_context_install: bool = True
+    ) -> tuple[int, dict[str, Any], str]:
+        skips = ("re-test", "commit", "prepare-next") + (
+            ("context", "install") if skip_context_install else ()
+        )
         code, out, err = drive(
             "close-round",
             "1",
@@ -4236,6 +4248,230 @@ class CloseRoundTests(StubToolkitFixture):
         self.assertEqual("full-gate", result["failed_step"])
         self.assertEqual("full-gate", self.names(result)[-1])
         self.assertEqual("failed at full-gate", self.handover()[0]["Status"])
+
+    def test_target_gate_plan_and_close_use_the_target_argv_and_handoff_evidence(
+        self,
+    ) -> None:
+        self.assertEqual(
+            ["retain", "close", "clone", "target-gate", "readings"],
+            subject.close_round_plan(
+                {"agents": []},
+                True,
+                target_gate=("./check.sh",),
+                has_context_budget=False,
+                has_install=False,
+            ),
+        )
+        with patch.dict(
+            os.environ,
+            {
+                "WAVE_DRIVER_STUB_GATE_ENVIRONMENT": "1",
+                "WAVE_DRIVER_STUB_GATE_RECORD": "1",
+            },
+        ):
+            code, result, err = self.close_round(
+                "--final",
+                "--gate-command",
+                "sh -c 'echo target'",
+                "--no-context-budget",
+                "--no-install",
+                skip_context_install=False,
+            )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(
+            [
+                "retain",
+                *(
+                    f"{kind}-agent-{number}"
+                    for number in ("1", "2")
+                    for kind in ("precommit", "stage", "commit", "capture")
+                ),
+                "close",
+                "clone",
+                "target-gate",
+                "readings",
+            ],
+            self.names(result),
+        )
+        gate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][:1] == ["gate-run"]
+        )
+        self.assertEqual(["sh", "-c", "echo target"], gate[gate.index("--") + 1 :])
+        directory = self.run_dir / "close-round"
+        self.assertEqual(
+            0, json.loads((directory / "target-gate.record.json").read_text())["exit"]
+        )
+        self.assertTrue((directory / "target-gate.log.environment.json").is_file())
+        words = shlex.split(result["next_command"])
+        self.assertEqual(
+            ["--gate-environment", str(directory / "target-gate.log.environment.json")],
+            words[words.index("--gate-environment") :][:2],
+        )
+        self.assertIn("--required-readings", words)
+        close_step = next(step for step in result["steps"] if step["step"] == "close")
+        inner = json.loads(Path(close_step["log"] + ".out").read_text())
+        inner_steps = {step["step"]: step for step in inner["steps"]}
+        self.assertEqual(
+            "the target declares no context budget",
+            inner_steps["context"]["skip_reason"],
+        )
+        self.assertEqual(
+            "the target declares no install", inner_steps["install"]["skip_reason"]
+        )
+
+    def test_final_handover_uses_the_launch_input_base_for_integration_base(
+        self,
+    ) -> None:
+        code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+
+        launch_input = json.loads((self.run_dir / "launch-input.json").read_text())
+        words = shlex.split(result["next_command"])
+        parsed, _unknown = subject._parser().parse_known_args(words[2:])
+        self.assertEqual(launch_input["base"], parsed.integration_base)
+        self.assertNotEqual(result["integration_head"], parsed.integration_base)
+
+    def test_real_single_wave_collection_is_admitted_from_the_handover_base(
+        self,
+    ) -> None:
+        code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        launch_input = json.loads((self.run_dir / "launch-input.json").read_text())
+        words = shlex.split(result["next_command"])
+        parsed, _unknown = subject._parser().parse_known_args(words[2:])
+        printed_base = parsed.integration_base
+
+        proof_root = self.directory / "single-wave-admission"
+        subprocess.run(
+            ["git", "clone", "--shared", "--quiet", str(self.root), str(proof_root)],
+            check=True,
+            capture_output=True,
+        )
+        git(proof_root, "config", "user.email", "wave@example.com")
+        git(proof_root, "config", "user.name", "Wave")
+        git(proof_root, "checkout", "--quiet", "--detach", printed_base)
+        self.assertEqual(launch_input["base"], printed_base)
+
+        writer = self.directory / "single-wave-writer"
+        git(
+            proof_root,
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            str(writer),
+            printed_base,
+        )
+        (writer / "src" / "a.py").write_text(
+            "# delivered writer change\n", encoding="utf-8"
+        )
+        git(writer, "add", "--", "src/a.py")
+        git(writer, "commit", "--quiet", "--message", "writer output")
+        writer_head = git(writer, "rev-parse", "HEAD")
+
+        native = self.directory / "single-wave-writer.jsonl"
+        native.write_text(
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "timestamp": "2026-10-15T10:00:00Z",
+                    "payload": {"session_id": "worker:single-wave"},
+                }
+            )
+            + "\n"
+            + json.dumps({"type": "event_msg", "payload": {"type": "task_complete"}})
+            + "\n",
+            encoding="utf-8",
+        )
+        writer_capture = round_evidence.capture(
+            writer,
+            printed_base,
+            agent="Agent 1",
+            runtime="codex",
+            record=native,
+        )
+        git(proof_root, "merge", "--quiet", "--ff-only", writer_head)
+
+        ledger = proof_root / "docs" / "cycle-state" / "single-wave-ledger.md"
+        report = proof_root / "docs" / "impl-guides" / "single-wave-report.md"
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        report.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text(
+            "| Iter | O(n) |\n|---|---|\n| 0 | observed |\n", encoding="utf-8"
+        )
+        report.write_text("# Single wave implementation report\n", encoding="utf-8")
+        git(
+            proof_root,
+            "add",
+            "--",
+            str(ledger.relative_to(proof_root)),
+            str(report.relative_to(proof_root)),
+        )
+        git(proof_root, "commit", "--quiet", "--message", "integrate report and ledger")
+        integration_head = git(proof_root, "rev-parse", "HEAD")
+        integration_capture = round_evidence.capture(
+            proof_root,
+            writer_head,
+            integration_owner="orchestrator:integration",
+        )
+
+        collected = round_evidence.generate_round(
+            proof_root,
+            LAUNCHABLE_GUIDE,
+            1,
+            [writer_capture, integration_capture],
+            integration_head,
+            cards=["IMPL-1"],
+        )
+        self.assertEqual(printed_base, collected["receipts"][0]["expected_base"])
+        self.assertNotEqual(printed_base, integration_head)
+        integration_paths = next(
+            receipt["actual_changed_paths"]
+            for receipt in collected["receipts"]
+            if receipt["owner"] == "orchestrator:integration"
+        )
+        self.assertEqual(
+            {
+                "docs/cycle-state/single-wave-ledger.md",
+                "docs/impl-guides/single-wave-report.md",
+            },
+            set(integration_paths),
+        )
+        admitted = round_evidence.admitted_probe(
+            proof_root,
+            collected,
+            integration_head,
+            required_cards=["IMPL-1"],
+        )
+        self.assertEqual(integration_head, admitted["expected_base"])
+
+    def test_a_failing_target_gate_keeps_its_record_and_fails_the_close(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "WAVE_DRIVER_STUB_GATE_ENVIRONMENT": "1",
+                "WAVE_DRIVER_STUB_GATE_RECORD": "1",
+                "WAVE_DRIVER_STUB_GATE_RUN_EXIT": "7",
+            },
+        ):
+            code, result, _ = self.close_round(
+                "--final", "--gate-command", "./check.sh"
+            )
+        self.assertEqual((1, "target-gate"), (code, result["failed_step"]))
+        record = json.loads(
+            (self.run_dir / "close-round" / "target-gate.record.json").read_text()
+        )
+        self.assertEqual(7, record["exit"])
+        self.assertTrue(
+            (
+                self.run_dir / "close-round" / "target-gate.log.environment.json"
+            ).is_file()
+        )
+        self.assertIn(
+            "Exit status: 7", (self.run_dir / "close-round" / "handover.md").read_text()
+        )
 
     def test_close_round_readings_accept_the_read_how_lead(self) -> None:
         code, result, err = self.close_round("--final")

@@ -10,6 +10,13 @@ commits only the implementation report changed. Every card's Definition of Done 
 78" and no text named who runs it. The same round's ten-minute whole-tree gate was rerun too, because
 no report field recorded the run's command, runtime, tool versions or environment.
 
+`wave_driver.py close-round --final --gate-command '<argv>'` gives a consumer repository its own
+final gate while retaining the toolkit's ordinary final-close sequence when the option is absent.
+The command is parsed once with shell-word rules, then passed as an argv vector to
+`round_evidence.py gate-run` in the final clean clone under the host gate lock. Its
+`full-gate-run-v1` record, complete log and environment file are retained and named in the handover;
+the follow-up `launch-verify` command carries the environment file and required readings.
+
 ## Acceptance sweep
 
 A **whole-set acceptance sweep** is one target command that measures the entire product acceptance

@@ -2601,6 +2601,9 @@ class CloseInputs:
     integration_paths: tuple[str, ...] = ()
     integration_repairs: tuple[str, ...] = ()
     sibling_runs: tuple[str, ...] = ()
+    target_gate: tuple[str, ...] = ()
+    has_context_budget: bool = True
+    has_install: bool = True
 
 
 def integration_flags(paths: Sequence[str], repairs: Sequence[str]) -> list[str]:
@@ -3716,11 +3719,19 @@ def close_round_plan(
     sibling_runs: Sequence[tuple[str, Mapping[str, Any]]] = (),
     *,
     run_id: str = "run",
+    target_gate: Sequence[str] = (),
+    has_context_budget: bool = True,
+    has_install: bool = True,
 ) -> list[str]:
     """The ordered step names `close-round` runs for the supplied launch inputs."""
 
     names = [row[0] for row in _close_round_step_rows(run_id, declared, sibling_runs)]
-    return [*names, *CLOSE_ROUND_FINAL_STEPS] if final else names
+    if not final:
+        return names
+    final_steps = (
+        ("clone", "target-gate", "readings") if target_gate else CLOSE_ROUND_FINAL_STEPS
+    )
+    return [*names, *final_steps]
 
 
 #: A handover step cell keeps the first line of a step's detail, bounded: the full
@@ -3827,6 +3838,18 @@ def close_round(
                     for step in ("context", "install", "commit")
                     if step not in operator_skips
                 )
+            if inputs.final and not inputs.has_context_budget:
+                if "context" in operator_skips:
+                    raise WaveDriverError(
+                        "WAVE_DRIVER_CLOSE: --no-context-budget conflicts with --skip context"
+                    )
+                close_skips += ("context=the target declares no context budget",)
+            if inputs.final and not inputs.has_install:
+                if "install" in operator_skips:
+                    raise WaveDriverError(
+                        "WAVE_DRIVER_CLOSE: --no-install conflicts with --skip install"
+                    )
+                close_skips += ("install=the target declares no install",)
             if inputs.next_wave is None and "prepare-next" not in operator_skips:
                 close_skips += (
                     "prepare-next=close-round names the next wave's prepare in its handover",
@@ -3912,6 +3935,41 @@ def close_round(
                 cwd=root,
                 artifact=log.directory / f"{name}.record.json",
             )
+        elif name == "target-gate":
+            gate_argv = [
+                *evidence,
+                "gate-run",
+                "--root",
+                str(clone),
+                "--gate",
+                "full regression",
+                "--python",
+                "python3",
+                *(
+                    ("--env", "ASYSTENT_REPRO_ROOT")
+                    if "ASYSTENT_REPRO_ROOT" in os.environ
+                    else ()
+                ),
+                "--log",
+                str(log.directory / "target-gate.log"),
+                "--",
+                *inputs.target_gate,
+            ]
+            step, _ = log.command(name, gate_argv, cwd=root)
+            output = Path(f"{step.log}.out") if step.log else None
+            if output is not None and output.is_file():
+                try:
+                    record = json.loads(output.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    record = None
+                if (
+                    isinstance(record, dict)
+                    and record.get("schema") == "full-gate-run-v1"
+                ):
+                    (log.directory / "target-gate.record.json").write_text(
+                        json.dumps(record, indent=2, sort_keys=True) + "\n",
+                        encoding="utf-8",
+                    )
         elif name == "readings":
             chosen = {tier.normalise_card(card) for card in cards}
             rows: list[dict[str, str]] = []
@@ -4143,9 +4201,15 @@ def close_round(
                     f"WAVE_DRIVER_COMMIT: {agent['name']} produced uncommitted paths; close-round never commits delegated bytes",
                 )
 
-    step_names = [row[0] for row in plan_rows]
-    if inputs.final:
-        step_names.extend(CLOSE_ROUND_FINAL_STEPS)
+    step_names = close_round_plan(
+        declared,
+        inputs.final,
+        runs[1:],
+        run_id=run_id,
+        target_gate=inputs.target_gate,
+        has_context_budget=inputs.has_context_budget,
+        has_install=inputs.has_install,
+    )
     for name in step_names:
         if log.stopped():
             break
@@ -4214,7 +4278,11 @@ def close_round(
         ]
         # The full gate's own environment values: without them a verifier whose `PATH`
         # differs cannot reuse this close's run (`gate-reuse --environment`).
-        environment = log.directory / "full-gate.log.environment.json"
+        environment = log.directory / (
+            "target-gate.log.environment.json"
+            if inputs.target_gate
+            else "full-gate.log.environment.json"
+        )
         if environment.is_file():
             handed_parts.extend(("--gate-environment", str(environment)))
         handed = shlex.join(handed_parts)
@@ -4265,6 +4333,39 @@ def close_round(
             for sibling_id in inputs.sibling_runs
         )
         sibling_retention = f"\n\n## Sibling Workflow records\n\n{commands}"
+    target_gate_section = ""
+    if inputs.target_gate:
+        record_path = log.directory / "target-gate.record.json"
+        environment_path = log.directory / "target-gate.log.environment.json"
+        gate_record: dict[str, Any] = {}
+        if record_path.is_file():
+            try:
+                gate_record = json.loads(record_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                gate_record = {}
+        readings: list[dict[str, str]] = []
+        if readings_file.is_file():
+            try:
+                readings = json.loads(readings_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                readings = []
+        reading_rows = (
+            "\n\n".join(
+                f"### {row['card']}\n\n- Command: `{row['command']}`\n\n"
+                f"Output:\n\n```text\n{row['result']}\n```"
+                for row in readings
+            )
+            or "No reading output was recorded."
+        )
+        target_gate_section = (
+            "\n\n## Target gate\n\n"
+            f"- Command: `{shlex.join(inputs.target_gate)}`\n"
+            f"- Exit status: {gate_record.get('exit', next((step.exit_code for step in log.steps if step.name == 'target-gate'), 'unavailable'))}\n"
+            f"- Record: {record_path}\n"
+            f"- Environment file: {environment_path}\n"
+            f"- Log: {log.directory / 'target-gate.log'}\n\n"
+            f"## Readings\n\n{reading_rows}"
+        )
     handover.write_text(
         f"# Handover: wave {wave} close-round\n\n"
         f"- Guide: {guide}\n- Wave: {wave} (run {run_id})\n- Base: {base}\n"
@@ -4273,6 +4374,7 @@ def close_round(
         f"- Step records: {log.directory}\n\n"
         f"## Steps\n\n| # | Step | Status | Exit | Detail |\n|---|---|---|---|---|\n{rows}\n\n"
         f"## Next command\n\n{next_note} Start it in a fresh orchestrator session from this file.\n\n```\n{next_command}\n```\n"
+        f"{target_gate_section}"
         f"{sibling_retention}",
         encoding="utf-8",
     )
@@ -5002,6 +5104,13 @@ def _parser() -> argparse.ArgumentParser:
     closing_round.add_argument(
         "--trailer", action="append", default=[], help="a commit trailer line"
     )
+    closing_round.add_argument(
+        "--gate-command",
+        type=shlex.split,
+        help="target repository gate argv, parsed once as a shlex string",
+    )
+    closing_round.add_argument("--no-context-budget", action="store_true")
+    closing_round.add_argument("--no-install", action="store_true")
     verifying = commands.add_parser(
         "launch-verify",
         help="write every protected-launch input of the final verification",
@@ -5325,6 +5434,9 @@ def main(
             integration_paths=tuple(args.integration_path),
             integration_repairs=tuple(args.integration_repair),
             sibling_runs=tuple(args.sibling_runs),
+            target_gate=tuple(getattr(args, "gate_command", None) or ()),
+            has_context_budget=not getattr(args, "no_context_budget", False),
+            has_install=not getattr(args, "no_install", False),
         )
         if args.command == "close-round":
             result = close_round(
