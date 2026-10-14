@@ -661,7 +661,13 @@ def stages(
                 + setup
                 + "\n"
             )
-            text += "Escape a literal pipe inside a cell with a backslash.\n"
+            quoted_worktree = shlex.quote(str(spec["worktree"]))
+            text += (
+                "The Workflow tool resets the shell to the orchestrator's checkout between commands. "
+                f"Start every shell command with `cd {quoted_worktree} && `; pass `--root {quoted_worktree}` to any commit route; "
+                f"before each commit, check that `git -C {quoted_worktree} rev-parse --show-toplevel` prints `{spec['worktree']}`.\n"
+                "Escape a literal pipe inside a cell with a backslash.\n"
+            )
             if role == "integrator":
                 text += (
                     "Save the preceding launcher return verbatim (without quotes) to "

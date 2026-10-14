@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from tests.claude_model_fixture import evidence as model_evidence
 from tools import delegated_routing, workflow_codex
@@ -312,6 +313,120 @@ class IntegrationTableAndCloseTests(unittest.TestCase):
         self.assertEqual(len(closed), 0)
         self.assertIn("IMPL-8", closed.refusals[0]["reason"])
         self.assertIn("no Fixed-by commit", closed.refusals[0]["reason"])
+
+
+class StageBriefTests(unittest.TestCase):
+    def test_integrator_and_fix_briefs_bind_every_command_to_worktree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory)
+            worktree = str(run_dir / "worktree with spaces")
+            agent = SimpleNamespace(
+                label="Agent 1 — Workstream A",
+                workstream="A",
+                plan=SimpleNamespace(
+                    assigned_tier="standard",
+                    start_profile="default",
+                    cards=("IMPL-1",),
+                ),
+            )
+            spec = {
+                "prefix": str(run_dir / "codex-A"),
+                "stdin": str(run_dir / "codex-A.brief.txt"),
+                "brief_source": str(run_dir / "codex-A.generated.txt"),
+                "worktree": worktree,
+                "base": "b" * 40,
+                "guide": str(run_dir / "guide.md"),
+                "cards": ["IMPL-1"],
+                "interpreter": sys.executable,
+                "model": "gpt-6-luna",
+                "effort": "max",
+            }
+            stages = workflow_codex.stages(
+                agent=agent,
+                spec=spec,
+                spec_path=run_dir / "codex-A.launch.json",
+                model_evidence=model_evidence(),
+                toolkit=ROOT,
+                write=True,
+            )
+            quote = "'" + worktree + "'"
+            rules = (
+                f"cd {quote} && ",
+                f"--root {quote}",
+                f"git -C {quote} rev-parse --show-toplevel",
+            )
+            pipe_rule = "Escape a literal pipe inside a cell with a backslash."
+            for stage in stages:
+                text = Path(stage["brief"]).read_text()
+                if stage["role"] in {"integrator", "fix"}:
+                    for rule in rules:
+                        self.assertIn(rule, text)
+                    self.assertIn(pipe_rule, text)
+                else:
+                    for rule in rules:
+                        self.assertNotIn(rule, text)
+                    self.assertNotIn(pipe_rule, text)
+
+    def test_validate_stages_accepts_the_new_brief_digests(self):
+        from tests.test_wave_driver import LAUNCHABLE_GUIDE
+        from tools import wave_driver
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            run_dir = Path(directory)
+            agent = wave_driver.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0]
+            prefix = run_dir / "codex-A"
+            worktree = str(run_dir / "worktree with spaces")
+            brief_source = run_dir / "codex-A.generated.txt"
+            brief_source.write_text("")
+            (run_dir / "codex-A.brief.txt").write_text("")
+            spec_path = Path(str(prefix) + workflow_codex.SPEC_SUFFIX)
+            spec = {
+                "schema": workflow_codex.SCHEMA,
+                "prefix": str(prefix),
+                "stdin": str(run_dir / "codex-A.brief.txt"),
+                "brief_source": str(brief_source),
+                "record": str(run_dir / "records" / "agent.jsonl"),
+                "worktree": worktree,
+                "base": "b" * 40,
+                "guide": str(run_dir / "guide.md"),
+                "cards": ["IMPL-1"],
+                "interpreter": sys.executable,
+                "model": "gpt-6-luna",
+                "effort": "max",
+                "network_access": False,
+                "writable_roots": [worktree],
+                "argv": workflow_codex.executor_argv(
+                    "codex",
+                    "gpt-6-luna",
+                    "max",
+                    Path(worktree),
+                    prefix,
+                    False,
+                    [worktree],
+                ),
+                "stdin_sha256": hashlib.sha256(b"").hexdigest(),
+                "install_command": "none",
+            }
+            spec_path.write_text(json.dumps(spec))
+            stages = workflow_codex.stages(
+                agent=agent,
+                spec=spec,
+                spec_path=spec_path,
+                model_evidence=model_evidence(),
+                toolkit=ROOT,
+                write=True,
+            )
+            workflow_codex.validate_stages(
+                {
+                    "workflow_executor": str(spec_path),
+                    "argv": spec["argv"],
+                    "agent": agent.plan.name,
+                    "workflow_stages": stages,
+                },
+                LAUNCHABLE_GUIDE,
+                1,
+                ["IMPL-1"],
+            )
 
 
 if __name__ == "__main__":
