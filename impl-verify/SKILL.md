@@ -621,8 +621,7 @@ one you did not run. `outcome-review` carries a row only when its value is the e
 
 ## Findings (sorted by severity)
 
-Only genuine new target `IV-nn` findings belong here and become input to `/impl-guide`. A dirty card
-row alone is repair evidence for the same guide, not a reason to emit a finding.
+Only genuine new target `IV-nn` findings belong here; a dirty card row is same-guide repair evidence.
 
 Carry every still-open earlier IV by its original exact reference in `## Carried target IVs`:
 
@@ -630,19 +629,22 @@ Carry every still-open earlier IV by its original exact reference in `## Carried
 |---|---|
 | exact original report#IV-ID | exact guide#IMPL-ID |
 
-Carry `Source=holistic` IVs with `Card=holistic` and their original ref, per `review-lifecycle.md`.
+Carry a `Source=holistic` IV with `Card=holistic`.
 
 Retain these refs in Handoff Scope. Do not re-emit them in Findings or Expected effects. Use the
 guard's canonical identities for historical explicit copies; preserve their occurrence provenance.
 
 | ID | Type | Severity | Source | Location | Problem | Recommendation |
 |----|------|----------|--------|----------|---------|----------------|
-| IV-01 | DoD gap | ❌ crit. | IMPL-3 | src/api/users.ts | Missing input validation | Add schema validation |
-| IV-02 | Missing test | ⚠️ med. | IMPL-1 | tests/ | Missing error path test | Add test for 4xx |
-| IV-03 | Regression | ❌ crit. | holistic | src/auth.ts | Existing test fails | Fix auth middleware |
+| IV-01 | DoD gap | ❌ crit. | IMPL-3 | src/api/users.ts | Missing input validation. Reach: reachable; trigger: malformed JSON; evidence: access log | Add schema validation |
+| IV-02 | Missing test | ⚠️ med. | IMPL-1 | tests/ | Missing error path test. Reach: none; trigger: a 4xx regression; evidence: test-only | Add test for 4xx |
+| IV-03 | Regression | ❌ crit. | holistic | src/auth.ts | Existing test fails. Reach: production; trigger: each CI run; evidence: CI log | Fix auth middleware |
 
 A Recommendation proposing a mechanism names the inherited requirement it must meet, cardinality
-included.
+included. End each Problem cell with `Reach: {class}; trigger: {input}; evidence: {source}`:
+`production` (seen live), `reachable` (live input exists, defect unseen), `synthetic` (only built or
+misbehaving-agent input, or a fail-closed refusal) or `none` (no runtime effect; never text an agent
+or tool acts on).
 
 For each new `Probe defect`, emit `## Reader adjudications` as specified in
 `references/measurement-corrections.md`: exact finding → unchanged source → guide card → reader
@@ -662,9 +664,6 @@ written or a named manual observation that says who reads which observable. Pron
 placeholders such as “Run that test” and inferred contracts are inadmissible. When the reading
 depends on a disposable root or fixture, put the exact fresh root/fixture setup in that same cell;
 surrounding prose does not supply it.
-
-A finding with no admissible expected effect is a defect of the finding, per
-`references/review-lifecycle.md`.
 
 Here the Observable is the regression's own symptom — what the `IV-nn` row reports broke — not the
 originating card's Definition of Done, which `## Card verification` already covers.

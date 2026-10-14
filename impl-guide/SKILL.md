@@ -151,18 +151,19 @@ reading already returns its target changes no byte, and one that does not is rep
    Lower rows remain open in their source report; never remove them from source or its Handoff Scope.
 6. **Triage each finding that clears the severity filter above: a card, a proposed rejection, or a
    proposed `landed` row — never silent prose.** A finding you judge not worth doing is proposed to
-   the operator, in this conversation, with its reason and its `Revisit when` trigger. A finding
-   whose work already went in as a direct commit is proposed as a `landed` row instead — but only
-   after you run that finding's own observable yourself, now, and record the commit, the command
-   and what it printed; a number recalled from a report is not a reading, and a finding any active
-   card plans is not eligible. `impl-guide` never writes a
-   `## Finding decisions` row itself — write one, in the shape `references/review-lifecycle.md`
-   already defines and this file does not restate, only for what the operator explicitly confirms
-   right here. Save confirmed rows in a new `{audit-directory}/operator-decisions-YYYYMMDD-HHMM.md`
-   report with a complete Handoff, and cite that report's path from the guide's own triage notes.
-   An unconfirmed proposal gets no row and no card: it stays open and the guide reports it as open,
-   same as a finding nobody triaged. This is a merit judgment on rows the filter above already let
-   through, not a second filter — rows the filter itself excludes stay open and unproposed.
+   the operator, in this conversation, with its reason and its `Revisit when` trigger; an `IV-nn`
+   whose `Reach:` is `synthetic` or `none` is proposed `rejected` by default, its declared trigger
+   as `Revisit when`. A finding whose work already went in as a direct commit is proposed as a
+   `landed` row instead — but only after you run that finding's own observable yourself, now, and
+   record the commit, the command and what it printed; a number recalled from a report is not a
+   reading. Neither proposal reaches a finding an active card plans: name that card, add no card.
+   `impl-guide` never writes a `## Finding decisions` row itself — write one, in the shape
+   `references/review-lifecycle.md` already defines and this file does not restate, only for what
+   the operator explicitly confirms right here. Save confirmed rows in a new
+   `{audit-directory}/operator-decisions-YYYYMMDD-HHMM.md` report with a complete Handoff, and cite
+   that report's path from the guide's own triage notes. An unconfirmed proposal gets no row and no
+   card: it stays open and the guide reports it as open, same as a finding nobody triaged. This
+   merit judgment is not a second filter: rows the filter excludes stay open and unproposed.
 7. **Count the cycles this finding's subject spent on an attempt that did not land, before it
    becomes a card.** A finding carries an identity; a subject does not — so a subject that has
    already eaten three rounds under three different IDs arrives looking like three first attempts,

@@ -49,7 +49,9 @@ import tempfile
 import unittest
 import warnings
 from pathlib import Path
+from unittest import mock
 
+from references import finding_guard as GUARD
 from tests.contract_support import (
     ROOT,
     TEMPLATE_MARKERS,
@@ -100,11 +102,97 @@ BASH_FENCE = re.compile(r"^```bash\n(.*?)^```", re.MULTILINE | re.DOTALL)
 COVERAGE_FLOOR = re.compile(r"coverage report[^\n]*--fail-under")
 COVERAGE_INCLUDE = re.compile(r"--include=(?:'([^']*)'|\"([^\"]*)\"|(\S+))")
 TEST_PATH = re.compile(r"(?i)(^|/)tests?(/|$)|(^|/)test_")
+IV_REACH_CLASSES = ("production", "reachable", "synthetic", "none")
+IV_REACH_LABEL = re.compile(r"(?i)\breach:")
+IV_REACH_DECLARATION = re.compile(
+    r"(?i)\breach:\s*(?P<reach>[^;]*?)\s*;\s*trigger:\s*(?P<trigger>.*?)\s*;"
+    r"\s*evidence:\s*(?P<evidence>.*?)\s*$",
+    re.DOTALL,
+)
+IV_REACH_PLACEHOLDERS = frozenset(
+    {"", "-", "—", "none", "n/a", "unknown", "todo", "tbd", "pending"}
+)
 
 
 def normalized(text: str) -> str:
     """Whitespace-collapsed text, so a soft-wrapped rule reads as one rule."""
     return " ".join(text.split())
+
+
+def iv_problem_cells(text: str) -> list[tuple[str, str | None]]:
+    rows: list[tuple[str, str | None]] = []
+    columns: list[str] = []
+    for line in GUARD._finding_sections(GUARD._visible_lines(text)):
+        cells = GUARD._cells(line)
+        if not cells:
+            continue
+        if not GUARD.FINDING_ID.fullmatch(cells[0]):
+            heading = [cell.strip("* `").lower() for cell in cells]
+            if heading[0] == "id":
+                columns = heading
+            continue
+        if not cells[0].startswith(GUARD.DOWNGRADE_PREFIX):
+            continue
+        row = dict(zip(columns, cells, strict=False))
+        rows.append((cells[0], row.get("problem")))
+    return rows
+
+
+def iv_reach_declaration_defect(cell: str) -> str | None:
+    labels = len(IV_REACH_LABEL.findall(cell))
+    if labels > 1:
+        return f"declares its reach {labels} times; keep one `Reach:` clause"
+    match = IV_REACH_DECLARATION.search(cell)
+    if match is None:
+        return (
+            "declares no reach: end its Problem cell with `Reach: "
+            "{production|reachable|synthetic|none}; trigger: {input}; "
+            "evidence: {source}`"
+        )
+    reach = match["reach"].strip(" `*").casefold()
+    if reach not in IV_REACH_CLASSES:
+        return (
+            f"declares unknown reach class `{match['reach'].strip()}`; use "
+            + ", ".join(IV_REACH_CLASSES)
+        )
+    if match["trigger"].strip(" `*.").casefold() in IV_REACH_PLACEHOLDERS:
+        return f"declares reach `{reach}` but names no trigger that reaches the defect"
+    if match["evidence"].strip(" `*.").casefold() in IV_REACH_PLACEHOLDERS:
+        return f"declares reach `{reach}` but records no evidence for it"
+    return None
+
+
+def iv_reach_defects(text: str) -> list[str]:
+    defects: list[str] = []
+    for identifier, problem in iv_problem_cells(text):
+        defect = (
+            "its Findings table has no Problem column to carry the reach declaration"
+            if problem is None
+            else iv_reach_declaration_defect(problem)
+        )
+        if defect is not None:
+            defects.append(f"{identifier}: {defect}")
+    return defects
+
+
+def iv_findings_table(
+    rows: tuple[tuple[str, str | None], ...],
+    columns: tuple[str, ...] = ("ID", "Type", "Problem"),
+) -> str:
+    lines = [
+        "## Findings",
+        "|" + "|".join(columns) + "|",
+        "|" + "|".join("---" for _ in columns) + "|",
+    ]
+    for identifier, problem in rows:
+        fields = {
+            "ID": identifier,
+            "Type": "Regression",
+            "Severity": "low",
+            "Problem": problem or "",
+        }
+        lines.append("|" + "|".join(fields.get(column, "") for column in columns) + "|")
+    return "\n".join(lines)
 
 
 def fenced_line_indices(lines: list[str]) -> set[int]:
@@ -6448,6 +6536,263 @@ class TranscriptObservableTests(unittest.TestCase):
         self.assertEqual(len(bullets), 1, "the rubric carries no transcript bullet")
         self.assertRegex(bullets[0], r"(?i)inadmissible")
         self.assertRegex(bullets[0], r"(?i)run the mechanism")
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class IvReachDeclaresItselfTests(unittest.TestCase):
+    def live_template(self) -> str:
+        blocks = [
+            block
+            for block in markdown_blocks(ROOT / "impl-verify" / "SKILL.md")
+            if "## Findings (sorted by severity)" in block
+        ]
+        self.assertEqual(len(blocks), 1)
+        return blocks[0]
+
+    @staticmethod
+    def declaration(
+        reach: str = "reachable",
+        trigger: str = "malformed JSON",
+        evidence: str = "access log",
+    ) -> str:
+        return (
+            f"Missing validation. Reach: {reach}; trigger: {trigger}; "
+            f"evidence: {evidence}"
+        )
+
+    def assert_defect(
+        self,
+        identifier: str,
+        problem: str,
+        expected: str,
+        columns: tuple[str, ...] = ("ID", "Type", "Problem"),
+    ) -> None:
+        (defect,) = iv_reach_defects(
+            iv_findings_table(((identifier, problem),), columns=columns)
+        )
+        self.assertTrue(defect.startswith(f"{identifier}: "))
+        self.assertIn(expected, defect)
+
+    def test_synthetic_rows_cover_the_six_reach_defects(self) -> None:
+        cases = (
+            ("IV-01", "Missing validation", "declares no reach"),
+            ("IV-02", self.declaration(reach="unreachable"), "unknown reach"),
+            ("IV-03", self.declaration(trigger="TBD"), "no trigger"),
+            ("IV-04", self.declaration(trigger=""), "no trigger"),
+            ("IV-05", self.declaration(evidence="none"), "no evidence"),
+            ("IV-06", self.declaration(evidence=""), "no evidence"),
+            (
+                "IV-07",
+                f"{self.declaration()}. {self.declaration(reach='none')}",
+                "declares its reach 2 times",
+            ),
+        )
+        for identifier, problem, expected in cases:
+            with self.subTest(identifier=identifier):
+                self.assert_defect(identifier, problem, expected)
+        self.assert_defect(
+            "IV-08",
+            "Missing validation",
+            "has no Problem column",
+            columns=("ID", "Type", "Severity"),
+        )
+
+    def test_declared_classes_and_named_problem_column_are_accepted(self) -> None:
+        for reach in IV_REACH_CLASSES:
+            with self.subTest(reach=reach):
+                problem = self.declaration(reach, evidence="access log &#124; trace")
+                report = iv_findings_table(
+                    (("IV-01", problem),),
+                    columns=("ID", "Problem", "Severity", "Source"),
+                )
+                self.assertEqual(iv_problem_cells(report), [("IV-01", problem)])
+                self.assertEqual(iv_reach_defects(report), [])
+
+    def test_hidden_clauses_and_non_iv_rows_do_not_supply_reach(self) -> None:
+        report = iv_findings_table(
+            (
+                (
+                    "IV-01",
+                    "Missing validation <!-- Reach: production; trigger: request; evidence: logs -->",
+                ),
+                (
+                    "IV-02",
+                    "Missing validation ~~Reach: production; trigger: request; evidence: logs~~",
+                ),
+                ("OP-01", "Informational row"),
+                ("CR-01", "Review note"),
+                ("EFF-01", "Outcome note"),
+            )
+        )
+        defects = iv_reach_defects(report)
+        self.assertEqual(
+            [defect.split(":", 1)[0] for defect in defects], ["IV-01", "IV-02"]
+        )
+        self.assertTrue(all("declares no reach" in defect for defect in defects))
+
+    def test_mutating_the_live_template_reddens_and_restoring_clears_it(self) -> None:
+        template = self.live_template()
+        declared = (
+            "Missing input validation. Reach: reachable; trigger: malformed JSON; "
+            "evidence: access log"
+        )
+        self.assertEqual(template.count(declared), 1)
+        self.assertEqual(iv_reach_defects(template), [])
+        mutated = template.replace(declared, "Missing input validation", 1)
+        (defect,) = iv_reach_defects(mutated)
+        self.assertTrue(defect.startswith("IV-01:"))
+        self.assertIn("declares no reach", defect)
+        restored = mutated.replace("Missing input validation", declared, 1)
+        self.assertEqual(iv_reach_defects(restored), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_live_template_has_no_reach_defect(self) -> None:
+        self.assertEqual(iv_reach_defects(self.live_template()), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_template_pins_the_four_reach_classes(self) -> None:
+        text = normalized((ROOT / "impl-verify" / "SKILL.md").read_text())
+        self.assertRegex(
+            text,
+            r"End each Problem cell with `Reach: \{class\}; trigger: \{input\}; "
+            r"evidence: \{source\}`: `production` \(seen live\), `reachable` "
+            r"\(live input exists, defect unseen\), `synthetic` \(only built or "
+            r"misbehaving-agent input, or a fail-closed refusal\) or `none` "
+            r"\(no runtime effect; never text an agent or tool acts on\)\.",
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_impl_guide_defaults_unreachable_iv_triage_to_rejected(self) -> None:
+        from tests import test_report_content_contract as contract
+
+        text = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
+        step_one = contract.IMPL_GUIDE_STEP_ONE.search(text)
+        step_two = contract.IMPL_GUIDE_STEP_TWO.search(text)
+        if step_one is None or step_two is None:
+            self.fail("impl-guide Step 1 boundaries are missing")
+        self.assertLess(step_one.end(), step_two.start())
+        section = text[step_one.end() : step_two.start()]
+        matches = list(contract.IMPL_GUIDE_TRIAGE_ITEM_SIX.finditer(section))
+        self.assertEqual(len(matches), 1)
+        spans = {
+            child.content
+            for token in contract.TABLE_MARKDOWN.parse(matches[0].group(0))
+            if token.type == "inline"
+            for child in token.children
+            if child.type == "code_inline"
+        }
+        self.assertEqual(
+            sorted({"Reach:", "synthetic", "none", "rejected"} - spans), []
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_falsifiability_reader_is_in_the_verification_role_gate(self) -> None:
+        from tools import lifecycle_gate_dispatch as dispatch
+
+        commands = dispatch.GATE_COMMANDS
+        modules = [
+            module
+            for gate in dispatch._GUARD_MODULE._ROLE_GATES[
+                dispatch.StagedRole.VERIFICATION
+            ]
+            if commands[gate].argv[2:3] == ("unittest",)
+            for module in commands[gate].argv[3:]
+        ]
+        self.assertIn(__name__, modules)
+
+
+@gate_scope(STAGED_ARTIFACT_SCOPE)
+class StagedIvReachTests(unittest.TestCase):
+    def test_staged_verification_reports_declare_iv_reach(self) -> None:
+        staged = staged_subject_paths()
+        if staged is None:
+            self.skipTest("the staged gate has no bound subject")
+        from tests.test_runtime_execution_contract import artifact_target_root
+
+        target = artifact_target_root()
+        subjects = [
+            path
+            for path in sorted(staged)
+            if path.endswith(".md") and path.startswith(GUARD.ARTIFACT_ROOTS)
+        ]
+        defects = [
+            f"{path}: {defect}"
+            for path in subjects
+            for defect in iv_reach_defects((target / path).read_text(encoding="utf-8"))
+        ]
+        self.assertEqual(defects, [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_non_verification_and_carried_rows_are_ignored(self) -> None:
+        no_iv = iv_findings_table(
+            (
+                ("OP-01", "An operator finding"),
+                ("CR-01", "A code review finding"),
+                ("EFF-01", "An outcome finding"),
+            )
+        )
+        guide = (
+            "## Findings\n"
+            "| ID | Source | Recommendation |\n|---|---|---|\n"
+            "| IMPL-11 | `docs/audits/report.md#IV-12` | Add a card |\n"
+        )
+        implementation = (
+            "# Implementation report\n\n## Card outcomes\n"
+            "| Card | Finding | Outcome |\n|---|---|---|\n"
+            "| IMPL-11 | `docs/audits/report.md#IV-12` | complete |\n"
+        )
+        carried = (
+            iv_findings_table(
+                (
+                    (
+                        "IV-01",
+                        "Missing validation. Reach: production; trigger: malformed JSON; evidence: access log",
+                    ),
+                )
+            )
+            + "\n## Carried target IVs\n"
+            + "| exact original report#IV-ID | exact guide#IMPL-ID |\n"
+            + "|---|---|\n"
+            + "| `docs/audits/old.md#IV-02` | `docs/impl-guides/old.md#IMPL-1` |\n"
+        )
+        for report in (no_iv, guide, implementation, carried):
+            with self.subTest(report=report[:24]):
+                self.assertEqual(iv_reach_defects(report), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_staged_reader_uses_the_bound_temporary_artifact_root(self) -> None:
+        record = "docs/audits/verify-report.md"
+        problem = "Missing validation"
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            subprocess.run(["git", "-C", str(target), "init", "-q"], check=True)
+            report_path = target / record
+            report_path.parent.mkdir(parents=True)
+            report_path.write_text(
+                iv_findings_table((("IV-01", problem),)), encoding="utf-8"
+            )
+            environment = {
+                "LIFECYCLE_GATE_STAGED_PATHS": json.dumps([record]),
+                "LIFECYCLE_GATE_TARGET_ROOT": str(target),
+            }
+            with mock.patch.dict("os.environ", environment):
+                reader = self.__class__()
+                with self.assertRaisesRegex(AssertionError, "IV-01"):
+                    reader.test_staged_verification_reports_declare_iv_reach()
+                report_path.write_text(
+                    iv_findings_table(
+                        (
+                            (
+                                "IV-01",
+                                "Missing validation. Reach: reachable; trigger: malformed JSON; evidence: access log",
+                            ),
+                        )
+                    ),
+                    encoding="utf-8",
+                )
+                reader.test_staged_verification_reports_declare_iv_reach()
 
 
 if __name__ == "__main__":  # pragma: no cover
