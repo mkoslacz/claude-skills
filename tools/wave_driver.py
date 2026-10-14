@@ -2306,9 +2306,9 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
         )
     }
     conflicts: list[str] = []
-    for path, expected in expected_bytes.items():
+    for path, wanted in expected_bytes.items():
         try:
-            if path.exists() and path.read_bytes() != expected:
+            if path.exists() and path.read_bytes() != wanted:
                 conflicts.append(str(path))
         except OSError:
             conflicts.append(str(path))
@@ -2720,12 +2720,12 @@ def close(
             isinstance(agent, Mapping) and agent.get("workflow_executor")
             for agent in sibling_declared.get("agents") or ()
         )
-        receipts, error = _admit_delegated_run(
+        receipts, refusal = _admit_delegated_run(
             records_root / sibling_id, sibling_declared
         )
         receipts_by_run[sibling_id] = receipts
-        if error is not None and admission_error is None:
-            admission_error = error
+        if refusal is not None and admission_error is None:
+            admission_error = refusal
     if delegated_present and not any(
         len(receipts) for receipts in receipts_by_run.values()
     ):
