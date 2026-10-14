@@ -2851,10 +2851,10 @@ def close(
                 attempt_context=attempt_context,
             )
         )
+        collection_result.unlink(missing_ok=True)
         result = subprocess.run(
             arguments, cwd=root, capture_output=True, text=True, check=False
         )
-        collection_result.write_text(result.stdout, encoding="utf-8")
         detail = (result.stderr or result.stdout).strip().splitlines()
         step = StepResult(
             "collect",
@@ -2906,7 +2906,9 @@ def close(
                     + inventory.stderr.decode("utf-8", "replace").strip()
                 )
             changed_inventory.write_bytes(inventory.stdout)
+            _publish_text_artifact(collection_result, result.stdout)
         except (KeyError, OSError, TypeError, ValueError) as error:
+            collection_result.unlink(missing_ok=True)
             return StepResult(
                 "collect",
                 "failed",
@@ -3401,6 +3403,27 @@ def guide_readings(guide: str) -> list[tuple[str, str]]:
     return readings
 
 
+def _publish_text_artifact(path: Path, text: str) -> None:
+    """Publish complete artifact bytes through a temporary sibling."""
+
+    temporary: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            delete=False,
+        ) as stream:
+            temporary = stream.name
+            stream.write(text)
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            Path(temporary).unlink(missing_ok=True)
+
+
 def _launch_declaration(run_dir: Path, wave: int) -> dict[str, Any]:
     launch_input = run_dir / LAUNCH_INPUT_NAME
     try:
@@ -3602,6 +3625,8 @@ class StepLog:
     ) -> tuple[StepResult, dict[str, Any]]:
         """Run one argv; `parse` reads its stdout as the JSON object the next step needs."""
 
+        if artifact is not None:
+            artifact.unlink(missing_ok=True)
         try:
             done = subprocess.run(
                 list(argv), cwd=cwd, capture_output=True, text=True, check=False
@@ -3610,8 +3635,6 @@ class StepLog:
             return self.keep(
                 StepResult(name, "failed", 127, str(error), tuple(argv))
             ), {}
-        if artifact is not None:
-            artifact.write_text(done.stdout, encoding="utf-8")
         lines = (done.stderr or done.stdout).strip().splitlines()
         step = self.keep(
             StepResult(
@@ -3632,6 +3655,11 @@ class StepLog:
                     raise ValueError("expected a JSON object")
                 payload = value
             except ValueError as error:
+                self.reject(step, f"WAVE_DRIVER_OUTPUT: {name}: {error}")
+        if artifact is not None and step.status == "ok":
+            try:
+                _publish_text_artifact(artifact, done.stdout)
+            except OSError as error:
                 self.reject(step, f"WAVE_DRIVER_OUTPUT: {name}: {error}")
         return step, payload
 

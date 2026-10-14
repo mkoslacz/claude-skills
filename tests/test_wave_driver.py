@@ -3126,6 +3126,27 @@ class ReadingAndArtifactTests(unittest.TestCase):
             subject.guide_readings(guide),
         )
 
+    def test_step_artifact_is_absent_after_nonzero_or_invalid_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifact = root / "step.json"
+            for code, output in ((2, "partial"), (0, "not json")):
+                artifact.write_text("stale", encoding="utf-8")
+                log = subject.StepLog(root / f"log-{code}-{output.replace(' ', '-')}")
+                with patch.object(
+                    subject.subprocess,
+                    "run",
+                    return_value=SimpleNamespace(
+                        returncode=code, stdout=output, stderr=""
+                    ),
+                ):
+                    step, _ = log.command(
+                        "collect", ["collect"], cwd=root, artifact=artifact, parse=True
+                    )
+                self.assertEqual("failed", step.status)
+                self.assertFalse(artifact.exists())
+                self.assertEqual([], list(root.glob(".step.json.*")))
+
 
 class StubToolkitFixture(GitFixture):
     """A toolkit whose four delegates are real subprocesses recording their argv."""
@@ -5336,6 +5357,24 @@ class CloseRetestSubjectTests(StubToolkitFixture):
 
 class CloseSinglePassTests(StubToolkitFixture):
     """IMPL-9: collect and gate every artifact produced by one integrated close."""
+
+    def test_refused_collect_publishes_nothing_and_a_later_success_publishes(
+        self,
+    ) -> None:
+        artifact = self.records_root / "run-1" / "collect.json"
+        artifact.write_text("stale collection", encoding="utf-8")
+        with patch.dict(os.environ, {"WAVE_DRIVER_STUB_EXIT_ROUND_EVIDENCE": "1"}):
+            code, result = self.close()
+        self.assertNotEqual(0, code)
+        self.assertEqual("failed", result["status"])
+        self.assertFalse(artifact.exists())
+
+        code, result = self.close()
+        self.assertEqual((0, "ok"), (code, result["status"]), result)
+        self.assertEqual([], list(artifact.parent.glob(".collect.json.*")))
+        self.assertEqual(
+            {"manifest", "terminal_records"}, set(json.loads(artifact.read_text()))
+        )
 
     def test_one_close_takes_the_integration_capture_and_collects_at_the_integrated_head(
         self,
