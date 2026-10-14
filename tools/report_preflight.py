@@ -216,11 +216,16 @@ def _field(lines: Sequence[str], label: str, *, bold: bool = True) -> str | None
     return values[0] if len(values) == 1 else None
 
 
-def _protected_envelope_fields(text: str) -> list[tuple[int, str]]:
+def _protected_envelope_fields(
+    text: str, *, role: str | None = None
+) -> list[tuple[int, str]]:
     """Locate the current report field without admitting quoted/hidden examples."""
     _source, visible, quoted = _guard()._reader_visible(text)
     lines = ["" if index in quoted else line for index, line in enumerate(visible)]
-    starts = [i for i, line in enumerate(lines) if line == "## Verification moment"]
+    if role is None:
+        role = "outcome" if "## Review moment" in lines else "verification"
+    heading = "Review moment" if role == "outcome" else "Verification moment"
+    starts = [i for i, line in enumerate(lines) if line == f"## {heading}"]
     if len(starts) != 1:
         return []
     start = starts[0] + 1
@@ -235,13 +240,15 @@ def _protected_envelope_fields(text: str) -> list[tuple[int, str]]:
     ]
 
 
-def current_protected_envelope(text: str) -> Mapping[str, str] | None:
+def current_protected_envelope(
+    text: str, *, role: str | None = None
+) -> Mapping[str, str] | None:
     """Read the existing complete JSON or six backticked key=value grammar.
 
     This is shared with the staged report reader. A marker, loose value-only
     code spans, duplicate keys or incomplete identities never constitute a binding.
     """
-    fields = _protected_envelope_fields(text)
+    fields = _protected_envelope_fields(text, role=role)
     if len(fields) != 1:
         return None
     value = fields[0][1]
@@ -289,7 +296,11 @@ def protected_envelope_value(
 
 
 def bind_admission_envelope(
-    text: str, *, record: Mapping[str, Any], root: Path | None = None
+    text: str,
+    *,
+    record: Mapping[str, Any],
+    root: Path | None = None,
+    role: str | None = None,
 ) -> str:
     """Replace one machine metadata field, preserving every other authored byte.
 
@@ -309,7 +320,7 @@ def bind_admission_envelope(
         raise DraftError("; ".join(errors))
     if _receipt_fenced(text):
         raise DraftError("bind admission metadata before generating the cost receipt")
-    fields = _protected_envelope_fields(text)
+    fields = _protected_envelope_fields(text, role=role)
     if len(fields) != 1:
         raise DraftError("expected exactly one current Protected admission field")
     lines = text.splitlines(keepends=True)
@@ -1068,8 +1079,8 @@ def draft_errors(
             record_errors = validate_record_bytes(
                 payload,
                 admitted_head=match[1] if match else None,
-                full_envelope=current_protected_envelope(text),
-                require_envelope=role == "verification",
+                full_envelope=current_protected_envelope(text, role=role),
+                require_envelope=role in {"verification", "outcome"},
                 root=root,
             )
             errors.extend(record_errors)
@@ -1601,29 +1612,31 @@ def render_draft(
             if label in fields and fields[label] not in {item, f"`{item}`"}:
                 raise DraftError(f"{heading} {label} differs from Source tuple")
             fields[label] = f"`{item}`"
-        if role == "verification":
-            assert isinstance(source_reports, list)
-            expected_reports = ", ".join(f"`{_line(item)}`" for item in source_reports)
-            if (
-                "Source reports" in fields
-                and fields["Source reports"] != expected_reports
-            ):
-                raise DraftError(
-                    "Source reports differs from the supplied authoritative source-report tuple"
+        if role in {"verification", "outcome"} and "admission" in facts:
+            if role == "verification":
+                assert isinstance(source_reports, list)
+                expected_reports = ", ".join(
+                    f"`{_line(item)}`" for item in source_reports
                 )
-            fields["Source reports"] = expected_reports
-            if "admission" in facts:
-                if not isinstance(facts["admission"], Mapping):
-                    raise DraftError("admission must be the producer's JSON object")
-                generated = protected_envelope_value(facts["admission"], root=root)
                 if (
-                    "Protected admission" in fields
-                    and fields["Protected admission"] != generated
+                    "Source reports" in fields
+                    and fields["Source reports"] != expected_reports
                 ):
                     raise DraftError(
-                        "Protected admission field differs from its native record"
+                        "Source reports differs from the supplied authoritative source-report tuple"
                     )
-                fields["Protected admission"] = generated
+                fields["Source reports"] = expected_reports
+            if not isinstance(facts["admission"], Mapping):
+                raise DraftError("admission must be the producer's JSON object")
+            generated = protected_envelope_value(facts["admission"], root=root)
+            if (
+                "Protected admission" in fields
+                and fields["Protected admission"] != generated
+            ):
+                raise DraftError(
+                    "Protected admission field differs from its native record"
+                )
+            fields["Protected admission"] = generated
         bodies[heading] = {"fields": fields}
     lines = [f"# {_line(facts.get('title'))}", "", f"**Source:** {source}"]
     if "delivery_round" in facts:

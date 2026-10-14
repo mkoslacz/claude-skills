@@ -8692,18 +8692,45 @@ class ClosingReadingReuseBindingTests(unittest.TestCase):
     def outcome_reports(
         self,
     ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-        corpus = tracked_report_corpus(
-            CLOSING_READING_REUSE_RULE_COMMIT,
-            prefix="docs/audits/",
-            role=OUTCOME_REPORT_ROLE,
-            subtree="docs/audits",
-        )
-        if corpus is None:
+        corpora = [
+            tracked_report_corpus(
+                CLOSING_READING_REUSE_RULE_COMMIT,
+                prefix=f"{subtree}/",
+                role=OUTCOME_REPORT_ROLE,
+                subtree=subtree,
+            )
+            for subtree in ("docs/audits", "docs/plumbrule/audits")
+        ]
+        if any(corpus is None for corpus in corpora):
             self.skipTest(
                 f"no Git work tree, or {CLOSING_READING_REUSE_RULE_COMMIT} does not "
                 "resolve here; the prospective boundary cannot be derived"
             )
-        return corpus
+        post = [row for corpus in corpora if corpus is not None for row in corpus[0]]
+        pre = [row for corpus in corpora if corpus is not None for row in corpus[1]]
+        return post, pre
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_outcome_corpus_includes_docs_plumbrule_audits(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            boundary = _init_test_git_repository(root)
+            report = "docs/plumbrule/audits/outcome-review-fixture-20990101-0000.md"
+            path = root / report
+            path.parent.mkdir(parents=True)
+            path.write_text("# Outcome review fixture\n", encoding="utf-8")
+            _test_git(root, "add", report)
+            _test_git(root, "commit", "-q", "-m", "add toolkit outcome report")
+            corpus = tracked_report_corpus(
+                boundary,
+                prefix="docs/plumbrule/audits/",
+                role=OUTCOME_REPORT_ROLE,
+                subtree="docs/plumbrule/audits",
+                root=root,
+            )
+            self.assertIsNotNone(corpus)
+            assert corpus is not None
+            self.assertEqual([(report, "# Outcome review fixture\n")], corpus[0])
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_new_outcome_report_reuses_only_what_its_verification_carries(

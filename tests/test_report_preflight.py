@@ -85,6 +85,21 @@ class DirectAdmissionEnvelopePreflightTests(unittest.TestCase):
                 )
                 self.assertIn("differs from", "; ".join(self.errors(changed)))
 
+    def test_outcome_admission_binds_under_review_moment(self):
+        outcome = self.canonical.replace(
+            "## Verification moment", "## Review moment", 1
+        )
+        self.assertEqual(
+            subject.current_protected_envelope(self.canonical),
+            subject.current_protected_envelope(outcome, role="outcome"),
+        )
+        self.assertEqual(
+            outcome,
+            subject.bind_admission_envelope(
+                outcome, record=self.record, role="outcome"
+            ),
+        )
+
     def test_public_generator_changes_only_machine_field_and_preserves_native_record(
         self,
     ):

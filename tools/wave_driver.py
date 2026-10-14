@@ -3254,6 +3254,18 @@ LAUNCH_VERIFY_STEPS = (
     "payload",
     "dispatch-calls",
 )
+OUTCOME_LAUNCH_STEPS = (
+    "observation",
+    "capture",
+    "collect",
+    "merge",
+    "launch-preconditions",
+    "admitted-state",
+    "preflight",
+    "launch-context",
+    "payload",
+    "dispatch-calls",
+)
 #: CLAUDE.md `## Quality gates`, in order, run after the whole-tree run in the same
 #: clone because the coverage floors read the dataset that run combined.
 QUALITY_GATE_COMMANDS = (
@@ -4454,6 +4466,95 @@ class LaunchVerifyInputs:
     gate_environment: Path | None = None
 
 
+@dataclass(frozen=True)
+class OutcomeLaunchInputs:
+    """What `launch-outcome` needs for one protected closing measurement."""
+
+    source: str
+    verification: str
+    guide: str
+    head: str
+    model: str
+    effort: str
+    run_nonce: str
+    target: Path
+    out: Path
+    captures: tuple[Path, ...] = ()
+    collections: tuple[Path, ...] = ()
+    ledger: Path | None = None
+    claude_catalogue: Path | None = None
+    claude_probes: Path | None = None
+
+
+def outcome_launch_plan() -> tuple[str, ...]:
+    """The protected closing-outcome launch's fixed ordered steps."""
+
+    return OUTCOME_LAUNCH_STEPS
+
+
+def _validate_outcome_observation(
+    root: Path, head: str, ledger_path: Path
+) -> dict[str, Any]:
+    from tools import round_close
+
+    ledger = ledger_path if ledger_path.is_absolute() else root / ledger_path
+    try:
+        relative = ledger.resolve().relative_to(root.resolve()).as_posix()
+        lines = ledger.read_text(encoding="utf-8").splitlines()
+        columns = round_close._table_columns(
+            ledger, round_close.LEDGER_HEADER, step="launch-outcome/ledger"
+        )
+        _start, _end, rows = round_close._register_rows(
+            lines, round_close.LEDGER_HEADER, step="launch-outcome/ledger"
+        )
+    except (OSError, ValueError, round_close.RoundCloseError) as error:
+        raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: --ledger: {error}") from error
+    if len(set(columns)) != len(columns) or not {
+        "Iter",
+        "exact target subset",
+        "O(n) digest + cardinality",
+    } <= set(columns):
+        raise WaveDriverError("WAVE_DRIVER_OUTCOME: --ledger has no valid O(n) columns")
+    records: list[dict[str, str]] = []
+    try:
+        for _line, cells in rows:
+            if len(cells) != len(columns):
+                raise ValueError("an observation row differs from the ledger schema")
+            records.append(dict(zip(columns, cells, strict=True)))
+        records.sort(key=lambda row: int(row["Iter"]))
+    except (KeyError, TypeError, ValueError) as error:
+        raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: --ledger: {error}") from error
+    iterations = [int(row["Iter"]) for row in records]
+    if not iterations or iterations != list(range(iterations[-1] + 1)):
+        raise WaveDriverError(
+            "WAVE_DRIVER_OUTCOME: ledger observations must be continuous O(0)..O(n)"
+        )
+    latest = records[-1]
+    iteration = iterations[-1]
+    if round_close._ledger_refs(latest["exact target subset"]):
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: latest O({iteration}) has a non-empty exact target subset"
+        )
+    try:
+        first_commit = round_close._row_commit(
+            root, head, ledger=relative, iteration=iteration
+        )
+        round_close._require_history_order(
+            root,
+            first_commit,
+            head,
+            where=f"O({iteration}) first commit and --head",
+        )
+    except round_close.RoundCloseError as error:
+        raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: --ledger: {error}") from error
+    return {
+        "iteration": iteration,
+        "first_commit": first_commit,
+        "ledger": relative,
+        "head": head,
+    }
+
+
 def validate_verify_call(
     call: Mapping[str, Any], resolved_model: str, efforts: Sequence[str]
 ) -> None:
@@ -5068,6 +5169,479 @@ def launch_verify(
     }
 
 
+def launch_outcome(
+    *, root: Path, inputs: OutcomeLaunchInputs, toolkit: Path = TOOLKIT_ROOT
+) -> dict[str, Any]:
+    """Assemble the closing outcome owner's protected launch after its observation."""
+
+    from tools import claude_models, report_preflight
+    from tools.launch_preconditions import claude_model
+    from tools.round_evidence import (
+        RoundEvidenceError,
+        card_sections,
+        merge_collections,
+    )
+
+    def refuse(message: str) -> WaveDriverError:
+        return WaveDriverError(f"WAVE_DRIVER_OUTCOME: {message}")
+
+    if not FULL_SHA.fullmatch(inputs.head):
+        raise refuse("--head must be a full commit SHA")
+    if _git(root, "rev-parse", "HEAD") != inputs.head:
+        raise refuse(f"{root} is not at --head {inputs.head}")
+    if claude_model(inputs.model) is not None or not re.fullmatch(
+        r"[a-z]+", inputs.model
+    ):
+        raise refuse(f"--model must be the family alias, not {inputs.model!r}")
+    if not inputs.effort.strip():
+        raise refuse("--effort must be explicit")
+
+    guard = report_preflight._guard()
+    sources = [inputs.source, inputs.verification, inputs.guide]
+    identities = [guard._canonical_artifact_path(path) for path in sources]
+    if len(set(identities)) != 3:
+        raise refuse("source, verification and guide must be unique canonical paths")
+    if sources != identities:
+        raise refuse("source tuple paths must be canonical")
+    try:
+        _git(root, "show", f"{inputs.head}:{inputs.source}")
+        verification_text = _git(root, "show", f"{inputs.head}:{inputs.verification}")
+        guide_text = _git(root, "show", f"{inputs.head}:{inputs.guide}")
+    except WaveDriverError as error:
+        raise refuse(f"source tuple is not committed at --head: {error}") from error
+    source_errors = report_preflight.source_errors(verification_text, "verification")
+    if source_errors:
+        raise refuse("verification source tuple: " + "; ".join(source_errors))
+    moment = report_preflight._section(
+        report_preflight._visible(verification_text), "## Verification moment"
+    )
+    bound_guides = re.findall(
+        r"`([^`]+)`", report_preflight._field(moment, "Impl guide") or ""
+    )
+    if (
+        len(bound_guides) != 1
+        or guard._canonical_artifact_path(bound_guides[0]) != identities[2]
+    ):
+        raise refuse("verification must bind exactly the supplied guide")
+    artifact, _ = guard._artifact_from_text(inputs.verification, verification_text)
+    verified_refs = sorted(
+        ref for ref, state in artifact.verifications.items() if state == "verified"
+    )
+    if not verified_refs:
+        raise refuse("verification has no verified cards")
+    sections = card_sections(guide_text)
+    verified_cards: list[str] = []
+    waves: list[int] = []
+    for ref in verified_refs:
+        card = ref.rsplit("#", 1)[-1]
+        if guard._canonical_artifact_path(ref.rpartition("#")[0]) != identities[2]:
+            raise refuse(f"verified card {ref} belongs to another guide")
+        body = sections.get(tier.normalise_card(card))
+        values = re.findall(r"(?m)^\*\*Wave:\*\*\s*(\d+)\s*$", body or "")
+        if body is None or len(values) != 1:
+            raise refuse(f"{card} needs exactly one guide wave")
+        verified_cards.append(card)
+        waves.append(int(values[0]))
+    judgment_fields = judgment_tier_fields(guide_text, verified_cards)
+    observation = (
+        _validate_outcome_observation(root, inputs.head, inputs.ledger)
+        if inputs.ledger is not None
+        else None
+    )
+
+    out = inputs.out
+    log = StepLog(out)
+    tools = toolkit / "tools"
+    evidence = [sys.executable, str(tools / "round_evidence.py")]
+    wave, cards = max(waves), ",".join(verified_cards)
+    paths = {
+        name: out / f"{name}.json"
+        for name in (
+            "capture",
+            "collect",
+            "merged-collection",
+            "launch-preconditions",
+            "admitted-state",
+            "inventory",
+            "preflight-launch",
+            "launch-context",
+            "binding",
+            "dispatch-calls",
+            "args",
+        )
+    }
+    prompt = out / "prompt.txt"
+    capture_argv = [
+        *evidence,
+        "capture",
+        "--root",
+        str(root),
+        "--expected-base",
+        inputs.head,
+        "--integration-owner",
+        f"orchestrator:outcome-{inputs.run_nonce}",
+    ]
+    collect_argv = [
+        *evidence,
+        "collect",
+        "--root",
+        str(root),
+        "--guide",
+        inputs.guide,
+        "--wave",
+        str(wave),
+        "--admitted-head",
+        inputs.head,
+        *(
+            part
+            for path in (*inputs.captures, paths["capture"])
+            for part in ("--capture", str(path))
+        ),
+        "--cards",
+        cards,
+        "--verification",
+        inputs.verification,
+    ]
+    collected = [str(path) for path in (*inputs.collections, paths["collect"])]
+    collected_flags = [part for path in collected for part in ("--collected", path)]
+    observation_step = (
+        StepResult(
+            "observation",
+            "ok",
+            0,
+            f"O({observation['iteration']}) at {observation['first_commit']}",
+        )
+        if observation is not None
+        else StepResult(
+            "observation",
+            "skipped",
+            detail="standalone guide",
+            skip_reason="standalone guide",
+        )
+    )
+    log.keep(
+        observation_step,
+        json.dumps(observation, indent=2, sort_keys=True) if observation else "",
+    )
+    resolved: dict[str, Any] = {}
+    launch: dict[str, Any] = {}
+
+    def perform(name: str) -> None:
+        if name == "capture":
+            log.command(
+                name, capture_argv, cwd=root, artifact=paths["capture"], parse=True
+            )
+        elif name == "collect":
+            log.command(
+                name, collect_argv, cwd=root, artifact=paths["collect"], parse=True
+            )
+        elif name == "merge":
+            merged = merge_collections(
+                [
+                    *(
+                        json.loads(path.read_text(encoding="utf-8"))
+                        for path in inputs.collections
+                    ),
+                    json.loads(paths["collect"].read_text(encoding="utf-8")),
+                ]
+            )
+            paths["merged-collection"].write_text(
+                json.dumps(merged, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            log.keep(
+                StepResult(
+                    name, "ok", 0, f"{len(merged['writers'])} writer(s) admitted"
+                )
+            )
+        elif name == "launch-preconditions":
+            log.command(
+                name,
+                [
+                    sys.executable,
+                    str(tools / "launch_preconditions.py"),
+                    "--root",
+                    str(root),
+                    "--expected-base",
+                    inputs.head,
+                    "--admission-collection",
+                    str(paths["merged-collection"]),
+                ],
+                cwd=root,
+                artifact=paths["launch-preconditions"],
+            )
+        elif name == "admitted-state":
+            log.command(
+                name,
+                [
+                    *evidence,
+                    "admitted-state",
+                    "--probe",
+                    "--root",
+                    str(root),
+                    "--guide",
+                    inputs.guide,
+                    "--cards",
+                    cards,
+                    *collected_flags,
+                    "--head",
+                    inputs.head,
+                ],
+                cwd=root,
+                artifact=paths["admitted-state"],
+            )
+        elif name == "preflight":
+            model_evidence = claude_models.capture(
+                inputs.claude_catalogue, inputs.claude_probes
+            )
+            canonical = claude_models.newest(f"claude-{inputs.model}-1", model_evidence)
+            claude_models.require_pair(canonical, inputs.effort, model_evidence)
+            resolved.update(
+                model=canonical,
+                efforts=list(claude_models.models(model_evidence)[canonical]),
+            )
+            envelope = {
+                "model": canonical,
+                "effort": inputs.effort,
+                "resolved_model": canonical,
+                "resolved_effort": inputs.effort,
+                "expected_base": inputs.head,
+                "collections": collected,
+                "run_nonce": inputs.run_nonce,
+                "execution_owner": f"outcome:{inputs.run_nonce}",
+                "verdict_owner": f"verdict:{inputs.run_nonce}",
+                "start_profile": "promoted",
+                "task_class": "outcome measurement",
+                "invocation_mode": "closing",
+                "phase": "Outcome",
+                "provenance": "verification",
+                **judgment_fields,
+            }
+            request = {
+                "schema": "protected-dispatch-request-v1",
+                "root": str(root),
+                "toolkit_root": str(toolkit),
+                "expected_base": inputs.head,
+                "source_paths": sources,
+                "instruction": f"/outcome-review {inputs.source} {inputs.verification}",
+                "envelope": envelope,
+            }
+            paths["inventory"].write_text(
+                json.dumps(
+                    {
+                        "execution_context": {
+                            "execution_runtime": "claude-code",
+                            "start_profile": "promoted",
+                            "task_class": "outcome measurement",
+                            "invocation_mode": "closing",
+                            "phase": "Outcome",
+                            "provenance": "verification",
+                            **judgment_fields,
+                            "protected_dispatch": request,
+                        },
+                        "launch_calls": [
+                            {
+                                "id": "workflow-agent",
+                                "selected": True,
+                                "runtime": LAUNCH_RUNTIME,
+                                "command": "agent(prompt, {label, phase, model, effort})",
+                                "parameters": {
+                                    "model": inputs.model,
+                                    "effort": inputs.effort,
+                                },
+                                "proves": [
+                                    "accepted_model",
+                                    "accepted_effort",
+                                    "no_history_run_id",
+                                    "admitted_writer_owners",
+                                    "writer_terminal_evidence",
+                                ],
+                                "model_evidence": model_evidence,
+                            }
+                        ],
+                    },
+                    indent=1,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            step, _ = log.command(
+                name,
+                [
+                    sys.executable,
+                    str(tools / "protected_runtime_record.py"),
+                    "--preflight",
+                    str(paths["inventory"]),
+                ],
+                cwd=root,
+                artifact=paths["preflight-launch"],
+                parse=True,
+            )
+            if (
+                step.status == "ok"
+                and json.loads(
+                    paths["preflight-launch"].read_text(encoding="utf-8")
+                ).get("status")
+                != "ready"
+            ):
+                log.reject(step, "WAVE_DRIVER_OUTCOME: protected launch is not ready")
+        elif name == "launch-context":
+            merged = json.loads(paths["merged-collection"].read_text(encoding="utf-8"))
+            probe = {
+                "command": shlex.join(
+                    [
+                        "python3",
+                        "tools/round_evidence.py",
+                        "admitted-state",
+                        "--probe",
+                        "--root",
+                        ".",
+                        "--guide",
+                        inputs.guide,
+                        "--cards",
+                        cards,
+                        *collected_flags,
+                        "--head",
+                        inputs.head,
+                    ]
+                ),
+                "exit": 0,
+                "output": str(paths["admitted-state"]),
+            }
+            envelope = {
+                "admitted_state_probe": probe,
+                "admitted_writer_owners": sorted(
+                    row["owner"] for row in merged["writers"]
+                ),
+                "authority": "closing",
+                "canonical_cwd": str(inputs.target),
+                "collections": collected,
+                "dispatch_calls": str(paths["dispatch-calls"]),
+                "expected_base": inputs.head,
+                "execution_owner": f"outcome:{inputs.run_nonce}",
+                "verdict_owner": f"verdict:{inputs.run_nonce}",
+                "launch_preconditions": {
+                    "exit": 0,
+                    "command": shlex.join(
+                        [
+                            "python3",
+                            "tools/launch_preconditions.py",
+                            "--root",
+                            ".",
+                            "--expected-base",
+                            inputs.head,
+                            "--admission-collection",
+                            str(paths["merged-collection"]),
+                        ]
+                    ),
+                },
+                "model": resolved["model"],
+                "effort": inputs.effort,
+                "resolved_model": resolved["model"],
+                "resolved_effort": inputs.effort,
+                "run_nonce": inputs.run_nonce,
+                "start_profile": "promoted",
+                "task_class": "outcome measurement",
+                "invocation_mode": "closing",
+                "phase": "Outcome",
+                "provenance": "verification",
+                **judgment_fields,
+            }
+            paths["launch-context"].write_text(
+                json.dumps(
+                    {
+                        "protected_dispatch": {
+                            "schema": "protected-dispatch-request-v1",
+                            "root": str(root),
+                            "toolkit_root": str(toolkit),
+                            "expected_base": inputs.head,
+                            "source_paths": sources,
+                            "instruction": f"/outcome-review {inputs.source} {inputs.verification}",
+                            "envelope": envelope,
+                        }
+                    },
+                    indent=1,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            log.keep(StepResult(name, "ok", 0, "outcome measurement context resolved"))
+        elif name == "payload":
+            log.command(
+                name,
+                [
+                    sys.executable,
+                    str(tools / "context_packet.py"),
+                    "protected-payload",
+                    "--context",
+                    str(paths["launch-context"]),
+                    "--output",
+                    str(prompt),
+                    "--binding-output",
+                    str(paths["binding"]),
+                ],
+                cwd=root,
+            )
+        elif name == "dispatch-calls":
+            binding = json.loads(paths["binding"].read_text(encoding="utf-8"))
+            message = f"run_nonce: {inputs.run_nonce}\nYour protected outcome task is in {prompt} ({binding['payload_bytes']} bytes, SHA-256 {binding['payload_sha256']}); verify, read and follow it exactly."
+            arguments = {
+                "effort": inputs.effort,
+                "label": f"outcome-review {Path(inputs.source).stem}"[:60],
+                "model": inputs.model,
+                "phase": "Outcome",
+                "prompt": message,
+            }
+            call = {
+                "arguments": arguments,
+                "dispatch_payload_binding": binding,
+                "provenance": "verification",
+                "runtime": LAUNCH_RUNTIME,
+            }
+            validate_verify_call(call, resolved["model"], resolved["efforts"])
+            paths["dispatch-calls"].write_text(
+                json.dumps([call], indent=1, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            paths["args"].write_text(
+                json.dumps(arguments, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            launch.update(
+                arguments=arguments, dispatch_calls=str(paths["dispatch-calls"])
+            )
+            log.keep(StepResult(name, "ok", 0, f"{paths['dispatch-calls']}"))
+
+    for name in OUTCOME_LAUNCH_STEPS[1:]:
+        if log.stopped():
+            break
+        try:
+            perform(name)
+        except (
+            WaveDriverError,
+            OSError,
+            ValueError,
+            KeyError,
+            RoundEvidenceError,
+            subprocess.SubprocessError,
+            claude_models.ModelRefusal,
+        ) as error:
+            log.keep(
+                StepResult(name, "failed", 1, f"{type(error).__name__}: {error}"),
+                "",
+                str(error),
+            )
+    failed = next((step for step in log.steps if step.status == "failed"), None)
+    return {
+        "command": "launch-outcome",
+        "source": inputs.source,
+        "verification": inputs.verification,
+        "guide": inputs.guide,
+        "head": inputs.head,
+        "steps": [step.as_dict() for step in log.steps],
+        "status": "failed" if failed is not None else "ok",
+        "failed_step": failed.name if failed is not None else None,
+        "launch": launch or None,
+    }
+
+
 def _stamp() -> str:
     return datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
 
@@ -5227,6 +5801,26 @@ def _parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="a gate run's full-gate-environment-v1 file, copied and recorded in the envelope",
     )
+    outcome = commands.add_parser(
+        "launch-outcome",
+        help="write every protected-launch input of a closing outcome measurement",
+    )
+    outcome.add_argument("--root", type=Path, default=Path.cwd())
+    outcome.add_argument("--toolkit", type=Path, default=TOOLKIT_ROOT)
+    outcome.add_argument("--source", required=True)
+    outcome.add_argument("--verification", required=True)
+    outcome.add_argument("--guide", required=True)
+    outcome.add_argument("--head", required=True)
+    outcome.add_argument("--ledger", type=Path)
+    outcome.add_argument("--capture", action="append", type=Path, default=[])
+    outcome.add_argument("--collection", action="append", type=Path, default=[])
+    outcome.add_argument("--model", required=True)
+    outcome.add_argument("--effort", required=True)
+    outcome.add_argument("--run-nonce", required=True)
+    outcome.add_argument("--target", type=Path, required=True)
+    outcome.add_argument("--out", type=Path, required=True)
+    outcome.add_argument("--claude-catalogue", type=Path)
+    outcome.add_argument("--claude-probes", type=Path)
     retention = commands.add_parser("retain")
     retention.add_argument("run_id")
     retention.add_argument("--records-root", type=Path, default=_default_records_root())
@@ -5438,7 +6032,7 @@ def main(
             return 0
         selected_cards = tuple(
             card.strip()
-            for selection in args.cards
+            for selection in getattr(args, "cards", [])
             for card in selection.split(",")
             if card.strip()
         )
@@ -5472,6 +6066,30 @@ def main(
                     measurement_repairs=args.measurement_repairs,
                     attempt_context=args.attempt_context,
                     gate_environment=args.gate_environment,
+                ),
+                toolkit=args.toolkit,
+            )
+            json.dump(result, sys.stdout, indent=2, sort_keys=True)
+            sys.stdout.write("\n")
+            return 0 if result["status"] == "ok" else 1
+        if args.command == "launch-outcome":
+            result = launch_outcome(
+                root=args.root.resolve(),
+                inputs=OutcomeLaunchInputs(
+                    source=args.source,
+                    verification=args.verification,
+                    guide=args.guide,
+                    head=args.head,
+                    model=args.model,
+                    effort=args.effort,
+                    run_nonce=args.run_nonce,
+                    target=args.target.resolve(),
+                    out=args.out.resolve(),
+                    captures=tuple(args.capture),
+                    collections=tuple(args.collection),
+                    ledger=args.ledger,
+                    claude_catalogue=args.claude_catalogue,
+                    claude_probes=args.claude_probes,
                 ),
                 toolkit=args.toolkit,
             )

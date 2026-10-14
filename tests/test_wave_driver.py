@@ -5569,6 +5569,196 @@ class LaunchVerifyTests(StubToolkitFixture):
         ]
 
 
+class LaunchOutcomeTests(StubToolkitFixture):
+    SOURCE = "docs/audits/source.md"
+    IMPLEMENTATION = "docs/impl-guides/fixture-impl-report-20260907-1450.md"
+    VERIFICATION = "docs/impl-guides/fixture-verify-report-20260907-1500.md"
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / "docs/audits").mkdir(parents=True, exist_ok=True)
+        (self.root / self.SOURCE).write_text("# Source finding\n", encoding="utf-8")
+        (self.root / self.IMPLEMENTATION).write_text(
+            "# Implementation report\n", encoding="utf-8"
+        )
+        (self.root / self.VERIFICATION).write_text(
+            f"# Verification report\n\n**Source:** `{GUIDE_PATH}`, `{self.IMPLEMENTATION}`, `none`\n\n"
+            "## Verification moment\n\n"
+            f"- **Impl guide:** `{GUIDE_PATH}`\n"
+            f"- **Implementation report:** `{self.IMPLEMENTATION}`\n"
+            "- **Previous verification-chain head:** `none`\n\n"
+            "## Card verification\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{GUIDE_PATH}#IMPL-1` | verified | independently read |\n\n"
+            "## Handoff\n\n"
+            f"- Source: `{GUIDE_PATH}`, `{self.IMPLEMENTATION}`, `none`\n",
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "verified outcome fixture")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        self.out = self.directory / "launch-outcome"
+        self.target = self.directory / "outcome-target"
+        self.target.mkdir()
+        collection = self.directory / "outcome-collect.json"
+        collection.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": "Agent 1"}],
+                    "receipts": [],
+                    "manifest": {"workers": []},
+                    "terminal_records": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(collection)
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COLLECT_OUT", None)
+        self.ledger = self.root / "outcome-ledger.md"
+
+    def launch_outcome(self, *extra: str) -> tuple[int, dict[str, Any], str]:
+        code, out, err = drive(
+            "launch-outcome",
+            "--root",
+            str(self.root),
+            "--toolkit",
+            str(self.toolkit),
+            "--source",
+            self.SOURCE,
+            "--verification",
+            self.VERIFICATION,
+            "--guide",
+            GUIDE_PATH,
+            "--head",
+            self.head,
+            "--model",
+            "opus",
+            "--effort",
+            "max",
+            "--run-nonce",
+            "outcome-1",
+            "--target",
+            str(self.target),
+            "--out",
+            str(self.out),
+            "--claude-catalogue",
+            str(self.claude_catalogue),
+            *extra,
+        )
+        return code, json.loads(out) if out else {}, err
+
+    def write_ledger(
+        self, target_subset: str = "none", *, iterations: tuple[int, ...] = (0,)
+    ) -> None:
+        rows = "".join(
+            f"| {iteration} | {target_subset if iteration == iterations[-1] else 'none'} | `{'a' * 64}` · 0 |\n"
+            for iteration in iterations
+        )
+        self.ledger.write_text(
+            "| Iter | exact target subset | O(n) digest + cardinality |\n"
+            "|---|---|---|\n" + rows,
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", str(self.ledger.relative_to(self.root)))
+        git(self.root, "commit", "--quiet", "--message", "record outcome observation")
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+    def test_outcome_plan_and_standalone_launch_write_the_protected_closing_context(
+        self,
+    ) -> None:
+        self.assertEqual(
+            (
+                "observation",
+                "capture",
+                "collect",
+                "merge",
+                "launch-preconditions",
+                "admitted-state",
+                "preflight",
+                "launch-context",
+                "payload",
+                "dispatch-calls",
+            ),
+            subject.outcome_launch_plan(),
+        )
+        code, result, err = self.launch_outcome()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(
+            list(subject.outcome_launch_plan()),
+            [step["step"] for step in result["steps"]],
+        )
+        self.assertEqual("skipped", result["steps"][0]["status"])
+        self.assertEqual("standalone guide", result["steps"][0]["skip_reason"])
+        inventory = json.loads((self.out / "inventory.json").read_text())
+        context = inventory["execution_context"]
+        self.assertEqual("outcome measurement", context["task_class"])
+        self.assertEqual("closing", context["invocation_mode"])
+        self.assertEqual("Outcome", context["phase"])
+        self.assertEqual("verification", context["provenance"])
+        self.assertEqual("standard", context["reasoning_tier"])
+        launch_context = json.loads((self.out / "launch-context.json").read_text())[
+            "protected_dispatch"
+        ]
+        self.assertEqual(
+            f"/outcome-review {self.SOURCE} {self.VERIFICATION}",
+            launch_context["instruction"],
+        )
+        self.assertEqual(
+            [self.SOURCE, self.VERIFICATION, GUIDE_PATH], launch_context["source_paths"]
+        )
+        self.assertEqual("Outcome", launch_context["envelope"]["phase"])
+        call = json.loads((self.out / "dispatch-calls.json").read_text())[0]
+        self.assertEqual("Outcome", call["arguments"]["phase"])
+        self.assertEqual("verification", call["provenance"])
+
+    def test_observation_requires_continuous_rows_and_an_empty_latest_target_subset_before_output(
+        self,
+    ) -> None:
+        self.write_ledger(f"`{self.SOURCE}#OP-01`")
+        code, result, err = self.launch_outcome("--ledger", str(self.ledger))
+        self.assertEqual(2, code)
+        self.assertIn("latest O(0) has a non-empty exact target subset", err)
+        self.assertFalse(self.out.exists())
+
+        self.ledger.unlink()
+        self.write_ledger(iterations=(0, 2))
+        code, result, err = self.launch_outcome("--ledger", str(self.ledger))
+        self.assertEqual(2, code)
+        self.assertIn("continuous O(0)..O(n)", err)
+        self.assertFalse(self.out.exists())
+
+        self.ledger.write_text(
+            "| Iter | exact target subset | O(n) digest + cardinality |\n"
+            "|---|---|---|\n",
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", str(self.ledger.relative_to(self.root)))
+        git(self.root, "commit", "--quiet", "--message", "empty outcome ledger")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        code, _result, err = self.launch_outcome("--ledger", str(self.ledger))
+        self.assertEqual(2, code)
+        self.assertIn("continuous O(0)..O(n)", err)
+        self.assertFalse(self.out.exists())
+
+        uncommitted_ledger = self.root / "uncommitted-outcome-ledger.md"
+        uncommitted_ledger.write_text(
+            "| Iter | exact target subset | O(n) digest + cardinality |\n"
+            "|---|---|---|\n| 0 | none | `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` · 0 |\n",
+            encoding="utf-8",
+        )
+        code, _result, err = self.launch_outcome("--ledger", str(uncommitted_ledger))
+        self.assertEqual(2, code)
+        self.assertIn("has no committed history", err)
+        self.assertFalse(self.out.exists())
+
+    def test_a_committed_empty_observation_is_admitted(self) -> None:
+        self.write_ledger()
+        code, result, err = self.launch_outcome("--ledger", str(self.ledger))
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual("ok", result["steps"][0]["status"])
+        observation = json.loads((self.out / "01-observation.out").read_text())
+        self.assertEqual(0, observation["iteration"])
+
+
 class CloseRoundAutomaticSkipTests(StubToolkitFixture):
     def setUp(self) -> None:
         super().setUp()
