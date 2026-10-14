@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import os
 import re
 import subprocess
 import sys
@@ -289,12 +290,17 @@ def run_reading_block(
     with tempfile.TemporaryDirectory() as directory:
         script = Path(directory) / "step_6.py"
         script.write_text(source, encoding="utf-8")
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = os.pathsep.join(
+            value for value in (str(ROOT), environment.get("PYTHONPATH", "")) if value
+        )
         return subprocess.run(
             [sys.executable, str(script), str(guide_path), commit_range],
             capture_output=True,
             text=True,
             check=False,
             cwd=str(cwd) if cwd is not None else None,
+            env=environment,
         )
 
 
@@ -469,6 +475,85 @@ class SubjectOrSharedFileCollisionTests(unittest.TestCase):
         lines = result.stdout.strip().splitlines()
         self.assertEqual(lines[0], "1 collisions")
         self.assertIn("IMPL-1+IMPL-2", lines[1])
+
+    def test_a_padded_plan_matches_an_unpadded_subject(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = PackingCollisionRepo(Path(directory) / "repo")
+            guide = Path(directory) / "guide.md"
+            guide.write_text(
+                PACKING_FIXTURE_GUIDE.replace(
+                    "IMPL-1 — files", "IMPL-01 — files"
+                ).replace("IMPL-2 — files", "IMPL-02 — files"),
+                encoding="utf-8",
+            )
+            repo.write("c.txt", "after\n")
+            head = repo.commit("fix: settle a tie-break [IMPL-1, IMPL-2]")
+            result = run_reading_block(
+                self.source(), guide, f"{repo.base}..{head}", cwd=repo.root
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.strip().splitlines()
+        self.assertEqual(lines[0], "1 collisions")
+        self.assertIn("IMPL-1+IMPL-2", lines[1])
+
+    def test_subject_aliases_of_one_card_count_once(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = PackingCollisionRepo(Path(directory) / "repo")
+            guide = self.guide(Path(directory))
+            repo.write("c.txt", "after\n")
+            head = repo.commit("fix: name one card twice [IMPL-1, IMPL-01]")
+            result = run_reading_block(
+                self.source(), guide, f"{repo.base}..{head}", cwd=repo.root
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.strip().splitlines()
+        self.assertEqual(lines[0], "0 collisions")
+        self.assertEqual(lines[3], "subject arm: 0 commits name two or more cards")
+
+    def test_same_agent_sequential_cards_are_not_a_concurrent_pair(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = PackingCollisionRepo(Path(directory) / "repo")
+            guide = Path(directory) / "guide.md"
+            guide.write_text(
+                "# Fixture guide\n\n## Execution plan\n\n"
+                "### Guide execution wave 1 (parallel)\n"
+                "- **Agent 1 — Workstream A: a.txt** — IMPL-1, IMPL-2 — "
+                "files: `a.txt`, `b.txt`\n",
+                encoding="utf-8",
+            )
+            repo.write("c.txt", "after\n")
+            head = repo.commit("fix: settle sequential cards [IMPL-1, IMPL-2]")
+            result = run_reading_block(
+                self.source(), guide, f"{repo.base}..{head}", cwd=repo.root
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.strip().splitlines()
+        self.assertEqual(lines[0], "0 collisions")
+        self.assertIn("corpus: 0 concurrent pairs", lines)
+
+    def test_two_agents_listing_card_aliases_do_not_form_a_self_pair(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = PackingCollisionRepo(Path(directory) / "repo")
+            guide = Path(directory) / "guide.md"
+            guide.write_text(
+                "# Fixture guide\n\n## Execution plan\n\n"
+                "### Guide execution wave 1 (parallel)\n"
+                "- **Agent 1 — Workstream A: a.txt** — IMPL-01 — "
+                "files: `a.txt`\n"
+                "- **Agent 2 — Workstream B: b.txt** — IMPL-1 — "
+                "files: `b.txt`\n",
+                encoding="utf-8",
+            )
+            repo.write("c.txt", "after\n")
+            head = repo.commit("fix: name one card twice [IMPL-01, IMPL-1]")
+            result = run_reading_block(
+                self.source(), guide, f"{repo.base}..{head}", cwd=repo.root
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.strip().splitlines()
+        self.assertEqual(lines[0], "0 collisions")
+        self.assertIn("corpus: 0 concurrent pairs", lines)
+        self.assertEqual(lines[3], "subject arm: 0 commits name two or more cards")
 
     def test_the_full_scenario_names_exactly_the_two_real_collisions(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

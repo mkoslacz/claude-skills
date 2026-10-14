@@ -261,6 +261,7 @@ Run it against the guide and the round's commit range, from the repository root:
 ```bash
 python3 - "<exact guide path>" "<base>..<head>" <<'PY'
 import itertools, pathlib, re, subprocess, sys
+from tools.tier_honouring import normalise_card
 
 plan = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").split("## Execution plan")[-1]
 waves: dict[int, list[list[str]]] = {}
@@ -273,7 +274,9 @@ for line in plan.splitlines():
         waves.setdefault(wave, [])
     elif wave is not None and line.startswith("- **Agent "):
         parts = line.split("files:", 1)
-        cards = re.findall(r"IMPL-\d+", parts[0])
+        cards = [
+            normalise_card(card) for card in re.findall(r"IMPL-\d+", parts[0])
+        ]
         waves[wave].append(cards)
         if len(parts) > 1:
             for card in cards:
@@ -288,6 +291,7 @@ pairs = {
     for agents in waves.values()
     for first, second in itertools.combinations(agents, 2)
     for pair in itertools.product(first, second)
+    if pair[0] != pair[1]
 }
 log = subprocess.run(
     ["git", "log", "--format=%H%x00%s%x1e", sys.argv[2]],
@@ -300,7 +304,9 @@ for entry in log.split("\x1e"):
     commit = commit.strip()
     if not commit:
         continue
-    named = set(re.findall(r"IMPL-\d+", subject))
+    named = {
+        normalise_card(card) for card in re.findall(r"IMPL-\d+", subject)
+    }
     if len(named) > 1:
         multi_card_commits += 1
     changed = None
