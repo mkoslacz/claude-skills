@@ -1928,9 +1928,20 @@ def _workflow_result_ids(path: Path) -> dict[str, int]:
 
 
 def _workflow_transcript_complete(rows: Sequence[Mapping[str, Any]]) -> bool:
-    if not rows or rows[-1].get("type") != "assistant":
+    """Whether the last assistant or user row is a reply that stopped with text.
+
+    The harness appends rows of other types (an ``attachment`` of type
+    ``prompt_snapshot``) after an agent's final reply; trailing rows whose type is
+    neither ``assistant`` nor ``user`` are skipped, so a trailing user row, a
+    ``tool_use`` stop or a reply without a text block stays incomplete.
+    """
+
+    last = len(rows) - 1
+    while last >= 0 and rows[last].get("type") not in ("assistant", "user"):
+        last -= 1
+    if last < 0 or rows[last].get("type") != "assistant":
         return False
-    message = rows[-1].get("message")
+    message = rows[last].get("message")
     if not isinstance(message, Mapping) or message.get("stop_reason") == "tool_use":
         return False
     content = message.get("content")

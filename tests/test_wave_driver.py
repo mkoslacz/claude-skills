@@ -1925,24 +1925,27 @@ class NativeRecordRetentionTests(GitFixture):
         self.workflow.mkdir()
         self.calls = json.loads(Path(self.launch["calls"]).read_text(encoding="utf-8"))
 
-    def transcript(self, identity: str, task: str) -> tuple[Path, bytes, bytes]:
-        """One agent's Workflow transcript, its *task* framed as the harness does."""
+    def transcript(
+        self, identity: str, task: str, trailing: tuple[dict[str, Any], ...] = ()
+    ) -> tuple[Path, bytes, bytes]:
+        """One agent's Workflow transcript, its *task* framed as the harness does.
+
+        *trailing* rows follow the final reply, as the harness appends them.
+        """
 
         path = self.workflow / f"agent-{identity}.jsonl"
-        raw = (
-            json.dumps({"type": "user", "message": {"content": harness_task(task)}})
-            + "\n"
-            + json.dumps(
-                {
-                    "type": "assistant",
-                    "message": {
-                        "content": [{"type": "text", "text": "completed"}],
-                        "stop_reason": "end_turn",
-                    },
-                }
-            )
-            + "\n"
-        ).encode()
+        rows = [
+            {"type": "user", "message": {"content": harness_task(task)}},
+            {
+                "type": "assistant",
+                "message": {
+                    "content": [{"type": "text", "text": "completed"}],
+                    "stop_reason": "end_turn",
+                },
+            },
+            *trailing,
+        ]
+        raw = "".join(json.dumps(row) + "\n" for row in rows).encode()
         meta = json.dumps({"worktreePath": f"/fixture/wf_{identity}"}).encode()
         path.write_bytes(raw)
         path.with_suffix(".meta.json").write_bytes(meta)
@@ -1970,6 +1973,28 @@ class NativeRecordRetentionTests(GitFixture):
             self.assertEqual(target.read_bytes(), raw)
             self.assertEqual(target.with_suffix(".meta.json").read_bytes(), meta)
             self.assertNotEqual(source, target)
+
+    def test_retain_keeps_a_transcript_that_ends_with_a_prompt_snapshot_row(
+        self,
+    ) -> None:
+        snapshot = {"type": "attachment", "attachment": {"type": "prompt_snapshot"}}
+        sources = []
+        events = []
+        for index, call in enumerate(self.calls, start=1):
+            identity = f"worker-{index}"
+            source, raw, meta = self.transcript(
+                identity, call["arguments"]["prompt"], (snapshot,)
+            )
+            sources.append((raw, meta, Path(call["record"])))
+            events.append(self.result_event(identity))
+        (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
+
+        result = subject.retain_workflow_records(self.run_dir, self.workflow)
+
+        self.assertEqual(len(self.calls), len(result["retained"]))
+        for raw, meta, target in sources:
+            self.assertEqual(target.read_bytes(), raw)
+            self.assertEqual(target.with_suffix(".meta.json").read_bytes(), meta)
 
     def test_retain_keeps_the_launcher_and_records_later_stages_not_run_after_no_delivery(
         self,
@@ -2458,6 +2483,61 @@ class NativeRecordRetentionTests(GitFixture):
             str(refused.exception),
         )
         self.assertFalse(Path(second["record"]).exists())
+
+
+class WorkflowTranscriptCompleteTests(unittest.TestCase):
+    """IMPL-1: only the last assistant or user row decides a transcript is complete."""
+
+    @staticmethod
+    def reply(**message: Any) -> dict[str, Any]:
+        text = [{"type": "text", "text": "done"}]
+        return {
+            "type": "assistant",
+            "message": {"stop_reason": "end_turn", "content": text, **message},
+        }
+
+    def test_a_completed_reply_followed_by_a_prompt_snapshot_is_complete(self) -> None:
+        snapshot = {"type": "attachment", "attachment": {"type": "prompt_snapshot"}}
+
+        self.assertTrue(subject._workflow_transcript_complete([self.reply(), snapshot]))
+
+    def test_a_completed_reply_followed_by_two_non_message_rows_is_complete(
+        self,
+    ) -> None:
+        rows = [self.reply(), {"type": "attachment"}, {"type": "system"}]
+
+        self.assertTrue(subject._workflow_transcript_complete(rows))
+
+    def test_a_completed_reply_alone_is_complete(self) -> None:
+        self.assertTrue(subject._workflow_transcript_complete([self.reply()]))
+
+    def test_a_reply_followed_by_a_user_row_is_incomplete(self) -> None:
+        user = {"type": "user", "message": {"content": "more"}}
+
+        self.assertFalse(subject._workflow_transcript_complete([self.reply(), user]))
+        self.assertFalse(
+            subject._workflow_transcript_complete(
+                [self.reply(), user, {"type": "attachment"}]
+            )
+        )
+
+    def test_a_tool_use_stop_or_a_reply_without_text_stays_incomplete_whatever_follows(
+        self,
+    ) -> None:
+        trailing = {"type": "attachment"}
+        tool_use = self.reply(stop_reason="tool_use")
+        no_text = self.reply(content=[{"type": "tool_use", "id": "t"}])
+
+        self.assertFalse(subject._workflow_transcript_complete([tool_use, trailing]))
+        self.assertFalse(subject._workflow_transcript_complete([no_text, trailing]))
+
+    def test_no_assistant_or_user_row_is_incomplete(self) -> None:
+        self.assertFalse(subject._workflow_transcript_complete([]))
+        self.assertFalse(
+            subject._workflow_transcript_complete(
+                [{"type": "attachment"}, {"type": "system"}]
+            )
+        )
 
 
 class LauncherEndRetentionTests(unittest.TestCase):
