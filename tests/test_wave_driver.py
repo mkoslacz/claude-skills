@@ -6753,7 +6753,11 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         self.assertEqual(
             ("failed", "capture-agent-2"), (refused["status"], refused["failed_step"])
         )
-        self.assertIn("WAVE_DRIVER_COMMIT", refused["steps"][-1]["detail"])
+        self.assertEqual(
+            "WAVE_DRIVER_COMMIT: Agent 2 produced uncommitted paths; "
+            "close-round never commits delegated bytes",
+            refused["steps"][-1]["detail"],
+        )
 
     def test_reclaimed_delegated_worktree_without_capture_fails_by_step_name(
         self,
@@ -6783,7 +6787,11 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         self.assertEqual(
             ("failed", "capture-agent-2"), (result["status"], result["failed_step"])
         )
-        self.assertIn("has no retained capture", result["steps"][-1]["detail"])
+        self.assertEqual(
+            f"WAVE_DRIVER_CAPTURE: reclaimed worktree {worktree.resolve()} "
+            "has no retained capture",
+            result["steps"][-1]["detail"],
+        )
 
     def test_native_reclaimed_capture_replays_its_writer_head(self) -> None:
         launch = self.load_launch()
@@ -6831,8 +6839,10 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         )
 
         self.assertEqual("ok", result["status"], result)
-        for step in result["steps"][1:5]:
-            self.assertIn("was reclaimed after integration", step["detail"])
+        self.assertEqual(
+            [f"done: {worktree.resolve()} was reclaimed after integration"] * 4,
+            [step["detail"] for step in result["steps"][1:5]],
+        )
         integrate = next(
             call["argv"]
             for call in self.calls()
@@ -6889,7 +6899,7 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
             for call in self.calls()
             if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
         ][-1]
-        self.assertNotIn("--capture-base", second_argv)
+        self.assertEqual(0, second_argv.count("--capture-base"))
         second_archive = [
             path
             for path in self.run_dir.glob("capture-integration.superseded-*.json")
@@ -6991,7 +7001,18 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         planned = subject.close_round_plan(
             main, False, [("run-2", sibling)], run_id="run-1"
         )
-        self.assertIn("capture-run-2-agent-2", planned)
+        self.assertEqual(
+            [
+                "retain",
+                "precommit-agent-1",
+                "stage-agent-1",
+                "commit-agent-1",
+                "capture-agent-1",
+                "capture-run-2-agent-2",
+                "close",
+            ],
+            list(planned),
+        )
         integrate = next(
             call["argv"]
             for call in self.calls()
@@ -7020,10 +7041,18 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
             if call["tool"] == "round_evidence.py" and call["argv"][0] == "collect"
         )
         self.assertEqual("IMPL-1,IMPL-2", collect[collect.index("--cards") + 1])
-        self.assertIn(
-            str(self.run_dir / "close-round" / "capture-agent-1.json"), collect
+        self.assertEqual(
+            [
+                str(self.run_dir / "close-round" / "capture-agent-1.json"),
+                str(capture),
+                str(self.run_dir / "capture-integration.json"),
+            ],
+            [
+                value
+                for flag, value in zip(collect, collect[1:], strict=False)
+                if flag == "--capture"
+            ],
         )
-        self.assertIn(str(capture), collect)
         self.assertTrue((self.run_dir / "collect.json").is_file())
         self.assertFalse((self.records_root / "run-2" / "collect.json").exists())
         self.assertTrue((self.records_root / "run-2" / "close.json").is_file())
@@ -7056,7 +7085,12 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         handover = (self.run_dir / "close-round" / "handover.md").read_text(
             encoding="utf-8"
         )
-        self.assertIn("retain run-2", handover)
+        self.assertEqual(
+            f"- `python3 {shlex.quote(str(self.toolkit / 'tools' / 'wave_driver.py'))} "
+            f"retain run-2 --records-root {shlex.quote(str(self.records_root))} "
+            "--workflow-dir <dir>` for the sibling launched by another Workflow.",
+            handover.partition("\n\n## Sibling Workflow records\n\n")[2],
+        )
 
     def test_sibling_base_and_agent_conflicts_refuse_before_any_step(self) -> None:
         launch = self.load_launch()
