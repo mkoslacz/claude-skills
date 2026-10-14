@@ -516,9 +516,9 @@ The integration writer's boundary has exactly **four** sources, and `integration
 `tools/round_evidence.py` is where all four meet:
 
 1. the union of that wave's agent-line files cells — the round's own admitted plan;
-2. the round's own record — `docs/audits/`, `docs/cycle-state/` and `docs/impl-guides/`, the
-   explicit `INTEGRATION_BOUNDARY` constant, which no card ever grants because no writer produces
-   those paths;
+2. the round's own record — `audits/`, `cycle-state/` and `impl-guides/` under `docs/` or
+   `docs/plumbrule/`, the `INTEGRATION_BOUNDARY` constant, which no card grants because no writer
+   produces these;
 3. the context re-record's own outputs, which `context_rerecord_targets()` **derives** from
    `tools/context_budget_rerecord.py`'s own `OUTPUTS` declaration instead of listing them here;
 4. whatever else that round declares by exact path through the repeatable `--integration-path`

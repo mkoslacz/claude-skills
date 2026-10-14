@@ -26,6 +26,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar
 from unittest.mock import patch
 
+from references import finding_guard
 from tools import round_evidence as evidence
 from tests.claude_model_fixture import evidence as model_evidence
 from tools import tier_honouring as tier
@@ -1846,9 +1847,40 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertEqual(
             evidence.integration_boundary(evidence.plan_ownership(plan, 1)),
             sorted(
-                {"code/", "docs/audits/", "docs/cycle-state/", "docs/impl-guides/"}
+                {
+                    "code/",
+                    "docs/audits/",
+                    "docs/cycle-state/",
+                    "docs/impl-guides/",
+                    "docs/plumbrule/audits/",
+                    "docs/plumbrule/cycle-state/",
+                    "docs/plumbrule/impl-guides/",
+                }
                 | set(evidence.context_rerecord_targets())
             ),
+        )
+        self.assertLessEqual(
+            set(finding_guard.ARTIFACT_ROOTS), set(evidence.INTEGRATION_BOUNDARY)
+        )
+        self.assertNotIn("docs/plumbrule/", evidence.INTEGRATION_BOUNDARY)
+        self.assertEqual(
+            evidence.outside_ownership(
+                evidence.INTEGRATION_BOUNDARY,
+                [
+                    "docs/plumbrule/impl-guides/r.md",
+                    "docs/plumbrule/audits/d.md",
+                    "docs/plumbrule/cycle-state/d.md",
+                    "docs/plumbrule/README.md",
+                    "docs/plumbrule/specs/s.md",
+                    "docs/README.md",
+                    "docs/impl-guides/r.md",
+                ],
+            ),
+            [
+                "docs/plumbrule/README.md",
+                "docs/plumbrule/specs/s.md",
+                "docs/README.md",
+            ],
         )
         self.assertEqual(
             evidence.integration_boundary(
@@ -1861,6 +1893,54 @@ class RoundEvidenceTests(unittest.TestCase):
             evidence.integration_boundary(
                 evidence.plan_ownership(plan, 1), ["tests/test_codex_wave.py"]
             ),
+        )
+
+    def test_plumbrule_lifecycle_outputs_are_admitted_without_declaration(self) -> None:
+        plan, snapshots, produced, _ = self.two_commit_fixture()
+        paths = (
+            "docs/plumbrule/audits/operator-decisions-20261014-1917.md",
+            "docs/plumbrule/impl-guides/consumer-impl-report-20261014-1917.md",
+        )
+        for relative in paths:
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("integration output\n")
+        admitted = self.commit("write plumbrule lifecycle outputs")
+        snapshots[1] = evidence.capture(
+            self.root, produced, integration_owner="orchestrator:integration"
+        )
+
+        result = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+
+        self.assertEqual(
+            result["receipts"][1]["actual_changed_paths"],
+            ["code/a.py", "docs/audits/report.md", *paths],
+        )
+        self.assertNotIn("integration_declaration", result)
+
+    def test_plumbrule_readme_stays_outside_integration_boundary(self) -> None:
+        plan, snapshots, produced, _ = self.two_commit_fixture()
+        paths = (
+            "docs/plumbrule/audits/operator-decisions-20261014-1917.md",
+            "docs/plumbrule/impl-guides/consumer-impl-report-20261014-1917.md",
+            "docs/plumbrule/README.md",
+        )
+        for relative in paths:
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("integration output\n")
+        admitted = self.commit("write plumbrule outputs and readme")
+        snapshots[1] = evidence.capture(
+            self.root, produced, integration_owner="orchestrator:integration"
+        )
+
+        with self.assertRaises(evidence.OwnershipRefusal) as raised:
+            evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+
+        self.assertEqual(
+            str(raised.exception),
+            "writer 'orchestrator:integration' changed outside guide ownership: "
+            "['docs/plumbrule/README.md']",
         )
 
     DECLARED_ONLY = "ops/declared-only.txt"
