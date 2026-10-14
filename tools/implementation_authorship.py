@@ -172,7 +172,7 @@ def resolve_route(
         single.update(task_class=ROLES[role], authority="final")
         if runtime == "codex" and catalogue is not None:
             single["catalogue"] = json.loads(catalogue.read_text())
-        return single
+        return _with_claude_model_validity(single, runtime)
     alternative = role == "drafter" and runtime == "claude-code"
     reason = re.search(r"^\*\*Report drafter reason:\*\* (.+)$", contract, re.M)
     if alternative and reason is None:
@@ -210,6 +210,16 @@ def resolve_route(
         result["arguments"] = {"model": model, "effort": effort}
     if runtime == "codex" and catalogue is not None:
         result["catalogue"] = json.loads(catalogue.read_text())
+    return _with_claude_model_validity(result, runtime)
+
+
+def _with_claude_model_validity(result: dict[str, Any], runtime: str) -> dict[str, Any]:
+    if runtime == "claude-code" and "model_evidence" in result:
+        evidence = result["model_evidence"]
+        claude_models.require_launch_margin(evidence)
+        stale_at, seconds_left = claude_models.validity(evidence)
+        result["model_evidence_stale_at"] = stale_at
+        result["model_evidence_seconds_left"] = seconds_left
     return result
 
 

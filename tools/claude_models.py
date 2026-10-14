@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,7 @@ if __package__ in {None, ""}:
 
 SCHEMA = "claude-model-evidence-v1"
 PROBE_LIFETIME_MS = 3_600_000
+LAUNCH_MARGIN_SECONDS = 600
 
 
 class ModelRefusal(ValueError):
@@ -238,6 +239,27 @@ def expires_at(evidence: Mapping[str, Any]) -> float:
     return min(
         _number(probe["observed_at"]) + PROBE_LIFETIME_MS for probe in payload["probes"]
     )
+
+
+def validity(evidence: Mapping[str, Any]) -> tuple[str, int]:
+    """Return the RFC 3339 UTC expiry and its whole seconds after resolution."""
+    resolved = _number(evidence.get("resolved_at"))
+    expires = expires_at(evidence)
+    stale_at = datetime.fromtimestamp(expires / 1000, UTC).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    return stale_at, int((expires - resolved) / 1000)
+
+
+def require_launch_margin(evidence: Mapping[str, Any]) -> None:
+    """Refuse Claude evidence whose recorded validity is too short for a launch."""
+    stale_at, seconds_left = validity(evidence)
+    if seconds_left < LAUNCH_MARGIN_SECONDS:
+        raise ModelRefusal(
+            f"CLAUDE_CATALOGUE_EXPIRING: model evidence is stale at {stale_at}, "
+            f"{seconds_left} s after resolution, under the {LAUNCH_MARGIN_SECONDS} s "
+            "launch margin; run `python3 tools/claude_models.py refresh`, then resolve again"
+        )
 
 
 def _rejected(evidence: object) -> tuple[set[str], set[str]]:
