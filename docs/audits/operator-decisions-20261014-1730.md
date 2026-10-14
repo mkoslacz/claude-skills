@@ -1,0 +1,30 @@
+# Operator decisions — IV triage of 14 October
+
+**Generated:** 2026-10-14 17:30:00
+**Source:** operator confirmation in session, 2026-10-14 — "D2-A" (answered together with "D1-B")
+**Target:** `/Users/botmateusz/workspaces/claude/claude-skills-overhead-cuts`, branch `claude/delivery-overhead-cuts-20261013`, head `7b6ab0347374147ef1cb3fa2e71c14eca724ad13`
+
+## Context
+
+Mateusz asked whether the IVs this toolkit's verifier emits are reachable by real input or virtual problems. Four IVs emitted on 12 and 13 October had been left open with no decision. Each one's own `Read how` was re-run in a clean clone at `7b6ab0347374147ef1cb3fa2e71c14eca724ad13`, and he chose D2-A for them:
+
+- `docs/impl-guides/operator-findings-20261013-2143-gate-identity-and-launch-polish-verify-report-20261014-0052.md#IV-01`: `landed`, decided below.
+- `docs/impl-guides/operator-findings-20261013-2143-gate-identity-and-launch-polish-verify-report-20261014-0052.md#IV-02`: `rejected`, decided below.
+- `docs/impl-guides/operator-findings-20261012-1701-terminal-owner-on-demand-reads-impl-guide-20261012-1703-verify-report-20261012-2218.md#IV-01`: carded by the next implementation guide (release 16.2.0), not decided here.
+- `docs/impl-guides/operator-findings-20261012-1701-terminal-owner-on-demand-reads-impl-guide-20261012-1703-verify-report-20261012-2218.md#IV-02`: D2-A proposed `rejected`, but the never-attempted card `docs/impl-guides/operator-findings-20261012-1701-terminal-owner-on-demand-reads-impl-guide-20261012-1703-verify-report-20261012-2218-impl-guide-20261012-2234.md#IMPL-1` still plans it. A rejection closes only work no active guide plans (`references/review-lifecycle.md`, `## Finding decisions`), so it is not decided here and stays open.
+
+In the same answer he chose D1-B: the verifier will declare each IV's trigger and reachability, and triage will propose `rejected` by default for an IV production cannot reach. The next guide plans that change.
+
+## Finding decisions
+
+| Finding | Decision | Confirmed by | Reason | Revisit when | Delivery commit | Read how | Value at decision |
+|---|---|---|---|---|---|---|---|
+| `docs/impl-guides/operator-findings-20261013-2143-gate-identity-and-launch-polish-verify-report-20261014-0052.md#IV-01` | landed | operator | `CLAUDE.md` said each reused Global checks row is re-checked by "draft preflight and the staged readers", but no module the verification role's staged gates run calls that re-check. The 16.0.0 release commit rewrote the sentence to "which draft preflight re-checks under its values", which matches the code. Proven differentially: the reading changes between the commit's parent and the commit. | a `CLAUDE.md` sentence again credits a staged reader with re-checking a reused Global checks row | `71008ca0690f192fd50073edf90ff80d59058c90` | `python3 -c "import ast,sys;sys.path.insert(0,'.');from tools import lifecycle_gate_dispatch as d;fg=d._GUARD_MODULE;a=[x for g in fg._ROLE_GATES[fg.StagedRole.VERIFICATION] for x in d.GATE_COMMANDS[g].argv];p=[x for x in a if x.endswith('.py')]+[x.replace('.','/')+'.py' for x in a if x.startswith('tests.')];k={'full_gate_currency_error','verification_global_checks','draft_errors'};c=[n for f in p for n in ast.walk(ast.parse(open(f,encoding='utf-8').read())) if isinstance(n,ast.Call) and getattr(n.func,'attr',getattr(n.func,'id',None)) in k];t=' '.join(open('CLAUDE.md',encoding='utf-8').read().split());print({'claude_md_says_the_staged_readers_recheck':'draft preflight and the staged readers re-check' in t,'a_verification_gate_module_calls_the_recheck':bool(c)})"` (run from the repository root) — proxy: the substring `draft preflight and the staged readers re-check` in whitespace-normalised `CLAUDE.md`, and gate argv entries ending in `.py` or starting with `tests.` as the modules the verification role's gates run (the second key is an AST reading of calls by name); negative control: `references/full-measurements.md` read in place of `CLAUDE.md` → `{'claude_md_says_the_staged_readers_recheck': False, 'a_verification_gate_module_calls_the_recheck': False}`; unreached: `a_verification_gate_module_calls_the_recheck`, which reads the gate modules and not the substituted document | at `71008ca0^`: `{'claude_md_says_the_staged_readers_recheck': True, 'a_verification_gate_module_calls_the_recheck': False}`; at `71008ca0` and at `7b6ab034`: `{'claude_md_says_the_staged_readers_recheck': False, 'a_verification_gate_module_calls_the_recheck': False}` |
+| `docs/impl-guides/operator-findings-20261013-2143-gate-identity-and-launch-polish-verify-report-20261014-0052.md#IV-02` | rejected | operator | The same-HEAD gate-evidence read refuses a record whose argv runs a script outside the repository unless the read declares that file. It can only refuse, never admit a wrong record: the IV's own reading at `7b6ab034` prints `producer_flags_admit` False, `script_declared_admits` True, `edited_script_refused` True. No production input has been shown to reach a wrong result. | a same-HEAD gate-evidence read refuses a record because its argv runs a script outside the repository | | | |
+
+## Handoff
+- Source: `operator confirmation in session, 2026-10-14`
+- Scope: `docs/impl-guides/operator-findings-20261013-2143-gate-identity-and-launch-polish-verify-report-20261014-0052.md#IV-01`, `docs/impl-guides/operator-findings-20261013-2143-gate-identity-and-launch-polish-verify-report-20261014-0052.md#IV-02`
+- State: `reviewed`
+- Evidence: `7b6ab0347374147ef1cb3fa2e71c14eca724ad13`; both readings re-run in a clean clone at that commit, and the `landed` commit was proven at `71008ca0^` and `71008ca0`
+- Next: none — these two refs are closed by decision; `docs/impl-guides/operator-findings-20261012-1701-terminal-owner-on-demand-reads-impl-guide-20261012-1703-verify-report-20261012-2218.md#IV-01` is planned by the 16.2.0 guide and `docs/impl-guides/operator-findings-20261012-1701-terminal-owner-on-demand-reads-impl-guide-20261012-1703-verify-report-20261012-2218.md#IV-02` stays open
