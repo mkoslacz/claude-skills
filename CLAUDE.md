@@ -509,7 +509,14 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.0.0`.
+- Version: `16.1.0`.
+- **Effort calibration** (operator-approved 2026-10-14;
+  `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
+  The `standard` row's default rung is Sonnet 5.5 at `high`: standard writers, the delegated
+  pipeline's integrator and fix stages, the coordination child and the single-author signer follow
+  it. A multi-card report signer runs at Opus 5.5 at `high` through a `report signer effort` note
+  that only `tools/implementation_authorship.py` reads; the promoted rung, every judgment floor and
+  the protected verifier keep Opus 5.5 `xhigh` or stronger.
 - **Delivery overhead cuts** (operator-approved 2026-10-13;
   `docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md` and its guide). A Review
   Cycle ends at a clean verification chain plus achieved closing outcomes: `resume_machine`

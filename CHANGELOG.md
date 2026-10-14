@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.1.0] - 2026-10-14
+
+Evidence for every item: the [standard writer and report signer effort](docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md) report.
+
+### Changed
+- Standard-tier writers default to Sonnet 5.5 at `high` instead of `xhigh`: the `standard` row's default rung in
+  `references/runtime-execution.md` now reads `high`, so every standard writer, the delegated pipeline's integrator and
+  fix stages, the delegated coordination child and a single-author report's signer launch at that pair, while a failed
+  card still retries on Opus 5.5 at `xhigh`. Measured on one card before the change: cost 0.59x and wall time 0.42x of
+  `xhigh`, with the same readings and tests met (`OP-01`).
+- A multi-card report's signer runs at Opus 5.5 at `high` instead of `xhigh`: the `standard` row's promoted rung carries
+  a `report signer effort` that only report signing reads (`tools/implementation_authorship.py`), so planning, semantic
+  review, synthesis, the gate owner, the standard retry and the protected judgment floor stay at Opus 5.5 `xhigh` or
+  stronger; a contract without the note, and every report committed before it, keep the rung's own effort (`OP-02`).
+
 ## [16.0.0] - 2026-10-14
 
 Evidence for every item: the [outcome-recovery eligibility](docs/audits/operator-findings-20261005-2313-recovery-partial-source-eligibility.md), [probe external storage](docs/audits/operator-findings-20261006-1112-probe-external-temporary-storage.md), [EFF replan dispatch budget](docs/audits/operator-findings-20261006-1817-eff-replan-dispatch-budget.md), [EFF report Source reports](docs/audits/operator-findings-20261007-1035-eff-report-source-reports.md), [EFF branch terminal stop](docs/audits/operator-findings-20261008-1208-eff-branch-terminal-stop.md), [routing/binding repair](docs/audits/operator-findings-20261008-2231-routing-binding-repair.md), [toolkit defect repair](docs/audits/operator-findings-20261009-1122-toolkit-defect-repair.md) (cards `IMPL-1`-`IMPL-18` of its [guide](docs/impl-guides/operator-findings-20261009-1122-toolkit-defect-repair-impl-guide-20261009-1137.md)), [closing-outcome owner replay](docs/audits/operator-findings-20261012-1130-closing-outcome-owner-replay.md), [terminal on-demand reads](docs/audits/operator-findings-20261012-1701-terminal-owner-on-demand-reads.md) [delivery overhead cuts](docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md) [verifier gate-reuse effect](docs/audits/operator-findings-20261013-1616-verifier-gate-reuse-effect.md) and [gate-identity polish](docs/audits/operator-findings-20261013-2143-gate-identity-and-launch-polish.md) reports.
