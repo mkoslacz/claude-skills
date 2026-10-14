@@ -1,0 +1,291 @@
+"""Integrity checks for delegated executor outcomes and generated stage routes."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from tests.claude_model_fixture import evidence as model_evidence
+from tools import delegated_routing, workflow_codex
+
+
+ROOT = Path(__file__).resolve().parents[1]
+EXECUTED_BY = "Executed-by: codex gpt-6-luna max (delegated)"
+
+
+def _completed_spec(root: Path, final: str) -> dict[str, object]:
+    prefix = root / "codex-A"
+    data = (
+        "CODEX-EXIT=0\n"
+        "CODEX-MODEL=gpt-6-luna\n"
+        "CODEX-EFFORT=max\n"
+        "CODEX-SANDBOX=workspace-write\n"
+        f"CODEX-USAGE={json.dumps({'type': 'turn.completed', 'usage': {}})}\n"
+        'CODEX-DELIVERY=["delivered.txt"]\n'
+        "WRAPPER-EXIT=0\n"
+        f"CODEX-FINAL-BEGIN\n{final}\nCODEX-FINAL-END\n"
+    ).encode()
+    Path(str(prefix) + ".out").write_bytes(data)
+    Path(str(prefix) + ".done").write_text(hashlib.sha256(data).hexdigest() + "\n")
+    return {
+        "prefix": str(prefix),
+        "cards": ["IMPL-8"],
+        "model": "gpt-6-luna",
+        "effort": "max",
+        "worktree": str(root / "worktree"),
+    }
+
+
+class ExecutorOutcomeTests(unittest.TestCase):
+    def test_completed_reports_failed_cards_and_blocked_terminal_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            spec = _completed_spec(
+                root, "IMPL-8: FAILED\r\nTerminal state: blocked\u2028"
+            )
+            receipt = workflow_codex.completed(spec)
+        self.assertEqual(receipt["failed_cards"], ["IMPL-8"])
+        self.assertEqual(receipt["terminal_state"], "blocked")
+
+    def test_completed_refuses_missing_duplicate_and_unknown_statuses(self):
+        cases = (
+            ("Terminal state: complete", "missing card status IMPL-8"),
+            (
+                "IMPL-8: OK\nIMPL-8: FAILED\nTerminal state: complete",
+                "duplicate card status IMPL-8",
+            ),
+            ("IMPL-9: FAILED\nTerminal state: complete", "unknown card status IMPL-9"),
+            ("IMPL-8: MAYBE\nTerminal state: complete", "malformed card status"),
+            ("IMPL-8: OK", "missing terminal state"),
+        )
+        for final, expected in cases:
+            with self.subTest(final=final), tempfile.TemporaryDirectory() as directory:
+                spec = _completed_spec(Path(directory), final)
+                with self.assertRaisesRegex(ValueError, expected):
+                    workflow_codex.completed(spec)
+
+
+def _pipeline_script() -> str:
+    evidence = model_evidence()
+    stages = [
+        {
+            "role": role,
+            "label": role,
+            "model": model,
+            "effort": effort,
+            "model_evidence": evidence,
+            "prompt": f"run {role}",
+        }
+        for role, model, effort in (
+            ("launcher", "claude-haiku-5-5", "low"),
+            ("integrator", "claude-sonnet-5-5", "high"),
+            ("fix", "claude-sonnet-5-5", "high"),
+        )
+    ]
+    return workflow_codex.render_workflow(
+        guide=Path("guide.md"), wave=1, agents=[{"stages": stages}]
+    )
+
+
+def _run_pipeline(script: str, final: str) -> list[str]:
+    launcher = (
+        "CODEX-EXIT=0\nWRAPPER-EXIT=0\n"
+        f'CODEX-OUT-SHA256={"a" * 64}\nCODEX-DELIVERY=["delivered.txt"]\n'
+        f"CODEX-FINAL-BEGIN\n{final}\nCODEX-FINAL-END\n"
+    )
+    responses = [launcher, "REMEASUREMENT=PASS\n", "fixed\n"]
+    harness = (
+        f"const args = {{launchedAt: {int(time.time() * 1000)}}};\n"
+        "const seen = []; let index = 0;\n"
+        f"const responses = {json.dumps(responses)};\n"
+        "const phase = () => {}; const parallel = (tasks) => Promise.all(tasks.map((task) => task()));\n"
+        "const agent = async (_prompt, options) => { seen.push(options.label); return responses[index++]; };\n"
+        "(async () => {\n"
+        + script.replace("export const meta =", "const meta =")
+        + "\n})().then(() => console.log(JSON.stringify(seen))).catch((error) => { console.error(error); process.exitCode = 1; });"
+    )
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+    if result.returncode:
+        raise AssertionError(result.stdout + result.stderr)
+    return json.loads(result.stdout.splitlines()[-1])
+
+
+@unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
+class GeneratedRouteTests(unittest.TestCase):
+    def test_executor_failure_or_blocked_starts_fix_after_integrator_pass(self):
+        script = _pipeline_script()
+        for final in (
+            "IMPL-8: FAILED\r\nTerminal state: complete",
+            "IMPL-8: OK\u2028Terminal state: blocked",
+        ):
+            with self.subTest(final=final):
+                self.assertEqual(
+                    _run_pipeline(script, final),
+                    ["launcher", "integrator", "fix"],
+                )
+
+    def test_all_ok_and_complete_keeps_the_integrator_remeasurement_gate(self):
+        self.assertEqual(
+            _run_pipeline(_pipeline_script(), "IMPL-8: OK\rTerminal state: complete"),
+            ["launcher", "integrator"],
+        )
+
+
+def _stage_due_case(root: Path, final: str, cards: list[str]) -> tuple[Path, str]:
+    run_dir = root / "run"
+    records = run_dir / "records"
+    records.mkdir(parents=True)
+    record = records / "executor.jsonl"
+    launcher_record = records / "executor.launcher.jsonl"
+    run = run_dir / "codex-A.launch.json"
+    run.write_text(json.dumps({"cards": cards}))
+    returned = (
+        "CODEX-EXIT=0\nWRAPPER-EXIT=0\n"
+        f'CODEX-OUT-SHA256={"b" * 64}\nCODEX-DELIVERY=["delivered.txt"]\n'
+        f"CODEX-FINAL-BEGIN\n{final}\nCODEX-FINAL-END\n"
+    )
+    launcher_record.write_text(
+        json.dumps(
+            {
+                "type": "assistant",
+                "message": {
+                    "content": [{"type": "text", "text": returned}],
+                    "stop_reason": "end_turn",
+                },
+            }
+        )
+        + "\n"
+    )
+    Path(str(run)[: -len(".launch.json")] + ".integrator-return.txt").write_text(
+        "REMEASUREMENT=PASS\n"
+    )
+    return record, str(run)
+
+
+class RetainedRouteTests(unittest.TestCase):
+    def test_stage_due_reads_executor_failure_and_blocked_from_retained_record(self):
+        cases = (
+            "IMPL-8: FAILED\r\nTerminal state: complete",
+            "IMPL-8: OK\u2028Terminal state: blocked",
+        )
+        for final in cases:
+            with self.subTest(final=final), tempfile.TemporaryDirectory() as directory:
+                record, run = _stage_due_case(Path(directory), final, ["IMPL-8"])
+                self.assertIsNotNone(delegated_routing.stage_due(record, run, "fix"))
+
+    def test_stage_due_keeps_fix_conditional_when_executor_and_integrator_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            record, run = _stage_due_case(
+                Path(directory), "IMPL-8: OK\rTerminal state: complete", ["IMPL-8"]
+            )
+            self.assertIsNone(delegated_routing.stage_due(record, run, "fix"))
+
+
+def _git(root: Path, *arguments: str) -> str:
+    return subprocess.check_output(
+        ["git", "-C", str(root), *arguments], text=True
+    ).strip()
+
+
+def _close_fixture(root: Path, final: str) -> tuple[dict[str, object], str]:
+    run_dir = root / "run"
+    run_dir.mkdir()
+    worktree = run_dir / "worktree"
+    worktree.mkdir()
+    _git(root, "init", str(worktree))
+    _git(worktree, "config", "user.name", "Test")
+    _git(worktree, "config", "user.email", "test@example.invalid")
+    (worktree / "base.txt").write_text("base\n")
+    _git(worktree, "add", "base.txt")
+    _git(worktree, "commit", "-qm", "base")
+    base = _git(worktree, "rev-parse", "HEAD")
+    (worktree / "delivered.txt").write_text("delivered\n")
+    _git(worktree, "add", "delivered.txt")
+    _git(worktree, "commit", "-qm", f"deliver card\n\n{EXECUTED_BY}")
+    commit = _git(worktree, "rev-parse", "HEAD")
+
+    prefix = run_dir / "codex-A"
+    spec_path = Path(str(prefix) + ".launch.json")
+    brief = ""
+    brief_source = run_dir / "codex-A.generated.txt"
+    brief_source.write_text(brief)
+    (run_dir / "codex-A.brief.txt").write_text(brief)
+    record = run_dir / "records" / "agent.jsonl"
+    record.parent.mkdir()
+    argv = workflow_codex.executor_argv(
+        "codex", "gpt-6-luna", "max", worktree, prefix, False, [str(worktree)]
+    )
+    spec = {
+        "schema": workflow_codex.SCHEMA,
+        "prefix": str(prefix),
+        "stdin": str(run_dir / "codex-A.brief.txt"),
+        "brief_source": str(brief_source),
+        "record": str(record),
+        "worktree": str(worktree),
+        "root": str(worktree),
+        "base": base,
+        "cards": ["IMPL-8"],
+        "model": "gpt-6-luna",
+        "effort": "max",
+        "network_access": False,
+        "writable_roots": [str(worktree)],
+        "interpreter": sys.executable,
+        "argv": argv,
+        "stdin_sha256": hashlib.sha256(brief.encode()).hexdigest(),
+        "install_command": "none",
+    }
+    spec_path.write_text(json.dumps(spec))
+    data = (
+        "CODEX-EXIT=0\n"
+        "CODEX-MODEL=gpt-6-luna\n"
+        "CODEX-EFFORT=max\n"
+        "CODEX-SANDBOX=workspace-write\n"
+        f"CODEX-USAGE={json.dumps({'type': 'turn.completed', 'usage': {}})}\n"
+        'CODEX-DELIVERY=["delivered.txt"]\n'
+        "WRAPPER-EXIT=0\n"
+        f"CODEX-FINAL-BEGIN\n{final}\nCODEX-FINAL-END\n"
+    ).encode()
+    Path(str(prefix) + ".out").write_bytes(data)
+    digest = hashlib.sha256(data).hexdigest()
+    Path(str(prefix) + ".done").write_text(digest + "\n")
+    Path(str(prefix) + ".launcher-return.txt").write_text(
+        f"CODEX-OUT-SHA256={digest}\n" + data.decode()
+    )
+    table = (
+        "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
+        "|---|---|---|---|---|---|---|\n"
+        f"| IMPL-8 | test | python3 -c print(1) | 0 | PASS | {commit} | {commit} |\n"
+        f"| IMPL-8 | reading | focused reading | 0 | PASS | {commit} | {commit} |\n"
+    )
+    Path(str(prefix) + ".integration.md").write_text(table)
+    agent: dict[str, object] = {
+        "name": "Agent 2 — Workstream B",
+        "record": str(record),
+        "cards": ["IMPL-8"],
+        "workflow_executor": str(spec_path),
+        "stages": [{"role": "launcher", "model": "claude-haiku-5-5", "effort": "low"}],
+    }
+    return agent, table
+
+
+class IntegrationTableAndCloseTests(unittest.TestCase):
+    def test_close_refuses_executor_failed_card_without_fixed_by_commit(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, _ = _close_fixture(
+                Path(directory), "IMPL-8: FAILED\nTerminal state: complete"
+            )
+            closed = workflow_codex.close_receipts({"agents": [agent]})
+        self.assertEqual(len(closed), 0)
+        self.assertIn("IMPL-8", closed.refusals[0]["reason"])
+        self.assertIn("no Fixed-by commit", closed.refusals[0]["reason"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -41,9 +41,10 @@ RESERVE_SECONDS = 10
 ROLLOUT_ATTEMPTS = 3
 LAUNCHER_REATTACH_ATTEMPTS = 60
 STAGE_ROLES = ("launcher", "integrator", "fix")
-#: The line an integrator ends its return with when a re-run test or reading missed
-#: its card's expectation. Only this exact line starts the `fix` stage.
+#: The line an integrator ends its return with when a re-run misses its card's
+#: expectation. Executor-declared failures and blocked states also start `fix`.
 REMEASUREMENT_FAILED = "REMEASUREMENT=FAIL"
+_JS_LINE_TERMINATOR = re.compile("[\n\r\u2028\u2029]")
 
 
 def completion_prefix(spec_path: Path) -> str:
@@ -448,6 +449,72 @@ def exec_flags(launcher: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
+def _executor_result(
+    text: str,
+    cards: Sequence[str],
+    *,
+    require_complete: bool = True,
+) -> tuple[list[str], str | None]:
+    """Read card statuses and terminal state from the executor's final block."""
+    start_marker = "CODEX-FINAL-BEGIN\n"
+    end_marker = "\nCODEX-FINAL-END\n"
+    if (
+        text.count(start_marker) != 1
+        or text.count(end_marker) != 1
+        or not text.endswith(end_marker)
+    ):
+        raise ValueError("DELEGATED_RETURN_INCOMPLETE: final message is absent")
+    final = text.split(start_marker, 1)[1][: -len(end_marker)]
+    expected = list(cards)
+    if any(
+        not isinstance(card, str) or re.fullmatch(r"IMPL-\d+", card) is None
+        for card in expected
+    ) or len(set(expected)) != len(expected):
+        raise ValueError("DELEGATED_EXECUTOR_STATUS: declared cards are malformed")
+    statuses: dict[str, str] = {}
+    terminal_states: list[str] = []
+    for line in _JS_LINE_TERMINATOR.split(final):
+        if re.match(r"^IMPL-[^:]+:", line):
+            match = re.fullmatch(r"(IMPL-\d+): (OK|FAILED)", line)
+            if match is None:
+                raise ValueError(
+                    f"DELEGATED_EXECUTOR_STATUS: malformed card status {line!r}"
+                )
+            card, status = match.groups()
+            if expected and card not in expected:
+                raise ValueError(
+                    f"DELEGATED_EXECUTOR_STATUS: unknown card status {card}"
+                )
+            if card in statuses:
+                raise ValueError(
+                    f"DELEGATED_EXECUTOR_STATUS: duplicate card status {card}"
+                )
+            statuses[card] = status
+        elif line.startswith("Terminal state:"):
+            match = re.fullmatch(r"Terminal state: (complete|blocked)", line)
+            if match is None:
+                raise ValueError(
+                    f"DELEGATED_EXECUTOR_STATUS: malformed terminal state {line!r}"
+                )
+            terminal_states.append(match.group(1))
+    if len(terminal_states) > 1:
+        raise ValueError("DELEGATED_EXECUTOR_STATUS: duplicate terminal state")
+    if require_complete:
+        missing = [card for card in expected if card not in statuses]
+        if missing:
+            raise ValueError(
+                "DELEGATED_EXECUTOR_STATUS: missing card status " + ", ".join(missing)
+            )
+        if len(terminal_states) != 1:
+            raise ValueError("DELEGATED_EXECUTOR_STATUS: missing terminal state")
+    failed_cards = (
+        [card for card in expected if statuses.get(card) == "FAILED"]
+        if expected
+        else [card for card, status in statuses.items() if status == "FAILED"]
+    )
+    return failed_cards, terminal_states[0] if terminal_states else None
+
+
 def completed(spec: Mapping[str, Any], returned: str | None = None) -> dict[str, Any]:
     prefix = spec["prefix"]
     out, done = Path(prefix + ".out"), Path(prefix + ".done")
@@ -501,6 +568,10 @@ def completed(spec: Mapping[str, Any], returned: str | None = None) -> dict[str,
         raise ValueError("DELEGATED_RETURN_ROUTE: observed executor route differs")
     if "CODEX-FINAL-BEGIN\n" not in text or not text.endswith("\nCODEX-FINAL-END\n"):
         raise ValueError("DELEGATED_RETURN_INCOMPLETE: final message is absent")
+    cards = spec.get("cards", [])
+    if not isinstance(cards, list):
+        raise ValueError("DELEGATED_EXECUTOR_STATUS: declared cards are malformed")
+    failed_cards, terminal_state = _executor_result(text, cards)
     deliveries = re.findall(r"^CODEX-DELIVERY=(.*)$", header, re.MULTILINE)
     if len(deliveries) != 1:
         raise ValueError("DELEGATED_RETURN_INCOMPLETE: delivery is absent or ambiguous")
@@ -523,6 +594,8 @@ def completed(spec: Mapping[str, Any], returned: str | None = None) -> dict[str,
             "worktree": spec["worktree"],
             "delivery_paths": delivery_paths,
             "no_delivery": not delivery_paths,
+            "failed_cards": failed_cards,
+            "terminal_state": terminal_state,
         }
     )
     return fields
@@ -698,6 +771,7 @@ def render_workflow(
     wave: int,
     agents: Sequence[Mapping[str, Any]],
     initial_returns: Sequence[str | None] | None = None,
+    initial_executor_failures: Sequence[bool] | None = None,
 ) -> str:
     """One tracked pipeline per workstream; its evidence is checked once, at launch.
 
@@ -713,6 +787,15 @@ def render_workflow(
     if len(previous_returns) != len(agents):
         raise ValueError(
             "DELEGATED_RESUME_INPUT: one prior return is required per pipeline"
+        )
+    executor_failures = list(
+        initial_executor_failures
+        if initial_executor_failures is not None
+        else [False] * len(agents)
+    )
+    if len(executor_failures) != len(agents):
+        raise ValueError(
+            "DELEGATED_RESUME_INPUT: one executor outcome is required per pipeline"
         )
     for owner in agents:
         steps = owner.get("stages", [owner])
@@ -748,14 +831,18 @@ def render_workflow(
         + "const INITIAL_RETURNS = "
         + json.dumps(previous_returns)
         + ";\n"
+        + "const INITIAL_EXECUTOR_FAILURES = "
+        + json.dumps(executor_failures)
+        + ";\n"
         + LAUNCH_INSTANT_SCRIPT
         + f'phase("Wave {wave}");\n'
         "return await parallel(PIPELINES.map((stages, pipelineIndex) => async () => {\n"
         "  if (stages.some((stage) => launchedAt >= stage.expires)) throw new Error('CLAUDE_MODEL_EVIDENCE_STALE: prepare before launch');\n"
         "  let previous = INITIAL_RETURNS[pipelineIndex] || '';\n"
+        "  let executorRequiresFix = INITIAL_EXECUTOR_FAILURES[pipelineIndex];\n"
         "  const results = [];\n"
         "  for (const stage of stages) {\n"
-        "    if (stage.role === 'fix' && !/^"
+        "    if (stage.role === 'fix' && !executorRequiresFix && !/^"
         + REMEASUREMENT_FAILED
         + "$/m.test(previous)) continue;\n"
         "    const attempts = stage.role === 'launcher' ? "
@@ -783,6 +870,8 @@ def render_workflow(
         "        let delivery;\n"
         "        try { delivery = JSON.parse(deliveryRows[0][1]); } catch { throw new Error('DELEGATED_RETURN_INCOMPLETE: CODEX-DELIVERY is invalid'); }\n"
         "        if (!Array.isArray(delivery) || delivery.some((path) => typeof path !== 'string')) throw new Error('DELEGATED_RETURN_INCOMPLETE: CODEX-DELIVERY is invalid');\n"
+        "        const finalBlock = previous.match(/CODEX-FINAL-BEGIN\\n([\\s\\S]*?)\\nCODEX-FINAL-END\\n/);\n"
+        "        executorRequiresFix = finalBlock !== null && (/^IMPL-\\d+: FAILED$/m.test(finalBlock[1]) || /^Terminal state: blocked$/m.test(finalBlock[1]));\n"
         "        results.push({label: stage.label, role: stage.role, result});\n"
         "        if (delivery.length === 0) return {status: 'DELEGATED_NO_DELIVERY', results};\n"
         "      } else {\n"
@@ -958,6 +1047,17 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
                 "attribution": attribution[0],
             }
         )
+    fixed = {
+        row["card"]
+        for row in commit_records
+        if row["card"] in receipt["failed_cards"]
+        and row["attribution"].startswith("Fixed-by:")
+    }
+    for card in receipt["failed_cards"]:
+        if card not in fixed:
+            raise ValueError(
+                f"DELEGATED_CARD_COMMIT: {card} failed in the executor and has no Fixed-by commit"
+            )
     # A stage's own commit never stands in for the executor's delivery of a card.
     delivered = {
         row["card"] for row in commit_records if row["attribution"] == executor
@@ -1501,12 +1601,17 @@ def resume_workflow(
                 f"{new['model']} {new['effort']}); prepare a successor run"
             )
     initial_return = None
+    initial_executor_failure = False
     if start > 0:
         previous_role = STAGE_ROLES[start - 1]
         if previous_role == "launcher":
             initial_return = _published(str(spec["prefix"]))
-            if completed(spec, initial_return)["no_delivery"]:
+            receipt = completed(spec, initial_return)
+            if receipt["no_delivery"]:
                 raise ValueError("DELEGATED_NO_DELIVERY: later stages cannot resume")
+            initial_executor_failure = bool(receipt["failed_cards"]) or (
+                receipt["terminal_state"] == "blocked"
+            )
         else:
             previous_path = Path(f"{spec['prefix']}.{previous_role}-return.txt")
             try:
@@ -1515,11 +1620,16 @@ def resume_workflow(
                 raise ValueError(
                     f"DELEGATED_RESUME_INPUT: prior {previous_role} return is absent"
                 ) from error
+            receipt = completed(spec)
+            initial_executor_failure = bool(receipt["failed_cards"]) or (
+                receipt["terminal_state"] == "blocked"
+            )
     script = render_workflow(
         guide=guide,
         wave=int(spec["wave"]),
         agents=[{"stages": fresh[start : end + 1]}],
         initial_returns=[initial_return],
+        initial_executor_failures=[initial_executor_failure],
     )
     # Named per workstream: two workstreams resumed alike never share a script.
     destination = output or (

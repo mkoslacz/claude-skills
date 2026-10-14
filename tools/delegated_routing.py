@@ -258,17 +258,18 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
     later stage up to the run's `--through-role`: the furthest stage a
     `workflow_codex.py resume` of *run* was rendered through, else the last. A
     pipeline ended otherwise owes only the stages such a resume was rendered
-    through, as after `rebind`. The `fix` stage is owed only when the integrator's
-    saved return carries the `REMEASUREMENT=FAIL` line the generated pipeline starts
-    it on; a passing re-measurement ends the pipeline without it. A return that
-    cannot be read raises ``ValueError``.
+    through, as after `rebind`. The `fix` stage is owed when the retained executor
+    result declares a failed card or blocked terminal state, or when the integrator's
+    saved return carries the `REMEASUREMENT=FAIL` line; a passing re-measurement ends
+    the pipeline only when the executor declared no failure. A return that cannot be
+    read raises ``ValueError``.
     """
     from tools.wave_driver import (
         _jsonl_rows,
         _workflow_final_text,
         _workflow_transcript_complete,
     )
-    from tools.workflow_codex import STAGE_ROLES, completion_prefix
+    from tools.workflow_codex import STAGE_ROLES, _executor_result, completion_prefix
 
     if role not in STAGE_ROLES:
         raise ValueError(f"{role} is no delegated pipeline stage")
@@ -286,7 +287,8 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
             f"the launcher record {launcher.name} holds no completed return"
         )
     source = launcher.name
-    header = _launcher_header(_workflow_final_text(rows))
+    returned = _workflow_final_text(rows)
+    header = _launcher_header(returned)
     if not any(header.get("CODEX-EXIT", [])):
         reattached = _reattached_return(run)
         if reattached is None:
@@ -313,8 +315,30 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
     )
     if through is None or STAGE_ROLES.index(role) > STAGE_ROLES.index(through):
         return None
-    if role == "fix" and not _remeasurement_failed(stage_return(run, "integrator")):
-        return None
+    if role == "fix":
+        executor_failed = False
+        if ended is None:
+            try:
+                executor_spec = json.loads(Path(run).read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError) as error:
+                raise ValueError(
+                    f"the executor input {Path(run).name} is unreadable"
+                ) from error
+            cards = (
+                executor_spec.get("cards", [])
+                if isinstance(executor_spec, dict)
+                else []
+            )
+            failed_cards, terminal_state = _executor_result(
+                returned,
+                cards if isinstance(cards, list) else [],
+                require_complete=isinstance(cards, list) and bool(cards),
+            )
+            executor_failed = bool(failed_cards) or terminal_state == "blocked"
+        if not executor_failed and not _remeasurement_failed(
+            stage_return(run, "integrator")
+        ):
+            return None
     if ended:
         return (
             f"the launcher return in {source} ended the pipeline with {ended}, but a "
