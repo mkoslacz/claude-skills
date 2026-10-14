@@ -747,11 +747,17 @@ def read_decisions(
         for agent in read_wave_agents(guide, wave, cards)
         for card in agent.plan.cards
     ]
-    for key in decided:
-        if key not in in_wave:
+    normalized: dict[str, tuple[str, Any]] = {}
+    for key, lines in decided.items():
+        card = tier.normalise_card(key)
+        if card in normalized:
+            raise refuse(f"{normalized[card][0]} and {key} name one card")
+        normalized[card] = (key, lines)
+    for card, (key, _lines) in normalized.items():
+        if card not in in_wave:
             raise refuse(f"{key} is outside wave {wave}")
-    for key in decided:
-        if key not in selected:
+    for card, (key, _lines) in normalized.items():
+        if card not in selected:
             raise refuse(f"{key} is outside the selected cards {', '.join(selected)}")
     for key, lines in decided.items():
         if (
@@ -765,7 +771,11 @@ def read_decisions(
             )
         ):
             raise refuse(f"{key} must map to non-empty one-line strings")
-    return Decisions(path, data, {key: tuple(lines) for key, lines in decided.items()})
+    return Decisions(
+        path,
+        data,
+        {card: tuple(lines) for card, (_key, lines) in normalized.items()},
+    )
 
 
 def writer_dispatch(

@@ -6005,6 +6005,36 @@ class DecisionsSlotTests(GitFixture):
             *extra,
         )
 
+    def test_padded_key_normalizes_and_its_line_reaches_the_selected_brief(
+        self,
+    ) -> None:
+        code, out, err = self.prepare_with(
+            self.decisions({"IMPL-01": ["approved padded-key criterion"]})
+        )
+        self.assertEqual(0, code, err)
+        prepared = json.loads(out)
+        brief = Path(prepared["agents"][0]["brief"]).read_text(encoding="utf-8")
+        self.assertIn("- IMPL-1: approved padded-key criterion", brief)
+
+    def test_prepare_accepts_padded_selection_and_decision_key_in_card_identity(
+        self,
+    ) -> None:
+        guide = self.root / GUIDE_PATH
+        guide.write_text(LAUNCHABLE_GUIDE.replace("IMPL-1", "IMPL-9"), encoding="utf-8")
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "--quiet", "--message", "padded identity fixture")
+        self.base = git(self.root, "rev-parse", "HEAD")
+        code, out, err = self.prepare_with(
+            self.decisions({"IMPL-09": ["selected identity criterion"]}),
+            "--cards",
+            "IMPL-09",
+        )
+        self.assertEqual(0, code, err)
+        prepared = json.loads(out)
+        self.assertEqual(1, len(prepared["agents"]))
+        brief = Path(prepared["agents"][0]["brief"]).read_text(encoding="utf-8")
+        self.assertIn("- IMPL-9: selected identity criterion", brief)
+
     def validate(self, call: dict[str, Any]) -> None:
         subject.validate_writer_call(self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, call)
 
@@ -6189,6 +6219,11 @@ class DecisionsSlotTests(GitFixture):
                 {"IMPL-1": ["x"], "IMPL-3": ["y"]},
                 ("--cards", "IMPL-2"),
                 "IMPL-3 is outside wave 1",
+            ),
+            (
+                {"IMPL-1": ["x"], "IMPL-01": ["alias"]},
+                (),
+                "IMPL-1 and IMPL-01 name one card",
             ),
             ({"impl-1": ["x"]}, (), "impl-1 is outside wave 1"),
             (["IMPL-1"], (), "is not a JSON object of card ids"),
