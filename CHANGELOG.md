@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.1.2] - 2026-10-14
+
+Evidence for every item: the [transcript retain](docs/audits/operator-findings-20261014-1405-transcript-retain.md) report.
+
+### Fixed
+- `wave_driver.py retain`, and `close-round`'s retain step, keep a completed Workflow transcript that the harness ends
+  with an `attachment` row such as `prompt_snapshot`. One rule, `_workflow_final_reply`, skips trailing rows that are
+  neither assistant nor user messages; the completeness check, retain's launcher header and
+  `delegated_routing.stage_due` all read the final reply through it instead of the last row, so a delegated run whose
+  transcripts end that way closes again (`OP-01`).
+
+### Known
+- `protected_runtime_record.py` still reads a native Claude writer's terminal state from its transcript's last row,
+  so a writer transcript the harness ends with a `prompt_snapshot` row would capture as blocked (`IV-01` of this
+  round's verification; not yet observed on a writer). The next release repairs it.
+
 ## [16.1.1] - 2026-10-14
 
 Evidence for every item: the [session effort guard](docs/audits/operator-findings-20261014-1112-session-effort-guard.md) report.
