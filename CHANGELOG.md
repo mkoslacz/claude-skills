@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.1.1] - 2026-10-14
+
+Evidence for every item: the [session effort guard](docs/audits/operator-findings-20261014-1112-session-effort-guard.md) report.
+
+### Fixed
+- `wave_driver.py prepare` reads only `CLAUDE_CODE_EFFORT_LEVEL` as a session effort override. `CLAUDE_EFFORT`, the
+  session's own effort that Claude Code exports, replaces no requested effort (four headless probes), so a session
+  running below `max` is no longer refused a high-tier writer at Opus 5.5 `max` and pushed onto Fable 5.1; the conflict
+  refusal between the two variables is gone, and the `claude` children the toolkit starts still drop both (`OP-01`).
+
 ## [16.1.0] - 2026-10-14
 
 Evidence for every item: the [standard writer and report signer effort](docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md) report.

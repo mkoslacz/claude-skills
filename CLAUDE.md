@@ -509,13 +509,15 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.1.0`.
+- Version: `16.1.1`.
 - **Effort calibration** (operator-approved 2026-10-14;
   `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
   The `standard` tier's default rung and a multi-card report signer's effort were lowered;
   `references/runtime-execution.md` → `## Advisory calibration` owns both values. The signer's
   effort is a note on the promoted rung that only `tools/implementation_authorship.py` reads, so the
   promoted rung, every judgment floor and the protected verifier keep their effort.
+  `wave_driver.py prepare` reads only `CLAUDE_CODE_EFFORT_LEVEL` as a session effort override;
+  `CLAUDE_EFFORT`, the session's own exported effort, is not read (16.1.1).
 - **Delivery overhead cuts** (operator-approved 2026-10-13;
   `docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md` and its guide). A Review
   Cycle ends at a clean verification chain plus achieved closing outcomes: `resume_machine`
