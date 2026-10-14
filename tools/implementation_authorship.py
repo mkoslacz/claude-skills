@@ -196,6 +196,18 @@ def resolve_route(
         catalogue=catalogue,
         claude_probes=probes,
     )
+    signer_arm = _signer_arm(contract) if role == "signer" else None
+    if (
+        signer_arm is not None
+        and runtime == "claude-code"
+        and (result["tier"], result["profile"]) == ("standard", "promoted")
+    ):
+        # The promoted rung's model, at the effort only report signing reads.
+        model, effort = claude_models.resolve(
+            signer_arm.model, signer_arm.effort, result["model_evidence"]
+        )
+        result["resolved"] = {"model": model, "effort": effort}
+        result["arguments"] = {"model": model, "effort": effort}
     if runtime == "codex" and catalogue is not None:
         result["catalogue"] = json.loads(catalogue.read_text())
     return result
@@ -211,6 +223,22 @@ def _drafter_arm(contract: str) -> routes.ClaudeArm:
     if len(arms) < 2 or arms[1] is None or len(efforts) != 1:
         raise AuthorshipError("REPORT_DRAFTER_CALIBRATION: missing report-only effort")
     return routes.ClaudeArm(arms[1].model, (efforts[0],))
+
+
+def _signer_arm(contract: str) -> routes.ClaudeArm | None:
+    """The promoted rung's model at the report signer effort its row names, if any."""
+    rungs = routes.advisory_claude_column(contract).get("standard", ())
+    efforts = re.findall(
+        r"^\| `standard` \| [^|\n]*→[^|\n]*report signer effort `([^`]+)`",
+        contract,
+        re.M,
+    )
+    if not efforts:
+        return None
+    arm = rungs[1][0] if len(rungs) > 1 and rungs[1] else None
+    if len(efforts) != 1 or arm is None:
+        raise AuthorshipError("REPORT_SIGNER_CALIBRATION: unreadable signer effort")
+    return routes.ClaudeArm(arm.model, (efforts[0],))
 
 
 def _git_text(root: Path, *args: str) -> str | None:
@@ -339,6 +367,13 @@ def _signer_placement(
 
     column = routes.advisory_claude_column(contract)
     placed = routes._calibrated_rungs(column, PROFILE_WORDS, model, effort)
+    signer_arm = _signer_arm(contract)
+    if (
+        signer_arm is not None
+        and routes.model_at_or_above(model, signer_arm.model)
+        and effort in signer_arm.efforts
+    ):
+        placed = [*placed, "standard/promoted"]
     if not placed:
         return None
     tier, profile = max(

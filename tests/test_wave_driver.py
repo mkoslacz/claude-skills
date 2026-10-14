@@ -860,10 +860,10 @@ class FamilyMinimumPairTests(GitFixture):
         self,
     ) -> None:
         self.assertEqual(
-            subject._operator_pair("claude-sonnet-5-6:xhigh=named", ROOT),
-            ("claude-sonnet-5-6", "xhigh", "named"),
+            subject._operator_pair("claude-sonnet-5-6:high=named", ROOT),
+            ("claude-sonnet-5-6", "high", "named"),
         )
-        for pair in ("sonnet:xhigh", "claude-sonnet-5:xhigh", "claude-sonnet-5-6:max"):
+        for pair in ("sonnet:high", "claude-sonnet-5:high", "claude-sonnet-5-6:max"):
             with self.subTest(pair=pair):
                 with self.assertRaises(subject.WaveDriverError) as refusal:
                     subject._operator_pair(f"{pair}=named", ROOT)
@@ -876,7 +876,7 @@ class FamilyMinimumPairTests(GitFixture):
     def test_prepare_declares_and_launches_an_enumerated_newer_canonical_release(
         self,
     ) -> None:
-        write_cache(self.claude_catalogue, extra={"claude-sonnet-5-6": ["xhigh"]})
+        write_cache(self.claude_catalogue, extra={"claude-sonnet-5-6": ["high"]})
         code, out, err = drive(
             "prepare",
             GUIDE_PATH,
@@ -890,27 +890,27 @@ class FamilyMinimumPairTests(GitFixture):
             "newer-release",
             "--json",
             "--operator-pair",
-            "claude-sonnet-5-6:xhigh=the newest Sonnet",
+            "claude-sonnet-5-6:high=the newest Sonnet",
             "--routing-override",
-            self.routing_approval("claude-sonnet-5-6", "xhigh"),
+            self.routing_approval("claude-sonnet-5-6", "high"),
         )
         self.assertEqual(0, code, err)
         prepared = json.loads(out)
         self.assertEqual(
-            [("claude-sonnet-5-6", "xhigh", "claude-sonnet-5-6")] * 2,
+            [("claude-sonnet-5-6", "high", "claude-sonnet-5-6")] * 2,
             [(a["model"], a["effort"], a["model"]) for a in prepared["agents"]],
         )
         declared = json.loads(
             Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
         )["agents"]
         self.assertEqual(
-            [("claude-sonnet-5-6", "xhigh")] * 2,
+            [("claude-sonnet-5-6", "high")] * 2,
             [(entry["declared_model"], entry["declared_effort"]) for entry in declared],
         )
         honoured = EconomyCardWaveTests.honoured
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            honoured(self, prepared, "claude-sonnet-5-6", "xhigh"),
+            honoured(self, prepared, "claude-sonnet-5-6", "high"),
         )
 
 
@@ -1179,7 +1179,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 (agent["declared_model"], agent["declared_effort"])
                 for agent in resolution["agents"]
             ],
-            [("claude-sonnet-5-5", "xhigh"), ("claude-sonnet-5-5", "xhigh")],
+            [("claude-sonnet-5-5", "high"), ("claude-sonnet-5-5", "high")],
         )
 
     def test_each_agent_record_carries_a_canonical_model_and_an_effort(self) -> None:
@@ -1220,7 +1220,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             (
                 2,
                 "wave driver: WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session "
-                "effort override 'low' is below requested effort 'xhigh' for "
+                "effort override 'low' is below requested effort 'high' for "
                 "claude-sonnet-5-5\n",
             ),
             (code, err),
@@ -1236,10 +1236,10 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
     def test_a_session_effort_override_equal_to_the_request_is_admitted(self) -> None:
         record = self.prepare(
             run_id="run-equal-effort",
-            environ={"CLAUDE_CODE_EFFORT_LEVEL": "", "CLAUDE_EFFORT": "xhigh"},
+            environ={"CLAUDE_CODE_EFFORT_LEVEL": "", "CLAUDE_EFFORT": "high"},
         )
         launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
-        self.assertEqual("xhigh", launch["session_effort_override"])
+        self.assertEqual("high", launch["session_effort_override"])
 
     def test_an_override_no_evidence_orders_is_refused_as_unproven(self) -> None:
         from tools import claude_models
@@ -1354,7 +1354,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             (
                 2,
                 "wave driver: WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session "
-                "effort override 'low' is below requested effort 'xhigh' for "
+                "effort override 'low' is below requested effort 'high' for "
                 "claude-sonnet-5-5\n",
             ),
             (launched.returncode, launched.stderr),

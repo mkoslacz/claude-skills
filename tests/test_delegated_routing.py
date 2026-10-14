@@ -57,7 +57,7 @@ class DelegatedRoutingTests(unittest.TestCase):
             for i, (model, effort) in enumerate(
                 [
                     ("claude-haiku-5-5", "low"),
-                    ("claude-sonnet-5-5", "xhigh"),
+                    ("claude-sonnet-5-5", "high"),
                     ("claude-opus-5-5", "max"),
                 ],
                 1,
@@ -205,7 +205,7 @@ class DelegatedRoutingTests(unittest.TestCase):
     def test_normal_routes_keep_explicit_coordinates_and_newest_haiku(self) -> None:
         result = self.declare(self.calls)
         self.assertEqual(
-            ["low", "xhigh", "max"], [a["requested_effort"] for a in result["agents"]]
+            ["low", "high", "max"], [a["requested_effort"] for a in result["agents"]]
         )
         self.assertEqual("claude-haiku-5-5", result["agents"][0]["requested_model"])
 
@@ -581,7 +581,7 @@ class DelegatedRoutingTests(unittest.TestCase):
 
         for index, next_pair in enumerate(
             [
-                ("claude-sonnet-5-5", "xhigh"),
+                ("claude-sonnet-5-5", "high"),
                 ("claude-opus-5-5", "xhigh"),
                 ("claude-fable-5-1", "xhigh"),
             ]
@@ -686,7 +686,7 @@ class DelegatedRoutingTests(unittest.TestCase):
                 "economy",
                 "IMPL-1",
                 ("claude-sonnet-5-5", "low"),
-                ("claude-sonnet-5-5", "xhigh"),
+                ("claude-sonnet-5-5", "high"),
                 True,
             ),
             (

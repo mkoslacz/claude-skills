@@ -7605,7 +7605,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         standard = next(row for row in rows if row[0] == "`standard`")
         expected_bindings = {
             "Claude family ($/MTok in/out)": (
-                ("default", "Sonnet 5.5 at `xhigh`"),
+                ("default", "Sonnet 5.5 at `high`"),
                 ("promoted", "Opus 5.5 at `xhigh`"),
             ),
             "GPT-6 family ($/MTok in/out)": (
@@ -7653,6 +7653,23 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertEqual(
             codex, "Luna at its strongest accepted effort (`max` measured; $0.10/$0.50)"
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_standard_claude_cell_scopes_the_signer_effort_to_the_promoted_rung(
+        self,
+    ) -> None:
+        # The note moves report signing alone: the rung's own pair stays Opus `xhigh`.
+        reference = self.runtime_reference()
+        heading = self.advisory_heading(reference)
+        self.assertIsNotNone(heading, "dated advisory calibration section missing")
+        header, rows = markdown_table(section_body(reference, str(heading)), "Tier")
+        standard = next(row for row in rows if row[0] == "`standard`")
+        self.assertEqual(
+            standard[header.index("Claude family ($/MTok in/out)")],
+            "Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`; $2/$10) → "
+            "Opus 5.5 at `xhigh` (`promoted`; report signer effort `high`)",
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -7777,7 +7794,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             ladders,
             {
                 "Claude": (
-                    "default Sonnet 5.5 `xhigh` → sole retry Opus 5.5 `xhigh`",
+                    "default Sonnet 5.5 `high` → sole retry Opus 5.5 `xhigh`",
                     "promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 "
                     "`max`",
                 ),

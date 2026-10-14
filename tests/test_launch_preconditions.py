@@ -582,15 +582,19 @@ class ClaudeFamilyReaderTests(unittest.TestCase):
         column = launch_preconditions.advisory_claude_column(_live_contract())
         rungs = launch_preconditions._calibrated_rungs
         listed = rungs(
-            column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5-5", "xhigh"
+            column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5-5", "high"
         )
         self.assertEqual(listed, ["standard/default"])
         self.assertEqual(
-            rungs(column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5-6", "xhigh"),
+            rungs(column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5-6", "high"),
             listed,
         )
         self.assertEqual(
-            rungs(column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5", "xhigh"), []
+            rungs(column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5", "high"), []
+        )
+        self.assertEqual(
+            rungs(column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5-5", "xhigh"),
+            [],
         )
         self.assertEqual(
             rungs(column, tier_honouring.PROFILE_WORDS, "claude-opus-6", "max"),
@@ -2077,6 +2081,16 @@ class CardlessRungTests(unittest.TestCase):
             str(missing.exception),
             "WAVE_DRIVER_TIER: the runtime contract has no unique advisory "
             "calibration section",
+        )
+
+    def test_the_live_standard_rungs_launch_sonnet_high_then_opus_xhigh(self) -> None:
+        self.assertEqual(
+            wave_driver.resolve_launch_pair("standard", "default", toolkit=ROOT),
+            ("claude-sonnet-5-5", "high"),
+        )
+        self.assertEqual(
+            wave_driver.resolve_launch_pair("standard", "promoted", toolkit=ROOT),
+            ("claude-opus-5-5", "xhigh"),
         )
 
     def test_the_shipped_entry_point_resolves_and_writes_no_file(self) -> None:

@@ -205,8 +205,8 @@ class WorkflowCodexTests(DelegatedRunFixture):
             [(s["role"], s["model"], s["effort"]) for s in stage],
             [
                 ("launcher", "claude-haiku-5-5", "low"),
-                ("integrator", "claude-sonnet-5-5", "xhigh"),
-                ("fix", "claude-sonnet-5-5", "xhigh"),
+                ("integrator", "claude-sonnet-5-5", "high"),
+                ("fix", "claude-sonnet-5-5", "high"),
             ],
         )
         self.assertEqual(stage[0]["label"], "impl:A:standard:codex-gpt-6-luna-max")
@@ -843,7 +843,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(
             str(refused.exception),
             "DELEGATED_RESUME_ROUTE: the fix stage no longer renders its retained "
-            "claude-sonnet-5-5 xhigh brief (now claude-sonnet-5-6 xhigh); prepare a "
+            "claude-sonnet-5-5 high brief (now claude-sonnet-5-6 high); prepare a "
             "successor run",
         )
         self.assertEqual({path: Path(path).read_bytes() for path in briefs}, briefs)
@@ -1971,7 +1971,7 @@ class DelegatedStageTests(DelegatedRunFixture):
         self.base = fixtures.git(self.root, "rev-parse", "HEAD")
         high = self.prepare(run_id="high-card", wave=2)
         for name, prepared, pair in (
-            ("standard", standard, ("claude-sonnet-5-5", "xhigh")),
+            ("standard", standard, ("claude-sonnet-5-5", "high")),
             ("high", high, ("claude-opus-5-5", "max")),
         ):
             with self.subTest(card=name):

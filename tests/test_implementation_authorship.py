@@ -100,8 +100,8 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         three = signed_authorship(report, base)
         for tier, profile, model, effort in [
             ("economy", "default", "claude-haiku-5-5", "low"),
-            ("standard", "default", "claude-sonnet-5-5", "xhigh"),
-            ("standard", "promoted", "claude-sonnet-5-5", "xhigh"),
+            ("standard", "default", "claude-sonnet-5-5", "high"),
+            ("standard", "promoted", "claude-sonnet-5-5", "high"),
         ]:
             with self.subTest(tier=tier, profile=profile):
                 record = copy.deepcopy(three)
@@ -130,7 +130,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                 del record["drafter"]["resolution"][field]["effort"]
                 self.assertIn("ROUTING_EXPLICIT_PAIR_REQUIRED", self.errors(record))
 
-    def test_sonnet_medium_draft_and_opus_xhigh_signer_are_admitted(self):
+    def test_sonnet_medium_draft_and_opus_high_signer_are_admitted(self):
         self.assertEqual(subject.errors(self.signed, recheck_native=True), [])
         self.assertEqual(
             self.record["drafter"]["resolution"]["arguments"],
@@ -138,7 +138,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         )
         self.assertEqual(
             self.record["signer"]["resolution"]["arguments"],
-            {"model": "claude-opus-5-5", "effort": "xhigh"},
+            {"model": "claude-opus-5-5", "effort": "high"},
         )
 
     def test_drafter_cannot_set_an_outcome_the_signer_did_not_record(self):
@@ -167,7 +167,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         with native.open("a") as stream:
             stream.write(json.dumps({"type": "assistant", "message": "signed"}) + "\n")
         self.assertEqual(subject.errors(self.signed, recheck_native=True), [])
-        native.write_text(native.read_text().replace("xhigh", "low"))
+        native.write_text(native.read_text().replace('"high"', '"low"'))
         self.assertEqual(
             subject.errors(self.signed, recheck_native=True),
             ["REPORT_LAUNCH_MISMATCH: native launch coordinates changed"],
@@ -756,6 +756,10 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                 ),
                 "REPORT_SIGNER_BELOW_FLOOR",
             ),
+            "signer effort": (
+                live.replace("; report signer effort `high`", ""),
+                "REPORT_SIGNER_BELOW_FLOOR",
+            ),
         }
         for edit, (changed, refusal) in edits.items():
             with self.subTest(edit=edit):
@@ -967,6 +971,172 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         )
         self.assertEqual(subject.errors(subject.embed(REPORT, record)), [])
 
+    NOTE = "; report signer effort `high`"
+    OPUS_HIGH = {"model": "claude-opus-5-5", "effort": "high"}
+    OPUS_XHIGH = {"model": "claude-opus-5-5", "effort": "xhigh"}
+    PROMOTED = {"tier": "standard", "profile": "promoted"}
+
+    def signer_at(self, effort, report=None):
+        """The recorded signer re-launched on Opus 5.5 at *effort*, natively received."""
+        pair = {"model": "claude-opus-5-5", "effort": effort}
+        resolution = copy.deepcopy(self.record["signer"]["resolution"])
+        resolution.update(resolved=pair, arguments=dict(pair))
+        resolution.pop("placement", None)
+        native = self.root / f"signer-at-{effort}.jsonl"
+        native.write_text(
+            json.dumps(
+                {
+                    "type": "system",
+                    "subtype": "init",
+                    "agentId": f"report-signer-{effort}",
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    **pair,
+                }
+            )
+            + "\n"
+        )
+        return subject.record_author("signer", resolution, native, report=report)
+
+    def three_card_record(self, name):
+        report = report_of("implemented", "implemented", "implemented")
+        base = self.root / name
+        base.mkdir()
+        return report, signed_authorship(report, base)
+
+    def test_the_live_signer_route_is_opus_high_on_the_promoted_rung(self):
+        live = subject.routes.read_runtime_contract()
+        catalogue = write_cache(self.root / "route-catalogue.json")
+        route = subject.resolve_route("signer", "claude-code", catalogue=catalogue)
+        self.assertEqual(
+            (route["tier"], route["profile"], route["authority"]),
+            ("standard", "promoted", "final"),
+        )
+        self.assertEqual(route["resolved"], self.OPUS_HIGH)
+        self.assertEqual(route["arguments"], self.OPUS_HIGH)
+        # A contract without the note keeps the rung's own effort.
+        bare = live.replace(self.NOTE, "")
+        self.assertNotEqual(live, bare)
+        route = subject.resolve_route(
+            "signer", "claude-code", catalogue=catalogue, contract=bare
+        )
+        self.assertEqual(route["resolved"], self.OPUS_XHIGH)
+        self.assertEqual(route["arguments"], self.OPUS_XHIGH)
+
+    def test_the_signer_note_never_moves_the_rung_it_annotates(self):
+        live = subject.routes.read_runtime_contract()
+        standard = subject.routes.advisory_claude_column(live)["standard"]
+        self.assertEqual(
+            [[(arm.model, arm.efforts) for arm in rung] for rung in standard],
+            [[("claude-sonnet-5-5", ("high",))], [("claude-opus-5-5", ("xhigh",))]],
+        )
+        catalogue = write_cache(self.root / "rung-catalogue.json")
+        for task_class, variant in (
+            ("synthesis/integration", None),
+            ("planning", "default"),
+        ):
+            with self.subTest(task_class=task_class):
+                rung = subject.routes.resolve_cardless_rung(
+                    live,
+                    task_class=task_class,
+                    runtime="claude-code",
+                    selectors="model,effort",
+                    variant=variant,
+                    catalogue=catalogue,
+                )
+                self.assertEqual(rung["resolved"], self.OPUS_XHIGH)
+
+    def test_the_signer_note_is_read_from_the_standard_promoted_rung_only(self):
+        live = subject.routes.read_runtime_contract()
+        self.assertEqual(
+            subject._signer_arm(live),
+            subject.routes.ClaudeArm("claude-opus-5-5", ("high",)),
+        )
+        self.assertIsNone(subject._signer_arm(live.replace(self.NOTE, "")))
+        # The economy row's drafter note and the default rung's position are no signer note.
+        renamed = live.replace(self.NOTE, "").replace(
+            "report drafter effort `medium`", "report signer effort `high`"
+        )
+        self.assertIsNone(subject._signer_arm(renamed))
+        before_arrow = live.replace(self.NOTE, "").replace(
+            "`default`; $2/$10) → Opus",
+            "`default`; report signer effort `high`; $2/$10) → Opus",
+        )
+        self.assertIsNone(subject._signer_arm(before_arrow))
+        unreadable = live.replace("Opus 5.5 at `xhigh` (`promoted`", "Opus (`promoted`")
+        with self.assertRaisesRegex(
+            subject.AuthorshipError, "REPORT_SIGNER_CALIBRATION"
+        ):
+            subject._signer_arm(unreadable)
+
+    def test_a_three_card_signer_at_opus_high_is_admitted_and_below_it_is_refused(self):
+        report, record = self.three_card_record("three-high")
+        resolution = record["signer"]["resolution"]
+        self.assertEqual(resolution["arguments"], self.OPUS_HIGH)
+        self.assertEqual(resolution["placement"], self.PROMOTED)
+        self.assertEqual(
+            subject.errors(subject.embed(report, record), recheck_native=True), []
+        )
+        for effort in ("low", "medium"):
+            with (
+                self.subTest(effort=effort),
+                self.assertRaisesRegex(
+                    subject.AuthorshipError, "REPORT_SIGNER_BELOW_FLOOR"
+                ),
+            ):
+                self.signer_at(effort, report=report)
+        forged = copy.deepcopy(record)
+        medium = {"model": "claude-opus-5-5", "effort": "medium"}
+        forged["signer"]["resolution"].update(resolved=medium, arguments=dict(medium))
+        forged["signer"]["resolution"].pop("placement")
+        self.assertIn(
+            "REPORT_SIGNER_BELOW_FLOOR",
+            "; ".join(subject.errors(subject.embed(report, forged))),
+        )
+
+    def test_a_signer_at_opus_xhigh_is_still_admitted_with_and_without_the_note(self):
+        report, record = self.three_card_record("three-xhigh")
+        signer = self.signer_at("xhigh", report=report)
+        self.assertEqual(signer["resolution"]["placement"], self.PROMOTED)
+        record["signer"] = signer
+        record["decisions"]["signer_run_id"] = signer["launch_receipt"][
+            "no_history_run_id"
+        ]
+        self.assertEqual(subject.errors(subject.embed(report, record)), [])
+        live = subject.routes.read_runtime_contract()
+        bare = live.replace(self.NOTE, "")
+        high, xhigh = ({"resolved": pair} for pair in (self.OPUS_HIGH, self.OPUS_XHIGH))
+        for name, contract in (("note", live), ("no note", bare)):
+            with self.subTest(contract=name):
+                self.assertEqual(
+                    subject._signer_placement(xhigh, contract), self.PROMOTED
+                )
+        # Only the note admits the lower effort.
+        self.assertEqual(subject._signer_placement(high, live), self.PROMOTED)
+        self.assertIsNone(subject._signer_placement(high, bare))
+
+    def test_a_report_signed_at_opus_xhigh_before_the_note_keeps_its_recorded_contract(
+        self,
+    ):
+        report, record = self.three_card_record("three-before-note")
+        signer = self.signer_at("xhigh", report=report)
+        record["signer"] = signer
+        record["decisions"]["signer_run_id"] = signer["launch_receipt"][
+            "no_history_run_id"
+        ]
+        text = subject.embed(report, record)
+        live = subject.routes.read_runtime_contract()
+        history = self.root / "history-before-note"
+        contract = self._history_repository(history)
+        contract.write_text(live.replace(self.NOTE, ""))
+        self._history_commit(history, "references/runtime-execution.md", "no note")
+        path = "docs/impl-guides/before-note.md"
+        (history / path).parent.mkdir(parents=True)
+        (history / path).write_text(text)
+        self._history_commit(history, path, "signed at xhigh")
+        contract.write_text(live)
+        self._history_commit(history, "references/runtime-execution.md", "add note")
+        self.assertEqual([], subject.errors(text, root=history, artifact_path=path))
+
     def test_an_unindexable_signer_rung_is_a_named_refusal(self):
         record = copy.deepcopy(self.record)
         resolution = record["signer"]["resolution"]
@@ -1160,7 +1330,7 @@ class SingleAuthorReportTests(unittest.TestCase):
                     )
                 )
         for runtime, pair in (
-            ("claude-code", ("claude-sonnet-5-5", "xhigh")),
+            ("claude-code", ("claude-sonnet-5-5", "high")),
             ("codex", ("gpt-6-luna", "max")),
         ):
             for outcomes in (("implemented",), ("implemented", "implemented")):
@@ -1188,6 +1358,31 @@ class SingleAuthorReportTests(unittest.TestCase):
         ):
             subject.record_author("signer", standard, native)
 
+    def test_one_implemented_card_resolves_the_standard_signer_at_sonnet_high(self):
+        catalogue = write_cache(self.root / "single-catalogue.json")
+        route = subject.resolve_route(
+            "signer",
+            "claude-code",
+            catalogue=catalogue,
+            report=report_of("implemented"),
+        )
+        pair = {"model": "claude-sonnet-5-5", "effort": "high"}
+        self.assertEqual(
+            (route["tier"], route["profile"], route["authority"]),
+            ("standard", "default", "final"),
+        )
+        self.assertEqual((route["resolved"], route["arguments"]), (pair, pair))
+        # The report signer effort note reaches the promoted rung alone.
+        outside = subject.resolve_route(
+            "signer",
+            "claude-code",
+            catalogue=catalogue,
+            report=report_of("implemented", "blocked"),
+        )
+        self.assertEqual(
+            outside["resolved"], {"model": "claude-opus-5-5", "effort": "high"}
+        )
+
     def test_a_downgraded_or_three_card_report_keeps_the_promoted_signer(self):
         for outcomes in (
             ("implemented", "implemented", "implemented"),
@@ -1204,7 +1399,7 @@ class SingleAuthorReportTests(unittest.TestCase):
                 )
         clean = report_of("implemented")
         for runtime, promoted in (
-            ("claude-code", ("claude-opus-5-5", "xhigh")),
+            ("claude-code", ("claude-opus-5-5", "high")),
             ("codex", ("gpt-6-astra", "ultra")),
         ):
             standard = self.signed(clean, runtime)[0]["signer"]
@@ -1280,7 +1475,7 @@ class SingleAuthorReportTests(unittest.TestCase):
 
     def test_one_standard_author_signs_a_small_report_without_a_drafter(self):
         for runtime, pair in (
-            ("claude-code", ("claude-sonnet-5-5", "xhigh")),
+            ("claude-code", ("claude-sonnet-5-5", "high")),
             ("codex", ("gpt-6-luna", "max")),
         ):
             for outcomes in (("implemented",), ("implemented", "implemented")):

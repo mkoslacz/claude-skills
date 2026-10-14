@@ -40,7 +40,10 @@ transcription, and decides outcomes, deviations, warnings, and Handoff State. Th
 separate launch in the same runtime family, meet at least the `standard/promoted` judgment floor,
 and resolve at or above its declared rung. The signer is therefore stronger than the
 evidence-only `economy/default` drafter. For Claude, the route also retains newest-in-family model
-evidence.
+evidence. A Claude signer outside the single-author class resolves the promoted rung's model at the
+contract's `report signer effort` (a note on the `standard` row that only report signing reads),
+which is its floor: an Opus signer below that effort is refused `REPORT_SIGNER_BELOW_FLOOR`, and a
+contract without the note keeps the rung's own effort.
 
 One class has one author. A report whose own `card_outcomes` map holds one or two cards, every
 one `implemented`, needs no drafter and only a `standard/default` signer, so one standard-tier
