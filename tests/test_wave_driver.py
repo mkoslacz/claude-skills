@@ -4005,7 +4005,15 @@ class CloseRoundTests(StubToolkitFixture):
         """Commit a report, fill in a final handover's command, run it on the stub toolkit; its collect argv."""
 
         report = "docs/impl-guides/fixture-impl-report-20260907-1500.md"
-        (self.root / report).write_text("# report\n", encoding="utf-8")
+        rows = "".join(
+            f"| `{GUIDE_PATH}#{card}` | implemented | change made |\n"
+            for card in ("IMPL-1", "IMPL-2")
+        )
+        (self.root / report).write_text(
+            "# report\n\n## Card results\n\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n" + rows,
+            encoding="utf-8",
+        )
         git(self.root, "add", "--", report)
         git(self.root, "commit", "--quiet", "--message", "report")
         target = self.directory / "verify-target"
@@ -4807,7 +4815,7 @@ class LaunchVerifyTests(StubToolkitFixture):
 
     def setUp(self) -> None:
         super().setUp()
-        (self.root / self.REPORT).write_text("# report\n", encoding="utf-8")
+        self.write_report_cards(("IMPL-1",))
         git(self.root, "add", "--all", "--")
         git(self.root, "commit", "--quiet", "--message", "report")
         self.head = git(self.root, "rev-parse", "HEAD")
@@ -4853,6 +4861,29 @@ class LaunchVerifyTests(StubToolkitFixture):
             )
         )
         (self.directory / "capture-1.json").write_text("{}")
+
+    def write_report_cards(self, cards: tuple[str, ...]) -> None:
+        rows = "".join(
+            f"| `{GUIDE_PATH}#{card}` | implemented | change made |\n" for card in cards
+        )
+        (self.root / self.REPORT).write_text(
+            "# report\n\n## Card results\n\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n" + rows,
+            encoding="utf-8",
+        )
+
+    def commit_report_cards(self, cards: tuple[str, ...]) -> None:
+        self.write_report_cards(cards)
+        git(self.root, "add", "--", self.REPORT)
+        git(
+            self.root,
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--message",
+            "update attempted cards",
+        )
+        self.head = git(self.root, "rev-parse", "HEAD")
 
     def launch_verify(
         self, *extra: str, model: str = "opus", integration_base: str | None = None
@@ -4971,6 +5002,78 @@ class LaunchVerifyTests(StubToolkitFixture):
             calls[0]["dispatch_payload_binding"],
         )
         self.assertEqual({**calls[0]["arguments"]}, result["launch"]["arguments"])
+
+    def test_launch_verify_tier_fields_follow_attempted_cards_and_keep_the_floor(
+        self,
+    ) -> None:
+        cases = (
+            (("IMPL-1", "IMPL-3"), "high", "high"),
+            (("IMPL-1",), "standard", "standard"),
+        )
+        for cards, expected, _description in cases:
+            with self.subTest(cards=cards):
+                self.commit_report_cards(cards)
+                self.log.unlink(missing_ok=True)
+                code, result, err = self.launch_verify()
+                self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+                execution = json.loads((self.out / "inventory.json").read_text())[
+                    "execution_context"
+                ]
+                context = json.loads((self.out / "launch-context.json").read_text())[
+                    "protected_dispatch"
+                ]["envelope"]
+                self.assertEqual(expected, execution["reasoning_tier"])
+                self.assertEqual(expected, execution["required_reasoning_tier"])
+                self.assertEqual(expected, context["reasoning_tier"])
+                self.assertEqual(expected, context["required_reasoning_tier"])
+                self.assertEqual("promoted", context["start_profile"])
+
+        guide = self.root / GUIDE_PATH
+        text = guide.read_text(encoding="utf-8")
+        guide.write_text(
+            text.replace(
+                "**Reasoning tier:** standard", "**Reasoning tier:** economy"
+            ).replace("**Reasoning tier:** high", "**Reasoning tier:** economy"),
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "--quiet", "--message", "economy guide tiers")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        self.commit_report_cards(("IMPL-1",))
+        self.log.unlink(missing_ok=True)
+        code, result, err = self.launch_verify()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        execution = json.loads((self.out / "inventory.json").read_text())[
+            "execution_context"
+        ]
+        self.assertEqual("standard", execution["reasoning_tier"])
+        self.assertEqual("promoted", execution["start_profile"])
+
+    def test_launch_verify_refuses_a_missing_attempted_card_tier(self) -> None:
+        guide = self.root / GUIDE_PATH
+        text = guide.read_text(encoding="utf-8")
+        first = text.index("### IMPL-1:")
+        second = text.index("### IMPL-2:")
+        block = text[first:second].replace("**Reasoning tier:** standard\n", "", 1)
+        guide.write_text(text[:first] + block + text[second:], encoding="utf-8")
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "--quiet", "--message", "remove attempted tier")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        code, _result, err = self.launch_verify()
+        self.assertEqual(2, code)
+        self.assertIn("IMPL-1 needs exactly one reasoning tier", err)
+
+    def test_judgment_tier_fields_refuse_unknown_cards_and_invalid_tiers(self) -> None:
+        guide = (
+            "### IMPL-1: valid\n\n**Reasoning tier:** standard\n\n"
+            "### IMPL-2: invalid\n\n**Reasoning tier:** unlisted\n"
+        )
+        with self.assertRaisesRegex(subject.WaveDriverError, "unknown card IMPL-9"):
+            subject.judgment_tier_fields(guide, ("IMPL-9",))
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "IMPL-2 has invalid reasoning tier"
+        ):
+            subject.judgment_tier_fields(guide, ("IMPL-2",))
 
     def test_launch_verify_stops_at_the_first_failing_step_and_names_it(self) -> None:
         os.environ["WAVE_DRIVER_STUB_EXIT_LAUNCH_PRECONDITIONS"] = "1"
@@ -5252,10 +5355,11 @@ class LaunchVerifyTests(StubToolkitFixture):
             },
             "environment": dict.fromkeys(FULL_GATE_ENVIRONMENT),
         }
-        (self.root / self.REPORT).write_text(
-            f"# report\n\n## Full-gate runs\n\n```json\n{json.dumps(record, indent=1)}\n```\n",
-            encoding="utf-8",
-        )
+        self.write_report_cards(("IMPL-1",))
+        with (self.root / self.REPORT).open("a", encoding="utf-8") as stream:
+            stream.write(
+                f"\n## Full-gate runs\n\n```json\n{json.dumps(record, indent=1)}\n```\n"
+            )
         git(self.root, "commit", "--quiet", "--all", "--message", "full-gate run")
         self.head = git(self.root, "rev-parse", "HEAD")
 

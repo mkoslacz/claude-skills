@@ -3427,6 +3427,35 @@ def _publish_text_artifact(path: Path, text: str) -> None:
             Path(temporary).unlink(missing_ok=True)
 
 
+def judgment_tier_fields(guide_text: str, cards: Sequence[str]) -> dict[str, str]:
+    """Resolve the strongest guide tier among the cards a report actually attempted."""
+
+    from tools.round_evidence import card_sections
+
+    sections = card_sections(guide_text)
+    selected = [tier.normalise_card(card) for card in cards]
+    if not selected:
+        raise WaveDriverError("WAVE_DRIVER_JUDGMENT: no attempted cards")
+    tiers: list[str] = []
+    for card in selected:
+        body = sections.get(card)
+        if body is None:
+            raise WaveDriverError(f"WAVE_DRIVER_JUDGMENT: unknown card {card}")
+        matches = re.findall(r"(?m)^\*\*Reasoning tier:\*\*\s*(\S+)\s*$", body)
+        if len(matches) != 1:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_JUDGMENT: {card} needs exactly one reasoning tier"
+            )
+        value = matches[0]
+        if value not in tier.TIER_WORDS:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_JUDGMENT: {card} has invalid reasoning tier {value!r}"
+            )
+        tiers.append("standard" if value == "economy" else value)
+    strongest = max(tiers, key=tier.TIER_WORDS.index)
+    return {"reasoning_tier": strongest, "required_reasoning_tier": strongest}
+
+
 def _launch_declaration(run_dir: Path, wave: int) -> dict[str, Any]:
     launch_input = run_dir / LAUNCH_INPUT_NAME
     try:
@@ -4568,6 +4597,22 @@ def launch_verify(
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
     guide_text = _git(root, "show", f"{inputs.head}:{inputs.guide}")
+    report_text = _git(root, "show", f"{inputs.head}:{inputs.report}")
+    from tools import report_preflight
+
+    report_artifact, _ = report_preflight._guard()._artifact_from_text(
+        inputs.report, report_text
+    )
+    attempted_refs = report_preflight._guard().effective_attempted_cards(
+        report_artifact, committed=True
+    )
+    attempted_cards = sorted(ref.rsplit("#", 1)[-1] for ref in attempted_refs)
+    judgment_fields = judgment_tier_fields(guide_text, attempted_cards)
+    sources = [
+        inputs.guide,
+        inputs.report,
+        *guide_source_paths(guide_text, exclude=(inputs.guide, inputs.report)),
+    ]
 
     cards = ",".join(inputs.cards or tuple(card_sections(guide_text)))
     paths = {
@@ -4759,6 +4804,23 @@ def launch_verify(
             paths["inventory"].write_text(
                 json.dumps(
                     {
+                        "execution_context": {
+                            "execution_runtime": "claude-code",
+                            "start_profile": "promoted",
+                            **judgment_fields,
+                            "before_verifier": str(paths["before-verifier"]),
+                            "protected_dispatch": {
+                                "root": str(root),
+                                "expected_base": inputs.head,
+                                "source_paths": sources,
+                                "envelope": {
+                                    "start_profile": "promoted",
+                                    **judgment_fields,
+                                    "model": canonical,
+                                    "effort": inputs.effort,
+                                },
+                            },
+                        },
                         "launch_calls": [
                             {
                                 "id": "workflow-agent",
@@ -4786,7 +4848,7 @@ def launch_verify(
                                 "parameters": {"model": canonical},
                                 "proves": ["accepted_model", "no_history_run_id"],
                             },
-                        ]
+                        ],
                     },
                     indent=1,
                 )
@@ -4884,6 +4946,8 @@ def launch_verify(
                 "resolved_model": resolved["model"],
                 "run_nonce": inputs.run_nonce,
                 "task_class": "independent verification",
+                "start_profile": "promoted",
+                **judgment_fields,
                 "verdict_owner": f"verdict:{inputs.run_nonce}",
                 "verifier_scratch": str(scratch),
                 "workspace_mode": "dedicated clean checkout, read-only for the verifier; drafts and logs under verifier_scratch",
@@ -4902,11 +4966,6 @@ def launch_verify(
                     "path": str(paths["gate-environment"]),
                     "sha256": hashlib.sha256(gate_environment).hexdigest(),
                 }
-            sources = [
-                inputs.guide,
-                inputs.report,
-                *guide_source_paths(guide_text, exclude=(inputs.guide, inputs.report)),
-            ]
             paths["launch-context"].write_text(
                 json.dumps(
                     {
