@@ -75,7 +75,7 @@ def synthetic_writer_call(
         "worktree": str(worktree),
         "arguments": {
             "model": "claude-sonnet-5-5",
-            "effort": "xhigh",
+            "effort": "high",
             "cwd": str(worktree),
             "prompt": wave_driver.brief_instruction(
                 str(brief.resolve()), hashlib.sha256(brief.read_bytes()).hexdigest()
