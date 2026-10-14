@@ -6246,3 +6246,320 @@ class IgnoredWorktreeBytesTests(GitFixture):
         nested = self.root / "vendor" / "nested-worktree"
         git(self.root, "worktree", "add", "--quiet", "--detach", str(nested), self.base)
         self.assertEqual(10, subject._ignored_bytes(self.root))
+
+
+class DelegatedAndSiblingCloseTests(StubToolkitFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.run_dir = self.records_root / "run-1"
+
+    def load_launch(self, run_id: str = "run-1") -> dict[str, Any]:
+        path = self.records_root / run_id / "launch-input.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def save_launch(self, run_id: str, launch: dict[str, Any]) -> None:
+        path = self.records_root / run_id / "launch-input.json"
+        path.write_text(json.dumps(launch, indent=2) + "\n", encoding="utf-8")
+
+    def delegated_receipts(
+        self,
+        commits: dict[str, list[str]],
+        refusals: tuple[dict[str, Any], ...] = (),
+    ) -> Any:
+        from tools.workflow_codex import CloseReceipts
+
+        result = CloseReceipts()
+        result.extend(
+            {
+                "workstream": agent,
+                "commits": [{"commit": commit, "card": "IMPL-1"} for commit in heads],
+            }
+            for agent, heads in commits.items()
+        )
+        result.refusals.extend(refusals)
+        return result
+
+    def admissions(self, by_run: dict[str, Any]) -> Any:
+        from tools.workflow_codex import CloseReceipts
+
+        def admitted(launch: dict[str, Any]) -> Any:
+            delegated = [
+                agent
+                for agent in launch.get("agents", [])
+                if agent.get("workflow_executor")
+            ]
+            if not delegated:
+                return CloseReceipts()
+            run_id = Path(delegated[0]["record"]).parents[1].name
+            return by_run[run_id]
+
+        return patch("tools.workflow_codex.close_receipts", side_effect=admitted)
+
+    def commit_in_worktree(
+        self, worktree: Path, path: str, contents: str, message: str
+    ) -> str:
+        target = worktree / path
+        target.write_text(contents, encoding="utf-8")
+        git(worktree, "add", "--", path)
+        git(worktree, "commit", "--quiet", "--message", message)
+        return git(worktree, "rev-parse", "HEAD")
+
+    def delegate_agent(
+        self, launch: dict[str, Any], agent_name: str, run_id: str = "run-1"
+    ) -> dict[str, Any]:
+        agent = next(row for row in launch["agents"] if row["name"] == agent_name)
+        run_dir = self.records_root / run_id
+        agent["workflow_executor"] = str(run_dir / f"codex-{agent_name}.launch.json")
+        agent["record"] = str(run_dir / "records" / f"{agent_name}.jsonl")
+        Path(agent["workflow_executor"]).write_text(
+            json.dumps({"worktree": agent["worktree"]}), encoding="utf-8"
+        )
+        return agent
+
+    def close_inputs(self, **changes: Any) -> Any:
+        skip = tuple(
+            f"{name}=fixture omits {name}"
+            for name in subject.CLOSE_STEPS
+            if name != "integrate"
+        )
+        return subject.CloseInputs(skip_declarations=skip, **changes)
+
+    def test_close_integrates_delegated_head_once_after_declared_writers(self) -> None:
+        launch = self.load_launch()
+        agent = self.delegate_agent(launch, "Agent 1")
+        delegated = Path(agent["worktree"])
+        first = self.commit_in_worktree(
+            delegated, "src/a.py", "first\n", "first delegated"
+        )
+        last = self.commit_in_worktree(
+            delegated, "src/c.py", "last\n", "last delegated"
+        )
+        self.save_launch("run-1", launch)
+        native = self.commit_in_worktree(
+            self.run_dir / "worktrees" / "B", "src/b.py", "native\n", "native writer"
+        )
+        receipts = self.delegated_receipts({"Agent 1": [first, last]})
+
+        with self.admissions({"run-1": receipts}):
+            result = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=self.close_inputs(writers=(native, last)),
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual("ok", result["status"], result)
+        integrate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        parsed = round_close._parser().parse_args(integrate)
+        self.assertEqual([native, first, last], parsed.writers)
+        self.assertEqual(len(parsed.writers), len(set(parsed.writers)))
+
+    def test_close_without_a_writer_integrates_every_admitted_commit(self) -> None:
+        launch = self.load_launch()
+        agent = self.delegate_agent(launch, "Agent 1")
+        worktree = Path(agent["worktree"])
+        first = self.commit_in_worktree(worktree, "src/a.py", "first\n", "first")
+        last = self.commit_in_worktree(worktree, "src/c.py", "last\n", "last")
+        self.save_launch("run-1", launch)
+
+        with self.admissions(
+            {"run-1": self.delegated_receipts({"Agent 1": [first, last]})}
+        ):
+            result = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=self.close_inputs(),
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual("ok", result["status"], result)
+        integrate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        parsed = round_close._parser().parse_args(integrate)
+        self.assertEqual([first, last], parsed.writers)
+
+    def test_close_persists_partial_admission_and_integrates_only_accepted_receipts(
+        self,
+    ) -> None:
+        launch = self.load_launch()
+        accepted = self.delegate_agent(launch, "Agent 1")
+        self.delegate_agent(launch, "Agent 2")
+        first = self.commit_in_worktree(
+            Path(accepted["worktree"]), "src/a.py", "accepted\n", "accepted"
+        )
+        self.save_launch("run-1", launch)
+        receipts = self.delegated_receipts(
+            {"Agent 1": [first]},
+            (
+                {
+                    "workstream": "Agent 2",
+                    "cards": ["IMPL-2"],
+                    "reason": "fixture refusal",
+                },
+            ),
+        )
+
+        with self.admissions({"run-1": receipts}):
+            result = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=self.close_inputs(),
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual("ok", result["status"], result)
+        saved = json.loads((self.run_dir / "close.json").read_text(encoding="utf-8"))
+        self.assertEqual("partial", saved["partial_result"]["status"])
+        self.assertEqual(
+            "fixture refusal", saved["partial_result"]["refusals"][0]["reason"]
+        )
+        integrate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        self.assertEqual([first], round_close._parser().parse_args(integrate).writers)
+
+    def test_all_refused_delegated_workstreams_stop_before_integration(self) -> None:
+        launch = self.load_launch()
+        self.delegate_agent(launch, "Agent 1")
+        self.save_launch("run-1", launch)
+        refusals = self.delegated_receipts(
+            {}, ({"workstream": "Agent 1", "cards": ["IMPL-1"], "reason": "refused"},)
+        )
+
+        with (
+            self.admissions({"run-1": refusals}),
+            self.assertRaisesRegex(ValueError, "DELEGATED_CLOSE_REFUSED"),
+        ):
+            subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=self.close_inputs(),
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual([], self.calls())
+
+    def test_delegated_close_round_captures_codex_record_and_rejects_dirty_worktree(
+        self,
+    ) -> None:
+        launch = self.load_launch()
+        launch["agents"] = [
+            next(row for row in launch["agents"] if row["name"] == "Agent 2")
+        ]
+        launch["cards"] = ["IMPL-2"]
+        agent = self.delegate_agent(launch, "Agent 2")
+        worktree = Path(agent["worktree"])
+        committed = self.commit_in_worktree(
+            worktree, "src/b.py", "delegated\n", "delegated"
+        )
+        agent.pop("worktree")
+        calls = json.loads(Path(launch["calls"]).read_text(encoding="utf-8"))
+        calls = [call for call in calls if call["agent"] == "Agent 2"]
+        calls[0].update(
+            workflow_executor=agent["workflow_executor"],
+            worktree=str(worktree),
+            record=agent["record"],
+        )
+        Path(launch["calls"]).write_text(json.dumps(calls), encoding="utf-8")
+        self.save_launch("run-1", launch)
+        agent_receipt = self.delegated_receipts({"Agent 2": [committed]})
+        install = self.root / "install.sh"
+        install.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        install.chmod(0o755)
+
+        with (
+            self.admissions({"run-1": agent_receipt}),
+            patch.object(subject, "CLOSE_ROUND_FINAL_STEPS", ()),
+        ):
+            result = subject.close_round(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=subject.CloseInputs(
+                    retest=("true",),
+                    final=True,
+                    skip_declarations=(
+                        "retain=fixture has no Workflow",
+                        "commit=fixture has no final message file",
+                    ),
+                ),
+                workflow_dir=None,
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual(
+            ["retain", "capture-agent-2", "close"],
+            subject.close_round_plan(launch, False),
+        )
+        self.assertEqual("ok", result["status"], result)
+        capture = self.run_dir / "close-round" / "capture-agent-2.json"
+        capture_argv = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][0] == "capture"
+        )
+        self.assertEqual("codex", capture_argv[capture_argv.index("--runtime") + 1])
+        self.assertEqual(
+            agent["record"], capture_argv[capture_argv.index("--record") + 1]
+        )
+        collect = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][0] == "collect"
+        )
+        self.assertIn(str(capture), collect)
+        self.assertIn(str(capture), result["next_command"])
+
+        dirty = self.run_dir / "worktrees" / "C"
+        git(self.root, "worktree", "add", "--quiet", "--detach", str(dirty), self.base)
+        launch["agents"] = [agent]
+        agent["worktree"] = str(dirty)
+        agent["workflow_executor"] = str(self.run_dir / "codex-dirty.launch.json")
+        agent["record"] = str(self.run_dir / "records" / "dirty.jsonl")
+        dirty_file = dirty / "src" / "b.py"
+        dirty_file.write_text("dirty\n", encoding="utf-8")
+        self.save_launch("run-1", launch)
+        Path(agent["workflow_executor"]).write_text(
+            json.dumps({"worktree": str(dirty)}), encoding="utf-8"
+        )
+        calls[0].update(
+            workflow_executor=agent["workflow_executor"],
+            worktree=agent["worktree"],
+            record=agent["record"],
+        )
+        Path(launch["calls"]).write_text(json.dumps(calls), encoding="utf-8")
+        self.log.unlink(missing_ok=True)
+
+        refused = subject.close_round(
+            root=self.root,
+            records_root=self.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=subject.CloseInputs(
+                skip_declarations=("retain=fixture has no Workflow",),
+            ),
+            workflow_dir=None,
+            toolkit=self.toolkit,
+        )
+        self.assertEqual(
+            ("failed", "capture-agent-2"), (refused["status"], refused["failed_step"])
+        )
+        self.assertIn("WAVE_DRIVER_COMMIT", refused["steps"][-1]["detail"])

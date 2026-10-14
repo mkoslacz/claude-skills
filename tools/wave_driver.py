@@ -2727,6 +2727,21 @@ def close(
     except WaveDriverError:
         guide_text = ""
     blocked = no_writer_commit(declared, inputs.captures, guide_text)
+    delegated_writers = [
+        str(commit["commit"])
+        for receipt in delegated_receipts
+        for commit in receipt.get("commits", [])
+        if isinstance(commit, Mapping) and isinstance(commit.get("commit"), str)
+    ]
+    delegated_set = set(delegated_writers)
+    writers = list(
+        dict.fromkeys(
+            (
+                *(writer for writer in inputs.writers if writer not in delegated_set),
+                *delegated_writers,
+            )
+        )
+    )
     if blocked:
         steps.append(
             StepResult(
@@ -2874,8 +2889,13 @@ def close(
                 skip_reason=skips[name],
             )
         elif name == "integrate":
-            if not inputs.writers:
-                step = deferred(name, "no --writer declared")
+            if not writers:
+                step = deferred(
+                    name,
+                    "no --writer declared and no delegated commit admitted"
+                    if not inputs.writers
+                    else "no delegated commit admitted",
+                )
             else:
                 arguments = [
                     "integrate",
@@ -2888,7 +2908,7 @@ def close(
                     "--capture-output",
                     str(integration_capture),
                 ]
-                for writer in inputs.writers:
+                for writer in writers:
                     arguments += ["--writer", writer]
                 if inputs.message_file is not None:
                     arguments += ["--message-file", str(inputs.message_file)]
@@ -3243,6 +3263,24 @@ def _launch_declaration(run_dir: Path, wave: int) -> dict[str, Any]:
     return dict(declared)
 
 
+def _delegated_worktree(agent: Mapping[str, Any]) -> Path:
+    """Read a delegated writer's worktree from its executor spec."""
+
+    spec_path = Path(str(agent.get("workflow_executor", "")))
+    try:
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_DELEGATED_SPEC: {spec_path}: {error}"
+        ) from error
+    worktree = spec.get("worktree") if isinstance(spec, Mapping) else None
+    if not isinstance(worktree, str) or not worktree:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_DELEGATED_SPEC: {spec_path} has no worktree"
+        )
+    return Path(worktree)
+
+
 class StepLog:
     """Runs a command's steps in order and keeps each step's argv, exit status and output."""
 
@@ -3337,16 +3375,46 @@ def _slug(agent: Mapping[str, Any]) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(agent["name"]).lower()).strip("-")
 
 
-def close_round_plan(declared: Mapping[str, Any], final: bool) -> list[str]:
-    """The ordered step names `close-round` runs for this run's launch input."""
+def _close_round_step_rows(
+    run_id: str,
+    declared: Mapping[str, Any],
+    sibling_runs: Sequence[tuple[str, Mapping[str, Any]]],
+) -> list[tuple[str, str, str, Mapping[str, Any] | None]]:
+    runs = [(run_id, declared), *sibling_runs]
+    rows: list[tuple[str, str, str, Mapping[str, Any] | None]] = [
+        ("retain", "retain", run_id, None)
+    ]
+    for owner_run, owner_declared in runs:
+        run_slug = _slug({"name": owner_run})
+        for agent in local_writers(owner_declared):
+            agent_slug = _slug(agent)
+            suffix = agent_slug if owner_run == run_id else f"{run_slug}-{agent_slug}"
+            rows.extend(
+                (f"{kind}-{suffix}", kind, owner_run, agent)
+                for kind in ("precommit", "stage", "commit", "capture")
+            )
+    for owner_run, owner_declared in runs:
+        run_slug = _slug({"name": owner_run})
+        for agent in owner_declared.get("agents") or ():
+            if not isinstance(agent, Mapping) or not agent.get("workflow_executor"):
+                continue
+            agent_slug = _slug(agent)
+            suffix = agent_slug if owner_run == run_id else f"{run_slug}-{agent_slug}"
+            rows.append((f"capture-{suffix}", "delegated-capture", owner_run, agent))
+    rows.append(("close", "close", run_id, None))
+    return rows
 
-    names = ["retain"]
-    for agent in local_writers(declared):
-        slug = _slug(agent)
-        names += [
-            f"{kind}-{slug}" for kind in ("precommit", "stage", "commit", "capture")
-        ]
-    names.append("close")
+
+def close_round_plan(
+    declared: Mapping[str, Any],
+    final: bool,
+    sibling_runs: Sequence[tuple[str, Mapping[str, Any]]] = (),
+    *,
+    run_id: str = "run",
+) -> list[str]:
+    """The ordered step names `close-round` runs for the supplied launch inputs."""
+
+    names = [row[0] for row in _close_round_step_rows(run_id, declared, sibling_runs)]
     return [*names, *CLOSE_ROUND_FINAL_STEPS] if final else names
 
 
@@ -3384,11 +3452,21 @@ def close_round(
         raise WaveDriverError(str(error)) from error
     run_dir = records_root / run_id
     declared = _launch_declaration(run_dir, wave)
+    plan_rows = _close_round_step_rows(run_id, declared, ())
     base, guide = str(declared["base"]), str(declared["guide"])
     log = StepLog(run_dir / CLOSE_ROUND_DIRNAME)
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
-    writers = {_slug(agent): agent for agent in local_writers(declared)}
+    writer_steps = {
+        name: (kind, owner_run, agent)
+        for name, kind, owner_run, agent in plan_rows
+        if kind in {"precommit", "stage", "commit", "capture"}
+    }
+    delegated_steps = {
+        name: (owner_run, agent)
+        for name, kind, owner_run, agent in plan_rows
+        if kind == "delegated-capture"
+    }
     precommit: dict[str, dict[str, Any]] = {}
     captures: list[Path] = []
     heads: list[str] = []
@@ -3568,10 +3646,14 @@ def close_round(
                 StepResult(name, "ok", 0, f"{len(rows)} reading(s) in {readings_file}"),
                 "\n".join(transcript) + "\n",
             )
-        else:
-            kind, _, slug = name.partition("-")
-            agent, before = writers[slug], precommit.get(slug)
+        elif name in writer_steps:
+            kind, owner_run, agent = writer_steps[name]
+            assert agent is not None
+            slug = name.removeprefix(f"{kind}-")
+            key = f"{owner_run}:{_slug(agent)}"
+            before = precommit.get(key)
             worktree = Path(str(agent["worktree"]))
+            artifact = log.directory / f"capture-{slug}.json"
             paths = sorted(before["produced_entries"]) if before else []
             if kind in {"precommit", "capture"}:
                 argv = [
@@ -3588,18 +3670,18 @@ def close_round(
                 ]
                 if agent.get("record"):
                     argv += ["--record", str(agent["record"])]
-                artifact = log.directory / (
-                    f"capture-{slug}-precommit.json"
+                output = (
+                    log.directory / f"capture-{slug}-precommit.json"
                     if kind == "precommit"
-                    else f"capture-{slug}.json"
+                    else artifact
                 )
                 step, payload = log.command(
-                    name, argv, cwd=root, artifact=artifact, parse=True
+                    name, argv, cwd=root, artifact=output, parse=True
                 )
                 if step.status != "ok":
                     return
                 if kind == "precommit":
-                    precommit[slug] = payload
+                    precommit[key] = payload
                     return
                 captures.append(artifact)
                 if payload.get("committed"):
@@ -3641,8 +3723,42 @@ def close_round(
                     cwd=worktree,
                     artifact=log.directory / f"commit-{slug}.json",
                 )
+        elif name in delegated_steps:
+            owner_run, agent = delegated_steps[name]
+            assert agent is not None
+            slug = name.removeprefix("capture-")
+            worktree = _delegated_worktree(agent)
+            artifact = log.directory / f"capture-{slug}.json"
+            argv = [
+                *evidence,
+                "capture",
+                "--root",
+                str(worktree),
+                "--expected-base",
+                base,
+                "--agent",
+                str(agent["name"]),
+                "--runtime",
+                "codex",
+                "--record",
+                str(agent["record"]),
+            ]
+            step, payload = log.command(
+                name, argv, cwd=root, artifact=artifact, parse=True
+            )
+            if step.status != "ok":
+                return
+            captures.append(artifact)
+            if payload.get("produced_entries") and not payload.get("committed"):
+                log.reject(
+                    step,
+                    f"WAVE_DRIVER_COMMIT: {agent['name']} produced uncommitted paths; close-round never commits delegated bytes",
+                )
 
-    for name in close_round_plan(declared, inputs.final):
+    step_names = [row[0] for row in plan_rows]
+    if inputs.final:
+        step_names.extend(CLOSE_ROUND_FINAL_STEPS)
+    for name in step_names:
         if log.stopped():
             break
         try:
