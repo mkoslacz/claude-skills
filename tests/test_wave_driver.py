@@ -6362,6 +6362,61 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         )
         return subject.CloseInputs(skip_declarations=skip, **changes)
 
+    def add_sibling_run(
+        self,
+        run_id: str,
+        *,
+        agent_name: str,
+        card: str,
+        worktree_name: str,
+        commits: tuple[tuple[str, str], ...] = (),
+    ) -> tuple[dict[str, Any], list[str]]:
+        run_dir = self.records_root / run_id
+        (run_dir / "records").mkdir(parents=True)
+        worktree = run_dir / "worktrees" / worktree_name
+        worktree.parent.mkdir(parents=True)
+        git(
+            self.root,
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            str(worktree),
+            self.base,
+        )
+        heads = [
+            self.commit_in_worktree(
+                worktree, path, contents, f"{card} delegated {index}"
+            )
+            for index, (path, contents) in enumerate(commits, start=1)
+        ]
+        spec = run_dir / f"codex-{worktree_name}.launch.json"
+        spec.write_text(json.dumps({"worktree": str(worktree)}), encoding="utf-8")
+        record = run_dir / "records" / f"{worktree_name}.jsonl"
+        tier_resolution = run_dir / "tier-resolution.json"
+        tier_resolution.write_text("{}\n", encoding="utf-8")
+        calls = run_dir / "calls.json"
+        agent = {
+            "name": agent_name,
+            "agent": agent_name,
+            "cards": [card],
+            "worktree": str(worktree),
+            "workflow_executor": str(spec),
+            "record": str(record),
+        }
+        calls.write_text(json.dumps([agent]), encoding="utf-8")
+        launch = {
+            "guide": GUIDE_PATH,
+            "wave": 1,
+            "base": self.base,
+            "cards": [card],
+            "agents": [agent],
+            "calls": str(calls),
+            "tier_resolution": str(tier_resolution),
+        }
+        self.save_launch(run_id, launch)
+        return launch, heads
+
     def test_close_integrates_delegated_head_once_after_declared_writers(self) -> None:
         launch = self.load_launch()
         agent = self.delegate_agent(launch, "Agent 1")
@@ -6858,3 +6913,183 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         self.assertEqual(
             2, len(list(self.run_dir.glob("capture-integration.superseded-*.json")))
         )
+
+    def test_close_with_sibling_runs_unions_cards_honours_and_reclaims_both_runs(
+        self,
+    ) -> None:
+        main = self.load_launch()
+        main_agent = next(row for row in main["agents"] if row["name"] == "Agent 1")
+        main["agents"] = [main_agent]
+        main["cards"] = ["IMPL-1"]
+        self.save_launch("run-1", main)
+        main_calls = json.loads(Path(main["calls"]).read_text(encoding="utf-8"))
+        Path(main["calls"]).write_text(
+            json.dumps([row for row in main_calls if row["agent"] == "Agent 1"]),
+            encoding="utf-8",
+        )
+        main_worktree = Path(main_agent["worktree"])
+        (main_worktree / "src" / "a.py").write_text(
+            "native sibling test\n", encoding="utf-8"
+        )
+        sibling, delegated = self.add_sibling_run(
+            "run-2",
+            agent_name="Agent 2",
+            card="IMPL-2",
+            worktree_name="B",
+            commits=(("src/b.py", "delegated sibling\n"),),
+        )
+        receipt = self.delegated_receipts({"Agent 2": delegated})
+        tool = self.toolkit / "tools" / "round_close.py"
+        tool.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, pathlib, subprocess, sys\n"
+            "log = pathlib.Path(os.environ['WAVE_DRIVER_STUB_LOG'])\n"
+            "rows = json.loads(log.read_text()) if log.exists() else []\n"
+            "argv = sys.argv[1:]\n"
+            "rows.append({'tool': pathlib.Path(__file__).name, 'argv': argv})\n"
+            "log.write_text(json.dumps(rows))\n"
+            "root = pathlib.Path(argv[argv.index('--root') + 1])\n"
+            "base = argv[argv.index('--base') + 1]\n"
+            "writers = [argv[i + 1] for i, item in enumerate(argv[:-1]) if item == '--writer']\n"
+            "status = subprocess.run(['git', '-C', str(root), 'status', '--porcelain'], capture_output=True, text=True).stdout\n"
+            "if status:\n"
+            " print('DIRTY ROOT ' + repr(status), file=sys.stderr)\n"
+            " raise SystemExit(9)\n"
+            "for writer in writers:\n"
+            " done = subprocess.run(['git', '-C', str(root), 'cherry-pick', writer], capture_output=True, text=True)\n"
+            " if done.returncode:\n"
+            "  print(repr((done.stdout, done.stderr)), file=sys.stderr)\n"
+            "  raise SystemExit(done.returncode)\n"
+            "head = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()\n"
+            "capture = pathlib.Path(argv[argv.index('--capture-output') + 1])\n"
+            "capture.write_text(json.dumps({'expected_base': base, 'observed_head': head, 'committed': True}))\n"
+            "print(json.dumps({'head': head, 'writers': writers}))\n",
+            encoding="utf-8",
+        )
+        native_head = self.commit_in_worktree(
+            main_worktree, "src/a.py", "native sibling test\n", "native"
+        )
+        # `prepare` leaves its reserved fixture ledger row staged in the primary checkout.
+        git(self.root, "commit", "--quiet", "--message", "fixture reservation")
+
+        with self.admissions({"run-1": self.delegated_receipts({}), "run-2": receipt}):
+            result = subject.close_round(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=subject.CloseInputs(
+                    retest=("true",),
+                    sibling_runs=("run-2",),
+                    skip_declarations=("retain=fixture has no Workflow",),
+                ),
+                workflow_dir=None,
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual("ok", result["status"], result)
+        planned = subject.close_round_plan(
+            main, False, [("run-2", sibling)], run_id="run-1"
+        )
+        self.assertIn("capture-run-2-agent-2", planned)
+        integrate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        self.assertEqual(
+            [native_head, *delegated],
+            round_close._parser().parse_args(integrate).writers,
+        )
+        capture = self.run_dir / "close-round" / "capture-run-2-agent-2.json"
+        capture_argv = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py"
+            and call["argv"][0] == "capture"
+            and call["argv"][call["argv"].index("--agent") + 1] == "Agent 2"
+        )
+        self.assertEqual("codex", capture_argv[capture_argv.index("--runtime") + 1])
+        self.assertEqual(
+            sibling["agents"][0]["record"],
+            capture_argv[capture_argv.index("--record") + 1],
+        )
+        collect = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][0] == "collect"
+        )
+        self.assertEqual("IMPL-1,IMPL-2", collect[collect.index("--cards") + 1])
+        self.assertIn(
+            str(self.run_dir / "close-round" / "capture-agent-1.json"), collect
+        )
+        self.assertIn(str(capture), collect)
+        self.assertTrue((self.run_dir / "collect.json").is_file())
+        self.assertFalse((self.records_root / "run-2" / "collect.json").exists())
+        self.assertTrue((self.records_root / "run-2" / "close.json").is_file())
+        honourings = [
+            tier_honouring._parser().parse_args(call["argv"])
+            for call in self.calls()
+            if call["tool"] == "tier_honouring.py"
+        ]
+        self.assertEqual(2, len(honourings))
+        self.assertEqual(
+            [
+                (Path(main["tier_resolution"]), self.run_dir / "records", ["IMPL-1"]),
+                (
+                    Path(sibling["tier_resolution"]),
+                    self.records_root / "run-2" / "records",
+                    ["IMPL-2"],
+                ),
+            ],
+            [
+                (
+                    row.resolution,
+                    row.records,
+                    row.cards.split(",") if row.cards else [],
+                )
+                for row in honourings
+            ],
+        )
+        self.assertFalse(main_worktree.exists())
+        self.assertFalse(Path(sibling["agents"][0]["worktree"]).exists())
+        handover = (self.run_dir / "close-round" / "handover.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("retain run-2", handover)
+
+    def test_sibling_base_and_agent_conflicts_refuse_before_any_step(self) -> None:
+        launch = self.load_launch()
+        self.add_sibling_run(
+            "run-2", agent_name="Agent 3", card="IMPL-2", worktree_name="C"
+        )
+        sibling_path = self.records_root / "run-2" / "launch-input.json"
+        sibling = json.loads(sibling_path.read_text(encoding="utf-8"))
+        for mismatch, expected in (
+            ("base", "WAVE_DRIVER_SIBLING_RUN"),
+            ("agent", "WAVE_DRIVER_SIBLING_RUN"),
+        ):
+            with self.subTest(mismatch=mismatch):
+                if mismatch == "base":
+                    sibling["base"] = "0" * 40
+                else:
+                    sibling["base"] = launch["base"]
+                    sibling["agents"][0]["name"] = "Agent 1"
+                sibling_path.write_text(json.dumps(sibling), encoding="utf-8")
+                code, out, err = drive(
+                    "close-round",
+                    "1",
+                    "run-1",
+                    "--root",
+                    str(self.root),
+                    "--records-root",
+                    str(self.records_root),
+                    "--toolkit",
+                    str(self.toolkit),
+                    "--with-run",
+                    "run-2",
+                )
+                self.assertEqual((2, ""), (code, out))
+                self.assertIn(expected, err)
+                self.assertEqual([], self.calls())
+                self.assertFalse((self.run_dir / "close-round" / "steps.json").exists())

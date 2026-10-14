@@ -2590,6 +2590,7 @@ class CloseInputs:
     closed_by: tuple[str, ...] = ()
     integration_paths: tuple[str, ...] = ()
     integration_repairs: tuple[str, ...] = ()
+    sibling_runs: tuple[str, ...] = ()
 
 
 def integration_flags(paths: Sequence[str], repairs: Sequence[str]) -> list[str]:
@@ -2707,23 +2708,35 @@ def close(
         raise WaveDriverError(str(error)) from error
 
     run_dir = records_root / run_id
-    launch_input = run_dir / LAUNCH_INPUT_NAME
-    try:
-        declared = json.loads(launch_input.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise WaveDriverError(f"WAVE_DRIVER_RUN: {launch_input}: {error}") from error
-    if declared.get("wave") != wave:
-        raise WaveDriverError(
-            f"WAVE_DRIVER_RUN: {run_id} declares wave {declared.get('wave')}, not {wave}"
+    declared = _launch_declaration(run_dir, wave)
+    runs = _validate_sibling_runs(
+        records_root, run_id, wave, declared, inputs.sibling_runs
+    )
+    receipts_by_run: dict[str, Any] = {}
+    admission_error: ValueError | None = None
+    delegated_present = False
+    for sibling_id, sibling_declared in runs:
+        delegated_present |= any(
+            isinstance(agent, Mapping) and agent.get("workflow_executor")
+            for agent in sibling_declared.get("agents") or ()
         )
-    delegated_receipts, admission_error = _admit_delegated_run(run_dir, declared)
-    if admission_error is not None and not len(delegated_receipts):
+        receipts, error = _admit_delegated_run(
+            records_root / sibling_id, sibling_declared
+        )
+        receipts_by_run[sibling_id] = receipts
+        if error is not None and admission_error is None:
+            admission_error = error
+    if delegated_present and not any(
+        len(receipts) for receipts in receipts_by_run.values()
+    ):
+        assert admission_error is not None
         raise admission_error
+    delegated_receipts = receipts_by_run[run_id]
     base = str(declared["base"])
     guide = str(declared["guide"])
-    worktrees = run_dir / "worktrees"
     records = inputs.records or run_dir / RECORDS_DIRNAME
-    cards = round_cards(inputs.cards, declared)
+    guide_text = _git(root, "show", f"{base}:{guide}")
+    cards = _combined_round_cards(inputs.cards, runs)
     verification = declared.get("verification")
     measurement_repairs = declared.get("measurement_repairs")
     attempt_context = declared.get("attempt_context")
@@ -2737,14 +2750,18 @@ def close(
     integration_head: str | None = None
     collected = False
     reclamation: dict[str, Any] | None = None
-    try:
-        guide_text = _git(root, "show", f"{base}:{guide}")
-    except WaveDriverError:
-        guide_text = ""
-    blocked = no_writer_commit(declared, inputs.captures, guide_text)
+    all_agents = [
+        agent
+        for _sibling_id, sibling_declared in runs
+        for agent in sibling_declared.get("agents") or ()
+        if isinstance(agent, Mapping)
+    ]
+    combined_declared = {**declared, "agents": all_agents}
+    blocked = no_writer_commit(combined_declared, inputs.captures, guide_text)
     delegated_writers = [
         str(commit["commit"])
-        for receipt in delegated_receipts
+        for sibling_id, _sibling_declared in runs
+        for receipt in receipts_by_run[sibling_id]
         for commit in receipt.get("commits", [])
         if isinstance(commit, Mapping) and isinstance(commit.get("commit"), str)
     ]
@@ -2985,23 +3002,53 @@ def close(
             if integration_head is None:
                 step = deferred(name, "integration did not run, so nothing is proven")
             else:
-                provisioned, harness = _run_worktree_paths(run_dir, declared)
-                reclamation = reclaim_worktrees(
-                    root=root,
-                    worktrees=worktrees,
-                    integration_head=integration_head,
-                    candidates=[*provisioned, *harness],
-                    harness=harness,
-                    run_id=run_id,
+                reclaimed_runs: list[tuple[str, dict[str, Any]]] = []
+                for sibling_id, sibling_declared in runs:
+                    sibling_dir = records_root / sibling_id
+                    provisioned, harness = _run_worktree_paths(
+                        sibling_dir, sibling_declared
+                    )
+                    reclaimed_runs.append(
+                        (
+                            sibling_id,
+                            reclaim_worktrees(
+                                root=root,
+                                worktrees=sibling_dir / "worktrees",
+                                integration_head=integration_head,
+                                candidates=[*provisioned, *harness],
+                                harness=harness,
+                                run_id=sibling_id,
+                            ),
+                        )
+                    )
+                reclamation = (
+                    reclaimed_runs[0][1]
+                    if len(reclaimed_runs) == 1
+                    else {
+                        "runs": dict(reclaimed_runs),
+                        "reclaimed_count": sum(
+                            row["reclaimed_count"] for _, row in reclaimed_runs
+                        ),
+                        "reclaimed_bytes": sum(
+                            row["reclaimed_bytes"] for _, row in reclaimed_runs
+                        ),
+                        "removed": [
+                            item for _, row in reclaimed_runs for item in row["removed"]
+                        ],
+                        "kept": [
+                            item for _, row in reclaimed_runs for item in row["kept"]
+                        ],
+                    }
                 )
                 detail = (
                     f"{reclamation['reclaimed_count']} worktree(s), "
                     f"{reclamation['reclaimed_bytes']} B reclaimed"
                 )
-                if reclamation["kept"]:
+                kept_entries = reclamation["kept"]
+                if kept_entries:
                     detail += "; kept " + ", ".join(
-                        f"{kept['worktree']} ({kept['reason']})"
-                        for kept in reclamation["kept"]
+                        f"{entry['worktree']} ({entry['reason']})"
+                        for entry in kept_entries
                     )
                 step = StepResult(name, "ok", exit_code=0, detail=detail)
         elif name == "context":
@@ -3073,19 +3120,49 @@ def close(
                     str(root),
                 )
         elif name == "honouring":
-            step = python_tool(
+            honourings = []
+            for sibling_id, sibling_declared in runs:
+                sibling_cards = _run_cards(
+                    inputs.cards, sibling_declared, guide_text, wave
+                )
+                sibling_records = (
+                    records
+                    if sibling_id == run_id
+                    else records_root / sibling_id / RECORDS_DIRNAME
+                )
+                honourings.append(
+                    python_tool(
+                        name,
+                        "tier_honouring.py",
+                        "check",
+                        "--guide",
+                        guide,
+                        "--records",
+                        str(sibling_records),
+                        "--resolution",
+                        str(sibling_declared["tier_resolution"]),
+                        "--wave",
+                        str(wave),
+                        *(
+                            ("--cards", ",".join(sibling_cards))
+                            if sibling_cards
+                            else ()
+                        ),
+                    )
+                )
+                if honourings[-1].status == "failed":
+                    break
+            step = StepResult(
                 name,
-                "tier_honouring.py",
-                "check",
-                "--guide",
-                guide,
-                "--records",
-                str(records),
-                "--resolution",
-                str(declared["tier_resolution"]),
-                "--wave",
-                str(wave),
-                *(("--cards", ",".join(cards)) if cards else ()),
+                "failed"
+                if any(item.status == "failed" for item in honourings)
+                else "ok",
+                exit_code=next(
+                    (item.exit_code for item in honourings if item.status == "failed"),
+                    0,
+                ),
+                detail="; ".join(item.detail for item in honourings),
+                argv=tuple(part for item in honourings for part in item.argv),
             )
         else:
             if inputs.next_wave is None:
@@ -3310,6 +3387,85 @@ def _launch_declaration(run_dir: Path, wave: int) -> dict[str, Any]:
             f"WAVE_DRIVER_RUN: {run_dir.name} declares wave {declared.get('wave')}, not {wave}"
         )
     return dict(declared)
+
+
+def _validate_sibling_runs(
+    records_root: Path,
+    run_id: str,
+    wave: int,
+    declared: Mapping[str, Any],
+    sibling_runs: Sequence[str],
+) -> list[tuple[str, dict[str, Any]]]:
+    """Load same-wave sibling runs and reject overlapping or mismatched inputs."""
+
+    if len(set(sibling_runs)) != len(sibling_runs) or run_id in sibling_runs:
+        raise WaveDriverError(
+            "WAVE_DRIVER_SIBLING_RUN: --with-run must name each sibling once"
+        )
+    result = [(run_id, dict(declared))]
+    known_agents: set[str] = set()
+    for agent in declared.get("agents") or ():
+        if isinstance(agent, Mapping):
+            name = agent.get("name", agent.get("agent"))
+            if isinstance(name, str):
+                known_agents.add(name)
+    for sibling_id in sibling_runs:
+        sibling = _launch_declaration(records_root / sibling_id, wave)
+        if any(
+            sibling.get(key) != declared.get(key) for key in ("guide", "wave", "base")
+        ):
+            raise WaveDriverError(
+                f"WAVE_DRIVER_SIBLING_RUN: {sibling_id} must declare the same guide, wave and base as {run_id}"
+            )
+        sibling_agents: set[str] = set()
+        for agent in sibling.get("agents") or ():
+            if isinstance(agent, Mapping):
+                name = agent.get("name", agent.get("agent"))
+                if isinstance(name, str):
+                    sibling_agents.add(name)
+        repeated = sorted(known_agents & sibling_agents)
+        if repeated:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_SIBLING_RUN: repeated agent(s): {', '.join(repeated)}"
+            )
+        known_agents.update(sibling_agents)
+        result.append((sibling_id, sibling))
+    return result
+
+
+def _wave_cards(guide_text: str, wave: int) -> tuple[str, ...]:
+    return tuple(
+        dict.fromkeys(
+            card
+            for agent in read_wave_agents(guide_text, wave)
+            for card in agent.plan.cards
+        )
+    )
+
+
+def _run_cards(
+    requested: Sequence[str], declared: Mapping[str, Any], guide_text: str, wave: int
+) -> tuple[str, ...]:
+    own = tuple(declared.get("cards") or _wave_cards(guide_text, wave))
+    if not requested:
+        return own
+    selected = set(requested)
+    return tuple(card for card in own if card in selected)
+
+
+def _combined_round_cards(
+    requested: Sequence[str],
+    runs: Sequence[tuple[str, Mapping[str, Any]]],
+) -> tuple[str, ...]:
+    if requested:
+        return tuple(requested)
+    if any(not declared.get("cards") for _run_id, declared in runs):
+        return ()
+    return tuple(
+        dict.fromkeys(
+            card for _run_id, declared in runs for card in declared.get("cards") or ()
+        )
+    )
 
 
 def _admit_delegated_run(
@@ -3548,8 +3704,12 @@ def close_round(
         raise WaveDriverError(str(error)) from error
     run_dir = records_root / run_id
     declared = _launch_declaration(run_dir, wave)
-    plan_rows = _close_round_step_rows(run_id, declared, ())
+    runs = _validate_sibling_runs(
+        records_root, run_id, wave, declared, inputs.sibling_runs
+    )
+    plan_rows = _close_round_step_rows(run_id, declared, runs[1:])
     base, guide = str(declared["base"]), str(declared["guide"])
+    cards = _combined_round_cards(inputs.cards, runs)
     log = StepLog(run_dir / CLOSE_ROUND_DIRNAME)
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
@@ -3700,10 +3860,7 @@ def close_round(
                 artifact=log.directory / f"{name}.record.json",
             )
         elif name == "readings":
-            chosen = {
-                tier.normalise_card(card)
-                for card in round_cards(inputs.cards, declared)
-            }
+            chosen = {tier.normalise_card(card) for card in cards}
             rows: list[dict[str, str]] = []
             transcript: list[str] = []
             for card, command in guide_readings(
@@ -3972,7 +4129,7 @@ def close_round(
                 for part in ("--capture", str(path))
             ),
             *collect_flags(
-                round_cards(inputs.cards, declared),
+                cards,
                 inputs.closed_by,
                 inputs.integration_paths,
                 inputs.integration_repairs,
@@ -4025,6 +4182,15 @@ def close_round(
         for number, step in enumerate(log.steps, 1)
     )
     handover = log.directory / "handover.md"
+    sibling_retention = ""
+    if inputs.sibling_runs:
+        commands = "\n".join(
+            f"- `python3 {shlex.quote(str(tools / 'wave_driver.py'))} retain "
+            f"{shlex.quote(sibling_id)} --records-root {shlex.quote(str(records_root))} "
+            "--workflow-dir <dir>` for the sibling launched by another Workflow."
+            for sibling_id in inputs.sibling_runs
+        )
+        sibling_retention = f"\n\n## Sibling Workflow records\n\n{commands}"
     handover.write_text(
         f"# Handover: wave {wave} close-round\n\n"
         f"- Guide: {guide}\n- Wave: {wave} (run {run_id})\n- Base: {base}\n"
@@ -4032,7 +4198,8 @@ def close_round(
         f"{'' if failed_name is None else f' at {failed_name}'}\n"
         f"- Step records: {log.directory}\n\n"
         f"## Steps\n\n| # | Step | Status | Exit | Detail |\n|---|---|---|---|---|\n{rows}\n\n"
-        f"## Next command\n\n{next_note} Start it in a fresh orchestrator session from this file.\n\n```\n{next_command}\n```\n",
+        f"## Next command\n\n{next_note} Start it in a fresh orchestrator session from this file.\n\n```\n{next_command}\n```\n"
+        f"{sibling_retention}",
         encoding="utf-8",
     )
     return {
@@ -4868,6 +5035,14 @@ def _add_close_options(closing: argparse.ArgumentParser) -> None:
     closing.add_argument(
         "--integration-repair", action="append", default=[], metavar="PATH=REASON"
     )
+    closing.add_argument(
+        "--with-run",
+        action="append",
+        dest="sibling_runs",
+        default=[],
+        metavar="RUN_ID",
+        help="close another run from the same guide, wave and base",
+    )
 
 
 def _alternatives(declared: Sequence[str]) -> dict[str, str]:
@@ -5075,6 +5250,7 @@ def main(
             closed_by=tuple(args.closed_by),
             integration_paths=tuple(args.integration_path),
             integration_repairs=tuple(args.integration_repair),
+            sibling_runs=tuple(args.sibling_runs),
         )
         if args.command == "close-round":
             result = close_round(
