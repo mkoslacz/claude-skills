@@ -3425,6 +3425,25 @@ def close_round(
                     json.dumps(kept, indent=2, sort_keys=True),
                 )
         elif name == "close":
+            operator_skips = {
+                declaration.partition("=")[0].strip()
+                for declaration in inputs.skip_declarations
+            }
+            close_skips = tuple(
+                declaration
+                for declaration in inputs.skip_declarations
+                if declaration.partition("=")[0].strip() != "retain"
+            )
+            if not inputs.final:
+                close_skips += tuple(
+                    f"{step}=not the final wave; close-round --final runs this step"
+                    for step in ("context", "install", "commit")
+                    if step not in operator_skips
+                )
+            if inputs.next_wave is None and "prepare-next" not in operator_skips:
+                close_skips += (
+                    "prepare-next=close-round names the next wave's prepare in its handover",
+                )
             result = close(
                 root=root,
                 records_root=records_root,
@@ -3434,11 +3453,7 @@ def close_round(
                     inputs,
                     writers=(*inputs.writers, *heads),
                     captures=(*inputs.captures, *captures),
-                    skip_declarations=tuple(
-                        declaration
-                        for declaration in inputs.skip_declarations
-                        if declaration.partition("=")[0].strip() != "retain"
-                    ),
+                    skip_declarations=close_skips,
                 ),
                 toolkit=toolkit,
             )

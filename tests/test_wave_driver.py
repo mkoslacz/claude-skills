@@ -5106,6 +5106,88 @@ class LaunchVerifyTests(StubToolkitFixture):
         ]
 
 
+class CloseRoundAutomaticSkipTests(StubToolkitFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.writer = self.run_dir / "worktrees" / "A"
+        (self.writer / "src" / "a.py").write_text(
+            "# committed writer\n", encoding="utf-8"
+        )
+        git(self.writer, "add", "--", "src/a.py")
+        git(self.writer, "commit", "--quiet", "--message", "writer change")
+
+    @property
+    def run_dir(self) -> Path:
+        return self.records_root / "run-1"
+
+    def close_round_result(
+        self,
+        *,
+        final: bool = False,
+        next_wave: int | None = None,
+        skips: tuple[str, ...] = (),
+    ) -> dict[str, Any]:
+        return subject.close_round(
+            root=self.root,
+            records_root=self.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=subject.CloseInputs(
+                retest=("true",),
+                next_wave=next_wave,
+                final=final,
+                skip_declarations=("retain=fixture has no Workflow", *skips),
+            ),
+            workflow_dir=None,
+            toolkit=self.toolkit,
+        )
+
+    def inner_close(self, result: dict[str, Any]) -> dict[str, Any]:
+        row = next(step for step in result["steps"] if step["step"] == "close")
+        return json.loads(Path(row["log"] + ".out").read_text(encoding="utf-8"))
+
+    def test_nonfinal_close_round_supplies_its_own_skips_and_runs_retest(self) -> None:
+        result = self.close_round_result()
+        self.assertEqual("ok", result["status"])
+        inner = self.inner_close(result)
+        steps = {row["step"]: row for row in inner["steps"]}
+        self.assertEqual("ok", steps["re-test"]["status"])
+        self.assertEqual(
+            {
+                "context": "not the final wave; close-round --final runs this step",
+                "install": "not the final wave; close-round --final runs this step",
+                "commit": "not the final wave; close-round --final runs this step",
+                "prepare-next": "close-round names the next wave's prepare in its handover",
+            },
+            {
+                name: steps[name]["skip_reason"]
+                for name in ("context", "install", "commit", "prepare-next")
+            },
+        )
+
+    def test_operator_skip_wins_and_next_wave_keeps_prepare_live(self) -> None:
+        result = self.close_round_result(skips=("context=operator chose this reason",))
+        steps = {row["step"]: row for row in self.inner_close(result)["steps"]}
+        self.assertEqual("operator chose this reason", steps["context"]["skip_reason"])
+
+        result = self.close_round_result(next_wave=2)
+        steps = {row["step"]: row for row in self.inner_close(result)["steps"]}
+        self.assertEqual("ok", steps["prepare-next"]["status"])
+
+    def test_final_close_round_keeps_context_and_install_live(self) -> None:
+        install = self.root / "install.sh"
+        install.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        install.chmod(0o755)
+        with patch.object(subject, "CLOSE_ROUND_FINAL_STEPS", ()):
+            result = self.close_round_result(
+                final=True, skips=("commit=fixture leaves final commit to integration",)
+            )
+        steps = {row["step"]: row for row in self.inner_close(result)["steps"]}
+        self.assertEqual(
+            ("ok", "ok"), (steps["context"]["status"], steps["install"]["status"])
+        )
+
+
 class CloseRetestSubjectTests(StubToolkitFixture):
     """IMPL-9: re-test the committed integrated head in the same close."""
 
