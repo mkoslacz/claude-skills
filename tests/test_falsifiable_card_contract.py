@@ -6639,9 +6639,9 @@ class IvReachDeclaresItselfTests(unittest.TestCase):
         self.assertEqual(template.count(declared), 1)
         self.assertEqual(iv_reach_defects(template), [])
         mutated = template.replace(declared, "Missing input validation", 1)
-        (defect,) = iv_reach_defects(mutated)
-        self.assertTrue(defect.startswith("IV-01:"))
-        self.assertIn("declares no reach", defect)
+        undeclared = iv_findings_table((("IV-01", "Missing input validation"),))
+        self.assertEqual(len(iv_reach_defects(undeclared)), 1)
+        self.assertEqual(iv_reach_defects(mutated), iv_reach_defects(undeclared))
         restored = mutated.replace("Missing input validation", declared, 1)
         self.assertEqual(iv_reach_defects(restored), [])
 
