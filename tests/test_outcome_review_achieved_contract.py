@@ -494,7 +494,7 @@ class SubjectOrSharedFileCollisionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.strip().splitlines()
         self.assertEqual(lines[0], "1 collisions")
-        self.assertIn("IMPL-1+IMPL-2", lines[1])
+        self.assertEqual(lines[1].split()[1], "IMPL-1+IMPL-2")
 
     def test_subject_aliases_of_one_card_count_once(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -528,8 +528,15 @@ class SubjectOrSharedFileCollisionTests(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.strip().splitlines()
-        self.assertEqual(lines[0], "0 collisions")
-        self.assertIn("corpus: 0 concurrent pairs", lines)
+        self.assertEqual(
+            lines,
+            [
+                "0 collisions",
+                "corpus: 0 concurrent pairs",
+                "shared-file arm: 0 pairs share a declared file",
+                "subject arm: 1 commits name two or more cards",
+            ],
+        )
 
     def test_two_agents_listing_card_aliases_do_not_form_a_self_pair(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -551,9 +558,15 @@ class SubjectOrSharedFileCollisionTests(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.strip().splitlines()
-        self.assertEqual(lines[0], "0 collisions")
-        self.assertIn("corpus: 0 concurrent pairs", lines)
-        self.assertEqual(lines[3], "subject arm: 0 commits name two or more cards")
+        self.assertEqual(
+            lines,
+            [
+                "0 collisions",
+                "corpus: 0 concurrent pairs",
+                "shared-file arm: 0 pairs share a declared file",
+                "subject arm: 0 commits name two or more cards",
+            ],
+        )
 
     def test_the_full_scenario_names_exactly_the_two_real_collisions(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
