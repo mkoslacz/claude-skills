@@ -661,6 +661,7 @@ def stages(
                 + setup
                 + "\n"
             )
+            text += "Escape a literal pipe inside a cell with a backslash.\n"
             if role == "integrator":
                 text += (
                     "Save the preceding launcher return verbatim (without quotes) to "
@@ -923,11 +924,43 @@ def _normalise_card_cell(value: str) -> str | None:
 
 
 def _table_rows(table: str) -> list[tuple[str, ...]]:
-    return [
-        tuple(cell.strip().strip("`") for cell in line.strip().strip("|").split("|"))
-        for line in table.splitlines()
-        if line.startswith("|")
-    ]
+    rows = []
+    for line in table.splitlines():
+        if not line.startswith("|"):
+            continue
+        source = line.strip()
+        cells: list[str] = []
+        cell: list[str] = []
+        index = 0
+        while index < len(source):
+            if source[index] == "\\":
+                if index + 1 < len(source) and source[index + 1] in "\\|":
+                    cell.append(source[index + 1])
+                    index += 2
+                elif index + 1 < len(source):
+                    cell.extend(("\\", source[index + 1]))
+                    index += 2
+                else:
+                    cell.append("\\")
+                    index += 1
+            elif source[index] == "|":
+                cells.append("".join(cell).strip().strip("`"))
+                cell = []
+                index += 1
+            else:
+                cell.append(source[index])
+                index += 1
+        cells.append("".join(cell).strip().strip("`"))
+        if source.startswith("|") and cells and not cells[0]:
+            cells.pop(0)
+        if source.endswith("|") and cells and not cells[-1]:
+            cells.pop()
+        if len(cells) != 7:
+            raise ValueError(
+                f"DELEGATED_INTEGRATION_ROW: row {len(rows) + 1} has {len(cells)} cells"
+            )
+        rows.append(tuple(cells))
+    return rows
 
 
 def _published_no_delivery(spec: Mapping[str, Any]) -> bool:

@@ -261,7 +261,7 @@ def _close_fixture(root: Path, final: str) -> tuple[dict[str, object], str]:
     table = (
         "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
         "|---|---|---|---|---|---|---|\n"
-        f"| IMPL-8 | test | python3 -c print(1) | 0 | PASS | {commit} | {commit} |\n"
+        f"| IMPL-8 | test | python3 -c print(1 \\| 2) | 0 | PASS | {commit} | {commit} |\n"
         f"| IMPL-8 | reading | focused reading | 0 | PASS | {commit} | {commit} |\n"
     )
     Path(str(prefix) + ".integration.md").write_text(table)
@@ -276,6 +276,33 @@ def _close_fixture(root: Path, final: str) -> tuple[dict[str, object], str]:
 
 
 class IntegrationTableAndCloseTests(unittest.TestCase):
+    def test_table_rows_unescape_pipes_and_reject_wrong_cell_counts_by_row(self):
+        valid = (
+            "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
+            "|---|---|---|---|---|---|---|\n"
+            "| IMPL-1 | test | python3 -c print(1 \\| 2) | 0 | PASS | abc | def |\n"
+            "| IMPL-1 | reading | focused check | 0 | PASS \\| detail | abc | def |\n"
+        )
+        rows = workflow_codex._table_rows(valid)
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(rows[2][2], "python3 -c print(1 | 2)")
+        self.assertEqual(rows[3][4], "PASS | detail")
+        raw_pipe = valid.replace("1 \\| 2", "1 | 2")
+        with self.assertRaisesRegex(
+            ValueError, "DELEGATED_INTEGRATION_ROW: row 3 has 8 cells"
+        ):
+            workflow_codex._table_rows(raw_pipe)
+
+    def test_close_admits_escaped_pipe_table_unchanged(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, table = _close_fixture(
+                Path(directory), "IMPL-8: OK\nTerminal state: complete"
+            )
+            closed = workflow_codex.close_receipts({"agents": [agent]})
+        self.assertEqual(len(closed), 1)
+        self.assertEqual(closed.refusals, [])
+        self.assertEqual(closed[0]["remeasurement_table"], table)
+
     def test_close_refuses_executor_failed_card_without_fixed_by_commit(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
             agent, _ = _close_fixture(
