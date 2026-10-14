@@ -1214,7 +1214,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             str(self.records_root),
             "--run-id",
             "run-low-effort",
-            environ={"CLAUDE_CODE_EFFORT_LEVEL": "low", "CLAUDE_EFFORT": ""},
+            environ={"CLAUDE_CODE_EFFORT_LEVEL": "low"},
         )
         self.assertEqual(
             (
@@ -1228,7 +1228,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
 
         record = self.prepare(
             run_id="run-max-effort",
-            environ={"CLAUDE_CODE_EFFORT_LEVEL": "", "CLAUDE_EFFORT": "max"},
+            environ={"CLAUDE_CODE_EFFORT_LEVEL": "max"},
         )
         launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
         self.assertEqual("max", launch["session_effort_override"])
@@ -1236,10 +1236,62 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
     def test_a_session_effort_override_equal_to_the_request_is_admitted(self) -> None:
         record = self.prepare(
             run_id="run-equal-effort",
-            environ={"CLAUDE_CODE_EFFORT_LEVEL": "", "CLAUDE_EFFORT": "high"},
+            environ={"CLAUDE_CODE_EFFORT_LEVEL": "high"},
         )
         launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
         self.assertEqual("high", launch["session_effort_override"])
+
+    def test_only_the_variable_that_replaces_an_effort_is_an_override(self) -> None:
+        for environ, expected in (
+            ({"CLAUDE_EFFORT": "xhigh"}, None),
+            ({"CLAUDE_CODE_EFFORT_LEVEL": "xhigh"}, "xhigh"),
+            ({"CLAUDE_CODE_EFFORT_LEVEL": "", "CLAUDE_EFFORT": "xhigh"}, None),
+            ({"CLAUDE_CODE_EFFORT_LEVEL": "low", "CLAUDE_EFFORT": "max"}, "low"),
+        ):
+            with self.subTest(environ=environ):
+                self.assertEqual(expected, subject._session_effort_override(environ))
+
+    def test_the_session_own_effort_never_moves_a_high_tier_launch(self) -> None:
+        code, _, err = drive(
+            "prepare",
+            GUIDE_PATH,
+            "2",
+            self.base,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--run-id",
+            "run-replaced-effort",
+            environ={"CLAUDE_CODE_EFFORT_LEVEL": "xhigh"},
+        )
+        self.assertEqual(
+            (
+                2,
+                "wave driver: WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session "
+                "effort override 'xhigh' is below requested effort 'max' for "
+                "claude-opus-5-5\n",
+            ),
+            (code, err),
+        )
+
+        record = self.prepare(
+            wave=2,
+            run_id="run-session-own-effort",
+            environ={"CLAUDE_EFFORT": "xhigh"},
+        )
+        launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
+        calls = json.loads(Path(record["calls"]).read_text(encoding="utf-8"))
+        self.assertEqual(
+            (False, [("claude-opus-5-5", "max")]),
+            (
+                "session_effort_override" in launch,
+                [
+                    (call["arguments"]["model"], call["arguments"]["effort"])
+                    for call in calls
+                ],
+            ),
+        )
 
     def test_an_override_no_evidence_orders_is_refused_as_unproven(self) -> None:
         from tools import claude_models

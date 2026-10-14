@@ -325,19 +325,9 @@ def _discard_refused_run(
 
 
 def _session_effort_override(environ: Mapping[str, str]) -> str | None:
-    """Read the launching Claude session's one explicit effort setting."""
+    """Read the one variable that replaces a Claude launch's requested effort."""
 
-    values = {
-        environ[name]
-        for name in ("CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_EFFORT")
-        if environ.get(name)
-    }
-    if len(values) > 1:
-        raise WaveDriverError(
-            "WAVE_DRIVER_SESSION_EFFORT_CONFLICT: CLAUDE_CODE_EFFORT_LEVEL and "
-            "CLAUDE_EFFORT disagree"
-        )
-    return next(iter(values), None)
+    return environ.get("CLAUDE_CODE_EFFORT_LEVEL") or None
 
 
 def _admit_session_effort(

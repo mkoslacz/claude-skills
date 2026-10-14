@@ -113,11 +113,11 @@ then share that cache across writers instead of a dependency copy per worktree (
 per worktree; a full disk killed a writer). The flag grants write access; it does not choose or
 configure the cache.
 The launch input records the launching session's observed `session_effort_override` when present:
-the one value `CLAUDE_CODE_EFFORT_LEVEL` and `CLAUDE_EFFORT` carry. Prepare refuses
-`WAVE_DRIVER_SESSION_EFFORT_CONFLICT` when those two differ,
-`WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST` when the override is below a Claude launch's requested
-effort, and `WAVE_DRIVER_SESSION_EFFORT_UNPROVEN` when the model evidence cannot order the two
-efforts.
+the value of `CLAUDE_CODE_EFFORT_LEVEL`, the one override that replaces a requested effort.
+`CLAUDE_EFFORT`, the session's own exported effort, replaces no requested effort and is not read.
+Prepare refuses `WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST` when the override is below a Claude
+launch's requested effort, and `WAVE_DRIVER_SESSION_EFFORT_UNPROVEN` when the model evidence cannot
+order the two efforts.
 When an executor choice selects a delegated pipeline, `WAVE_DRIVER_MIXED_WAVE` refuses a run that
 also contains native Claude writers; prepare the native and delegated cards in separate `--cards`
 runs.
