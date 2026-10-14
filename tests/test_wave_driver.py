@@ -1974,6 +1974,44 @@ class NativeRecordRetentionTests(GitFixture):
             self.assertEqual(target.with_suffix(".meta.json").read_bytes(), meta)
             self.assertNotEqual(source, target)
 
+    def test_retain_is_idempotent_for_identical_bytes_and_refuses_different_bytes(
+        self,
+    ) -> None:
+        events = []
+        targets = []
+        for index, call in enumerate(self.calls, start=1):
+            identity = f"worker-{index}"
+            _source, _raw, _meta = self.transcript(
+                identity, call["arguments"]["prompt"]
+            )
+            targets.append(Path(call["record"]))
+            events.append(self.result_event(identity))
+        (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
+
+        first = subject.retain_workflow_records(self.run_dir, self.workflow)
+        retained_bytes = {
+            path: (path.read_bytes(), path.with_suffix(".meta.json").read_bytes())
+            for path in targets
+        }
+        with patch.object(
+            Path, "write_bytes", side_effect=AssertionError("unexpected write")
+        ):
+            second = subject.retain_workflow_records(self.run_dir, self.workflow)
+        self.assertEqual(first["retained"], second["retained"])
+        self.assertEqual(
+            retained_bytes,
+            {
+                path: (path.read_bytes(), path.with_suffix(".meta.json").read_bytes())
+                for path in targets
+            },
+        )
+
+        targets[0].write_text("different bytes", encoding="utf-8")
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "refusing to overwrite declared records"
+        ):
+            subject.retain_workflow_records(self.run_dir, self.workflow)
+
     def test_retain_keeps_a_transcript_that_ends_with_a_prompt_snapshot_row(
         self,
     ) -> None:
@@ -6456,6 +6494,104 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
 
         self.assertEqual([], self.calls())
 
+    def test_close_reuses_an_admitted_receipt_after_its_worktree_is_reclaimed(
+        self,
+    ) -> None:
+        launch = self.load_launch()
+        agent = self.delegate_agent(launch, "Agent 1")
+        worktree = Path(agent["worktree"])
+        commit = self.commit_in_worktree(
+            worktree, "src/a.py", "delegated\n", "delegated"
+        )
+        agent.pop("worktree")
+        self.save_launch("run-1", launch)
+        admitted = self.delegated_receipts({"Agent 1": [commit]})
+        refused = self.delegated_receipts(
+            {},
+            (
+                {
+                    "workstream": "Agent 1",
+                    "cards": ["IMPL-1"],
+                    "reason": "worktree reclaimed",
+                },
+            ),
+        )
+
+        with patch(
+            "tools.workflow_codex.close_receipts", side_effect=[admitted, refused]
+        ):
+            first = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=self.close_inputs(),
+                toolkit=self.toolkit,
+            )
+            saved = json.loads((self.run_dir / "close.json").read_text())
+            git(self.root, "worktree", "remove", str(worktree))
+            second = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=self.close_inputs(),
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual(("ok", "ok"), (first["status"], second["status"]))
+        current = json.loads((self.run_dir / "close.json").read_text())
+        self.assertEqual("complete", current["partial_result"]["status"])
+        self.assertEqual(saved["delegated_execution"], current["delegated_execution"])
+        integrations = [
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        ]
+        self.assertEqual(2, len(integrations))
+        self.assertEqual(
+            [[commit], [commit]],
+            [round_close._parser().parse_args(argv).writers for argv in integrations],
+        )
+
+    def test_unadmitted_missing_delegated_worktree_refuses_without_prior_close(
+        self,
+    ) -> None:
+        launch = self.load_launch()
+        agent = self.delegate_agent(launch, "Agent 1")
+        agent["worktree"] = str(self.run_dir / "worktrees" / "missing")
+        Path(agent["workflow_executor"]).write_text(
+            json.dumps({"worktree": agent["worktree"]}), encoding="utf-8"
+        )
+        self.save_launch("run-1", launch)
+        refused = self.delegated_receipts(
+            {},
+            (
+                {
+                    "workstream": "Agent 1",
+                    "cards": ["IMPL-1"],
+                    "reason": "missing worktree",
+                },
+            ),
+        )
+
+        with (
+            self.admissions({"run-1": refused}),
+            self.assertRaisesRegex(ValueError, "DELEGATED_CLOSE_REFUSED"),
+        ):
+            subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=self.close_inputs(),
+                toolkit=self.toolkit,
+            )
+
+        saved = json.loads((self.run_dir / "close.json").read_text())
+        self.assertEqual("refused", saved["partial_result"]["status"])
+        self.assertEqual([], self.calls())
+
     def test_delegated_close_round_captures_codex_record_and_rejects_dirty_worktree(
         self,
     ) -> None:
@@ -6563,3 +6699,162 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
             ("failed", "capture-agent-2"), (refused["status"], refused["failed_step"])
         )
         self.assertIn("WAVE_DRIVER_COMMIT", refused["steps"][-1]["detail"])
+
+    def test_reclaimed_delegated_worktree_without_capture_fails_by_step_name(
+        self,
+    ) -> None:
+        launch = self.load_launch()
+        launch["agents"] = [
+            next(row for row in launch["agents"] if row["name"] == "Agent 2")
+        ]
+        agent = launch["agents"][0]
+        self.delegate_agent(launch, "Agent 2")
+        self.save_launch("run-1", launch)
+        worktree = Path(agent["worktree"])
+        git(self.root, "worktree", "remove", str(worktree))
+
+        result = subject.close_round(
+            root=self.root,
+            records_root=self.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=subject.CloseInputs(
+                skip_declarations=("retain=fixture has no Workflow",),
+            ),
+            workflow_dir=None,
+            toolkit=self.toolkit,
+        )
+
+        self.assertEqual(
+            ("failed", "capture-agent-2"), (result["status"], result["failed_step"])
+        )
+        self.assertIn("has no retained capture", result["steps"][-1]["detail"])
+
+    def test_native_reclaimed_capture_replays_its_writer_head(self) -> None:
+        launch = self.load_launch()
+        agent = next(row for row in launch["agents"] if row["name"] == "Agent 1")
+        launch["agents"] = [agent]
+        launch["cards"] = ["IMPL-1"]
+        calls = json.loads(Path(launch["calls"]).read_text(encoding="utf-8"))
+        Path(launch["calls"]).write_text(
+            json.dumps([row for row in calls if row["agent"] == "Agent 1"]),
+            encoding="utf-8",
+        )
+        self.save_launch("run-1", launch)
+        worktree = Path(agent["worktree"])
+        head = self.commit_in_worktree(
+            worktree, "src/a.py", "retained writer\n", "writer"
+        )
+        git(self.root, "worktree", "remove", str(worktree))
+        directory = self.run_dir / "close-round"
+        directory.mkdir(exist_ok=True)
+        capture = directory / "capture-agent-1.json"
+        capture.write_text(
+            json.dumps(
+                {
+                    "agent": "Agent 1",
+                    "expected_base": self.base,
+                    "observed_head": head,
+                    "committed": True,
+                    "produced_entries": {"src/a.py": "100644 blob " + "a" * 40},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        result = subject.close_round(
+            root=self.root,
+            records_root=self.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=subject.CloseInputs(
+                retest=("true",),
+                skip_declarations=("retain=fixture has no Workflow",),
+            ),
+            workflow_dir=None,
+            toolkit=self.toolkit,
+        )
+
+        self.assertEqual("ok", result["status"], result)
+        for step in result["steps"][1:5]:
+            self.assertIn("was reclaimed after integration", step["detail"])
+        integrate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        self.assertEqual([head], round_close._parser().parse_args(integrate).writers)
+
+    def test_close_refreshes_integration_capture_and_keeps_prior_on_failure(
+        self,
+    ) -> None:
+        writer = self.commit_in_worktree(
+            self.run_dir / "worktrees" / "A", "src/a.py", "writer\n", "writer"
+        )
+        capture = self.run_dir / "capture-integration.json"
+        original = json.dumps({"expected_base": self.base, "marker": "first"}) + "\n"
+        capture.write_text(original, encoding="utf-8")
+
+        first = subject.close(
+            root=self.root,
+            records_root=self.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=self.close_inputs(writers=(writer,)),
+            toolkit=self.toolkit,
+        )
+
+        self.assertEqual("ok", first["status"], first)
+        first_argv = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        parsed = round_close._parser().parse_args(first_argv)
+        self.assertEqual(self.base, parsed.capture_base)
+        self.assertEqual(
+            self.run_dir / "capture-integration.next.json", parsed.capture_output
+        )
+        archived = list(self.run_dir.glob("capture-integration.superseded-*.json"))
+        self.assertEqual(1, len(archived))
+        self.assertEqual(original, archived[0].read_text(encoding="utf-8"))
+
+        previous = capture.read_bytes()
+        second = subject.close(
+            root=self.root,
+            records_root=self.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=self.close_inputs(writers=(writer,)),
+            toolkit=self.toolkit,
+        )
+        self.assertEqual("ok", second["status"], second)
+        second_argv = [
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        ][-1]
+        self.assertNotIn("--capture-base", second_argv)
+        second_archive = [
+            path
+            for path in self.run_dir.glob("capture-integration.superseded-*.json")
+            if path.read_bytes() == previous
+        ]
+        self.assertEqual(1, len(second_archive))
+
+        current = capture.read_bytes()
+        os.environ["WAVE_DRIVER_STUB_EXIT_ROUND_CLOSE"] = "1"
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_EXIT_ROUND_CLOSE", None)
+        failed = subject.close(
+            root=self.root,
+            records_root=self.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=self.close_inputs(writers=(writer,)),
+            toolkit=self.toolkit,
+        )
+        self.assertEqual("failed", failed["status"])
+        self.assertEqual(current, capture.read_bytes())
+        self.assertEqual(
+            2, len(list(self.run_dir.glob("capture-integration.superseded-*.json")))
+        )

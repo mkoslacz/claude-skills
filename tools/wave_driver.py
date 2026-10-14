@@ -2297,16 +2297,33 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
         raise WaveDriverError(
             "WAVE_DRIVER_RETAIN: two retained transcripts share a record path"
         )
-    occupied = [str(path) for path in destinations if path.exists()]
-    if occupied:
+    expected_bytes = {
+        destination: content
+        for _source, raw, meta_bytes, target, _owner in selected
+        for destination, content in (
+            (target, raw),
+            (target.with_suffix(".meta.json"), meta_bytes),
+        )
+    }
+    conflicts: list[str] = []
+    for path, expected in expected_bytes.items():
+        try:
+            if path.exists() and path.read_bytes() != expected:
+                conflicts.append(str(path))
+        except OSError:
+            conflicts.append(str(path))
+    if conflicts:
         raise WaveDriverError(
             "WAVE_DRIVER_RETAIN: refusing to overwrite declared records: "
-            + ", ".join(occupied)
+            + ", ".join(conflicts)
         )
     for _source, raw, meta_bytes, target, _owner in selected:
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(raw)
-        target.with_suffix(".meta.json").write_bytes(meta_bytes)
+        sidecar = target.with_suffix(".meta.json")
+        if not target.exists():
+            target.write_bytes(raw)
+        if not sidecar.exists():
+            sidecar.write_bytes(meta_bytes)
     return {
         "command": "retain",
         "run_dir": str(run_dir),
@@ -2699,11 +2716,9 @@ def close(
         raise WaveDriverError(
             f"WAVE_DRIVER_RUN: {run_id} declares wave {declared.get('wave')}, not {wave}"
         )
-    from tools.workflow_codex import close_receipts, write_close_record
-
-    delegated_receipts = close_receipts(declared)
-    if delegated_receipts:
-        write_close_record(run_dir, delegated_receipts)
+    delegated_receipts, admission_error = _admit_delegated_run(run_dir, declared)
+    if admission_error is not None and not len(delegated_receipts):
+        raise admission_error
     base = str(declared["base"])
     guide = str(declared["guide"])
     worktrees = run_dir / "worktrees"
@@ -2897,6 +2912,26 @@ def close(
                     else "no delegated commit admitted",
                 )
             else:
+                capture_output = integration_capture
+                capture_base: str | None = None
+                replacing_capture = integration_capture.is_file()
+                next_capture = run_dir / "capture-integration.next.json"
+                if replacing_capture:
+                    next_capture.unlink(missing_ok=True)
+                    try:
+                        saved_capture = json.loads(
+                            integration_capture.read_text(encoding="utf-8")
+                        )
+                        expected_base = saved_capture.get("expected_base")
+                    except (OSError, json.JSONDecodeError, AttributeError):
+                        expected_base = None
+                    capture_base = (
+                        expected_base
+                        if isinstance(expected_base, str)
+                        and FULL_SHA.fullmatch(expected_base)
+                        else None
+                    )
+                    capture_output = next_capture
                 arguments = [
                     "integrate",
                     "--root",
@@ -2906,13 +2941,27 @@ def close(
                     "--wave",
                     str(wave),
                     "--capture-output",
-                    str(integration_capture),
+                    str(capture_output),
                 ]
                 for writer in writers:
                     arguments += ["--writer", writer]
+                if capture_base is not None:
+                    arguments += ["--capture-base", capture_base]
                 if inputs.message_file is not None:
                     arguments += ["--message-file", str(inputs.message_file)]
                 step = python_tool(name, "round_close.py", *arguments)
+                if step.status == "ok" and replacing_capture:
+                    if not next_capture.is_file():
+                        step.status = "failed"
+                        step.detail = "WAVE_DRIVER_CAPTURE: integration did not write its replacement capture"
+                    else:
+                        superseded = run_dir / (
+                            "capture-integration.superseded-"
+                            f"{_git(root, 'rev-parse', 'HEAD')[:12]}-"
+                            f"{_stamp()}-{datetime.now(UTC):%f}.json"
+                        )
+                        integration_capture.replace(superseded)
+                        next_capture.replace(integration_capture)
         elif name == "re-test":
             if integration_head is None:
                 step = deferred(name, "integration did not produce an admitted HEAD")
@@ -3261,6 +3310,53 @@ def _launch_declaration(run_dir: Path, wave: int) -> dict[str, Any]:
             f"WAVE_DRIVER_RUN: {run_dir.name} declares wave {declared.get('wave')}, not {wave}"
         )
     return dict(declared)
+
+
+def _admit_delegated_run(
+    run_dir: Path, declared: Mapping[str, Any]
+) -> tuple[Any, ValueError | None]:
+    """Refresh delegated admissions, preserving a prior receipt after reclaim."""
+
+    from tools.workflow_codex import close_receipts, write_close_record
+
+    previous: dict[str, Mapping[str, Any]] = {}
+    try:
+        saved = json.loads((run_dir / "close.json").read_text(encoding="utf-8"))
+        previous = {
+            str(receipt["workstream"]): receipt
+            for receipt in saved.get("delegated_execution", [])
+            if isinstance(receipt, Mapping)
+            and isinstance(receipt.get("workstream"), str)
+        }
+    except (OSError, json.JSONDecodeError, AttributeError, TypeError):
+        pass
+
+    receipts = close_receipts(declared)
+    agents = {
+        str(agent.get("name", agent.get("agent", "unknown"))): agent
+        for agent in declared.get("agents") or ()
+        if isinstance(agent, Mapping) and agent.get("workflow_executor")
+    }
+    for refusal in list(receipts.refusals):
+        name = str(refusal.get("workstream", ""))
+        agent = agents.get(name)
+        prior = previous.get(name)
+        if prior is None or agent is None:
+            continue
+        try:
+            worktree = _delegated_worktree(agent)
+        except WaveDriverError:
+            continue
+        if not worktree.exists():
+            receipts.refusals.remove(refusal)
+            receipts.append(dict(prior))
+
+    if receipts:
+        try:
+            write_close_record(run_dir, receipts)
+        except ValueError as error:
+            return receipts, error
+    return receipts, None
 
 
 def _delegated_worktree(agent: Mapping[str, Any]) -> Path:
@@ -3654,6 +3750,39 @@ def close_round(
             before = precommit.get(key)
             worktree = Path(str(agent["worktree"]))
             artifact = log.directory / f"capture-{slug}.json"
+            if not worktree.exists():
+                if not artifact.is_file():
+                    log.keep(
+                        StepResult(
+                            name,
+                            "failed",
+                            1,
+                            f"WAVE_DRIVER_CAPTURE: reclaimed worktree {worktree} has no retained capture",
+                        )
+                    )
+                    return
+                try:
+                    payload = json.loads(artifact.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as error:
+                    log.keep(
+                        StepResult(name, "failed", 1, f"WAVE_DRIVER_CAPTURE: {error}")
+                    )
+                    return
+                precommit[key] = payload
+                if kind == "capture":
+                    captures.append(artifact)
+                    if payload.get("committed"):
+                        heads.append(str(payload["observed_head"]))
+                log.keep(
+                    StepResult(
+                        name,
+                        "ok",
+                        0,
+                        f"done: {worktree} was reclaimed after integration",
+                    )
+                )
+                return
+
             paths = sorted(before["produced_entries"]) if before else []
             if kind in {"precommit", "capture"}:
                 argv = [
@@ -3729,25 +3858,53 @@ def close_round(
             slug = name.removeprefix("capture-")
             worktree = _delegated_worktree(agent)
             artifact = log.directory / f"capture-{slug}.json"
-            argv = [
-                *evidence,
-                "capture",
-                "--root",
-                str(worktree),
-                "--expected-base",
-                base,
-                "--agent",
-                str(agent["name"]),
-                "--runtime",
-                "codex",
-                "--record",
-                str(agent["record"]),
-            ]
-            step, payload = log.command(
-                name, argv, cwd=root, artifact=artifact, parse=True
-            )
-            if step.status != "ok":
-                return
+            reclaimed = not worktree.exists()
+            if reclaimed:
+                if not artifact.is_file():
+                    log.keep(
+                        StepResult(
+                            name,
+                            "failed",
+                            1,
+                            f"WAVE_DRIVER_CAPTURE: reclaimed worktree {worktree} has no retained capture",
+                        )
+                    )
+                    return
+                try:
+                    payload = json.loads(artifact.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as error:
+                    log.keep(
+                        StepResult(name, "failed", 1, f"WAVE_DRIVER_CAPTURE: {error}")
+                    )
+                    return
+                step = log.keep(
+                    StepResult(
+                        name,
+                        "ok",
+                        0,
+                        f"done: {worktree} was reclaimed after integration",
+                    )
+                )
+            else:
+                argv = [
+                    *evidence,
+                    "capture",
+                    "--root",
+                    str(worktree),
+                    "--expected-base",
+                    base,
+                    "--agent",
+                    str(agent["name"]),
+                    "--runtime",
+                    "codex",
+                    "--record",
+                    str(agent["record"]),
+                ]
+                step, payload = log.command(
+                    name, argv, cwd=root, artifact=artifact, parse=True
+                )
+                if step.status != "ok":
+                    return
             captures.append(artifact)
             if payload.get("produced_entries") and not payload.get("committed"):
                 log.reject(
