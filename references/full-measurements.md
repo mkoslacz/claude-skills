@@ -249,8 +249,9 @@ then ends the holder, so it records and commits nothing. Processes that gate sta
 and a gate whose holder got `kill -9`, can outlive the lock.
 
 **Claude CLI terminal owner** — `round_close.py terminal` on the `claude-print` route
-runs no measurement: its tools are `Read`, `Glob`, `Grep` and its read-only bootstrap
-commands, so it reads committed measurement evidence and never produces any.
+runs no measurement: its tools are `Read`, `Glob`, `Grep`, its read-only bootstrap
+commands, and launch-bound `context_packet.py read-source` reads, so it reads committed
+measurement evidence and never produces any.
 
 ## Full-gate runs
 

@@ -1342,6 +1342,46 @@ class LosslessContextPacketTests(unittest.TestCase):
             self.assertEqual(json.loads(refused.stdout)["decision"], "blocked")
             self.assertNotIn(b"Read exact rows", refused.stdout)
 
+    def test_read_source_cli_refuses_repeated_binding_options_before_open(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            context = root / "own-context.json"
+            binding = root / "own-binding.json"
+            command = [
+                sys.executable,
+                str(Path(context_packet.__file__).resolve()),
+                "read-source",
+                "--context",
+                str(context),
+                "--payload-binding",
+                str(binding),
+                "--source",
+                "docs/audits/a.md",
+                "--selector",
+                "OP-01",
+            ]
+            repeats = (
+                ("--context", str(root / "other-context.json")),
+                ("--payload-binding", str(root / "other-binding.json")),
+                ("--source", "docs/audits/other.md"),
+                ("--selector", "OP-02"),
+                ("--context", str(context)),
+            )
+            for option, value in repeats:
+                with self.subTest(option=option, value=value):
+                    result = subprocess.run(
+                        [*command, option, value],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(f"argument {option}", result.stderr)
+                    self.assertIn("may be specified only once", result.stderr)
+                    self.assertNotIn(
+                        "No such file or directory", result.stdout + result.stderr
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

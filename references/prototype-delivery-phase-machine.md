@@ -670,14 +670,14 @@ one, from a fresh `~/.claude/cache/model-catalog` cache, else the probe file the
 names under `claude_probes`; with neither, it refuses `CLAUDE_MODEL_EVIDENCE_REQUIRED`. The CLI pins
 both and keeps `--restricted --safe-mode`, `dontAsk`, no
 permission prompts, MCP, inherited settings, skills or delegated agents. `Read,Glob,Grep` can read
-the checkout and canonical toolkit references. Three exact Bash commands in the bound envelope
-independently recompute protocol/source SHA256, HEAD and cleanliness; execute each separately.
+the checkout and canonical toolkit references. Three bound bootstrap checks recheck protocol/source
+SHA256, HEAD and cleanliness separately.
 Bash runs in a required OS sandbox with bounded original/runtime reads, no network or unsandboxed
 fallback. Only a fresh private runtime scratch directory and runtime I/O devices are writable;
 the CLI needs its cwd receipt there. Source trees, Git administration, the toolkit and home stay
-write-protected. Only those bootstrap commands are preapproved; native
-read-only command defaults remain subject to the same OS boundary, and collection rejects any
-Bash command outside the exact bootstrap set. Native tool results must prove all three checks,
+write-protected. Those checks and bound `context_packet.py read-source` are preapproved;
+collection checks each bound `--source` and optional `--selector` under the
+ID-or-quoted-heading grammar and rejects any other Bash command; native defaults are OS-bound. Native tool results must prove all three checks,
 including every original's hash; merely returning verdict JSON cannot skip bootstrap.
 Authentication remains the installed CLI's own; no credential or permission configuration is
 changed. The native session transcript must expose the accepted model, effort, timestamp and UUID.

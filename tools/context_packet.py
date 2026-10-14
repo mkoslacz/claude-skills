@@ -1533,6 +1533,21 @@ def _emit(payload: Any) -> None:
     sys.stdout.write("\n")
 
 
+class _UniqueStore(argparse.Action):
+    """Store one CLI binding and refuse a repeated occurrence."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        if hasattr(namespace, self.dest):
+            parser.error(f"argument {option_string}: may be specified only once")
+        setattr(namespace, self.dest, values)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -1549,10 +1564,27 @@ def _parser() -> argparse.ArgumentParser:
     protected.add_argument("--output", type=Path, required=True)
     protected.add_argument("--binding-output", type=Path, required=True)
     reader = subparsers.add_parser("read-source")
-    reader.add_argument("--context", type=Path, required=True)
-    reader.add_argument("--payload-binding", type=Path, required=True)
-    reader.add_argument("--source", required=True)
-    reader.add_argument("--selector")
+    reader.add_argument(
+        "--context",
+        type=Path,
+        action=_UniqueStore,
+        default=argparse.SUPPRESS,
+        required=True,
+    )
+    reader.add_argument(
+        "--payload-binding",
+        type=Path,
+        action=_UniqueStore,
+        default=argparse.SUPPRESS,
+        required=True,
+    )
+    reader.add_argument(
+        "--source",
+        action=_UniqueStore,
+        default=argparse.SUPPRESS,
+        required=True,
+    )
+    reader.add_argument("--selector", action=_UniqueStore, default=argparse.SUPPRESS)
     return parser
 
 
@@ -1587,7 +1619,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     context.get("protected_dispatch"),
                     binding,
                     arguments.source,
-                    selector=arguments.selector,
+                    selector=getattr(arguments, "selector", None),
                 )
                 sys.stdout.flush()
                 sys.stdout.buffer.write(plaintext)
