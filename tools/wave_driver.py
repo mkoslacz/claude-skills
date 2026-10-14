@@ -5399,7 +5399,7 @@ def launch_outcome(
                 model=canonical,
                 efforts=list(claude_models.models(model_evidence)[canonical]),
             )
-            envelope = {
+            envelope: dict[str, Any] = {
                 "model": canonical,
                 "effort": inputs.effort,
                 "resolved_model": canonical,
