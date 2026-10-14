@@ -265,7 +265,7 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
     """
     from tools.wave_driver import (
         _jsonl_rows,
-        _workflow_text,
+        _workflow_final_text,
         _workflow_transcript_complete,
     )
     from tools.workflow_codex import STAGE_ROLES, completion_prefix
@@ -286,7 +286,7 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
             f"the launcher record {launcher.name} holds no completed return"
         )
     source = launcher.name
-    header = _launcher_header(_workflow_text(rows[-1]["message"]["content"]))
+    header = _launcher_header(_workflow_final_text(rows))
     if not any(header.get("CODEX-EXIT", [])):
         reattached = _reattached_return(run)
         if reattached is None:

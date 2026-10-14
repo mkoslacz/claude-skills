@@ -2605,13 +2605,14 @@ class LauncherEndRetentionTests(unittest.TestCase):
         )
 
     def run_with(
-        self, *returned: str, started: tuple[str, ...] = ()
+        self, *returned: str, started: tuple[str, ...] = (), trailing: bool = False
     ) -> SimpleNamespace:
         """A fresh run whose launcher relayed each of *returned* in turn.
 
         Every return after the first is a reattach, as `render_workflow` starts
         one. Each `<role>[-n]` in *started*, and Agent 2's writer, left one
-        completed transcript.
+        completed transcript; with *trailing*, each transcript ends with the
+        `prompt_snapshot` attachment row the harness appends after a reply.
         """
 
         from tools.workflow_codex import LAUNCHER_REATTACH_ATTEMPTS
@@ -2667,6 +2668,17 @@ class LauncherEndRetentionTests(unittest.TestCase):
                     }
                 )
                 + "\n"
+                + (
+                    json.dumps(
+                        {
+                            "type": "attachment",
+                            "attachment": {"type": "prompt_snapshot"},
+                        }
+                    )
+                    + "\n"
+                    if trailing
+                    else ""
+                )
             )
             path.with_suffix(".meta.json").write_text(
                 json.dumps({"worktreePath": f"/fixture/{identity}"})
@@ -2734,6 +2746,31 @@ class LauncherEndRetentionTests(unittest.TestCase):
             ),
             ([row["owner"] for row in result["not_run"]], result.get("owed")),
         )
+
+    def test_a_trailing_prompt_snapshot_row_reads_like_the_reply_it_follows(
+        self,
+    ) -> None:
+        # The harness appends an `attachment` row of type `prompt_snapshot` after
+        # each agent's final reply. Retain reads the launcher's end from the reply
+        # before it, and `stage_due` reads the kept launcher record alike.
+        for returned, end in self.ENDS:
+            with self.subTest(returned=returned):
+                run = self.run_with(returned, trailing=True)
+                code, out, err = self.retain(run)
+                self.assertEqual((0, ""), (code, err))
+                result = json.loads(out)
+                self.assertEqual(
+                    ["Agent 1/launcher", "Agent 2/writer"],
+                    [row["owner"] for row in result["retained"]],
+                )
+                self.assertEqual(
+                    [
+                        {"owner": f"Agent 1/{role}", "reason": end}
+                        for role in self.roles[1:]
+                    ],
+                    result["not_run"],
+                )
+                self.assert_stage_due_reads_alike(run, result)
 
     def test_every_end_at_the_launcher_keeps_both_records_and_lists_its_stages(
         self,

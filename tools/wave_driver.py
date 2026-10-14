@@ -1927,27 +1927,50 @@ def _workflow_result_ids(path: Path) -> dict[str, int]:
     return events
 
 
-def _workflow_transcript_complete(rows: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether the last assistant or user row is a reply that stopped with text.
+def _workflow_final_reply(
+    rows: Sequence[Mapping[str, Any]],
+) -> Mapping[str, Any] | None:
+    """The last assistant or user row of a Workflow transcript, or ``None``.
 
     The harness appends rows of other types (an ``attachment`` of type
     ``prompt_snapshot``) after an agent's final reply; trailing rows whose type is
-    neither ``assistant`` nor ``user`` are skipped, so a trailing user row, a
-    ``tool_use`` stop or a reply without a text block stays incomplete.
+    neither ``assistant`` nor ``user`` are skipped. Every reader of a transcript's
+    final reply goes through this one rule.
     """
 
-    last = len(rows) - 1
-    while last >= 0 and rows[last].get("type") not in ("assistant", "user"):
-        last -= 1
-    if last < 0 or rows[last].get("type") != "assistant":
+    for row in reversed(rows):
+        if row.get("type") in ("assistant", "user"):
+            return row
+    return None
+
+
+def _workflow_transcript_complete(rows: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether the final reply (`_workflow_final_reply`) is one that stopped with text.
+
+    A trailing user row, a ``tool_use`` stop or a reply without a text block stays
+    incomplete.
+    """
+
+    final = _workflow_final_reply(rows)
+    if final is None or final.get("type") != "assistant":
         return False
-    message = rows[last].get("message")
+    message = final.get("message")
     if not isinstance(message, Mapping) or message.get("stop_reason") == "tool_use":
         return False
     content = message.get("content")
     return isinstance(content, list) and any(
         isinstance(block, Mapping) and block.get("type") == "text" for block in content
     )
+
+
+def _workflow_final_text(rows: Sequence[Mapping[str, Any]]) -> str:
+    """The text of a completed transcript's final reply (`_workflow_final_reply`)."""
+
+    final = _workflow_final_reply(rows)
+    message = final.get("message") if final is not None else None
+    if not isinstance(message, Mapping):
+        raise ValueError("the transcript holds no final reply")
+    return _workflow_text(message.get("content"))
 
 
 #: A Workflow transcript: its path, bytes, `.meta.json` bytes and rows, and the
@@ -2159,7 +2182,7 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
         ended: str | None = None
         if len(finals) == 1:
             source, _raw, _meta, rows, _launched = finals[0]
-            header = _launcher_header(_workflow_text(rows[-1]["message"]["content"]))
+            header = _launcher_header(_workflow_final_text(rows))
             # An incomplete return ends nothing: each later stage needs its match.
             with contextlib.suppress(ValueError):
                 ended = _launcher_end(header, source.name)
