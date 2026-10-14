@@ -603,7 +603,8 @@ def stages(
                     f"Write `{prefix}.integration.md` with this table: "
                     "`| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |`. "
                     "Commit means the card's own commit carrying its bytes; Measured at is a full commit ID inside base..HEAD and may be shared. "
-                    "Include test and reading rows for every card, real exit/observation and full commit IDs. "
+                    "Every card needs at least one row of Kind `test` and one of Kind `reading`, each with its exact command, real exit and observation and full commit IDs; close refuses a card that lacks either. "
+                    "A card with no test of its own (a documentation or configuration card) still gets a `test` row: the existing-tests-pass command its DoD names, or else the existing tests its Test scenarios keep green, run at the card's commit. "
                     + record_only
                     + f"Save your complete stage return verbatim to `{prefix}.integrator-return.txt`. "
                     f"Wave close persists the executor receipt and this table in `{spec_path.parent / CLOSE_RECORD}`, "
