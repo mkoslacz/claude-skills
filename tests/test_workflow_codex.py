@@ -1920,7 +1920,10 @@ class WorkflowCodexTests(DelegatedRunFixture):
         run_dir = Path(prepared["run_dir"])
         integrator = Path(prepared["agents"][0]["stages"][1]["brief"]).read_text()
         self.assertEqual(str(run_dir / subject.CLOSE_RECORD) in integrator, True)
-        with patch.object(wave_driver, "_run") as step:
+        # Close now integrates every admitted delegated commit itself, so its first
+        # step reaches `_run`; a refused integrate stops the run there, after the
+        # record is written.
+        with patch.object(wave_driver, "_run", return_value=(1, "stopped")) as step:
             closed = wave_driver.close(
                 root=self.root,
                 records_root=self.records_root,
@@ -1928,7 +1931,20 @@ class WorkflowCodexTests(DelegatedRunFixture):
                 wave=1,
                 inputs=wave_driver.CloseInputs(),
             )
-        step.assert_not_called()
+        step.assert_called_once()
+        argv = [str(part) for part in step.call_args.args[0]]
+        self.assertEqual(
+            argv[1:3],
+            [str(wave_driver.TOOLKIT_ROOT / "tools/round_close.py"), "integrate"],
+        )
+        self.assertEqual(
+            [argv[index + 1] for index, part in enumerate(argv) if part == "--writer"],
+            [
+                commit["commit"]
+                for row in closed["delegated_execution"]
+                for commit in row["commits"]
+            ],
+        )
         record = json.loads((run_dir / subject.CLOSE_RECORD).read_text())
         self.assertEqual(
             record,
