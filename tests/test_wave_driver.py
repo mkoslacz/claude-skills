@@ -5929,3 +5929,100 @@ class DecisionsSlotTests(GitFixture):
         self.assertEqual(code, 2)
         self.assertIn("is not UTF-8 JSON", err)
         self.assertFalse(self.records_root.exists())
+
+
+class IgnoredWorktreeBytesTests(GitFixture):
+    def add_ignored_vendor(self, size: int = 100_000) -> None:
+        (self.root / ".gitignore").write_text("vendor/\n", encoding="utf-8")
+        (self.root / "vendor").mkdir()
+        (self.root / "vendor" / "dependency.bin").write_bytes(bytes(size))
+        git(self.root, "add", "--", ".gitignore")
+        git(self.root, "commit", "--quiet", "--message", "ignore vendor")
+        self.base = git(self.root, "rev-parse", "HEAD")
+
+    def test_install_budget_counts_ignored_bytes_and_admits_enough_free_space(
+        self,
+    ) -> None:
+        self.add_ignored_vendor()
+        tracked = subject._tree_bytes(self.root, self.base)
+        ignored = subject._ignored_bytes(self.root)
+        with patch.object(
+            subject.shutil,
+            "disk_usage",
+            return_value=SimpleNamespace(free=2 * (tracked + ignored) - 1),
+        ):
+            code, _out, err = drive(
+                "prepare",
+                GUIDE_PATH,
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--run-id",
+                "ignored-low",
+                "--install-command",
+                "composer install",
+            )
+        self.assertEqual(2, code)
+        self.assertIn(f"{tracked} B tracked + {ignored} B ignored", err)
+        self.assertIn("WAVE_DRIVER_WORKTREE_DISK_SPACE", err)
+
+        with patch.object(
+            subject.shutil,
+            "disk_usage",
+            return_value=SimpleNamespace(free=2 * (tracked + ignored)),
+        ):
+            code, _out, err = drive(
+                "prepare",
+                GUIDE_PATH,
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--run-id",
+                "ignored-enough",
+                "--install-command",
+                "composer install",
+            )
+        self.assertEqual((0, ""), (code, err))
+
+    def test_no_install_keeps_the_tracked_only_refusal_and_nested_paths_are_excluded(
+        self,
+    ) -> None:
+        self.add_ignored_vendor(size=10)
+        tracked = subject._tree_bytes(self.root, self.base)
+        free = 2 * tracked - 1
+        with patch.object(
+            subject.shutil, "disk_usage", return_value=SimpleNamespace(free=free)
+        ):
+            code, _out, err = drive(
+                "prepare",
+                GUIDE_PATH,
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--run-id",
+                "none-install",
+                "--install-command",
+                "none",
+            )
+        self.assertEqual(2, code)
+        self.assertEqual(
+            "wave driver: WAVE_DRIVER_WORKTREE_DISK_SPACE: 2 worktree(s) at "
+            f"{tracked} B each need {2 * tracked} B; {free} B are free\n",
+            err,
+        )
+
+        external = self.directory / "external.bin"
+        external.write_bytes(bytes(50_000))
+        (self.root / "vendor" / "link.bin").symlink_to(external)
+        nested = self.root / "vendor" / "nested-worktree"
+        git(self.root, "worktree", "add", "--quiet", "--detach", str(nested), self.base)
+        self.assertEqual(10, subject._ignored_bytes(self.root))

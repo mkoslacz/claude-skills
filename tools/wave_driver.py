@@ -243,6 +243,46 @@ def _tree_bytes(root: Path, commit: str) -> int:
     return sum(int(size) for size in sizes if size != b"-")
 
 
+def _ignored_bytes(root: Path) -> int:
+    """Bytes in ignored regular files the primary checkout would copy to a writer."""
+
+    listing = subprocess.run(
+        ["git", "ls-files", "--others", "--ignored", "--exclude-standard", "-z"],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if listing.returncode:
+        raise WaveDriverError(
+            "WAVE_DRIVER_GIT: git ls-files ignored paths refused: "
+            + listing.stderr.decode("utf-8", "replace").strip()
+        )
+    nested_worktrees = [
+        Path(entry["worktree"]).resolve()
+        for entry in _worktree_entries(root)
+        if entry.get("worktree") and Path(entry["worktree"]).resolve() != root.resolve()
+    ]
+    total = 0
+    for raw_path in listing.stdout.split(b"\0"):
+        if not raw_path or raw_path.endswith(b"/"):
+            continue
+        path = root / os.fsdecode(raw_path)
+        if path.is_symlink():
+            continue
+        resolved = path.resolve()
+        if any(
+            resolved == worktree or worktree in resolved.parents
+            for worktree in nested_worktrees
+        ):
+            continue
+        try:
+            if path.is_file():
+                total += path.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
 def _worktree_name(agent: WaveAgent) -> str:
     """The stable run-local worktree directory for one plan workstream."""
 
@@ -1487,9 +1527,22 @@ def prepare(
     worktree_count = len(agents) if native is None else 0
     if worktree_count:
         repository_bytes = _tree_bytes(root, base)
+        has_install = install_command is not None and install_command.strip() not in {
+            "",
+            "none",
+        }
+        ignored_bytes = _ignored_bytes(root) if has_install else 0
+        bytes_per_worktree = repository_bytes + ignored_bytes
         free_bytes = shutil.disk_usage(root).free
-        required_bytes = worktree_count * repository_bytes
+        required_bytes = worktree_count * bytes_per_worktree
         if free_bytes < required_bytes:
+            if has_install:
+                raise WaveDriverError(
+                    "WAVE_DRIVER_WORKTREE_DISK_SPACE: "
+                    f"{worktree_count} worktree(s) at {repository_bytes} B tracked "
+                    f"+ {ignored_bytes} B ignored each need {required_bytes} B; "
+                    f"{free_bytes} B are free"
+                )
             raise WaveDriverError(
                 "WAVE_DRIVER_WORKTREE_DISK_SPACE: "
                 f"{worktree_count} worktree(s) at {repository_bytes} B each need "
