@@ -1863,6 +1863,83 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             # the writer joined -- which is what keeps a single file admissible.
             self.assertEqual(native["issued_at"], self.START)
 
+    def test_claude_transcript_uses_its_final_reply_after_attachments(self) -> None:
+        base = self.claude_native_records()
+        snapshot = {
+            "agentId": self.CLAUDE_AGENT_ID,
+            "sessionId": self.CLAUDE_SESSION_ID,
+            "type": "attachment",
+            "timestamp": "2026-10-14T10:00:05.024Z",
+            "attachment": {"type": "prompt_snapshot"},
+        }
+        joined_snapshot = {**snapshot, "timestamp": self.WRITER_JOIN}
+        later_user = {**base[0], "timestamp": "2026-10-14T10:00:06.000Z"}
+        tool_use_records = self.claude_native_records(returned=False)
+        tool_use_index = next(
+            index
+            for index, record in enumerate(tool_use_records)
+            if record.get("type") == "assistant"
+            and record["message"].get("stop_reason") == "tool_use"
+        )
+        tool_use = tool_use_records[: tool_use_index + 1]
+        no_text_reply = {
+            **base[-1],
+            "message": {
+                **base[-1]["message"],
+                "content": [{"type": "thinking", "thinking": "still working"}],
+                "stop_reason": None,
+            },
+        }
+        cases = (
+            ("reply", base, "complete"),
+            ("one trailing snapshot", [*base, snapshot], "complete"),
+            (
+                "several trailing snapshots",
+                [
+                    *base,
+                    snapshot,
+                    {**snapshot, "timestamp": "2026-10-14T10:00:05.025Z"},
+                ],
+                "complete",
+            ),
+            ("reply attachment user", [*base, snapshot, later_user], "blocked"),
+            ("reply user attachment", [*base, later_user, snapshot], "blocked"),
+            ("attachment only", [joined_snapshot], "blocked"),
+            ("tool-use reply then attachment", [*tool_use, snapshot], "blocked"),
+            (
+                "reply without text then attachment",
+                [*base[:-1], no_text_reply, snapshot],
+                "blocked",
+            ),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for label, records, terminal_state in cases:
+                with self.subTest(label=label):
+                    path = self.write(
+                        root, f"claude-{label.replace(' ', '-')}", records
+                    )
+                    writers = ClaudeNativeRecordAdapter().read_writers(path)["writers"]
+                    self.assertEqual(
+                        writers,
+                        [
+                            {
+                                "joined_at": self.WRITER_JOIN,
+                                "owner": self.CLAUDE_AGENT_ID,
+                                "terminal_state": terminal_state,
+                            }
+                        ],
+                    )
+
+            no_owner = {
+                key: value for key, value in base[-1].items() if key != "agentId"
+            }
+            no_owner_path = self.write(root, "claude-no-owner", [*base[:-1], no_owner])
+            with self.assertRaisesRegex(
+                ProtectedAdmissionError, "missing writer_terminal_evidence"
+            ):
+                ClaudeNativeRecordAdapter().read_writers(no_owner_path)
+
     def test_claude_transcript_without_a_returned_answer_is_blocked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -2224,6 +2224,46 @@ class RoundEvidenceTests(unittest.TestCase):
                 record=native,
             )
 
+    def test_claude_code_capture_reads_final_reply_before_prompt_snapshot(self) -> None:
+        owner = {"agentId": "a1", "sessionId": "s1"}
+        user = {
+            **owner,
+            "type": "user",
+            "timestamp": "2026-10-14T10:00:00.000Z",
+            "message": {"content": "task"},
+        }
+        reply = {
+            **owner,
+            "type": "assistant",
+            "timestamp": "2026-10-14T10:00:05.000Z",
+            "message": {
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "done"}],
+            },
+        }
+        snapshot_row = {
+            **owner,
+            "type": "attachment",
+            "timestamp": "2026-10-14T10:00:05.024Z",
+            "attachment": {"type": "prompt_snapshot"},
+        }
+        native = Path(self.directory.name) / "claude-writer.jsonl"
+        native.write_text(
+            "".join(json.dumps(row) + "\n" for row in (user, reply, snapshot_row))
+        )
+
+        snapshot = evidence.capture(
+            self.root,
+            self.base,
+            agent="Agent 1",
+            runtime="claude-code",
+            record=native,
+        )
+
+        self.assertEqual(
+            (snapshot["owner"], snapshot["terminal_state"]), ("a1", "complete")
+        )
+
     def test_ancestry_refusal_names_both_commits(self) -> None:
         (self.root / "a.py").write_text("output")
         head = self.commit("later")
