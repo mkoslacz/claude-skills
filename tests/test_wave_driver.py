@@ -3106,6 +3106,27 @@ class RenderedGuideHeadingsTests(unittest.TestCase):
         )
 
 
+class ReadingAndArtifactTests(unittest.TestCase):
+    def test_guide_readings_accept_both_leads_delimiters_tails_and_manual_text(self):
+        guide = (
+            "### IMPL-1: reading forms\n\n"
+            "#### Reading at guide time\n\n"
+            "`docs/a.md#OP-01` — From the repository root: `echo one`; proxy: notes\n"
+            "`docs/a.md#OP-01` — Read how: ``python -c \"print('a`b')\"`` — negative control: red\n"
+            "`docs/a.md#OP-01` — From the repository root: `echo two` — proxy: ignored\n"
+            "`docs/a.md#OP-01` — Read how: inspect the result manually\n"
+        )
+        self.assertEqual(
+            [
+                ("IMPL-1", "echo one"),
+                ("IMPL-1", "python -c \"print('a`b')\""),
+                ("IMPL-1", "echo two"),
+                ("IMPL-1", "manual — inspect the result manually"),
+            ],
+            subject.guide_readings(guide),
+        )
+
+
 class StubToolkitFixture(GitFixture):
     """A toolkit whose four delegates are real subprocesses recording their argv."""
 
@@ -3824,14 +3845,35 @@ class CloseRoundTests(StubToolkitFixture):
             "IMPL-1",
         ),
         "test_the_final_readings_follow_the_round_s_declared_card_subset": ("IMPL-1",),
+        "test_close_round_readings_accept_the_read_how_lead": ("IMPL-1",),
+        "test_close_round_refuses_a_selected_card_without_a_reading_by_name": (
+            "IMPL-1",
+        ),
+        "test_close_round_final_runs_the_official_gates_in_a_clean_clone_and_writes_the_readings": (
+            "IMPL-1",
+            "IMPL-2",
+        ),
     }
 
     def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         guide = self.root / GUIDE_PATH
         text = guide.read_text(encoding="utf-8")
-        for number in ("1", "2"):
-            files = f"- Files: `src/{'ab'[int(number) - 1]}.py`\n- New files: none\n"
-            text = text.replace(files, files + self.READING.format(n=number), 1)
+        reading = self.READING
+        if self._testMethodName == "test_close_round_readings_accept_the_read_how_lead":
+            reading = reading.replace("From the repository root:", "Read how:").replace(
+                "\n\nValue at emission: nothing",
+                "\n`docs/audits/fixture.md#OP-01` — Read how: inspect the result manually\n\nValue at emission: nothing",
+            )
+        for number in ("1", "2", "3"):
+            files = f"- Files: `src/{'abc'[int(number) - 1]}.py`\n- New files: none\n"
+            card_reading = (
+                ""
+                if self._testMethodName
+                == "test_close_round_refuses_a_selected_card_without_a_reading_by_name"
+                and number == "1"
+                else reading
+            )
+            text = text.replace(files, files + card_reading.format(n=number), 1)
         guide.write_text(text, encoding="utf-8")
         git(self.root, "commit", "--quiet", "--all", "--message", "readings")
         self.base = git(self.root, "rev-parse", "HEAD")
@@ -4173,6 +4215,28 @@ class CloseRoundTests(StubToolkitFixture):
         self.assertEqual("full-gate", result["failed_step"])
         self.assertEqual("full-gate", self.names(result)[-1])
         self.assertEqual("failed at full-gate", self.handover()[0]["Status"])
+
+    def test_close_round_readings_accept_the_read_how_lead(self) -> None:
+        code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        readings = json.loads(
+            (self.run_dir / "close-round" / "required-readings.json").read_text()
+        )
+        self.assertEqual(
+            ["echo reading-1", "manual — inspect the result manually"],
+            [row["command"] for row in readings],
+        )
+        self.assertEqual("inspect the result manually", readings[1]["result"])
+
+    def test_close_round_refuses_a_selected_card_without_a_reading_by_name(
+        self,
+    ) -> None:
+        code, result, _ = self.close_round("--final")
+        self.assertEqual((1, "readings"), (code, result["failed_step"]))
+        self.assertIn(
+            "IMPL-1: selected card has no command or manual reading",
+            result["steps"][-1]["detail"],
+        )
 
     def test_the_final_handover_hands_launch_verify_the_full_gate_s_environment(
         self,

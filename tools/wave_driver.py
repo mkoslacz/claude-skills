@@ -3257,8 +3257,8 @@ QUALITY_GATE_COMMANDS = (
 READING_BLOCK = re.compile(
     r"^#### Reading at guide time\s*\n(.*?)(?=^#{3,4} |\Z)", re.MULTILINE | re.DOTALL
 )
-READING_COMMAND = re.compile(
-    r"^`[^`]+` — From the repository root: `([^`]+)`\s*$", re.MULTILINE
+READING_LEAD = re.compile(
+    r"^\s*`[^`]+`\s+—\s+(?:From the repository root:|Read how:)\s*(.*)$"
 )
 READING_TIMEOUT_SECONDS = 1800
 FINAL_INTEGRATION_OWNER = "orchestrator:integration-final"
@@ -3362,17 +3362,32 @@ def quality_gate_script() -> str:
 
 
 def guide_readings(guide: str) -> list[tuple[str, str]]:
-    """Each card's `#### Reading at guide time` commands, as (card, command)."""
+    """Each card's guide-time commands or manual readings, as (card, reading)."""
 
     from tools.round_evidence import card_sections
 
     readings: list[tuple[str, str]] = []
     for card, body in card_sections(guide).items():
         block = READING_BLOCK.search(body)
-        if block is not None:
-            readings.extend(
-                (card, command) for command in READING_COMMAND.findall(block[1])
-            )
+        if block is None:
+            continue
+        for line in block[1].splitlines():
+            lead = READING_LEAD.match(line)
+            if lead is None:
+                continue
+            text = lead[1].strip()
+            delimiter = re.match(r"(`+)", text)
+            if delimiter is None:
+                readings.append((card, f"manual — {text}"))
+                continue
+            marker = delimiter[1]
+            command_start = delimiter.end()
+            close = re.search(rf"(?<!`){re.escape(marker)}(?!`)", text[command_start:])
+            if close is None:
+                continue
+            command = text[command_start : command_start + close.start()]
+            if command:
+                readings.append((card, command))
     return readings
 
 
@@ -3863,10 +3878,31 @@ def close_round(
             chosen = {tier.normalise_card(card) for card in cards}
             rows: list[dict[str, str]] = []
             transcript: list[str] = []
-            for card, command in guide_readings(
-                (clone / guide).read_text(encoding="utf-8")
-            ):
-                if chosen and tier.normalise_card(card) not in chosen:
+            guide_text = (clone / guide).read_text(encoding="utf-8")
+            readings = guide_readings(guide_text)
+            from tools.round_evidence import card_sections
+
+            selected = chosen or {
+                tier.normalise_card(card) for card in card_sections(guide_text)
+            }
+            present = {tier.normalise_card(card) for card, _ in readings}
+            missing = selected - present
+            if missing:
+                raise WaveDriverError(
+                    f"{sorted(missing)[0]}: selected card has no command or manual reading"
+                )
+            for card, command in readings:
+                if tier.normalise_card(card) not in selected:
+                    continue
+                if command.startswith("manual — "):
+                    rows.append(
+                        {
+                            "card": f"{guide}#{card}",
+                            "command": command,
+                            "result": command.removeprefix("manual — ").strip(),
+                        }
+                    )
+                    transcript.append(f"{card}: {command}")
                     continue
                 done = subprocess.run(
                     shlex.split(command),
