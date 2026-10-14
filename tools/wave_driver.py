@@ -3115,10 +3115,27 @@ READING_COMMAND = re.compile(
     r"^`[^`]+` — From the repository root: `([^`]+)`\s*$", re.MULTILINE
 )
 READING_TIMEOUT_SECONDS = 1800
-SOURCE_LINE = re.compile(r"^\*\*Source:\*\* `([^`]+)`", re.MULTILINE)
 FINAL_INTEGRATION_OWNER = "orchestrator:integration-final"
 #: What `round_evidence.py gate-run` writes beside its log: the run's selector values.
 GATE_ENVIRONMENT_SCHEMA = "full-gate-environment-v1"
+
+
+def guide_source_paths(guide: str, *, exclude: Sequence[str] = ()) -> list[str]:
+    """Read Markdown source paths in order using the progress reader's parser."""
+
+    from tools.round_close import _entries, _first_fields
+
+    excluded = set(exclude)
+    result: list[str] = []
+    for entry in _entries(_first_fields(guide).get("Source") or ""):
+        path = entry.partition("#")[0].strip()
+        if (
+            re.fullmatch(r"[A-Za-z0-9_./-]+\.md", path)
+            and path not in excluded
+            and path not in result
+        ):
+            result.append(path)
+    return result
 
 
 def quality_gate_script() -> str:
@@ -4196,7 +4213,7 @@ def launch_verify(
             sources = [
                 inputs.guide,
                 inputs.report,
-                *SOURCE_LINE.findall(guide_text)[:1],
+                *guide_source_paths(guide_text, exclude=(inputs.guide, inputs.report)),
             ]
             paths["launch-context"].write_text(
                 json.dumps(

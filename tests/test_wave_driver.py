@@ -4997,6 +4997,33 @@ class LaunchVerifyTests(StubToolkitFixture):
         absent = self.directory / "absent.environment.json"
         refused(absent, f": [Errno 2] No such file or directory: {str(absent)!r}")
 
+    def test_launch_verify_binds_all_guide_source_paths(self) -> None:
+        source = "**Source:** docs/audits/a.md, docs/audits/b.md\n"
+        guide = self.root / GUIDE_PATH
+        guide.write_text(
+            guide.read_text(encoding="utf-8").replace(
+                "**Start profile:**", source + "\n**Start profile:**", 1
+            ),
+            encoding="utf-8",
+        )
+        (self.root / "docs" / "audits").mkdir(parents=True, exist_ok=True)
+        for name in ("a.md", "b.md"):
+            (self.root / "docs" / "audits" / name).write_text(
+                "# source\n", encoding="utf-8"
+            )
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "guide sources")
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+        code, result, err = self.launch_verify()
+
+        self.assertEqual(0, code, (result, err))
+        context = json.loads((self.out / "launch-context.json").read_text())
+        self.assertEqual(
+            [GUIDE_PATH, self.REPORT, "docs/audits/a.md", "docs/audits/b.md"],
+            context["protected_dispatch"]["source_paths"],
+        )
+
     def tools_called(self) -> list[str]:
         return [
             f"{call['tool']} {call['argv'][0]}" for call in self.calls() if call["argv"]
@@ -5929,6 +5956,41 @@ class DecisionsSlotTests(GitFixture):
         self.assertEqual(code, 2)
         self.assertIn("is not UTF-8 JSON", err)
         self.assertFalse(self.records_root.exists())
+
+
+class GuideSourcePathsTests(unittest.TestCase):
+    def test_source_entries_accept_plain_and_backticked_paths_and_strip_selectors(
+        self,
+    ) -> None:
+        self.assertEqual(
+            ["docs/audits/a.md", "docs/audits/b.md"],
+            subject.guide_source_paths(
+                "**Source:** docs/audits/a.md#OP-01, docs/audits/b.md\n"
+            ),
+        )
+        self.assertEqual(
+            ["docs/audits/a.md", "docs/audits/b.md"],
+            subject.guide_source_paths(
+                "**Source:** `docs/audits/a.md`, `docs/audits/b.md`\n"
+            ),
+        )
+        self.assertEqual(
+            [], subject.guide_source_paths("**Source:** an explanatory sentence\n")
+        )
+        self.assertEqual(
+            ["docs/audits/a.md"],
+            subject.guide_source_paths(
+                "**Source:** docs/audits/a.md#OP-01, docs/audits/a.md\n",
+                exclude=("docs/audits/other.md",),
+            ),
+        )
+        self.assertEqual(
+            [],
+            subject.guide_source_paths(
+                "**Source:** docs/audits/a.md, docs/audits/b.md\n",
+                exclude=("docs/audits/a.md", "docs/audits/b.md"),
+            ),
+        )
 
 
 class IgnoredWorktreeBytesTests(GitFixture):
