@@ -3138,6 +3138,58 @@ def guide_source_paths(guide: str, *, exclude: Sequence[str] = ()) -> list[str]:
     return result
 
 
+def _collection_integration_heads(root: Path, collections: Sequence[Path]) -> list[str]:
+    heads: list[str] = []
+    for path in collections:
+        try:
+            collection = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: --collection {path}: {error}"
+            ) from error
+        manifest = (
+            collection.get("manifest") if isinstance(collection, Mapping) else None
+        )
+        workers = manifest.get("workers") if isinstance(manifest, Mapping) else None
+        integration = [
+            worker
+            for worker in workers or ()
+            if isinstance(worker, Mapping) and worker.get("role") == "integration"
+        ]
+        if not integration:
+            continue
+        receipts = collection.get("receipts")
+        for worker in integration:
+            owner = worker.get("owner")
+            receipt = next(
+                (
+                    row
+                    for row in receipts or ()
+                    if isinstance(row, Mapping) and row.get("owner") == owner
+                ),
+                None,
+            )
+            head = receipt.get("final_head") if receipt is not None else None
+            if not isinstance(head, str) or FULL_SHA.fullmatch(head) is None:
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_VERIFY: --collection {path} has no integration receipt for {owner}"
+                )
+            heads.append(head)
+    unique = list(dict.fromkeys(heads))
+    if not unique:
+        return []
+    latest = [
+        candidate
+        for candidate in unique
+        if all(_is_ancestor(root, other, candidate) for other in unique)
+    ]
+    if len(latest) != 1:
+        raise WaveDriverError(
+            "WAVE_DRIVER_VERIFY: --collection integration receipts do not form one ancestry chain"
+        )
+    return latest
+
+
 def quality_gate_script() -> str:
     """The quality block as one script that runs every gate and fails if any did."""
 
@@ -3650,13 +3702,16 @@ def close_round(
         next_command = (
             f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} launch-verify --root {shlex.quote(str(root))} "
             f"--guide {shlex.quote(guide)} --report <implementation report path> --head <report commit> "
-            f"--wave {wave} --integration-base {integrated} {handed} "
+            f"--wave {wave} --integration-base {base} {handed} "
             f"--required-readings {shlex.quote(str(readings_file))} "
             "--model <family alias> --effort <effort> --run-nonce <nonce> "
             f"--target <clean checkout at the report commit> --out {shlex.quote(str(run_dir / 'launch-verify'))}"
             " (add --collection <run>/collect.json for every earlier wave)"
         )
-        next_note = "Write the implementation report from this record, commit it, then launch the verifier."
+        next_note = (
+            "Write the implementation report from this record, commit it, then launch the verifier. "
+            "With --collection, --integration-base is the head the last collection reaches."
+        )
     elif prepared is not None:
         next_command, next_note = (
             f"launch the prepared wave: {prepared}",
@@ -3871,6 +3926,12 @@ def launch_verify(
                 f"not a commit the {FULL_GATE_RUNS_HEADING} records of {inputs.report} "
                 f"name ({', '.join(named) or 'none'})"
             )
+    collection_heads = _collection_integration_heads(root, inputs.collections)
+    if collection_heads and inputs.integration_base != collection_heads[0]:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_VERIFY: --integration-base {inputs.integration_base} is not "
+            f"{collection_heads[0]}, the head the last --collection reaches"
+        )
     out = inputs.out
     log = StepLog(out)
     tools = toolkit / "tools"

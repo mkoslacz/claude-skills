@@ -4496,7 +4496,7 @@ class LaunchVerifyTests(StubToolkitFixture):
         (self.directory / "capture-1.json").write_text("{}")
 
     def launch_verify(
-        self, *extra: str, model: str = "opus"
+        self, *extra: str, model: str = "opus", integration_base: str | None = None
     ) -> tuple[int, dict[str, Any], str]:
         code, out, err = drive(
             "launch-verify",
@@ -4513,7 +4513,7 @@ class LaunchVerifyTests(StubToolkitFixture):
             "--wave",
             "2",
             "--integration-base",
-            self.base,
+            integration_base or self.base,
             "--capture",
             str(self.directory / "capture-1.json"),
             "--collection",
@@ -4996,6 +4996,82 @@ class LaunchVerifyTests(StubToolkitFixture):
                 refused(environment, refusal)
         absent = self.directory / "absent.environment.json"
         refused(absent, f": [Errno 2] No such file or directory: {str(absent)!r}")
+
+    def test_launch_verify_refuses_an_integration_base_before_steps(self) -> None:
+        owner = "orchestrator:integration-w1"
+        self.earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": owner, "final_head": self.head}],
+                    "receipts": [{"owner": owner, "final_head": self.head}],
+                    "manifest": {"workers": [{"owner": owner, "role": "integration"}]},
+                }
+            )
+        )
+        code, result, err = self.launch_verify()
+        self.assertEqual(
+            (
+                2,
+                {},
+                f"wave driver: WAVE_DRIVER_VERIFY: --integration-base {self.base} "
+                f"is not {self.head}, the head the last --collection reaches\n",
+            ),
+            (code, result, err),
+        )
+        self.assertEqual([], self.calls())
+        self.assertFalse(self.out.exists())
+
+        code, result, err = self.launch_verify(integration_base=self.head)
+        self.assertEqual(0, code, (result, err))
+        self.assertEqual(
+            list(subject.LAUNCH_VERIFY_STEPS), [row["step"] for row in result["steps"]]
+        )
+
+    def test_launch_verify_refuses_forked_collection_integration_heads(self) -> None:
+        heads = []
+        for name in ("left", "right"):
+            path = self.directory / name
+            git(
+                self.root,
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                str(path),
+                self.base,
+            )
+            (path / "src" / f"{name}.py").write_text(name, encoding="utf-8")
+            git(path, "add", "--all", "--")
+            git(path, "commit", "--quiet", "--message", f"{name} fork")
+            heads.append(git(path, "rev-parse", "HEAD"))
+        owner = "orchestrator:integration"
+        for path, head in zip(
+            (self.earlier, self.directory / "second-collect.json"), heads, strict=True
+        ):
+            path.write_text(
+                json.dumps(
+                    {
+                        "writers": [{"owner": owner, "final_head": head}],
+                        "receipts": [{"owner": owner, "final_head": head}],
+                        "manifest": {
+                            "workers": [{"owner": owner, "role": "integration"}]
+                        },
+                    }
+                )
+            )
+        code, result, err = self.launch_verify(
+            "--collection", str(self.directory / "second-collect.json")
+        )
+        self.assertEqual(
+            (
+                2,
+                {},
+                "wave driver: WAVE_DRIVER_VERIFY: --collection integration receipts do not form one ancestry chain\n",
+            ),
+            (code, result, err),
+        )
+        self.assertEqual([], self.calls())
+        self.assertFalse(self.out.exists())
 
     def test_launch_verify_binds_all_guide_source_paths(self) -> None:
         source = "**Source:** docs/audits/a.md, docs/audits/b.md\n"
