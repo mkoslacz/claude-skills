@@ -716,7 +716,23 @@ def errors(
             raise AuthorshipError(
                 "REPORT_SIGNER_DECISIONS: decisions belong to another launch"
             )
-        if decisions["card_outcomes"] != card_outcomes(subject):
+        signer_outcomes = decisions["card_outcomes"]
+        if not isinstance(signer_outcomes, Mapping):
+            raise AuthorshipError(
+                "REPORT_UNSIGNED_CARD_OUTCOME: signer did not record every card outcome"
+            )
+        from tools.report_preflight import _guard
+
+        canonical_path = _guard()._canonical_artifact_path
+        normalized_outcomes: dict[str, str] = {}
+        for path, outcome in signer_outcomes.items():
+            identity = canonical_path(path)
+            if identity in normalized_outcomes:
+                raise AuthorshipError(
+                    "REPORT_UNSIGNED_CARD_OUTCOME: signer did not record every card outcome"
+                )
+            normalized_outcomes[identity] = outcome
+        if normalized_outcomes != card_outcomes(subject):
             raise AuthorshipError(
                 "REPORT_UNSIGNED_CARD_OUTCOME: signer did not record every card outcome"
             )
