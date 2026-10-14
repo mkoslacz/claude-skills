@@ -473,7 +473,11 @@ def _executor_result(
         raise ValueError("DELEGATED_EXECUTOR_STATUS: declared cards are malformed")
     statuses: dict[str, str] = {}
     terminal_states: list[str] = []
-    for line in _JS_LINE_TERMINATOR.split(final):
+    for raw in _JS_LINE_TERMINATOR.split(final):
+        # The executor writes lines bold and trailing-space padded in practice.
+        line = raw.rstrip(" \t")
+        if len(line) > 4 and line.startswith("**") and line.endswith("**"):
+            line = line[2:-2]
         if re.match(r"^IMPL-[^:]+:", line):
             match = re.fullmatch(r"(IMPL-\d+): (OK|FAILED)", line)
             if match is None:
@@ -878,7 +882,7 @@ def render_workflow(
         "        try { delivery = JSON.parse(deliveryRows[0][1]); } catch { throw new Error('DELEGATED_RETURN_INCOMPLETE: CODEX-DELIVERY is invalid'); }\n"
         "        if (!Array.isArray(delivery) || delivery.some((path) => typeof path !== 'string')) throw new Error('DELEGATED_RETURN_INCOMPLETE: CODEX-DELIVERY is invalid');\n"
         "        const finalBlock = previous.match(/CODEX-FINAL-BEGIN\\n([\\s\\S]*?)\\nCODEX-FINAL-END\\n/);\n"
-        "        executorRequiresFix = finalBlock !== null && (/^IMPL-\\d+: FAILED$/m.test(finalBlock[1]) || /^Terminal state: blocked$/m.test(finalBlock[1]));\n"
+        "        executorRequiresFix = finalBlock !== null && (/^(?:\\*\\*IMPL-\\d+: FAILED\\*\\*|IMPL-\\d+: FAILED)[ \\t]*$/m.test(finalBlock[1]) || /^(?:\\*\\*Terminal state: blocked\\*\\*|Terminal state: blocked)[ \\t]*$/m.test(finalBlock[1]));\n"
         "        results.push({label: stage.label, role: stage.role, result});\n"
         "        if (delivery.length === 0) return {status: 'DELEGATED_NO_DELIVERY', results};\n"
         "      } else {\n"

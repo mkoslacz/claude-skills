@@ -49,7 +49,7 @@ def fake_codex(path: Path) -> Path:
     path.write_text(
         f"#!{sys.executable}\n"
         + r"""
-import datetime,json,os,pathlib,subprocess,sys,time
+import datetime,json,os,pathlib,re,subprocess,sys,time
 home=pathlib.Path(__file__).parent
 if sys.argv[1:] == ['--version']:
     print('codex-cli 0.159.2'); raise SystemExit(0)
@@ -86,13 +86,14 @@ if os.environ.get('FIXTURE_CREATE_DELIVERY'):
 (home/'executor-process.json').write_text(json.dumps({'pid':os.getpid(),'sid':os.getsid(0),'cwd':os.getcwd(),'delegated':os.environ.get('PLUMBRULE_DELEGATED_SESSION')}))
 base=subprocess.check_output(['git','-C',cwd,'rev-parse','HEAD'],text=True).strip()
 stamp=datetime.datetime.now(datetime.timezone.utc).isoformat()
+final='fixture complete\n'+''.join(card+': OK\n' for card in re.findall(r'^(IMPL-\d+): \{OK or FAILED\}',prompt,re.M))+'Terminal state: complete'
 rows=[{'timestamp':stamp,'type':'session_meta','payload':{'id':'fixture-thread','cwd':cwd,'git':{'commit_hash':base}}},
  {'timestamp':stamp,'type':'turn_context','payload':{'turn_id':'fixture-turn','model':os.environ.get('FIXTURE_RECORDED_MODEL',model),'effort':effort}},
  {'timestamp':stamp,'type':'event_msg','payload':{'type':'user_message','message':prompt}},
  {'timestamp':stamp,'type':'event_msg','payload':{'type':'task_started','turn_id':'fixture-turn'}},
- {'timestamp':stamp,'type':'event_msg','payload':{'type':'task_complete','turn_id':'fixture-turn','last_agent_message':'fixture complete'}}]
+ {'timestamp':stamp,'type':'event_msg','payload':{'type':'task_complete','turn_id':'fixture-turn','last_agent_message':final}}]
 (home/'rollout.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in rows))
-pathlib.Path(args[args.index('-o')+1]).write_text('fixture complete')
+pathlib.Path(args[args.index('-o')+1]).write_text(final)
 print(json.dumps({'type':'thread.started','thread_id':'fixture-thread'}))
 if os.environ.get('FIXTURE_EXTRA_EVENT'): print(os.environ['FIXTURE_EXTRA_EVENT'])
 print(json.dumps({'type':'turn.completed','usage':{'input_tokens':7,'output_tokens':3}}))
@@ -332,8 +333,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         # A table written as the rule states closes that card without a commit.
         spec_path, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        spec["cards"] = ["IMPL-1", "IMPL-2"]
-        Path(spec_path).write_text(json.dumps(spec))
+        self.declare_cards(spec_path, spec, ["IMPL-1", "IMPL-2"])
         commit = self.card_commit(spec, "IMPL-1", EXECUTED_BY)
         record_only = "none — record-only"
         Path(spec["prefix"] + ".integration.md").write_text(
@@ -603,9 +603,18 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.failed_binding(spec_path, spec)
         out, done = Path(spec["prefix"] + ".out"), Path(spec["prefix"] + ".done")
         body = 'Matched re.fullmatch(r"IMPL-\\d+") in C:\\new\\tmp; a literal \\\\ too.'
-        text = out.read_text().replace(
-            "CODEX-FINAL-BEGIN\nfixture complete", "CODEX-FINAL-BEGIN\n" + body
+        text = out.read_text()
+        start = text.index("CODEX-FINAL-BEGIN\n") + len("CODEX-FINAL-BEGIN\n")
+        end = text.index("\nCODEX-FINAL-END\n")
+        final = text[start:end]
+        failure = final[final.index("ValueError: CODEX_RUNTIME_") :]
+        statuses = "\n".join(
+            line
+            for line in final.splitlines()
+            if line.startswith(("IMPL-", "Terminal state:"))
         )
+        body += "\n" + statuses
+        text = text[:start] + body + "\n" + failure + text[end:]
         out.write_text(text)
         done.write_text(hashlib.sha256(text.encode()).hexdigest() + "\n")
         # The first attempt stops after it retained the writer record.
@@ -1152,8 +1161,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         agent = prepared["agents"][0]
         spec_path, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        spec["cards"] = ["IMPL-1", "IMPL-2"]
-        Path(spec_path).write_text(json.dumps(spec))
+        self.declare_cards(spec_path, spec, ["IMPL-1", "IMPL-2"])
         trailer = "Executed-by: codex gpt-6-luna max (delegated)"
         first = self.card_commit(spec, "IMPL-1", trailer)
         second = self.card_commit(spec, "IMPL-2", trailer)
@@ -1184,8 +1192,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         agent = prepared["agents"][0]
         spec_path, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        spec["cards"] = ["IMPL-1", "IMPL-2"]
-        Path(spec_path).write_text(json.dumps(spec))
+        self.declare_cards(spec_path, spec, ["IMPL-1", "IMPL-2"])
         commit = self.card_commit(
             spec, "IMPL-1", "Executed-by: codex gpt-6-luna max (delegated)"
         )
@@ -1666,6 +1673,23 @@ class WorkflowCodexTests(DelegatedRunFixture):
         return (
             "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
             "|---|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n"
+        )
+
+    @staticmethod
+    def declare_cards(spec_path, spec, cards):
+        """Declare *cards* and give the retained executor return a status for each."""
+        spec["cards"] = list(cards)
+        Path(spec_path).write_text(json.dumps(spec))
+        out, done = Path(spec["prefix"] + ".out"), Path(spec["prefix"] + ".done")
+        text = re.sub(r"^IMPL-\d+: OK\n", "", out.read_text(), flags=re.MULTILINE)
+        text = text.replace(
+            "Terminal state:",
+            "".join(f"{card}: OK\n" for card in cards) + "Terminal state:",
+        )
+        out.write_text(text)
+        done.write_text(hashlib.sha256(text.encode()).hexdigest() + "\n")
+        Path(spec["prefix"] + ".launcher-return.txt").write_text(
+            subject._published(spec["prefix"])
         )
 
     def card_commit(self, spec, card, trailer=None):

@@ -55,6 +55,24 @@ class ExecutorOutcomeTests(unittest.TestCase):
         self.assertEqual(receipt["failed_cards"], ["IMPL-8"])
         self.assertEqual(receipt["terminal_state"], "blocked")
 
+    def test_completed_reads_bold_and_space_padded_status_lines(self):
+        for final, failed, state in (
+            (
+                "**IMPL-8: FAILED**  \nTerminal state: complete  ",
+                ["IMPL-8"],
+                "complete",
+            ),
+            ("**IMPL-8: OK**  \n**Terminal state: blocked**  ", [], "blocked"),
+        ):
+            with self.subTest(final=final), tempfile.TemporaryDirectory() as directory:
+                receipt = workflow_codex.completed(
+                    _completed_spec(Path(directory), final)
+                )
+                self.assertEqual(
+                    (receipt["failed_cards"], receipt["terminal_state"]),
+                    (failed, state),
+                )
+
     def test_completed_refuses_missing_duplicate_and_unknown_statuses(self):
         cases = (
             ("Terminal state: complete", "missing card status IMPL-8"),
@@ -125,6 +143,18 @@ class GeneratedRouteTests(unittest.TestCase):
         for final in (
             "IMPL-8: FAILED\r\nTerminal state: complete",
             "IMPL-8: OK\u2028Terminal state: blocked",
+        ):
+            with self.subTest(final=final):
+                self.assertEqual(
+                    _run_pipeline(script, final),
+                    ["launcher", "integrator", "fix"],
+                )
+
+    def test_bold_and_space_padded_executor_failure_starts_fix(self):
+        script = _pipeline_script()
+        for final in (
+            "**IMPL-8: FAILED**  \nTerminal state: complete  ",
+            "**IMPL-8: OK**  \n**Terminal state: blocked**  ",
         ):
             with self.subTest(final=final):
                 self.assertEqual(
