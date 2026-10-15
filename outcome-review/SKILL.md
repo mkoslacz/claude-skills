@@ -261,7 +261,9 @@ Run it against the guide and the round's commit range, from the repository root:
 ```bash
 python3 - "<exact guide path>" "<base>..<head>" <<'PY'
 import itertools, pathlib, re, subprocess, sys
-from tools.tier_honouring import normalise_card
+
+def normalise_card(card: str) -> str:
+    return f"IMPL-{int(card[5:])}"
 
 plan = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").split("## Execution plan")[-1]
 waves: dict[int, list[list[str]]] = {}

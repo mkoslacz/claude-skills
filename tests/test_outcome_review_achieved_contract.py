@@ -291,11 +291,9 @@ def run_reading_block(
         script = Path(directory) / "step_6.py"
         script.write_text(source, encoding="utf-8")
         environment = os.environ.copy()
-        environment["PYTHONPATH"] = os.pathsep.join(
-            value for value in (str(ROOT), environment.get("PYTHONPATH", "")) if value
-        )
+        environment.pop("PYTHONPATH", None)
         return subprocess.run(
-            [sys.executable, str(script), str(guide_path), commit_range],
+            [sys.executable, "-I", str(script), str(guide_path), commit_range],
             capture_output=True,
             text=True,
             check=False,
