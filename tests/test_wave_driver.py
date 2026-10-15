@@ -4605,9 +4605,9 @@ class CloseRoundTests(StubToolkitFixture):
             (self.run_dir / "close-round" / "required-readings.json").read_text()
         )
         self.assertEqual("READING_OUTPUT", readings[0]["result"])
-        self.assertIn(
-            "exit 7",
-            Path(result["steps"][-1]["log"] + ".out").read_text(),
+        reading_log = Path(result["steps"][-1]["log"] + ".out").read_text()
+        self.assertEqual(
+            1, len([line for line in reading_log.splitlines() if "exit 7" in line])
         )
 
     def test_close_round_final_records_reading_timeout(self) -> None:
@@ -4653,14 +4653,22 @@ class CloseRoundTests(StubToolkitFixture):
         with patch.object(subject, "close", return_value=partial):
             code, result, err = self.close_round()
         self.assertEqual((1, "partial"), (code, result["status"]), (result, err))
-        self.assertIn("fixture refusal", Path(result["handover"]).read_text())
-        self.assertIn(
-            "- Replaced prior complete admission: true",
-            Path(result["handover"]).read_text(),
+        handover_lines = Path(result["handover"]).read_text().splitlines()
+        self.assertEqual(
+            ["- Agent 2 (IMPL-2): fixture refusal"],
+            [line for line in handover_lines if line.endswith("fixture refusal")],
         )
-        self.assertIn(
-            "This handover does not close the wave.",
-            Path(result["handover"]).read_text(),
+        self.assertEqual(
+            ["- Replaced prior complete admission: true"],
+            [line for line in handover_lines if line.startswith("- Replaced prior")],
+        )
+        self.assertEqual(
+            [
+                "Delegated admission is partial; resolve the listed workstream "
+                "refusals and rerun this invocation. This handover does not close "
+                "the wave. Start it in a fresh orchestrator session from this file."
+            ],
+            [line for line in handover_lines if line.startswith("Delegated admission")],
         )
         self.assertEqual(
             ["Agent 2 (IMPL-2): fixture refusal"], result["handover_refusals"]
@@ -4693,8 +4701,13 @@ class CloseRoundTests(StubToolkitFixture):
             code, result, err = self.close_round()
         self.assertEqual((1, "refused"), (code, result["status"]), (result, err))
         self.assertEqual(["Agent 1 (IMPL-1): no receipt"], result["handover_refusals"])
-        self.assertIn(
-            "Agent 1 (IMPL-1): no receipt", Path(result["handover"]).read_text()
+        self.assertEqual(
+            ["- Agent 1 (IMPL-1): no receipt"],
+            [
+                line
+                for line in Path(result["handover"]).read_text().splitlines()
+                if line.endswith("no receipt")
+            ],
         )
 
     def test_close_round_refuses_a_selected_card_without_a_reading_by_name(
