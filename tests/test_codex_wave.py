@@ -2051,6 +2051,37 @@ class CodexWaveCloseTests(unittest.TestCase):
         self.assertEqual(journal["writers"]["Agent 1"]["capture"], retained)
         self.assertEqual(len(journal["cherry_picks"]), 2)
 
+    def test_integration_close_reruns_after_a_writer_worktree_is_reclaimed(
+        self,
+    ) -> None:
+        fixture = CloseFixture(self)
+        closed = fixture.producing_commits()
+        integration_base = closed["head"]
+        git(fixture.root, "add", "--all", "--")
+        git(fixture.root, "commit", "--quiet", "-m", "integration fixture")
+
+        first = fixture.run("--integration", "--integration-base", integration_base)
+        journal_path = subject._close_journal_path(fixture.wave.records, 1)
+        journal = json.loads(journal_path.read_text(encoding="utf-8"))
+        retained = journal["writers"]["Agent 1"]["capture"]
+        self.assertEqual(
+            journal["writers"]["Agent 1"]["producing_commit"],
+            retained["observed_head"],
+        )
+        git(
+            fixture.root,
+            "worktree",
+            "remove",
+            "--force",
+            str(fixture.prepared.agents[0].worktree),
+        )
+
+        resumed = fixture.run("--integration", "--integration-base", integration_base)
+
+        self.assertEqual(first["head"], resumed["head"])
+        journal = json.loads(journal_path.read_text(encoding="utf-8"))
+        self.assertEqual(retained, journal["writers"]["Agent 1"]["capture"])
+
     def test_completed_close_is_idempotent_and_rejects_divergent_history(self) -> None:
         fixture = CloseFixture(self)
         first = fixture.producing_commits()

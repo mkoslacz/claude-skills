@@ -1038,12 +1038,18 @@ def _journal_capture(journal: Mapping[str, Any], agent: str) -> dict[str, Any] |
 
 
 def _validate_retained_capture(
-    snapshot: Mapping[str, Any], agent: WaveAgent, base: str
+    snapshot: Mapping[str, Any],
+    agent: WaveAgent,
+    base: str,
+    producing_commit: str | None,
 ) -> None:
+    valid_heads = {base}
+    if isinstance(producing_commit, str) and FULL_SHA.fullmatch(producing_commit):
+        valid_heads.add(producing_commit)
     if (
         snapshot.get("agent") != agent.plan.name
         or snapshot.get("expected_base") != base
-        or snapshot.get("observed_head") != base
+        or snapshot.get("observed_head") not in valid_heads
         or not isinstance(snapshot.get("workspace"), str)
         or not snapshot["workspace"]
         or not isinstance(snapshot.get("owner"), str)
@@ -1099,6 +1105,7 @@ def _capture_writer(
     worktrees: Path,
     runtime: str,
     retained_capture: Mapping[str, Any] | None = None,
+    retained_producing_commit: str | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Capture one launched agent's worktree at the launcher's own coordinates."""
 
@@ -1114,7 +1121,7 @@ def _capture_writer(
         )
     elif retained_capture is not None:
         snapshot = dict(retained_capture)
-        _validate_retained_capture(snapshot, agent, base)
+        _validate_retained_capture(snapshot, agent, base, retained_producing_commit)
     else:
         raise CodexWaveError(
             f"CODEX_WAVE_CLOSE_CAPTURE: {agent.plan.name}'s worktree is gone and no retained capture exists"
@@ -1200,6 +1207,7 @@ def close_wave(
             worktrees=worktrees,
             runtime=runtime,
             retained_capture=_journal_capture(journal, agent.plan.name),
+            retained_producing_commit=prior.get("producing_commit"),
         )
         entries = snapshot["produced_entries"]
         if not worktree.exists():
@@ -1381,6 +1389,7 @@ def close_integration(
         _git(root, "merge-base", "--is-ancestor", commit, head)
     snapshots = []
     for agent in agents:
+        prior = journal["writers"].get(agent.plan.name, {})
         _worktree, snapshot = _capture_writer(
             agent,
             base=base,
@@ -1388,8 +1397,8 @@ def close_integration(
             worktrees=worktrees,
             runtime=runtime,
             retained_capture=_journal_capture(journal, agent.plan.name),
+            retained_producing_commit=prior.get("producing_commit"),
         )
-        prior = journal["writers"].get(agent.plan.name, {})
         producing = prior.get("producing_commit")
         if (
             producing is not None

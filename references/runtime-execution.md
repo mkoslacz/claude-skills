@@ -281,12 +281,15 @@ read `references/report-draft-preflight.md` for card coverage; writer freshness 
 writer's captured bytes there, proves the commit's tree difference equals the capture, then
 cherry-picks each onto the primary checkout — whose HEAD it requires to equal the wave base first.
 After the orchestrator's own integration commit, re-run it as `close --integration
---integration-base <HEAD before those writes>`: it uses a journal capture when a writer
-worktree is gone and re-captures available writers, captures the
-integrator, collects the N+1 above, then runs the wave gate and the tier-honouring check
+--integration-base <HEAD before those writes>`: for a gone writer, it reuses the journal
+capture only if its owner and base match the launch and observed head is base or journaled
+producing commit. It
+re-captures available writers and captures the integrator, collects the N+1 above, then
+runs the wave gate and the tier-honouring check
 `start-impl/SKILL.md` names next, refusing on the first non-zero exit and printing each receipt's
 owner, head and state. The atomic per-run journal under `--records` binds guide, wave, base,
-cards and runtime and permits exact-prefix resume.
+cards and runtime, records each writer's capture and producing commit, and permits
+exact-prefix resume.
 
 **Round close.** After the wave gate, the orchestrator's own half of the round runs through
 `python3 <resolved-toolkit>/tools/round_close.py`, in this order: `integrate` (cherry-pick each
