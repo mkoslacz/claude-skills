@@ -4701,11 +4701,13 @@ class OutcomeLaunchInputs:
     run_nonce: str
     target: Path
     out: Path
+    runtime: str = "claude-code"
     captures: tuple[Path, ...] = ()
     collections: tuple[Path, ...] = ()
     ledger: Path | None = None
     claude_catalogue: Path | None = None
     claude_probes: Path | None = None
+    codex_catalogue: Path | None = None
 
 
 def outcome_launch_plan() -> tuple[str, ...]:
@@ -4808,10 +4810,86 @@ def validate_verify_call(
         raise WaveDriverError(
             "WAVE_DRIVER_DISPATCH: the call needs verification provenance on claude-code"
         )
-    if not isinstance(call.get("dispatch_payload_binding"), Mapping):
+    if not isinstance(call.get("dispatch_payload_binding"), Mapping) or not call.get(
+        "dispatch_payload_binding"
+    ):
         raise WaveDriverError(
             "WAVE_DRIVER_DISPATCH: the call needs its dispatch_payload_binding"
         )
+
+
+def build_protected_launch_bundle(
+    *,
+    role: str,
+    root: Path,
+    inventory_root: Path | None = None,
+    toolkit: Path,
+    expected_base: str,
+    source_paths: Sequence[str],
+    instruction: str,
+    inventory_context: Mapping[str, Any],
+    inventory_envelope: Mapping[str, Any],
+    launch_envelope: Mapping[str, Any],
+    launch_calls: Sequence[Mapping[str, Any]],
+    arguments: Mapping[str, Any],
+    resolved_model: str,
+    efforts: Sequence[str],
+    binding_path: Path,
+    runtime: str = LAUNCH_RUNTIME,
+    inventory_dispatch: Mapping[str, Any] | None = None,
+    inventory_uses_request: bool = False,
+    context_fields: Mapping[str, Any] | None = None,
+    call_fields: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Assemble the common protected launch artifacts from one role specification."""
+
+    if role not in {"verify", "outcome"}:
+        raise WaveDriverError(f"WAVE_DRIVER_DISPATCH: unknown launch role {role!r}")
+    inventory_root = inventory_root or root
+    request = {
+        "schema": "protected-dispatch-request-v1",
+        "root": str(root),
+        "toolkit_root": str(toolkit),
+        "expected_base": expected_base,
+        "source_paths": list(source_paths),
+        "instruction": instruction,
+        "envelope": dict(launch_envelope),
+    }
+    if inventory_dispatch is None:
+        inventory_dispatch = (
+            request
+            if inventory_uses_request
+            else {
+                "root": str(inventory_root),
+                "expected_base": expected_base,
+                "source_paths": list(source_paths),
+                "envelope": dict(inventory_envelope),
+            }
+        )
+    inventory = {
+        "execution_context": {
+            **inventory_context,
+            "protected_dispatch": inventory_dispatch,
+        },
+        "launch_calls": [dict(call) for call in launch_calls],
+    }
+    launch_context = {
+        **(context_fields or {}),
+        "protected_dispatch": request,
+    }
+    call = {
+        "runtime": runtime,
+        "provenance": "verification",
+        **(call_fields or {}),
+        "arguments": dict(arguments),
+        "dispatch_payload_binding": {"path": str(binding_path)},
+    }
+    validate_verify_call(call, resolved_model, efforts)
+    return {
+        "inventory": inventory,
+        "launch_context": launch_context,
+        "dispatch_call": call,
+    }
 
 
 def launch_verify(
@@ -4987,9 +5065,11 @@ def launch_verify(
     collected = [str(path) for path in (*inputs.collections, paths["collect-final"])]
     collected_flags = [part for path in collected for part in ("--collected", path)]
     resolved: dict[str, Any] = {}
+    bundle: dict[str, Any] | None = None
     launch: dict[str, Any] = {}
 
     def perform(name: str) -> None:
+        nonlocal bundle
         if name == "capture":
             current = _git(root, "rev-parse", "HEAD")
             if current != inputs.head:
@@ -5124,83 +5204,6 @@ def launch_verify(
                 model=canonical,
                 efforts=list(claude_models.models(model_evidence)[canonical]),
             )
-            paths["inventory"].write_text(
-                json.dumps(
-                    {
-                        "execution_context": {
-                            "execution_runtime": "claude-code",
-                            "start_profile": "promoted",
-                            **judgment_fields,
-                            "before_verifier": str(paths["readiness"]),
-                            "protected_dispatch": {
-                                "root": str(root),
-                                "expected_base": inputs.head,
-                                "source_paths": sources,
-                                "envelope": {
-                                    "start_profile": "promoted",
-                                    **judgment_fields,
-                                    "model": canonical,
-                                    "effort": inputs.effort,
-                                },
-                            },
-                        },
-                        "launch_calls": [
-                            {
-                                "id": "workflow-agent",
-                                "selected": True,
-                                "runtime": LAUNCH_RUNTIME,
-                                "command": "agent(prompt, {label, phase, model, effort})",
-                                "parameters": {
-                                    "model": canonical,
-                                    "effort": inputs.effort,
-                                },
-                                "proves": [
-                                    "accepted_model",
-                                    "accepted_effort",
-                                    "no_history_run_id",
-                                    "admitted_writer_owners",
-                                    "writer_terminal_evidence",
-                                ],
-                                "model_evidence": model_evidence,
-                            },
-                            {
-                                "id": "agent-tool",
-                                "selected": False,
-                                "runtime": LAUNCH_RUNTIME,
-                                "command": "Agent(description, prompt, subagent_type, model)",
-                                "parameters": {"model": canonical},
-                                "proves": ["accepted_model", "no_history_run_id"],
-                            },
-                        ],
-                    },
-                    indent=1,
-                )
-                + "\n",
-                encoding="utf-8",
-            )
-            step, _ = log.command(
-                name,
-                [
-                    sys.executable,
-                    str(tools / "protected_runtime_record.py"),
-                    "--preflight",
-                    str(paths["inventory"]),
-                ],
-                cwd=root,
-                artifact=paths["preflight-launch"],
-                parse=True,
-            )
-            if (
-                step.status == "ok"
-                and json.loads(
-                    paths["preflight-launch"].read_text(encoding="utf-8")
-                ).get("status")
-                != "ready"
-            ):
-                log.reject(
-                    step, "WAVE_DRIVER_PREFLIGHT: the launch preflight is not ready"
-                )
-        elif name == "launch-context":
             probe = {
                 "command": shlex.join(
                     [
@@ -5289,22 +5292,94 @@ def launch_verify(
                     "path": str(paths["gate-environment"]),
                     "sha256": hashlib.sha256(gate_environment).hexdigest(),
                 }
-            paths["launch-context"].write_text(
-                json.dumps(
+            inventory_envelope = {
+                "start_profile": "promoted",
+                **judgment_fields,
+                "model": canonical,
+                "effort": inputs.effort,
+            }
+            bundle = build_protected_launch_bundle(
+                role="verify",
+                root=inputs.target,
+                inventory_root=root,
+                toolkit=toolkit,
+                expected_base=inputs.head,
+                source_paths=sources,
+                instruction=f"/impl-verify {inputs.guide} {inputs.report}",
+                inventory_context={
+                    "execution_runtime": "claude-code",
+                    "start_profile": "promoted",
+                    **judgment_fields,
+                    "before_verifier": str(paths["readiness"]),
+                },
+                inventory_envelope=inventory_envelope,
+                launch_envelope=envelope,
+                launch_calls=[
                     {
-                        "protected_dispatch": {
-                            "schema": "protected-dispatch-request-v1",
-                            "root": str(inputs.target),
-                            "toolkit_root": str(toolkit),
-                            "expected_base": inputs.head,
-                            "source_paths": sources,
-                            "envelope": envelope,
-                            "instruction": f"/impl-verify {inputs.guide} {inputs.report}",
-                        }
+                        "id": "workflow-agent",
+                        "selected": True,
+                        "runtime": LAUNCH_RUNTIME,
+                        "command": "agent(prompt, {label, phase, model, effort})",
+                        "parameters": {"model": canonical, "effort": inputs.effort},
+                        "proves": [
+                            "accepted_model",
+                            "accepted_effort",
+                            "no_history_run_id",
+                            "admitted_writer_owners",
+                            "writer_terminal_evidence",
+                        ],
+                        "model_evidence": model_evidence,
                     },
-                    indent=1,
+                    {
+                        "id": "agent-tool",
+                        "selected": False,
+                        "runtime": LAUNCH_RUNTIME,
+                        "command": "Agent(description, prompt, subagent_type, model)",
+                        "parameters": {"model": canonical},
+                        "proves": ["accepted_model", "no_history_run_id"],
+                    },
+                ],
+                arguments={
+                    "effort": inputs.effort,
+                    "label": f"impl-verify {Path(inputs.guide).stem}"[:60],
+                    "model": inputs.model,
+                    "phase": "Verify",
+                    "prompt": str(prompt),
+                },
+                resolved_model=resolved["model"],
+                efforts=resolved["efforts"],
+                binding_path=paths["binding"],
+            )
+            paths["inventory"].write_text(
+                json.dumps(bundle["inventory"], indent=1) + "\n",
+                encoding="utf-8",
+            )
+            step, _ = log.command(
+                name,
+                [
+                    sys.executable,
+                    str(tools / "protected_runtime_record.py"),
+                    "--preflight",
+                    str(paths["inventory"]),
+                ],
+                cwd=root,
+                artifact=paths["preflight-launch"],
+                parse=True,
+            )
+            if (
+                step.status == "ok"
+                and json.loads(
+                    paths["preflight-launch"].read_text(encoding="utf-8")
+                ).get("status")
+                != "ready"
+            ):
+                log.reject(
+                    step, "WAVE_DRIVER_PREFLIGHT: the launch preflight is not ready"
                 )
-                + "\n",
+        elif name == "launch-context":
+            assert bundle is not None
+            paths["launch-context"].write_text(
+                json.dumps(bundle["launch_context"], indent=1) + "\n",
                 encoding="utf-8",
             )
             log.keep(
@@ -5343,11 +5418,11 @@ def launch_verify(
                 "phase": "Verify",
                 "prompt": message,
             }
+            assert bundle is not None
             call = {
+                **bundle["dispatch_call"],
                 "arguments": arguments,
                 "dispatch_payload_binding": binding,
-                "provenance": "verification",
-                "runtime": LAUNCH_RUNTIME,
             }
             validate_verify_call(call, resolved["model"], resolved["efforts"])
             paths["dispatch-calls"].write_text(
@@ -5465,6 +5540,37 @@ def launch_outcome(
         verified_cards.append(card)
         waves.append(int(values[0]))
     judgment_fields = judgment_tier_fields(guide_text, verified_cards)
+    codex_catalogue: dict[str, Any] | None = None
+    codex_pair: tuple[str, str] | None = None
+    if inputs.runtime == "codex":
+        if inputs.codex_catalogue is None:
+            raise refuse("--runtime codex requires --codex-catalogue")
+        try:
+            loaded_catalogue = json.loads(
+                inputs.codex_catalogue.read_text(encoding="utf-8")
+            )
+            if not isinstance(loaded_catalogue, dict):
+                raise ValueError("Codex catalogue must be a JSON object")
+            codex_catalogue = loaded_catalogue
+            from tools import protected_codex
+
+            codex_pair = protected_codex.protected_pair(
+                {
+                    "protected_dispatch": {
+                        "envelope": {
+                            **judgment_fields,
+                            "start_profile": "promoted",
+                            "model": inputs.model,
+                            "effort": inputs.effort,
+                        }
+                    }
+                },
+                codex_catalogue,
+                inputs.model,
+                inputs.effort,
+            )
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise refuse(str(error)) from error
     observation = (
         _validate_outcome_observation(root, inputs.head, inputs.ledger)
         if inputs.ledger is not None
@@ -5546,9 +5652,11 @@ def launch_outcome(
         json.dumps(observation, indent=2, sort_keys=True) if observation else "",
     )
     resolved: dict[str, Any] = {}
+    bundle: dict[str, Any] | None = None
     launch: dict[str, Any] = {}
 
     def perform(name: str) -> None:
+        nonlocal bundle
         if name == "capture":
             log.command(
                 name, capture_argv, cwd=root, artifact=paths["capture"], parse=True
@@ -5612,15 +5720,111 @@ def launch_outcome(
                 artifact=paths["admitted-state"],
             )
         elif name == "preflight":
-            model_evidence = claude_models.capture(
-                inputs.claude_catalogue, inputs.claude_probes
-            )
-            canonical = claude_models.newest(f"claude-{inputs.model}-1", model_evidence)
-            claude_models.require_pair(canonical, inputs.effort, model_evidence)
-            resolved.update(
-                model=canonical,
-                efforts=list(claude_models.models(model_evidence)[canonical]),
-            )
+            if inputs.runtime == "claude-code":
+                model_evidence = claude_models.capture(
+                    inputs.claude_catalogue, inputs.claude_probes
+                )
+                canonical = claude_models.newest(
+                    f"claude-{inputs.model}-1", model_evidence
+                )
+                claude_models.require_pair(canonical, inputs.effort, model_evidence)
+                efforts = list(claude_models.models(model_evidence)[canonical])
+                launch_runtime = LAUNCH_RUNTIME
+                inventory_runtime = "claude-code"
+                launch_calls = [
+                    {
+                        "id": "workflow-agent",
+                        "selected": True,
+                        "runtime": LAUNCH_RUNTIME,
+                        "command": "agent(prompt, {label, phase, model, effort})",
+                        "parameters": {"model": canonical, "effort": inputs.effort},
+                        "proves": [
+                            "accepted_model",
+                            "accepted_effort",
+                            "no_history_run_id",
+                            "admitted_writer_owners",
+                            "writer_terminal_evidence",
+                        ],
+                        "model_evidence": model_evidence,
+                    }
+                ]
+                inventory_fields = {
+                    "task_class": "outcome measurement",
+                    "invocation_mode": "closing",
+                    "phase": "Outcome",
+                    "provenance": "verification",
+                    **judgment_fields,
+                }
+                context_fields: dict[str, Any] = {}
+                call_fields: dict[str, Any] = {}
+                call_arguments = {
+                    "model": inputs.model,
+                    "effort": inputs.effort,
+                    "label": f"outcome-review {Path(inputs.source).stem}"[:60],
+                    "phase": "Outcome",
+                    "prompt": str(prompt),
+                }
+                call_argv: list[str] = []
+            else:
+                assert codex_catalogue is not None and codex_pair is not None
+                model_evidence = codex_catalogue
+                canonical = codex_pair[0]
+                efforts = [codex_pair[1]]
+                launch_runtime = "codex"
+                inventory_runtime = "codex"
+                launch_calls = [
+                    {
+                        "id": "codex-thread",
+                        "selected": True,
+                        "runtime": "codex",
+                        "command": "python3 tools/codex_thread.py --task-class verification",
+                        "parameters": {"model": canonical, "effort": inputs.effort},
+                        "proves": ["accepted_model", "accepted_effort"],
+                        "model_evidence": model_evidence,
+                    }
+                ]
+                inventory_fields = {
+                    "task_class": "verification",
+                    "orchestrator_runtime": "codex",
+                    "phase": "Outcome",
+                    **judgment_fields,
+                }
+                context_fields = {
+                    "task_class": "verification",
+                    "execution_runtime": "codex",
+                    "orchestrator_runtime": "codex",
+                    "record": str(out / "native.jsonl"),
+                    "calls": str(out / "calls.json"),
+                }
+                call_arguments = {"model": canonical, "effort": inputs.effort}
+                call_argv = [
+                    sys.executable,
+                    str(tools / "codex_thread.py"),
+                    "--task-class",
+                    "verification",
+                    "--cd",
+                    str(inputs.target),
+                    "--log",
+                    str(out / "codex-launch.log"),
+                    "--launch-context",
+                    str(paths["launch-context"]),
+                    "--orchestrator-runtime",
+                    "codex",
+                    "--prompt-file",
+                    str(prompt),
+                    "--payload-binding",
+                    str(paths["binding"]),
+                    "--model",
+                    canonical,
+                    "--effort",
+                    inputs.effort,
+                ]
+                call_fields = {
+                    "transport": "app-server",
+                    "catalogue": str(inputs.codex_catalogue),
+                    "argv": call_argv,
+                }
+            resolved.update(model=canonical, efforts=efforts)
             envelope: dict[str, Any] = {
                 "model": canonical,
                 "effort": inputs.effort,
@@ -5636,54 +5840,96 @@ def launch_outcome(
                 "invocation_mode": "closing",
                 "phase": "Outcome",
                 "provenance": "verification",
+                "authority": "final",
                 **judgment_fields,
             }
-            request = {
+            request_root = inputs.target if inputs.runtime == "codex" else root
+            inventory = {
                 "schema": "protected-dispatch-request-v1",
-                "root": str(root),
+                "root": str(request_root),
                 "toolkit_root": str(toolkit),
                 "expected_base": inputs.head,
                 "source_paths": sources,
                 "instruction": f"/outcome-review {inputs.source} {inputs.verification}",
-                "envelope": envelope,
+                "envelope": {
+                    key: value for key, value in envelope.items() if key != "authority"
+                },
             }
+            merged = json.loads(paths["merged-collection"].read_text(encoding="utf-8"))
+            probe = {
+                "command": shlex.join(
+                    [
+                        "python3",
+                        "tools/round_evidence.py",
+                        "admitted-state",
+                        "--probe",
+                        "--root",
+                        ".",
+                        "--guide",
+                        inputs.guide,
+                        "--cards",
+                        cards,
+                        *collected_flags,
+                        "--head",
+                        inputs.head,
+                    ]
+                ),
+                "exit": 0,
+                "output": str(paths["admitted-state"]),
+            }
+            launch_envelope = {
+                **envelope,
+                "admitted_state_probe": probe,
+                "admitted_writer_owners": sorted(
+                    row["owner"] for row in merged["writers"]
+                ),
+                "authority": "final",
+                "canonical_cwd": str(inputs.target),
+                "collections": collected,
+                "dispatch_calls": str(paths["dispatch-calls"]),
+                "launch_preconditions": {
+                    "exit": 0,
+                    "command": shlex.join(
+                        [
+                            "python3",
+                            "tools/launch_preconditions.py",
+                            "--root",
+                            ".",
+                            "--expected-base",
+                            inputs.head,
+                            "--admission-collection",
+                            str(paths["merged-collection"]),
+                        ]
+                    ),
+                },
+            }
+            bundle = build_protected_launch_bundle(
+                role="outcome",
+                root=request_root,
+                inventory_root=root,
+                toolkit=toolkit,
+                expected_base=inputs.head,
+                source_paths=sources,
+                instruction=f"/outcome-review {inputs.source} {inputs.verification}",
+                inventory_context={
+                    "execution_runtime": inventory_runtime,
+                    "start_profile": "promoted",
+                    **inventory_fields,
+                },
+                inventory_envelope=inventory["envelope"],
+                launch_envelope=launch_envelope,
+                launch_calls=launch_calls,
+                arguments=call_arguments,
+                resolved_model=canonical,
+                efforts=efforts,
+                binding_path=paths["binding"],
+                runtime=launch_runtime,
+                inventory_dispatch=inventory,
+                context_fields=context_fields,
+                call_fields=call_fields,
+            )
             paths["inventory"].write_text(
-                json.dumps(
-                    {
-                        "execution_context": {
-                            "execution_runtime": "claude-code",
-                            "start_profile": "promoted",
-                            "task_class": "outcome measurement",
-                            "invocation_mode": "closing",
-                            "phase": "Outcome",
-                            "provenance": "verification",
-                            **judgment_fields,
-                            "protected_dispatch": request,
-                        },
-                        "launch_calls": [
-                            {
-                                "id": "workflow-agent",
-                                "selected": True,
-                                "runtime": LAUNCH_RUNTIME,
-                                "command": "agent(prompt, {label, phase, model, effort})",
-                                "parameters": {
-                                    "model": canonical,
-                                    "effort": inputs.effort,
-                                },
-                                "proves": [
-                                    "accepted_model",
-                                    "accepted_effort",
-                                    "no_history_run_id",
-                                    "admitted_writer_owners",
-                                    "writer_terminal_evidence",
-                                ],
-                                "model_evidence": model_evidence,
-                            }
-                        ],
-                    },
-                    indent=1,
-                )
-                + "\n",
+                json.dumps(bundle["inventory"], indent=1) + "\n",
                 encoding="utf-8",
             )
             step, _ = log.command(
@@ -5707,83 +5953,9 @@ def launch_outcome(
             ):
                 log.reject(step, "WAVE_DRIVER_OUTCOME: protected launch is not ready")
         elif name == "launch-context":
-            merged = json.loads(paths["merged-collection"].read_text(encoding="utf-8"))
-            probe = {
-                "command": shlex.join(
-                    [
-                        "python3",
-                        "tools/round_evidence.py",
-                        "admitted-state",
-                        "--probe",
-                        "--root",
-                        ".",
-                        "--guide",
-                        inputs.guide,
-                        "--cards",
-                        cards,
-                        *collected_flags,
-                        "--head",
-                        inputs.head,
-                    ]
-                ),
-                "exit": 0,
-                "output": str(paths["admitted-state"]),
-            }
-            envelope = {
-                "admitted_state_probe": probe,
-                "admitted_writer_owners": sorted(
-                    row["owner"] for row in merged["writers"]
-                ),
-                "authority": "closing",
-                "canonical_cwd": str(inputs.target),
-                "collections": collected,
-                "dispatch_calls": str(paths["dispatch-calls"]),
-                "expected_base": inputs.head,
-                "execution_owner": f"outcome:{inputs.run_nonce}",
-                "verdict_owner": f"verdict:{inputs.run_nonce}",
-                "launch_preconditions": {
-                    "exit": 0,
-                    "command": shlex.join(
-                        [
-                            "python3",
-                            "tools/launch_preconditions.py",
-                            "--root",
-                            ".",
-                            "--expected-base",
-                            inputs.head,
-                            "--admission-collection",
-                            str(paths["merged-collection"]),
-                        ]
-                    ),
-                },
-                "model": resolved["model"],
-                "effort": inputs.effort,
-                "resolved_model": resolved["model"],
-                "resolved_effort": inputs.effort,
-                "run_nonce": inputs.run_nonce,
-                "start_profile": "promoted",
-                "task_class": "outcome measurement",
-                "invocation_mode": "closing",
-                "phase": "Outcome",
-                "provenance": "verification",
-                **judgment_fields,
-            }
+            assert bundle is not None
             paths["launch-context"].write_text(
-                json.dumps(
-                    {
-                        "protected_dispatch": {
-                            "schema": "protected-dispatch-request-v1",
-                            "root": str(root),
-                            "toolkit_root": str(toolkit),
-                            "expected_base": inputs.head,
-                            "source_paths": sources,
-                            "instruction": f"/outcome-review {inputs.source} {inputs.verification}",
-                            "envelope": envelope,
-                        }
-                    },
-                    indent=1,
-                )
-                + "\n",
+                json.dumps(bundle["launch_context"], indent=1) + "\n",
                 encoding="utf-8",
             )
             log.keep(StepResult(name, "ok", 0, "outcome measurement context resolved"))
@@ -5805,19 +5977,22 @@ def launch_outcome(
             )
         elif name == "dispatch-calls":
             binding = json.loads(paths["binding"].read_text(encoding="utf-8"))
-            message = f"run_nonce: {inputs.run_nonce}\nYour protected outcome task is in {prompt} ({binding['payload_bytes']} bytes, SHA-256 {binding['payload_sha256']}); verify, read and follow it exactly."
-            arguments = {
-                "effort": inputs.effort,
-                "label": f"outcome-review {Path(inputs.source).stem}"[:60],
-                "model": inputs.model,
-                "phase": "Outcome",
-                "prompt": message,
-            }
+            assert bundle is not None
+            if inputs.runtime == "claude-code":
+                message = f"run_nonce: {inputs.run_nonce}\nYour protected outcome task is in {prompt} ({binding['payload_bytes']} bytes, SHA-256 {binding['payload_sha256']}); verify, read and follow it exactly."
+                arguments = {
+                    "effort": inputs.effort,
+                    "label": f"outcome-review {Path(inputs.source).stem}"[:60],
+                    "model": inputs.model,
+                    "phase": "Outcome",
+                    "prompt": message,
+                }
+            else:
+                arguments = {"model": resolved["model"], "effort": inputs.effort}
             call = {
+                **bundle["dispatch_call"],
                 "arguments": arguments,
                 "dispatch_payload_binding": binding,
-                "provenance": "verification",
-                "runtime": LAUNCH_RUNTIME,
             }
             validate_verify_call(call, resolved["model"], resolved["efforts"])
             paths["dispatch-calls"].write_text(

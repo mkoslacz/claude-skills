@@ -5863,6 +5863,54 @@ class LaunchOutcomeTests(StubToolkitFixture):
             *extra,
         )
         return code, json.loads(out) if out else {}, err
+    def test_shared_builder_assembles_both_protected_launches(self) -> None:
+        verify = LaunchVerifyTests(
+            "test_launch_verify_writes_every_launch_input_and_the_dispatch_call"
+        )
+        verify.setUp()
+        roles: list[str] = []
+        builder = subject.build_protected_launch_bundle
+
+        def record_role(**kwargs: Any) -> dict[str, Any]:
+            roles.append(kwargs["role"])
+            return builder(**kwargs)
+
+        try:
+            with patch.object(
+                subject, "build_protected_launch_bundle", side_effect=record_role
+            ):
+                verify_code, verify_result, verify_err = verify.launch_verify()
+                os.environ["WAVE_DRIVER_STUB_LOG"] = str(self.log)
+                collect = self.directory / "outcome-collect.json"
+                os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(collect)
+                outcome_code, outcome_result, outcome_err = self.launch_outcome()
+            self.assertEqual(
+                (0, "ok"), (verify_code, verify_result["status"]), verify_err
+            )
+            self.assertEqual(
+                (0, "ok"), (outcome_code, outcome_result["status"]), outcome_err
+            )
+            artifacts = []
+            for out, dispatch_model in ((verify.out, "opus"), (self.out, "opus")):
+                inventory = json.loads((out / "inventory.json").read_text())
+                launch_context = json.loads((out / "launch-context.json").read_text())
+                call = json.loads((out / "dispatch-calls.json").read_text())[0]
+                artifacts.append((inventory, launch_context, call, dispatch_model))
+        finally:
+            verify.doCleanups()
+            os.environ["WAVE_DRIVER_STUB_LOG"] = str(self.log)
+            os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(
+                self.directory / "outcome-collect.json"
+            )
+        self.assertEqual(["verify", "outcome"], roles)
+        for inventory, launch_context, call, dispatch_model in artifacts:
+            canonical = inventory["launch_calls"][0]["parameters"]["model"]
+            envelope = launch_context["protected_dispatch"]["envelope"]
+            self.assertEqual(canonical, envelope["resolved_model"])
+            if "model" in envelope:
+                self.assertEqual(canonical, envelope["model"])
+            self.assertEqual(dispatch_model, call["arguments"]["model"])
+
 
     def write_ledger(
         self, target_subset: str = "none", *, iterations: tuple[int, ...] = (0,)
