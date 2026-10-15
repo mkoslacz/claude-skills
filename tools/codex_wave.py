@@ -1893,17 +1893,22 @@ def _close_final(
         )
     guide_path = guide.relative_to(root)
     guide_text = (clone / guide_path).read_text(encoding="utf-8")
-    guide_waves = {
-        agent.wave
-        for agent in tier.read_plan(wave_driver.plan_reading_text(guide_text))
-        if agent.wave <= wave
-    }
-    selected = {
-        card
-        for selected_wave in guide_waves
-        for agent in read_wave_agents(guide_text, selected_wave, cards)
-        for card in agent.plan.cards
-    }
+    # A card subset names exactly the readings to run, as the Claude final close's
+    # selection does; without one, every wave through the closing wave is read.
+    if cards:
+        selected = {tier.normalise_card(card) for card in cards}
+    else:
+        guide_waves = {
+            agent.wave
+            for agent in tier.read_plan(wave_driver.plan_reading_text(guide_text))
+            if agent.wave <= wave
+        }
+        selected = {
+            card
+            for selected_wave in guide_waves
+            for agent in read_wave_agents(guide_text, selected_wave)
+            for card in agent.plan.cards
+        }
     readings = wave_driver.guide_readings(guide_text)
     present = {tier.normalise_card(card) for card, _command in readings}
     missing = {tier.normalise_card(card) for card in selected} - present
