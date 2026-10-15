@@ -4709,6 +4709,57 @@ class CloseRoundTests(StubToolkitFixture):
         )
         self.assertIn("tests.test_deleted_consumer", selected[0][1])
 
+    def test_close_round_runs_the_lane_and_full_gate_for_a_directory_symlink(
+        self,
+    ) -> None:
+        from tools import concurrent_test_run
+
+        (self.root / "references").mkdir()
+        link = self.root / "newskill" / "references"
+        link.parent.mkdir()
+        link.symlink_to("../references", target_is_directory=True)
+        git(self.root, "add", "--", "newskill/references")
+        git(self.root, "commit", "--quiet", "--message", "add directory symlink")
+        self.assertEqual(
+            "120000",
+            git(self.root, "ls-files", "-s", "--", "newskill/references").split()[0],
+        )
+
+        selected: list[tuple[Path, list[str]]] = []
+
+        def run_modules(root: Path, modules: list[str], **_kwargs: Any) -> list[Any]:
+            selected.append((root, modules))
+            return [SimpleNamespace(module=module, ok=True) for module in modules]
+
+        self.run_integration_lane.side_effect = self.real_run_integration_lane
+        with (
+            patch.object(concurrent_test_run, "run_modules", side_effect=run_modules),
+            patch.object(concurrent_test_run, "report"),
+            patch.object(
+                concurrent_test_run.host_gate_lock,
+                "call",
+                side_effect=lambda _name, run: run(),
+            ),
+        ):
+            code, result, err = self.close_round("--final")
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        names = self.names(result)
+        self.assertLess(names.index("integration-lane"), names.index("full-gate"))
+        self.assertIn(
+            "newskill/references", self.run_integration_lane.call_args.args[1]
+        )
+        self.assertTrue(selected)
+        self.assertIn(
+            "newskill/references",
+            git(selected[0][0], "ls-files", "--", "newskill/references"),
+        )
+        full_gate = next(
+            step for step in result["steps"] if step["step"] == "full-gate"
+        )
+        self.assertEqual("ok", full_gate["status"])
+        self.assertGreater(self.called("round_evidence.py gate-run"), 0)
+
     def test_close_round_handover_reports_partial_delegated_admission(self) -> None:
         (self.run_dir / "close.json").write_text(
             json.dumps({"partial_result": {"status": "complete"}}),

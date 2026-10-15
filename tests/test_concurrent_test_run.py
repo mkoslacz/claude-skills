@@ -262,6 +262,40 @@ class IntegrationSelectionTests(unittest.TestCase):
             non_python,
         )
 
+    def test_integration_selection_ignores_non_python_paths_and_refuses_python_directory(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "references").mkdir()
+            skill = root / "newskill"
+            skill.mkdir()
+            (skill / "references").symlink_to("../references", target_is_directory=True)
+            (root / "docs").mkdir()
+            (root / "tools" / "directory.py").mkdir(parents=True)
+            with mock.patch.object(runner, "modules_for_depth", return_value=[]):
+                selected = runner.integration_modules(
+                    root, ["newskill/references", "docs"]
+                )
+                self.assertRaisesRegex(
+                    ValueError,
+                    "changed path does not resolve to one file",
+                    runner.integration_modules,
+                    root,
+                    ["tools/directory.py"],
+                )
+        self.assertEqual(
+            sorted(
+                {
+                    "tests.test_lightweight_contract",
+                    "tests.test_finding_guard",
+                    "tests.test_tier_honouring",
+                    "tests.test_round_close",
+                }
+            ),
+            selected,
+        )
+
 
 class ChildContractTests(unittest.TestCase):
     def test_each_module_runs_under_branch_coverage(self) -> None:
