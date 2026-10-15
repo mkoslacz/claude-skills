@@ -5675,6 +5675,25 @@ class LaunchOutcomeTests(StubToolkitFixture):
         git(self.root, "commit", "--quiet", "--message", "record outcome observation")
         self.head = git(self.root, "rev-parse", "HEAD")
 
+    def test_launch_outcome_inventory_passes_the_real_protected_preflight(self) -> None:
+        code, result, err = self.launch_outcome()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+
+        preflight = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/protected_runtime_record.py"),
+                "--preflight",
+                str(self.out / "inventory.json"),
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(0, preflight.returncode, preflight.stderr)
+        self.assertEqual("ready", json.loads(preflight.stdout)["status"])
+
     def test_outcome_plan_and_standalone_launch_write_the_protected_closing_context(
         self,
     ) -> None:

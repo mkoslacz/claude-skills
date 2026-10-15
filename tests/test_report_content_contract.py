@@ -8732,6 +8732,26 @@ class ClosingReadingReuseBindingTests(unittest.TestCase):
             assert corpus is not None
             self.assertEqual([(report, "# Outcome review fixture\n")], corpus[0])
 
+            requested_subtrees: list[tuple[str, str]] = []
+
+            def record_corpus(_boundary, **kwargs):
+                requested_subtrees.append((kwargs["prefix"], kwargs["subtree"]))
+                return ([], [])
+
+            with patch.object(
+                sys.modules[__name__],
+                "tracked_report_corpus",
+                side_effect=record_corpus,
+            ):
+                self.outcome_reports()
+            self.assertEqual(
+                [
+                    ("docs/audits/", "docs/audits"),
+                    ("docs/plumbrule/audits/", "docs/plumbrule/audits"),
+                ],
+                requested_subtrees,
+            )
+
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_new_outcome_report_reuses_only_what_its_verification_carries(
         self,

@@ -5445,7 +5445,7 @@ def launch_outcome(
                                 "runtime": LAUNCH_RUNTIME,
                                 "command": "agent(prompt, {label, phase, model, effort})",
                                 "parameters": {
-                                    "model": inputs.model,
+                                    "model": canonical,
                                     "effort": inputs.effort,
                                 },
                                 "proves": [
