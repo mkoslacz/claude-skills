@@ -214,6 +214,8 @@ def launcher_brief(spec_path: Path, spec: Mapping[str, Any], toolkit: Path) -> s
             str(spec_path),
             "--seconds",
             "50",
+            "--rounds",
+            "10",
         ]
     )
     start = shlex.join(
@@ -244,7 +246,9 @@ def launcher_brief(spec_path: Path, spec: Mapping[str, Any], toolkit: Path) -> s
         "fi\n"
         "```\n"
         f"Then run `{wait}`. Exit 75 means the bounded wait expired: re-issue the SAME wait command "
-        "until it returns completion. Do not replace it with a status update or inspect the worktree. "
+        "until it returns completion. Run it as one Bash call with a 600000 ms timeout; if the call "
+        "is cut off before it returns, re-issue the same command. Do not replace it with a status "
+        "update or inspect the worktree. "
         f"Completion requires `{prefix}.done` and its matching `{prefix}.out`; a wrapper that died "
         "without them ends the wait with a terminal CODEX-EXIT=NOT-COMPLETED receipt. "
         "Return the wait command's complete stdout verbatim, including CODEX-OUT-SHA256, CODEX-EXIT, "
@@ -1765,29 +1769,36 @@ def _wrapper_gone(prefix: str) -> str | None:
     )
 
 
-def wait(spec_path: Path, seconds: float) -> int:
+def wait(spec_path: Path, seconds: float, rounds: int = 1) -> int:
     """Print the digest-bound wrapper stdout or a terminal receipt; 75 means not yet."""
     if not 0 < seconds <= 60:
         raise ValueError("DELEGATED_WAIT_BOUND: wait must be between 0 and 60 seconds")
+    if rounds < 1 or seconds * rounds > 540:
+        raise ValueError(
+            "DELEGATED_WAIT_BOUND: rounds must be positive and total wait must not exceed 540 seconds"
+        )
     prefix = completion_prefix(spec_path)
     done = Path(prefix + ".done")
-    until = time.monotonic() + seconds
-    while not done.exists():
-        gone = _wrapper_gone(prefix)
-        # The wrapper publishes .done before it ends, so this re-check is final.
-        if gone is not None and not done.exists():
-            print(
-                "CODEX-EXIT=NOT-COMPLETED\nWRAPPER-EXIT=NOT-COMPLETED\n"
-                f"CODEX-FINAL-BEGIN\n{gone}; read {prefix}.wrapper.log\nCODEX-FINAL-END\n",
-                end="",
-            )
+    for _ in range(rounds):
+        until = time.monotonic() + seconds
+        while not done.exists():
+            gone = _wrapper_gone(prefix)
+            # The wrapper publishes .done before it ends, so this re-check is final.
+            if gone is not None and not done.exists():
+                print(
+                    "CODEX-EXIT=NOT-COMPLETED\nWRAPPER-EXIT=NOT-COMPLETED\n"
+                    f"CODEX-FINAL-BEGIN\n{gone}; read {prefix}.wrapper.log\nCODEX-FINAL-END\n",
+                    end="",
+                )
+                return 0
+            if time.monotonic() >= until:
+                break
+            time.sleep(min(1, max(0, until - time.monotonic())))
+        if done.exists():
+            # Preserve failure stdout too; collection interprets it, never an empty tree.
+            print(_published(prefix), end="")
             return 0
-        if time.monotonic() >= until:
-            return 75
-        time.sleep(min(1, max(0, until - time.monotonic())))
-    # Preserve failure stdout too; collection interprets it, never an empty tree.
-    print(_published(prefix), end="")
-    return 0
+    return 75
 
 
 def main() -> int:
@@ -1797,6 +1808,7 @@ def main() -> int:
     )
     parser.add_argument("--spec", type=Path, required=True)
     parser.add_argument("--seconds", type=float, default=50)
+    parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--from-role", choices=STAGE_ROLES, default="launcher")
     parser.add_argument("--through-role", choices=STAGE_ROLES, default="fix")
     parser.add_argument("--claude-catalogue", type=Path)
@@ -1830,7 +1842,7 @@ def main() -> int:
     if args.command == "collect":
         print(json.dumps(collect(args.spec), indent=2))
         return 0
-    return wait(args.spec, args.seconds)
+    return wait(args.spec, args.seconds, args.rounds)
 
 
 if __name__ == "__main__":

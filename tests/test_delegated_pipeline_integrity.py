@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from tests.claude_model_fixture import evidence as model_evidence
 from tools import delegated_routing, workflow_codex
@@ -736,6 +740,110 @@ class StageBriefTests(unittest.TestCase):
                 1,
                 ["IMPL-1"],
             )
+
+
+class WaitRoundTests(unittest.TestCase):
+    def test_launcher_brief_waits_ten_rounds_and_names_the_bash_timeout(self):
+        spec_path = Path("/tmp/agent.launch.json")
+        spec = {
+            "prefix": "/tmp/agent",
+            "stdin": "/tmp/executor.txt",
+            "worktree": "/tmp/worktree",
+            "model": "gpt-6-luna",
+            "effort": "max",
+            "interpreter": sys.executable,
+            "brief_source": "/tmp/source.txt",
+        }
+        brief = workflow_codex.launcher_brief(spec_path, spec, ROOT)
+        spans = [
+            shlex.split(value) for value in brief.split("`")[1::2] if value.strip()
+        ]
+        wait_argv = next(argv for argv in spans if argv[2:3] == ["wait"])
+        wait_options = dict(zip(wait_argv[3::2], wait_argv[4::2], strict=True))
+        self.assertEqual(wait_options["--seconds"], "50")
+        self.assertEqual(wait_options["--rounds"], "10")
+        self.assertIn("Exit 75", brief)
+        self.assertIn("600000 ms timeout", brief)
+        self.assertIn(
+            "if the call is cut off before it returns, re-issue the same command.",
+            brief,
+        )
+
+    def test_wait_cli_passes_the_requested_round_count(self):
+        spec_path = Path("/tmp/agent.launch.json")
+        with (
+            patch.object(
+                workflow_codex.sys,
+                "argv",
+                [
+                    "workflow_codex",
+                    "wait",
+                    "--spec",
+                    str(spec_path),
+                    "--seconds",
+                    "50",
+                    "--rounds",
+                    "10",
+                ],
+            ),
+            patch.object(workflow_codex, "wait", return_value=75) as wait,
+        ):
+            result = workflow_codex.main()
+
+        self.assertEqual(result, 75)
+        wait.assert_called_once_with(spec_path, 50, 10)
+
+    def test_wait_returns_when_completion_appears_during_a_later_round(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spec_path = Path(directory) / "codex-A.launch.json"
+            done = Path(str(spec_path)[: -len(workflow_codex.SPEC_SUFFIX)] + ".done")
+            output = StringIO()
+
+            def complete_wait(_seconds):
+                done.write_text("complete\n")
+
+            with (
+                patch.object(workflow_codex, "_wrapper_gone", return_value=None),
+                patch.object(
+                    workflow_codex.time,
+                    "monotonic",
+                    side_effect=[0, 50, 50.1, 50.2, 50.3],
+                ) as monotonic,
+                patch.object(
+                    workflow_codex.time, "sleep", side_effect=complete_wait
+                ) as sleeper,
+                patch.object(
+                    workflow_codex, "_published", return_value="CODEX-EXIT=0\n"
+                ) as published,
+                redirect_stdout(output),
+            ):
+                result = workflow_codex.wait(spec_path, 50, rounds=3)
+
+        self.assertEqual(result, 0)
+        self.assertEqual(output.getvalue(), "CODEX-EXIT=0\n")
+        self.assertEqual(monotonic.call_count, 5)
+        sleeper.assert_called_once()
+        published.assert_called_once()
+
+    def test_wait_returns_75_only_after_every_round_expires(self):
+        with (
+            patch.object(workflow_codex, "_wrapper_gone", return_value=None),
+            patch.object(
+                workflow_codex.time, "monotonic", side_effect=[0, 1, 2, 3]
+            ) as monotonic,
+        ):
+            result = workflow_codex.wait(Path("unused.launch.json"), 1, rounds=2)
+
+        self.assertEqual(result, 75)
+        self.assertEqual(monotonic.call_count, 4)
+
+    def test_wait_refuses_nonpositive_rounds_and_more_than_540_seconds(self):
+        for rounds in (0, 11):
+            with (
+                self.subTest(rounds=rounds),
+                self.assertRaisesRegex(ValueError, "DELEGATED_WAIT_BOUND"),
+            ):
+                workflow_codex.wait(Path("unused.launch.json"), 50, rounds)
 
 
 if __name__ == "__main__":
