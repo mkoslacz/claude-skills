@@ -1631,6 +1631,44 @@ class CodexWaveCloseTests(unittest.TestCase):
         self.assertTrue(Path(result["target_gate_log"]).is_file())
         self.assertTrue(Path(result["target_gate_log"] + ".environment.json").is_file())
 
+    def test_final_close_runs_readings_for_every_wave_through_the_close(self) -> None:
+        fixture = self.final_fixture()
+        text = fixture.guide.read_text(encoding="utf-8")
+        fixture.guide.write_text(
+            text.replace(
+                "#### Scope\n- Files: `c.py`\n",
+                "#### Scope\n- Files: `c.py`\n\n"
+                "#### Reading at guide time\n"
+                "`tools/codex_wave.py` — From the repository root: `echo READ_3`\n",
+                1,
+            ),
+            encoding="utf-8",
+        )
+        git(
+            fixture.root,
+            "add",
+            "--",
+            str(fixture.guide.relative_to(fixture.root)),
+        )
+        git(fixture.root, "commit", "--quiet", "-m", "wave two reading")
+        with patch.object(subject, "_run_tool", side_effect=self.fake_gate()):
+            result = subject._close_final(
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=2,
+                cards=None,
+                records=fixture.records,
+                target_gate=("python3", "-c", "print(7)"),
+            )
+        self.assertEqual(
+            [
+                "docs/impl-guides/guide.md#IMPL-1",
+                "docs/impl-guides/guide.md#IMPL-2",
+                "docs/impl-guides/guide.md#IMPL-3",
+            ],
+            [row["card"] for row in result["readings"]],
+        )
+
     def test_final_close_gate_failure_keeps_record_log_and_environment(self) -> None:
         fixture = self.final_fixture()
         with (
