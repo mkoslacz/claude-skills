@@ -1895,9 +1895,7 @@ def _close_final(
     guide_text = (clone / guide_path).read_text(encoding="utf-8")
     guide_waves = {
         agent.wave
-        for agent in wave_driver.tier.read_plan(
-            wave_driver.plan_reading_text(guide_text)
-        )
+        for agent in tier.read_plan(wave_driver.plan_reading_text(guide_text))
         if agent.wave <= wave
     }
     selected = {
