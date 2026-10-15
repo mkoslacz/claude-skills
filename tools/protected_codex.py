@@ -107,15 +107,55 @@ class AdmissionBroker:
         if invocation[:1] == ["/impl-verify"] and len(invocation) == 3:
             from tools import report_preflight
 
-            artifact, _ = report_preflight._guard()._artifact_from_text(
-                invocation[2], (Path(request["root"]) / invocation[2]).read_text()
-            )
-            self.cards = sorted({ref.rpartition("#")[2] for ref in artifact.results})
+            guide_path, report_path = invocation[1:]
+            source_paths = request.get("source_paths")
+            if source_paths is not None and not {guide_path, report_path}.issubset(
+                source_paths
+            ):
+                raise ValueError("PROTECTED_VERIFY_SOURCE_UNBOUND")
+            root = Path(request["root"])
+            head = request["expected_base"]
+            guide_text = round_evidence.git(
+                root, "show", f"{head}:{guide_path}"
+            ).decode("utf-8")
+            report_text = (root / report_path).read_text(encoding="utf-8")
+            guard = report_preflight._guard()
+            artifact, _ = guard._artifact_from_text(report_path, report_text)
+            attempted_refs = guard.effective_attempted_cards(artifact, committed=True)
+            self.cards = sorted(ref.rsplit("#", 1)[-1] for ref in attempted_refs)
             if not self.cards:
                 raise ValueError("PROTECTED_CARD_EVIDENCE_REQUIRED")
+            canonical = guard._canonical_artifact_path
+            if {canonical(ref.rpartition("#")[0]) for ref in attempted_refs} != {
+                canonical(guide_path)
+            }:
+                raise ValueError("PROTECTED_VERIFY_GUIDE_MISMATCH")
             named = request["envelope"].get("attempted_cards")
             if named is not None and sorted(named) != self.cards:
                 raise ValueError("PROTECTED_CARD_SUBSET_DISAGREES")
+            envelope = request["envelope"]
+            if envelope.get("task_class") == "independent verification":
+                from tools.wave_driver import judgment_tier_fields
+
+                derived = judgment_tier_fields(guide_text, self.cards)
+                missing = [field for field in derived if envelope.get(field) is None]
+                if missing:
+                    values = ", ".join(
+                        f"{field}={value!r}" for field, value in derived.items()
+                    )
+                    raise ValueError(f"PROTECTED_REASONING_TIER_REQUIRED: add {values}")
+                supplied = {field: envelope[field] for field in derived}
+                if supplied != derived:
+                    expected = ", ".join(
+                        f"{field}={value!r}" for field, value in derived.items()
+                    )
+                    actual = ", ".join(
+                        f"{field}={value!r}" for field, value in supplied.items()
+                    )
+                    raise ValueError(
+                        "PROTECTED_REASONING_TIER_MISMATCH: "
+                        f"expected {expected}; supplied {actual}"
+                    )
         # Check the complete union before a paid thread exists.
         round_evidence.admitted_probe(
             Path(request["root"]),
@@ -237,6 +277,14 @@ def protected_pair(
 ) -> tuple[str, str]:
     """Preserve a supplied stronger owner; resolve missing coordinates as one pair."""
     envelope = metadata["protected_dispatch"]["envelope"]
+    if envelope.get("task_class") == "independent verification" and any(
+        envelope.get(field) is None
+        for field in ("reasoning_tier", "required_reasoning_tier")
+    ):
+        raise ValueError(
+            "PROTECTED_REASONING_TIER_REQUIRED: independent verification needs "
+            "reasoning_tier and required_reasoning_tier"
+        )
     if (model is None) != (effort is None):
         raise ValueError("PROTECTED_PAIR_INCOMPLETE: model and effort resolve together")
     named = (envelope.get("model"), envelope.get("effort"))

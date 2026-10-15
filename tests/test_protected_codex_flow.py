@@ -12,7 +12,13 @@ from unittest.mock import patch
 
 from tests.test_codex_runtime import codex_runtime_fixture
 from tests.test_launch_preconditions import verifier_launch_fixture
-from tools import codex_thread, protected_codex, report_preflight, round_evidence
+from tools import (
+    codex_thread,
+    protected_codex,
+    report_preflight,
+    round_evidence,
+    wave_driver,
+)
 from tools.protected_runtime_record import validate_record_bytes
 from tools.protected_workspace import ProtectedWorkspace
 
@@ -70,6 +76,181 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
         ):
             code = codex_thread.main(self.args)
         return code, stdout.getvalue(), stderr.getvalue()
+
+    def configure_verify_request(self, fields):
+        request = self.metadata["protected_dispatch"]
+        request["instruction"] = (
+            "/impl-verify docs/impl-guides/guide.md implementation-report.md"
+        )
+        envelope = request["envelope"]
+        envelope["task_class"] = "independent verification"
+        envelope["start_profile"] = "promoted"
+        envelope.pop("reasoning_tier", None)
+        envelope.pop("required_reasoning_tier", None)
+        envelope.update(fields)
+        self.context.write_text(json.dumps(self.metadata))
+
+    def launch_with_guide(self, guide_text):
+        request = self.metadata["protected_dispatch"]
+        expected_base = request["expected_base"]
+        guide_path = "docs/impl-guides/guide.md"
+        original_git = round_evidence.git
+        guide_reads = []
+
+        def read_git(root, *args, **kwargs):
+            if args == ("show", f"{expected_base}:{guide_path}"):
+                guide_reads.append(args)
+                return guide_text.encode("utf-8")
+            return original_git(root, *args, **kwargs)
+
+        with (
+            patch.object(round_evidence, "git", side_effect=read_git),
+            patch.object(
+                wave_driver,
+                "judgment_tier_fields",
+                wraps=wave_driver.judgment_tier_fields,
+            ) as derive,
+        ):
+            outcome = self.launch()
+        return outcome, guide_reads, derive
+
+    def assert_missing_verify_fields_refused(self, fields):
+        guide = (
+            "### IMPL-1: standard card\n"
+            "**Reasoning tier:** standard\n\n"
+            "### IMPL-2: high card\n"
+            "**Reasoning tier:** high\n"
+        )
+        self.configure_verify_request(fields)
+        (code, _, stderr), _, _ = self.launch_with_guide(guide)
+        self.assertEqual(1, code)
+        self.assertIn("PROTECTED_REASONING_TIER_REQUIRED", stderr)
+        self.assertIn("reasoning_tier='standard'", stderr)
+        self.assertIn("required_reasoning_tier='standard'", stderr)
+        self.assertFalse((self.binary.parent / "fresh-messages.jsonl").exists())
+
+    def test_protected_pair_requires_judgment_fields_for_independent_verification(self):
+        metadata = json.loads(json.dumps(self.metadata))
+        envelope = metadata["protected_dispatch"]["envelope"]
+        envelope["task_class"] = "independent verification"
+        envelope.pop("reasoning_tier", None)
+        envelope.pop("required_reasoning_tier", None)
+        catalogue = {
+            "runtime": {"version": "codex-cli 0.157.1"},
+            "data": [
+                {
+                    "model": "gpt-6-astra",
+                    "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                }
+            ],
+            "nextCursor": None,
+        }
+        with self.assertRaisesRegex(ValueError, "PROTECTED_REASONING_TIER_REQUIRED"):
+            protected_codex.protected_pair(metadata, catalogue, None, None)
+        envelope.update(reasoning_tier=None, required_reasoning_tier=None)
+        with self.assertRaisesRegex(ValueError, "PROTECTED_REASONING_TIER_REQUIRED"):
+            protected_codex.protected_pair(metadata, catalogue, None, None)
+
+    def test_nonverification_pair_keeps_the_high_default(self):
+        metadata = json.loads(json.dumps(self.metadata))
+        envelope = metadata["protected_dispatch"]["envelope"]
+        envelope["task_class"] = "probe"
+        envelope.pop("reasoning_tier", None)
+        envelope.pop("required_reasoning_tier", None)
+        catalogue = {
+            "runtime": {"version": "codex-cli 0.157.1"},
+            "data": [
+                {
+                    "model": "gpt-6-astra",
+                    "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                }
+            ],
+            "nextCursor": None,
+        }
+        self.assertEqual(
+            ("gpt-6-astra", "ultra"),
+            protected_codex.protected_pair(metadata, catalogue, None, None),
+        )
+
+    def test_impl_verify_refuses_missing_reasoning_tier_before_thread_creation(self):
+        self.assert_missing_verify_fields_refused(
+            {"required_reasoning_tier": "standard"}
+        )
+
+    def test_impl_verify_refuses_missing_required_reasoning_tier_before_thread_creation(
+        self,
+    ):
+        self.assert_missing_verify_fields_refused({"reasoning_tier": "standard"})
+
+    def test_impl_verify_refuses_mismatched_judgment_fields_before_thread_creation(
+        self,
+    ):
+        guide = (
+            "### IMPL-1: standard card\n"
+            "**Reasoning tier:** standard\n\n"
+            "### IMPL-2: high card\n"
+            "**Reasoning tier:** high\n"
+        )
+        self.configure_verify_request(
+            {"reasoning_tier": "high", "required_reasoning_tier": "high"}
+        )
+        (code, _, stderr), _, _ = self.launch_with_guide(guide)
+        self.assertEqual(1, code)
+        self.assertIn("PROTECTED_REASONING_TIER_MISMATCH", stderr)
+        self.assertIn("reasoning_tier='standard'", stderr)
+        self.assertIn("required_reasoning_tier='standard'", stderr)
+        self.assertFalse((self.binary.parent / "fresh-messages.jsonl").exists())
+
+    def test_impl_verify_refuses_guide_outside_source_tuple_before_thread_creation(
+        self,
+    ):
+        self.configure_verify_request(
+            {"reasoning_tier": "standard", "required_reasoning_tier": "standard"}
+        )
+        self.metadata["protected_dispatch"]["instruction"] = (
+            "/impl-verify unbound-guide.md implementation-report.md"
+        )
+        self.context.write_text(json.dumps(self.metadata))
+        code, _, stderr = self.launch()
+        self.assertEqual(1, code)
+        self.assertIn("PROTECTED_VERIFY_SOURCE_UNBOUND", stderr)
+        self.assertFalse((self.binary.parent / "fresh-messages.jsonl").exists())
+
+    def test_impl_verify_refuses_guide_different_from_report_results_before_thread_creation(
+        self,
+    ):
+        self.configure_verify_request(
+            {"reasoning_tier": "standard", "required_reasoning_tier": "standard"}
+        )
+        self.metadata["protected_dispatch"]["instruction"] = (
+            "/impl-verify implementation-report.md implementation-report.md"
+        )
+        self.context.write_text(json.dumps(self.metadata))
+        code, _, stderr = self.launch()
+        self.assertEqual(1, code)
+        self.assertIn("PROTECTED_VERIFY_GUIDE_MISMATCH", stderr)
+        self.assertFalse((self.binary.parent / "fresh-messages.jsonl").exists())
+
+    def test_impl_verify_derives_tier_from_attempted_subset_of_mixed_guide(self):
+        guide = (
+            "### IMPL-1: standard card\n"
+            "**Reasoning tier:** standard\n\n"
+            "### IMPL-2: high card\n"
+            "**Reasoning tier:** high\n"
+        )
+        self.configure_verify_request(
+            {"reasoning_tier": "standard", "required_reasoning_tier": "standard"}
+        )
+        (code, stdout, stderr), guide_reads, derive = self.launch_with_guide(guide)
+        self.assertEqual(0, code, stderr)
+        self.assertTrue(json.loads(stdout.splitlines()[-1])["admission_established"])
+        expected_read = (
+            "show",
+            f"{self.metadata['protected_dispatch']['expected_base']}:docs/impl-guides/guide.md",
+        )
+        self.assertTrue(guide_reads)
+        self.assertEqual([expected_read] * len(guide_reads), guide_reads)
+        derive.assert_called_once_with(guide, ["IMPL-1"])
 
     def test_generated_payload_reaches_fresh_owner_and_native_admission(self):
         code, stdout, stderr = self.launch()
