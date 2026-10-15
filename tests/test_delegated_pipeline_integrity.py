@@ -84,9 +84,47 @@ class ExecutorOutcomeTests(unittest.TestCase):
                     (failed, state),
                 )
 
+    def test_completed_reads_dash_statuses_and_the_header_terminal_state(self):
+        for final, failed, state in (
+            # Workstream A of the 16.3.0 extended wave: an em dash after the card.
+            (
+                "- **IMPL-8 — OK.** Root cause/fix: x\nTerminal state: complete",
+                [],
+                "complete",
+            ),
+            (
+                "IMPL-8 – FAILED, see checks\nTerminal state: complete",
+                ["IMPL-8"],
+                "complete",
+            ),
+            ("IMPL-8 - OK\nTerminal state: blocked", [], "blocked"),
+            # Workstream B: the brief's report header, no `Terminal state:` line.
+            ("Agent 2 — Workstream B: **complete**\n**IMPL-8: OK**", [], "complete"),
+            ("# Agent 1 — Workstream A — blocked\nIMPL-8: OK", [], "blocked"),
+            # An explicit terminal state wins over the header.
+            (
+                "Agent 2 — Workstream B: complete\nIMPL-8: OK\nTerminal state: blocked",
+                [],
+                "blocked",
+            ),
+        ):
+            with self.subTest(final=final), tempfile.TemporaryDirectory() as directory:
+                receipt = workflow_codex.completed(
+                    _completed_spec(Path(directory), final)
+                )
+                self.assertEqual(
+                    (receipt["failed_cards"], receipt["terminal_state"]),
+                    (failed, state),
+                )
+
     def test_completed_refuses_missing_duplicate_and_unknown_statuses(self):
         cases = (
             ("Terminal state: complete", "missing card status IMPL-8"),
+            ("IMPL-8 — MAYBE\nTerminal state: complete", "malformed card status"),
+            (
+                "Agent 2 — Workstream B: complete\nAgent 2 — Workstream B: blocked\nIMPL-8: OK",
+                "missing terminal state",
+            ),
             (
                 "IMPL-8: OK\nIMPL-8: FAILED\nTerminal state: complete",
                 "duplicate card status IMPL-8",
@@ -185,6 +223,14 @@ class GeneratedRouteTests(unittest.TestCase):
             ("IMPL-8: OK\u2028**Terminal state**: blocked", True),
             ("IMPL-8: OK\u2029Terminal state: blocked", True),
             ("IMPL-8: OK\nTerminal state: complete", False),
+            ("- **IMPL-8 \u2014 FAILED.** summary\nTerminal state: complete", True),
+            ("IMPL-8 - FAILED\nTerminal state: complete", True),
+            ("Agent 2 \u2014 Workstream B: blocked\nIMPL-8: OK", True),
+            ("Agent 2 \u2014 Workstream B: complete\nIMPL-8 \u2014 OK", False),
+            (
+                "Agent 2 \u2014 Workstream B: blocked\nIMPL-8: OK\nTerminal state: complete",
+                False,
+            ),
         )
         script = _pipeline_script()
         for final, expected_fix in cases:

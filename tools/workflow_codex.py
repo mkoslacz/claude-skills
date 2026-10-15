@@ -45,6 +45,15 @@ STAGE_ROLES = ("launcher", "integrator", "fix")
 #: expectation. Executor-declared failures and blocked states also start `fix`.
 REMEASUREMENT_FAILED = "REMEASUREMENT=FAIL"
 _JS_LINE_TERMINATOR = re.compile("[\n\r\u2028\u2029]")
+# A card status may follow the card with a colon, an em or en dash, or a spaced
+# hyphen: the 16.3.0 extended wave's executor wrote `IMPL-1 \u2014 OK. Root cause/fix: \u2026`.
+_CARD_STATUS_LEAD = re.compile("^IMPL-\\d+\\s*(?::|\u2014|\u2013|\\s-\\s)")
+_CARD_STATUS = re.compile("(IMPL-\\d+)\\s*(?::|\u2014|\u2013|\\s-)\\s*(OK|FAILED)\\b")
+# The brief's own report header, `Agent N \u2014 Workstream X: \u2026 \u2014 complete | blocked`,
+# names the terminal state when the `Terminal state:` line is absent.
+_WORKSTREAM_STATE = re.compile(
+    "^#*\\s*Agent \\d+ \u2014 Workstream\\b.*?(?:\u2014|\u2013|:)\\s*(complete|blocked)$"
+)
 
 
 def completion_prefix(spec_path: Path) -> str:
@@ -473,12 +482,13 @@ def _executor_result(
         raise ValueError("DELEGATED_EXECUTOR_STATUS: declared cards are malformed")
     statuses: dict[str, str] = {}
     terminal_states: list[str] = []
+    header_states: list[str] = []
     for raw in _JS_LINE_TERMINATOR.split(final):
         # Executors decorate the brief's lines in practice: a list marker, bold
         # markers and trailing padding, and a card line may carry a one-line summary.
         line = re.sub(r"^[-*+][ \t]+", "", raw.strip(" \t")).replace("**", "")
-        if re.match(r"^IMPL-[^:]+:", line):
-            match = re.match(r"(IMPL-\d+): (OK|FAILED)\b", line)
+        if _CARD_STATUS_LEAD.match(line):
+            match = _CARD_STATUS.match(line)
             if match is None:
                 raise ValueError(
                     f"DELEGATED_EXECUTOR_STATUS: malformed card status {line!r}"
@@ -500,6 +510,10 @@ def _executor_result(
                     f"DELEGATED_EXECUTOR_STATUS: malformed terminal state {line!r}"
                 )
             terminal_states.append(match.group(1))
+        elif header := _WORKSTREAM_STATE.match(line):
+            header_states.append(header.group(1))
+    if not terminal_states and len(header_states) == 1:
+        terminal_states = header_states
     if len(terminal_states) > 1:
         raise ValueError("DELEGATED_EXECUTOR_STATUS: duplicate terminal state")
     if require_complete:
@@ -881,10 +895,11 @@ def render_workflow(
         "        try { delivery = JSON.parse(deliveryRows[0][1]); } catch { throw new Error('DELEGATED_RETURN_INCOMPLETE: CODEX-DELIVERY is invalid'); }\n"
         "        if (!Array.isArray(delivery) || delivery.some((path) => typeof path !== 'string')) throw new Error('DELEGATED_RETURN_INCOMPLETE: CODEX-DELIVERY is invalid');\n"
         "        const finalBlock = previous.match(/CODEX-FINAL-BEGIN\\n([\\s\\S]*?)\\nCODEX-FINAL-END\\n/);\n"
-        "        executorRequiresFix = finalBlock !== null && finalBlock[1].split(/[\\n\\r\\u2028\\u2029]/).some((raw) => {\n"
-        "          const line = raw.replace(/^[ \\t]+|[ \\t]+$/g, '').replace(/^[-*+][ \\t]+/, '').replace(/\\*\\*/g, '');\n"
-        "          return /^IMPL-\\d+: FAILED\\b/.test(line) || /^Terminal state: blocked\\b/.test(line);\n"
-        "        });\n"
+        "        const lines = finalBlock === null ? [] : finalBlock[1].split(/[\\n\\r\\u2028\\u2029]/).map((raw) => raw.replace(/^[ \\t]+|[ \\t]+$/g, '').replace(/^[-*+][ \\t]+/, '').replace(/\\*\\*/g, ''));\n"
+        "        const explicitStates = lines.map((line) => line.match(/^Terminal state: (complete|blocked)\\b/)).filter(Boolean);\n"
+        "        const headerStates = lines.map((line) => line.match(/^#*\\s*Agent \\d+ \\u2014 Workstream\\b.*?(?:\\u2014|\\u2013|:)\\s*(complete|blocked)$/)).filter(Boolean);\n"
+        "        const terminalState = explicitStates.length ? explicitStates[0][1] : headerStates.length === 1 ? headerStates[0][1] : null;\n"
+        "        executorRequiresFix = finalBlock !== null && (lines.some((line) => /^IMPL-\\d+\\s*(?::|\\u2014|\\u2013|\\s-\\s)\\s*FAILED\\b/.test(line)) || terminalState === 'blocked');\n"
         "        results.push({label: stage.label, role: stage.role, result});\n"
         "        if (delivery.length === 0) return {status: 'DELEGATED_NO_DELIVERY', results};\n"
         "      } else {\n"
