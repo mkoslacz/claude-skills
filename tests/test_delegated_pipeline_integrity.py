@@ -608,6 +608,7 @@ class StageBriefTests(unittest.TestCase):
             agent = SimpleNamespace(
                 label="Agent 1 — Workstream A",
                 workstream="A",
+                files=("src/alpha_owned.py", "tests/test_alpha_owned.py"),
                 plan=SimpleNamespace(
                     assigned_tier="standard",
                     start_profile="default",
@@ -647,10 +648,33 @@ class StageBriefTests(unittest.TestCase):
                     for rule in rules:
                         self.assertIn(rule, text)
                     self.assertIn(pipe_rule, text)
+                    self.assertIn("## Owned files", text)
+                    for path in agent.files:
+                        self.assertIn(f"- `{path}`", text)
+                    self.assertIn(
+                        "Report any change needed outside these files with its path and reason; "
+                        "never make it in this stage.",
+                        text,
+                    )
                 else:
                     for rule in rules:
                         self.assertNotIn(rule, text)
                     self.assertNotIn(pipe_rule, text)
+                    self.assertNotIn("## Owned files", text)
+                    for path in agent.files:
+                        self.assertNotIn(path, text)
+
+    def test_owned_files_section_handles_backticks_spaces_and_empty_scope(self):
+        section = workflow_codex._owned_files_section(
+            ["tests/folder with space/test.py", "src/alpha`owned.py"]
+        )
+        self.assertIn(
+            "- ``src/alpha`owned.py``\n- `tests/folder with space/test.py`", section
+        )
+        self.assertIn(
+            "No files are assigned to this stage.",
+            workflow_codex._owned_files_section([]),
+        )
 
     def test_validate_stages_accepts_the_new_brief_digests(self):
         from tests.test_wave_driver import LAUNCHABLE_GUIDE
