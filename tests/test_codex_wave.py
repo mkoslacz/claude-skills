@@ -1503,6 +1503,172 @@ class CloseFixture:
 class CodexWaveCloseTests(unittest.TestCase):
     """IMPL-8: the closing half of a wave is this tool, not a rewritten script."""
 
+    def final_fixture(self, *, second_reading: bool = True) -> WaveFixture:
+        fixture = WaveFixture(self)
+        text = fixture.guide.read_text(encoding="utf-8")
+        text = text.replace(
+            "#### Scope\n- Files: `a.py`\n",
+            "#### Scope\n- Files: `a.py`\n\n"
+            "#### Reading at guide time\n"
+            "`tools/codex_wave.py` — From the repository root: `value=$(printf READ) && printf '%s_OK' \"$value\"`\n",
+            1,
+        )
+        if second_reading:
+            text = text.replace(
+                "#### Scope\n- Files: `b.py`\n",
+                "#### Scope\n- Files: `b.py`\n\n"
+                "#### Reading at guide time\n"
+                "`tools/codex_wave.py` — From the repository root: Manual evidence is already recorded\n",
+                1,
+            )
+        fixture.guide.write_text(text, encoding="utf-8")
+        git(fixture.root, "add", "--", str(fixture.guide.relative_to(fixture.root)))
+        git(fixture.root, "commit", "--quiet", "-m", "fixture guide readings")
+        return fixture
+
+    def fake_gate(self, exit_code: int = 0) -> Any:
+        def run_tool(module: str, arguments: Sequence[str], **_kwargs: Any) -> Any:
+            self.assertEqual("round_evidence.py", module)
+            self.assertEqual("gate-run", arguments[0])
+            log_path = Path(arguments[arguments.index("--log") + 1])
+            log_path.write_text("fixture target gate output\n", encoding="utf-8")
+            log_path.with_name(log_path.name + ".environment.json").write_text(
+                '{"schema":"full-gate-environment-v1"}\n', encoding="utf-8"
+            )
+            return subprocess.CompletedProcess(
+                [],
+                exit_code,
+                stdout=json.dumps(
+                    {
+                        "schema": "full-gate-run-v1",
+                        "gates": ["full regression"],
+                        "exit": exit_code,
+                    }
+                ).encode(),
+                stderr=b"fixture gate output",
+            )
+
+        return run_tool
+
+    def test_final_close_plan_and_parser_require_integration_and_target_argv(
+        self,
+    ) -> None:
+        self.assertEqual(
+            [
+                "capture",
+                "integration-commit",
+                "wave-gate",
+                "tier-honouring",
+                "clone",
+                "target-gate",
+                "readings",
+            ],
+            subject.close_steps(
+                integration=True,
+                final=True,
+                target_gate=("python3", "-c", "print(7)"),
+            ),
+        )
+        self.assertEqual(
+            ["capture", "integration-commit", "wave-gate", "tier-honouring"],
+            subject.close_steps(integration=True, final=False, target_gate=None),
+        )
+        for arguments, _message in (
+            (["close", "--final"], "--final requires --integration"),
+            (
+                ["close", "--integration", "--final"],
+                "--final requires --gate-command",
+            ),
+            (
+                ["close", "--gate-command", "python3"],
+                "--gate-command requires --final",
+            ),
+        ):
+            with (
+                self.subTest(arguments=arguments),
+                redirect_stderr(io.StringIO()) as error,
+                self.assertRaises(SystemExit),
+            ):
+                subject.main(arguments)
+            self.assertIn("CODEX_WAVE_FINAL", error.getvalue())
+
+        parsed = subject._close_parser().parse_args(
+            [
+                "close",
+                "--integration",
+                "--final",
+                "--gate-command",
+                "python3",
+                "-c",
+                "print(7)",
+            ]
+        )
+        self.assertEqual(["python3", "-c", "print(7)"], parsed.gate_command)
+
+    def test_final_close_forwards_argv_runs_selected_readings_and_keeps_gate_evidence(
+        self,
+    ) -> None:
+        fixture = self.final_fixture()
+        target = ("python3", "-c", "print(7)")
+        with patch.object(subject, "_run_tool", side_effect=self.fake_gate()) as runner:
+            result = subject._close_final(
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=1,
+                cards=None,
+                records=fixture.records,
+                target_gate=target,
+            )
+        gate_args = runner.call_args.args[1]
+        self.assertEqual(target, tuple(gate_args[gate_args.index("--") + 1 :]))
+        self.assertEqual(0, result["target_gate_exit"])
+        self.assertEqual(2, len(result["readings"]))
+        self.assertEqual(
+            ["READ_OK", "Manual evidence is already recorded"],
+            [row["result"] for row in result["readings"]],
+        )
+        self.assertTrue(Path(result["target_gate_record"]).is_file())
+        self.assertTrue(Path(result["target_gate_log"]).is_file())
+        self.assertTrue(Path(result["target_gate_log"] + ".environment.json").is_file())
+
+    def test_final_close_gate_failure_keeps_record_log_and_environment(self) -> None:
+        fixture = self.final_fixture()
+        with (
+            patch.object(subject, "_run_tool", side_effect=self.fake_gate(1)),
+            self.assertRaisesRegex(
+                subject.CodexWaveError, "CODEX_WAVE_TARGET_GATE: exit 1"
+            ),
+        ):
+            subject._close_final(
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=1,
+                cards=("IMPL-2",),
+                records=fixture.records,
+                target_gate=("python3", "-c", "print(7)"),
+            )
+        final_dir = fixture.records / "close-final-wave-1"
+        self.assertTrue((final_dir / "target-gate.record.json").is_file())
+        self.assertTrue((final_dir / "target-gate.log").is_file())
+        self.assertTrue((final_dir / "target-gate.log.environment.json").is_file())
+
+    def test_final_close_refuses_when_a_selected_card_has_no_reading(self) -> None:
+        fixture = self.final_fixture(second_reading=False)
+        with (
+            patch.object(subject, "_run_tool", side_effect=self.fake_gate()),
+            self.assertRaisesRegex(
+                subject.CodexWaveError, "CODEX_WAVE_READING.*IMPL-2"
+            ),
+        ):
+            subject._close_final(
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=1,
+                cards=("IMPL-2",),
+                records=fixture.records,
+                target_gate=("python3", "-c", "print(7)"),
+            )
+
     def test_each_waves_integration_capture_defaults_to_a_wave_qualified_owner(
         self,
     ) -> None:

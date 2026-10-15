@@ -1759,6 +1759,16 @@ def _close_parser() -> argparse.ArgumentParser:
         help="the second invocation, after the orchestrator's own integration commit",
     )
     close.add_argument(
+        "--final",
+        action="store_true",
+        help="run the target gate and selected guide readings after integration",
+    )
+    close.add_argument(
+        "--gate-command",
+        nargs=argparse.REMAINDER,
+        help="target gate argv for --final; place this option last",
+    )
+    close.add_argument(
         "--integration-base", help="the HEAD recorded before the integrator's writes"
     )
     close.add_argument("--integration-owner")
@@ -1780,12 +1790,164 @@ def _close_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def close_steps(
+    *, integration: bool, final: bool, target_gate: Sequence[str] | None
+) -> list[str]:
+    """Return the ordered close phases selected by the command line."""
+
+    if final and not integration:
+        raise CodexWaveError("CODEX_WAVE_FINAL: --final requires --integration")
+    if final and not target_gate:
+        raise CodexWaveError("CODEX_WAVE_FINAL: --final requires --gate-command")
+    if target_gate and not final:
+        raise CodexWaveError("CODEX_WAVE_FINAL: --gate-command requires --final")
+    steps = (
+        ["capture", "integration-commit", "wave-gate", "tier-honouring"]
+        if integration
+        else ["capture", "producing-commit", "tree-check", "cherry-pick"]
+    )
+    if final:
+        steps.extend(("clone", "target-gate", "readings"))
+    return steps
+
+
+def _close_final(
+    *,
+    root: Path,
+    guide: Path,
+    wave: int,
+    cards: Sequence[str] | None,
+    records: Path,
+    target_gate: Sequence[str],
+) -> dict[str, Any]:
+    """Run the final gate and selected readings in a clean integrated clone."""
+
+    root, guide, records = root.resolve(), guide.resolve(), records.resolve()
+    integrated_head = _git(root, "rev-parse", "HEAD")
+    final_dir = records / f"close-final-wave-{wave}"
+    clone = final_dir / "checkout"
+    log = final_dir / "target-gate.log"
+    record_path = final_dir / "target-gate.record.json"
+    if final_dir.exists():
+        raise CodexWaveError(f"CODEX_WAVE_FINAL_EXISTS: {final_dir}")
+    final_dir.mkdir(parents=True)
+    cloned = subprocess.run(
+        ["git", "clone", "--shared", "--quiet", str(root), str(clone)],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if cloned.returncode:
+        raise CodexWaveError(
+            f"CODEX_WAVE_FINAL_CLONE: exit {cloned.returncode}: {cloned.stderr.strip()}"
+        )
+    if _git(clone, "rev-parse", "HEAD") != integrated_head:
+        raise CodexWaveError(
+            f"CODEX_WAVE_FINAL_CLONE: clone is not at integrated head {integrated_head}"
+        )
+    gate = _run_tool(
+        "round_evidence.py",
+        (
+            "gate-run",
+            "--root",
+            str(clone),
+            "--gate",
+            "full regression",
+            "--python",
+            "python3",
+            "--log",
+            str(log),
+            "--",
+            *target_gate,
+        ),
+    )
+    try:
+        gate_record = json.loads(gate.stdout)
+    except (TypeError, json.JSONDecodeError) as error:
+        raise CodexWaveError(
+            f"CODEX_WAVE_TARGET_GATE: gate-run did not return its evidence record: {error}"
+        ) from error
+    if (
+        not isinstance(gate_record, dict)
+        or gate_record.get("schema") != "full-gate-run-v1"
+    ):
+        raise CodexWaveError(
+            "CODEX_WAVE_TARGET_GATE: gate-run returned a malformed evidence record"
+        )
+    record_path.write_text(
+        json.dumps(gate_record, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    if gate.returncode:
+        raise CodexWaveError(
+            f"CODEX_WAVE_TARGET_GATE: exit {gate.returncode}; record={record_path}; log={log}"
+        )
+    guide_path = guide.relative_to(root)
+    guide_text = (clone / guide_path).read_text(encoding="utf-8")
+    selected = {
+        card
+        for agent in read_wave_agents(guide_text, wave, cards)
+        for card in agent.plan.cards
+    }
+    readings = wave_driver.guide_readings(guide_text)
+    present = {tier.normalise_card(card) for card, _command in readings}
+    missing = {tier.normalise_card(card) for card in selected} - present
+    if missing:
+        raise CodexWaveError(
+            f"CODEX_WAVE_READING: selected card {sorted(missing)[0]} has no command or manual reading"
+        )
+    rows: list[dict[str, str]] = []
+    for card, command in readings:
+        if tier.normalise_card(card) not in {
+            tier.normalise_card(value) for value in selected
+        }:
+            continue
+        if command.startswith("manual — "):
+            rows.append(
+                {
+                    "card": f"{guide_path.as_posix()}#{card}",
+                    "command": command,
+                    "result": command.removeprefix("manual — ").strip(),
+                }
+            )
+            continue
+        done = wave_driver.run_guide_reading(command, cwd=clone)
+        if not done.stdout.strip():
+            raise CodexWaveError(
+                f"CODEX_WAVE_READING: {card} printed nothing (exit {done.returncode})"
+            )
+        rows.append(
+            {
+                "card": f"{guide_path.as_posix()}#{card}",
+                "command": command,
+                "result": done.stdout.strip(),
+            }
+        )
+    if not rows:
+        raise CodexWaveError(
+            f"CODEX_WAVE_READING: {guide_path} has no reading for the selected cards"
+        )
+    readings_path = final_dir / "readings.json"
+    readings_path.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+    return {
+        "head": integrated_head,
+        "clone": str(clone),
+        "target_gate_exit": gate.returncode,
+        "target_gate_record": str(record_path),
+        "target_gate_log": str(log),
+        "readings": rows,
+        "readings_path": str(readings_path),
+    }
+
+
 def _close_main(argv: Sequence[str]) -> int:
     parser = _close_parser()
     args = parser.parse_args(list(argv))
     if args.prune:
         if (
             args.integration
+            or args.final
+            or args.gate_command
             or args.message_file
             or args.guide
             or args.wave
@@ -1802,6 +1964,17 @@ def _close_main(argv: Sequence[str]) -> int:
             _write_json(args.output, result)
         print(json.dumps(result, sort_keys=True))
         return 0
+    target_gate = list(args.gate_command or ())
+    if target_gate[:1] == ["--"]:
+        target_gate = target_gate[1:]
+    try:
+        close_steps(
+            integration=args.integration,
+            final=args.final,
+            target_gate=target_gate,
+        )
+    except CodexWaveError as error:
+        parser.error(str(error))
     if args.guide is None or args.wave is None or args.base is None:
         parser.error("close needs --guide, --wave and --base")
     if args.integration:
@@ -1848,6 +2021,15 @@ def _close_main(argv: Sequence[str]) -> int:
                 attempt_context=args.attempt_context,
             )
         )
+        if args.final:
+            result["final"] = _close_final(
+                root=args.root,
+                guide=guide,
+                wave=args.wave,
+                cards=cards,
+                records=args.records,
+                target_gate=target_gate,
+            )
         if args.output is not None:
             _write_json(args.output, result)
     except (
