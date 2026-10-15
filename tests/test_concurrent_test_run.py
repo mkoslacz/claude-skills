@@ -232,18 +232,35 @@ class IntegrationSelectionTests(unittest.TestCase):
             selected,
         )
 
-    def test_integration_selection_refuses_a_deleted_changed_path(self) -> None:
+    def test_integration_selection_includes_importers_of_deleted_python_paths(
+        self,
+    ) -> None:
         with TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "tests").mkdir()
-            with (
-                mock.patch.object(runner, "modules_for_depth", return_value=[]),
-                self.assertRaisesRegex(
-                    ValueError,
-                    "changed path does not resolve to one file: tools/deleted.py",
-                ),
-            ):
-                runner.integration_modules(root, ["tools/deleted.py"])
+            (root / "tools").mkdir()
+            deleted = root / "tools" / "deleted.py"
+            deleted.write_text("def run(): pass\n")
+            (root / "tests" / "test_deleted_consumer.py").write_text(
+                "def test_consumer():\n    from tools.deleted import run\n    run()\n"
+            )
+            deleted.unlink()
+            with mock.patch.object(runner, "modules_for_depth", return_value=[]):
+                selected = runner.integration_modules(root, ["tools/deleted.py"])
+                non_python = runner.integration_modules(root, ["README.md"])
+        self.assertIn("tests.test_deleted_consumer", selected)
+        self.assertNotIn("tests.test_deleted_consumer", non_python)
+        self.assertEqual(
+            sorted(
+                {
+                    "tests.test_lightweight_contract",
+                    "tests.test_finding_guard",
+                    "tests.test_tier_honouring",
+                    "tests.test_round_close",
+                }
+            ),
+            non_python,
+        )
 
 
 class ChildContractTests(unittest.TestCase):

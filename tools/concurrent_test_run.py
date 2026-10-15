@@ -438,13 +438,13 @@ def integration_modules(root: Path, changed_paths: Sequence[str]) -> list[str]:
             raise ValueError(f"changed path is not repository-relative: {raw_path!r}")
         source = root / path
         try:
-            resolved = source.resolve(strict=True)
+            resolved = source.resolve(strict=False)
             resolved.relative_to(root)
         except (OSError, ValueError) as error:
             raise ValueError(
                 f"changed path does not resolve to one file: {raw_path}"
             ) from error
-        if not resolved.is_file():
+        if (source.exists() or source.is_symlink()) and not source.is_file():
             raise ValueError(f"changed path does not resolve to one file: {raw_path}")
         if path.suffix == ".py":
             changed_modules.add(".".join(path.with_suffix("").parts))
