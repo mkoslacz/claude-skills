@@ -1612,20 +1612,18 @@ def render_draft(
             if label in fields and fields[label] not in {item, f"`{item}`"}:
                 raise DraftError(f"{heading} {label} differs from Source tuple")
             fields[label] = f"`{item}`"
-        if role in {"verification", "outcome"} and "admission" in facts:
-            if role == "verification":
-                assert isinstance(source_reports, list)
-                expected_reports = ", ".join(
-                    f"`{_line(item)}`" for item in source_reports
+        if role == "verification":
+            assert isinstance(source_reports, list)
+            expected_reports = ", ".join(f"`{_line(item)}`" for item in source_reports)
+            if (
+                "Source reports" in fields
+                and fields["Source reports"] != expected_reports
+            ):
+                raise DraftError(
+                    "Source reports differs from the supplied authoritative source-report tuple"
                 )
-                if (
-                    "Source reports" in fields
-                    and fields["Source reports"] != expected_reports
-                ):
-                    raise DraftError(
-                        "Source reports differs from the supplied authoritative source-report tuple"
-                    )
-                fields["Source reports"] = expected_reports
+            fields["Source reports"] = expected_reports
+        if role in {"verification", "outcome"} and "admission" in facts:
             if not isinstance(facts["admission"], Mapping):
                 raise DraftError("admission must be the producer's JSON object")
             generated = protected_envelope_value(facts["admission"], root=root)

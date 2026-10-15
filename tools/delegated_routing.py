@@ -337,12 +337,24 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
             # The wrapper's digest-bound output is the executor record. A launcher's
             # relay may trail it: a reattached launcher saves `wait`'s `WAIT-RC=` line.
             prefix = completion_prefix(Path(run))
-            try:
-                executed = _published(prefix)
-            except (OSError, ValueError) as error:
-                raise ValueError(
-                    f"the executor output {Path(prefix).name}.out is unreadable: {error}"
-                ) from error
+            end = "\nCODEX-FINAL-END\n"
+            if Path(prefix + ".out").exists():
+                try:
+                    executed = _published(prefix)
+                except (OSError, ValueError) as error:
+                    raise ValueError(
+                        f"the executor output {Path(prefix).name}.out is unreadable: {error}"
+                    ) from error
+            else:
+                # Without the wrapper's output beside the run the relay is the only
+                # copy: read its lines as the pipeline does, up to its final block,
+                # never the launcher's own trailing lines.
+                relayed = "\n".join(_JS_LINE_TERMINATOR.split(returned))
+                executed = (
+                    relayed[: relayed.index(end) + len(end)]
+                    if end in relayed
+                    else relayed
+                )
             failed_cards, terminal_state = _executor_result(
                 executed,
                 cards if isinstance(cards, list) else [],

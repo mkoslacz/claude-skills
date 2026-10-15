@@ -4317,7 +4317,7 @@ class CloseRoundTests(StubToolkitFixture):
             ["--gate-environment", str(directory / "target-gate.log.environment.json")],
             words[words.index("--gate-environment") :][:2],
         )
-        self.assertIn("--required-readings", words)
+        self.assertEqual(1, words.count("--required-readings"))
         close_step = next(step for step in result["steps"] if step["step"] == "close")
         inner = json.loads(Path(close_step["log"] + ".out").read_text())
         inner_steps = {step["step"]: step for step in inner["steps"]}
@@ -4477,9 +4477,8 @@ class CloseRoundTests(StubToolkitFixture):
                 self.run_dir / "close-round" / "target-gate.log.environment.json"
             ).is_file()
         )
-        self.assertIn(
-            "Exit status: 7", (self.run_dir / "close-round" / "handover.md").read_text()
-        )
+        handover = (self.run_dir / "close-round" / "handover.md").read_text()
+        self.assertEqual(1, handover.splitlines().count("- Exit status: 7"))
 
     def test_close_round_readings_accept_the_read_how_lead(self) -> None:
         code, result, err = self.close_round("--final")
@@ -5061,7 +5060,12 @@ class LaunchVerifyTests(StubToolkitFixture):
         self.head = git(self.root, "rev-parse", "HEAD")
         code, _result, err = self.launch_verify()
         self.assertEqual(2, code)
-        self.assertIn("IMPL-1 needs exactly one reasoning tier", err)
+        self.assertEqual(
+            1,
+            err.splitlines().count(
+                "wave driver: WAVE_DRIVER_JUDGMENT: IMPL-1 needs exactly one reasoning tier"
+            ),
+        )
 
     def test_judgment_tier_fields_refuse_unknown_cards_and_invalid_tiers(self) -> None:
         guide = (
@@ -6583,7 +6587,9 @@ class DecisionsSlotTests(GitFixture):
         self.assertEqual(0, code, err)
         prepared = json.loads(out)
         brief = Path(prepared["agents"][0]["brief"]).read_text(encoding="utf-8")
-        self.assertIn("- IMPL-1: approved padded-key criterion", brief)
+        self.assertEqual(
+            1, brief.splitlines().count("- IMPL-1: approved padded-key criterion")
+        )
 
     def test_prepare_accepts_padded_selection_and_decision_key_in_card_identity(
         self,
@@ -6602,7 +6608,9 @@ class DecisionsSlotTests(GitFixture):
         prepared = json.loads(out)
         self.assertEqual(1, len(prepared["agents"]))
         brief = Path(prepared["agents"][0]["brief"]).read_text(encoding="utf-8")
-        self.assertIn("- IMPL-9: selected identity criterion", brief)
+        self.assertEqual(
+            1, brief.splitlines().count("- IMPL-9: selected identity criterion")
+        )
 
     def validate(self, call: dict[str, Any]) -> None:
         subject.validate_writer_call(self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, call)

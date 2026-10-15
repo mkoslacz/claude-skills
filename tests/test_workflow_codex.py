@@ -1209,9 +1209,10 @@ class WorkflowCodexTests(DelegatedRunFixture):
         )
         refused = subject.close_receipts({"agents": [agent]})
         reason = refused.refusals[0]["reason"]
-        self.assertIn("IMPL-1", reason)
-        self.assertIn("IMPL-2", reason)
-        self.assertIn(commit, reason)
+        self.assertEqual(
+            f"DELEGATED_CARD_COMMIT: cards IMPL-1 and IMPL-2 share commit {commit}",
+            reason,
+        )
 
     def test_close_reads_a_zero_padded_integration_row_as_its_plan_card(self):
         prepared = self.prepare()

@@ -2603,6 +2603,8 @@ def effective_attempted_cards(artifact: Artifact, *, committed: bool) -> frozens
       git that never answered is an error, never an answer.
     - `tools/round_close.py::resume_machine` — committed history: resume reads
       committed blobs only, and re-measured cards are derived against this set.
+    - `tools/wave_driver.py::launch_verify` — committed history: the protected
+      verifier's judgment tier is read from the committed report's attempted set.
     """
 
     if committed or artifact.attempted_card_subset is None:

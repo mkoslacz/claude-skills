@@ -241,13 +241,24 @@ class RetainedRouteTests(unittest.TestCase):
     def test_stage_due_reads_the_executor_record_past_a_relayed_wait_line(self):
         # A reattached launcher's first attempt carries no CODEX-EXIT, and the return its
         # pipeline went on with ends with `wait`'s own `WAIT-RC=0` after the final block.
+        # Without the wrapper's `.out` beside the run, the relay is read up to its
+        # final block instead.
         cases = (
-            ("IMPL-8: OK\nTerminal state: complete", False),
-            ("IMPL-8: FAILED\nTerminal state: complete", True),
+            ("IMPL-8: OK\nTerminal state: complete", False, True),
+            ("IMPL-8: FAILED\nTerminal state: complete", True, True),
+            ("IMPL-8: OK\nTerminal state: complete", False, False),
+            ("IMPL-8: FAILED\nTerminal state: complete", True, False),
         )
-        for final, owed in cases:
-            with self.subTest(final=final), tempfile.TemporaryDirectory() as directory:
+        for final, owed, kept in cases:
+            with (
+                self.subTest(final=final, out_kept=kept),
+                tempfile.TemporaryDirectory() as directory,
+            ):
                 record, run = _stage_due_case(Path(directory), final, ["IMPL-8"])
+                if not kept:
+                    prefix = str(run)[: -len(".launch.json")]
+                    Path(prefix + ".out").unlink()
+                    Path(prefix + ".done").unlink()
                 launcher = Path(record).with_name("executor.launcher.jsonl")
                 launcher.write_text(
                     json.dumps(
