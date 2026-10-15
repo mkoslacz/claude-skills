@@ -1837,6 +1837,147 @@ class CodexWaveCloseTests(unittest.TestCase):
             ),
         )
 
+    def test_partial_close_resumes_from_journal_after_a_writer_worktree_is_gone(
+        self,
+    ) -> None:
+        fixture = CloseFixture(self)
+        original_git = subject._git
+        cherry_picks = 0
+
+        def fail_second_pick(root: Path, *arguments: str) -> str:
+            nonlocal cherry_picks
+            if root.resolve() == fixture.root.resolve() and arguments[:1] == (
+                "cherry-pick",
+            ):
+                cherry_picks += 1
+                if cherry_picks == 2:
+                    raise subject.CodexWaveError("fixture second cherry-pick refusal")
+            return original_git(root, *arguments)
+
+        with (
+            patch.object(subject, "_git", side_effect=fail_second_pick),
+            self.assertRaisesRegex(
+                subject.CodexWaveError, "fixture second cherry-pick"
+            ),
+        ):
+            subject.close_wave(
+                root=fixture.root,
+                guide=fixture.wave.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.wave.records,
+                worktrees=fixture.wave.worktrees,
+                message_files=fixture.messages,
+            )
+
+        journal_path = subject._close_journal_path(fixture.wave.records, 1)
+        journal = json.loads(journal_path.read_text(encoding="utf-8"))
+        self.assertEqual(len(journal["cherry_picks"]), 1)
+        retained = journal["writers"]["Agent 1"]["capture"]
+        first_worktree = fixture.prepared.agents[0].worktree
+        git(fixture.root, "worktree", "remove", "--force", str(first_worktree))
+
+        resumed = fixture.producing_commits()
+
+        self.assertEqual(len(resumed["writers"]), 2)
+        self.assertEqual(resumed["head"], git(fixture.root, "rev-parse", "HEAD"))
+        journal = json.loads(journal_path.read_text(encoding="utf-8"))
+        self.assertEqual(journal["writers"]["Agent 1"]["capture"], retained)
+        self.assertEqual(len(journal["cherry_picks"]), 2)
+
+    def test_completed_close_is_idempotent_and_rejects_divergent_history(self) -> None:
+        fixture = CloseFixture(self)
+        first = fixture.producing_commits()
+        for agent in fixture.prepared.agents:
+            git(fixture.root, "worktree", "remove", "--force", str(agent.worktree))
+
+        second = fixture.producing_commits()
+
+        self.assertEqual(second["head"], first["head"])
+        (fixture.root / "after-close.txt").write_text("out of band\n", encoding="utf-8")
+        git(fixture.root, "add", "after-close.txt")
+        git(fixture.root, "commit", "--quiet", "-m", "out of band history")
+        with self.assertRaisesRegex(subject.CodexWaveError, "CODEX_WAVE_CLOSE_BASE"):
+            subject.close_wave(
+                root=fixture.root,
+                guide=fixture.wave.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.wave.records,
+                worktrees=fixture.wave.worktrees,
+                message_files=fixture.messages,
+            )
+
+    def test_failed_integration_recapture_keeps_the_previous_journal_capture(
+        self,
+    ) -> None:
+        fixture = CloseFixture(self)
+        first = fixture.producing_commits()
+        git(fixture.root, "add", "--all")
+        git(
+            fixture.root,
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "integration fixture",
+        )
+        journal_path = subject._close_journal_path(fixture.wave.records, 1)
+        before = journal_path.read_bytes()
+
+        with (
+            patch.object(
+                round_evidence,
+                "capture",
+                side_effect=round_evidence.RoundEvidenceError(
+                    "fixture recapture refusal"
+                ),
+            ),
+            self.assertRaisesRegex(
+                round_evidence.RoundEvidenceError, "fixture recapture refusal"
+            ),
+        ):
+            subject.close_integration(
+                root=fixture.root,
+                guide=fixture.wave.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.wave.records,
+                worktrees=fixture.wave.worktrees,
+                integration_base=first["head"],
+            )
+
+        self.assertEqual(journal_path.read_bytes(), before)
+
+    def test_close_journal_refuses_malformed_or_mismatched_bindings(self) -> None:
+        fixture = CloseFixture(self)
+        journal_path = subject._close_journal_path(fixture.wave.records, 1)
+        journal_path.write_text("{broken", encoding="utf-8")
+        with self.assertRaisesRegex(subject.CodexWaveError, "CODEX_WAVE_CLOSE_JOURNAL"):
+            subject.close_wave(
+                root=fixture.root,
+                guide=fixture.wave.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.wave.records,
+                worktrees=fixture.wave.worktrees,
+                message_files=fixture.messages,
+            )
+
+        journal_path.unlink()
+        fixture.producing_commits()
+        with self.assertRaisesRegex(subject.CodexWaveError, "CODEX_WAVE_CLOSE_JOURNAL"):
+            subject.close_wave(
+                root=fixture.root,
+                guide=fixture.wave.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.wave.records,
+                worktrees=fixture.wave.worktrees,
+                message_files=fixture.messages[1:],
+                cards=("IMPL-2",),
+            )
+
     def test_a_primary_checkout_past_the_wave_base_refuses_before_any_cherry_pick(
         self,
     ) -> None:

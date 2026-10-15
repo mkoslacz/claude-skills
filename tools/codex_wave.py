@@ -938,22 +938,145 @@ class ClosedWriter:
     changed_paths: tuple[str, ...]
 
 
-def _require_wave_base(root: Path, base: str) -> None:
-    """Refuse a primary checkout that has moved off the wave base.
+CLOSE_JOURNAL_SCHEMA = "codex-wave-close-journal-v1"
 
-    A commit that lands between cutting a writer's workspace and committing its
-    bytes gives the round a diff no writer produced, and the collection then
-    refuses with a message about the writer rather than about the intruder.  The
-    check is made once, before the first producing commit and every cherry-pick.
-    """
 
+def _close_journal_path(records: Path, wave: int) -> Path:
+    return records / f"close-wave-{wave}.json"
+
+
+def _close_journal_binding(
+    guide: Path,
+    wave: int,
+    base: str,
+    cards: Sequence[str] | None,
+    runtime: str,
+) -> dict[str, Any]:
+    return {
+        "guide": str(guide.resolve()),
+        "wave": wave,
+        "base": base,
+        "cards": list(cards) if cards is not None else None,
+        "runtime": runtime,
+    }
+
+
+def _write_close_journal(path: Path, journal: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
     try:
-        _validate_source(root, base)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(journal, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        with suppress(FileNotFoundError):
+            Path(temporary).unlink()
+
+
+def _load_close_journal(
+    records: Path,
+    *,
+    guide: Path,
+    wave: int,
+    base: str,
+    cards: Sequence[str] | None,
+    runtime: str,
+) -> tuple[Path, dict[str, Any]]:
+    path = _close_journal_path(records, wave)
+    binding = _close_journal_binding(guide, wave, base, cards, runtime)
+    if not path.exists():
+        journal: dict[str, Any] = {
+            "schema": CLOSE_JOURNAL_SCHEMA,
+            **binding,
+            "writers": {},
+            "cherry_picks": [],
+        }
+        _write_close_journal(path, journal)
+        return path, journal
+    try:
+        journal = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise CodexWaveError(
+            f"CODEX_WAVE_CLOSE_JOURNAL: corrupt close journal {path}: {error}"
+        ) from error
+    if (
+        not isinstance(journal, dict)
+        or journal.get("schema") != CLOSE_JOURNAL_SCHEMA
+        or any(journal.get(key) != value for key, value in binding.items())
+        or not isinstance(journal.get("writers"), dict)
+        or not isinstance(journal.get("cherry_picks"), list)
+    ):
+        raise CodexWaveError(
+            f"CODEX_WAVE_CLOSE_JOURNAL: close journal {path} is malformed or bound to another close"
+        )
+    for row in journal["cherry_picks"]:
+        if (
+            not isinstance(row, dict)
+            or FULL_SHA.fullmatch(str(row.get("producing_commit", ""))) is None
+            or FULL_SHA.fullmatch(str(row.get("resulting_commit", ""))) is None
+        ):
+            raise CodexWaveError(
+                f"CODEX_WAVE_CLOSE_JOURNAL: close journal {path} has a malformed cherry-pick"
+            )
+    return path, journal
+
+
+def _journal_capture(journal: Mapping[str, Any], agent: str) -> dict[str, Any] | None:
+    row = journal.get("writers", {}).get(agent)
+    if row is None:
+        return None
+    if not isinstance(row, dict) or not isinstance(row.get("capture"), dict):
+        raise CodexWaveError(
+            f"CODEX_WAVE_CLOSE_JOURNAL: retained capture for {agent} is malformed"
+        )
+    return dict(row["capture"])
+
+
+def _validate_retained_capture(
+    snapshot: Mapping[str, Any], agent: WaveAgent, base: str
+) -> None:
+    if (
+        snapshot.get("agent") != agent.plan.name
+        or snapshot.get("expected_base") != base
+        or snapshot.get("observed_head") != base
+        or not isinstance(snapshot.get("workspace"), str)
+        or not snapshot["workspace"]
+        or not isinstance(snapshot.get("owner"), str)
+        or not snapshot["owner"].startswith("worker:")
+        or not isinstance(snapshot.get("produced_entries"), dict)
+        or snapshot.get("workspace_closeout") not in {"clean", "retained-clean"}
+    ):
+        raise CodexWaveError(
+            f"CODEX_WAVE_CLOSE_JOURNAL: retained capture for {agent.plan.name} does not match its launch"
+        )
+
+
+def _require_journal_prefix(
+    root: Path, base: str, journal: Mapping[str, Any]
+) -> list[str]:
+    try:
+        actual = _git(root, "rev-list", "--reverse", f"{base}..HEAD").splitlines()
     except CodexWaveError as error:
         raise CodexWaveError(
-            f"CODEX_WAVE_CLOSE_BASE: {error}; nothing may land on the primary "
-            "checkout between cutting a writer's workspace and committing its bytes"
+            f"CODEX_WAVE_CLOSE_BASE: cannot inspect history after {base}: {error}"
         ) from error
+    expected = [row["resulting_commit"] for row in journal["cherry_picks"]]
+    if actual != expected[: len(actual)]:
+        raise CodexWaveError(
+            "CODEX_WAVE_CLOSE_BASE: commits after the wave base are not an exact "
+            "prefix of this close journal; nothing may land on the primary checkout "
+            "between cutting a writer's workspace and committing its bytes"
+        )
+    if len(actual) > len(expected):
+        raise CodexWaveError(
+            "CODEX_WAVE_CLOSE_BASE: primary checkout has unjournaled commits"
+        )
+    return actual
 
 
 def _tree_change(root: Path, base: str, head: str) -> dict[str, str | None]:
@@ -975,18 +1098,27 @@ def _capture_writer(
     records: Path,
     worktrees: Path,
     runtime: str,
+    retained_capture: Mapping[str, Any] | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Capture one launched agent's worktree at the launcher's own coordinates."""
 
     label = _agent_label(agent.position)
     worktree = (worktrees / label).resolve()
-    snapshot = round_evidence.capture(
-        worktree,
-        base,
-        agent=agent.plan.name,
-        runtime=runtime,
-        record=records / f"{label}-native.jsonl",
-    )
+    if worktree.exists():
+        snapshot = round_evidence.capture(
+            worktree,
+            base,
+            agent=agent.plan.name,
+            runtime=runtime,
+            record=records / f"{label}-native.jsonl",
+        )
+    elif retained_capture is not None:
+        snapshot = dict(retained_capture)
+        _validate_retained_capture(snapshot, agent, base)
+    else:
+        raise CodexWaveError(
+            f"CODEX_WAVE_CLOSE_CAPTURE: {agent.plan.name}'s worktree is gone and no retained capture exists"
+        )
     return worktree, snapshot
 
 
@@ -1049,42 +1181,74 @@ def close_wave(
         raise CodexWaveError(
             "CODEX_WAVE_CLOSE_MESSAGES: pass one --message-file per agent in plan order"
         )
-    _require_wave_base(root, base)
+    journal_path, journal = _load_close_journal(
+        records,
+        guide=guide,
+        wave=wave,
+        base=base,
+        cards=cards,
+        runtime=runtime,
+    )
+    applied = _require_journal_prefix(root, base, journal)
     writers: list[ClosedWriter] = []
     for agent, message in zip(agents, message_files, strict=True):
+        prior = journal["writers"].get(agent.plan.name, {})
         worktree, snapshot = _capture_writer(
             agent,
             base=base,
             records=records,
             worktrees=worktrees,
             runtime=runtime,
+            retained_capture=_journal_capture(journal, agent.plan.name),
         )
         entries = snapshot["produced_entries"]
-        if entries and not snapshot["committed"]:
-            _git(worktree, "add", "--all", "--")
-            # The producing commit is verbatim by contract and the wave gate reads
-            # it afterwards, so it takes the dispatcher's checked route rather than
-            # an ordinary commit: the index must equal the captured entries, and
-            # `hooks/pre-commit`, which refuses ordinary source commits, is never
-            # reached — a declared route, not a bypass.
-            try:
-                lifecycle_gate_dispatch.admitted_commit(
-                    worktree, message, declared_paths=tuple(entries)
-                )
-            except lifecycle_gate_dispatch.DispatchRefused as error:
+        if not worktree.exists():
+            producing = prior.get("producing_commit")
+            if not isinstance(producing, str) or FULL_SHA.fullmatch(producing) is None:
                 raise CodexWaveError(
-                    f"CODEX_WAVE_CLOSE_COMMIT: {agent.plan.name}: {error}"
-                ) from error
-        if _git(worktree, "status", "--porcelain"):
+                    f"CODEX_WAVE_CLOSE_JOURNAL: {agent.plan.name} has a retained capture but no producing commit"
+                )
+            if _tree_change(root, base, producing) != entries:
+                raise CodexWaveError(
+                    f"CODEX_WAVE_CLOSE_JOURNAL: {agent.plan.name}'s retained producing commit no longer matches its capture"
+                )
+        else:
+            if entries and not snapshot["committed"]:
+                _git(worktree, "add", "--all", "--")
+                # The producing commit is verbatim by contract and the wave gate reads
+                # it afterwards, so it takes the dispatcher's checked route rather than
+                # an ordinary commit: the index must equal the captured entries, and
+                # `hooks/pre-commit`, which refuses ordinary source commits, is never
+                # reached — a declared route, not a bypass.
+                try:
+                    lifecycle_gate_dispatch.admitted_commit(
+                        worktree, message, declared_paths=tuple(entries)
+                    )
+                except lifecycle_gate_dispatch.DispatchRefused as error:
+                    raise CodexWaveError(
+                        f"CODEX_WAVE_CLOSE_COMMIT: {agent.plan.name}: {error}"
+                    ) from error
+            if _git(worktree, "status", "--porcelain"):
+                raise CodexWaveError(
+                    f"CODEX_WAVE_CLOSE_DIRTY: {agent.plan.name} left {worktree} unclean"
+                )
+            snapshot["workspace_closeout"] = "retained-clean"
+            producing = _git(worktree, "rev-parse", "HEAD")
+            if _tree_change(worktree, base, producing) != entries:
+                raise CodexWaveError(
+                    f"CODEX_WAVE_CLOSE_TREE: {agent.plan.name}'s commit {producing} does "
+                    "not deliver exactly the bytes captured from its worktree"
+                )
+        recorded_producing = prior.get("producing_commit")
+        if recorded_producing is not None and recorded_producing != producing:
             raise CodexWaveError(
-                f"CODEX_WAVE_CLOSE_DIRTY: {agent.plan.name} left {worktree} unclean"
+                f"CODEX_WAVE_CLOSE_JOURNAL: {agent.plan.name}'s producing commit changed after close began"
             )
-        producing = _git(worktree, "rev-parse", "HEAD")
-        if _tree_change(worktree, base, producing) != entries:
-            raise CodexWaveError(
-                f"CODEX_WAVE_CLOSE_TREE: {agent.plan.name}'s commit {producing} does "
-                "not deliver exactly the bytes captured from its worktree"
-            )
+        journal["writers"][agent.plan.name] = {
+            "capture": snapshot,
+            "producing_commit": producing,
+        }
+        _write_close_journal(journal_path, journal)
         writers.append(
             ClosedWriter(
                 agent=agent.plan.name,
@@ -1100,10 +1264,27 @@ def close_wave(
     pending = [
         writer.producing_commit for writer in writers if writer.producing_commit != base
     ]
+    if len(applied) > len(pending):
+        raise CodexWaveError(
+            "CODEX_WAVE_CLOSE_JOURNAL: recorded cherry-picks outnumber this wave's writers"
+        )
+    for index, _commit in enumerate(applied):
+        if journal["cherry_picks"][index]["producing_commit"] != pending[index]:
+            raise CodexWaveError(
+                "CODEX_WAVE_CLOSE_BASE: applied cherry-picks are not the writer sequence in this invocation"
+            )
     try:
         with inner_redispatch.suspend_pending_records(root, pending):
-            for producing_commit in pending:
+            for producing_commit in pending[len(applied) :]:
+                _require_journal_prefix(root, base, journal)
                 _git(root, "cherry-pick", producing_commit)
+                journal["cherry_picks"].append(
+                    {
+                        "producing_commit": producing_commit,
+                        "resulting_commit": _git(root, "rev-parse", "HEAD"),
+                    }
+                )
+                _write_close_journal(journal_path, journal)
     except inner_redispatch.InnerRedispatchError as error:
         raise CodexWaveError(str(error)) from error
     return {
@@ -1168,22 +1349,61 @@ def close_integration(
     if _git(root, "status", "--porcelain"):
         raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
     head = _git(root, "rev-parse", "HEAD")
+    journal_path, journal = _load_close_journal(
+        records,
+        guide=guide,
+        wave=wave,
+        base=base,
+        cards=cards,
+        runtime=runtime,
+    )
+    try:
+        actual_commits = _git(
+            root, "rev-list", "--reverse", f"{base}..HEAD"
+        ).splitlines()
+    except CodexWaveError as error:
+        raise CodexWaveError(
+            f"CODEX_WAVE_CLOSE_BASE: cannot inspect integration history: {error}"
+        ) from error
+    recorded_picks = [row["resulting_commit"] for row in journal["cherry_picks"]]
+    if (
+        len(actual_commits) < len(recorded_picks)
+        or actual_commits[: len(recorded_picks)] != recorded_picks
+    ):
+        raise CodexWaveError(
+            "CODEX_WAVE_CLOSE_BASE: integration history does not start with the journaled writer commits"
+        )
     for label, commit in (("base", base), ("integration base", integration_base)):
         if FULL_SHA.fullmatch(commit) is None:
             raise CodexWaveError(
                 f"CODEX_WAVE_CLOSE_SHA: {label} must be a full lowercase SHA"
             )
         _git(root, "merge-base", "--is-ancestor", commit, head)
-    snapshots = [
-        _capture_writer(
+    snapshots = []
+    for agent in agents:
+        _worktree, snapshot = _capture_writer(
             agent,
             base=base,
             records=records,
             worktrees=worktrees,
             runtime=runtime,
-        )[1]
-        for agent in agents
-    ]
+            retained_capture=_journal_capture(journal, agent.plan.name),
+        )
+        prior = journal["writers"].get(agent.plan.name, {})
+        producing = prior.get("producing_commit")
+        if (
+            producing is not None
+            and _tree_change(root, base, producing) != snapshot["produced_entries"]
+        ):
+            raise CodexWaveError(
+                f"CODEX_WAVE_CLOSE_JOURNAL: refreshed capture for {agent.plan.name} differs from its producing commit"
+            )
+        journal["writers"][agent.plan.name] = {
+            "capture": snapshot,
+            **({"producing_commit": producing} if producing is not None else {}),
+        }
+        _write_close_journal(journal_path, journal)
+        snapshots.append(snapshot)
     snapshots.append(
         round_evidence.capture(
             root, integration_base, integration_owner=integration_owner
