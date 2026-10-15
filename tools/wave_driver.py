@@ -5703,8 +5703,11 @@ def launch_outcome(
         )
         captures_by_wave[card_wave] = selected_captures
         wave_heads[card_wave] = wave_head
+    out = inputs.out
     codex_catalogue: dict[str, Any] | None = None
     codex_pair: tuple[str, str] | None = None
+    codex_preflight_catalogue: Path | None = None
+    codex_preflight_document: dict[str, Any] | None = None
     if inputs.runtime == "codex":
         if inputs.codex_catalogue is None:
             raise refuse("--runtime codex requires --codex-catalogue")
@@ -5732,6 +5735,19 @@ def launch_outcome(
                 inputs.model,
                 inputs.effort,
             )
+            codex_runtime = codex_catalogue.get("runtime")
+            if not isinstance(codex_runtime, Mapping):
+                raise ValueError("Codex catalogue has no runtime version")
+            codex_preflight_catalogue = out / "codex-preflight-catalogue.json"
+            codex_preflight_document = {
+                "status": "ready",
+                "version": codex_runtime.get("version"),
+                "catalogue": {
+                    key: value
+                    for key, value in codex_catalogue.items()
+                    if key != "runtime"
+                },
+            }
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise refuse(str(error)) from error
     observation = (
@@ -5740,8 +5756,13 @@ def launch_outcome(
         else None
     )
 
-    out = inputs.out
     log = StepLog(out)
+    if codex_preflight_catalogue is not None:
+        assert codex_preflight_document is not None
+        codex_preflight_catalogue.write_text(
+            json.dumps(codex_preflight_document, indent=1, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
     wave, cards = max(waves), ",".join(verified_cards)
@@ -5936,7 +5957,11 @@ def launch_outcome(
                 }
                 call_argv: list[str] = []
             else:
-                assert codex_catalogue is not None and codex_pair is not None
+                assert (
+                    codex_catalogue is not None
+                    and codex_pair is not None
+                    and codex_preflight_catalogue is not None
+                )
                 model_evidence = codex_catalogue
                 canonical = codex_pair[0]
                 efforts = [codex_pair[1]]
@@ -5947,9 +5972,16 @@ def launch_outcome(
                         "id": "codex-thread",
                         "selected": True,
                         "runtime": "codex",
+                        "catalogue": str(codex_preflight_catalogue),
                         "command": "python3 tools/codex_thread.py --task-class verification",
                         "parameters": {"model": canonical, "effort": inputs.effort},
-                        "proves": ["accepted_model", "accepted_effort"],
+                        "proves": [
+                            "accepted_model",
+                            "accepted_effort",
+                            "no_history_run_id",
+                            "admitted_writer_owners",
+                            "writer_terminal_evidence",
+                        ],
                         "model_evidence": model_evidence,
                     }
                 ]

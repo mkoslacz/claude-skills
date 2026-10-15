@@ -6143,6 +6143,87 @@ class LaunchOutcomeTests(StubToolkitFixture):
         ):
             self.assertEqual(value, argv[argv.index(flag) + 1])
 
+    def test_launch_outcome_codex_passes_the_real_protected_preflight(self) -> None:
+        runtime_record = self.toolkit / "tools" / "protected_runtime_record.py"
+        runtime_record.unlink()
+        runtime_record.symlink_to(ROOT / "tools" / "protected_runtime_record.py")
+        self.target = self.root
+        catalogue = self.directory / "codex-catalogue-real-preflight.json"
+        catalogue.write_text(
+            json.dumps(
+                {
+                    "runtime": {"version": "codex-cli 0.157.1"},
+                    "data": [
+                        {
+                            "model": "gpt-6-astra",
+                            "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                        }
+                    ],
+                    "nextCursor": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        code, result, err = self.launch_outcome(
+            "--runtime",
+            "codex",
+            "--codex-catalogue",
+            str(catalogue),
+            model="gpt-6-astra",
+            effort="ultra",
+        )
+
+        preflight_result = (
+            (self.out / "preflight-launch.json").read_text()
+            if (self.out / "preflight-launch.json").is_file()
+            else "preflight result file is missing"
+        )
+        inventory_result = (self.out / "inventory.json").read_text()
+        self.assertEqual(
+            (0, "ok"),
+            (code, result["status"]),
+            (result, err, preflight_result, inventory_result),
+        )
+        self.assertEqual(
+            ["skipped", *("ok" for _ in result["steps"][1:])],
+            [step["status"] for step in result["steps"]],
+        )
+        preflight = next(
+            step for step in result["steps"] if step["step"] == "preflight"
+        )
+        self.assertEqual("ok", preflight["status"])
+        self.assertEqual(
+            "ready",
+            json.loads(Path(preflight["log"] + ".out").read_text())["status"],
+        )
+        calls = json.loads((self.out / "dispatch-calls.json").read_text())
+        self.assertEqual(1, len(calls))
+        self.assertEqual(
+            [
+                "accepted_model",
+                "accepted_effort",
+                "no_history_run_id",
+                "admitted_writer_owners",
+                "writer_terminal_evidence",
+            ],
+            json.loads((self.out / "inventory.json").read_text())["launch_calls"][0][
+                "proves"
+            ],
+        )
+        self.assertEqual("codex", calls[0]["runtime"])
+        self.assertEqual(
+            ("verification", "outcome measurement"),
+            (
+                json.loads((self.out / "launch-context.json").read_text())[
+                    "task_class"
+                ],
+                json.loads((self.out / "launch-context.json").read_text())[
+                    "protected_dispatch"
+                ]["envelope"]["task_class"],
+            ),
+        )
+
     def test_unavailable_codex_outcome_pair_refuses_before_artifacts(self) -> None:
         catalogue = self.directory / "codex-catalogue.json"
         catalogue.write_text(
