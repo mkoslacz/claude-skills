@@ -474,12 +474,11 @@ def _executor_result(
     statuses: dict[str, str] = {}
     terminal_states: list[str] = []
     for raw in _JS_LINE_TERMINATOR.split(final):
-        # The executor writes lines bold and trailing-space padded in practice.
-        line = raw.rstrip(" \t")
-        if len(line) > 4 and line.startswith("**") and line.endswith("**"):
-            line = line[2:-2]
+        # Executors decorate the brief's lines in practice: a list marker, bold
+        # markers and trailing padding, and a card line may carry a one-line summary.
+        line = re.sub(r"^[-*+][ \t]+", "", raw.strip(" \t")).replace("**", "")
         if re.match(r"^IMPL-[^:]+:", line):
-            match = re.fullmatch(r"(IMPL-\d+): (OK|FAILED)", line)
+            match = re.match(r"(IMPL-\d+): (OK|FAILED)\b", line)
             if match is None:
                 raise ValueError(
                     f"DELEGATED_EXECUTOR_STATUS: malformed card status {line!r}"
@@ -495,7 +494,7 @@ def _executor_result(
                 )
             statuses[card] = status
         elif line.startswith("Terminal state:"):
-            match = re.fullmatch(r"Terminal state: (complete|blocked)", line)
+            match = re.match(r"Terminal state: (complete|blocked)\b", line)
             if match is None:
                 raise ValueError(
                     f"DELEGATED_EXECUTOR_STATUS: malformed terminal state {line!r}"
@@ -882,7 +881,7 @@ def render_workflow(
         "        try { delivery = JSON.parse(deliveryRows[0][1]); } catch { throw new Error('DELEGATED_RETURN_INCOMPLETE: CODEX-DELIVERY is invalid'); }\n"
         "        if (!Array.isArray(delivery) || delivery.some((path) => typeof path !== 'string')) throw new Error('DELEGATED_RETURN_INCOMPLETE: CODEX-DELIVERY is invalid');\n"
         "        const finalBlock = previous.match(/CODEX-FINAL-BEGIN\\n([\\s\\S]*?)\\nCODEX-FINAL-END\\n/);\n"
-        "        executorRequiresFix = finalBlock !== null && (/^(?:\\*\\*IMPL-\\d+: FAILED\\*\\*|IMPL-\\d+: FAILED)[ \\t]*$/m.test(finalBlock[1]) || /^(?:\\*\\*Terminal state: blocked\\*\\*|Terminal state: blocked)[ \\t]*$/m.test(finalBlock[1]));\n"
+        "        executorRequiresFix = finalBlock !== null && (/^[ \\t]*(?:[-*+][ \\t]+)?(?:\\*\\*)?IMPL-\\d+:(?:\\*\\*)?[ \\t]+(?:\\*\\*)?FAILED\\b/m.test(finalBlock[1]) || /^[ \\t]*(?:[-*+][ \\t]+)?(?:\\*\\*)?Terminal state:(?:\\*\\*)?[ \\t]+(?:\\*\\*)?blocked\\b/m.test(finalBlock[1]));\n"
         "        results.push({label: stage.label, role: stage.role, result});\n"
         "        if (delivery.length === 0) return {status: 'DELEGATED_NO_DELIVERY', results};\n"
         "      } else {\n"
@@ -934,7 +933,7 @@ def _normalise_card_cell(value: str) -> str | None:
 
 
 def _table_rows(table: str) -> list[tuple[str, ...]]:
-    rows = []
+    rows: list[tuple[str, ...]] = []
     for line in table.splitlines():
         if not line.startswith("|"):
             continue
@@ -1094,6 +1093,7 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
         row["card"]
         for row in commit_records
         if row["card"] in receipt["failed_cards"]
+        and isinstance(row["attribution"], str)
         and row["attribution"].startswith("Fixed-by:")
     }
     for card in receipt["failed_cards"]:

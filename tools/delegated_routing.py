@@ -269,7 +269,12 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
         _workflow_final_text,
         _workflow_transcript_complete,
     )
-    from tools.workflow_codex import STAGE_ROLES, _executor_result, completion_prefix
+    from tools.workflow_codex import (
+        STAGE_ROLES,
+        _executor_result,
+        _published,
+        completion_prefix,
+    )
 
     if role not in STAGE_ROLES:
         raise ValueError(f"{role} is no delegated pipeline stage")
@@ -329,8 +334,17 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
                 if isinstance(executor_spec, dict)
                 else []
             )
+            # The wrapper's digest-bound output is the executor record. A launcher's
+            # relay may trail it: a reattached launcher saves `wait`'s `WAIT-RC=` line.
+            prefix = completion_prefix(Path(run))
+            try:
+                executed = _published(prefix)
+            except (OSError, ValueError) as error:
+                raise ValueError(
+                    f"the executor output {Path(prefix).name}.out is unreadable: {error}"
+                ) from error
             failed_cards, terminal_state = _executor_result(
-                returned,
+                executed,
                 cards if isinstance(cards, list) else [],
                 require_complete=isinstance(cards, list) and bool(cards),
             )
