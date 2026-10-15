@@ -5814,6 +5814,33 @@ class LaunchOutcomeTests(StubToolkitFixture):
         git(self.root, "add", "--all", "--")
         git(self.root, "commit", "--quiet", "--message", "verified outcome fixture")
         self.head = git(self.root, "rev-parse", "HEAD")
+        default_record = self.directory / "outcome-agent-1-native.jsonl"
+        default_record.write_text(
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "timestamp": "2026-10-15T00:00:00+00:00",
+                    "payload": {
+                        "id": "worker:agent-1",
+                        "model": "gpt-6.1-sol",
+                        "effort": "ultra",
+                    },
+                }
+            )
+            + "\n"
+            + json.dumps({"type": "event_msg", "payload": {"type": "task_complete"}})
+            + "\n",
+            encoding="utf-8",
+        )
+        self.default_capture = self.directory / "outcome-agent-1-capture.json"
+        snapshot = round_evidence.capture(
+            self.root,
+            self.head,
+            agent="Agent 1",
+            runtime="codex",
+            record=default_record,
+        )
+        self.default_capture.write_text(json.dumps(snapshot), encoding="utf-8")
         self.out = self.directory / "launch-outcome"
         self.target = self.directory / "outcome-target"
         self.target.mkdir()
@@ -5833,7 +5860,18 @@ class LaunchOutcomeTests(StubToolkitFixture):
         self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COLLECT_OUT", None)
         self.ledger = self.root / "outcome-ledger.md"
 
-    def launch_outcome(self, *extra: str) -> tuple[int, dict[str, Any], str]:
+    def launch_outcome(
+        self,
+        *extra: str,
+        model: str = "opus",
+        effort: str = "max",
+        include_default_capture: bool = True,
+    ) -> tuple[int, dict[str, Any], str]:
+        capture_args = (
+            ("--capture", str(self.default_capture))
+            if include_default_capture and "--capture" not in extra
+            else ()
+        )
         code, out, err = drive(
             "launch-outcome",
             "--root",
@@ -5849,9 +5887,9 @@ class LaunchOutcomeTests(StubToolkitFixture):
             "--head",
             self.head,
             "--model",
-            "opus",
+            model,
             "--effort",
-            "max",
+            effort,
             "--run-nonce",
             "outcome-1",
             "--target",
@@ -5860,6 +5898,7 @@ class LaunchOutcomeTests(StubToolkitFixture):
             str(self.out),
             "--claude-catalogue",
             str(self.claude_catalogue),
+            *capture_args,
             *extra,
         )
         return code, json.loads(out) if out else {}, err
@@ -5910,6 +5949,89 @@ class LaunchOutcomeTests(StubToolkitFixture):
             if "model" in envelope:
                 self.assertEqual(canonical, envelope["model"])
             self.assertEqual(dispatch_model, call["arguments"]["model"])
+
+    def test_launch_outcome_codex_assembles_protected_app_server_dispatch(self) -> None:
+        catalogue = self.directory / "codex-catalogue.json"
+        catalogue.write_text(
+            json.dumps(
+                {
+                    "runtime": {"version": "codex-cli 0.157.1"},
+                    "data": [
+                        {
+                            "model": "gpt-6-astra",
+                            "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                        }
+                    ],
+                    "nextCursor": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+        code, result, err = self.launch_outcome(
+            "--runtime",
+            "codex",
+            "--codex-catalogue",
+            str(catalogue),
+            model="gpt-6-astra",
+            effort="ultra",
+        )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        context = json.loads((self.out / "launch-context.json").read_text())
+        self.assertEqual(
+            ("verification", "codex", "codex"),
+            (
+                context["task_class"],
+                context["orchestrator_runtime"],
+                context["execution_runtime"],
+            ),
+        )
+        envelope = context["protected_dispatch"]["envelope"]
+        self.assertEqual(
+            ("outcome measurement", "final"),
+            (envelope["task_class"], envelope["authority"]),
+        )
+        calls = json.loads((self.out / "dispatch-calls.json").read_text())
+        self.assertEqual(1, len(calls))
+        call = calls[0]
+        self.assertEqual(
+            ("codex", "app-server", str(catalogue)),
+            (call["runtime"], call["transport"], call["catalogue"]),
+        )
+        argv = call["argv"]
+        self.assertTrue(any(path.endswith("tools/codex_thread.py") for path in argv))
+        for flag, value in (
+            ("--task-class", "verification"),
+            ("--cd", str(self.target.resolve())),
+            ("--launch-context", str((self.out / "launch-context.json").resolve())),
+            ("--orchestrator-runtime", "codex"),
+            ("--prompt-file", str((self.out / "prompt.txt").resolve())),
+            ("--payload-binding", str((self.out / "binding.json").resolve())),
+        ):
+            self.assertEqual(value, argv[argv.index(flag) + 1])
+
+    def test_unavailable_codex_outcome_pair_refuses_before_artifacts(self) -> None:
+        catalogue = self.directory / "codex-catalogue.json"
+        catalogue.write_text(
+            json.dumps(
+                {
+                    "runtime": {"version": "codex-cli 0.157.1"},
+                    "data": [{"model": "gpt-6-sol", "supportedReasoningEfforts": []}],
+                    "nextCursor": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+        code, result, err = self.launch_outcome(
+            "--runtime",
+            "codex",
+            "--codex-catalogue",
+            str(catalogue),
+            model="gpt-6-astra",
+            effort="ultra",
+        )
+        self.assertEqual(2, code)
+        self.assertIn("WAVE_DRIVER_OUTCOME:", err)
+        self.assertFalse(self.out.exists())
 
 
     def write_ledger(

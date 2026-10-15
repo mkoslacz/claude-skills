@@ -4794,6 +4794,28 @@ def validate_verify_call(
     if not isinstance(arguments, Mapping):
         raise WaveDriverError("WAVE_DRIVER_DISPATCH: the call needs its arguments")
     model, effort = arguments.get("model"), arguments.get("effort")
+    if call.get("runtime") == "codex":
+        argv = call.get("argv")
+        if (
+            model != resolved_model
+            or not isinstance(effort, str)
+            or effort not in efforts
+        ):
+            raise WaveDriverError(
+                "WAVE_DRIVER_DISPATCH: the Codex call needs its admitted model and effort"
+            )
+        if (
+            call.get("transport") != "app-server"
+            or not isinstance(call.get("catalogue"), str)
+            or not isinstance(argv, list)
+            or not any(part.endswith("tools/codex_thread.py") for part in argv)
+            or call.get("provenance") != "verification"
+            or not isinstance(call.get("dispatch_payload_binding"), Mapping)
+        ):
+            raise WaveDriverError(
+                "WAVE_DRIVER_DISPATCH: the Codex verification call is incomplete"
+            )
+        return
     resolved = claude_model(resolved_model)
     if resolved is None or model != resolved.family:
         raise WaveDriverError(
@@ -5486,10 +5508,15 @@ def launch_outcome(
         raise refuse("--head must be a full commit SHA")
     if _git(root, "rev-parse", "HEAD") != inputs.head:
         raise refuse(f"{root} is not at --head {inputs.head}")
-    if claude_model(inputs.model) is not None or not re.fullmatch(
-        r"[a-z]+", inputs.model
+    if inputs.runtime not in {"claude-code", "codex"}:
+        raise refuse(f"--runtime is unsupported: {inputs.runtime!r}")
+    if inputs.runtime == "claude-code" and (
+        claude_model(inputs.model) is not None
+        or not re.fullmatch(r"[a-z]+", inputs.model)
     ):
         raise refuse(f"--model must be the family alias, not {inputs.model!r}")
+    if inputs.runtime == "codex" and not inputs.model.strip():
+        raise refuse("--model must be an explicit Codex model ID")
     if not inputs.effort.strip():
         raise refuse("--effort must be explicit")
 
@@ -6004,6 +6031,8 @@ def launch_outcome(
             launch.update(
                 arguments=arguments, dispatch_calls=str(paths["dispatch-calls"])
             )
+            if inputs.runtime == "codex":
+                launch.update(runtime="codex", argv=call["argv"])
             log.keep(StepResult(name, "ok", 0, f"{paths['dispatch-calls']}"))
 
     for name in OUTCOME_LAUNCH_STEPS[1:]:
@@ -6208,6 +6237,9 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--verification", required=True)
     outcome.add_argument("--guide", required=True)
     outcome.add_argument("--head", required=True)
+    outcome.add_argument(
+        "--runtime", choices=("claude-code", "codex"), default="claude-code"
+    )
     outcome.add_argument("--ledger", type=Path)
     outcome.add_argument("--capture", action="append", type=Path, default=[])
     outcome.add_argument("--collection", action="append", type=Path, default=[])
@@ -6218,6 +6250,7 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--out", type=Path, required=True)
     outcome.add_argument("--claude-catalogue", type=Path)
     outcome.add_argument("--claude-probes", type=Path)
+    outcome.add_argument("--codex-catalogue", type=Path)
     retention = commands.add_parser("retain")
     retention.add_argument("run_id")
     retention.add_argument("--records-root", type=Path, default=_default_records_root())
@@ -6482,11 +6515,13 @@ def main(
                     run_nonce=args.run_nonce,
                     target=args.target.resolve(),
                     out=args.out.resolve(),
+                    runtime=args.runtime,
                     captures=tuple(args.capture),
                     collections=tuple(args.collection),
                     ledger=args.ledger,
                     claude_catalogue=args.claude_catalogue,
                     claude_probes=args.claude_probes,
+                    codex_catalogue=args.codex_catalogue,
                 ),
                 toolkit=args.toolkit,
             )
