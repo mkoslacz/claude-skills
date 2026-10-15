@@ -363,7 +363,14 @@ def _git(root: Path, *arguments: str) -> str:
     ).strip()
 
 
-def _close_fixture(root: Path, final: str) -> tuple[dict[str, object], str]:
+def _close_fixture(
+    root: Path,
+    final: str,
+    *,
+    cards: tuple[str, ...] = ("IMPL-8",),
+    shared_executor_commit: bool = False,
+    shared_fix_commit: bool = False,
+) -> tuple[dict[str, object], str]:
     run_dir = root / "run"
     run_dir.mkdir()
     worktree = run_dir / "worktree"
@@ -375,10 +382,34 @@ def _close_fixture(root: Path, final: str) -> tuple[dict[str, object], str]:
     _git(worktree, "add", "base.txt")
     _git(worktree, "commit", "-qm", "base")
     base = _git(worktree, "rev-parse", "HEAD")
-    (worktree / "delivered.txt").write_text("delivered\n")
-    _git(worktree, "add", "delivered.txt")
-    _git(worktree, "commit", "-qm", f"deliver card\n\n{EXECUTED_BY}")
-    commit = _git(worktree, "rev-parse", "HEAD")
+    delivery_commits: dict[str, str] = {}
+    delivery_paths: list[str] = []
+    if shared_executor_commit:
+        delivery_paths.append("delivered.txt")
+        (worktree / "delivered.txt").write_text("delivered\n")
+        _git(worktree, "add", "delivered.txt")
+        _git(worktree, "commit", "-qm", f"deliver cards\n\n{EXECUTED_BY}")
+        commit = _git(worktree, "rev-parse", "HEAD")
+        delivery_commits.update(dict.fromkeys(cards, commit))
+    else:
+        for index, card in enumerate(cards):
+            path = "delivered.txt" if index == 0 else f"delivered-{card.lower()}.txt"
+            delivery_paths.append(path)
+            (worktree / path).write_text("delivered\n")
+            _git(worktree, "add", path)
+            _git(worktree, "commit", "-qm", f"deliver {card}\n\n{EXECUTED_BY}")
+            delivery_commits[card] = _git(worktree, "rev-parse", "HEAD")
+    fixed_commit = None
+    if shared_fix_commit:
+        trailer = "Fixed-by: gpt-6-luna max (delegated fix stage)"
+        _git(
+            worktree,
+            "commit",
+            "--allow-empty",
+            "-qm",
+            f"fix shared cards\n\n{trailer}",
+        )
+        fixed_commit = _git(worktree, "rev-parse", "HEAD")
 
     prefix = run_dir / "codex-A"
     spec_path = Path(str(prefix) + ".launch.json")
@@ -400,7 +431,7 @@ def _close_fixture(root: Path, final: str) -> tuple[dict[str, object], str]:
         "worktree": str(worktree),
         "root": str(worktree),
         "base": base,
-        "cards": ["IMPL-8"],
+        "cards": list(cards),
         "model": "gpt-6-luna",
         "effort": "max",
         "network_access": False,
@@ -417,7 +448,7 @@ def _close_fixture(root: Path, final: str) -> tuple[dict[str, object], str]:
         "CODEX-EFFORT=max\n"
         "CODEX-SANDBOX=workspace-write\n"
         f"CODEX-USAGE={json.dumps({'type': 'turn.completed', 'usage': {}})}\n"
-        'CODEX-DELIVERY=["delivered.txt"]\n'
+        f"CODEX-DELIVERY={json.dumps(delivery_paths)}\n"
         "WRAPPER-EXIT=0\n"
         f"CODEX-FINAL-BEGIN\n{final}\nCODEX-FINAL-END\n"
     ).encode()
@@ -427,24 +458,72 @@ def _close_fixture(root: Path, final: str) -> tuple[dict[str, object], str]:
     Path(str(prefix) + ".launcher-return.txt").write_text(
         f"CODEX-OUT-SHA256={digest}\n" + data.decode()
     )
+    rows = []
+    for card in cards:
+        commit = delivery_commits[card]
+        rows.extend(
+            [
+                f"| {card} | test | python3 -c print(1 \\| 2) | 0 | PASS | {commit} | {commit} |",
+                f"| {card} | reading | focused reading | 0 | PASS | {commit} | {commit} |",
+            ]
+        )
+        if fixed_commit is not None:
+            rows.append(
+                f"| {card} | reading | shared fix | 0 | PASS | {fixed_commit} | {fixed_commit} |"
+            )
     table = (
         "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
-        "|---|---|---|---|---|---|---|\n"
-        f"| IMPL-8 | test | python3 -c print(1 \\| 2) | 0 | PASS | {commit} | {commit} |\n"
-        f"| IMPL-8 | reading | focused reading | 0 | PASS | {commit} | {commit} |\n"
+        "|---|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n"
     )
     Path(str(prefix) + ".integration.md").write_text(table)
     agent: dict[str, object] = {
         "name": "Agent 2 — Workstream B",
         "record": str(record),
-        "cards": ["IMPL-8"],
+        "cards": list(cards),
         "workflow_executor": str(spec_path),
         "stages": [{"role": "launcher", "model": "claude-haiku-5-5", "effort": "low"}],
     }
+    if shared_fix_commit:
+        agent["stages"].append({"role": "fix", "model": "gpt-6-luna", "effort": "max"})
     return agent, table
 
 
 class IntegrationTableAndCloseTests(unittest.TestCase):
+    def test_fixed_by_cards_credits_shared_and_single_commits_only_for_failed_cards(
+        self,
+    ):
+        records = [
+            {
+                "commit": "a" * 40,
+                "cards": ["IMPL-1", "IMPL-2"],
+                "attribution": "Fixed-by: claude-sonnet-5-5 high (delegated fix stage)",
+            },
+            {
+                "commit": "b" * 40,
+                "card": "IMPL-3",
+                "attribution": "Fixed-by: claude-sonnet-5-5 high (delegated fix stage)",
+            },
+            {
+                "commit": "c" * 40,
+                "cards": ["IMPL-4"],
+                "attribution": EXECUTED_BY,
+            },
+            {
+                "commit": "d" * 40,
+                "cards": ["IMPL-2"],
+                "attribution": "Fixed-by: claude-sonnet-5-5 high (delegated fix stage)",
+            },
+            {
+                "commit": "e" * 40,
+                "cards": ["IMPL-4"],
+                "attribution": "Fixed-by: claude-sonnet-5-5 high (delegated fix stage)",
+            },
+        ]
+        self.assertEqual(
+            workflow_codex.fixed_by_cards(records, ["IMPL-1", "IMPL-2", "IMPL-3"]),
+            {"IMPL-1", "IMPL-2", "IMPL-3"},
+        )
+
     def test_table_rows_unescape_pipes_and_reject_wrong_cell_counts_by_row(self):
         valid = (
             "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
@@ -481,6 +560,44 @@ class IntegrationTableAndCloseTests(unittest.TestCase):
         self.assertEqual(len(closed), 0)
         self.assertIn("IMPL-8", closed.refusals[0]["reason"])
         self.assertIn("no Fixed-by commit", closed.refusals[0]["reason"])
+
+    def test_close_credits_one_fixed_by_commit_to_two_failed_cards(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, _ = _close_fixture(
+                Path(directory),
+                "IMPL-8: FAILED\nIMPL-9: FAILED\nTerminal state: complete",
+                cards=("IMPL-8", "IMPL-9"),
+                shared_fix_commit=True,
+            )
+            closed = workflow_codex.close_receipts({"agents": [agent]})
+        self.assertEqual(closed.refusals, [])
+        fix_commit = next(
+            row
+            for row in closed[0]["commits"]
+            if row["attribution"].startswith("Fixed-by:")
+        )
+        self.assertIsNone(fix_commit["card"])
+        self.assertEqual(fix_commit["cards"], ["IMPL-8", "IMPL-9"])
+        self.assertEqual(
+            workflow_codex.fixed_by_cards(closed[0]["commits"], ["IMPL-8", "IMPL-9"]),
+            {"IMPL-8", "IMPL-9"},
+        )
+
+    def test_close_preserves_shared_executed_by_commit_refusal(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, _ = _close_fixture(
+                Path(directory),
+                "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
+                cards=("IMPL-8", "IMPL-9"),
+                shared_executor_commit=True,
+            )
+            spec = workflow_codex.read_spec(Path(agent["workflow_executor"]))
+            commit = _git(Path(spec["worktree"]), "rev-parse", "HEAD")
+            closed = workflow_codex.close_receipts({"agents": [agent]})
+        self.assertEqual(
+            closed.refusals[0]["reason"],
+            f"DELEGATED_CARD_COMMIT: cards IMPL-8 and IMPL-9 share commit {commit}",
+        )
 
 
 class StageBriefTests(unittest.TestCase):

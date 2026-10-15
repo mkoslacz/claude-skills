@@ -990,6 +990,23 @@ def _table_rows(table: str) -> list[tuple[str, ...]]:
     return rows
 
 
+def fixed_by_cards(
+    records: Sequence[Mapping[str, Any]], failed_cards: Sequence[str]
+) -> set[str]:
+    failed = set(failed_cards)
+    credited: set[str] = set()
+    for record in records:
+        attribution = record.get("attribution")
+        if not isinstance(attribution, str) or not attribution.startswith("Fixed-by:"):
+            continue
+        named_cards = record.get("cards")
+        if named_cards is None:
+            card = record.get("card")
+            named_cards = [card] if isinstance(card, str) else []
+        credited.update(card for card in named_cards if card in failed)
+    return credited
+
+
 def _published_no_delivery(spec: Mapping[str, Any]) -> bool:
     """Whether the wrapper's own published receipt records an unchanged worktree."""
     try:
@@ -1023,7 +1040,7 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
         text=True,
         start_new_session=True,
     ).splitlines()
-    commits: dict[str, str] = {}
+    commit_cards: dict[str, set[str]] = {}
     cards: list[str] = []
     for value in spec["cards"]:
         normalised = _normalise_card_cell(str(value))
@@ -1069,12 +1086,7 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
                 raise ValueError(
                     f"DELEGATED_CARD_COMMIT: {card} needs its own commit inside base..HEAD"
                 )
-            prior = commits.get(commit)
-            if prior is not None and prior != card:
-                raise ValueError(
-                    f"DELEGATED_CARD_COMMIT: cards {prior} and {card} share commit {commit}"
-                )
-            commits[commit] = card
+            commit_cards.setdefault(commit, set()).add(card)
     executor = f"Executed-by: codex {receipt['model']} {receipt['effort']} (delegated)"
     allowed = {executor}
     for stage in agent.get("stages", []):
@@ -1100,20 +1112,23 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError(
                 f"DELEGATED_COMMIT_ATTRIBUTION: commit {commit} needs exactly one executor or generated stage attribution"
             )
-        commit_records.append(
-            {
-                "commit": commit,
-                "card": commits.get(commit),
-                "attribution": attribution[0],
-            }
-        )
-    fixed = {
-        row["card"]
-        for row in commit_records
-        if row["card"] in receipt["failed_cards"]
-        and isinstance(row["attribution"], str)
-        and row["attribution"].startswith("Fixed-by:")
-    }
+        named_cards = [
+            card for card in cards if card in commit_cards.get(commit, set())
+        ]
+        if attribution[0] == executor and len(commit_cards.get(commit, set())) > 1:
+            raise ValueError(
+                f"DELEGATED_CARD_COMMIT: cards {named_cards[0]} and {named_cards[1]} "
+                f"share commit {commit}"
+            )
+        record: dict[str, Any] = {
+            "commit": commit,
+            "card": named_cards[0] if len(named_cards) == 1 else None,
+            "attribution": attribution[0],
+        }
+        if len(named_cards) > 1:
+            record["cards"] = named_cards
+        commit_records.append(record)
+    fixed = fixed_by_cards(commit_records, receipt["failed_cards"])
     for card in receipt["failed_cards"]:
         if card not in fixed:
             raise ValueError(

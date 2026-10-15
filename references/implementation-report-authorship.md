@@ -181,7 +181,9 @@ names the card's own commit carrying its bytes (its executor commit, or a stage'
 card), or `none — record-only` for an explicit measure-only card. The executor's card commits carry
 `Executed-by: codex <model> <effort> (delegated)`; a commit holding only a stage's own bytes carries
 that generated stage's `Fixed-by: <model> <effort> (delegated <stage> stage)` line, never both.
-Every card needs its own test and reading rows. An unchanged worktree result is
+One fix-stage `Fixed-by` commit may credit every executor-failed card whose integration rows name
+it, while shared executor `Executed-by` commits and failed cards without a `Fixed-by` row remain
+refused. Every card needs its own test and reading rows. An unchanged worktree result is
 `DELEGATED_NO_DELIVERY` and cannot be closed as delivered. The pipeline has three stages, launcher,
 integrator and fix, and no reviewer: the integrator runs at the card's own resolved tier pair with
 an explicit effort and ends its return with `REMEASUREMENT=PASS` or `REMEASUREMENT=FAIL`. The fix
@@ -191,7 +193,8 @@ verification owns closure.
 
 Wave close writes each admitted workstream's receipt into its run's `close.json`. Its `commits` rows
 carry `commit`, `card`, and `attribution`; `partial_result` carries `status` (`complete`, `partial`,
-or `refused`) and the named workstream refusals. If no delegated workstream is admitted, close
+or `refused`) and the named workstream refusals. A shared `Fixed-by` commit has `card: null` and a
+`cards` list naming every integration card that references it. If no delegated workstream is admitted, close
 refuses before integration and preserves those reasons in `close.json`.
 
 ### Single-pass wave close
