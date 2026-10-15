@@ -175,6 +175,29 @@ class GeneratedRouteTests(unittest.TestCase):
                     ["launcher", "integrator", "fix"],
                 )
 
+    def test_generated_route_and_stage_due_agree_on_decorated_executor_lines(self):
+        cases = (
+            ("**IMPL-8**: FAILED\nTerminal state: complete", True),
+            ("- **IMPL-8**: FAILED — summary\nTerminal state: complete", True),
+            ("IMPL-8: FAILED   \nTerminal state: complete  ", True),
+            ("IMPL-8: FAILED\rTerminal state: complete", True),
+            ("IMPL-8: FAILED\r\nTerminal state: complete", True),
+            ("IMPL-8: OK\u2028**Terminal state**: blocked", True),
+            ("IMPL-8: OK\u2029Terminal state: blocked", True),
+            ("IMPL-8: OK\nTerminal state: complete", False),
+        )
+        script = _pipeline_script()
+        for final, expected_fix in cases:
+            with self.subTest(final=final), tempfile.TemporaryDirectory() as directory:
+                route_due = "fix" in _run_pipeline(script, final)
+                record, run = _stage_due_case(Path(directory), final, ["IMPL-8"])
+                retained_due = (
+                    delegated_routing.stage_due(record, run, "fix") is not None
+                )
+                self.assertEqual(route_due, expected_fix)
+                self.assertEqual(retained_due, expected_fix)
+                self.assertEqual(route_due, retained_due)
+
     def test_all_ok_and_complete_keeps_the_integrator_remeasurement_gate(self):
         for final in (
             "IMPL-8: OK\rTerminal state: complete",
