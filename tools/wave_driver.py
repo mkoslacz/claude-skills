@@ -3418,6 +3418,21 @@ def guide_readings(guide: str) -> list[tuple[str, str]]:
     return readings
 
 
+def run_guide_reading(
+    command: str, cwd: Path, timeout: float = READING_TIMEOUT_SECONDS
+) -> subprocess.CompletedProcess[str]:
+    """Run one guide reading with the shell syntax its source line declares."""
+
+    return subprocess.run(
+        ["/bin/sh", "-c", command],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=timeout,
+    )
+
+
 def _publish_text_artifact(path: Path, text: str) -> None:
     """Publish complete artifact bytes through a temporary sibling."""
 
@@ -4041,14 +4056,7 @@ def close_round(
                     )
                     transcript.append(f"{card}: {command}")
                     continue
-                done = subprocess.run(
-                    shlex.split(command),
-                    cwd=clone,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=READING_TIMEOUT_SECONDS,
-                )
+                done = run_guide_reading(command, cwd=clone)
                 if not done.stdout.strip():
                     raise WaveDriverError(
                         f"{card}: the reading printed nothing (exit {done.returncode}): {command}"

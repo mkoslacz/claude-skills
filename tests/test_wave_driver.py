@@ -3869,6 +3869,10 @@ class CloseRoundTests(StubToolkitFixture):
         ),
         "test_the_final_readings_follow_the_round_s_declared_card_subset": ("IMPL-1",),
         "test_close_round_readings_accept_the_read_how_lead": ("IMPL-1",),
+        "test_close_round_final_runs_shell_readings_from_the_final_clone": ("IMPL-1",),
+        "test_close_round_final_refuses_empty_reading_output": ("IMPL-1",),
+        "test_close_round_final_records_nonzero_reading_output": ("IMPL-1",),
+        "test_close_round_final_records_reading_timeout": ("IMPL-1",),
         "test_close_round_refuses_a_selected_card_without_a_reading_by_name": (
             "IMPL-1",
         ),
@@ -3892,6 +3896,13 @@ class CloseRoundTests(StubToolkitFixture):
             reading = reading.replace("From the repository root:", "Read how:").replace(
                 "\n\nValue at emission: nothing",
                 "\n`docs/audits/fixture.md#OP-01` — Read how: inspect the result manually\n\nValue at emission: nothing",
+            )
+        if (
+            self._testMethodName
+            == "test_close_round_final_runs_shell_readings_from_the_final_clone"
+        ):
+            reading = reading.replace(
+                "echo reading-{n}", "value=$(printf READ) && printf '%s_OK' \"$value\""
             )
         for number in ("1", "2", "3"):
             files = f"- Files: `src/{'abc'[int(number) - 1]}.py`\n- New files: none\n"
@@ -4491,6 +4502,59 @@ class CloseRoundTests(StubToolkitFixture):
             [row["command"] for row in readings],
         )
         self.assertEqual("inspect the result manually", readings[1]["result"])
+
+    def test_close_round_final_runs_shell_readings_from_the_final_clone(self) -> None:
+        code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        readings = json.loads(
+            (self.run_dir / "close-round" / "required-readings.json").read_text()
+        )
+        self.assertEqual("READ_OK", readings[0]["result"])
+        self.assertEqual(
+            "value=$(printf READ) && printf '%s_OK' \"$value\"", readings[0]["command"]
+        )
+        self.assertEqual(
+            str(self.run_dir / "close-round" / "final-clone"),
+            self.run_integration_lane.call_args.args[0].as_posix(),
+        )
+
+    def test_close_round_final_refuses_empty_reading_output(self) -> None:
+        with patch.object(
+            subject,
+            "run_guide_reading",
+            return_value=subprocess.CompletedProcess([], 0, "", ""),
+        ):
+            code, result, _ = self.close_round("--final")
+        self.assertEqual((1, "readings"), (code, result["failed_step"]))
+        self.assertIn("reading printed nothing (exit 0)", result["steps"][-1]["detail"])
+
+    def test_close_round_final_records_nonzero_reading_output(self) -> None:
+        with patch.object(
+            subject,
+            "run_guide_reading",
+            return_value=subprocess.CompletedProcess([], 7, "READING_OUTPUT\n", "bad"),
+        ):
+            code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        readings = json.loads(
+            (self.run_dir / "close-round" / "required-readings.json").read_text()
+        )
+        self.assertEqual("READING_OUTPUT", readings[0]["result"])
+        self.assertIn(
+            "exit 7",
+            Path(result["steps"][-1]["log"] + ".out").read_text(),
+        )
+
+    def test_close_round_final_records_reading_timeout(self) -> None:
+        with patch.object(
+            subject,
+            "run_guide_reading",
+            side_effect=subprocess.TimeoutExpired("reading", 1800),
+        ):
+            code, result, _ = self.close_round("--final")
+        self.assertEqual((1, "readings"), (code, result["failed_step"]))
+        self.assertIn("TimeoutExpired", result["steps"][-1]["detail"])
+
 
     def test_close_round_refuses_a_selected_card_without_a_reading_by_name(
         self,
