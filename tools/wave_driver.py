@@ -3222,6 +3222,42 @@ def close(
             collected = True
 
     failed = next((step for step in steps if step.status == "failed"), None)
+    admission_records = [
+        getattr(receipts, "partial_result", {}) for receipts in receipts_by_run.values()
+    ]
+    admitted_workstreams = [
+        name
+        for admission in admission_records
+        if isinstance(admission, Mapping)
+        for name in admission.get("admitted_workstreams", [])
+    ]
+    admission_refusals = [
+        refusal
+        for admission in admission_records
+        if isinstance(admission, Mapping)
+        for refusal in admission.get("refusals", [])
+    ]
+    delegated_admission = {
+        "status": (
+            "partial"
+            if admission_refusals and admitted_workstreams
+            else "refused"
+            if admission_refusals
+            else "complete"
+        ),
+        "admitted_workstreams": admitted_workstreams,
+        "refusals": admission_refusals,
+    }
+    admission_status = str(delegated_admission.get("status", "complete"))
+    close_status = (
+        "failed"
+        if failed is not None
+        else "blocked"
+        if blocked
+        else "partial"
+        if admission_status == "partial"
+        else "ok"
+    )
     return {
         "command": "close",
         "wave": wave,
@@ -3230,9 +3266,10 @@ def close(
         "guide": guide,
         "integration_head": integration_head,
         "delegated_execution": delegated_receipts,
+        "delegated_admission": dict(delegated_admission),
         "reclamation": reclamation,
         "steps": [step.as_dict() for step in steps],
-        "status": "blocked" if blocked else "failed" if failed is not None else "ok",
+        "status": close_status,
         "failed_step": failed.name if failed is not None else None,
     }
 
@@ -3622,6 +3659,45 @@ def _admit_delegated_run(
     return receipts, None
 
 
+def close_round_admission(
+    close_result: Mapping[str, Any],
+    receipts: Any,
+    prior_record: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Project delegated refusals and prior-complete replacement into the close handover."""
+
+    admission = getattr(receipts, "partial_result", receipts)
+    if not isinstance(admission, Mapping):
+        admission = close_result.get("delegated_admission", {})
+    refusals = admission.get("refusals", [])
+    admitted = admission.get("admitted_workstreams", [])
+    refusals = [row for row in refusals if isinstance(row, Mapping)]
+    admitted = [name for name in admitted if isinstance(name, str)]
+    handover_refusals = [
+        f"{row.get('workstream', 'unknown')} ({', '.join(row.get('cards', []))}): {row.get('reason', 'refused')}"
+        for row in refusals
+    ]
+    status = str(close_result.get("status", "ok"))
+    if refusals:
+        status = (
+            ("partial" if admitted else "refused")
+            if status in {"ok", "partial", "refused"}
+            else status
+        )
+    previous = prior_record.get("partial_result", {}) if prior_record else {}
+    replaced = (
+        bool(refusals)
+        and bool(admitted)
+        and isinstance(previous, Mapping)
+        and previous.get("status") == "complete"
+    )
+    return {
+        "status": status,
+        "handover_refusals": handover_refusals,
+        "replaced_prior_complete": replaced,
+    }
+
+
 def _delegated_worktree(agent: Mapping[str, Any]) -> Path:
     """Read a delegated writer's worktree from its executor spec."""
 
@@ -3910,18 +3986,54 @@ def close_round(
                 close_skips += (
                     "prepare-next=close-round names the next wave's prepare in its handover",
                 )
-            result = close(
-                root=root,
-                records_root=records_root,
-                run_id=run_id,
-                wave=wave,
-                inputs=replace(
-                    inputs,
-                    writers=(*inputs.writers, *heads),
-                    captures=(*inputs.captures, *captures),
-                    skip_declarations=close_skips,
-                ),
-                toolkit=toolkit,
+            prior_record: Mapping[str, Any] | None = None
+            prior_path = run_dir / "close.json"
+            try:
+                saved_prior = json.loads(prior_path.read_text(encoding="utf-8"))
+                if isinstance(saved_prior, Mapping):
+                    prior_record = saved_prior
+            except (OSError, json.JSONDecodeError):
+                pass
+            try:
+                result = close(
+                    root=root,
+                    records_root=records_root,
+                    run_id=run_id,
+                    wave=wave,
+                    inputs=replace(
+                        inputs,
+                        writers=(*inputs.writers, *heads),
+                        captures=(*inputs.captures, *captures),
+                        skip_declarations=close_skips,
+                    ),
+                    toolkit=toolkit,
+                )
+            except ValueError as error:
+                if "DELEGATED_CLOSE_REFUSED" not in str(error):
+                    raise
+                try:
+                    refused = json.loads(prior_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    refused = {}
+                admission = (
+                    refused.get("partial_result", {})
+                    if isinstance(refused, Mapping)
+                    else {}
+                )
+                summary = close_round_admission(
+                    {"status": "refused"}, admission, prior_record
+                )
+                closed.update(summary)
+                log.keep(
+                    StepResult(name, "failed", 1, str(error)),
+                    json.dumps(summary, indent=2, sort_keys=True),
+                    str(error),
+                )
+                return
+            result.update(
+                close_round_admission(
+                    result, result.get("delegated_admission"), prior_record
+                )
             )
             closed.update(result)
             inner = next(
@@ -3934,13 +4046,16 @@ def close_round(
             )
             if result["status"] == "ok":
                 final_head = _git(root, "rev-parse", "HEAD")
+            step_status = (
+                "failed"
+                if result["status"] in {"partial", "refused"}
+                else result["status"]
+            )
             log.keep(
                 StepResult(
                     name,
-                    result["status"],
-                    {"ok": 0, "blocked": NO_WRITER_COMMIT_EXIT}.get(
-                        result["status"], 1
-                    ),
+                    step_status,
+                    {"ok": 0, "blocked": NO_WRITER_COMMIT_EXIT}.get(step_status, 1),
                     f"{len(result['steps'])} close step(s)"
                     if inner is None
                     else f"close:{inner['step']}: {inner['detail']}",
@@ -4279,14 +4394,27 @@ def close_round(
 
     failed = next((step for step in log.steps if step.status == "failed"), None)
     blocked = next((step for step in log.steps if step.status == "blocked"), None)
+    admission_status = closed.get("status")
     status = (
-        "failed" if failed is not None else "blocked" if blocked is not None else "ok"
+        admission_status
+        if admission_status in {"partial", "refused"}
+        else "failed"
+        if failed is not None
+        else "blocked"
+        if blocked is not None
+        else "ok"
     )
     failed_name = None
     if failed is not None:
         failed_name = failed.name
         if failed.name == "close" and closed:
-            failed_name = f"close:{closed['failed_step']}"
+            failed_name = (
+                f"close:{closed['failed_step']}"
+                if closed.get("failed_step")
+                else f"close:{status} admission"
+                if status in {"partial", "refused"}
+                else failed.name
+            )
     prepared = next(
         (
             step["detail"]
@@ -4296,7 +4424,17 @@ def close_round(
         None,
     )
     integrated = final_head or str(closed.get("integration_head") or "")
-    if status == "failed":
+    if status in {"partial", "refused"}:
+        next_command = (
+            shlex.join(invocation)
+            if invocation
+            else "rerun this close-round invocation after resolving the refusal"
+        )
+        next_note = (
+            f"Delegated admission is {status}; resolve the listed workstream refusals "
+            "and rerun this invocation. This handover does not close the wave."
+        )
+    elif status == "failed":
         next_command = (
             shlex.join(invocation)
             if invocation
@@ -4415,6 +4553,15 @@ def close_round(
             f"- Log: {log.directory / 'target-gate.log'}\n\n"
             f"## Readings\n\n{reading_rows}"
         )
+    admission_refusals = closed.get("handover_refusals", [])
+    admission_section = ""
+    if "delegated_admission" in closed or admission_refusals:
+        refusal_text = "\n".join(f"- {line}" for line in admission_refusals) or "- None"
+        admission_section = (
+            "\n\n## Delegated admission\n\n"
+            f"- Replaced prior complete admission: {str(bool(closed.get('replaced_prior_complete'))).lower()}\n"
+            f"{refusal_text}"
+        )
     handover.write_text(
         f"# Handover: wave {wave} close-round\n\n"
         f"- Guide: {guide}\n- Wave: {wave} (run {run_id})\n- Base: {base}\n"
@@ -4423,6 +4570,7 @@ def close_round(
         f"- Step records: {log.directory}\n\n"
         f"## Steps\n\n| # | Step | Status | Exit | Detail |\n|---|---|---|---|---|\n{rows}\n\n"
         f"## Next command\n\n{next_note} Start it in a fresh orchestrator session from this file.\n\n```\n{next_command}\n```\n"
+        f"{admission_section}"
         f"{target_gate_section}"
         f"{sibling_retention}",
         encoding="utf-8",
@@ -4439,6 +4587,8 @@ def close_round(
         "failed_step": failed_name,
         "handover": str(handover),
         "next_command": next_command,
+        "handover_refusals": admission_refusals,
+        "replaced_prior_complete": bool(closed.get("replaced_prior_complete")),
     }
 
 

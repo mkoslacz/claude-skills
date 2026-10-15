@@ -4555,6 +4555,74 @@ class CloseRoundTests(StubToolkitFixture):
         self.assertEqual((1, "readings"), (code, result["failed_step"]))
         self.assertIn("TimeoutExpired", result["steps"][-1]["detail"])
 
+    def test_close_round_handover_reports_partial_delegated_admission(self) -> None:
+        (self.run_dir / "close.json").write_text(
+            json.dumps({"partial_result": {"status": "complete"}}),
+            encoding="utf-8",
+        )
+        partial = {
+            "status": "partial",
+            "failed_step": None,
+            "integration_head": None,
+            "steps": [],
+            "delegated_admission": {
+                "status": "partial",
+                "admitted_workstreams": ["Agent 1"],
+                "refusals": [
+                    {
+                        "workstream": "Agent 2",
+                        "cards": ["IMPL-2"],
+                        "reason": "fixture refusal",
+                    }
+                ],
+            },
+        }
+        with patch.object(subject, "close", return_value=partial):
+            code, result, err = self.close_round()
+        self.assertEqual((1, "partial"), (code, result["status"]), (result, err))
+        self.assertIn("fixture refusal", Path(result["handover"]).read_text())
+        self.assertIn(
+            "- Replaced prior complete admission: true",
+            Path(result["handover"]).read_text(),
+        )
+        self.assertIn(
+            "This handover does not close the wave.",
+            Path(result["handover"]).read_text(),
+        )
+        self.assertEqual(
+            ["Agent 2 (IMPL-2): fixture refusal"], result["handover_refusals"]
+        )
+
+    def test_close_round_handover_reports_all_refused_admission(self) -> None:
+        (self.run_dir / "close.json").write_text(
+            json.dumps(
+                {
+                    "partial_result": {
+                        "status": "refused",
+                        "admitted_workstreams": [],
+                        "refusals": [
+                            {
+                                "workstream": "Agent 1",
+                                "cards": ["IMPL-1"],
+                                "reason": "no receipt",
+                            }
+                        ],
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        with patch.object(
+            subject,
+            "close",
+            side_effect=ValueError("DELEGATED_CLOSE_REFUSED: Agent 1 has no receipt"),
+        ):
+            code, result, err = self.close_round()
+        self.assertEqual((1, "refused"), (code, result["status"]), (result, err))
+        self.assertEqual(["Agent 1 (IMPL-1): no receipt"], result["handover_refusals"])
+        self.assertIn(
+            "Agent 1 (IMPL-1): no receipt", Path(result["handover"]).read_text()
+        )
 
     def test_close_round_refuses_a_selected_card_without_a_reading_by_name(
         self,
@@ -7281,7 +7349,21 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
                 toolkit=self.toolkit,
             )
 
-        self.assertEqual("ok", result["status"], result)
+        self.assertEqual("partial", result["status"], result)
+        self.assertEqual(
+            {
+                "status": "partial",
+                "admitted_workstreams": ["Agent 1"],
+                "refusals": [
+                    {
+                        "workstream": "Agent 2",
+                        "cards": ["IMPL-2"],
+                        "reason": "fixture refusal",
+                    }
+                ],
+            },
+            result["delegated_admission"],
+        )
         saved = json.loads((self.run_dir / "close.json").read_text(encoding="utf-8"))
         self.assertEqual("partial", saved["partial_result"]["status"])
         self.assertEqual(
@@ -7316,6 +7398,29 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
             )
 
         self.assertEqual([], self.calls())
+
+    def test_close_round_admission_reports_all_refused_workstreams(self) -> None:
+        receipts = self.delegated_receipts(
+            {},
+            (
+                {
+                    "workstream": "Agent 1",
+                    "cards": ["IMPL-1"],
+                    "reason": "no receipt",
+                },
+            ),
+        )
+        summary = subject.close_round_admission(
+            {"status": "refused"}, receipts, {"partial_result": {"status": "complete"}}
+        )
+        self.assertEqual(
+            {
+                "status": "refused",
+                "handover_refusals": ["Agent 1 (IMPL-1): no receipt"],
+                "replaced_prior_complete": False,
+            },
+            summary,
+        )
 
     def test_close_reuses_an_admitted_receipt_after_its_worktree_is_reclaimed(
         self,
