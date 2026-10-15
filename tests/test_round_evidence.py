@@ -1796,28 +1796,63 @@ class RoundEvidenceTests(unittest.TestCase):
             ),
         )
 
-    def test_an_integration_repair_does_not_admit_a_relabelled_writer(self) -> None:
+    def test_an_integration_repair_adopts_a_named_writer_s_path_and_names_it(
+        self,
+    ) -> None:
+        # D9-A (16.3.0): a delegated fix stage repaired fixtures in a file no agent
+        # owned. A named writer's boundary is never widened, by a declaration or by
+        # an owner label; the integration owner adopts only a path it declared with a
+        # reason, and the collection names the writer and agent that produced it.
         (self.root / "b.py").write_text("writer output\n")
         head = self.commit("writer changes an unowned path")
         snapshot = self.capture(owner="orchestrator:integration")
-        try:
-            evidence.generate_round(
-                self.root,
-                guide(("Agent 1", "IMPL-1", "a.py")),
-                1,
-                [snapshot],
-                head,
-                declared=["b.py"],
-                integration_repairs={"b.py": "repair after integration"},
-            )
-        except evidence.OwnershipRefusal as error:
-            refusal = str(error)
-        else:
-            refusal = None
+        plan = guide(("Agent 1", "IMPL-1", "a.py"))
+        with self.assertRaises(evidence.OwnershipRefusal) as raised:
+            evidence.generate_round(self.root, plan, 1, [snapshot], head)
         self.assertEqual(
-            refusal,
+            str(raised.exception),
             "writer 'orchestrator:integration' changed outside guide ownership:"
             " ['b.py']",
+        )
+        reason = "repair after integration"
+        collected = evidence.generate_round(
+            self.root,
+            plan,
+            1,
+            [snapshot],
+            head,
+            declared=["b.py"],
+            integration_repairs={"b.py": reason},
+        )
+        self.assertEqual(
+            collected["integration_adoption"],
+            [
+                {
+                    "writer": "orchestrator:integration",
+                    "agent": "Agent 1",
+                    "path": "b.py",
+                    "reason": reason,
+                }
+            ],
+        )
+        # The label grants no part of the integration owner's own boundary.
+        (self.root / "docs" / "audits").mkdir(parents=True)
+        (self.root / "docs" / "audits" / "relabel.md").write_text("lifecycle\n")
+        head = self.commit("writer changes a lifecycle path")
+        with self.assertRaises(evidence.OwnershipRefusal) as raised:
+            evidence.generate_round(
+                self.root,
+                plan,
+                1,
+                [self.capture(owner="orchestrator:integration")],
+                head,
+                declared=["b.py"],
+                integration_repairs={"b.py": reason},
+            )
+        self.assertEqual(
+            str(raised.exception),
+            "writer 'orchestrator:integration' changed outside guide ownership:"
+            " ['docs/audits/relabel.md']",
         )
 
     def test_an_integration_repair_reason_cannot_be_silent(self) -> None:

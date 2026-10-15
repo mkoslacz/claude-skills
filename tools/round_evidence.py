@@ -4134,6 +4134,7 @@ def generate_round(
     if len(owners) != len(set(owners)):
         raise RoundEvidenceError("duplicate terminal writer")
     manifests, records, receipts = [], [], []
+    adoptions: list[dict[str, str]] = []
     for snapshot in snapshots:
         owner, name = snapshot["owner"], snapshot.get("agent")
         entries = snapshot["produced_entries"]
@@ -4156,7 +4157,7 @@ def generate_round(
         else:
             # This branch belongs only to the integration owner.  A declaration
             # widens it only when the round also records a nonempty repair reason;
-            # the same inputs are deliberately ignored for every named writer.
+            # it never widens a named writer, whose declared path is adopted below.
             unrecorded = [
                 path
                 for path in outside_ownership(integration_boundary(ownership), paths)
@@ -4169,6 +4170,27 @@ def generate_round(
                 )
             boundaries = integration_boundary(ownership, declared)
         outside = outside_ownership(boundaries, paths)
+        if name:
+            # A named writer's boundary is never widened, by a declaration or by
+            # an owner label. The integration owner may instead adopt a path the
+            # writer produced outside its agent line, only one it declared with a
+            # nonempty repair reason: the power it already has to commit those
+            # bytes itself, with the writer's provenance kept in the collection.
+            adopted = [
+                path
+                for path in outside
+                if path in declared_paths and path in integration_repair
+            ]
+            adoptions.extend(
+                {
+                    "writer": owner,
+                    "agent": name,
+                    "path": path,
+                    "reason": integration_repair[path],
+                }
+                for path in adopted
+            )
+            outside = [path for path in outside if path not in adopted]
         if outside:
             raise OwnershipRefusal(
                 f"writer {owner!r} changed outside guide ownership: {outside}",
@@ -4310,6 +4332,8 @@ def generate_round(
     # paths — an unused declaration is precisely the one a reviewer most needs to see.
     # The key stays conditional because `tests/test_round_evidence.py` asserts the
     # exact four-key result of a `collect` run carrying no declaration.
+    if adoptions:
+        result["integration_adoption"] = adoptions
     if declared_paths:
         result["integration_declaration"] = sorted(set(declared_paths))
         result["integration_repair"] = [
