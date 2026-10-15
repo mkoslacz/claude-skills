@@ -3851,6 +3851,46 @@ class CollectFlagsTests(unittest.TestCase):
         )
 
 
+class IntegrationLaneTests(unittest.TestCase):
+    def test_run_integration_lane_uses_the_selector_and_gate_lock(self) -> None:
+        from tools import concurrent_test_run
+
+        root = Path("/repo")
+        changed_paths = ["tools/wave_driver.py"]
+        modules = ["tests.test_wave_driver"]
+        with (
+            patch.object(
+                concurrent_test_run, "integration_modules", return_value=modules
+            ) as selector,
+            patch.object(concurrent_test_run, "default_jobs", return_value=3),
+            patch.object(concurrent_test_run, "run_modules") as run_modules,
+            patch.object(concurrent_test_run, "report") as report,
+            patch.object(
+                concurrent_test_run.host_gate_lock,
+                "call",
+                side_effect=lambda _name, run: run(),
+            ) as gate_lock,
+        ):
+            for successful, expected in ((True, 0), (False, 1)):
+                results = [SimpleNamespace(ok=successful)]
+                run_modules.return_value = results
+                self.assertEqual(
+                    expected, subject.run_integration_lane(root, changed_paths)
+                )
+                selector.assert_called_with(root, changed_paths)
+                run_modules.assert_called_with(
+                    root,
+                    modules,
+                    jobs=3,
+                    timeout=concurrent_test_run.MODULE_TIMEOUT_SECONDS,
+                )
+                report.assert_called_with(results, unittest.mock.ANY)
+                self.assertEqual(
+                    f"close-round integration lane in {root}",
+                    gate_lock.call_args.args[0],
+                )
+
+
 class CloseRoundTests(StubToolkitFixture):
     """`OP-04`: one command retains, commits, closes and gates a wave, or names its failing step."""
 
@@ -3873,6 +3913,7 @@ class CloseRoundTests(StubToolkitFixture):
         "test_close_round_final_refuses_empty_reading_output": ("IMPL-1",),
         "test_close_round_final_records_nonzero_reading_output": ("IMPL-1",),
         "test_close_round_final_records_reading_timeout": ("IMPL-1",),
+        "test_close_round_integration_lane_stops_before_the_full_gate": ("IMPL-1",),
         "test_close_round_refuses_a_selected_card_without_a_reading_by_name": (
             "IMPL-1",
         ),
@@ -3921,6 +3962,9 @@ class CloseRoundTests(StubToolkitFixture):
 
     def setUp(self) -> None:
         super().setUp()
+        integration_lane = patch.object(subject, "run_integration_lane", return_value=0)
+        self.run_integration_lane = integration_lane.start()
+        self.addCleanup(integration_lane.stop)
         os.environ["WAVE_DRIVER_STUB_COMMIT_INDEX"] = "1"
         self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COMMIT_INDEX", None)
         self.addCleanup(os.environ.pop, self.COMMIT_EXIT, None)
@@ -4208,6 +4252,27 @@ class CloseRoundTests(StubToolkitFixture):
         self.assertIn("--skip retain=REASON", result["steps"][0]["detail"])
         self.assertEqual([], self.calls())
 
+    def test_final_close_plan_runs_the_integration_lane_before_the_full_gate(
+        self,
+    ) -> None:
+        self.assertEqual(
+            [
+                "retain",
+                "close",
+                "clone",
+                "integration-lane",
+                "full-gate",
+                "quality-gate",
+                "readings",
+            ],
+            subject.close_round_plan(
+                {"agents": []},
+                True,
+                has_context_budget=False,
+                has_install=False,
+            ),
+        )
+
     def test_close_round_final_runs_the_official_gates_in_a_clean_clone_and_writes_the_readings(
         self,
     ) -> None:
@@ -4216,7 +4281,7 @@ class CloseRoundTests(StubToolkitFixture):
         install.chmod(0o755)
         code, result, err = self.close_round("--final")
         self.assertEqual(0, code, (result, err))
-        self.assertEqual(list(subject.CLOSE_ROUND_FINAL_STEPS), self.names(result)[-4:])
+        self.assertEqual(list(subject.CLOSE_ROUND_FINAL_STEPS), self.names(result)[-5:])
         directory = self.run_dir / "close-round"
         gates = [
             c["argv"]
@@ -4554,6 +4619,14 @@ class CloseRoundTests(StubToolkitFixture):
             code, result, _ = self.close_round("--final")
         self.assertEqual((1, "readings"), (code, result["failed_step"]))
         self.assertIn("TimeoutExpired", result["steps"][-1]["detail"])
+
+    def test_close_round_integration_lane_stops_before_the_full_gate(self) -> None:
+        self.run_integration_lane.return_value = 7
+        code, result, _ = self.close_round("--final")
+        self.assertEqual((1, "integration-lane"), (code, result["failed_step"]))
+        self.assertEqual("integration-lane", self.names(result)[-1])
+        self.assertNotIn("full-gate", self.names(result))
+        self.assertEqual(0, self.called("round_evidence.py gate-run"))
 
     def test_close_round_handover_reports_partial_delegated_admission(self) -> None:
         (self.run_dir / "close.json").write_text(

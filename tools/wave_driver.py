@@ -42,6 +42,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -3277,7 +3278,13 @@ def close(
 # --- close-round and launch-verify ------------------------------------------------------
 
 CLOSE_ROUND_DIRNAME = "close-round"
-CLOSE_ROUND_FINAL_STEPS = ("clone", "full-gate", "quality-gate", "readings")
+CLOSE_ROUND_FINAL_STEPS = (
+    "clone",
+    "integration-lane",
+    "full-gate",
+    "quality-gate",
+    "readings",
+)
 LAUNCH_VERIFY_STEPS = (
     "capture",
     "collect",
@@ -3866,6 +3873,32 @@ def close_round_plan(
     return [*names, *final_steps]
 
 
+def run_integration_lane(root: Path, changed_paths: Sequence[str]) -> int:
+    """Run the selected integration readers once under the host gate lock."""
+
+    from tools import concurrent_test_run
+
+    modules = concurrent_test_run.integration_modules(root, changed_paths)
+    results: list[concurrent_test_run.ModuleResult] = []
+
+    def run() -> int:
+        started = time.monotonic()
+        results.extend(
+            concurrent_test_run.run_modules(
+                root,
+                modules,
+                jobs=concurrent_test_run.default_jobs(),
+                timeout=concurrent_test_run.MODULE_TIMEOUT_SECONDS,
+            )
+        )
+        concurrent_test_run.report(results, time.monotonic() - started)
+        return 1 if any(not result.ok for result in results) else 0
+
+    return concurrent_test_run.host_gate_lock.call(
+        f"close-round integration lane in {root}", run
+    )
+
+
 #: A handover step cell keeps the first line of a step's detail, bounded: the full
 #: output stays in the step record the handover names.
 HANDOVER_CELL_CHARS = 160
@@ -4074,6 +4107,37 @@ def close_round(
                 log.reject(
                     step,
                     f"WAVE_DRIVER_CLONE: the clone is not at the integrated head {final_head}",
+                )
+        elif name == "integration-lane":
+            inventory = subprocess.run(
+                ["git", "diff", "--name-only", f"{base}..{final_head}", "--"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if inventory.returncode:
+                log.keep(
+                    StepResult(
+                        name,
+                        "failed",
+                        inventory.returncode,
+                        inventory.stderr.strip() or "git diff refused",
+                        ("git", "diff", "--name-only", f"{base}..{final_head}", "--"),
+                    )
+                )
+            else:
+                changed_paths = inventory.stdout.splitlines()
+                code = run_integration_lane(clone, changed_paths)
+                log.keep(
+                    StepResult(
+                        name,
+                        "ok" if code == 0 else "failed",
+                        code,
+                        f"integration readers selected from {len(changed_paths)} changed path(s)",
+                        tuple(changed_paths),
+                    ),
+                    "\n".join(changed_paths) + "\n",
                 )
         elif name in {"full-gate", "quality-gate"}:
             full = name == "full-gate"

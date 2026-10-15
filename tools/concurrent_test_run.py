@@ -26,6 +26,7 @@ and nothing else.
 from __future__ import annotations
 
 import argparse
+import ast
 import contextlib
 import importlib
 import json
@@ -37,6 +38,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -423,6 +425,64 @@ def run_modules(
                 with contextlib.suppress(ProcessLookupError):
                     process.terminate()
             raise
+
+
+def integration_modules(root: Path, changed_paths: Sequence[str]) -> list[str]:
+    """Select the wave modules and readers of the files changed by integration."""
+
+    root = root.resolve()
+    changed_modules: set[str] = set()
+    for raw_path in changed_paths:
+        path = Path(raw_path)
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError(f"changed path is not repository-relative: {raw_path!r}")
+        source = root / path
+        try:
+            resolved = source.resolve(strict=True)
+            resolved.relative_to(root)
+        except (OSError, ValueError) as error:
+            raise ValueError(
+                f"changed path does not resolve to one file: {raw_path}"
+            ) from error
+        if not resolved.is_file():
+            raise ValueError(f"changed path does not resolve to one file: {raw_path}")
+        if path.suffix == ".py":
+            changed_modules.add(".".join(path.with_suffix("").parts))
+
+    def imports_changed(path: Path) -> bool:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import) and any(
+                alias.name in changed_modules for alias in node.names
+            ):
+                return True
+            if (
+                isinstance(node, ast.ImportFrom)
+                and node.module is not None
+                and (
+                    node.module in changed_modules
+                    or any(
+                        f"{node.module}.{alias.name}" in changed_modules
+                        for alias in node.names
+                    )
+                )
+            ):
+                return True
+        return False
+
+    wave = modules_for_depth("wave", root)
+    readers = {
+        f"tests.{path.stem}"
+        for path in sorted((root / "tests").glob("test_*.py"))
+        if imports_changed(path)
+    }
+    forced = {
+        "tests.test_lightweight_contract",
+        "tests.test_finding_guard",
+        "tests.test_tier_honouring",
+        "tests.test_round_close",
+    }
+    return sorted(set(wave) | readers | forced)
 
 
 def missing_shards(root: Path, modules: list[str]) -> list[str]:

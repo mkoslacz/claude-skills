@@ -194,6 +194,58 @@ class DiscoveryTests(unittest.TestCase):
             self.assertIn("no test module", err.getvalue())
 
 
+class IntegrationSelectionTests(unittest.TestCase):
+    def test_integration_selection_unions_wave_forced_and_nested_readers(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            (root / "tools").mkdir()
+            (root / "tools" / "wave_driver.py").write_text("value = 1\n")
+            (root / "README.md").write_text("docs\n")
+            (root / "tests" / "test_direct.py").write_text(
+                "import tools.wave_driver as driver\n"
+            )
+            (root / "tests" / "test_nested.py").write_text(
+                "def load():\n    from tools import wave_driver\n"
+            )
+            (root / "tests" / "test_unrelated.py").write_text("value = 2\n")
+            with mock.patch.object(
+                runner,
+                "modules_for_depth",
+                return_value=["tests.test_wave_member"],
+            ):
+                selected = runner.integration_modules(
+                    root, ["tools/wave_driver.py", "README.md"]
+                )
+        self.assertEqual(
+            sorted(
+                {
+                    "tests.test_wave_member",
+                    "tests.test_direct",
+                    "tests.test_nested",
+                    "tests.test_lightweight_contract",
+                    "tests.test_finding_guard",
+                    "tests.test_tier_honouring",
+                    "tests.test_round_close",
+                }
+            ),
+            selected,
+        )
+
+    def test_integration_selection_refuses_a_deleted_changed_path(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            with (
+                mock.patch.object(runner, "modules_for_depth", return_value=[]),
+                self.assertRaisesRegex(
+                    ValueError,
+                    "changed path does not resolve to one file: tools/deleted.py",
+                ),
+            ):
+                runner.integration_modules(root, ["tools/deleted.py"])
+
+
 class ChildContractTests(unittest.TestCase):
     def test_each_module_runs_under_branch_coverage(self) -> None:
         command = runner.child_command("tests.test_a", python="/usr/bin/python3")
