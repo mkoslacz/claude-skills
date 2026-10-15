@@ -53,7 +53,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import context_packet, inner_redispatch, tier_honouring as tier
-from tools import writer_checks
+from tools import host_gate_lock, writer_checks
 from tools.launch_preconditions import (
     AdvisoryTableError,
     advisory_claude_column,
@@ -3894,9 +3894,7 @@ def run_integration_lane(root: Path, changed_paths: Sequence[str]) -> int:
         concurrent_test_run.report(results, time.monotonic() - started)
         return 1 if any(not result.ok for result in results) else 0
 
-    return concurrent_test_run.host_gate_lock.call(
-        f"close-round integration lane in {root}", run
-    )
+    return host_gate_lock.call(f"close-round integration lane in {root}", run)
 
 
 #: A handover step cell keeps the first line of a step's detail, bounded: the full
@@ -6003,6 +6001,9 @@ def launch_outcome(
                 **judgment_fields,
             }
             request_root = inputs.target if inputs.runtime == "codex" else root
+            inventory_envelope = {
+                key: value for key, value in envelope.items() if key != "authority"
+            }
             inventory = {
                 "schema": "protected-dispatch-request-v1",
                 "root": str(request_root),
@@ -6010,9 +6011,7 @@ def launch_outcome(
                 "expected_base": inputs.head,
                 "source_paths": sources,
                 "instruction": f"/outcome-review {inputs.source} {inputs.verification}",
-                "envelope": {
-                    key: value for key, value in envelope.items() if key != "authority"
-                },
+                "envelope": inventory_envelope,
             }
             merged = json.loads(paths["merged-collection"].read_text(encoding="utf-8"))
             probe = {
@@ -6075,12 +6074,12 @@ def launch_outcome(
                     "start_profile": "promoted",
                     **inventory_fields,
                 },
-                inventory_envelope=inventory["envelope"],
+                inventory_envelope=inventory_envelope,
                 launch_envelope=launch_envelope,
                 launch_calls=launch_calls,
                 arguments=call_arguments,
                 resolved_model=canonical,
-                efforts=efforts,
+                efforts=[str(effort) for effort in efforts],
                 binding_path=paths["binding"],
                 runtime=launch_runtime,
                 inventory_dispatch=inventory,
