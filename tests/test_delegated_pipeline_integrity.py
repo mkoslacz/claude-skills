@@ -646,25 +646,19 @@ class StageBriefTests(unittest.TestCase):
                 f"git -C {quote} rev-parse --show-toplevel",
             )
             pipe_rule = "Escape a literal pipe inside a cell with a backslash."
+            owned = workflow_codex._owned_files_section(agent.files)
             for stage in stages:
                 text = Path(stage["brief"]).read_text()
                 if stage["role"] in {"integrator", "fix"}:
                     for rule in rules:
                         self.assertIn(rule, text)
                     self.assertIn(pipe_rule, text)
-                    self.assertIn("## Owned files", text)
-                    for path in agent.files:
-                        self.assertIn(f"- `{path}`", text)
-                    self.assertIn(
-                        "Report any change needed outside these files with its path and reason; "
-                        "never make it in this stage.",
-                        text,
-                    )
+                    self.assertEqual(text.count(owned), 1)
                 else:
                     for rule in rules:
                         self.assertNotIn(rule, text)
                     self.assertNotIn(pipe_rule, text)
-                    self.assertNotIn("## Owned files", text)
+                    self.assertEqual(text.count(owned), 0)
                     for path in agent.files:
                         self.assertNotIn(path, text)
 

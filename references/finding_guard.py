@@ -2605,6 +2605,9 @@ def effective_attempted_cards(artifact: Artifact, *, committed: bool) -> frozens
       committed blobs only, and re-measured cards are derived against this set.
     - `tools/wave_driver.py::launch_verify` — committed history: the protected
       verifier's judgment tier is read from the committed report's attempted set.
+    - `tools/protected_codex.py::__init__` — committed history: the protected
+      Codex verifier's admission derives the judged tier from the committed
+      report's attempted set at the admitted head.
     """
 
     if committed or artifact.attempted_card_subset is None:
