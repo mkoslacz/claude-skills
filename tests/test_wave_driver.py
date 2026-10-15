@@ -5902,6 +5902,46 @@ class LaunchOutcomeTests(StubToolkitFixture):
             *extra,
         )
         return code, json.loads(out) if out else {}, err
+
+    def capture_wave_writer(
+        self, *, agent: str, position: int, base: str, owned_path: str
+    ) -> Path:
+        worktree = self.directory / f"{agent.lower().replace(' ', '-')}-worktree"
+        git(self.root, "worktree", "add", "--detach", str(worktree), base)
+        (worktree / owned_path).write_text(f"# returned by {agent}\n", encoding="utf-8")
+        git(worktree, "add", "--", owned_path)
+        git(worktree, "commit", "--quiet", "-m", f"{agent} output")
+        record = self.directory / f"{agent.lower().replace(' ', '-')}-native.jsonl"
+        record.write_text(
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "timestamp": "2026-10-15T00:00:00+00:00",
+                    "payload": {
+                        "id": f"worker:agent-{position}",
+                        "model": "gpt-6.1-sol",
+                        "effort": "ultra",
+                    },
+                }
+            )
+            + "\n"
+            + json.dumps({"type": "event_msg", "payload": {"type": "task_complete"}})
+            + "\n",
+            encoding="utf-8",
+        )
+        snapshot = round_evidence.capture(
+            worktree,
+            base,
+            agent=agent,
+            runtime="codex",
+            record=record,
+        )
+        captured = self.directory / f"{agent.lower().replace(' ', '-')}-capture.json"
+        captured.write_text(json.dumps(snapshot), encoding="utf-8")
+        producing = git(worktree, "rev-parse", "HEAD")
+        git(self.root, "merge", "--ff-only", producing)
+        return captured
+
     def test_shared_builder_assembles_both_protected_launches(self) -> None:
         verify = LaunchVerifyTests(
             "test_launch_verify_writes_every_launch_input_and_the_dispatch_call"
@@ -6033,6 +6073,28 @@ class LaunchOutcomeTests(StubToolkitFixture):
         self.assertIn("WAVE_DRIVER_OUTCOME:", err)
         self.assertFalse(self.out.exists())
 
+    def test_verified_wave_without_a_writer_capture_refuses_before_admitted_state(
+        self,
+    ) -> None:
+        round_evidence_stub = self.toolkit / "tools" / "round_evidence.py"
+        round_evidence_stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            f'if sys.argv[1:2] in (["capture"], ["collect"]):\n'
+            f"    sys.path.insert(0, {str(ROOT)!r})\n"
+            "    from tools.round_evidence import main\n"
+            "    raise SystemExit(main())\n"
+            + STUB.removeprefix("#!/usr/bin/env python3\n"),
+            encoding="utf-8",
+        )
+        code, result, err = self.launch_outcome(include_default_capture=False)
+        self.assertNotEqual(0, code, (result, err))
+        self.assertEqual("collect", result["failed_step"], result)
+        collect = next(step for step in result["steps"] if step["step"] == "collect")
+        self.assertIn(
+            "captures do not cover the card subset exactly once", collect["detail"]
+        )
+        self.assertNotIn("admitted-state", [step["step"] for step in result["steps"]])
 
     def write_ledger(
         self, target_subset: str = "none", *, iterations: tuple[int, ...] = (0,)
@@ -6090,6 +6152,10 @@ class LaunchOutcomeTests(StubToolkitFixture):
         code, result, err = self.launch_outcome()
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
         self.assertEqual(
+            ["collect"],
+            [step["step"] for step in result["steps"] if step["step"] == "collect"],
+        )
+        self.assertEqual(
             list(subject.outcome_launch_plan()),
             [step["step"] for step in result["steps"]],
         )
@@ -6116,6 +6182,80 @@ class LaunchOutcomeTests(StubToolkitFixture):
         call = json.loads((self.out / "dispatch-calls.json").read_text())[0]
         self.assertEqual("Outcome", call["arguments"]["phase"])
         self.assertEqual("verification", call["provenance"])
+
+    def test_launch_outcome_collects_each_verified_wave_with_real_collect(self) -> None:
+        wave_one_base = self.head
+        first = self.capture_wave_writer(
+            agent="Agent 1",
+            position=1,
+            base=wave_one_base,
+            owned_path="src/a.py",
+        )
+        wave_two_base = git(self.root, "rev-parse", "HEAD")
+        second = self.capture_wave_writer(
+            agent="Agent 3",
+            position=3,
+            base=wave_two_base,
+            owned_path="src/c.py",
+        )
+        verification = self.root / self.VERIFICATION
+        text = verification.read_text(encoding="utf-8")
+        first_row = f"| `{GUIDE_PATH}#IMPL-1` | verified | independently read |\n"
+        self.assertEqual(1, text.count(first_row))
+        verification.write_text(
+            text.replace(
+                first_row,
+                first_row
+                + f"| `{GUIDE_PATH}#IMPL-3` | verified | independently read |\n",
+            ),
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", self.VERIFICATION)
+        git(self.root, "commit", "--quiet", "--message", "verify two waves")
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+        round_evidence_stub = self.toolkit / "tools" / "round_evidence.py"
+        round_evidence_stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            f'if sys.argv[1:2] in (["capture"], ["collect"]):\n'
+            f"    sys.path.insert(0, {str(ROOT)!r})\n"
+            "    from tools.round_evidence import main\n"
+            "    raise SystemExit(main())\n"
+            + STUB.removeprefix("#!/usr/bin/env python3\n"),
+            encoding="utf-8",
+        )
+        code, result, err = self.launch_outcome(
+            "--capture",
+            str(first),
+            "--capture",
+            str(second),
+        )
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        collects = [step for step in result["steps"] if step["step"] == "collect"]
+        self.assertEqual(2, len(collects))
+        self.assertTrue(all(step["status"] == "ok" for step in collects))
+        collect_calls = [step["argv"] for step in collects]
+        arguments = collect_calls
+        self.assertEqual(
+            [("1", "IMPL-1"), ("2", "IMPL-3")],
+            [
+                (
+                    argv[argv.index("--wave") + 1],
+                    argv[argv.index("--cards") + 1],
+                )
+                for argv in arguments
+            ],
+        )
+        self.assertEqual(
+            "ok",
+            next(step["status"] for step in result["steps"] if step["step"] == "merge"),
+        )
+        context = json.loads((self.out / "launch-context.json").read_text())
+        self.assertEqual(
+            "final", context["protected_dispatch"]["envelope"]["authority"]
+        )
 
     def test_observation_requires_continuous_rows_and_an_empty_latest_target_subset_before_output(
         self,

@@ -5488,6 +5488,87 @@ def launch_verify(
     }
 
 
+def _outcome_wave_captures(
+    root: Path,
+    guide: str,
+    final_head: str,
+    wave: int,
+    cards: Sequence[str],
+    capture_paths: Sequence[Path],
+) -> tuple[list[Path], str]:
+    """Select the wave's writer captures and find its exact producing head."""
+
+    agents = read_wave_agents(guide, wave, cards)
+    selected = {agent.plan.name: agent for agent in agents}
+    captured: dict[str, tuple[Path, Mapping[str, Any]]] = {}
+    for path in capture_paths:
+        try:
+            snapshot = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OUTCOME: --capture {path}: {error}"
+            ) from error
+        name = snapshot.get("agent") if isinstance(snapshot, Mapping) else None
+        if not isinstance(name, str) or name not in selected:
+            continue
+        if name in captured:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OUTCOME: wave {wave} has duplicate captures for {name}"
+            )
+        captured[name] = (path, snapshot)
+    missing = sorted(set(selected) - set(captured))
+    if missing:
+        return [path for path, _snapshot in captured.values()], final_head
+    snapshots = [snapshot for _path, snapshot in captured.values()]
+    bases = {snapshot.get("expected_base") for snapshot in snapshots}
+    if len(bases) != 1:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: wave {wave} captures do not share one expected base"
+        )
+    base = next(iter(bases))
+    if not isinstance(base, str) or FULL_SHA.fullmatch(base) is None:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: wave {wave} capture has no full expected base"
+        )
+    entries: dict[str, str | None] = {}
+    for snapshot in snapshots:
+        produced = snapshot.get("produced_entries")
+        if not isinstance(produced, Mapping):
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OUTCOME: wave {wave} capture has no produced-entry map"
+            )
+        overlap = set(entries) & set(produced)
+        if overlap:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OUTCOME: wave {wave} captures overlap on {sorted(overlap)}"
+            )
+        entries.update(produced)
+    from tools import round_evidence
+
+    before = round_evidence.tree(root, base)
+    try:
+        _git(root, "merge-base", "--is-ancestor", base, final_head)
+        commits = _git(
+            root, "rev-list", "--first-parent", "--reverse", f"{base}..{final_head}"
+        ).splitlines()
+    except WaveDriverError as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: wave {wave} base is not in the outcome head's history: {error}"
+        ) from error
+    for candidate in (base, *commits):
+        after = round_evidence.tree(root, candidate)
+        changed = {
+            path: after.get(path)
+            for path in before.keys() | after.keys()
+            if before.get(path) != after.get(path)
+        }
+        if changed == entries:
+            return [path for path, _snapshot in captured.values()], candidate
+    raise WaveDriverError(
+        f"WAVE_DRIVER_OUTCOME: wave {wave} has no producing head matching its captures"
+    )
+
+
 def launch_outcome(
     *, root: Path, inputs: OutcomeLaunchInputs, toolkit: Path = TOOLKIT_ROOT
 ) -> dict[str, Any]:
@@ -5567,6 +5648,36 @@ def launch_outcome(
         verified_cards.append(card)
         waves.append(int(values[0]))
     judgment_fields = judgment_tier_fields(guide_text, verified_cards)
+    verified_by_wave: dict[int, list[str]] = {}
+    for card, card_wave in zip(verified_cards, waves, strict=True):
+        verified_by_wave.setdefault(card_wave, []).append(card)
+    agent_waves = {agent.name: agent.wave for agent in tier.read_plan(guide_text)}
+    captures_by_wave: dict[int, list[Path]] = {
+        card_wave: [] for card_wave in verified_by_wave
+    }
+    for capture_path in inputs.captures:
+        try:
+            capture = json.loads(capture_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise refuse(f"--capture {capture_path}: {error}") from error
+        agent = capture.get("agent") if isinstance(capture, Mapping) else None
+        capture_wave = agent_waves.get(agent) if isinstance(agent, str) else None
+        if capture_wave is None:
+            raise refuse(f"--capture {capture_path} names no guide agent")
+        if capture_wave in captures_by_wave:
+            captures_by_wave[capture_wave].append(capture_path)
+    wave_heads: dict[int, str] = {}
+    for card_wave, wave_cards in verified_by_wave.items():
+        selected_captures, wave_head = _outcome_wave_captures(
+            root,
+            guide_text,
+            inputs.head,
+            card_wave,
+            wave_cards,
+            captures_by_wave[card_wave],
+        )
+        captures_by_wave[card_wave] = selected_captures
+        wave_heads[card_wave] = wave_head
     codex_catalogue: dict[str, Any] | None = None
     codex_pair: tuple[str, str] | None = None
     if inputs.runtime == "codex":
@@ -5632,32 +5743,41 @@ def launch_outcome(
         "--root",
         str(root),
         "--expected-base",
-        inputs.head,
+        wave_heads[wave],
         "--integration-owner",
         f"orchestrator:outcome-{inputs.run_nonce}",
     ]
-    collect_argv = [
-        *evidence,
-        "collect",
-        "--root",
-        str(root),
-        "--guide",
-        inputs.guide,
-        "--wave",
-        str(wave),
-        "--admitted-head",
-        inputs.head,
-        *(
-            part
-            for path in (*inputs.captures, paths["capture"])
-            for part in ("--capture", str(path))
-        ),
-        "--cards",
-        cards,
-        "--verification",
-        inputs.verification,
-    ]
-    collected = [str(path) for path in (*inputs.collections, paths["collect"])]
+    collect_paths = {
+        card_wave: (
+            paths["collect"]
+            if len(verified_by_wave) == 1
+            else out / f"collect-wave-{card_wave}.json"
+        )
+        for card_wave in sorted(verified_by_wave)
+    }
+    collect_argvs: dict[int, list[str]] = {}
+    for card_wave in sorted(verified_by_wave):
+        wave_captures = list(captures_by_wave[card_wave])
+        if card_wave == wave:
+            wave_captures.append(paths["capture"])
+        collect_argvs[card_wave] = [
+            *evidence,
+            "collect",
+            "--root",
+            str(root),
+            "--guide",
+            inputs.guide,
+            "--wave",
+            str(card_wave),
+            "--admitted-head",
+            inputs.head if card_wave == wave else wave_heads[card_wave],
+            *(part for path in wave_captures for part in ("--capture", str(path))),
+            "--cards",
+            ",".join(verified_by_wave[card_wave]),
+            "--verification",
+            inputs.verification,
+        ]
+    collected = [str(path) for path in (*inputs.collections, *collect_paths.values())]
     collected_flags = [part for path in collected for part in ("--collected", path)]
     observation_step = (
         StepResult(
@@ -5689,9 +5809,18 @@ def launch_outcome(
                 name, capture_argv, cwd=root, artifact=paths["capture"], parse=True
             )
         elif name == "collect":
-            log.command(
-                name, collect_argv, cwd=root, artifact=paths["collect"], parse=True
-            )
+            for card_wave, argv in collect_argvs.items():
+                step, _ = log.command(
+                    name,
+                    argv,
+                    cwd=root,
+                    artifact=collect_paths[card_wave],
+                    parse=True,
+                )
+                if step.status != "ok":
+                    step.detail = f"wave {card_wave} collect: {step.detail}"
+                    log._write()
+                    break
         elif name == "merge":
             merged = merge_collections(
                 [
@@ -5699,7 +5828,10 @@ def launch_outcome(
                         json.loads(path.read_text(encoding="utf-8"))
                         for path in inputs.collections
                     ),
-                    json.loads(paths["collect"].read_text(encoding="utf-8")),
+                    *(
+                        json.loads(path.read_text(encoding="utf-8"))
+                        for path in collect_paths.values()
+                    ),
                 ]
             )
             paths["merged-collection"].write_text(
