@@ -5023,6 +5023,15 @@ class LaunchVerifyTests(StubToolkitFixture):
                 ]["envelope"]
                 self.assertEqual(expected, execution["reasoning_tier"])
                 self.assertEqual(expected, execution["required_reasoning_tier"])
+                # Preflight reads the readiness input, never the report preflight's
+                # result, and refuses unless it admits the dispatch's own head.
+                readiness = json.loads(
+                    Path(execution["before_verifier"]).read_text(encoding="utf-8")
+                )
+                self.assertEqual(
+                    execution["protected_dispatch"]["expected_base"],
+                    readiness["admitted_head"],
+                )
                 self.assertEqual(expected, context["reasoning_tier"])
                 self.assertEqual(expected, context["required_reasoning_tier"])
                 self.assertEqual("promoted", context["start_profile"])

@@ -4909,7 +4909,7 @@ def launch_verify(
                             "execution_runtime": "claude-code",
                             "start_profile": "promoted",
                             **judgment_fields,
-                            "before_verifier": str(paths["before-verifier"]),
+                            "before_verifier": str(paths["readiness"]),
                             "protected_dispatch": {
                                 "root": str(root),
                                 "expected_base": inputs.head,
