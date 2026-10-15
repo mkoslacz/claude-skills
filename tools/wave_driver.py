@@ -4856,7 +4856,6 @@ def build_protected_launch_bundle(
     efforts: Sequence[str],
     binding_path: Path,
     runtime: str = LAUNCH_RUNTIME,
-    inventory_dispatch: Mapping[str, Any] | None = None,
     inventory_uses_request: bool = False,
     context_fields: Mapping[str, Any] | None = None,
     call_fields: Mapping[str, Any] | None = None,
@@ -4875,17 +4874,18 @@ def build_protected_launch_bundle(
         "instruction": instruction,
         "envelope": dict(launch_envelope),
     }
-    if inventory_dispatch is None:
-        inventory_dispatch = (
-            request
-            if inventory_uses_request
-            else {
-                "root": str(inventory_root),
-                "expected_base": expected_base,
-                "source_paths": list(source_paths),
-                "envelope": dict(inventory_envelope),
-            }
-        )
+    # The outcome preflight reads the whole request with the inventory envelope; the
+    # verify preflight reads only the dispatch subset.
+    inventory_dispatch = (
+        {**request, "envelope": dict(inventory_envelope)}
+        if inventory_uses_request
+        else {
+            "root": str(inventory_root),
+            "expected_base": expected_base,
+            "source_paths": list(source_paths),
+            "envelope": dict(inventory_envelope),
+        }
+    )
     inventory = {
         "execution_context": {
             **inventory_context,
@@ -4910,6 +4910,49 @@ def build_protected_launch_bundle(
         "launch_context": launch_context,
         "dispatch_call": call,
     }
+
+
+def workflow_agent_launch_call(
+    canonical: str, effort: str, model_evidence: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The selected Workflow ``agent()`` entry both protected launch inventories name."""
+
+    return {
+        "id": "workflow-agent",
+        "selected": True,
+        "runtime": LAUNCH_RUNTIME,
+        "command": "agent(prompt, {label, phase, model, effort})",
+        "parameters": {"model": canonical, "effort": effort},
+        "proves": [
+            "accepted_model",
+            "accepted_effort",
+            "no_history_run_id",
+            "admitted_writer_owners",
+            "writer_terminal_evidence",
+        ],
+        "model_evidence": model_evidence,
+    }
+
+
+def publish_bound_dispatch(
+    paths: Mapping[str, Path],
+    call: Mapping[str, Any],
+    arguments: Mapping[str, Any],
+    binding: Mapping[str, Any],
+    resolved_model: str,
+    efforts: Sequence[str],
+) -> dict[str, Any]:
+    """Bind the builder's dispatch call to the written payload, re-validate and write it."""
+
+    bound = {**call, "arguments": arguments, "dispatch_payload_binding": binding}
+    validate_verify_call(bound, resolved_model, efforts)
+    paths["dispatch-calls"].write_text(
+        json.dumps([bound], indent=1, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    paths["args"].write_text(
+        json.dumps(arguments, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return bound
 
 
 def launch_verify(
@@ -5335,21 +5378,9 @@ def launch_verify(
                 inventory_envelope=inventory_envelope,
                 launch_envelope=envelope,
                 launch_calls=[
-                    {
-                        "id": "workflow-agent",
-                        "selected": True,
-                        "runtime": LAUNCH_RUNTIME,
-                        "command": "agent(prompt, {label, phase, model, effort})",
-                        "parameters": {"model": canonical, "effort": inputs.effort},
-                        "proves": [
-                            "accepted_model",
-                            "accepted_effort",
-                            "no_history_run_id",
-                            "admitted_writer_owners",
-                            "writer_terminal_evidence",
-                        ],
-                        "model_evidence": model_evidence,
-                    },
+                    workflow_agent_launch_call(
+                        canonical, inputs.effort, model_evidence
+                    ),
                     {
                         "id": "agent-tool",
                         "selected": False,
@@ -5439,17 +5470,13 @@ def launch_verify(
                 "prompt": message,
             }
             assert bundle is not None
-            call = {
-                **bundle["dispatch_call"],
-                "arguments": arguments,
-                "dispatch_payload_binding": binding,
-            }
-            validate_verify_call(call, resolved["model"], resolved["efforts"])
-            paths["dispatch-calls"].write_text(
-                json.dumps([call], indent=1, sort_keys=True) + "\n", encoding="utf-8"
-            )
-            paths["args"].write_text(
-                json.dumps(arguments, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+            publish_bound_dispatch(
+                paths,
+                bundle["dispatch_call"],
+                arguments,
+                binding,
+                resolved["model"],
+                resolved["efforts"],
             )
             launch.update(
                 arguments=arguments, dispatch_calls=str(paths["dispatch-calls"])
@@ -5889,21 +5916,7 @@ def launch_outcome(
                 launch_runtime = LAUNCH_RUNTIME
                 inventory_runtime = "claude-code"
                 launch_calls = [
-                    {
-                        "id": "workflow-agent",
-                        "selected": True,
-                        "runtime": LAUNCH_RUNTIME,
-                        "command": "agent(prompt, {label, phase, model, effort})",
-                        "parameters": {"model": canonical, "effort": inputs.effort},
-                        "proves": [
-                            "accepted_model",
-                            "accepted_effort",
-                            "no_history_run_id",
-                            "admitted_writer_owners",
-                            "writer_terminal_evidence",
-                        ],
-                        "model_evidence": model_evidence,
-                    }
+                    workflow_agent_launch_call(canonical, inputs.effort, model_evidence)
                 ]
                 inventory_fields = {
                     "task_class": "outcome measurement",
@@ -6004,15 +6017,6 @@ def launch_outcome(
             inventory_envelope = {
                 key: value for key, value in envelope.items() if key != "authority"
             }
-            inventory = {
-                "schema": "protected-dispatch-request-v1",
-                "root": str(request_root),
-                "toolkit_root": str(toolkit),
-                "expected_base": inputs.head,
-                "source_paths": sources,
-                "instruction": f"/outcome-review {inputs.source} {inputs.verification}",
-                "envelope": inventory_envelope,
-            }
             merged = json.loads(paths["merged-collection"].read_text(encoding="utf-8"))
             probe = {
                 "command": shlex.join(
@@ -6082,7 +6086,7 @@ def launch_outcome(
                 efforts=[str(effort) for effort in efforts],
                 binding_path=paths["binding"],
                 runtime=launch_runtime,
-                inventory_dispatch=inventory,
+                inventory_uses_request=True,
                 context_fields=context_fields,
                 call_fields=call_fields,
             )
@@ -6147,17 +6151,13 @@ def launch_outcome(
                 }
             else:
                 arguments = {"model": resolved["model"], "effort": inputs.effort}
-            call = {
-                **bundle["dispatch_call"],
-                "arguments": arguments,
-                "dispatch_payload_binding": binding,
-            }
-            validate_verify_call(call, resolved["model"], resolved["efforts"])
-            paths["dispatch-calls"].write_text(
-                json.dumps([call], indent=1, sort_keys=True) + "\n", encoding="utf-8"
-            )
-            paths["args"].write_text(
-                json.dumps(arguments, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+            call = publish_bound_dispatch(
+                paths,
+                bundle["dispatch_call"],
+                arguments,
+                binding,
+                resolved["model"],
+                resolved["efforts"],
             )
             launch.update(
                 arguments=arguments, dispatch_calls=str(paths["dispatch-calls"])
