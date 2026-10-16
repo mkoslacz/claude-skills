@@ -279,6 +279,59 @@ class NativeFlowTests(unittest.TestCase):
             expected,
         )
 
+    def test_valid_bind_writes_the_admitted_card_sidecar(self) -> None:
+        self.setup_guide(["standard"])
+        self.prepare()
+        call = self.calls[0]
+        child = self.fake_spawn(call)
+
+        self.bind(call, child)
+
+        sidecar = Path(call["record"]).with_suffix(".meta.json")
+        self.assertEqual(
+            {
+                "description": "IMPL-1",
+                "native_child_record": str(child.resolve()),
+            },
+            json.loads(sidecar.read_text(encoding="utf-8")),
+        )
+
+    def test_bind_does_not_leave_the_binding_when_sidecar_creation_refuses(
+        self,
+    ) -> None:
+        self.setup_guide(["standard"])
+        self.prepare()
+        call = self.calls[0]
+        child = self.fake_spawn(call)
+        record = Path(call["record"])
+        sidecar = record.with_suffix(".meta.json")
+        sidecar.write_text("existing metadata", encoding="utf-8")
+
+        with self.assertRaises(FileExistsError):
+            codex_native.bind(self.declaration, call["agent"], child)
+
+        self.assertFalse(record.exists())
+        self.assertEqual("existing metadata", sidecar.read_text(encoding="utf-8"))
+
+    def test_bind_refuses_an_empty_scope_without_writing_either_file(self) -> None:
+        self.setup_guide(["standard"])
+        self.prepare()
+        declaration = json.loads(self.declaration.read_text(encoding="utf-8"))
+        call = declaration["agents"][0]["native_call"]
+        call["writer_dispatch"]["test_scope"]["cards"] = []
+        self.declaration.write_text(json.dumps(declaration), encoding="utf-8")
+        record = Path(call["record"])
+        sidecar = record.with_suffix(".meta.json")
+
+        with (
+            patch.object(codex_native, "binding_records", return_value=[]),
+            self.assertRaisesRegex(ValueError, "declared writer scope has no cards"),
+        ):
+            codex_native.bind(self.declaration, call["agent"], self.parent)
+
+        self.assertFalse(record.exists())
+        self.assertFalse(sidecar.exists())
+
     def capture(self, call: dict, expected: int = 0) -> dict:
         return self.cli(
             round_evidence.main,
@@ -943,6 +996,7 @@ class NativeFlowTests(unittest.TestCase):
             "round evidence blocked: CODEX_NATIVE_EVIDENCE: actual spawn model differs from declaration",
         )
         self.assertFalse(Path(call["record"]).exists())
+        self.assertFalse(Path(call["record"]).with_suffix(".meta.json").exists())
         self.assertEqual(len(inner_redispatch._rows(self.ledger.read_text())), 1)
         # Fixing the fake runtime stream tests terminal failure, not budget reset.
         parent_rows = codex_native.rows(self.parent)

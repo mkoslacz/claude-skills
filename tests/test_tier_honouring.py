@@ -1422,6 +1422,28 @@ class UnassignedAndRefusalTests(TierHonouringFixture):
         self.assertEqual(paths, [record])
 
 
+class NativeBoundRecordTests(unittest.TestCase):
+    def test_read_record_derives_native_cards_from_bind_metadata(self) -> None:
+        from tests.test_codex_native_flow import NativeFlowTests
+
+        fixture = NativeFlowTests(
+            "test_public_native_wave_through_independent_admission"
+        )
+        try:
+            fixture.setUp()
+            fixture.setup_guide(["standard"])
+            fixture.prepare()
+            call = fixture.calls[0]
+            child = fixture.fake_spawn(call)
+            fixture.bind(call, child)
+
+            record = TIER.read_record(Path(call["record"]), "codex")
+
+            self.assertEqual(("IMPL-1",), record.cards)
+        finally:
+            fixture.doCleanups()
+
+
 class PlanReadingTests(TierHonouringFixture):
     def test_a_zero_padded_card_reference_binds_to_the_plans_spelling(self) -> None:
         """A record label writes ``IMPL-07`` where the plan writes ``IMPL-7``."""

@@ -64,6 +64,9 @@ and parent identity, then run `round_evidence.py bind-native --declaration <tier
 --agent <plan agent> --child-record <rollout>`. The binding re-reads the pre-launch declaration,
 actual parent call and matched tool return, child lineage, native `git.commit_hash` start HEAD,
 accepted model/effort and terminal turn.
+top rung has no retry. After a valid bind, the sibling `.meta.json` description is written from the
+admitted `writer_dispatch.test_scope.cards` so tier-honouring can read the cards without a hand-made
+sidecar.
 The native runtime-visible task name binds the generated brief, card/test scope, base and pair.
 Desktop may encrypt the message body at rest: the adapter compares readable bodies exactly and
 does not claim to decrypt encrypted bodies; selectors and task identity remain independently

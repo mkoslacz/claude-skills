@@ -316,6 +316,34 @@ def bind(declaration: Path, agent: str, child: Path) -> dict[str, Any]:
     binding_records(payload)
     declared = json.loads(declaration.read_text())
     call = next(a["native_call"] for a in declared["agents"] if a["agent"] == agent)
-    with Path(call["record"]).open("x") as stream:
-        json.dump(payload, stream, sort_keys=True)
+    dispatch = call.get("writer_dispatch")
+    scope = dispatch.get("test_scope") if isinstance(dispatch, Mapping) else None
+    cards = scope.get("cards") if isinstance(scope, Mapping) else None
+    if (
+        not isinstance(cards, list)
+        or not cards
+        or not all(isinstance(card, str) and card for card in cards)
+    ):
+        raise refuse("declared writer scope has no cards for record metadata")
+    record = Path(call["record"])
+    sidecar = record.with_suffix(".meta.json")
+    created: list[Path] = []
+    try:
+        with record.open("x", encoding="utf-8") as stream:
+            created.append(record)
+            json.dump(payload, stream, sort_keys=True)
+        with sidecar.open("x", encoding="utf-8") as stream:
+            created.append(sidecar)
+            json.dump(
+                {
+                    "description": ", ".join(cards),
+                    "native_child_record": str(child.resolve()),
+                },
+                stream,
+                sort_keys=True,
+            )
+    except BaseException:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
     return payload
