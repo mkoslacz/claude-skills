@@ -934,19 +934,21 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.assertEqual("blocked", result["state"])
         self.assertTrue(self.output.exists())
 
-    def test_codex_terminal_uses_astra_for_both_package_profiles(self):
+    def test_codex_terminal_uses_sol_at_runtime_floor_for_both_profiles(self):
         from tests.test_launch_preconditions import model_catalogue_fixture
 
         metadata = json.loads(self.context.read_text())
         Path(metadata["catalogue"]).write_text(json.dumps(model_catalogue_fixture()))
-        for profile in ("default", "promoted"):
+        for profile, expected in (
+            ("default", ("gpt-6.1-sol", "ultra")),
+            ("promoted", ("gpt-6.1-sol", "ultra")),
+        ):
             with self.subTest(profile=profile):
                 machine = SimpleNamespace(
                     terminal_package_context=SimpleNamespace(start_profile=profile)
                 )
                 model, effort = subject._resolved_pair(metadata, machine)
-                self.assertEqual("gpt-6-astra", model)
-                self.assertEqual("ultra", effort)
+                self.assertEqual(expected, (model, effort))
 
     def test_historical_sol_terminal_remains_collectable_without_rewriting_evidence(
         self,

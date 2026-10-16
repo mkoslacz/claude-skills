@@ -586,7 +586,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         record = copy.deepcopy(self.record)
         for role, pair in (
             ("drafter", ("gpt-6-luna", "max")),
-            ("signer", ("gpt-6-astra", "ultra")),
+            ("signer", ("gpt-6.1-sol", "ultra")),
         ):
             route = subject.resolve_route(role, "codex", catalogue=catalogue)
             self.assertEqual(tuple(route["resolved"].values()), pair)
@@ -615,6 +615,45 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         self.assertIn(
             "REPORT_SIGNER_BELOW_FLOOR",
             "; ".join(subject.errors(subject.embed(three, record))),
+        )
+
+    def test_multi_card_report_route_cli_resolves_codex_signer_to_sol(self):
+        from tests.test_launch_preconditions import model_catalogue_fixture
+
+        catalogue = self.root / "codex.json"
+        catalogue.write_text(
+            json.dumps(
+                {
+                    "status": "ready",
+                    "version": "codex-cli 0.159.2",
+                    "catalogue": model_catalogue_fixture(),
+                }
+            )
+        )
+        report = self.root / "report.md"
+        report.write_text(
+            report_of("implemented", "implemented", "implemented"),
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = round_close.main(
+                [
+                    "report-route",
+                    "--role",
+                    "signer",
+                    "--runtime",
+                    "codex",
+                    "--catalogue",
+                    str(catalogue),
+                    "--report",
+                    str(report),
+                ]
+            )
+        self.assertEqual(0, code)
+        self.assertEqual(
+            {"model": "gpt-6.1-sol", "reasoning_effort": "ultra"},
+            json.loads(output.getvalue())["arguments"],
         )
 
     def _history_repository(self, root, *, with_contract=True):
@@ -1400,7 +1439,7 @@ class SingleAuthorReportTests(unittest.TestCase):
         clean = report_of("implemented")
         for runtime, promoted in (
             ("claude-code", ("claude-opus-5-5", "high")),
-            ("codex", ("gpt-6-astra", "ultra")),
+            ("codex", ("gpt-6.1-sol", "ultra")),
         ):
             standard = self.signed(clean, runtime)[0]["signer"]
             for name, outcomes in (
@@ -1414,7 +1453,7 @@ class SingleAuthorReportTests(unittest.TestCase):
                     record, route = self.signed(report, runtime)
                     self.assertEqual(
                         (route["tier"], route["profile"]),
-                        ("high", "promoted")
+                        ("high", "default")
                         if runtime == "codex"
                         else ("standard", "promoted"),
                     )

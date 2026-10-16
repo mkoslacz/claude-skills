@@ -161,14 +161,14 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
             "runtime": {"version": "codex-cli 0.157.1"},
             "data": [
                 {
-                    "model": "gpt-6-astra",
+                    "model": "gpt-6.1-sol",
                     "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
                 }
             ],
             "nextCursor": None,
         }
         self.assertEqual(
-            ("gpt-6-astra", "ultra"),
+            ("gpt-6.1-sol", "ultra"),
             protected_codex.protected_pair(metadata, catalogue, None, None),
         )
 
@@ -449,7 +449,7 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         )
         self.assertFalse(Path(self.metadata["calls"]).exists())
 
-    def test_automatic_judgment_owner_ignores_the_lower_requested_floor(self):
+    def test_automatic_standard_judgment_owner_uses_sol_at_the_runtime_floor(self):
         envelope = self.metadata["protected_dispatch"]["envelope"]
         envelope.update(reasoning_tier="standard", start_profile="promoted")
         self.context.write_text(json.dumps(self.metadata))
@@ -460,35 +460,23 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         self.assertEqual(0, code, stderr)
         evidence = Path(json.loads(stdout.splitlines()[-1])["protected_evidence"])
         admission = json.loads((evidence / "admission.json").read_text())
-        self.assertEqual("gpt-6-astra", admission["verifier_resolved_model"])
+        self.assertEqual("gpt-6.1-sol", admission["verifier_resolved_model"])
         self.assertEqual("ultra", admission["verifier_resolved_effort"])
 
-    def test_explicit_sol_cannot_lower_the_judgment_floor(self):
+    def test_explicit_sol_meets_the_judgment_floor(self):
         self.args[self.args.index("gpt-6-astra")] = "gpt-6.1-sol"
-        code, _, stderr = self.launch()
-        self.assertEqual(1, code)
-        self.assertEqual(
-            "delegated thread blocked: PROTECTED_REASONING_FLOOR: "
-            "requested owner is below the required calibrated pair\n",
-            stderr,
-        )
-        messages = [
-            json.loads(line)
-            for line in (self.binary.parent / "fresh-messages.jsonl")
-            .read_text()
-            .splitlines()
-        ]
-        self.assertEqual(
-            [row for row in messages if row.get("method") == "thread/start"], []
-        )
-        self.assertFalse(Path(self.metadata["calls"]).exists())
+        code, stdout, stderr = self.launch()
+        self.assertEqual((0, ""), (code, stderr))
+        evidence = Path(json.loads(stdout.splitlines()[-1])["protected_evidence"])
+        admission = json.loads((evidence / "admission.json").read_text())
+        self.assertEqual("gpt-6.1-sol", admission["verifier_resolved_model"])
 
     def test_the_admission_broker_refuses_a_pair_the_launch_floor_let_through(self):
         # LCR-03: `protected_pair` floors the launch, but the broker is what mints the
         # canonical admission, so it floors the native pair against the launch context
-        # itself. Here the launch floor is bypassed and a Sol owner reaches the broker.
+        # itself. Here the launch floor is bypassed and a Luna owner reaches the broker.
         with patch.object(
-            protected_codex, "protected_pair", return_value=("gpt-6.1-sol", "ultra")
+            protected_codex, "protected_pair", return_value=("gpt-6-luna", "max")
         ):
             code, stdout, stderr = self.launch()
         # Measured: the refusal is the admission tool's answer, not the launch's exit.
@@ -508,21 +496,22 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         self.assertFalse(response["success"], response)
         self.assertEqual(
             {
-                "error": "native verifier pair gpt-6.1-sol/ultra is below the protected "
-                "judgment floor high/promoted: expected one of gpt-6-astra/ultra"
+                "error": "native verifier pair gpt-6-luna/max is below the protected "
+                "judgment floor high/default: expected one of gpt-6.1-sol/ultra, "
+                "gpt-6-astra/ultra"
             },
             json.loads(response["contentItems"][0]["text"]),
         )
 
-    def test_missing_astra_does_not_fall_back_to_available_sol(self):
-        pages = self.directory / "without-astra.json"
+    def test_missing_sol_does_not_fall_back_to_available_astra(self):
+        pages = self.directory / "without-sol.json"
         pages.write_text(
             json.dumps(
                 [
                     {
                         "data": [
                             {
-                                "model": "gpt-6.1-sol",
+                                "model": "gpt-6-astra",
                                 "supportedReasoningEfforts": [
                                     {"reasoningEffort": "ultra"}
                                 ],
@@ -541,7 +530,7 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         self.assertEqual(1, code)
         self.assertEqual(
             "delegated thread blocked: DELEGATED_PAIR_UNRESOLVED: "
-            "advisory model 'gpt-6-astra' is not uniquely present in model/list\n",
+            "advisory model 'gpt-6.1-sol' is not uniquely present in model/list\n",
             stderr,
         )
         messages = [
@@ -587,7 +576,7 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         self.assertFalse(result["success"])
         self.assertIn("ADMISSION_REQUIRED", result["contentItems"][0]["text"])
 
-    def test_partial_and_economy_coordinates_do_not_downgrade_owner(self):
+    def test_luna_and_submaximum_effort_do_not_downgrade_owner(self):
         catalogue = {
             "runtime": {"version": "codex-cli 0.157.1"},
             "data": [
@@ -606,10 +595,22 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
             protected_codex.protected_pair(
                 self.metadata, catalogue, "gpt-6-luna", "max"
             )
+        catalogue["data"] = [
+            {
+                "model": "gpt-6.1-sol",
+                "supportedReasoningEfforts": [
+                    {"reasoningEffort": "high"},
+                    {"reasoningEffort": "ultra"},
+                ],
+            }
+        ]
+        with self.assertRaisesRegex(ValueError, "REASONING_FLOOR"):
+            protected_codex.protected_pair(
+                self.metadata, catalogue, "gpt-6.1-sol", "high"
+            )
 
-    def test_every_envelope_route_resolves_astra_and_refuses_sol(self):
-        # LCR-09: the floor is the strongest of every tier field an envelope names,
-        # and whichever route names it, Codex judgment resolves Astra and not Sol.
+    def test_judged_promoted_route_keeps_astra_and_standard_routes_use_sol(self):
+        # The floor is the strongest envelope field over the runtime's high/default minimum.
         def row(model):
             return {
                 "model": model,
@@ -624,21 +625,39 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
             "data": [row("gpt-6-astra"), row("gpt-6.1-sol")],
             "nextCursor": None,
         }
-        for fields in (
-            {"reasoning_tier": "standard", "start_profile": "default"},
-            {"reasoning_tier": "standard", "start_profile": "promoted"},
-            {"reasoning_tier": "high", "start_profile": "default"},
-            {"reasoning_tier": "high", "start_profile": "promoted"},
-            {
-                "reasoning_tier": "high",
-                "required_reasoning_tier": "standard",
-                "start_profile": "default",
-            },
-            {
-                "reasoning_tier": "standard",
-                "required_reasoning_tier": "high",
-                "start_profile": "promoted",
-            },
+        for fields, expected in (
+            (
+                {"reasoning_tier": "standard", "start_profile": "default"},
+                ("gpt-6.1-sol", "ultra"),
+            ),
+            (
+                {"reasoning_tier": "standard", "start_profile": "promoted"},
+                ("gpt-6.1-sol", "ultra"),
+            ),
+            (
+                {"reasoning_tier": "high", "start_profile": "default"},
+                ("gpt-6.1-sol", "ultra"),
+            ),
+            (
+                {"reasoning_tier": "high", "start_profile": "promoted"},
+                ("gpt-6-astra", "ultra"),
+            ),
+            (
+                {
+                    "reasoning_tier": "high",
+                    "required_reasoning_tier": "standard",
+                    "start_profile": "default",
+                },
+                ("gpt-6.1-sol", "ultra"),
+            ),
+            (
+                {
+                    "reasoning_tier": "standard",
+                    "required_reasoning_tier": "high",
+                    "start_profile": "promoted",
+                },
+                ("gpt-6-astra", "ultra"),
+            ),
         ):
             metadata = json.loads(json.dumps(self.metadata))
             envelope = metadata["protected_dispatch"]["envelope"]
@@ -652,21 +671,21 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
                 envelope.pop(stale, None)
             envelope.update(fields)
             with self.subTest(fields=fields):
-                astra = ("gpt-6-astra", "ultra")
                 self.assertEqual(
-                    astra,
+                    expected,
                     protected_codex.protected_pair(metadata, catalogue, None, None),
                 )
                 self.assertEqual(
-                    astra,
-                    protected_codex.protected_pair(
-                        metadata, catalogue, "gpt-6-astra", "ultra"
-                    ),
+                    expected,
+                    protected_codex.protected_pair(metadata, catalogue, *expected),
+                )
+                lower = (
+                    ("gpt-6.1-sol", "ultra")
+                    if expected[0] == "gpt-6-astra"
+                    else ("gpt-6.1-sol", "high")
                 )
                 with self.assertRaisesRegex(ValueError, "PROTECTED_REASONING_FLOOR: "):
-                    protected_codex.protected_pair(
-                        metadata, catalogue, "gpt-6.1-sol", "ultra"
-                    )
+                    protected_codex.protected_pair(metadata, catalogue, *lower)
 
     def test_an_invalid_tier_field_refuses_whichever_field_carries_it(self):
         catalogue = {

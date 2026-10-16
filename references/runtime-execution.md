@@ -86,7 +86,7 @@ Final owners use `resolve_judgment_route`: max(task-class/judged route, runtime 
 | Runtime | Minimum tier | Minimum profile |
 |---|---|---|
 | `claude-code` | `standard` | `promoted` |
-| `codex` | `high` | `promoted` |
+| `codex` | `high` | `default`  |
 
 When coordinating a cycle or preparing a final action, read `references/judgment-routing.md`
 for role handoffs, evidence completeness and current-launch inputs.
