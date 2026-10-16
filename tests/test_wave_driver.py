@@ -150,12 +150,17 @@ def git(*argv):
 if code == 0 and tool == "round_close.py" and sys.argv[1:2] == ["integrate"]:
     produced = os.environ.get("WAVE_DRIVER_STUB_INTEGRATED_PATH")
     deleted = os.environ.get("WAVE_DRIVER_STUB_DELETED_PATH")
+    renamed = os.environ.get("WAVE_DRIVER_STUB_RENAME_PATH")
     if os.environ.get("WAVE_DRIVER_STUB_KEEP_HEAD") == "1":
         pass
     elif deleted:
         (root / deleted).unlink()
         git("add", "--update", "--", deleted)
         git("commit", "--quiet", "--message", "fixture integration", "--", deleted)
+    elif renamed:
+        old, new = renamed.split("=", 1)
+        git("mv", "--", old, new)
+        git("commit", "--quiet", "--message", "fixture integration")
     elif produced:
         (root / produced).write_text("integrated\\n")
         git("add", "--", produced)
@@ -3857,6 +3862,25 @@ class CollectFlagsTests(unittest.TestCase):
 
 
 class IntegrationLaneTests(unittest.TestCase):
+    def test_lane_inventory_keeps_both_paths_of_a_rename(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            git(root, "init", "-q")
+            git(root, "config", "user.name", "fixture")
+            git(root, "config", "user.email", "fixture@example.test")
+            (root / "pkg").mkdir()
+            (root / "pkg/old.py").write_text("x = 1\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "base")
+            base = git(root, "rev-parse", "HEAD")
+            git(root, "mv", "pkg/old.py", "pkg/new.py")
+            git(root, "commit", "-qm", "rename")
+            head = git(root, "rev-parse", "HEAD")
+
+            self.assertEqual(
+                ["pkg/new.py", "pkg/old.py"], subject.lane_inventory(root, base, head)
+            )
+
     def test_run_integration_lane_uses_the_selector_and_gate_lock(self) -> None:
         from tools import concurrent_test_run
 
@@ -3950,10 +3974,10 @@ class CloseRoundTests(StubToolkitFixture):
             reading = reading.replace(
                 "echo reading-{n}", "value=$(printf READ) && printf '%s_OK' \"$value\""
             )
-        if (
-            self._testMethodName
-            == "test_close_round_runs_the_lane_and_full_gate_for_a_deleted_python_module"
-        ):
+        if self._testMethodName in {
+            "test_close_round_runs_the_lane_and_full_gate_for_a_deleted_python_module",
+            "test_close_round_runs_the_lane_for_both_sides_of_a_renamed_python_module",
+        }:
             text = text.replace(
                 "- Files: `src/a.py`\n- New files: none",
                 "- Files: `src/deleted.py`\n- New files: none",
@@ -3974,7 +3998,10 @@ class CloseRoundTests(StubToolkitFixture):
             source = (
                 "deleted.py"
                 if self._testMethodName
-                == "test_close_round_runs_the_lane_and_full_gate_for_a_deleted_python_module"
+                in {
+                    "test_close_round_runs_the_lane_and_full_gate_for_a_deleted_python_module",
+                    "test_close_round_runs_the_lane_for_both_sides_of_a_renamed_python_module",
+                }
                 and number == "1"
                 else f"{'abc'[int(number) - 1]}.py"
             )
@@ -4045,18 +4072,23 @@ class CloseRoundTests(StubToolkitFixture):
         self.addCleanup(os.environ.pop, self.COMMIT_EXIT, None)
         self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_GATE_RUN_EXIT", None)
         self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_DELETED_PATH", None)
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_RENAME_PATH", None)
         self.run_dir = self.records_root / "run-1"
         for name, edited in (("A", "a"), ("B", "b")):
             worktree = self.run_dir / "worktrees" / name
             # A repair subset provisions only its own agents' worktrees.
             if worktree.is_dir():
-                if (
-                    self._testMethodName
-                    == "test_close_round_runs_the_lane_and_full_gate_for_a_deleted_python_module"
-                    and name == "A"
-                ):
-                    git(worktree, "rm", "--", "src/deleted.py")
-                    git(worktree, "commit", "--quiet", "--message", "delete module")
+                if name == "A" and self._testMethodName in {
+                    "test_close_round_runs_the_lane_and_full_gate_for_a_deleted_python_module",
+                    "test_close_round_runs_the_lane_for_both_sides_of_a_renamed_python_module",
+                }:
+                    if self._testMethodName.endswith("deleted_python_module"):
+                        git(worktree, "rm", "--", "src/deleted.py")
+                        message = "delete module"
+                    else:
+                        git(worktree, "mv", "--", "src/deleted.py", "src/renamed.py")
+                        message = "rename module"
+                    git(worktree, "commit", "--quiet", "--message", message)
                 else:
                     (worktree / "src" / f"{edited}.py").write_text(
                         f"# {edited} edited\n", encoding="utf-8"
@@ -4832,6 +4864,37 @@ class CloseRoundTests(StubToolkitFixture):
         self.assertIn(
             "src/deleted.py", self.run_integration_lane.call_args.args[1], result
         )
+        self.assertIn("tests.test_deleted_consumer", selected[0][1])
+
+    def test_close_round_runs_the_lane_for_both_sides_of_a_renamed_python_module(
+        self,
+    ) -> None:
+        from tools import concurrent_test_run
+
+        os.environ["WAVE_DRIVER_STUB_RENAME_PATH"] = "src/deleted.py=src/renamed.py"
+        selected: list[tuple[Path, list[str]]] = []
+
+        def run_modules(root: Path, modules: list[str], **_kwargs: Any) -> list[Any]:
+            selected.append((root, modules))
+            return [SimpleNamespace(module=module, ok=True) for module in modules]
+
+        self.run_integration_lane.side_effect = self.real_run_integration_lane
+        with (
+            patch.object(concurrent_test_run, "run_modules", side_effect=run_modules),
+            patch.object(concurrent_test_run, "report"),
+            patch.object(
+                concurrent_test_run.host_gate_lock,
+                "call",
+                side_effect=lambda _name, run: run(),
+            ),
+        ):
+            code, result, err = self.close_round("--final")
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        paths = self.run_integration_lane.call_args.args[1]
+        self.assertIn("src/deleted.py", paths)
+        self.assertIn("src/renamed.py", paths)
+        self.assertTrue(selected)
         self.assertIn("tests.test_deleted_consumer", selected[0][1])
 
     def test_close_round_captures_inter_wave_operator_commits_and_hands_off_collections(

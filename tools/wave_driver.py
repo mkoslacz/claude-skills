@@ -4091,6 +4091,24 @@ def run_integration_lane(root: Path, changed_paths: Sequence[str]) -> int:
     return host_gate_lock.call(f"close-round integration lane in {root}", run)
 
 
+def lane_inventory(root: Path, base: str, head: str) -> list[str]:
+    """Return every changed path, keeping both endpoints of Git renames."""
+
+    result = subprocess.run(
+        ["git", "diff", "--no-renames", "--name-only", f"{base}..{head}", "--"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode:
+        detail = result.stderr.strip() or "git diff refused"
+        raise WaveDriverError(
+            f"WAVE_DRIVER_LANE_INVENTORY: git diff exited {result.returncode}: {detail}"
+        )
+    return sorted(result.stdout.splitlines())
+
+
 #: A handover step cell keeps the first line of a step's detail, bounded: the full
 #: output stays in the step record the handover names.
 HANDOVER_CELL_CHARS = 160
@@ -4331,36 +4349,18 @@ def close_round(
                     f"WAVE_DRIVER_CLONE: the clone is not at the integrated head {final_head}",
                 )
         elif name == "integration-lane":
-            inventory = subprocess.run(
-                ["git", "diff", "--name-only", f"{base}..{final_head}", "--"],
-                cwd=root,
-                capture_output=True,
-                text=True,
-                check=False,
+            changed_paths = lane_inventory(root, base, final_head)
+            code = run_integration_lane(clone, changed_paths)
+            log.keep(
+                StepResult(
+                    name,
+                    "ok" if code == 0 else "failed",
+                    code,
+                    f"integration readers selected from {len(changed_paths)} changed path(s)",
+                    tuple(changed_paths),
+                ),
+                "\n".join(changed_paths) + "\n",
             )
-            if inventory.returncode:
-                log.keep(
-                    StepResult(
-                        name,
-                        "failed",
-                        inventory.returncode,
-                        inventory.stderr.strip() or "git diff refused",
-                        ("git", "diff", "--name-only", f"{base}..{final_head}", "--"),
-                    )
-                )
-            else:
-                changed_paths = inventory.stdout.splitlines()
-                code = run_integration_lane(clone, changed_paths)
-                log.keep(
-                    StepResult(
-                        name,
-                        "ok" if code == 0 else "failed",
-                        code,
-                        f"integration readers selected from {len(changed_paths)} changed path(s)",
-                        tuple(changed_paths),
-                    ),
-                    "\n".join(changed_paths) + "\n",
-                )
         elif name in {"full-gate", "quality-gate"}:
             full = name == "full-gate"
             gate = ["python3", "tools/concurrent_test_run.py"]
