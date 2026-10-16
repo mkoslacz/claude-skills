@@ -436,6 +436,9 @@ def integration_modules(root: Path, changed_paths: Sequence[str]) -> list[str]:
         path = Path(raw_path)
         if path.is_absolute() or ".." in path.parts:
             raise ValueError(f"changed path is not repository-relative: {raw_path!r}")
+        if path.suffix != ".py":
+            # A non-Python path adds no importer, whatever it is or resolves to.
+            continue
         source = root / path
         try:
             resolved = source.resolve(strict=False)
@@ -444,14 +447,9 @@ def integration_modules(root: Path, changed_paths: Sequence[str]) -> list[str]:
             raise ValueError(
                 f"changed path does not resolve to one file: {raw_path}"
             ) from error
-        if (
-            path.suffix == ".py"
-            and (source.exists() or source.is_symlink())
-            and not source.is_file()
-        ):
+        if (source.exists() or source.is_symlink()) and not source.is_file():
             raise ValueError(f"changed path does not resolve to one file: {raw_path}")
-        if path.suffix == ".py":
-            changed_modules.add(".".join(path.with_suffix("").parts))
+        changed_modules.add(".".join(path.with_suffix("").parts))
 
     def imports_changed(path: Path) -> bool:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

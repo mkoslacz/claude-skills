@@ -273,17 +273,22 @@ class IntegrationSelectionTests(unittest.TestCase):
             (skill / "references").symlink_to("../references", target_is_directory=True)
             (root / "docs").mkdir()
             (root / "tools" / "directory.py").mkdir(parents=True)
-            with mock.patch.object(runner, "modules_for_depth", return_value=[]):
-                selected = runner.integration_modules(
-                    root, ["newskill/references", "docs"]
-                )
-                self.assertRaisesRegex(
-                    ValueError,
-                    "changed path does not resolve to one file",
-                    runner.integration_modules,
-                    root,
-                    ["tools/directory.py"],
-                )
+            with TemporaryDirectory() as outside:
+                (root / "outside").symlink_to(outside, target_is_directory=True)
+                (root / "tools" / "escape.py").symlink_to(Path(outside) / "x.py")
+                with mock.patch.object(runner, "modules_for_depth", return_value=[]):
+                    selected = runner.integration_modules(
+                        root, ["newskill/references", "docs", "outside"]
+                    )
+                    for refused in ("tools/directory.py", "tools/escape.py"):
+                        with self.subTest(refused=refused):
+                            self.assertRaisesRegex(
+                                ValueError,
+                                "changed path does not resolve to one file",
+                                runner.integration_modules,
+                                root,
+                                [refused],
+                            )
         self.assertEqual(
             sorted(
                 {
