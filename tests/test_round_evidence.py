@@ -2666,6 +2666,50 @@ class RoundEvidenceTests(unittest.TestCase):
         )
         self.assertEqual(len(state["writers"]), 2)
 
+    def test_predecessor_and_failed_card_subset_retry_keep_all_card_delivery(
+        self,
+    ) -> None:
+        cards = ["IMPL-56", "IMPL-57", "IMPL-58"]
+        plan = guide(("Agent 1", ", ".join(cards), "src/"))
+        (self.root / "guide.md").write_text(plan, encoding="utf-8")
+        (self.root / "src").mkdir()
+        for card in cards:
+            (self.root / "src" / f"{card}.py").write_text(
+                f"# {card}\n", encoding="utf-8"
+            )
+        base = self.commit("guide and card sources")
+
+        (self.root / "src" / "IMPL-56.py").write_text("IMPL-56 = 1\n")
+        (self.root / "src" / "IMPL-57.py").write_text("IMPL-57 = 1\n")
+        (self.root / "src" / "IMPL-58.py").write_text("IMPL-58 = 0\n")
+        predecessor_head = self.commit("predecessor delivers three cards")
+        predecessor_capture = self.capture(owner="worker:predecessor", base=base)
+        predecessor = evidence.generate_round(
+            self.root, plan, 1, [predecessor_capture], predecessor_head
+        )
+
+        retry_base = predecessor_head
+        (self.root / "src" / "IMPL-58.py").write_text("IMPL-58 = 1\n")
+        retry_head = self.commit("retry only failed card")
+        retry_capture = self.capture(owner="worker:retry", base=retry_base)
+        retry = evidence.generate_round(
+            self.root, plan, 1, [retry_capture], retry_head, cards=["IMPL-58"]
+        )
+
+        writers = evidence.collection_reaches(
+            self.root,
+            evidence.merge_collections([predecessor, retry]),
+            retry_head,
+            required_cards=cards,
+        )
+        self.assertEqual(
+            [(row["owner"], row["terminal_receipt"]["cards"]) for row in writers],
+            [
+                ("worker:predecessor", cards),
+                ("worker:retry", ["IMPL-58"]),
+            ],
+        )
+
     def test_later_repair_cannot_hide_an_original_writer_that_never_landed(
         self,
     ) -> None:

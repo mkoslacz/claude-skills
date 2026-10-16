@@ -38,6 +38,40 @@ def rows(path: Path) -> list[dict[str, Any]]:
     return data
 
 
+def final_message(path: Path) -> str | None:
+    """Return the last assistant message recorded in a native child rollout."""
+    messages: list[str] = []
+    for row in rows(path):
+        payload = row.get("payload")
+        if not isinstance(payload, Mapping):
+            continue
+        if row.get("type") == "event_msg":
+            value = payload.get("last_agent_message")
+            if isinstance(value, str) and value:
+                messages.append(value)
+        if row.get("type") != "response_item":
+            continue
+        if payload.get("role") != "assistant" or payload.get("type") not in {
+            "message",
+            "agent_message",
+        }:
+            continue
+        content = payload.get("content")
+        if isinstance(content, str) and content:
+            messages.append(content)
+        elif isinstance(content, list):
+            text = "\n".join(
+                str(part["text"])
+                for part in content
+                if isinstance(part, Mapping)
+                and part.get("type") in {"output_text", "text"}
+                and isinstance(part.get("text"), str)
+            )
+            if text:
+                messages.append(text)
+    return messages[-1] if messages else None
+
+
 def meta(records: list[dict[str, Any]]) -> dict[str, Any]:
     found = [r.get("payload") for r in records if r.get("type") == "session_meta"]
     if len(found) != 1 or not isinstance(found[0], dict) or not found[0].get("id"):

@@ -8,12 +8,14 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.claude_model_fixture import evidence as model_evidence
 from tools import round_evidence as evidence
 from tools import tier_honouring as tier
 from tools.delegated_routing import (
     RoutingRefusal,
+    codex_retry,
     effort_at_or_above,
     executor_choice_proof,
     stage_due,
@@ -675,6 +677,86 @@ class DelegatedRoutingTests(unittest.TestCase):
             tier._operator_directive(record, declaration.agents[0], declaration),
             "operator pair not honoured: ROUTING_OVERRIDE_INVALID: decision binding changed or missing",
         )
+
+    def test_codex_retry_accepts_only_failed_or_unreported_subset_cards(self) -> None:
+        record = self.root / "failed-batch.jsonl"
+        retry = {"record": str(record), "reason": "targeted failure"}
+        catalogue = {
+            "data": [
+                {
+                    "model": "gpt-6-luna",
+                    "supportedReasoningEfforts": [{"reasoningEffort": "max"}],
+                },
+                {
+                    "model": "gpt-6.1-sol",
+                    "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                },
+            ],
+            "nextCursor": None,
+        }
+
+        def launch(statuses: dict[str, str] | None) -> tier.LaunchRecord:
+            return tier.LaunchRecord(
+                path=record,
+                runtime="codex",
+                cards=("IMPL-56", "IMPL-57", "IMPL-58"),
+                description="IMPL-56, IMPL-57, IMPL-58",
+                model="gpt-6-luna",
+                effort="max",
+                issued_at=None,
+                card_statuses=statuses,
+            )
+
+        for statuses in (
+            {"IMPL-56": "OK", "IMPL-57": "OK", "IMPL-58": "FAILED"},
+            {"IMPL-56": "OK", "IMPL-57": "OK"},
+        ):
+            with patch.object(tier, "read_record", return_value=launch(statuses)):
+                self.assertEqual(
+                    ("standard", "promoted", "gpt-6.1-sol", "ultra"),
+                    codex_retry(
+                        tier="standard",
+                        profile="default",
+                        cards=["IMPL-58"],
+                        retry=retry,
+                        catalogue=catalogue,
+                    ),
+                )
+        cases = (
+            (
+                launch(None),
+                [],
+                "retry must name a nonempty predecessor subset",
+            ),
+            (
+                launch({"IMPL-56": "OK", "IMPL-57": "OK", "IMPL-58": "OK"}),
+                ["IMPL-58"],
+                "reported OK cards cannot be retried: IMPL-58",
+            ),
+            (
+                launch({"IMPL-56": "OK"}),
+                ["IMPL-99"],
+                "cards outside the predecessor: IMPL-99",
+            ),
+            (
+                launch(None),
+                ["IMPL-58"],
+                "predecessor terminal report is unreadable for IMPL-58",
+            ),
+        )
+        for previous, cards, refusal in cases:
+            with (
+                self.subTest(cards=cards, refusal=refusal),
+                patch.object(tier, "read_record", return_value=previous),
+                self.assertRaisesRegex(RoutingRefusal, refusal),
+            ):
+                codex_retry(
+                    tier="standard",
+                    profile="default",
+                    cards=cards,
+                    retry=retry,
+                    catalogue=catalogue,
+                )
 
     def test_alternative_failure_advances_but_top_alternative_cannot_retry_itself(
         self,

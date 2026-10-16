@@ -190,6 +190,7 @@ class LaunchRecord:
     effort: str | None
     issued_at: str | None
     native_calibration: tuple[str, str] | None = None
+    card_statuses: Mapping[str, str] | None = None
 
     @property
     def label(self) -> str:
@@ -436,6 +437,14 @@ def read_plan(guide: str) -> list[PlanAgent]:
 def _sidecar_description(path: Path) -> str | None:
     """Read the record's own sidecar label, when the runtime writes one."""
 
+    payload = _sidecar_payload(path)
+    if payload is None:
+        return None
+    label = payload.get("description")
+    return label.strip() if isinstance(label, str) and label.strip() else None
+
+
+def _sidecar_payload(path: Path) -> Mapping[str, Any] | None:
     sidecar = path.with_suffix(".meta.json")
     if not sidecar.is_file():
         return None
@@ -445,8 +454,7 @@ def _sidecar_description(path: Path) -> str | None:
         raise TierHonouringError(f"cannot read record label: {sidecar}") from error
     if not isinstance(payload, Mapping):
         raise TierHonouringError(f"record label is not an object: {sidecar}")
-    label = payload.get("description")
-    return label.strip() if isinstance(label, str) and label.strip() else None
+    return payload
 
 
 def read_record(path: Path, runtime: str) -> LaunchRecord:
@@ -461,7 +469,12 @@ def read_record(path: Path, runtime: str) -> LaunchRecord:
         raise TierHonouringError(
             f"cannot read launch record {path.name}: {error}; retry with explicit --record <path> arguments to select readable records"
         ) from error
+    sidecar = _sidecar_payload(path)
     description = _sidecar_description(path)
+    from tools.delegated_routing import terminal_card_statuses
+
+    cards = cards_named(str((sidecar or {}).get("description", "")))
+    statuses = terminal_card_statuses(path, runtime, sidecar, cards)
     return LaunchRecord(
         path=path,
         runtime=runtime,
@@ -471,6 +484,7 @@ def read_record(path: Path, runtime: str) -> LaunchRecord:
         effort=launch.get("accepted_effort"),
         issued_at=launch.get("issued_at"),
         native_calibration=native_calibration,
+        card_statuses=statuses,
     )
 
 

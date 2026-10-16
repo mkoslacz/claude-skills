@@ -462,13 +462,13 @@ def exec_flags(launcher: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
-def _executor_result(
+def _executor_report(
     text: str,
     cards: Sequence[str],
     *,
     require_complete: bool = True,
-) -> tuple[list[str], str | None]:
-    """Read card statuses and terminal state from the executor's final block."""
+) -> tuple[dict[str, str], str | None]:
+    """Read exact card statuses and terminal state from the executor's final block."""
     start_marker = "CODEX-FINAL-BEGIN\n"
     end_marker = "\nCODEX-FINAL-END\n"
     if (
@@ -528,15 +528,35 @@ def _executor_result(
             )
         if len(terminal_states) != 1:
             raise ValueError("DELEGATED_EXECUTOR_STATUS: missing terminal state")
+    return statuses, terminal_states[0] if terminal_states else None
+
+
+def _executor_result(
+    text: str,
+    cards: Sequence[str],
+    *,
+    require_complete: bool = True,
+) -> tuple[list[str], str | None]:
+    """Read failed cards and terminal state from the executor's final block."""
+    statuses, terminal_state = _executor_report(
+        text, cards, require_complete=require_complete
+    )
+    expected = list(cards)
     failed_cards = (
         [card for card in expected if statuses.get(card) == "FAILED"]
         if expected
         else [card for card, status in statuses.items() if status == "FAILED"]
     )
-    return failed_cards, terminal_states[0] if terminal_states else None
+    return failed_cards, terminal_state
 
 
-def completed(spec: Mapping[str, Any], returned: str | None = None) -> dict[str, Any]:
+def completed(
+    spec: Mapping[str, Any],
+    returned: str | None = None,
+    *,
+    require_complete: bool = True,
+    bind_record: bool = True,
+) -> dict[str, Any]:
     prefix = spec["prefix"]
     out, done = Path(prefix + ".out"), Path(prefix + ".done")
     if not out.is_file() or not done.is_file():
@@ -592,7 +612,12 @@ def completed(spec: Mapping[str, Any], returned: str | None = None) -> dict[str,
     cards = spec.get("cards", [])
     if not isinstance(cards, list):
         raise ValueError("DELEGATED_EXECUTOR_STATUS: declared cards are malformed")
-    failed_cards, terminal_state = _executor_result(text, cards)
+    statuses, terminal_state = _executor_report(
+        text, cards, require_complete=require_complete
+    )
+    if terminal_state is None:
+        raise ValueError("DELEGATED_EXECUTOR_STATUS: missing terminal state")
+    failed_cards = [card for card in cards if statuses.get(card) == "FAILED"]
     deliveries = re.findall(r"^CODEX-DELIVERY=(.*)$", header, re.MULTILINE)
     if len(deliveries) != 1:
         raise ValueError("DELEGATED_RETURN_INCOMPLETE: delivery is absent or ambiguous")
@@ -616,10 +641,47 @@ def completed(spec: Mapping[str, Any], returned: str | None = None) -> dict[str,
             "delivery_paths": delivery_paths,
             "no_delivery": not delivery_paths,
             "failed_cards": failed_cards,
+            "card_statuses": statuses,
             "terminal_state": terminal_state,
         }
     )
+    if bind_record:
+        _bind_executor_record(spec, statuses)
     return fields
+
+
+def _bind_executor_record(spec: Mapping[str, Any], statuses: Mapping[str, str]) -> None:
+    """Bind the readable executor report route to the record used for a retry."""
+    record_value = spec.get("record")
+    if not isinstance(record_value, str) or not record_value:
+        return
+    spec_path = Path(str(spec.get("prefix", "")) + SPEC_SUFFIX)
+    if not spec_path.is_file():
+        return
+    record = Path(record_value)
+    sidecar = record.with_suffix(".meta.json")
+    try:
+        metadata = (
+            json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.is_file() else {}
+        )
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(
+            f"DELEGATED_RETURN_INCOMPLETE: record sidecar is unreadable: {error}"
+        ) from error
+    if not isinstance(metadata, dict):
+        raise ValueError("DELEGATED_RETURN_INCOMPLETE: record sidecar is not an object")
+    cards = spec.get("cards", [])
+    metadata.setdefault(
+        "description",
+        ", ".join(card for card in cards if isinstance(card, str))
+        if isinstance(cards, list)
+        else "",
+    )
+    metadata["workflow_executor"] = str(spec_path.resolve())
+    metadata["card_statuses"] = dict(statuses)
+    sidecar.write_text(
+        json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
 
 
 def _markdown_code_span(value: str) -> str:

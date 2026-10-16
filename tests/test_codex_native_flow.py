@@ -296,6 +296,53 @@ class NativeFlowTests(unittest.TestCase):
             json.loads(sidecar.read_text(encoding="utf-8")),
         )
 
+    def test_final_message_reads_native_assistant_response_items(self) -> None:
+        child = self.directory / "assistant-response.jsonl"
+        write_rows(
+            child,
+            [
+                {"type": "response_item", "payload": None},
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "role": "user",
+                        "type": "message",
+                        "content": "skip",
+                    },
+                },
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "role": "assistant",
+                        "type": "reasoning",
+                        "content": "skip",
+                    },
+                },
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "role": "assistant",
+                        "type": "message",
+                        "content": "superseded",
+                    },
+                },
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "role": "assistant",
+                        "type": "agent_message",
+                        "content": [
+                            {"type": "output_text", "text": "terminal"},
+                            {"type": "input_text", "text": "skip"},
+                            {"type": "text", "text": " report"},
+                        ],
+                    },
+                },
+            ],
+        )
+
+        self.assertEqual("terminal\n report", codex_native.final_message(child))
+
     def test_bind_does_not_leave_the_binding_when_sidecar_creation_refuses(
         self,
     ) -> None:

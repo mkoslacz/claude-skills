@@ -627,14 +627,11 @@ def codex_retry(
         previous = tiers.read_record(Path(str(retry["record"])), "codex")
     except ValueError as error:
         raise RoutingRefusal(f"ROUTING_RETRY_INVALID: {error}") from error
-    if (
-        start is None
-        or (previous.model, previous.effort) != start
-        or set(previous.cards) != set(cards)
-    ):
+    if start is None or (previous.model, previous.effort) != start:
         raise RoutingRefusal(
             "ROUTING_RETRY_INVALID: prior launch is not this card's starting rung"
         )
+    _validate_retry_cards(previous, cards)
     ladder = [(t, p) for t in tiers.TIER_WORDS for p in tiers.PROFILE_WORDS]
     for rung in ladder[ladder.index((tier, profile)) + 1 :]:
         following = pair(*rung)
@@ -643,6 +640,36 @@ def codex_retry(
     raise RoutingRefusal(
         f"ROUTING_RETRY_INVALID: {tier}/{profile} is the top Codex rung; its failure stays failed"
     )
+
+
+def _validate_retry_cards(previous: Any, cards: Sequence[str]) -> None:
+    """Admit an equal retry scope or a readable subset of failed/unreported cards."""
+    previous_cards = set(previous.cards)
+    retry_cards = set(cards)
+    if retry_cards == previous_cards:
+        return
+    unknown = sorted(retry_cards - previous_cards)
+    if unknown:
+        raise RoutingRefusal(
+            "ROUTING_RETRY_INVALID: retry names cards outside the predecessor: "
+            + ", ".join(unknown)
+        )
+    if not retry_cards or not retry_cards < previous_cards:
+        raise RoutingRefusal(
+            "ROUTING_RETRY_INVALID: retry must name a nonempty predecessor subset"
+        )
+    statuses = getattr(previous, "card_statuses", None)
+    if not isinstance(statuses, Mapping):
+        raise RoutingRefusal(
+            "ROUTING_RETRY_INVALID: predecessor terminal report is unreadable for "
+            + ", ".join(sorted(retry_cards))
+        )
+    reported_ok = sorted(card for card in retry_cards if statuses.get(card) == "OK")
+    if reported_ok:
+        raise RoutingRefusal(
+            "ROUTING_RETRY_INVALID: reported OK cards cannot be retried: "
+            + ", ".join(reported_ok)
+        )
 
 
 def recheck_retry(
@@ -780,14 +807,13 @@ def validate_request(
                 "ROUTING_RETRY_INVALID: failed record and reason required"
             )
         previous = tiers.read_record(Path(retry["record"]), str(call["runtime"]))
-        if (
-            previous.model is None
-            or not any(matches(arm, previous.model, previous.effort) for arm in arms)
-            or set(previous.cards) != set(cards)
+        if previous.model is None or not any(
+            matches(arm, previous.model, previous.effort) for arm in arms
         ):
             raise RoutingRefusal(
                 "ROUTING_RETRY_INVALID: prior launch is not this card's starting rung"
             )
+        _validate_retry_cards(previous, cards)
         rungs = column[route_tier]
         if position + 1 < len(rungs):
             arms = rungs[position + 1][:1]
@@ -839,3 +865,52 @@ def effort_at_or_above(
         and minimum in scale
         and scale.index(effort) >= scale.index(minimum)
     )
+
+
+def terminal_card_statuses(
+    path: Path,
+    runtime: str,
+    metadata: Mapping[str, Any] | None,
+    cards: Sequence[str],
+) -> Mapping[str, str] | None:
+    """Read statuses through the record's executor or native child report route."""
+    if runtime != "codex" or metadata is None:
+        return None
+    executor = metadata.get("workflow_executor")
+    child = metadata.get("native_child_record")
+    try:
+        from tools import workflow_codex
+
+        if isinstance(executor, str) and executor:
+            spec = workflow_codex.read_spec(Path(executor))
+            result = workflow_codex.completed(
+                spec, require_complete=False, bind_record=False
+            )
+            statuses = result.get("card_statuses")
+            return statuses if isinstance(statuses, Mapping) else None
+        if isinstance(child, str) and child:
+            from tools import codex_native
+
+            binding_rows = codex_native.rows(path)
+            if (
+                len(binding_rows) != 1
+                or binding_rows[0].get("schema") != codex_native.BINDING
+            ):
+                return None
+            binding = binding_rows[0]
+            if (
+                Path(str(binding.get("child_record", ""))).resolve()
+                != Path(child).resolve()
+            ):
+                return None
+            codex_native.binding_records(binding)
+            message = codex_native.final_message(Path(child))
+            if message is None:
+                return None
+            statuses, terminal_state = workflow_codex._executor_report(
+                message, cards, require_complete=False
+            )
+            return statuses if terminal_state is not None else None
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return None
+    return None

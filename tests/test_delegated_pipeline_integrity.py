@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests.claude_model_fixture import evidence as model_evidence
-from tools import delegated_routing, workflow_codex
+from tools import delegated_routing, tier_honouring, workflow_codex
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -142,6 +142,80 @@ class ExecutorOutcomeTests(unittest.TestCase):
                 spec = _completed_spec(Path(directory), final)
                 with self.assertRaisesRegex(ValueError, expected):
                     workflow_codex.completed(spec)
+
+    def test_retry_reads_card_statuses_from_the_bound_executor_report(self) -> None:
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            root = Path(directory)
+            record = root / "launch.jsonl"
+            record.write_text(
+                json.dumps({"type": "session_meta", "payload": {"id": "thread"}})
+                + "\n"
+                + json.dumps(
+                    {
+                        "type": "turn_context",
+                        "timestamp": "2026-10-15T10:00:00Z",
+                        "payload": {
+                            "turn_id": "turn-1",
+                            "model": "gpt-6-luna",
+                            "effort": "max",
+                        },
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            spec = _completed_spec(
+                root,
+                "IMPL-56: FAILED\nIMPL-57: OK\nTerminal state: complete",
+            )
+            spec["cards"] = ["IMPL-56", "IMPL-57"]
+            spec["record"] = str(record)
+            spec_path = Path(str(spec["prefix"]) + workflow_codex.SPEC_SUFFIX)
+            brief = root / "brief.txt"
+            brief.write_text("Generated executor brief\n", encoding="utf-8")
+            worktree = root / "worktree"
+            spec.update(
+                {
+                    "schema": workflow_codex.SCHEMA,
+                    "stdin": str(brief),
+                    "brief_source": str(brief),
+                    "interpreter": sys.executable,
+                    "network_access": False,
+                    "writable_roots": [str(worktree)],
+                    "argv": workflow_codex.executor_argv(
+                        "codex",
+                        "gpt-6-luna",
+                        "max",
+                        worktree,
+                        Path(str(spec["prefix"])),
+                        False,
+                        [str(worktree)],
+                    ),
+                    "stdin_sha256": hashlib.sha256(brief.read_bytes()).hexdigest(),
+                    "install_command": "none",
+                }
+            )
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+            record.with_suffix(".meta.json").write_text(
+                json.dumps({"description": "IMPL-56, IMPL-57"}), encoding="utf-8"
+            )
+
+            receipt = workflow_codex.completed(spec)
+            self.assertEqual(
+                {"IMPL-56": "FAILED", "IMPL-57": "OK"},
+                receipt["card_statuses"],
+            )
+            metadata = record.with_suffix(".meta.json").read_bytes()
+            launch = tier_honouring.read_record(record, "codex")
+            self.assertEqual(
+                {"IMPL-56": "FAILED", "IMPL-57": "OK"},
+                launch.card_statuses,
+            )
+            self.assertEqual(metadata, record.with_suffix(".meta.json").read_bytes())
+
+            Path(str(spec["prefix"]) + ".out").write_text("unreadable report")
+            unreadable = tier_honouring.read_record(record, "codex")
+            self.assertIsNone(unreadable.card_statuses)
 
 
 def _pipeline_script() -> str:

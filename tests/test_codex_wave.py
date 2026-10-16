@@ -667,6 +667,39 @@ class CodexWaveTests(unittest.TestCase):
         self.assertFalse((fixture.records / "2").exists())
         self.assertFalse((fixture.worktrees / "2").exists())
 
+    def test_cli_retry_can_name_only_a_failed_predecessor_card(self) -> None:
+        fixture = WaveFixture(self)
+        predecessor = fixture.records / "predecessor.jsonl"
+        previous = tier_honouring.LaunchRecord(
+            path=predecessor,
+            runtime="codex",
+            cards=("IMPL-2", "IMPL-9"),
+            description="IMPL-2, IMPL-9",
+            model="gpt-6-luna",
+            effort="max",
+            issued_at=None,
+            card_statuses={"IMPL-2": "FAILED", "IMPL-9": "OK"},
+        )
+        retry = {"record": str(predecessor), "reason": "targeted card failure"}
+        with patch.object(tier_honouring, "read_record", return_value=previous):
+            prepared = subject.prepare_wave(
+                execution_budget=fixture.budget(),
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=1,
+                base=fixture.base,
+                catalogue=model_catalogue_fixture(),
+                records=fixture.records,
+                worktrees=fixture.worktrees,
+                prompt_files=fixture.prompts[1:2],
+                cards=["IMPL-2"],
+                routing_retries={"Agent 2": retry},
+            )
+        call = round_evidence.read_calls(prepared.calls)[0]
+        self.assertEqual(["IMPL-2"], call["writer_dispatch"]["test_scope"]["cards"])
+        self.assertEqual(retry, call["routing_retry"])
+        self.assertEqual(("gpt-6.1-sol", "ultra"), round_evidence.launch_pair(call))
+
     def test_npm_launcher_keeps_installed_identity_separate_from_daemon(self) -> None:
         fixture = WaveFixture(self)
         npm = fixture.binary.with_name("codex.js")
