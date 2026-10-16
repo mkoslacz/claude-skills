@@ -4121,19 +4121,28 @@ def generate_round(
     closed: Mapping[str, str] | None = None,
     declared: Sequence[str] = (),
     integration_repairs: Mapping[str, str] | None = None,
+    integration_only: bool = False,
 ) -> dict[str, Any]:
-    ownership = plan_ownership(guide, wave)
+    ownership = {} if integration_only else plan_ownership(guide, wave)
     integration_repair = parse_integration_repairs(integration_repairs or {})
     declared_paths = [str(path) for path in declared]
-    agents = {
-        agent.name: agent
-        for agent in wave_card_subset(
-            [agent for agent in tier.read_plan(guide) if agent.wave == wave],
-            cards,
-            wave,
-            closed,
+    agents = (
+        {}
+        if integration_only
+        else {
+            agent.name: agent
+            for agent in wave_card_subset(
+                [agent for agent in tier.read_plan(guide) if agent.wave == wave],
+                cards,
+                wave,
+                closed,
+            )
+        }
+    )
+    if integration_only and any(snapshot.get("agent") for snapshot in snapshots):
+        raise RoundEvidenceError(
+            "integration-only collection cannot include card writers"
         )
-    }
     closed_norm = {
         tier.normalise_card(card): tier.normalise_card(sibling)
         for card, sibling in (closed or {}).items()
@@ -4757,6 +4766,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
     )
     collection.add_argument(
+        "--integration-only",
+        action="store_true",
+        help="collect only unnamed integration captures, alongside prior wave collections",
+    )
+    collection.add_argument(
         "--diagnose",
         action="store_true",
         help=(
@@ -5012,6 +5026,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 parse_closed_by(args.closed_by),
                 args.integration_path,
                 parse_integration_repairs(args.integration_repair),
+                integration_only=args.integration_only,
             )
         elif args.command == "plan-admission":
             guide_text = repair_guide_text(

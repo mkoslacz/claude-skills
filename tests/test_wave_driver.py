@@ -172,7 +172,7 @@ if code == 0 and tool == "lifecycle_gate_dispatch.py" and os.environ.get("WAVE_D
     git("commit", "--quiet", "-m", "final wave commit")
 if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["collect"]:
     collected = os.environ.get("WAVE_DRIVER_STUB_COLLECT_OUT")
-    print(pathlib.Path(collected).read_text() if collected else json.dumps({"manifest": {"workers": []}, "terminal_records": []}))
+    print(pathlib.Path(collected).read_text() if collected else json.dumps({"writers": [], "receipts": [], "manifest": {"workers": []}, "terminal_records": []}))
 if tool == "round_evidence.py" and sys.argv[1:2] == ["gate-run"]:
     code = int(os.environ.get("WAVE_DRIVER_STUB_GATE_RUN_EXIT", str(code)))
     if os.environ.get("WAVE_DRIVER_STUB_GATE_ENVIRONMENT") == "1":
@@ -3926,7 +3926,7 @@ class CloseRoundTests(StubToolkitFixture):
             "IMPL-1",
             "IMPL-2",
         ),
-        "test_final_handover_uses_the_launch_input_base_for_integration_base": (
+        "test_final_handover_uses_the_latest_collection_head_for_integration_base": (
             "IMPL-1",
         ),
         "test_real_single_wave_collection_is_admitted_from_the_handover_base": (
@@ -3990,6 +3990,48 @@ class CloseRoundTests(StubToolkitFixture):
         guide.write_text(text, encoding="utf-8")
         git(self.root, "commit", "--quiet", "--all", "--message", "readings")
         self.base = git(self.root, "rev-parse", "HEAD")
+        if (
+            self._testMethodName
+            == "test_close_round_captures_inter_wave_operator_commits_and_hands_off_collections"
+        ):
+            earlier_head = self.base
+            snapshot = round_evidence.capture(
+                self.root,
+                earlier_head,
+                integration_owner="orchestrator:integration-w0",
+            )
+            earlier = self.records_root / "wave-0" / "collect.json"
+            earlier.parent.mkdir(parents=True)
+            earlier.write_text(
+                json.dumps(
+                    round_evidence.generate_round(
+                        self.root,
+                        "## Execution plan\n",
+                        1,
+                        [snapshot],
+                        earlier_head,
+                        integration_only=True,
+                    ),
+                    indent=2,
+                    sort_keys=True,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            self.earlier_collection = earlier
+            for number in (1, 2):
+                act = self.root / "docs" / "cycle-state" / f"operator-act-{number}.md"
+                act.parent.mkdir(parents=True, exist_ok=True)
+                act.write_text(f"operator act {number}\n", encoding="utf-8")
+                git(self.root, "add", "--", str(act.relative_to(self.root)))
+                git(
+                    self.root,
+                    "commit",
+                    "--quiet",
+                    "--message",
+                    f"operator act {number}",
+                )
+            self.base = git(self.root, "rev-parse", "HEAD")
         return super().prepare(*args, **kwargs)
 
     def setUp(self) -> None:
@@ -4486,7 +4528,7 @@ class CloseRoundTests(StubToolkitFixture):
             "the target declares no install", inner_steps["install"]["skip_reason"]
         )
 
-    def test_final_handover_uses_the_launch_input_base_for_integration_base(
+    def test_final_handover_uses_the_latest_collection_head_for_integration_base(
         self,
     ) -> None:
         code, result, err = self.close_round("--final")
@@ -4495,15 +4537,59 @@ class CloseRoundTests(StubToolkitFixture):
         launch_input = json.loads((self.run_dir / "launch-input.json").read_text())
         words = shlex.split(result["next_command"])
         parsed, _unknown = subject._parser().parse_known_args(words[2:])
-        self.assertEqual(launch_input["base"], parsed.integration_base)
-        self.assertNotEqual(result["integration_head"], parsed.integration_base)
+        self.assertEqual(result["integration_head"], parsed.integration_base)
+        self.assertNotEqual(launch_input["base"], parsed.integration_base)
+        self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
+        self.assertFalse((self.run_dir / "operator-acts.json").exists())
+
+    def test_no_operator_acts_between_collections_writes_no_act_collection(
+        self,
+    ) -> None:
+        earlier_root = self.directory / "earlier-wave"
+        subprocess.run(
+            ["git", "clone", "--shared", "--quiet", str(self.root), str(earlier_root)],
+            check=True,
+            capture_output=True,
+        )
+        parent = git(earlier_root, "rev-parse", f"{self.base}^")
+        integration = round_evidence.capture(
+            earlier_root,
+            parent,
+            integration_owner="orchestrator:integration-w0",
+        )
+        earlier = self.records_root / "wave-0" / "collect.json"
+        earlier.parent.mkdir(parents=True)
+        earlier.write_text(
+            json.dumps(
+                round_evidence.generate_round(
+                    earlier_root,
+                    "## Execution plan\n",
+                    1,
+                    [integration],
+                    self.base,
+                    integration_only=True,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        code, result, err = self.close_round("--final", "--collection", str(earlier))
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertFalse((self.run_dir / "operator-acts.json").exists())
+        parsed, _unknown = subject._parser().parse_known_args(
+            shlex.split(result["next_command"])[2:]
+        )
+        self.assertEqual([earlier, self.run_dir / "collect.json"], parsed.collection)
 
     def test_real_single_wave_collection_is_admitted_from_the_handover_base(
         self,
     ) -> None:
         code, result, err = self.close_round("--final")
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
-        launch_input = json.loads((self.run_dir / "launch-input.json").read_text())
         words = shlex.split(result["next_command"])
         parsed, _unknown = subject._parser().parse_known_args(words[2:])
         printed_base = parsed.integration_base
@@ -4517,7 +4603,7 @@ class CloseRoundTests(StubToolkitFixture):
         git(proof_root, "config", "user.email", "wave@example.com")
         git(proof_root, "config", "user.name", "Wave")
         git(proof_root, "checkout", "--quiet", "--detach", printed_base)
-        self.assertEqual(launch_input["base"], printed_base)
+        self.assertEqual(result["integration_head"], printed_base)
 
         writer = self.directory / "single-wave-writer"
         git(
@@ -4747,6 +4833,103 @@ class CloseRoundTests(StubToolkitFixture):
             "src/deleted.py", self.run_integration_lane.call_args.args[1], result
         )
         self.assertIn("tests.test_deleted_consumer", selected[0][1])
+
+    def test_close_round_captures_inter_wave_operator_commits_and_hands_off_collections(
+        self,
+    ) -> None:
+        earlier = self.earlier_collection
+        earlier_head = json.loads(earlier.read_text())["receipts"][0]["final_head"]
+        commits = subject.operator_act_commits(
+            self.root,
+            earlier_head,
+            self.base,
+        )
+        self.assertEqual(2, len(commits))
+        self.assertEqual(
+            [
+                ["docs/cycle-state/operator-act-1.md"],
+                ["docs/cycle-state/operator-act-2.md"],
+            ],
+            [row["paths"] for row in commits],
+        )
+        self.assertEqual(
+            [row["expected_base"] for row in commits],
+            [earlier_head, commits[0]["commit"]],
+        )
+
+        code, result, err = self.close_round("--final", "--collection", str(earlier))
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        operator_collection = self.run_dir / "operator-acts.json"
+        self.assertTrue(operator_collection.is_file())
+        collected = json.loads(operator_collection.read_text())
+        self.assertEqual(
+            [row["owner"] for row in commits],
+            [receipt["owner"] for receipt in collected["receipts"]],
+        )
+        self.assertEqual(
+            {path for row in commits for path in row["paths"]},
+            {
+                path
+                for receipt in collected["receipts"]
+                for path in receipt["actual_changed_paths"]
+            },
+        )
+        self.assertEqual(
+            2,
+            len(round_evidence.collection_reaches(self.root, collected, self.base)),
+        )
+
+        parsed, _unknown = subject._parser().parse_known_args(
+            shlex.split(result["next_command"])[2:]
+        )
+        self.assertEqual(
+            [earlier, operator_collection, self.run_dir / "collect.json"],
+            parsed.collection,
+        )
+        self.assertEqual(result["integration_head"], parsed.integration_base)
+        self.assertEqual(
+            str(self.run_dir / "launch-verify"),
+            shlex.split(result["next_command"])[-1],
+        )
+
+    def test_operator_act_commits_refuse_a_non_ancestor_and_merge(self) -> None:
+        unrelated_tree = git(self.root, "rev-parse", f"{self.base}^{{tree}}")
+        unrelated = git(
+            self.root,
+            "commit-tree",
+            unrelated_tree,
+            "-m",
+            "unrelated history",
+        )
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "previous head .* is not an ancestor"
+        ):
+            subject.operator_act_commits(self.root, unrelated, self.base)
+
+        git(self.root, "checkout", "--quiet", "-b", "operator-side")
+        side = self.root / "docs" / "cycle-state" / "side.md"
+        side.parent.mkdir(parents=True, exist_ok=True)
+        side.write_text("side\n", encoding="utf-8")
+        git(self.root, "add", "--", str(side.relative_to(self.root)))
+        git(self.root, "commit", "--quiet", "--message", "side act")
+        git(self.root, "checkout", "--quiet", "main")
+        main = self.root / "docs" / "cycle-state" / "main.md"
+        main.parent.mkdir(parents=True, exist_ok=True)
+        main.write_text("main\n", encoding="utf-8")
+        git(self.root, "add", "--", str(main.relative_to(self.root)))
+        git(self.root, "commit", "--quiet", "--message", "main act")
+        git(
+            self.root,
+            "merge",
+            "--no-ff",
+            "--quiet",
+            "operator-side",
+            "--message",
+            "merge acts",
+        )
+        merge_head = git(self.root, "rev-parse", "HEAD")
+        with self.assertRaisesRegex(subject.WaveDriverError, "merge commit"):
+            subject.operator_act_commits(self.root, self.base, merge_head)
 
     def test_close_round_runs_the_lane_and_full_gate_for_a_directory_symlink(
         self,
@@ -5008,8 +5191,9 @@ class CloseRoundTests(StubToolkitFixture):
         command = handover.split("```\n", 1)[1].split("\n```", 1)[0]
         launched = self.launch_verify_from_handover(command)
 
-        # The subset comes from the run's own declaration, every other input from close-round.
-        received = [
+        # Close carries the wave inputs in its collection; launch-verify adds only
+        # its final integration capture to that cumulative collection chain.
+        close_received = [
             "collect",
             "--root",
             str(self.root.resolve()),
@@ -5033,15 +5217,33 @@ class CloseRoundTests(StubToolkitFixture):
             repair,
         ]
         out = (self.run_dir / "launch-verify").resolve()
+        launched_received = [
+            "collect",
+            "--root",
+            str(self.root.resolve()),
+            "--guide",
+            GUIDE_PATH,
+            "--wave",
+            "1",
+            "--admitted-head",
+            "--capture",
+            "--integration-only",
+            "--closed-by",
+            "IMPL-2=IMPL-1",
+            "--integration-path",
+            "src/a.py",
+            "--integration-repair",
+            repair,
+        ]
         self.assertEqual(
             (
                 (
-                    received,
+                    close_received,
                     result["integration_head"],
                     str(self.run_dir / "capture-integration.json"),
                 ),
                 (
-                    received,
+                    launched_received,
                     git(self.root, "rev-parse", "HEAD"),
                     str(out / "capture-integration-final.json"),
                 ),
@@ -5049,6 +5251,8 @@ class CloseRoundTests(StubToolkitFixture):
             ),
             (self.own(closed), self.own(launched), command),
         )
+        parsed, _unknown = subject._parser().parse_known_args(shlex.split(command)[2:])
+        self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
 
     def test_the_final_handover_of_a_repair_round_hands_launch_verify_its_verification_inputs(
         self,
@@ -5076,7 +5280,6 @@ class CloseRoundTests(StubToolkitFixture):
         )
         code, result, err = self.close_round("--final")
         self.assertEqual(0, code, (result, err))
-        closed = self.collect_argv()
         handover = (self.run_dir / "close-round" / "handover.md").read_text()
         command = handover.split("```\n", 1)[1].split("\n```", 1)[0]
         launched = self.launch_verify_from_handover(command)
@@ -5090,10 +5293,7 @@ class CloseRoundTests(StubToolkitFixture):
             "1",
             "--admitted-head",
             "--capture",
-            str(self.run_dir / "close-round" / "capture-agent-1.json"),
-            "--capture",
-            "--cards",
-            "IMPL-1",
+            "--integration-only",
             "--verification",
             verification,
             "--measurement-repairs",
@@ -5104,20 +5304,14 @@ class CloseRoundTests(StubToolkitFixture):
         out = (self.run_dir / "launch-verify").resolve()
         self.assertEqual(
             (
-                (
-                    received,
-                    result["integration_head"],
-                    str(self.run_dir / "capture-integration.json"),
-                ),
-                (
-                    received,
-                    git(self.root, "rev-parse", "HEAD"),
-                    str(out / "capture-integration-final.json"),
-                ),
-                result["next_command"],
+                received,
+                git(self.root, "rev-parse", "HEAD"),
+                str(out / "capture-integration-final.json"),
             ),
-            (self.own(closed), self.own(launched), command),
+            self.own(launched),
         )
+        parsed, _unknown = subject._parser().parse_known_args(shlex.split(command)[2:])
+        self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
 
     def test_the_final_readings_follow_the_round_s_declared_card_subset(self) -> None:
         """OP-02: a repair round closed without `--cards` reads the subset its collect receives."""
@@ -5147,27 +5341,26 @@ class CloseRoundTests(StubToolkitFixture):
             (collected[collected.index("--cards") + 1].split(","), read_cards()),
         )
 
-    def test_a_final_handover_without_declared_inputs_hands_on_only_the_writer_captures(
+    def test_a_final_handover_without_declared_inputs_hands_on_its_wave_collection(
         self,
     ) -> None:
-        """IMPL-2 repair: given no subset, sibling closure, extra capture or pair, none is handed on."""
+        """IMPL-2 repair: without extra inputs, the handover names its own wave collection."""
 
         code, result, err = self.close_round("--final")
         self.assertEqual(0, code, (result, err))
         words = shlex.split(result["next_command"])
+        parsed, _unknown = subject._parser().parse_known_args(words[2:])
+        self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
         self.assertEqual(
+            [],
             [
                 part
-                for agent in ("agent-1", "agent-2")
-                for part in (
-                    "--capture",
-                    str(self.run_dir / "close-round" / f"capture-{agent}.json"),
-                )
-            ],
-            words[
-                words.index("--integration-base") + 2 : words.index(
-                    "--required-readings"
-                )
+                for part in words[
+                    words.index("--integration-base") + 2 : words.index(
+                        "--required-readings"
+                    )
+                ]
+                if part == "--capture"
             ],
         )
 
@@ -6715,7 +6908,8 @@ class CloseSinglePassTests(StubToolkitFixture):
         self.assertEqual((0, "ok"), (code, result["status"]), result)
         self.assertEqual([], list(artifact.parent.glob(".collect.json.*")))
         self.assertEqual(
-            {"manifest", "terminal_records"}, set(json.loads(artifact.read_text()))
+            {"manifest", "receipts", "terminal_records", "writers"},
+            set(json.loads(artifact.read_text())),
         )
 
     def test_one_close_takes_the_integration_capture_and_collects_at_the_integrated_head(
@@ -8275,7 +8469,11 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
             if call["tool"] == "round_evidence.py" and call["argv"][0] == "collect"
         )
         self.assertIn(str(capture), collect)
-        self.assertIn(str(capture), result["next_command"])
+        # The handover carries the wave's collection, which already holds the capture.
+        parsed, _unknown = subject._parser().parse_known_args(
+            shlex.split(result["next_command"])[2:]
+        )
+        self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
 
         dirty = self.run_dir / "worktrees" / "C"
         git(self.root, "worktree", "add", "--quiet", "--detach", str(dirty), self.base)

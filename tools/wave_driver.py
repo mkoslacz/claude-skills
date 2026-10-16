@@ -2616,6 +2616,7 @@ class CloseInputs:
     writers: tuple[str, ...] = ()
     message_file: Path | None = None
     captures: tuple[Path, ...] = ()
+    collections: tuple[Path, ...] = ()
     workspace_mode: str = "isolated"
     shared_serial: bool = False
     authoritative_attribution: bool = False
@@ -3454,6 +3455,142 @@ def _collection_integration_heads(root: Path, collections: Sequence[Path]) -> li
     return latest
 
 
+def operator_act_commits(
+    root: Path, previous_head: str, base: str
+) -> list[dict[str, Any]]:
+    """List each first-parent operator commit between an earlier collection and a wave base."""
+
+    try:
+        _git(root, "merge-base", "--is-ancestor", previous_head, base)
+    except WaveDriverError as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OPERATOR_ACT: previous head {previous_head} is not an ancestor of {base}"
+        ) from error
+    commits = _git(
+        root, "rev-list", "--reverse", "--first-parent", f"{previous_head}..{base}"
+    ).splitlines()
+    result: list[dict[str, Any]] = []
+    for commit in commits:
+        parents = _git(root, "rev-list", "--parents", "-n", "1", commit).split()
+        if len(parents) > 2:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OPERATOR_ACT: merge commit {commit} appears between collections"
+            )
+        if len(parents) != 2:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OPERATOR_ACT: commit {commit} has no first parent"
+            )
+        paths = _git(
+            root,
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "--no-renames",
+            "-r",
+            "-z",
+            commit,
+        ).split("\0")
+        result.append(
+            {
+                "commit": commit,
+                "expected_base": parents[1],
+                "owner": f"orchestrator:operator-act-{commit}",
+                "paths": sorted(path for path in paths if path),
+            }
+        )
+    return result
+
+
+def collect_operator_acts(
+    root: Path,
+    run_dir: Path,
+    previous_head: str,
+    base: str,
+) -> Path | None:
+    """Capture each inter-wave commit in a temporary detached checkout and collect its receipt."""
+
+    acts = operator_act_commits(root, previous_head, base)
+    result_path = run_dir / "operator-acts.json"
+    if not acts:
+        if result_path.exists():
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OPERATOR_ACT: existing collection has no current operator acts: {result_path}"
+            )
+        return None
+
+    captures: list[dict[str, Any]] = []
+    all_paths = sorted({path for act in acts for path in act["paths"]})
+    reasons = dict.fromkeys(
+        all_paths, "Captured from an operator commit between admitted waves."
+    )
+    with tempfile.TemporaryDirectory(prefix="operator-acts-", dir=run_dir) as temporary:
+        directory = Path(temporary)
+        for index, act in enumerate(acts, 1):
+            checkout = directory / f"checkout-{index}"
+            _git(
+                root,
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                str(checkout),
+                act["commit"],
+            )
+            try:
+                command = [
+                    sys.executable,
+                    str(TOOLKIT_ROOT / "tools" / "round_evidence.py"),
+                    "capture",
+                    "--root",
+                    str(checkout),
+                    "--expected-base",
+                    act["expected_base"],
+                    "--integration-owner",
+                    act["owner"],
+                ]
+                done = subprocess.run(
+                    command, cwd=root, capture_output=True, text=True, check=False
+                )
+                if done.returncode:
+                    detail = (done.stderr or done.stdout).strip()
+                    raise WaveDriverError(
+                        f"WAVE_DRIVER_OPERATOR_ACT: capture {act['commit']} exited {done.returncode}: {detail}"
+                    )
+                capture = json.loads(done.stdout)
+                capture_path = directory / f"capture-{index}.json"
+                capture_path.write_text(
+                    json.dumps(capture, indent=2, sort_keys=True) + "\n",
+                    encoding="utf-8",
+                )
+                captures.append(capture)
+            finally:
+                if checkout.exists():
+                    _git(root, "worktree", "remove", str(checkout))
+
+        from tools import round_evidence
+
+        collected = round_evidence.generate_round(
+            root,
+            "## Execution plan\n",
+            1,
+            captures,
+            base,
+            declared=all_paths,
+            integration_repairs=reasons,
+            integration_only=True,
+        )
+    payload = json.dumps(collected, indent=2, sort_keys=True) + "\n"
+    try:
+        with result_path.open("x", encoding="utf-8") as stream:
+            stream.write(payload)
+    except FileExistsError as error:
+        if result_path.read_text(encoding="utf-8") != payload:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OPERATOR_ACT: refusing to replace existing collection {result_path}"
+            ) from error
+    return result_path
+
+
 def quality_gate_script() -> str:
     """The quality block as one script that runs every gate and fails if any did."""
 
@@ -3873,6 +4010,8 @@ def _close_round_step_rows(
     run_id: str,
     declared: Mapping[str, Any],
     sibling_runs: Sequence[tuple[str, Mapping[str, Any]]],
+    *,
+    has_collections: bool = False,
 ) -> list[tuple[str, str, str, Mapping[str, Any] | None]]:
     runs = [(run_id, declared), *sibling_runs]
     rows: list[tuple[str, str, str, Mapping[str, Any] | None]] = [
@@ -3895,6 +4034,8 @@ def _close_round_step_rows(
             agent_slug = _slug(agent)
             suffix = agent_slug if owner_run == run_id else f"{run_slug}-{agent_slug}"
             rows.append((f"capture-{suffix}", "delegated-capture", owner_run, agent))
+    if has_collections:
+        rows.append(("operator-acts", "operator-acts", run_id, None))
     rows.append(("close", "close", run_id, None))
     return rows
 
@@ -3908,10 +4049,16 @@ def close_round_plan(
     target_gate: Sequence[str] = (),
     has_context_budget: bool = True,
     has_install: bool = True,
+    collections: Sequence[Path] = (),
 ) -> list[str]:
     """The ordered step names `close-round` runs for the supplied launch inputs."""
 
-    names = [row[0] for row in _close_round_step_rows(run_id, declared, sibling_runs)]
+    names = [
+        row[0]
+        for row in _close_round_step_rows(
+            run_id, declared, sibling_runs, has_collections=bool(collections)
+        )
+    ]
     if not final:
         return names
     final_steps = (
@@ -3981,7 +4128,9 @@ def close_round(
     runs = _validate_sibling_runs(
         records_root, run_id, wave, declared, inputs.sibling_runs
     )
-    plan_rows = _close_round_step_rows(run_id, declared, runs[1:])
+    plan_rows = _close_round_step_rows(
+        run_id, declared, runs[1:], has_collections=bool(inputs.collections)
+    )
     base, guide = str(declared["base"]), str(declared["guide"])
     cards = _combined_round_cards(inputs.cards, runs)
     log = StepLog(run_dir / CLOSE_ROUND_DIRNAME)
@@ -4031,6 +4180,34 @@ def close_round(
                 log.keep(
                     StepResult(name, "ok", 0, "workflow transcripts retained"),
                     json.dumps(kept, indent=2, sort_keys=True),
+                )
+        elif name == "operator-acts":
+            integration_heads = _collection_integration_heads(root, inputs.collections)
+            if not integration_heads:
+                raise WaveDriverError(
+                    "WAVE_DRIVER_OPERATOR_ACT: earlier collections need an integration receipt"
+                )
+            collection_path = collect_operator_acts(
+                root, run_dir, integration_heads[0], base
+            )
+            if collection_path is None:
+                log.keep(
+                    StepResult(
+                        name,
+                        "ok",
+                        0,
+                        "no first-parent operator commits; no operator-acts.json written",
+                    )
+                )
+            else:
+                log.keep(
+                    StepResult(
+                        name,
+                        "ok",
+                        0,
+                        f"captured inter-wave commits in {collection_path}",
+                    ),
+                    collection_path.read_text(encoding="utf-8"),
                 )
         elif name == "close":
             operator_skips = {
@@ -4482,6 +4659,7 @@ def close_round(
         target_gate=inputs.target_gate,
         has_context_budget=inputs.has_context_budget,
         has_install=inputs.has_install,
+        collections=inputs.collections,
     )
     for name in step_names:
         if log.stopped():
@@ -4554,13 +4732,18 @@ def close_round(
         next_command = "none"
         next_note = f"wave {wave}: blocked — no writer commit. The round ends here with no gate, report or verification; re-plan the wave with the operator."
     elif inputs.final:
-        # Every input the final close's collect received but its own head and integration
-        # capture, or launch-verify's collect refuses what that collect admitted.
+        # Earlier waves, operator acts, and this wave's collection are cumulative
+        # admission inputs. The verifier adds only its final integration capture.
+        collection_paths = [*inputs.collections]
+        operator_acts = run_dir / "operator-acts.json"
+        if operator_acts.is_file():
+            collection_paths.append(operator_acts)
+        collection_paths.append(run_dir / "collect.json")
         handed_parts = [
             *(
                 part
-                for path in (*inputs.captures, *captures)
-                for part in ("--capture", str(path))
+                for path in collection_paths
+                for part in ("--collection", str(path))
             ),
             *collect_flags(
                 cards,
@@ -4585,15 +4768,14 @@ def close_round(
         next_command = (
             f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} launch-verify --root {shlex.quote(str(root))} "
             f"--guide {shlex.quote(guide)} --report <implementation report path> --head <report commit> "
-            f"--wave {wave} --integration-base {base} {handed} "
+            f"--wave {wave} --integration-base {integrated} {handed} "
             f"--required-readings {shlex.quote(str(readings_file))} "
             "--model <family alias> --effort <effort> --run-nonce <nonce> "
             f"--target <clean checkout at the report commit> --out {shlex.quote(str(run_dir / 'launch-verify'))}"
-            " (add --collection <run>/collect.json for every earlier wave)"
         )
         next_note = (
             "Write the implementation report from this record, commit it, then launch the verifier. "
-            "With --collection, --integration-base is the head the last collection reaches."
+            "The cumulative collections already reach --integration-base."
         )
     elif prepared is not None:
         next_command, next_note = (
@@ -5146,6 +5328,9 @@ def launch_verify(
         )
     }
     prompt = out / "prompt.txt"
+    # Collections that already hold every wave's writers leave this collect only the
+    # final integration capture; a caller that still hands writer captures keeps them.
+    integration_only = bool(inputs.collections) and not inputs.captures
     collect_argv = [
         *evidence,
         "collect",
@@ -5159,12 +5344,19 @@ def launch_verify(
         inputs.head,
         *(
             part
-            for path in (*inputs.captures, paths["capture-integration-final"])
+            for path in (
+                (paths["capture-integration-final"],)
+                if integration_only
+                else (*inputs.captures, paths["capture-integration-final"])
+            )
             for part in ("--capture", str(path))
         ),
     ]
+    if integration_only:
+        collect_argv.append("--integration-only")
+    collect_flags_cards = () if integration_only else inputs.cards
     collect_argv += collect_flags(
-        inputs.cards,
+        collect_flags_cards,
         inputs.closed_by,
         inputs.integration_paths,
         inputs.integration_repairs,
@@ -6371,6 +6563,13 @@ def _parser() -> argparse.ArgumentParser:
     _add_close_options(closing_round)
     closing_round.add_argument("--workflow-dir", type=Path)
     closing_round.add_argument(
+        "--collection",
+        action="append",
+        type=Path,
+        default=[],
+        help="an earlier wave collection to carry into this wave's final handover",
+    )
+    closing_round.add_argument(
         "--trailer", action="append", default=[], help="a commit trailer line"
     )
     closing_round.add_argument(
@@ -6745,6 +6944,7 @@ def main(
             writers=tuple(args.writers),
             message_file=args.message_file,
             captures=tuple(Path(capture) for capture in args.captures),
+            collections=tuple(getattr(args, "collection", ())),
             workspace_mode=args.workspace_mode,
             shared_serial=args.shared_serial,
             authoritative_attribution=args.authoritative_attribution,

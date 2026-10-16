@@ -211,6 +211,10 @@ worktree it keeps. `honouring` calls `tier_honouring.py check` with the run's pr
 `tier-resolution.json`, writer records, wave and selected cards.
 `round_close.py integrate --wave N` gives the wave integration capture the distinct default owner
 `orchestrator:integration-wN`, so captures from multiple waves can be collected together.
+`close-round --collection <earlier-wave-collect.json>` also records each first-parent operator
+commit after the latest earlier integration head as `orchestrator:operator-act-<commit>`, with
+that commit's exact changed paths in `operator-acts.json`; the handover carries earlier,
+operator-act and current-wave collections in order.
 
 `round_evidence.py capture --lost <reason>` records a declared writer loss only when its workspace
 is clean at the expected base. It creates a blocked capture with no paths; collection normalizes

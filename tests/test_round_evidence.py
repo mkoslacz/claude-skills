@@ -2710,6 +2710,127 @@ class RoundEvidenceTests(unittest.TestCase):
             ],
         )
 
+    def test_integration_only_collection_and_inter_wave_union_need_every_collection(
+        self,
+    ) -> None:
+        guide_text = (
+            "**Start profile:** default\n\n## Execution plan\n\n"
+            "### Guide execution wave 1\n"
+            "- **Agent 1 — Workstream A: first** — IMPL-1 — files: `src/a.py` — "
+            "complexity: M — reasoning: standard\n\n"
+            "### Guide execution wave 2\n"
+            "- **Agent 2 — Workstream B: second** — IMPL-2 — files: `src/b.py` — "
+            "complexity: M — reasoning: standard\n"
+        )
+        (self.root / "src").mkdir()
+        (self.root / "src/a.py").write_text("a = 0\n", encoding="utf-8")
+        (self.root / "src/b.py").write_text("b = 0\n", encoding="utf-8")
+        (self.root / "guide.md").write_text(guide_text, encoding="utf-8")
+        base = self.commit("guide and card files")
+
+        (self.root / "src/a.py").write_text("a = 1\n", encoding="utf-8")
+        first_head = self.commit("wave one writer")
+        first_writer = evidence.capture(
+            self.root,
+            base,
+            agent="Agent 1",
+            runtime="codex",
+            record=self.native("worker:A"),
+        )
+        first_integration = evidence.capture(
+            self.root,
+            first_head,
+            integration_owner="orchestrator:integration-w1",
+        )
+        first_collection = evidence.generate_round(
+            self.root,
+            guide_text,
+            1,
+            [first_writer, first_integration],
+            first_head,
+            cards=["IMPL-1"],
+        )
+
+        act_captures = []
+        act_paths = []
+        previous = first_head
+        for number in (1, 2):
+            path = f"docs/cycle-state/operator-act-{number}.md"
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f"act {number}\n", encoding="utf-8")
+            act_head = self.commit(f"operator act {number}")
+            act_captures.append(
+                evidence.capture(
+                    self.root,
+                    previous,
+                    integration_owner=f"orchestrator:operator-act-{act_head}",
+                )
+            )
+            act_paths.append(path)
+            previous = act_head
+        act_collection = evidence.generate_round(
+            self.root,
+            guide_text,
+            1,
+            act_captures,
+            previous,
+            declared=act_paths,
+            integration_repairs=dict.fromkeys(
+                act_paths, "Captured from an operator commit between admitted waves."
+            ),
+            integration_only=True,
+        )
+
+        (self.root / "src/b.py").write_text("b = 1\n", encoding="utf-8")
+        second_head = self.commit("wave two writer")
+        second_writer = evidence.capture(
+            self.root,
+            previous,
+            agent="Agent 2",
+            runtime="codex",
+            record=self.native("worker:B"),
+        )
+        second_integration = evidence.capture(
+            self.root,
+            second_head,
+            integration_owner="orchestrator:integration-w2",
+        )
+        second_collection = evidence.generate_round(
+            self.root,
+            guide_text,
+            2,
+            [second_writer, second_integration],
+            second_head,
+            cards=["IMPL-2"],
+        )
+
+        collections = [first_collection, act_collection, second_collection]
+        merged = evidence.merge_collections(collections)
+        writers = evidence.collection_reaches(
+            self.root,
+            merged,
+            second_head,
+            required_cards=["IMPL-1", "IMPL-2"],
+        )
+        self.assertEqual(6, len(writers))
+        self.assertEqual(
+            {
+                f"orchestrator:operator-act-{row['final_head']}"
+                for row in act_collection["receipts"]
+            },
+            {row["owner"] for row in act_collection["receipts"]},
+        )
+        with self.assertRaisesRegex(
+            evidence.WorkerReceiptError, "admitted tree changed paths differ"
+        ):
+            evidence.collection_reaches(
+                self.root,
+                evidence.merge_collections([first_collection, second_collection]),
+                second_head,
+                required_cards=["IMPL-1", "IMPL-2"],
+            )
+
     def test_native_declaration_rederives_the_retry_pair(self) -> None:
         from tests.test_codex_native_flow import NativeFlowTests
 
