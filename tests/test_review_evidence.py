@@ -12,13 +12,16 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import hashlib
 import io
 import json
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from tools import review_evidence as rev
 
@@ -83,6 +86,142 @@ def build_repository(root: Path) -> tuple[str, str]:
     (root / "gone.py").unlink()
     (root / "ren_old.py").rename(root / "ren_new.py")
     (root / "notes.md").write_text("# notes\n\nchanged\n", encoding="utf-8")
+    head = _commit(root, "head")
+    return base, head
+
+
+def _per_path_blob(root: Path, commit: str, path: str) -> bytes:
+    return subprocess.run(
+        ["git", "-C", str(root), "show", f"{commit}:{path}"],
+        capture_output=True,
+        check=True,
+    ).stdout
+
+
+def _per_path_identity(root: Path, commit: str, path: str) -> dict[str, Any]:
+    payload = _per_path_blob(root, commit, path)
+    oid = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", f"{commit}:{path}"],
+        capture_output=True,
+        check=True,
+        text=True,
+        errors="surrogateescape",
+    ).stdout.strip()
+    return {
+        "blob_oid": oid,
+        "bytes": len(payload),
+        "sha256": hashlib.sha256(payload).hexdigest(),
+    }
+
+
+def _per_path_measurement(root: Path, base: str, head: str) -> dict[str, Any]:
+    """Reference the original per-path Git reads for the batch-measurement test."""
+
+    base_sha = rev._commit(root, base, label="base")
+    head_sha = rev._commit(root, head, label="head")
+    changed = rev._changed_paths(root, base_sha, head_sha)
+    for row in changed:
+        old_path = row["old_path"]
+        if old_path is not None:
+            row["base"] = _per_path_identity(root, base_sha, str(old_path))
+        if not str(row["status"]).startswith("D"):
+            row["head"] = _per_path_identity(root, head_sha, str(row["path"]))
+
+    sources: list[dict[str, Any]] = []
+    for row in changed:
+        path = str(row["path"])
+        if row["head"] is None or Path(path).suffix.lower() not in rev.SOURCE_SUFFIXES:
+            continue
+        sources.append(
+            {
+                "path": path,
+                "status": row["status"],
+                "head": row["head"],
+                "metrics": rev.source_metrics(
+                    _per_path_blob(root, head_sha, path), path
+                ),
+            }
+        )
+
+    raw_paths = rev._git_bytes(
+        root, "ls-tree", "-r", "-z", "--name-only", head_sha, "--"
+    )
+    tracked: list[dict[str, Any]] = []
+    for item in raw_paths.split(b"\0"):
+        if not item:
+            continue
+        path = item.decode("utf-8", "surrogateescape")
+        if Path(path).suffix.lower() in rev.SOURCE_SUFFIXES:
+            tracked.append(
+                rev.source_metrics(_per_path_blob(root, head_sha, path), path)
+            )
+    return {
+        "schema": rev.MEASUREMENT_SCHEMA,
+        "base": base_sha,
+        "head": head_sha,
+        "changed_paths": changed,
+        "changed_source": sources,
+        "repository_distribution": rev._distribution(tracked),
+    }
+
+
+def _build_identity_repository(root: Path) -> tuple[str, str]:
+    _git(root, "init", "-q")
+    _git(root, "config", "core.symlinks", "true")
+    (root / "seed.py").write_bytes(b"value = 0\n")
+    seed = _commit(root, "seed")
+    (root / "source with spaces.py").write_bytes(b"value = 1\n")
+    (root / "source-link.py").symlink_to("target.py")
+    (root / "gone source.py").write_bytes(b"value = 3\n")
+    _git(root, "add", "-A")
+    _git(root, "update-index", "--add", "--cacheinfo", f"160000,{seed},nested")
+    _git(
+        root,
+        "-c",
+        "user.name=Review Evidence Test",
+        "-c",
+        "user.email=review-evidence@example.invalid",
+        "commit",
+        "-qm",
+        "base",
+    )
+    base = _git(root, "rev-parse", "HEAD")
+    (root / "source with spaces.py").write_bytes(b"value = 4\n")
+    (root / "gone source.py").unlink()
+    _git(root, "add", "-A")
+    blob = (
+        subprocess.run(
+            ["git", "-C", str(root), "hash-object", "-w", "--stdin"],
+            input=b"# retained\nvalue = 2\n",
+            capture_output=True,
+            check=True,
+        )
+        .stdout.decode("ascii")
+        .strip()
+    )
+    invalid_name = os.fsdecode(b"source-\xff.py")
+    _git(root, "update-index", "--add", "--cacheinfo", f"100644,{blob},{invalid_name}")
+    _git(root, "update-index", "--add", "--cacheinfo", f"160000,{base},nested")
+    _git(
+        root,
+        "-c",
+        "user.name=Review Evidence Test",
+        "-c",
+        "user.email=review-evidence@example.invalid",
+        "commit",
+        "-qm",
+        "head",
+    )
+    head = _git(root, "rev-parse", "HEAD")
+    return base, head
+
+
+def _build_source_count_repository(root: Path, source_count: int) -> tuple[str, str]:
+    _git(root, "init", "-q")
+    for index in range(source_count):
+        (root / f"source-{index}.py").write_text(f"value = {index}\n", encoding="utf-8")
+    base = _commit(root, "base")
+    (root / "source-0.py").write_text("value = -1\n", encoding="utf-8")
     head = _commit(root, "head")
     return base, head
 
@@ -202,6 +341,158 @@ class MeasurementTests(FixtureCase):
         self.assertEqual(3, distribution["ratio"]["count"])
         self.assertEqual(3, distribution["longest_comment_block"]["count"])
         self.assertEqual(6, distribution["longest_comment_block"]["max"])
+
+    def test_empty_source_tree_skips_the_empty_cat_file_batch(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="review-evidence-empty-") as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            _git(root, "init", "-q")
+            (root / "README.md").write_text("notes\n", encoding="utf-8")
+            head = _commit(root, "docs only")
+
+            measurement = rev.measure(root, head, head)
+
+        self.assertEqual([], measurement["changed_paths"])
+        self.assertEqual([], measurement["changed_source"])
+        self.assertEqual(0, measurement["repository_distribution"]["ratio"]["count"])
+
+    def test_malformed_tree_entry_refuses(self) -> None:
+        original = rev._git_bytes
+
+        def malformed_tree(root: Path, *arguments: str) -> bytes:
+            if arguments and arguments[0] == "ls-tree":
+                return b"malformed entry\0"
+            return original(root, *arguments)
+
+        with (
+            mock.patch.object(rev, "_git_bytes", side_effect=malformed_tree),
+            self.assertRaisesRegex(rev.ReviewEvidenceError, "malformed tree entry"),
+        ):
+            rev.measure(self.root, self.base, self.head)
+
+    def test_measure_process_count_is_independent_of_tracked_source_count(self) -> None:
+        def process_count(source_count: int) -> int:
+            with tempfile.TemporaryDirectory(prefix="review-evidence-count-") as tmp:
+                root = Path(tmp) / "repo"
+                root.mkdir()
+                base, head = _build_source_count_repository(root, source_count)
+                started: list[object] = []
+                original_popen = subprocess.Popen
+
+                class CountingPopen(original_popen):
+                    def __init__(self, *args: Any, **kwargs: Any) -> None:
+                        started.append(args[0])
+                        super().__init__(*args, **kwargs)
+
+                with mock.patch.object(subprocess, "Popen", CountingPopen):
+                    rev.measure(root, base, head)
+                return len(started)
+
+        self.assertEqual(process_count(4), process_count(24))
+
+    def test_measurement_matches_per_path_reads_for_special_git_paths(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="review-evidence-paths-") as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            base, head = _build_identity_repository(root)
+            self.assertEqual(
+                _per_path_measurement(root, base, head), rev.measure(root, base, head)
+            )
+
+    def test_changed_gitlink_with_source_suffix_is_skipped(self) -> None:
+        _git(
+            self.root,
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"160000,{self.head},nested.py",
+        )
+        _git(
+            self.root,
+            "-c",
+            "user.name=Review Evidence Test",
+            "-c",
+            "user.email=review-evidence@example.invalid",
+            "commit",
+            "-qm",
+            "add gitlink",
+        )
+        head = _git(self.root, "rev-parse", "HEAD")
+        self.assertEqual([], rev.measure(self.root, self.head, head)["changed_source"])
+
+    def test_cat_file_failure_uses_the_git_refusal_error(self) -> None:
+        original_run = subprocess.run
+
+        cases = (
+            ("exit", "git cat-file refused with exit 1: injected read failure"),
+            ("missing", "git cat-file refused: object "),
+        )
+        for case, message in cases:
+
+            def fail_cat_file(
+                command: list[str], *args: Any, case_name: str = case, **kwargs: Any
+            ) -> Any:
+                if command[-2:] != ["cat-file", "--batch"]:
+                    return original_run(command, *args, **kwargs)
+                if case_name == "exit":
+                    return subprocess.CompletedProcess(
+                        command, 1, stdout=b"", stderr=b"injected read failure"
+                    )
+                oid = kwargs["input"].split(b"\n", 1)[0]
+                stdout = oid + b" missing\n"
+                return subprocess.CompletedProcess(
+                    command, 0, stdout=stdout, stderr=b""
+                )
+
+            with (
+                self.subTest(case=case),
+                mock.patch.object(subprocess, "run", side_effect=fail_cat_file),
+                self.assertRaisesRegex(rev.ReviewEvidenceError, message),
+            ):
+                rev.measure(self.root, self.base, self.head)
+
+    def test_cat_file_malformed_responses_refuse(self) -> None:
+        original_run = subprocess.run
+        cases = (
+            ("missing header", lambda oid: b"", "malformed batch response"),
+            (
+                "wrong object type",
+                lambda oid: oid + b" tree 0\n\n",
+                "unexpected batch response",
+            ),
+            (
+                "invalid size",
+                lambda oid: oid + b" blob invalid\n",
+                "malformed object size",
+            ),
+            (
+                "truncated payload",
+                lambda oid: oid + b" blob 2\nx",
+                "truncated batch response",
+            ),
+        )
+
+        for case, response, message in cases:
+
+            def malformed_cat_file(
+                command: list[str],
+                *args: Any,
+                make_response: Any = response,
+                **kwargs: Any,
+            ) -> Any:
+                if command[-2:] != ["cat-file", "--batch"]:
+                    return original_run(command, *args, **kwargs)
+                oid = kwargs["input"].split(b"\n", 1)[0]
+                return subprocess.CompletedProcess(
+                    command, 0, stdout=make_response(oid), stderr=b""
+                )
+
+            with (
+                self.subTest(case=case),
+                mock.patch.object(subprocess, "run", side_effect=malformed_cat_file),
+                self.assertRaisesRegex(rev.ReviewEvidenceError, message),
+            ):
+                rev.measure(self.root, self.base, self.head)
 
     def test_an_unresolvable_ref_refuses_before_any_measurement(self) -> None:
         with self.assertRaises(rev.ReviewEvidenceError):

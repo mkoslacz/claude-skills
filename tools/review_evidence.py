@@ -111,9 +111,79 @@ def _blob(root: Path, commit: str, path: str) -> bytes:
     return _git_bytes(root, "show", f"{commit}:{_safe_path(path)}")
 
 
-def _blob_identity(root: Path, commit: str, path: str) -> dict[str, Any]:
-    payload = _blob(root, commit, path)
-    oid = _git_text(root, "rev-parse", f"{commit}:{path}").strip()
+def _tree_entries(root: Path, commit: str) -> dict[str, dict[str, str]]:
+    raw = _git_bytes(root, "ls-tree", "-r", "-z", commit, "--")
+    entries: dict[str, dict[str, str]] = {}
+    for item in raw.split(b"\0"):
+        if not item:
+            continue
+        metadata, separator, raw_path = item.partition(b"\t")
+        fields = metadata.decode("ascii", "strict").split()
+        if not separator or len(fields) != 3:
+            raise ReviewEvidenceError("git ls-tree returned a malformed tree entry")
+        mode, object_type, oid = fields
+        path = _safe_path(raw_path.decode("utf-8", "surrogateescape"))
+        entries[path] = {"mode": mode, "type": object_type, "oid": oid}
+    return entries
+
+
+def _cat_file_batch(root: Path, object_ids: Iterable[str]) -> dict[str, bytes]:
+    ordered = list(dict.fromkeys(object_ids))
+    if not ordered:
+        return {}
+    request = b"".join(f"{oid}\n".encode("ascii") for oid in ordered)
+    result = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "--batch"],
+        input=request,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode:
+        stderr = result.stderr.decode("utf-8", "replace").strip()
+        raise ReviewEvidenceError(
+            f"git cat-file refused with exit {result.returncode}: {stderr}"
+        )
+
+    payloads: dict[str, bytes] = {}
+    offset = 0
+    for oid in ordered:
+        header_end = result.stdout.find(b"\n", offset)
+        if header_end < 0:
+            raise ReviewEvidenceError("git cat-file refused: malformed batch response")
+        header = result.stdout[offset:header_end].split()
+        if len(header) == 2 and header == [oid.encode("ascii"), b"missing"]:
+            raise ReviewEvidenceError(f"git cat-file refused: object {oid} is missing")
+        if len(header) != 3 or header[0] != oid.encode("ascii") or header[1] != b"blob":
+            raise ReviewEvidenceError("git cat-file refused: unexpected batch response")
+        try:
+            size = int(header[2])
+        except ValueError as error:
+            raise ReviewEvidenceError(
+                "git cat-file refused: malformed object size"
+            ) from error
+        start = header_end + 1
+        end = start + size
+        if result.stdout[end : end + 1] != b"\n":
+            raise ReviewEvidenceError("git cat-file refused: truncated batch response")
+        payloads[oid] = result.stdout[start:end]
+        offset = end + 1
+    return payloads
+
+
+def _tree_payload(
+    root: Path,
+    commit: str,
+    path: str,
+    entry: dict[str, str],
+    payloads: Mapping[str, bytes],
+) -> bytes:
+    if entry["type"] == "commit":
+        return _blob(root, commit, path)
+    return payloads[entry["oid"]]
+
+
+def _blob_identity(entry: dict[str, str], payload: bytes) -> dict[str, Any]:
+    oid = entry["oid"]
     return {
         "blob_oid": oid,
         "bytes": len(payload),
@@ -153,10 +223,6 @@ def _changed_paths(root: Path, base: str, head: str) -> list[dict[str, Any]]:
             "base": None,
             "head": None,
         }
-        if kind != "A":
-            row["base"] = _blob_identity(root, base, old)
-        if kind != "D":
-            row["head"] = _blob_identity(root, head, new)
         rows.append(row)
     return rows
 
@@ -314,17 +380,16 @@ def _distribution(metrics: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _tracked_source_metrics(root: Path, head: str) -> list[dict[str, Any]]:
-    raw = _git_bytes(root, "ls-tree", "-r", "-z", "--name-only", head, "--")
+def _tracked_source_metrics(
+    entries: Mapping[str, dict[str, str]], payloads: Mapping[str, bytes]
+) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for item in raw.split(b"\0"):
-        if not item:
+    for path, entry in entries.items():
+        if entry["type"] != "blob":
             continue
-        path = _safe_path(item.decode("utf-8", "surrogateescape"))
         if PurePosixPath(path).suffix.lower() not in SOURCE_SUFFIXES:
             continue
-        metrics = source_metrics(_blob(root, head, path), path)
-        rows.append(metrics)
+        rows.append(source_metrics(payloads[entry["oid"]], path))
     return rows
 
 
@@ -334,7 +399,41 @@ def measure(root: Path, base: str, head: str) -> dict[str, Any]:
     root = root.resolve()
     base_sha = _commit(root, base, label="base")
     head_sha = _commit(root, head, label="head")
+    base_tree = _tree_entries(root, base_sha)
+    head_tree = _tree_entries(root, head_sha)
     changed = _changed_paths(root, base_sha, head_sha)
+    needed_oids = [
+        entry["oid"]
+        for path, entry in head_tree.items()
+        if entry["type"] == "blob"
+        and PurePosixPath(path).suffix.lower() in SOURCE_SUFFIXES
+    ]
+    for row in changed:
+        old_path = row["old_path"]
+        if old_path is not None:
+            entry = base_tree[str(old_path)]
+            if entry["type"] == "blob":
+                needed_oids.append(entry["oid"])
+        path = str(row["path"])
+        if not str(row["status"]).startswith("D"):
+            entry = head_tree[path]
+            if entry["type"] == "blob":
+                needed_oids.append(entry["oid"])
+    blob_payloads = _cat_file_batch(root, needed_oids)
+    for row in changed:
+        old_path = row["old_path"]
+        if old_path is not None:
+            entry = base_tree[str(old_path)]
+            row["base"] = _blob_identity(
+                entry,
+                _tree_payload(root, base_sha, str(old_path), entry, blob_payloads),
+            )
+        if not str(row["status"]).startswith("D"):
+            path = str(row["path"])
+            entry = head_tree[path]
+            row["head"] = _blob_identity(
+                entry, _tree_payload(root, head_sha, path, entry, blob_payloads)
+            )
     sources: list[dict[str, Any]] = []
     for row in changed:
         path = str(row["path"])
@@ -343,12 +442,15 @@ def measure(root: Path, base: str, head: str) -> dict[str, Any]:
             or PurePosixPath(path).suffix.lower() not in SOURCE_SUFFIXES
         ):
             continue
+        entry = head_tree[path]
+        if entry["type"] != "blob":
+            continue
         sources.append(
             {
                 "path": path,
                 "status": row["status"],
                 "head": row["head"],
-                "metrics": source_metrics(_blob(root, head_sha, path), path),
+                "metrics": source_metrics(blob_payloads[entry["oid"]], path),
             }
         )
     return {
@@ -358,7 +460,7 @@ def measure(root: Path, base: str, head: str) -> dict[str, Any]:
         "changed_paths": changed,
         "changed_source": sources,
         "repository_distribution": _distribution(
-            _tracked_source_metrics(root, head_sha)
+            _tracked_source_metrics(head_tree, blob_payloads)
         ),
     }
 
