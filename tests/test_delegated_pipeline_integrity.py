@@ -748,6 +748,18 @@ class StageBriefTests(unittest.TestCase):
             workflow_codex._owned_files_section([]),
         )
 
+    def test_owned_files_section_keeps_the_rule_sentence_exact(self):
+        self.assertEqual(
+            "## Owned files\n"
+            "- `src/a.py`\n"
+            "- `tests/folder with space/test.py`\n\n"
+            "Report any change needed outside these files with its path and reason; "
+            "never make it in this stage.\n",
+            workflow_codex._owned_files_section(
+                ["tests/folder with space/test.py", "src/a.py"]
+            ),
+        )
+
     def test_validate_stages_accepts_the_new_brief_digests(self):
         from tests.test_wave_driver import LAUNCHABLE_GUIDE
         from tools import wave_driver
