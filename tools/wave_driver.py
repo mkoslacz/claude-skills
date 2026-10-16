@@ -1388,11 +1388,17 @@ def prepare(
             "EXECUTOR_CHOICE_REQUIRED: executor settings require the cycle act"
         )
     retries = dict(routing_retries or {})
-    if set(retries) - delegated:
+    native_names = (
+        {agent.plan.name for agent in agents}
+        if native_capabilities is not None
+        else set()
+    )
+    invalid_retry_agents = set(retries) - delegated - native_names
+    if invalid_retry_agents:
         raise WaveDriverError(
             "WAVE_DRIVER_RETRY: --routing-retries names "
-            f"{', '.join(sorted(set(retries) - delegated))}, no delegated Codex agent "
-            "of this wave"
+            f"{', '.join(sorted(invalid_retry_agents))}, no delegated or native Codex "
+            "agent of this wave"
         )
     decided = (
         read_decisions(decisions, text, wave, cards) if decisions is not None else None
@@ -1446,6 +1452,7 @@ def prepare(
     native_pairs: dict[str, tuple[str, str]] = {}
     if native_capabilities is not None:
         from tools import codex_native
+        from tools.delegated_routing import RoutingRefusal, codex_retry
         from tools.launch_preconditions import resolve_codex_pair
 
         native = codex_native.capabilities(native_capabilities, root)
@@ -1456,13 +1463,28 @@ def prepare(
         contract = (toolkit / RUNTIME_CONTRACT_RELATIVE).read_text(encoding="utf-8")
         for agent in agents:
             assert agent.plan.assigned_tier is not None
-            native_pairs[agent.plan.name] = resolve_codex_pair(
+            initial = resolve_codex_pair(
                 agent.plan.assigned_tier,
                 agent.plan.start_profile,
                 native,
                 transport="native",
                 contract=contract,
             )
+            if agent.plan.name in retries:
+                try:
+                    _rung_tier, _rung_profile, retry_model, retry_effort = codex_retry(
+                        tier=agent.plan.assigned_tier,
+                        profile=agent.plan.start_profile,
+                        cards=agent.plan.cards,
+                        retry=retries[agent.plan.name],
+                        catalogue=native,
+                        contract=contract,
+                    )
+                except RoutingRefusal as error:
+                    raise WaveDriverError(str(error)) from error
+                native_pairs[agent.plan.name] = (retry_model, retry_effort)
+            else:
+                native_pairs[agent.plan.name] = initial
 
     inner_redispatch.admit(
         root=root,
@@ -1714,6 +1736,8 @@ def prepare(
                         },
                     }
                 )
+                if agent.plan.name in retries:
+                    call["routing_retry"] = dict(retries[agent.plan.name])
                 call["arguments"]["task_name"] = codex_native.task_name(call)
             if agent.plan.name in delegated:
                 assert model_evidence is not None

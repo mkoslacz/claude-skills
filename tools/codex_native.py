@@ -224,6 +224,23 @@ def binding_records(binding: Mapping[str, Any]) -> list[dict[str, Any]]:
         resolved = resolve_codex_pair(
             entry["assigned_tier"], entry["start_profile"], data, transport="native"
         )
+        retry = call.get("routing_retry")
+        if retry is not None:
+            from tools.delegated_routing import RoutingRefusal, codex_retry
+
+            scope = call.get("writer_dispatch", {}).get("test_scope", {})
+            cards = scope.get("cards", []) if isinstance(scope, Mapping) else []
+            try:
+                *_, retry_model, retry_effort = codex_retry(
+                    tier=entry["assigned_tier"],
+                    profile=entry["start_profile"],
+                    cards=cards,
+                    retry=retry,
+                    catalogue=data,
+                )
+            except RoutingRefusal as error:
+                raise refuse(str(error)) from error
+            resolved = (retry_model, retry_effort)
         if resolved != (
             entry["declared_model"],
             entry["declared_effort"],

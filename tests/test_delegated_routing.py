@@ -678,6 +678,77 @@ class DelegatedRoutingTests(unittest.TestCase):
             "operator pair not honoured: ROUTING_OVERRIDE_INVALID: decision binding changed or missing",
         )
 
+    def test_native_codex_retry_uses_native_capabilities(self) -> None:
+        record = self.root / "failed-native.jsonl"
+        previous = tier.LaunchRecord(
+            path=record,
+            runtime="codex",
+            cards=("IMPL-1",),
+            description="IMPL-1",
+            model="gpt-6-luna",
+            effort="max",
+            issued_at=None,
+        )
+        catalogue = {
+            "schema": "codex-native-capabilities-v1",
+            "models": {
+                "gpt-6-luna": ["max"],
+                "gpt-6.1-sol": ["ultra"],
+                "gpt-6-astra": ["ultra"],
+            },
+        }
+        with patch.object(tier, "read_record", return_value=previous) as read_record:
+            self.assertEqual(
+                (
+                    "standard",
+                    "promoted",
+                    "gpt-6.1-sol",
+                    "ultra",
+                ),
+                codex_retry(
+                    tier="standard",
+                    profile="default",
+                    cards=["IMPL-1"],
+                    retry={"record": str(record), "reason": "targeted failure"},
+                    catalogue=catalogue,
+                ),
+            )
+        read_record.assert_called_once_with(record, "codex")
+
+    def test_native_codex_retry_refuses_an_unavailable_next_rung(self) -> None:
+        record = self.root / "failed-native.jsonl"
+        previous = tier.LaunchRecord(
+            path=record,
+            runtime="codex",
+            cards=("IMPL-1",),
+            description="IMPL-1",
+            model="gpt-6-luna",
+            effort="max",
+            issued_at=None,
+            card_statuses={"IMPL-1": "FAILED"},
+        )
+        catalogue = {
+            "schema": "codex-native-capabilities-v1",
+            "models": {
+                "gpt-6-luna": ["max"],
+                "gpt-6-astra": ["ultra"],
+            },
+        }
+        with (
+            patch.object(tier, "read_record", return_value=previous),
+            self.assertRaisesRegex(
+                RoutingRefusal,
+                "next Codex rung standard/promoted is unavailable on native transport",
+            ),
+        ):
+            codex_retry(
+                tier="standard",
+                profile="default",
+                cards=["IMPL-1"],
+                retry={"record": str(record), "reason": "targeted failure"},
+                catalogue=catalogue,
+            )
+
     def test_codex_retry_accepts_only_failed_or_unreported_subset_cards(self) -> None:
         record = self.root / "failed-batch.jsonl"
         retry = {"record": str(record), "reason": "targeted failure"}

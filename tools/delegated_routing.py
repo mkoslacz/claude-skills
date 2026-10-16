@@ -614,10 +614,18 @@ def codex_retry(
     ):
         raise RoutingRefusal("ROUTING_RETRY_INVALID: failed record and reason required")
 
+    transport = (
+        "native" if catalogue.get("schema") == "codex-native-capabilities-v1" else "cli"
+    )
+
     def pair(rung_tier: str, rung_profile: str) -> tuple[str, str] | None:
         try:
             return resolve_codex_pair(
-                rung_tier, rung_profile, catalogue, contract=contract
+                rung_tier,
+                rung_profile,
+                catalogue,
+                transport=transport,
+                contract=contract,
             )
         except ValueError:
             return None
@@ -635,7 +643,14 @@ def codex_retry(
     ladder = [(t, p) for t in tiers.TIER_WORDS for p in tiers.PROFILE_WORDS]
     for rung in ladder[ladder.index((tier, profile)) + 1 :]:
         following = pair(*rung)
-        if following is not None and following != start:
+        if following is None:
+            if transport == "native":
+                raise RoutingRefusal(
+                    f"ROUTING_RETRY_INVALID: next Codex rung {rung[0]}/{rung[1]} "
+                    "is unavailable on native transport"
+                )
+            continue
+        if following != start:
             return (*rung, *following)
     raise RoutingRefusal(
         f"ROUTING_RETRY_INVALID: {tier}/{profile} is the top Codex rung; its failure stays failed"

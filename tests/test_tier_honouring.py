@@ -1443,6 +1443,68 @@ class NativeBoundRecordTests(unittest.TestCase):
         finally:
             fixture.doCleanups()
 
+    def test_native_retry_is_rederived_from_its_predecessor_and_bound_child(
+        self,
+    ) -> None:
+        from tests.test_codex_native_flow import NativeFlowTests
+
+        fixture = NativeFlowTests(
+            "test_native_retry_prepares_declares_and_binds_the_calibrated_pair"
+        )
+        try:
+            fixture.setUp()
+            fixture.setup_guide(["standard", "standard"], grouped=True)
+            fixture.prepare()
+            predecessor = fixture.calls[0]
+            failed_child = fixture.fake_spawn(
+                predecessor,
+                final_message=(
+                    "CODEX-FINAL-BEGIN\nIMPL-1: FAILED\nIMPL-2: OK\n"
+                    "Terminal state: complete\nCODEX-FINAL-END\n"
+                ),
+            )
+            fixture.bind(predecessor, failed_child)
+            retry = {
+                "record": predecessor["record"],
+                "reason": "targeted native failure",
+            }
+            retries = fixture.directory / "retry.json"
+            retries.write_text(json.dumps({"Agent 1": retry}), encoding="utf-8")
+            fixture.prepare(
+                run="retry",
+                extra=(
+                    "--cards",
+                    "IMPL-1",
+                    "--verification",
+                    "feedback.md",
+                    "--routing-retries",
+                    str(retries),
+                ),
+            )
+            retried = fixture.calls[0]
+            retry_child = fixture.fake_spawn(
+                retried,
+                final_message=(
+                    "CODEX-FINAL-BEGIN\nIMPL-1: OK\nTerminal state: complete\n"
+                    "CODEX-FINAL-END\n"
+                ),
+            )
+            fixture.bind(retried, retry_child)
+
+            declaration = TIER.read_declaration(fixture.declaration)
+            launched = TIER.read_record(Path(retried["record"]), "codex")
+            self.assertEqual({"IMPL-1": "OK"}, launched.card_statuses)
+            self.assertIsNone(
+                TIER._retry_directive(
+                    declaration.agents[0],
+                    declaration,
+                    fixture.guide,
+                    ("IMPL-1",),
+                )
+            )
+        finally:
+            fixture.doCleanups()
+
 
 class PlanReadingTests(TierHonouringFixture):
     def test_a_zero_padded_card_reference_binds_to_the_plans_spelling(self) -> None:

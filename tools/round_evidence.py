@@ -3522,11 +3522,41 @@ def declare(
             resolved = resolve_codex_pair(
                 agent.assigned_tier, agent.start_profile, catalogue, transport="native"
             )
-            if (model, effort) != resolved:
+            if call.get("routing_retry") is not None:
+                from tools.delegated_routing import RoutingRefusal, codex_retry
+
+                scope = call.get("writer_dispatch", {}).get("test_scope", {})
+                retry_cards = (
+                    scope.get("cards", []) if isinstance(scope, Mapping) else []
+                )
+                try:
+                    rung_tier, rung_profile, *retry_pair = codex_retry(
+                        tier=agent.assigned_tier,
+                        profile=agent.start_profile,
+                        cards=retry_cards,
+                        retry=call["routing_retry"],
+                        catalogue=catalogue,
+                        contract=contract_text or read_runtime_contract(),
+                    )
+                except RoutingRefusal as error:
+                    raise RoundEvidenceError(str(error)) from error
+                if (model, effort) != tuple(retry_pair):
+                    raise RoundEvidenceError(
+                        f"ROUTING_RUNG_MISMATCH: native retry pair {model}/{effort} "
+                        f"differs from {rung_tier}/{rung_profile} "
+                        f"({retry_pair[0]}/{retry_pair[1]})"
+                    )
+                routing["routing_retry"] = dict(call["routing_retry"])
+                resolution_reason = (
+                    f"retry: {model}/{effort} from {rung_tier}/{rung_profile} after "
+                    f"a failed {agent.assigned_tier}/{agent.start_profile} launch"
+                )
+            else:
+                resolution_reason = f"resolved native: {model}/{effort} from {agent.assigned_tier}/{agent.start_profile}"
+            if (model, effort) != resolved and call.get("routing_retry") is None:
                 raise RoundEvidenceError(
                     f"NATIVE_PAIR_DISAGREES: {model}/{effort} differs from {resolved}"
                 )
-            resolution_reason = f"resolved native: {model}/{effort} from {agent.assigned_tier}/{agent.start_profile}"
         elif entry.catalogue_probe is not None:
             if effort is None:
                 raise RoundEvidenceError(

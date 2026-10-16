@@ -64,6 +64,10 @@ and parent identity, then run `round_evidence.py bind-native --declaration <tier
 --agent <plan agent> --child-record <rollout>`. The binding re-reads the pre-launch declaration,
 actual parent call and matched tool return, child lineage, native `git.commit_hash` start HEAD,
 accepted model/effort and terminal turn.
+For a calibrated retry, `prepare --routing-retries` records the predecessor path and reason as
+`routing_retry` on the native call and chooses one next calibrated rung. The declaration, bind and
+tier-honouring each re-derive that pair; a retry names exactly the predecessor's failed or
+unreported cards from its readable terminal report. A reported `OK` card is never retried, and the
 top rung has no retry. After a valid bind, the sibling `.meta.json` description is written from the
 admitted `writer_dispatch.test_scope.cards` so tier-honouring can read the cards without a hand-made
 sidecar.

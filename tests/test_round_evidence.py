@@ -2710,6 +2710,56 @@ class RoundEvidenceTests(unittest.TestCase):
             ],
         )
 
+    def test_native_declaration_rederives_the_retry_pair(self) -> None:
+        from tests.test_codex_native_flow import NativeFlowTests
+
+        fixture = NativeFlowTests(
+            "test_native_retry_prepares_declares_and_binds_the_calibrated_pair"
+        )
+        try:
+            fixture.setUp()
+            fixture.setup_guide(["standard", "standard"], grouped=True)
+            fixture.prepare()
+            predecessor = fixture.calls[0]
+            failed_child = fixture.fake_spawn(
+                predecessor,
+                final_message=(
+                    "CODEX-FINAL-BEGIN\nIMPL-1: FAILED\nIMPL-2: OK\n"
+                    "Terminal state: complete\nCODEX-FINAL-END\n"
+                ),
+            )
+            fixture.bind(predecessor, failed_child)
+            retry = {
+                "record": predecessor["record"],
+                "reason": "targeted native failure",
+            }
+            retries = fixture.directory / "retry.json"
+            retries.write_text(json.dumps({"Agent 1": retry}), encoding="utf-8")
+            fixture.prepare(
+                run="retry",
+                extra=(
+                    "--cards",
+                    "IMPL-1",
+                    "--verification",
+                    "feedback.md",
+                    "--routing-retries",
+                    str(retries),
+                ),
+            )
+
+            declared = json.loads(fixture.declaration.read_text(encoding="utf-8"))
+            entry = declared["agents"][0]
+            self.assertEqual(
+                ("gpt-6.1-sol", "ultra", retry),
+                (
+                    entry["declared_model"],
+                    entry["declared_effort"],
+                    entry["routing_retry"],
+                ),
+            )
+        finally:
+            fixture.doCleanups()
+
     def test_later_repair_cannot_hide_an_original_writer_that_never_landed(
         self,
     ) -> None:

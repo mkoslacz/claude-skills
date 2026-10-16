@@ -53,6 +53,7 @@ class NativeFlowTests(unittest.TestCase):
         self.ledger = self.root / "ledger.md"
         self.ledger.write_text("# Ledger\n\n**Cycle plan:** `cycle.md`\n")
         (self.root / "cycle.md").write_text("# Existing cycle\n")
+        (self.root / "feedback.md").write_text("# Retry feedback\n")
         self.native_dir = self.directory / "native"
         self.native_dir.mkdir()
         self.parent = self.native_dir / "parent.jsonl"
@@ -100,18 +101,49 @@ class NativeFlowTests(unittest.TestCase):
         self.transport_calls: list[dict] = []
         self.setup_guide(["economy", "standard", "high"])
 
-    def setup_guide(self, tiers: list[str], profile: str = "default") -> None:
-        self.guide.write_text(
-            f"**Parent cycle:** `cycle.md`\n**Start profile:** {profile}\n\n"
-            + "".join(
+    def setup_guide(
+        self, tiers: list[str], profile: str = "default", *, grouped: bool = False
+    ) -> None:
+        if grouped:
+            self.guide = self.root / "docs" / "impl-guides" / "guide.md"
+            self.guide.parent.mkdir(parents=True, exist_ok=True)
+            cards = "".join(
                 f"### IMPL-{i}: Change {i}\n\n#### Scope\n- Files: `f{i}.py`\n\n"
                 for i in range(1, len(tiers) + 1)
             )
-            + "## Execution plan\n\n### Guide execution wave 1 (parallel)\n"
-            + "".join(
+            wave = (
+                "- **Agent 1 — Workstream W1: change** — "
+                + ", ".join(f"IMPL-{i}" for i in range(1, len(tiers) + 1))
+                + " — files: "
+                + ", ".join(f"`f{i}.py`" for i in range(1, len(tiers) + 1))
+                + f" — complexity: M — reasoning: {tiers[0]}\n"
+            )
+        else:
+            cards = "".join(
+                f"### IMPL-{i}: Change {i}\n\n#### Scope\n- Files: `f{i}.py`\n\n"
+                for i in range(1, len(tiers) + 1)
+            )
+            wave = "".join(
                 f"- **Agent {i} — Workstream W{i}: change** — IMPL-{i} — files: `f{i}.py` — complexity: M — reasoning: {tier}\n"
                 for i, tier in enumerate(tiers, 1)
             )
+        self.guide.write_text(
+            f"**Parent cycle:** `cycle.md`\n**Start profile:** {profile}\n\n"
+            + cards
+            + "## Execution plan\n\n**Internal redispatch limit:** 1\n\n"
+            + "### Guide execution wave 1 (parallel)\n"
+            + wave
+        )
+        feedback = self.root / "feedback.md"
+        guide_ref = self.guide.relative_to(self.root).as_posix()
+        feedback.write_text(
+            f"# Verification\n\n**Source:** `{guide_ref}`, `implementation.md`, `none`\n\n"
+            "## Card verification\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            + "".join(
+                f"| `{guide_ref}#IMPL-{i}` | {'partial' if i == 1 else 'verified'} | exact independent feedback {i} |\n"
+                for i in range(1, len(tiers) + 1)
+            ),
+            encoding="utf-8",
         )
         for i in range(1, len(tiers) + 1):
             (self.root / f"f{i}.py").write_text("old\n")
@@ -134,6 +166,15 @@ class NativeFlowTests(unittest.TestCase):
     def prepare(
         self, expected: int = 0, run: str = "one", extra: tuple[str, ...] = ()
     ) -> dict:
+        budget = json.loads(self.budget.read_text(encoding="utf-8"))
+        budget["dispatch"] = f"native-wave-{run}"
+        if "--routing-retries" in extra:
+            budget.update(
+                feedback="feedback.md",
+                kind="repair",
+                cycle=1,
+            )
+        self.budget.write_text(json.dumps(budget), encoding="utf-8")
         result = self.cli(
             wave_driver.main,
             [
@@ -167,6 +208,7 @@ class NativeFlowTests(unittest.TestCase):
         *,
         change: tuple[str, object] | None = None,
         terminal: bool = True,
+        final_message: str | None = None,
     ) -> Path:
         """Follow the emitted startup contract before simulating a writer's output."""
         self.start_writer(call)
@@ -231,11 +273,14 @@ class NativeFlowTests(unittest.TestCase):
             },
         ]
         if terminal:
+            payload = {"type": "task_complete", "turn_id": f"turn-{number}"}
+            if final_message is not None:
+                payload["last_agent_message"] = final_message
             records.append(
                 {
                     "type": "event_msg",
                     "timestamp": instant(),
-                    "payload": {"type": "task_complete", "turn_id": f"turn-{number}"},
+                    "payload": payload,
                 }
             )
         write_rows(child, records)
@@ -342,6 +387,125 @@ class NativeFlowTests(unittest.TestCase):
         )
 
         self.assertEqual("terminal\n report", codex_native.final_message(child))
+
+    def test_native_binding_refuses_an_unavailable_retry_rung(self) -> None:
+        declaration = self.directory / "tier-resolution.json"
+        record = self.directory / "retry-binding.jsonl"
+        retry = {"record": str(self.directory / "failed.jsonl"), "reason": "failed"}
+        call = {
+            "arguments": {
+                "model": "gpt-6-luna",
+                "reasoning_effort": "max",
+            },
+            "record": str(record),
+            "routing_retry": retry,
+            "writer_dispatch": {"test_scope": {"cards": ["IMPL-1"]}},
+        }
+        declaration.write_text(
+            json.dumps(
+                {
+                    "agents": [
+                        {
+                            "agent": "Agent 1",
+                            "assigned_tier": "standard",
+                            "start_profile": "default",
+                            "declared_model": "gpt-6-luna",
+                            "declared_effort": "max",
+                            "native_call": call,
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        previous = tier_honouring.LaunchRecord(
+            path=Path(retry["record"]),
+            runtime="codex",
+            cards=("IMPL-1",),
+            description="IMPL-1",
+            model="gpt-6-luna",
+            effort="max",
+            issued_at=None,
+            card_statuses={"IMPL-1": "FAILED"},
+        )
+        catalogue = {
+            "schema": "codex-native-capabilities-v1",
+            "models": {
+                "gpt-6-luna": ["max"],
+                "gpt-6-astra": ["ultra"],
+            },
+        }
+
+        with (
+            patch.object(codex_native, "validate_call", return_value=catalogue),
+            patch.object(tier_honouring, "read_record", return_value=previous),
+            self.assertRaisesRegex(ValueError, "next Codex rung standard/promoted"),
+        ):
+            codex_native.binding_records(
+                {"declaration": str(declaration), "agent": "Agent 1"}
+            )
+
+        self.assertFalse(record.exists())
+        self.assertFalse(record.with_suffix(".meta.json").exists())
+
+    def test_native_retry_prepares_declares_and_binds_the_calibrated_pair(self) -> None:
+        from tools import tier_honouring
+
+        self.setup_guide(["standard", "standard"], grouped=True)
+        self.prepare()
+        predecessor = self.calls[0]
+        failed_child = self.fake_spawn(
+            predecessor,
+            final_message=(
+                "CODEX-FINAL-BEGIN\nIMPL-1: FAILED\nIMPL-2: OK\n"
+                "Terminal state: complete\nCODEX-FINAL-END\n"
+            ),
+        )
+        self.bind(predecessor, failed_child)
+        retry = {
+            "record": predecessor["record"],
+            "reason": "targeted native failure",
+        }
+        retry_path = self.directory / "routing-retries.json"
+        retry_path.write_text(json.dumps({"Agent 1": retry}), encoding="utf-8")
+
+        prepared = self.prepare(
+            run="retry",
+            extra=(
+                "--cards",
+                "IMPL-1",
+                "--verification",
+                "feedback.md",
+                "--routing-retries",
+                str(retry_path),
+            ),
+        )
+        retry_call = self.calls[0]
+        self.assertEqual(
+            ("gpt-6.1-sol", "ultra"),
+            (
+                retry_call["arguments"]["model"],
+                retry_call["arguments"]["reasoning_effort"],
+            ),
+        )
+        self.assertEqual(retry, retry_call["routing_retry"])
+        declaration = json.loads(self.declaration.read_text(encoding="utf-8"))
+        self.assertEqual(
+            retry, declaration["agents"][0]["native_call"]["routing_retry"]
+        )
+
+        retry_child = self.fake_spawn(
+            retry_call,
+            final_message=(
+                "CODEX-FINAL-BEGIN\nIMPL-1: OK\nTerminal state: complete\n"
+                "CODEX-FINAL-END\n"
+            ),
+        )
+        self.bind(retry_call, retry_child)
+        launch = tier_honouring.read_record(Path(retry_call["record"]), "codex")
+        self.assertEqual(("IMPL-1",), launch.cards)
+        self.assertEqual({"IMPL-1": "OK"}, launch.card_statuses)
+        self.assertEqual(prepared["tier_resolution"], str(self.declaration))
 
     def test_bind_does_not_leave_the_binding_when_sidecar_creation_refuses(
         self,

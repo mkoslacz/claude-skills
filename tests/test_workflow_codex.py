@@ -1907,8 +1907,8 @@ class WorkflowCodexTests(DelegatedRunFixture):
             self.prepare(run_id="unknown-agent", routing_retries={"Agent 9": retry})
         self.assertEqual(
             str(raised.exception),
-            "WAVE_DRIVER_RETRY: --routing-retries names Agent 9, no delegated Codex "
-            "agent of this wave",
+            "WAVE_DRIVER_RETRY: --routing-retries names Agent 9, no delegated or "
+            "native Codex agent of this wave",
         )
         prepared = self.prepare(routing_retries={"Agent 1": retry})
         self.assertEqual(
