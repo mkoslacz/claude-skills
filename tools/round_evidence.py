@@ -4450,16 +4450,50 @@ def _writer_precedes(
         }
 
     produced = delta(base, head)
+    if not produced:
+        return False
     matches = 0
-    for commit in (
-        git(root, "rev-list", "--ancestry-path", f"{base}..{next_base}")
+    landing_commits = (
+        git(root, "rev-list", "--reverse", "--ancestry-path", f"{base}..{next_base}")
         .decode()
         .splitlines()
-    ):
+    )
+    for commit in landing_commits:
         parents = git(root, "rev-list", "--parents", "-n", "1", commit).decode().split()
         if len(parents) == 2 and delta(parents[1], commit) == produced:
             matches += 1
-    return matches == 1
+    if matches == 1:
+        return True
+
+    writer_commits = (
+        git(root, "rev-list", "--reverse", f"{base}..{head}").decode().splitlines()
+    )
+    if not writer_commits:
+        return False
+    changed_deltas: list[dict[str, tuple[str | None, str | None]]] = []
+    for commit in writer_commits:
+        parents = git(root, "rev-list", "--parents", "-n", "1", commit).decode().split()
+        if len(parents) != 2:
+            return False
+        commit_delta = delta(parents[1], commit)
+        if commit_delta:
+            changed_deltas.append(commit_delta)
+    if not changed_deltas:
+        return False
+
+    landing_indexes: list[int] = []
+    for writer_delta in changed_deltas:
+        exact = []
+        for index, commit in enumerate(landing_commits):
+            parents = (
+                git(root, "rev-list", "--parents", "-n", "1", commit).decode().split()
+            )
+            if len(parents) == 2 and delta(parents[1], commit) == writer_delta:
+                exact.append(index)
+        if len(exact) != 1:
+            return False
+        landing_indexes.append(exact[0])
+    return landing_indexes == sorted(set(landing_indexes))
 
 
 def collection_card_coverage(

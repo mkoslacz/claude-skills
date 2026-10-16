@@ -133,7 +133,10 @@ class RoundEvidenceTests(unittest.TestCase):
         self.git("init", "-q")
         self.git("config", "user.email", "test@example.invalid")
         self.git("config", "user.name", "fixture")
+        self.git("config", "core.filemode", "true")
         (self.root / "base").write_text("base\n")
+        (self.root / "alpha.txt").write_text("alpha base\n")
+        (self.root / "beta.txt").write_text("beta base\n")
         self.base = self.commit("base")
 
     def git(self, *args: str) -> str:
@@ -143,6 +146,224 @@ class RoundEvidenceTests(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", message)
         return self.git("rev-parse", "HEAD")
+
+    def _patch_id(self, parent: str, commit: str) -> str | None:
+        patch = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.root),
+                "diff",
+                "--binary",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-renames",
+                "--unified=0",
+                parent,
+                commit,
+            ],
+            check=True,
+            capture_output=True,
+        ).stdout
+        output = (
+            subprocess.run(
+                ["git", "patch-id", "--stable"],
+                input=patch,
+                check=True,
+                capture_output=True,
+            )
+            .stdout.decode()
+            .splitlines()
+        )
+        return output[0].split()[0] if output else None
+
+    def _writer_history(
+        self, name: str, *, empty_between: bool = False
+    ) -> tuple[str, str, str]:
+        self.git("checkout", "-b", f"writer-{name}", self.base)
+        (self.root / "alpha.txt").write_text(
+            "alpha base\nalpha from writer\n", encoding="utf-8"
+        )
+        first = self.commit("writer one")
+        if empty_between:
+            self.git("commit", "--allow-empty", "-qm", "empty source commit")
+        (self.root / "beta.txt").write_text(
+            "beta base\nbeta from writer\n", encoding="utf-8"
+        )
+        second = self.commit("writer two")
+        return first, second, second
+
+    def _writer_precedes_fixture(self, *, order: str = "forward") -> tuple[dict, dict]:
+        start = self.base
+        self.git("checkout", "-b", "writer", start)
+        (self.root / "first.py").write_text("first = 1\n", encoding="utf-8")
+        first = self.commit("writer first")
+        (self.root / "second.py").write_text("second = 1\n", encoding="utf-8")
+        second = self.commit("writer second")
+
+        self.git("checkout", "-b", "landing", start)
+        (self.root / "other.py").write_text("other = 1\n", encoding="utf-8")
+        self.commit("other writer")
+        if order == "forward":
+            self.git("cherry-pick", first)
+            self.git("cherry-pick", second)
+        else:
+            self.git("cherry-pick", second)
+            self.git("cherry-pick", first)
+        later_base = self.git("rev-parse", "HEAD")
+        return (
+            {"expected_base": start, "final_head": second},
+            {"expected_base": later_base},
+        )
+
+    def test_writer_precedes_accepts_each_verbatim_commit_in_order(self) -> None:
+        first, second, source_head = self._writer_history("ordered", empty_between=True)
+        self.git("checkout", "-b", "landing-ordered", self.base)
+        self.git("cherry-pick", first)
+        self.git("commit", "--allow-empty", "-qm", "empty landing commit")
+        self.git("cherry-pick", second)
+        later_base = self.git("rev-parse", "HEAD")
+
+        self.assertTrue(
+            evidence._writer_precedes(
+                self.root,
+                {"expected_base": self.base, "final_head": source_head},
+                {"expected_base": later_base},
+            )
+        )
+
+    def test_writer_precedes_keeps_the_single_squash_proof(self) -> None:
+        self.git("checkout", "-b", "writer-squash", self.base)
+        (self.root / "first.py").write_text("first = 1\n", encoding="utf-8")
+        self.commit("writer first")
+        (self.root / "second.py").write_text("second = 1\n", encoding="utf-8")
+        writer_head = self.commit("writer second")
+
+        self.git("checkout", "-b", "landing-squash", self.base)
+        self.git("merge", "--squash", "writer-squash")
+        self.git("commit", "-qm", "single squash delivery")
+        later_base = self.git("rev-parse", "HEAD")
+
+        self.assertTrue(
+            evidence._writer_precedes(
+                self.root,
+                {"expected_base": self.base, "final_head": writer_head},
+                {"expected_base": later_base},
+            )
+        )
+
+    def test_writer_precedes_refuses_empty_writer_and_landing_commits(self) -> None:
+        self.git("checkout", "-b", "writer-empty", self.base)
+        self.git("commit", "--allow-empty", "-qm", "empty writer")
+        writer_head = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-b", "landing-empty", self.base)
+        self.git("commit", "--allow-empty", "-qm", "empty landing")
+        later_base = self.git("rev-parse", "HEAD")
+
+        self.assertFalse(
+            evidence._writer_precedes(
+                self.root,
+                {"expected_base": self.base, "final_head": writer_head},
+                {"expected_base": later_base},
+            )
+        )
+
+    def test_writer_precedes_refuses_a_merge_commit_on_the_writer_side(self) -> None:
+        self.git("checkout", "-b", "writer-merge", self.base)
+        (self.root / "writer.py").write_text("writer = 1\n", encoding="utf-8")
+        self.commit("writer side")
+        self.git("checkout", "-b", "writer-merge-side", self.base)
+        (self.root / "merged.py").write_text("merged = 1\n", encoding="utf-8")
+        self.commit("merge side")
+        self.git("checkout", "writer-merge")
+        self.git("merge", "--no-ff", "-m", "merge writer side", "writer-merge-side")
+        writer_head = self.git("rev-parse", "HEAD")
+
+        self.git("checkout", "-b", "landing-merge", self.base)
+        (self.root / "landing.py").write_text("landing = 1\n", encoding="utf-8")
+        later_base = self.commit("landing writer")
+
+        self.assertFalse(
+            evidence._writer_precedes(
+                self.root,
+                {"expected_base": self.base, "final_head": writer_head},
+                {"expected_base": later_base},
+            )
+        )
+
+    def test_writer_precedes_refuses_whitespace_and_mode_edited_picks(self) -> None:
+        first, second, source_head = self._writer_history("whitespace")
+        self.git("checkout", "-b", "landing-whitespace", self.base)
+        self.git("cherry-pick", first)
+        second_parent = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", "--no-commit", second)
+        (self.root / "beta.txt").write_text(
+            "beta base\nbeta from writer \n", encoding="utf-8"
+        )
+        edited = self.commit("whitespace edited writer two")
+        self.assertEqual(
+            self._patch_id(first, second), self._patch_id(second_parent, edited)
+        )
+        self.assertFalse(
+            evidence._writer_precedes(
+                self.root,
+                {"expected_base": self.base, "final_head": source_head},
+                {"expected_base": edited},
+            )
+        )
+
+        first, second, source_head = self._writer_history("mode")
+        self.git("checkout", "-b", "landing-mode", self.base)
+        (self.root / "alpha.txt").chmod(0o755)
+        mode_commit = self.commit("unrelated alpha mode change")
+        self.git("cherry-pick", first)
+        copied_first = self.git("rev-parse", "HEAD")
+        self.assertEqual(
+            self._patch_id(self.base, first),
+            self._patch_id(mode_commit, copied_first),
+        )
+        self.git("cherry-pick", second)
+        later_base = self.git("rev-parse", "HEAD")
+        self.assertFalse(
+            evidence._writer_precedes(
+                self.root,
+                {"expected_base": self.base, "final_head": source_head},
+                {"expected_base": later_base},
+            )
+        )
+
+    def test_writer_precedes_refuses_a_commit_picked_twice(self) -> None:
+        first, second, source_head = self._writer_history("duplicate")
+        self.git("checkout", "-b", "landing-duplicate", self.base)
+        self.git("config", "user.email", "picker@example.invalid")
+        self.git("cherry-pick", first)
+        self.git("revert", "--no-edit", first)
+        self.git("cherry-pick", first)
+        self.git("cherry-pick", second)
+        later_base = self.git("rev-parse", "HEAD")
+
+        self.assertFalse(
+            evidence._writer_precedes(
+                self.root,
+                {"expected_base": self.base, "final_head": source_head},
+                {"expected_base": later_base},
+            )
+        )
+
+    def test_writer_precedes_refuses_picks_out_of_order(self) -> None:
+        first, second, source_head = self._writer_history("reverse")
+        self.git("checkout", "-b", "landing-reverse", self.base)
+        self.git("cherry-pick", second)
+        self.git("cherry-pick", first)
+        later_base = self.git("rev-parse", "HEAD")
+
+        self.assertFalse(
+            evidence._writer_precedes(
+                self.root,
+                {"expected_base": self.base, "final_head": source_head},
+                {"expected_base": later_base},
+            )
+        )
 
     def test_declare_and_collect_admit_a_card_subset_of_a_wave(self) -> None:
         # A dirty repair launches one agent of a wave; the same card ids the phase
@@ -2708,6 +2929,50 @@ class RoundEvidenceTests(unittest.TestCase):
                 ("worker:predecessor", cards),
                 ("worker:retry", ["IMPL-58"]),
             ],
+        )
+
+    def test_collection_card_coverage_accepts_commit_by_commit_delivery(self) -> None:
+        plan = guide(("Agent 1", "IMPL-1", "src/"))
+        self.git("checkout", "-b", "writer-history", self.base)
+        (self.root / "src").mkdir()
+        (self.root / "src/first.py").write_text("first = 1\n", encoding="utf-8")
+        first = self.commit("writer first commit")
+        (self.root / "src/second.py").write_text("second = 1\n", encoding="utf-8")
+        writer_head = self.commit("writer second commit")
+        first_capture = evidence.capture(
+            self.root,
+            self.base,
+            agent="Agent 1",
+            runtime="codex",
+            record=self.native("worker:A"),
+        )
+        first_collection = evidence.generate_round(
+            self.root, plan, 1, [first_capture], writer_head
+        )
+
+        self.git("checkout", "-b", "landing-history", self.base)
+        (self.root / "other.py").write_text("other = 1\n", encoding="utf-8")
+        self.commit("another writer between picks")
+        self.git("cherry-pick", first)
+        self.git("cherry-pick", writer_head)
+        later_base = self.git("rev-parse", "HEAD")
+        (self.root / "src/repair.py").write_text("repair = 1\n", encoding="utf-8")
+        final = self.commit("later same-card writer")
+        repair_capture = evidence.capture(
+            self.root,
+            later_base,
+            agent="Agent 1",
+            runtime="codex",
+            record=self.native("worker:repair"),
+        )
+        repair_collection = evidence.generate_round(
+            self.root, plan, 1, [repair_capture], final
+        )
+
+        evidence.collection_card_coverage(
+            evidence.merge_collections([first_collection, repair_collection]),
+            ["IMPL-1"],
+            root=self.root,
         )
 
     def test_integration_only_collection_and_inter_wave_union_need_every_collection(
