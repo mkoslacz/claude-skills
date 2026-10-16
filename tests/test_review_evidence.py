@@ -370,6 +370,37 @@ class MeasurementTests(FixtureCase):
         ):
             rev.measure(self.root, self.base, self.head)
 
+    def test_measure_keeps_spa_php_comment_shapes_as_changed_code(self) -> None:
+        (self.root / "ecs.php").write_text(
+            "<?php\n"
+            "$paths = [__DIR__ . '/lib/*/'];\n"
+            "return ECSConfig::configure();\n"
+            "->withPaths($paths);\n",
+            encoding="utf-8",
+        )
+        (self.root / "MigrationSchemaParityTest.php").write_text(
+            "foreach (glob($directory . '/*') ?: [] as $path) {\n"
+            "    if (is_file($path)) {\n"
+            "        unlink($path);\n"
+            "    }\n"
+            "}\n"
+            "rmdir($directory);\n"
+            "}\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        head = _commit(self.root, "add SPA comment-shape fixtures")
+
+        sources = {
+            str(row["path"]): row["metrics"]
+            for row in rev.measure(self.root, self.head, head)["changed_source"]
+        }
+        self.assertEqual({"ecs.php", "MigrationSchemaParityTest.php"}, set(sources))
+        for path, code_lines in (("ecs.php", 4), ("MigrationSchemaParityTest.php", 8)):
+            with self.subTest(path=path):
+                self.assertEqual(0, sources[path]["comment_lines"])
+                self.assertEqual(code_lines, sources[path]["code_lines"])
+
     def test_measure_process_count_is_independent_of_tracked_source_count(self) -> None:
         def process_count(source_count: int) -> int:
             with tempfile.TemporaryDirectory(prefix="review-evidence-count-") as tmp:
@@ -584,6 +615,82 @@ class SourceMetricTests(unittest.TestCase):
         self.assertEqual(
             {"lines": 3, "start": 2, "end": 4}, metrics["longest_comment_block"]
         )
+
+    def test_c_family_quoted_globs_do_not_open_comments(self) -> None:
+        payload = (
+            b"const single = '/lib/*/';\n"
+            b'const double = "/lib/*/";\n'
+            b"const backtick = `/lib/*/`;\n"
+            b"const tail = 1;\n"
+        )
+        metrics = rev.source_metrics(payload, "paths.js")
+        self.assertEqual(0, metrics["comment_lines"])
+        self.assertEqual(4, metrics["code_lines"])
+        self.assertEqual(
+            {"lines": 0, "start": None, "end": None},
+            metrics["longest_comment_block"],
+        )
+
+    def test_escaped_quote_keeps_markers_in_string_and_counts_real_block(self) -> None:
+        payload = (
+            b'const text = "escaped \\" // still a string /* still a string */";\n'
+            b'const path = "/lib/*/"; /* real block\n'
+            b" * continuation\n"
+            b" */\n"
+            b"const tail = 1;\n"
+        )
+        metrics = rev.source_metrics(payload, "paths.cpp")
+        self.assertEqual(3, metrics["comment_lines"])
+        self.assertEqual(2, metrics["code_lines"])
+        self.assertEqual(
+            {"lines": 3, "start": 2, "end": 4}, metrics["longest_comment_block"]
+        )
+
+    def test_multiline_backtick_string_holds_block_markers_as_code(self) -> None:
+        payload = (
+            b"const pattern = `\n"
+            b"\n"
+            b"/* not a comment */\n"
+            b"still a string\n"
+            b"`;\n"
+            b"const tail = 1;\n"
+        )
+        metrics = rev.source_metrics(payload, "template.js")
+        self.assertEqual(0, metrics["comment_lines"])
+        self.assertEqual(5, metrics["code_lines"])
+
+    def test_php_hash_inside_string_is_code_and_attributes_stay_code(self) -> None:
+        payload = (
+            b"<?php\n"
+            b'$text = "# not a comment";\n'
+            b"#[Route('/items/*')]\n"
+            b"# real comment\n"
+            b"doThing();\n"
+        )
+        metrics = rev.source_metrics(payload, "Example.php")
+        self.assertEqual(1, metrics["comment_lines"])
+        self.assertEqual(4, metrics["code_lines"])
+        self.assertEqual(
+            {"lines": 1, "start": 4, "end": 4}, metrics["longest_comment_block"]
+        )
+
+    def test_spa_glob_and_quoted_block_shapes_remain_executable(self) -> None:
+        ecs_shape = (
+            b"$paths = [__DIR__ . '/lib/*/'];\n"
+            b"$config = new ECSConfig();\n"
+            b"$config->init();\n"
+        )
+        migration_shape = (
+            b"$marker = '/*';\nforeach ($items as $item) {\n    unlink($item);\n}\n"
+        )
+        for payload, path, code_lines in (
+            (ecs_shape, "ecs.php", 3),
+            (migration_shape, "MigrationSchemaParityTest.php", 4),
+        ):
+            with self.subTest(path=path):
+                metrics = rev.source_metrics(payload, path)
+                self.assertEqual(0, metrics["comment_lines"])
+                self.assertEqual(code_lines, metrics["code_lines"])
 
 
 class PhpSourceTests(FixtureCase):

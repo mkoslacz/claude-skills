@@ -280,38 +280,66 @@ def _approximate_metrics(
     ``/* … */`` spans; a leading ``*`` is a continuation only inside a span, and
     a preprocessor ``#`` line is code. PHP adds ``#`` line comments while keeping
     ``#[`` attributes as code.
+
+    C-family/PHP comment markers inside single-, double- or backtick-quoted
+    strings stay code (with backslash escapes and open strings across lines).
+    At SPA head ``612c57f0``, ``ecs.php`` line 8's quoted ``/lib/*/`` led to a
+    recorded 14-line span at lines 11–24 containing the executable ECSConfig
+    chain; ``MigrationSchemaParityTest.php`` line 294's quoted ``/*`` led to an
+    eight-line span at lines 294–301 over the ``removeDirectory`` cleanup loop.
     """
 
     comments: set[int] = set()
     code: set[int] = set()
     inside_block = False
+    quote: str | None = None
     for number, raw in enumerate(payload.decode("utf-8", "replace").splitlines(), 1):
-        line = raw.strip()
-        if not line:
+        if not raw.strip():
             continue
         if hash_comments:
-            is_comment = line.startswith("#")
-        else:
-            php_hash_comment = (
-                php_hash_comments and line.startswith("#") and not line.startswith("#[")
-            )
-            php_attribute = php_hash_comments and line.startswith("#[")
-            is_comment = inside_block or line.startswith(("//", "/*"))
-            if inside_block and line.startswith("*"):
+            is_comment = raw.strip().startswith("#")
+            (comments if is_comment else code).add(number)
+            continue
+
+        is_comment = False
+        index = 0
+        while index < len(raw):
+            if inside_block:
                 is_comment = True
-            if php_hash_comment:
+                if raw.startswith("*/", index):
+                    inside_block = False
+                    index += 2
+                else:
+                    index += 1
+                continue
+            if quote is not None:
+                if raw[index] == "\\":
+                    index += 2
+                    continue
+                if raw[index] == quote:
+                    quote = None
+                index += 1
+                continue
+            if raw[index] in {"'", '"', "`"}:
+                quote = raw[index]
+                index += 1
+                continue
+            if raw.startswith("//", index):
                 is_comment = True
+                break
+            if raw.startswith("/*", index):
+                is_comment = True
+                inside_block = True
+                index += 2
+                continue
             if (
-                not php_hash_comment
-                and not php_attribute
-                and "/*" in line
-                and not line.startswith("//")
-                and not inside_block
+                php_hash_comments
+                and raw[index] == "#"
+                and not raw.startswith("#[", index)
             ):
                 is_comment = True
-                inside_block = "*/" not in line[line.index("/*") + 2 :]
-            elif inside_block and "*/" in line:
-                inside_block = False
+                break
+            index += 1
         if is_comment:
             comments.add(number)
         else:
