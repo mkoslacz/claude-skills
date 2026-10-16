@@ -5,6 +5,86 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.3.0] - 2026-10-15
+
+Evidence: the [delivery speed and quality](docs/audits/operator-findings-20261015-0015-delivery-speed-and-quality.md)
+report (items marked *speed*) and the
+[delivery close and Codex parity](docs/audits/operator-findings-20261015-1428-delivery-close-and-codex-parity.md) report
+(items marked *parity*).
+
+### Added
+- `wave_driver.py launch-outcome` assembles a closing outcome owner's protected launch: with `--ledger` the latest
+  `O(n)` observation must be committed, continuous and empty of target refs before any other step, then capture,
+  collect, merge, launch preconditions, admitted state, preflight, a launch context carrying the `/outcome-review`
+  instruction, task class `outcome measurement`, `invocation_mode: closing` and the strongest judged tier, payload and
+  dispatch calls; `report_preflight` binds `Protected admission` under an outcome report's `## Review moment` (*speed*
+  `OP-05`). It collects once per wave of the verified cards, in wave order, and writes the envelope `authority`
+  `final` (*parity* `OP-12`); with `--runtime codex --codex-catalogue <file>` it writes a protected app-server dispatch
+  through `codex_thread.py --task-class verification` that passes the real protected preflight (*parity* `OP-07`).
+- `close-round --final` takes `--gate-command <argv>`, `--no-context-budget` and `--no-install`: a consumer repository's
+  final close runs its own gate through `gate-run` as step `target-gate`, records context and install as skipped with
+  their reasons, and the handover prints the gate record, its environment file and each reading's output (*speed*
+  `OP-04`).
+- `close-round --final` runs an `integration-lane` step between `clone` and `full-gate`:
+  `concurrent_test_run.integration_modules` selects the cumulative `wave` set, every test module whose AST imports a
+  changed Python file (a deleted module's importers included; a non-Python path, a symlink included, adds none) and the
+  four global readers, runs them in the final clone under the host gate lock, and a lane
+  failure stops the close before the full gate (*parity* `OP-04`).
+- Codex CLI parity: `codex_wave.py close --integration --final --gate-command <argv>` runs a clean clone, the target gate
+  through `gate-run` and the readings of every wave through the closing one (a card subset runs exactly its cards'
+  readings) (*parity* `OP-06`), and a per-run close journal reuses a validated or journaled capture for a reclaimed
+  worktree and resumes a partial cherry-pick only on an exact recorded prefix (*parity* `OP-05`).
+- `collect` lets the integration owner adopt a path a named writer produced outside its agent line when it declares
+  that path with `--integration-path` and a reason; the collection records each adoption under `integration_adoption`
+  with the writer, agent, path and reason, an undeclared path still refuses, and an owner label grants nothing
+  (operator decision D9-A).
+- `workflow_codex.py wait --rounds N` repeats the bounded wait inside one call, and the launcher brief waits
+  `--seconds 50 --rounds 10` in one Bash call (*parity* `OP-10`).
+
+### Changed
+- `launch-verify` writes `reasoning_tier` and `required_reasoning_tier`, the strongest judged tier of the report's
+  attempted cards and never below `standard/promoted`, into both the preflight and the launch envelope (*speed*
+  `OP-06`).
+- `launch-verify` and `launch-outcome` build their inventory, launch context and dispatch call through one
+  `build_protected_launch_bundle`, share the Workflow `agent()` launch-call entry, and bind and write the dispatch call
+  through one step (*parity* `OP-01`).
+- The delegated pipeline reads each card's `OK` or `FAILED` status and the terminal state from the executor's own
+  output, in the forms executors write (a list marker, bold markers, a colon or a dash, a one-line summary, a single
+  workstream header's terminal state): an executor-declared failed card or `blocked` state starts the fix stage
+  whatever the integrator returns, and close refuses an executor-failed card without a `Fixed-by` commit (*speed*
+  `OP-08`). One `Fixed-by` commit credits every executor-failed card whose integration rows name it (*parity*
+  `OP-08`).
+- Integrator and fix briefs require `cd <worktree> && ` before every shell command, `--root <worktree>` on any commit
+  route and a toplevel check before each commit (*speed* `OP-10`), list the agent's owned files and say that a change
+  outside them is reported (*parity* `OP-09`).
+- `close-round` reports `partial` while a delegated workstream stays refused, lists each refused workstream with its
+  cards and reason in the handover, and marks a rerun that replaces a complete admission (*parity* `OP-02`, the speed
+  round's verification `IV-02`).
+- The protected Codex verifier admission derives the attempted cards' judged tier and refuses a missing
+  (`PROTECTED_REASONING_TIER_REQUIRED`) or mismatched (`PROTECTED_REASONING_TIER_MISMATCH`) tier before any thread
+  exists (*parity* `OP-11`).
+
+### Fixed
+- `close-round`'s readings step reads both reading forms the card template admits, longer code spans and proxy tails,
+  and records a manual observation without running it (*speed* `OP-01`); it runs command readings through
+  `/bin/sh -c` from the final clone root (*parity* `OP-03`, the speed round's verification `IV-01`).
+- `prepare --decisions` keys are read in card identity (`IMPL-09` is `IMPL-9`), and two keys naming one card refuse
+  (*speed* `OP-02`).
+- A refused collection leaves no `collect.json` or step artifact behind; artifacts publish atomically after success
+  (*speed* `OP-03`).
+- `round_close.py resume` at a clean verification names the owed closing outcome and its `launch-outcome` route
+  (*speed* `OP-07`).
+- Integration-table rows read a backslash-escaped pipe as a literal pipe and refuse a wrong cell count by name instead
+  of dropping the row (*speed* `OP-09`).
+- Outcome review's Step 6 matches padded and unpadded card IDs (*speed* `OP-11`), and the staged proxy reader reads a
+  consumer's source report from the bound target (*speed* `OP-12`).
+- Two tests pin the final handover's printed `--integration-base` (16.2.0's `IV-01`).
+
+### Migration
+- Close a delegated run prepared before 16.3.0 with the toolkit that prepared it: its integrator and fix briefs differ
+  (`DELEGATED_RESUME_ROUTE` on `resume`), and 16.3.0's close admission requires every declared card's status in the
+  executor's output.
+
 ## [16.2.0] - 2026-10-14
 
 Evidence for every item: the [consumer delivery gaps](docs/audits/operator-findings-20261014-1827-consumer-delivery-gaps.md) report.

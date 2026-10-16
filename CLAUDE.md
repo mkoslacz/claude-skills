@@ -509,7 +509,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.2.0`.
+- Version: `16.3.0`.
 - **Effort calibration** (operator-approved 2026-10-14;
   `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
   The `standard` tier's default rung and a multi-card report signer's effort were lowered;
@@ -530,9 +530,30 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `IV-nn` row ends its Problem cell with `Reach: {class}; trigger: {input}; evidence: {source}`
   (`iv_reach_defects` in `tests/test_falsifiable_card_contract.py`, staged and prospective), and
   `impl-guide` triage proposes `rejected` for a `synthetic` or `none` IV no active card plans. A
-  delegated run prepared before 16.2.0 cannot `resume` after it. Until the next release fixes it,
-  a delegated integrator can commit in whichever checkout its shell resets to, so pass each card
-  a `--decisions` line telling it to commit only in its own worktree.
+  delegated run prepared before 16.2.0 cannot `resume` after it.
+- **Delivery speed and quality** (16.3.0;
+  `docs/audits/operator-findings-20261015-0015-delivery-speed-and-quality.md` and its guide).
+  `wave_driver.py launch-outcome` assembles a closing outcome owner's protected launch after
+  the committed `O(n)` observation, and `launch-verify` writes the strongest judged tier into
+  the protected envelope. `close-round --final --gate-command <argv> --no-context-budget
+  --no-install` closes a consumer repository's final wave on its own gate. `collect` lets the
+  integration owner adopt a named writer's declared out-of-ownership path, recorded under
+  `integration_adoption` (operator decision D9-A). The delegated pipeline reads executor
+  statuses from the wrapper's `.out`: an executor-declared failure starts the fix stage and
+  needs a `Fixed-by` commit. Close a delegated run prepared before 16.3.0 with the toolkit
+  that prepared it.
+- **Delivery close and Codex parity** (16.3.0;
+  `docs/audits/operator-findings-20261015-1428-delivery-close-and-codex-parity.md` and its guide).
+  `launch-verify` and `launch-outcome` share `build_protected_launch_bundle`, the Workflow
+  `agent()` launch-call entry and the bound dispatch step; `launch-outcome`
+  collects once per wave of the verified cards, writes `authority: final`, and with
+  `--runtime codex --codex-catalogue <file>` writes a protected app-server outcome dispatch.
+  `close-round` reports `partial` for a partial delegated admission, runs final readings through
+  `/bin/sh -c`, and runs an `integration-lane` of the readers a wave can break before
+  `full-gate`. `codex_wave.py close` keeps a close journal and takes `--final --gate-command`. One
+  `Fixed-by` commit credits every failed card it fixes, writer briefs list the owned files, and a
+  launcher waits `--seconds 50 --rounds 10` per call. A protected Codex verification refuses a
+  missing or mismatched judged tier.
 - **Delivery overhead cuts** (operator-approved 2026-10-13;
   `docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md` and its guide). A Review
   Cycle ends at a clean verification chain plus achieved closing outcomes: `resume_machine`
