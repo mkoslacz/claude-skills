@@ -4045,6 +4045,45 @@ class CloseRoundTests(StubToolkitFixture):
         )
         return code, dict(json.loads(out)) if out else {}, err
 
+    def test_close_round_forwards_both_shared_attribution_flags(self) -> None:
+        code, result, err = self.close_round(
+            "--workspace-mode",
+            "shared",
+            "--shared-serial",
+            "--authoritative-attribution",
+        )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        gate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "worker_terminal_record.py"
+        )
+        self.assertIn("--shared-serial", gate)
+        self.assertIn("--authoritative-attribution", gate)
+
+    def test_close_round_refuses_shared_attribution_flags_without_shared_mode(
+        self,
+    ) -> None:
+        for flag in ("--shared-serial", "--authoritative-attribution"):
+            with self.subTest(flag=flag):
+                self.log.write_text("[]", encoding="utf-8")
+                code, result, err = self.close_round(flag)
+                self.assertEqual(1, code)
+                self.assertEqual("failed", result["status"])
+                self.assertIn(flag, result["steps"][-1]["detail"] + err)
+                self.assertEqual(0, self.called("worker_terminal_record.py"))
+
+    def test_close_round_isolated_mode_carries_neither_shared_flag(self) -> None:
+        code, result, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        gate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "worker_terminal_record.py"
+        )
+        self.assertNotIn("--shared-serial", gate)
+        self.assertNotIn("--authoritative-attribution", gate)
+
     def names(self, result: dict[str, Any]) -> list[str]:
         return [step["step"] for step in result["steps"]]
 
@@ -6702,6 +6741,43 @@ class CloseSinglePassTests(StubToolkitFixture):
         self.assertEqual(
             collect[collect.index("--admitted-head") + 1], result["integration_head"]
         )
+
+    def test_shared_serial_close_forwards_its_attribution_flag(self) -> None:
+        _, result = self.close("--workspace-mode", "shared", "--shared-serial")
+        self.assertEqual("ok", result["status"])
+        gate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "worker_terminal_record.py"
+        )
+        self.assertIn("--shared-serial", gate)
+        self.assertNotIn("--authoritative-attribution", gate)
+
+    def test_authoritative_attribution_close_forwards_its_flag(self) -> None:
+        _, result = self.close(
+            "--workspace-mode", "shared", "--authoritative-attribution"
+        )
+        self.assertEqual("ok", result["status"])
+        gate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "worker_terminal_record.py"
+        )
+        self.assertIn("--authoritative-attribution", gate)
+        self.assertNotIn("--shared-serial", gate)
+
+    def test_close_refuses_either_attribution_flag_without_shared_mode(self) -> None:
+        for flag in ("--shared-serial", "--authoritative-attribution"):
+            with self.subTest(flag=flag):
+                code, _, err = self.close_without_defaults(flag)
+                self.assertEqual(2, code)
+                self.assertIn(flag, err)
+                self.assertFalse(
+                    any(
+                        call["tool"] == "worker_terminal_record.py"
+                        for call in self.calls()
+                    )
+                )
 
     def test_the_gate_reads_the_manifest_and_terminal_records_close_collected(
         self,

@@ -2593,6 +2593,8 @@ class CloseInputs:
     message_file: Path | None = None
     captures: tuple[Path, ...] = ()
     workspace_mode: str = "isolated"
+    shared_serial: bool = False
+    authoritative_attribution: bool = False
     records: Path | None = None
     next_wave: int | None = None
     final: bool = False
@@ -2713,6 +2715,21 @@ def close(
     toolkit: Path = TOOLKIT_ROOT,
 ) -> dict[str, Any]:
     """Integrate, re-test the integrated head, collect it, and close the wave."""
+
+    invalid_shared_flags = [
+        flag
+        for enabled, flag in (
+            (inputs.shared_serial, "--shared-serial"),
+            (inputs.authoritative_attribution, "--authoritative-attribution"),
+        )
+        if enabled
+    ]
+    if invalid_shared_flags and inputs.workspace_mode != "shared":
+        raise WaveDriverError(
+            "WAVE_DRIVER_CLOSE: "
+            + ", ".join(invalid_shared_flags)
+            + " requires --workspace-mode shared"
+        )
 
     try:
         skips = parse_skip_declarations(
@@ -3134,6 +3151,12 @@ def close(
                     inputs.workspace_mode,
                     "--root",
                     str(root),
+                    *(["--shared-serial"] if inputs.shared_serial else []),
+                    *(
+                        ["--authoritative-attribution"]
+                        if inputs.authoritative_attribution
+                        else []
+                    ),
                 )
         elif name == "honouring":
             honourings = []
@@ -6434,6 +6457,8 @@ def _add_close_options(closing: argparse.ArgumentParser) -> None:
     closing.add_argument(
         "--workspace-mode", choices=("isolated", "shared"), default="isolated"
     )
+    closing.add_argument("--shared-serial", action="store_true")
+    closing.add_argument("--authoritative-attribution", action="store_true")
     closing.add_argument(
         "--records", type=Path, help="the launcher's records directory"
     )
@@ -6697,6 +6722,8 @@ def main(
             message_file=args.message_file,
             captures=tuple(Path(capture) for capture in args.captures),
             workspace_mode=args.workspace_mode,
+            shared_serial=args.shared_serial,
+            authoritative_attribution=args.authoritative_attribution,
             records=args.records,
             next_wave=args.next_wave,
             final=args.final,
