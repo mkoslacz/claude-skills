@@ -1158,6 +1158,398 @@ class PhpUnitProbeTests(unittest.TestCase):
         )
 
 
+class DeclaredScriptProbeTests(unittest.TestCase):
+    def probe(self, **overrides: object) -> probe_runner.Probe:
+        values: dict[str, object] = {
+            "probe_id": "P-SCENARIO",
+            "target_path": "target.txt",
+            "payload_old": "VALUE = 1\n",
+            "payload_new": "VALUE = 2\n",
+            "command": "vendor/bin/phpstan analyse --no-progress",
+            "predicted": ("phpstan-analysis",),
+            "scenario_identity": "phpstan-analysis",
+            "scenario_count": 1,
+        }
+        values.update(overrides)
+        return probe_runner.Probe(**values)  # type: ignore[arg-type]
+
+    def test_declared_script_commands_are_limited_to_the_three_supported_forms(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "bash ci/test-mobile-mysql-smoke.sh",
+                ("bash", "ci/test-mobile-mysql-smoke.sh"),
+            ),
+            (
+                "php -d display_errors=stderr ci/phpstan-check.php",
+                ("php", "-d", "display_errors=stderr", "ci/phpstan-check.php"),
+            ),
+            (
+                "php -d display_errors=stderr tests/support/mobile-mysql-concurrency.php 33333",
+                (
+                    "php",
+                    "-d",
+                    "display_errors=stderr",
+                    "tests/support/mobile-mysql-concurrency.php",
+                    "33333",
+                ),
+            ),
+            (
+                "/usr/local/opt/php@8.2/bin/php -d display_errors=stderr tests/support/mobile-mysql-concurrency.php 33333",
+                (
+                    "/usr/local/opt/php@8.2/bin/php",
+                    "-d",
+                    "display_errors=stderr",
+                    "tests/support/mobile-mysql-concurrency.php",
+                    "33333",
+                ),
+            ),
+            (
+                "php -d display_errors=stderr -d memory_limit=2G ./lib/vendor/bin/phpstan analyse -c phpstan-mobile.neon --no-progress",
+                (
+                    "php",
+                    "-d",
+                    "display_errors=stderr",
+                    "-d",
+                    "memory_limit=2G",
+                    "./lib/vendor/bin/phpstan",
+                    "analyse",
+                    "-c",
+                    "phpstan-mobile.neon",
+                    "--no-progress",
+                ),
+            ),
+            (
+                "/usr/local/opt/php@8.2/bin/php -d display_errors=stderr -d memory_limit=2G ./lib/vendor/bin/phpstan analyse -c phpstan-mobile.neon --no-progress",
+                (
+                    "/usr/local/opt/php@8.2/bin/php",
+                    "-d",
+                    "display_errors=stderr",
+                    "-d",
+                    "memory_limit=2G",
+                    "./lib/vendor/bin/phpstan",
+                    "analyse",
+                    "-c",
+                    "phpstan-mobile.neon",
+                    "--no-progress",
+                ),
+            ),
+            (
+                "vendor/bin/phpstan analyse --no-progress",
+                ("vendor/bin/phpstan", "analyse", "--no-progress"),
+            ),
+        )
+        for command, expected in cases:
+            with self.subTest(command=command):
+                refusal, argv = probe_runner.scenario_command_argv(
+                    self.probe(command=command)
+                )
+                self.assertEqual(refusal, "")
+                self.assertEqual(argv, (expected,))
+                self.assertIn(
+                    "command-refused",
+                    probe_runner.command_refusal(command),
+                )
+
+        for command in (
+            "bash",
+            "bash -c 'exit 1'",
+            "bash ci/script.sh --unexpected",
+            "php -r 'exit(1);'",
+            "php -f ci/check.php",
+            "php -c php.ini x.php",
+            "php -d display_errors=stderr -r 'echo 1;'",
+            "php -d invalid ci/script.php",
+            "php /tmp/phpstan analyse",
+            "vendor/bin/phpstan analyse && echo done",
+            "../outside/phpstan analyse",
+            "/tmp/phpstan analyse",
+        ):
+            with self.subTest(refused=command):
+                refusal, argv = probe_runner.scenario_command_argv(
+                    self.probe(command=command)
+                )
+                self.assertIn("command-refused", refusal)
+                self.assertEqual(argv, ())
+
+        undeclared = self.probe(scenario_identity=None, scenario_count=None)
+        refusal, argv = probe_runner.scenario_command_argv(undeclared)
+        self.assertIn("scenario", refusal)
+        self.assertEqual(argv, ())
+
+    def test_php_script_with_arguments_is_still_proven_inside_checkout(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            tempfile.TemporaryDirectory() as outside,
+        ):
+            root = Path(directory)
+            script = root / "tests/support/mobile-mysql-concurrency.php"
+            script.parent.mkdir(parents=True)
+            script.write_text("<?php // fixture\n", encoding="utf-8")
+            commands = (
+                "php -d display_errors=stderr tests/support/mobile-mysql-concurrency.php 33333",
+                "/usr/local/opt/php@8.2/bin/php -d display_errors=stderr tests/support/mobile-mysql-concurrency.php 33333",
+            )
+            for command in commands:
+                probe = self.probe(command=command)
+                _refusal, segments = probe_runner.scenario_command_argv(probe)
+                self.assertEqual(
+                    probe_runner._runtime_command_refusal(segments[0], root, probe),
+                    "",
+                )
+            escaped = Path(outside) / "concurrency.php"
+            escaped.write_text("<?php // outside\n", encoding="utf-8")
+            script.unlink()
+            script.symlink_to(escaped)
+            probe = self.probe(command=commands[0])
+            _refusal, segments = probe_runner.scenario_command_argv(probe)
+            self.assertIn(
+                "script path is symlinked",
+                probe_runner._runtime_command_refusal(segments[0], root, probe),
+            )
+
+    def test_scenario_schema_requires_a_pair_and_a_declared_script(self) -> None:
+        base: dict[str, object] = {
+            "probe_id": "P-SCENARIO",
+            "target_path": "target.txt",
+            "payload_old": "VALUE = 1\n",
+            "payload_new": "VALUE = 2\n",
+            "command": "vendor/bin/phpstan analyse --no-progress",
+            "predicted_reddened_tests": ["phpstan-analysis"],
+        }
+        cases = (
+            ({"scenario_identity": "phpstan-analysis"}, "both scenario_identity"),
+            ({"scenario_count": 1}, "both scenario_identity"),
+            (
+                {"scenario_identity": "phpstan-analysis", "scenario_count": 0},
+                "positive integer",
+            ),
+            (
+                {
+                    "scenario_identity": "phpstan-analysis",
+                    "scenario_count": True,
+                },
+                "positive integer",
+            ),
+            (
+                {
+                    "scenario_identity": "phpstan-analysis",
+                    "scenario_count": 1,
+                    "command": f"{sys.executable} fake_suite.py",
+                },
+                "command-refused",
+            ),
+        )
+        for extra, expected in cases:
+            with self.subTest(extra=extra):
+                payload = {**base, **extra}
+                spec = probe_runner.parse_spec_bytes(
+                    json.dumps({"probes": [payload]}).encode(), "memory.json"
+                )
+                self.assertTrue(spec.errors)
+                self.assertIn(expected, spec.errors[0])
+
+        valid = probe_runner.parse_spec_bytes(
+            json.dumps(
+                {
+                    "probes": [
+                        {
+                            **base,
+                            "scenario_identity": "phpstan-analysis",
+                            "scenario_count": 1,
+                        }
+                    ]
+                }
+            ).encode(),
+            "memory.json",
+        )
+        self.assertEqual(valid.errors, [])
+        self.assertEqual(valid.probes[0].scenario_identity, "phpstan-analysis")
+        self.assertEqual(valid.probes[0].scenario_count, 1)
+
+    def test_script_scenario_result_uses_status_and_declared_count(self) -> None:
+        probe = self.probe(scenario_count=6)
+        self.assertEqual(
+            probe_runner.script_scenario_result(0, probe),
+            (0, 6, ()),
+        )
+        self.assertEqual(
+            probe_runner.script_scenario_result(1, probe),
+            (1, 6, ("phpstan-analysis",)),
+        )
+
+    def test_executable_scenario_result_is_separate_from_test_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target.txt"
+            target.write_text("VALUE = 1\n", encoding="utf-8")
+            executable = root / "vendor/bin/phpstan"
+            executable.parent.mkdir(parents=True)
+            executable.write_text(
+                f"#!{sys.executable}\n"
+                "import pathlib\n"
+                "import sys\n"
+                "value = pathlib.Path('target.txt').read_text()\n"
+                "if 'VALUE = 1' in value:\n"
+                "    print('PHPStan analysed the baseline')\n"
+                "else:\n"
+                "    print('PHPStan rejected the mutation', file=sys.stderr)\n"
+                "sys.exit(0 if 'VALUE = 1' in value else 1)\n",
+                encoding="utf-8",
+            )
+            executable.chmod(0o755)
+
+            result = probe_runner.measure(
+                self.probe(scenario_count=6), root, timeout=TEST_BOUND_SECONDS
+            )
+
+            self.assertEqual(result.verdict, "match", result.reasons)
+            self.assertEqual(result.reddened, ("phpstan-analysis",))
+            self.assertEqual(result.ran, "")
+            self.assertEqual(result.baseline_ran, "")
+            self.assertEqual(result.baseline, ())
+            self.assertEqual(result.baseline_scenario_result, (0, 6, ()))
+            self.assertEqual(result.scenario_result, (1, 6, ("phpstan-analysis",)))
+            payload = probe_runner._result_payload(result)
+            self.assertEqual(
+                payload["baseline_scenario_result"],
+                {"status": 0, "declared_scope_count": 6, "reddened": []},
+            )
+            self.assertEqual(
+                payload["scenario_result"],
+                {
+                    "status": 1,
+                    "declared_scope_count": 6,
+                    "reddened": ["phpstan-analysis"],
+                },
+            )
+            baseline_step = payload["baseline_steps"][0]
+            mutation_step = payload["mutation_steps"][0]
+            self.assertEqual(
+                baseline_step["argv"],
+                ["vendor/bin/phpstan", "analyse", "--no-progress"],
+            )
+            self.assertEqual(baseline_step["exit_status"], 0)
+            self.assertIn("PHPStan analysed", baseline_step["stdout"]["text"])
+            self.assertEqual(baseline_step["stderr"]["text"], "")
+            self.assertEqual(mutation_step["exit_status"], 1)
+            self.assertEqual(mutation_step["stdout"]["text"], "")
+            self.assertIn("PHPStan rejected", mutation_step["stderr"]["text"])
+            self.assertIsNone(
+                probe_runner.reported_test_count("PHPStan finished with exit status 1")
+            )
+
+    def test_declared_script_with_empty_output_is_refused_without_a_result(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "target.txt").write_text("VALUE = 1\n", encoding="utf-8")
+            executable = root / "vendor/bin/phpstan"
+            executable.parent.mkdir(parents=True)
+            executable.write_text(f"#!{sys.executable}\npass\n", encoding="utf-8")
+            executable.chmod(0o755)
+
+            result = probe_runner.measure(self.probe(), root)
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("scenario-output-empty", result.reasons[0])
+            self.assertIsNone(result.baseline_scenario_result)
+            payload = probe_runner._result_payload(result)
+            self.assertEqual(payload["baseline_steps"][0]["exit_status"], 0)
+            self.assertEqual(payload["baseline_steps"][0]["stdout"]["text"], "")
+            self.assertEqual(payload["baseline_steps"][0]["stderr"]["text"], "")
+            self.assertIsNone(payload["scenario_result"])
+
+    def test_adjacent_scenario_probes_measure_both_baselines_and_plan_four_actions(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "target.txt").write_text("VALUE = 1\n", encoding="utf-8")
+            executable = root / "vendor/bin/phpstan"
+            executable.parent.mkdir(parents=True)
+            executable.write_text(
+                f"#!{sys.executable}\n"
+                "import pathlib\n"
+                "import sys\n"
+                "if 'VALUE = 1' in pathlib.Path('target.txt').read_text():\n"
+                "    print('analysis passed')\n"
+                "else:\n"
+                "    print('analysis failed')\n"
+                "    sys.exit(1)\n",
+                encoding="utf-8",
+            )
+            executable.chmod(0o755)
+            probes = [self.probe(probe_id=f"P-SCENARIO-{index}") for index in (1, 2)]
+
+            batch = probe_runner.execute_with_evidence(
+                probe_runner.Spec(probes=probes), root
+            )
+            evidence = batch.as_dict()
+
+            self.assertTrue(batch.ok, evidence)
+            self.assertEqual(
+                [result.baseline_source for result in batch.results],
+                ["measured", "measured"],
+            )
+            self.assertEqual(
+                evidence["pre_run_action_plan"]["planned_total_actions"], 4
+            )
+            self.assertEqual(evidence["counters"]["command_actions"], 4)
+            self.assertEqual(evidence["counters"]["baselines_measured"], 2)
+            self.assertEqual(evidence["counters"]["restorations_verified"], 2)
+
+    def test_scenario_script_symlink_and_signal_are_refusals_without_results(
+        self,
+    ) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            tempfile.TemporaryDirectory() as outside,
+        ):
+            root = Path(directory)
+            (root / "target.txt").write_text("VALUE = 1\n", encoding="utf-8")
+            escaped = Path(outside) / "phpstan"
+            escaped.write_text(f"#!{sys.executable}\nraise SystemExit(0)\n")
+            escaped.chmod(0o755)
+            local = root / "vendor/bin/phpstan"
+            local.parent.mkdir(parents=True)
+            local.symlink_to(escaped)
+            result = probe_runner.measure(self.probe(), root)
+            self.assertEqual(result.verdict, "refused")
+            self.assertIsNone(result.scenario_result)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "target.txt").write_text("VALUE = 1\n", encoding="utf-8")
+            non_executable = root / "vendor/bin/phpstan"
+            non_executable.parent.mkdir(parents=True)
+            non_executable.write_text("not executable\n", encoding="utf-8")
+            result = probe_runner.measure(self.probe(), root)
+            self.assertEqual(result.verdict, "refused")
+            self.assertIn("not executable", result.reasons[0])
+            self.assertIsNone(result.scenario_result)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target.txt"
+            target.write_text("VALUE = 1\n", encoding="utf-8")
+            executable = root / "vendor/bin/phpstan"
+            executable.parent.mkdir(parents=True)
+            executable.write_text(
+                f"#!{sys.executable}\n"
+                "import os\n"
+                "import signal\n"
+                "os.kill(os.getpid(), signal.SIGTERM)\n",
+                encoding="utf-8",
+            )
+            executable.chmod(0o755)
+            result = probe_runner.measure(self.probe(), root)
+            self.assertEqual(result.verdict, "refused")
+            self.assertIsNone(result.scenario_result)
+
+
 class ExecutionTests(unittest.TestCase):
     def tree(self, root: Path, target: str = TARGET) -> None:
         (root / "target.txt").write_text(target, encoding="utf-8")

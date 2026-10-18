@@ -87,7 +87,9 @@ before the mutation (`baseline-uncollected:`) or under it
 
 A child ended by a signal is refused (`command-signalled:`). PHPUnit collection
 that contradicts its child exit status is refused
-(`phpunit-status-contradiction:`).
+(`phpunit-status-contradiction:`). A declared script that has no completed
+status is refused as a scenario (`scenario-uncollected:`), and one that emits
+neither stdout nor stderr is refused as `scenario-output-empty:`.
 
 One more shape cannot be told from a wrong prediction and so is refused rather
 than scored: an **empty** reddened set produced while the effective temporary
@@ -504,6 +506,8 @@ class Probe:
     card: str = ""
     green_control: str = ""
     canonical_predictions: bool = False
+    scenario_identity: str | None = None
+    scenario_count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -583,6 +587,8 @@ class Result:
     baseline: tuple[str, ...] = ()
     ran: str = ""
     baseline_ran: str = ""
+    scenario_result: tuple[int, int, tuple[str, ...]] | None = None
+    baseline_scenario_result: tuple[int, int, tuple[str, ...]] | None = None
     baseline_steps: tuple[_RunStep, ...] = ()
     mutation_steps: tuple[_RunStep, ...] = ()
     # "measured" or "inherited" once this probe reached a baseline at all —
@@ -1104,6 +1110,52 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
                 "entries must be strings"
             )
             continue
+        has_scenario_identity = "scenario_identity" in item
+        has_scenario_count = "scenario_count" in item
+        scenario_identity = item.get("scenario_identity")
+        scenario_count = item.get("scenario_count")
+        if has_scenario_identity != has_scenario_count:
+            spec.errors.append(
+                f"{item['probe_id']}: malformed spec; both scenario_identity and "
+                "scenario_count must be declared together"
+            )
+            continue
+        if has_scenario_identity and (
+            not isinstance(scenario_identity, str) or not scenario_identity.strip()
+        ):
+            spec.errors.append(
+                f"{item['probe_id']}: malformed spec; scenario_identity must be "
+                "a non-empty string"
+            )
+            continue
+        if has_scenario_count and (
+            not isinstance(scenario_count, int)
+            or isinstance(scenario_count, bool)
+            or scenario_count < 1
+        ):
+            spec.errors.append(
+                f"{item['probe_id']}: malformed spec; scenario_count must be a "
+                "positive integer"
+            )
+            continue
+        if has_scenario_identity:
+            scenario_probe = Probe(
+                probe_id=str(item["probe_id"]),
+                target_path=str(item["target_path"]),
+                payload_old=str(item["payload_old"]),
+                payload_new=str(item["payload_new"]),
+                command=str(item["command"]),
+                predicted=tuple(str(name) for name in predicted),
+                scenario_identity=scenario_identity,
+                scenario_count=scenario_count,
+            )
+            scenario_refusal, _ = scenario_command_argv(scenario_probe)
+            if scenario_refusal:
+                spec.errors.append(
+                    f"{item['probe_id']}: malformed scenario command; "
+                    f"{scenario_refusal}"
+                )
+                continue
         if grouped_requested:
             string_fields = (
                 "probe_id",
@@ -1133,6 +1185,8 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
                 card=str(item.get("card", "")),
                 green_control=str(item.get("green_control", "")),
                 canonical_predictions=False,
+                scenario_identity=scenario_identity,
+                scenario_count=scenario_count,
             )
         )
     if grouped_requested and not spec.errors:
@@ -1941,7 +1995,26 @@ def _checkout_script_refusal(argv: tuple[str, ...], root: Path, index: int) -> s
     return ""
 
 
-def _runtime_command_refusal(argv: tuple[str, ...], root: Path) -> str:
+def _runtime_command_refusal(argv: tuple[str, ...], root: Path, probe: Probe) -> str:
+    if probe.scenario_identity is not None:
+        refusal, scenario_segments = scenario_command_argv(probe)
+        if refusal:
+            return refusal
+        scenario_argv = scenario_segments[0]
+        if scenario_argv[0] == "bash" or _runner_name(scenario_argv[0]) == "php":
+            index = 1
+            while index < len(scenario_argv) and scenario_argv[index] == "-d":
+                index += 2
+            return _checkout_script_refusal(scenario_argv, root, index)
+        refusal = _checkout_script_refusal(scenario_argv, root, 0)
+        if refusal:
+            return refusal
+        if not os.access(root / scenario_argv[0], os.X_OK):
+            return (
+                f"command-refused: declared program is not executable in checkout: "
+                f"{scenario_argv[0]}"
+            )
+        return ""
     if _is_phpunit_argv(argv):
         phpunit_index = _phpunit_script_index(argv)
         assert phpunit_index is not None
@@ -1981,9 +2054,67 @@ def command_argv(command: str) -> tuple[str, tuple[tuple[str, ...], ...]]:
     return "", segments
 
 
+def scenario_command_argv(
+    probe: Probe,
+) -> tuple[str, tuple[tuple[str, ...], ...]]:
+    if probe.scenario_identity is None or probe.scenario_count is None:
+        return "command-refused: scenario command needs a declared scenario", ()
+    refusal, segments = _lex_command(probe.command)
+    if refusal:
+        return refusal, ()
+    if len(segments) != 1:
+        return "command-refused: a declared script must be one command", ()
+    argv = segments[0]
+    if argv[0] == "bash":
+        if len(argv) == 2 and _checkout_relative_script_path(argv[1]):
+            return "", (argv,)
+        return (
+            "command-refused: declared bash needs exactly one relative script path",
+            (),
+        )
+    if _runner_name(argv[0]) == "php":
+        index = 1
+        while index < len(argv) and argv[index] == "-d":
+            if index + 1 >= len(argv) or not PHP_INI_SETTING.fullmatch(argv[index + 1]):
+                return (
+                    "command-refused: declared php accepts only -d key=value options",
+                    (),
+                )
+            index += 2
+        if (
+            index == len(argv)
+            or argv[index].startswith("-")
+            or not _checkout_relative_script_path(argv[index])
+        ):
+            return "command-refused: declared php needs a relative script path", ()
+        return "", (argv,)
+    if _checkout_relative_script_path(argv[0]):
+        return "", (argv,)
+    return (
+        "command-refused: declared script program must be relative to the checkout",
+        (),
+    )
+
+
+def script_scenario_result(
+    status: int, probe: Probe
+) -> tuple[int, int, tuple[str, ...]]:
+    """Read a declared scenario outcome without treating its scope as test collection."""
+    if probe.scenario_identity is None or probe.scenario_count is None:
+        raise ValueError("scenario result requires a declared identity and count")
+    reddened = (probe.scenario_identity,) if status != 0 else ()
+    return status, probe.scenario_count, reddened
+
+
 def command_refusal(command: str) -> str:
     """Empty when `command` may be started, the refusal reason otherwise."""
     return command_argv(command)[0]
+
+
+def _probe_command_refusal(probe: Probe) -> str:
+    if probe.scenario_identity is not None or probe.scenario_count is not None:
+        return scenario_command_argv(probe)[0]
+    return command_refusal(probe.command)
 
 
 def validate(probe: Probe, root: Path) -> list[str]:
@@ -2017,7 +2148,7 @@ def validate_probe_content(
     # `--validate-only` too, before a snapshot is taken or a byte is written.
     # This is also the one check the virtual preflight can make about the
     # command — it needs no filesystem, only the spec.
-    inadmissible = command_refusal(probe.command)
+    inadmissible = _probe_command_refusal(probe)
     if inadmissible:
         reasons.append(inadmissible)
     occurrences = content.count(probe.payload_old)
@@ -2038,7 +2169,11 @@ def validate_probe_content(
             "the old rule nor the new one"
         )
     unknown = sorted(
-        name for name in probe.predicted if inventory and not _resolves(name, inventory)
+        name
+        for name in probe.predicted
+        if probe.scenario_identity is None
+        and inventory
+        and not _resolves(name, inventory)
     )
     if unknown:
         reasons.append(
@@ -2047,7 +2182,11 @@ def validate_probe_content(
             "`node:test` title in a file `node --test` collects; the prediction "
             "describes code that has since been revised"
         )
-    if not probe.predicted and not probe.green_control:
+    if (
+        probe.scenario_identity is None
+        and not probe.predicted
+        and not probe.green_control
+    ):
         reasons.append(
             "undeclared-green-prediction: a probe predicting no reddened test must "
             "declare `green_control` and say what staying green demonstrates; "
@@ -2484,6 +2623,7 @@ class _Windowed:
     run: Run | None = None
     baseline: frozenset[str] = frozenset()
     baseline_count: int = 0
+    baseline_scenario_result: tuple[int, int, tuple[str, ...]] | None = None
     baseline_steps: tuple[_RunStep, ...] = ()
     baseline_source: str = ""
     baseline_actions: int = 0
@@ -2526,7 +2666,9 @@ def _reuse_eligible(probe: Probe, carried: _CarriedBaseline | None) -> bool:
     verify (`_carry_forward` below) — either failing re-measures.
     """
     return (
-        carried is not None
+        probe.scenario_identity is None
+        and probe.scenario_count is None
+        and carried is not None
         and carried.command == probe.command
         and carried.target_path == probe.target_path
     )
@@ -2547,7 +2689,7 @@ def _carry_forward(probe: Probe, result: Result) -> _CarriedBaseline | None:
     write, `restore-failed` itself — hands nothing on, and the probe after it
     re-measures from scratch.
     """
-    if not result.restore_verified:
+    if not result.restore_verified or probe.scenario_identity is not None:
         return None
     return _CarriedBaseline(
         command=probe.command,
@@ -2584,7 +2726,7 @@ def measure(
     outside = containment_refusal(target, root)
     if outside:
         return Result(probe.probe_id, "refused", (outside,))
-    inadmissible = command_refusal(probe.command)
+    inadmissible = _probe_command_refusal(probe)
     if inadmissible:
         return Result(probe.probe_id, "refused", (inadmissible,))
     snapshot = target.read_bytes()
@@ -2659,6 +2801,7 @@ def measure(
         run,
         baseline,
         baseline_count,
+        windowed.baseline_scenario_result,
         baseline_source,
         windowed.baseline_actions,
         windowed.mutation_actions,
@@ -2695,6 +2838,7 @@ def _inside_the_window(
     # is the one case where even an unmutated run can leave the tree changed.
     # When `reusable`, that run never happens for this probe at all.
     baseline_count: int
+    baseline_scenario_result: tuple[int, int, tuple[str, ...]] | None = None
     if reusable:
         assert carried is not None  # `_reuse_eligible` just confirmed this
         baseline_count = carried.count
@@ -2704,7 +2848,7 @@ def _inside_the_window(
         baseline_actions = 0
         baseline_duration_seconds = 0.0
     else:
-        baseline_run = _run(probe.command, root, timeout, window)
+        baseline_run = _run(probe.command, root, timeout, window, probe)
         baseline_steps = baseline_run.steps
         baseline_actions = 1
         baseline_duration_seconds = baseline_run.duration_seconds
@@ -2716,22 +2860,37 @@ def _inside_the_window(
                 baseline_duration_seconds=baseline_duration_seconds,
                 baseline_steps=baseline_steps,
             )
-        uncollected = uncollected_reason(baseline_run)
-        if uncollected:
-            return _Windowed(
-                refusal=(
-                    f"baseline-uncollected: {uncollected}, so this command cannot "
-                    "ground a set difference"
-                ),
-                clean_tail=f"; {probe.target_path} carries no probe mutation",
-                baseline_actions=baseline_actions,
-                baseline_duration_seconds=baseline_duration_seconds,
-                baseline_steps=baseline_steps,
+        if probe.scenario_identity is not None:
+            if baseline_run.returncode is None:
+                return _Windowed(
+                    refusal="baseline-uncollected: declared script has no exit status",
+                    clean_tail=f"; {probe.target_path} carries no probe mutation",
+                    baseline_actions=baseline_actions,
+                    baseline_duration_seconds=baseline_duration_seconds,
+                    baseline_steps=baseline_steps,
+                )
+            baseline_scenario_result = script_scenario_result(
+                baseline_run.returncode, probe
             )
-        measured_count = reported_test_count(baseline_run)
-        assert measured_count is not None
-        baseline_count = measured_count
-        baseline = _probe_failures(probe, baseline_run.output)
+            baseline_count = baseline_scenario_result[1]
+            baseline = set(baseline_scenario_result[2])
+        else:
+            uncollected = uncollected_reason(baseline_run)
+            if uncollected:
+                return _Windowed(
+                    refusal=(
+                        f"baseline-uncollected: {uncollected}, so this command cannot "
+                        "ground a set difference"
+                    ),
+                    clean_tail=f"; {probe.target_path} carries no probe mutation",
+                    baseline_actions=baseline_actions,
+                    baseline_duration_seconds=baseline_duration_seconds,
+                    baseline_steps=baseline_steps,
+                )
+            measured_count = reported_test_count(baseline_run)
+            assert measured_count is not None
+            baseline_count = measured_count
+            baseline = _probe_failures(probe, baseline_run.output)
         baseline_source = "measured"
     # The replacement is done on bytes, not on decoded text. `validate` reads
     # the target with universal newlines, so on a CRLF file a multi-line
@@ -2776,11 +2935,12 @@ def _inside_the_window(
             baseline_duration_seconds=baseline_duration_seconds,
             baseline_steps=baseline_steps,
         )
-    run = _run(probe.command, root, timeout, window)
+    run = _run(probe.command, root, timeout, window, probe)
     return _Windowed(
         run=run,
         baseline=frozenset(baseline),
         baseline_count=baseline_count,
+        baseline_scenario_result=baseline_scenario_result,
         baseline_steps=baseline_steps,
         baseline_source=baseline_source,
         baseline_actions=baseline_actions,
@@ -2796,6 +2956,7 @@ def _measured(
     run: Run,
     baseline: frozenset[str],
     baseline_count: int,
+    baseline_scenario_result: tuple[int, int, tuple[str, ...]] | None,
     baseline_source: str,
     baseline_actions: int,
     mutation_actions: int,
@@ -2812,7 +2973,8 @@ def _measured(
     turns that into the next probe's option to reuse it; this function only ever
     reports its own truth.
     """
-    baseline_ran_str = str(baseline_count)
+    scenario = probe.scenario_identity is not None
+    baseline_ran_str = "" if scenario else str(baseline_count)
     baseline_tuple = tuple(sorted(baseline))
     if run.error:
         return Result(
@@ -2821,6 +2983,7 @@ def _measured(
             (f"{run.error}; {probe.target_path} was restored byte-for-byte",),
             baseline=baseline_tuple,
             baseline_ran=baseline_ran_str,
+            baseline_scenario_result=baseline_scenario_result,
             baseline_source=baseline_source,
             restore_verified=True,
             baseline_actions=baseline_actions,
@@ -2828,50 +2991,69 @@ def _measured(
             baseline_duration_seconds=baseline_duration_seconds,
             mutation_duration_seconds=mutation_duration_seconds,
         )
-    uncollected = uncollected_reason(run)
-    if uncollected:
-        return Result(
-            probe.probe_id,
-            "refused",
-            (
-                f"probed-uncollected: under the mutation {uncollected}, so the "
-                "difference would name that collapse rather than the assertion; "
-                f"{probe.target_path} was restored byte-for-byte",
-            ),
-            baseline=baseline_tuple,
-            baseline_ran=baseline_ran_str,
-            baseline_source=baseline_source,
-            restore_verified=True,
-            baseline_actions=baseline_actions,
-            mutation_actions=mutation_actions,
-            baseline_duration_seconds=baseline_duration_seconds,
-            mutation_duration_seconds=mutation_duration_seconds,
-        )
-    probed_count = reported_test_count(run)
-    assert probed_count is not None
-    if probed_count < baseline_count:
-        return Result(
-            probe.probe_id,
-            "refused",
-            (
-                f"collection-shrunk: the mutation collected {probed_count} tests "
-                f"where the baseline collected {baseline_count}, so a set "
-                "difference taken now would be grounded on a suite the mutation "
-                "shrank rather than on the assertion — the loss can hide the very "
-                "failure the probe exists to surface; "
-                f"{probe.target_path} was restored byte-for-byte",
-            ),
-            ran=ran_count(run),
-            baseline_ran=baseline_ran_str,
-            baseline=baseline_tuple,
-            baseline_source=baseline_source,
-            restore_verified=True,
-            baseline_actions=baseline_actions,
-            mutation_actions=mutation_actions,
-            baseline_duration_seconds=baseline_duration_seconds,
-            mutation_duration_seconds=mutation_duration_seconds,
-        )
-    probed = _probe_failures(probe, run.output)
+    scenario_result: tuple[int, int, tuple[str, ...]] | None = None
+    if scenario:
+        if run.returncode is None:
+            return Result(
+                probe.probe_id,
+                "refused",
+                ("scenario-uncollected: declared script has no exit status",),
+                baseline=baseline_tuple,
+                baseline_scenario_result=baseline_scenario_result,
+                baseline_source=baseline_source,
+                restore_verified=True,
+                baseline_actions=baseline_actions,
+                mutation_actions=mutation_actions,
+                baseline_duration_seconds=baseline_duration_seconds,
+                mutation_duration_seconds=mutation_duration_seconds,
+            )
+        scenario_result = script_scenario_result(run.returncode, probe)
+        probed = set(scenario_result[2])
+    else:
+        uncollected = uncollected_reason(run)
+        if uncollected:
+            return Result(
+                probe.probe_id,
+                "refused",
+                (
+                    f"probed-uncollected: under the mutation {uncollected}, so the "
+                    "difference would name that collapse rather than the assertion; "
+                    f"{probe.target_path} was restored byte-for-byte",
+                ),
+                baseline=baseline_tuple,
+                baseline_ran=baseline_ran_str,
+                baseline_source=baseline_source,
+                restore_verified=True,
+                baseline_actions=baseline_actions,
+                mutation_actions=mutation_actions,
+                baseline_duration_seconds=baseline_duration_seconds,
+                mutation_duration_seconds=mutation_duration_seconds,
+            )
+        probed_count = reported_test_count(run)
+        assert probed_count is not None
+        if probed_count < baseline_count:
+            return Result(
+                probe.probe_id,
+                "refused",
+                (
+                    f"collection-shrunk: the mutation collected {probed_count} tests "
+                    f"where the baseline collected {baseline_count}, so a set "
+                    "difference taken now would be grounded on a suite the mutation "
+                    "shrank rather than on the assertion — the loss can hide the very "
+                    "failure the probe exists to surface; "
+                    f"{probe.target_path} was restored byte-for-byte",
+                ),
+                ran=ran_count(run),
+                baseline_ran=baseline_ran_str,
+                baseline=baseline_tuple,
+                baseline_source=baseline_source,
+                restore_verified=True,
+                baseline_actions=baseline_actions,
+                mutation_actions=mutation_actions,
+                baseline_duration_seconds=baseline_duration_seconds,
+                mutation_duration_seconds=mutation_duration_seconds,
+            )
+        probed = _probe_failures(probe, run.output)
     reddened = tuple(sorted(probed - baseline))
     healed = tuple(sorted(baseline - probed))
     predicted = (
@@ -2883,7 +3065,7 @@ def _measured(
     # `IV-04`: an empty difference measured with the temporary root inside the
     # probe root is unobservability, not a reading. Only the empty case is
     # touched — anything that reddened was plainly observable.
-    contained = temp_root_containment(root) if not reddened else ""
+    contained = temp_root_containment(root) if not reddened and not scenario else ""
     caveat = ""
     if predicted:
         if contained:
@@ -2895,6 +3077,8 @@ def _measured(
                 healed=healed,
                 baseline=baseline_tuple,
                 baseline_ran=baseline_ran_str,
+                scenario_result=scenario_result,
+                baseline_scenario_result=baseline_scenario_result,
                 baseline_source=baseline_source,
                 restore_verified=True,
                 baseline_actions=baseline_actions,
@@ -2926,8 +3110,10 @@ def _measured(
         reddened=reddened,
         healed=healed,
         baseline=baseline_tuple,
-        ran=ran_count(run),
+        ran="" if scenario else ran_count(run),
         baseline_ran=baseline_ran_str,
+        scenario_result=scenario_result,
+        baseline_scenario_result=baseline_scenario_result,
         baseline_source=baseline_source,
         restore_verified=True,
         baseline_actions=baseline_actions,
@@ -2942,6 +3128,7 @@ def _run(
     root: Path,
     timeout: float = COMMAND_TIMEOUT_SECONDS,
     window: _MutationWindow | None = None,
+    probe: Probe | None = None,
 ) -> Run:
     """Run one probe command under a bound, reporting failure rather than raising.
 
@@ -2965,7 +3152,10 @@ def _run(
     matters. Their outputs are concatenated: `reported_test_count` already sums
     the `Ran N tests` lines of a chained command.
     """
-    refusal, segments = command_argv(command)
+    if probe is not None and probe.scenario_identity is not None:
+        refusal, segments = scenario_command_argv(probe)
+    else:
+        refusal, segments = command_argv(command)
     if refusal:
         return Run("", refusal)
     started = time.monotonic()
@@ -2977,9 +3167,10 @@ def _run(
     deadline = time.monotonic() + timeout
     outputs: list[str] = []
     for argv in segments:
-        refusal = _runtime_command_refusal(argv, root)
-        if refusal:
-            return finished("\n".join(outputs), refusal)
+        if probe is not None:
+            refusal = _runtime_command_refusal(argv, root, probe)
+            if refusal:
+                return finished("\n".join(outputs), refusal)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return finished(
@@ -3010,7 +3201,9 @@ def _run(
             stderr_text = stderr.decode("utf-8", errors="replace")
             step_output = f"{stdout_text}\n{stderr_text}"
             outputs.append(step_output)
-            retain_streams = _is_phpunit_argv(argv)
+            retain_streams = _is_phpunit_argv(argv) or (
+                probe is not None and probe.scenario_identity is not None
+            )
             steps.append(
                 _RunStep(
                     argv,
@@ -3034,7 +3227,9 @@ def _run(
         stderr_text = stderr.decode("utf-8", errors="replace")
         step_output = f"{stdout_text}\n{stderr_text}"
         outputs.append(step_output)
-        retain_streams = _is_phpunit_argv(argv)
+        retain_streams = _is_phpunit_argv(argv) or (
+            probe is not None and probe.scenario_identity is not None
+        )
         steps.append(
             _RunStep(
                 argv,
@@ -3049,6 +3244,17 @@ def _run(
                 "\n".join(outputs),
                 f"command-signalled: {argv[0]!r} ended from signal "
                 f"{-returncode}; no measurement was taken",
+            )
+        if (
+            probe is not None
+            and probe.scenario_identity is not None
+            and not stdout
+            and not stderr
+        ):
+            return finished(
+                "\n".join(outputs),
+                f"scenario-output-empty: {argv[0]!r} printed nothing on stdout "
+                "or stderr, so no declared scenario result was collected",
             )
         if _is_phpunit_argv(argv):
             has_ok = bool(PHPUNIT_OK_SUMMARY.search(step_output))
@@ -3295,7 +3501,13 @@ def _legacy_planned_groups(probes: list[Probe]) -> list[EvidenceGroup]:
     groups: list[EvidenceGroup] = []
     for probe in probes:
         current = (probe.command, probe.target_path)
-        baseline_source = "inherited" if current == previous else "measured"
+        baseline_source = (
+            "inherited"
+            if current == previous
+            and probe.scenario_identity is None
+            and probe.scenario_count is None
+            else "measured"
+        )
         if current != previous:
             command_group_number += 1
             command_group_id = f"C{command_group_number}"
@@ -3344,6 +3556,18 @@ def _result_payload(result: Result) -> dict[str, Any]:
             )
         return payload
 
+    def scenario_payload(
+        value: tuple[int, int, tuple[str, ...]] | None,
+    ) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        status, count, reddened = value
+        return {
+            "status": status,
+            "declared_scope_count": count,
+            "reddened": list(reddened),
+        }
+
     return {
         "probe_id": result.probe_id,
         "verdict": result.verdict,
@@ -3354,6 +3578,8 @@ def _result_payload(result: Result) -> dict[str, Any]:
         "baseline": list(result.baseline),
         "ran": result.ran,
         "baseline_ran": result.baseline_ran,
+        "scenario_result": scenario_payload(result.scenario_result),
+        "baseline_scenario_result": scenario_payload(result.baseline_scenario_result),
         "baseline_steps": command_steps_payload(result.baseline_steps),
         "mutation_steps": command_steps_payload(result.mutation_steps),
         "baseline_source": result.baseline_source,

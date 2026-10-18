@@ -5715,6 +5715,35 @@ def _validated_probe_evidence(
         raise ScratchWorkspaceSafetyError(
             "managed probe execution must not accept validate-only result evidence"
         )
+
+    def scenario_reading(value: object) -> bool:
+        return (
+            isinstance(value, dict)
+            and set(value) == {"status", "declared_scope_count", "reddened"}
+            and non_negative_integer(value["status"])
+            and non_negative_integer(value["declared_scope_count"])
+            and value["declared_scope_count"] > 0
+            and isinstance(value["reddened"], list)
+            and all(isinstance(name, str) and name for name in value["reddened"])
+        )
+
+    def collection_evidence(result: dict[str, Any]) -> bool:
+        # A declared script reports one scenario reading beside an empty test count;
+        # every other probe must have collected at least one test in both runs.
+        scenario = result.get("scenario_result")
+        baseline = result.get("baseline_scenario_result")
+        if scenario is None and baseline is None:
+            return (
+                re.fullmatch(r"[1-9][0-9]*", result["ran"]) is not None
+                and re.fullmatch(r"[1-9][0-9]*", result["baseline_ran"]) is not None
+            )
+        return (
+            scenario_reading(scenario)
+            and scenario_reading(baseline)
+            and result["ran"] == ""
+            and result["baseline_ran"] == ""
+        )
+
     if raw["success"] and any(
         result["baseline_source"]
         != planned_group_rows[index]["planned_baseline_source"]
@@ -5725,8 +5754,7 @@ def _validated_probe_evidence(
         or result["actions"]["total"]
         != planned_group_rows[index]["planned_total_actions"]
         or not result["restore_verified"]
-        or re.fullmatch(r"[1-9][0-9]*", result["ran"]) is None
-        or re.fullmatch(r"[1-9][0-9]*", result["baseline_ran"]) is None
+        or not collection_evidence(result)
         for index, result in enumerate(result_rows)
     ):
         raise ScratchWorkspaceSafetyError(

@@ -538,6 +538,87 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         )
         self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
+    def test_declared_script_uses_the_managed_route(self) -> None:
+        script = self.repository / "ci/test-mobile-mysql-smoke.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text(
+            "#!/bin/bash\n"
+            "value=$(<target.py)\n"
+            'case "$value" in *"VALUE = 1"*) echo "PASS baseline"; exit 0 ;; esac\n'
+            'echo "FAIL mutation" >&2\n'
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+        scenario_spec = self.repository / "scenario-probe.json"
+        scenario_spec.write_text(
+            json.dumps(
+                {
+                    "probes": [
+                        {
+                            "probe_id": "PROBE-SMOKE-SCENARIO",
+                            "target_path": "target.py",
+                            "payload_old": "VALUE = 1\n",
+                            "payload_new": "VALUE = 2\n",
+                            "command": "bash ci/test-mobile-mysql-smoke.sh",
+                            "predicted_reddened_tests": ["mobile-mysql-smoke"],
+                            "scenario_identity": "mobile-mysql-smoke",
+                            "scenario_count": 6,
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        self._commit_fixture_change("declared script fixture")
+        before = self._foreign_state(
+            (script, scenario_spec, self.repository / "target.py")
+        )
+
+        scenario_run = self._run_cli(
+            owner="worker:fixture-scenario", specs=(scenario_spec.name,)
+        )
+        self.assertEqual(scenario_run.returncode, 0, scenario_run.stderr)
+        scenario_evidence = json.loads(scenario_run.stdout)
+        scenario_result = scenario_evidence["results"][0]["evidence"]["results"][0]
+        self.assertEqual(scenario_result["verdict"], "match", scenario_result)
+        self.assertEqual(scenario_result["ran"], "")
+        self.assertEqual(scenario_result["baseline_ran"], "")
+        self.assertEqual(
+            scenario_result["baseline_scenario_result"],
+            {"status": 0, "declared_scope_count": 6, "reddened": []},
+        )
+        self.assertEqual(
+            scenario_result["scenario_result"],
+            {
+                "status": 1,
+                "declared_scope_count": 6,
+                "reddened": ["mobile-mysql-smoke"],
+            },
+        )
+        self.assertEqual(
+            scenario_result["baseline_steps"][0]["argv"],
+            ["bash", "ci/test-mobile-mysql-smoke.sh"],
+        )
+        self.assertEqual(scenario_result["baseline_steps"][0]["exit_status"], 0)
+        self.assertEqual(
+            scenario_result["baseline_steps"][0]["stdout"]["text"],
+            "PASS baseline\n",
+        )
+        self.assertEqual(scenario_result["mutation_steps"][0]["exit_status"], 1)
+        self.assertEqual(
+            scenario_result["mutation_steps"][0]["stderr"]["text"],
+            "FAIL mutation\n",
+        )
+        self.assertTrue(scenario_evidence["owner_closeout"]["clean"])
+
+        self.assertEqual(
+            self._foreign_state((script, scenario_spec, self.repository / "target.py")),
+            before,
+        )
+        self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
     @unittest.skipUnless(shutil.which("node"), "Node is required for the foreign probe")
     @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_interrupted_foreign_node_probe_restores_source_and_git_state(self) -> None:
