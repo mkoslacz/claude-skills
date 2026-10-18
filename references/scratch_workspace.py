@@ -6037,7 +6037,9 @@ def _validated_probe_evidence(
                 "probe runner JSON group/result evidence disagrees"
             )
         if has_scenario_reading and not (
-            scenario_reading(scenario)
+            isinstance(scenario, dict)
+            and isinstance(baseline, dict)
+            and scenario_reading(scenario)
             and scenario_reading(baseline)
             and scenario["reddened"]
             == ([] if scenario["status"] == 0 else [scenario_identity])
@@ -6068,7 +6070,7 @@ def _validated_probe_evidence(
             )
         return (
             isinstance(scenario_identity, str)
-            and scenario_identity.strip()
+            and bool(scenario_identity.strip())
             and scenario_reading(scenario)
             and scenario_reading(baseline)
             and result["ran"] == ""
