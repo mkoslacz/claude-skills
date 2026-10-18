@@ -1277,14 +1277,19 @@ def load_spec(path: Path) -> Spec:
 
 
 def method_name(test: str) -> str:
-    """The bare method name of a test id, however the id was written.
+    """The legacy comparison name of a test id, however the id was written.
 
     `unittest` prints `FAIL: test_x (module.Class.test_x)` and a ledger may
-    record either form. Legacy singleton specs retain this last-segment
-    comparison for compatibility; grouped plans use ``failing_test_identities``
-    and compare the complete canonical IDs instead.
+    record either form. PHPUnit separates class and method at the first `::`;
+    retain any data-set suffix as part of the method identity because its value
+    may contain dots or another `::`. Other dotted IDs keep their last segment.
     """
-    return test.rsplit("::", 1)[-1].rsplit(".", 1)[-1].strip()
+    identity, dataset_separator, dataset = test.strip().partition(" with data set ")
+    if "::" in identity:
+        method = identity.split("::", 1)[1]
+    else:
+        method = identity.rsplit(".", 1)[-1]
+    return f"{method}{dataset_separator}{dataset}".strip()
 
 
 def _python_test_names(text: str) -> set[str]:

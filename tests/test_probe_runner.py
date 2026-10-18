@@ -1018,6 +1018,31 @@ class PhpUnitProbeTests(unittest.TestCase):
             },
         )
 
+    def test_legacy_method_name_keeps_phpunit_data_set_identity(self) -> None:
+        price = "Tests\\Unit\\PriceTest::testRounds with data set #0 (1.5)"
+        tax = "Tests\\Unit\\TaxTest::testApplies with data set #3 (2.5)"
+        dotted_argument = "Tests\\Unit\\PriceTest::testRounds with data set #0 (a.b::c)"
+
+        self.assertNotEqual(
+            probe_runner.method_name(price), probe_runner.method_name(tax)
+        )
+        self.assertEqual(
+            probe_runner.method_name(price), "testRounds with data set #0 (1.5)"
+        )
+        self.assertEqual(
+            probe_runner.method_name("testRounds"),
+            probe_runner.method_name("Tests\\Unit\\PriceTest::testRounds"),
+        )
+        self.assertEqual(
+            probe_runner.method_name("testRounds with data set #0 (1.5)"),
+            probe_runner.method_name(price),
+        )
+        self.assertEqual(
+            probe_runner.method_name(dotted_argument),
+            "testRounds with data set #0 (a.b::c)",
+        )
+        self.assertEqual(probe_runner.method_name("tests.test_x.Case.test_y"), "test_y")
+
     def test_phpunit_and_chains_retain_each_summary_and_exit_status(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1588,6 +1613,43 @@ class ExecutionTests(unittest.TestCase):
             self.assertEqual(results[0].reddened, ("test_guard_present",))
             self.assertEqual(results[0].baseline, ("test_known_red",))
             self.assertEqual(results[0].ran, "2")
+
+    def test_legacy_singleton_rejects_a_colliding_phpunit_data_set(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "target.txt").write_text("GUARD\n", encoding="utf-8")
+            phpunit = root / "vendor/bin/phpunit"
+            phpunit.parent.mkdir(parents=True)
+            failure = "1) Tests\\Unit\\TaxTest::testApplies with data set #3 (2.5)"
+            phpunit.write_text(
+                f"#!{sys.executable}\n"
+                "from pathlib import Path\n"
+                "if Path('target.txt').read_text(encoding='utf-8') == 'GUARD\\n':\n"
+                "    print('OK (2 tests, 4 assertions)')\n"
+                "else:\n"
+                "    print('Tests: 2, Assertions: 4, Failures: 1')\n"
+                f"    print({failure!r})\n"
+                "    raise SystemExit(1)\n",
+                encoding="utf-8",
+            )
+            phpunit.chmod(0o755)
+            spec = probe_runner.load_spec(
+                self.spec(
+                    root,
+                    command="vendor/bin/phpunit",
+                    predicted_reddened_tests=[
+                        "Tests\\Unit\\PriceTest::testRounds with data set #0 (1.5)"
+                    ],
+                )
+            )
+
+            results = probe_runner.execute(spec, root)
+
+            self.assertEqual(spec.errors, [])
+            self.assertEqual(results[0].verdict, "mismatch")
+            self.assertEqual(
+                results[0].reddened, ("testApplies with data set #3 (2.5)",)
+            )
 
     def test_a_probe_run_leaves_the_working_tree_byte_identical(self) -> None:
         """Restore is from the pre-run snapshot of the working tree, and verified."""
