@@ -386,6 +386,114 @@ class ProtectedWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertFalse((self.workspace.evidence_dir / "readiness.json").exists())
 
+    def commit_dependency_fixture(self) -> None:
+        """Commit ignore rules and a probe whose test reads an ignored directory."""
+        (self.root / ".gitignore").write_text("deps/\nvendor/\n*.log\nlinked\n")
+        (self.root / "test_dep.py").write_text(
+            "import unittest\nfrom pathlib import Path\nfrom value import VALUE\n"
+            "class Dep(unittest.TestCase):\n"
+            " def test_dep(self):\n"
+            "  self.assertEqual(Path('deps/flag.txt').read_text(), 'present')\n"
+            "  self.assertEqual(VALUE, 1)\n"
+        )
+        (self.root / "probe-deps.json").write_text(
+            json.dumps(
+                {
+                    "probes": [
+                        {
+                            "probe_id": "PROBE-DEPS",
+                            "target_path": "value.py",
+                            "payload_old": "VALUE = 1\n",
+                            "payload_new": "VALUE = 2\n",
+                            "command": f"{sys.executable} -m unittest -v test_dep",
+                            "predicted_reddened_tests": ["test_dep"],
+                        }
+                    ]
+                }
+            )
+        )
+        (self.root / "vendor").mkdir()
+        (self.root / "vendor" / "keep.txt").write_text("tracked\n")
+        self.git("add", ".gitignore", "test_dep.py", "probe-deps.json")
+        self.git("add", "-f", "vendor/keep.txt")
+        self.git("commit", "-qm", "dependency fixture")
+        (self.root / "deps").mkdir()
+        (self.root / "deps" / "flag.txt").write_text("present")
+        self.head = self.git("rev-parse", "HEAD")
+        self.workspace = ProtectedWorkspace(
+            self.root, self.head, self.base / "evidence-deps"
+        )
+
+    def test_dependency_overlays_admit_only_ignored_untracked_directories(
+        self,
+    ) -> None:
+        self.commit_dependency_fixture()
+        (self.root / "build.log").write_text("ignored file\n")
+        (self.root / "linked").symlink_to("deps")
+        (self.root / "loose").mkdir()
+        (self.root / "loose" / "note.txt").write_text("not ignored\n")
+        admitted = self.workspace._dependency_overlays(["deps"])
+        self.assertEqual(admitted, (Path("deps"),))
+        self.assertEqual(self.workspace._dependency_overlays([]), ())
+        for values, message in (
+            (["value.py"], "not a directory"),
+            (["build.log"], "not a directory"),
+            (["linked"], "crosses a symlink"),
+            (["loose"], "not ignored by Git"),
+            # Git does not ignore a directory that holds a tracked path.
+            (["vendor"], "not ignored by Git"),
+            (["missing"], "missing"),
+            (["deps", "deps"], "repeats a path"),
+            ("deps", "path list"),
+        ):
+            with (
+                self.subTest(values=values),
+                self.assertRaisesRegex(ProtectedWorkspaceError, message),
+            ):
+                self.workspace._dependency_overlays(values)
+        for escaping in ("../outside", "/tmp", ".git"):
+            with (
+                self.subTest(escaping=escaping),
+                self.assertRaises(scratch.ScratchWorkspaceSafetyError),
+            ):
+                self.workspace._dependency_overlays([escaping])
+        # The pinned base is read on its own: a path the base tracks is refused
+        # even when the ignore check reports the directory ignored.
+        real_run = subprocess.run
+
+        def ignore_everything(argv, *args, **kwargs):
+            if "check-ignore" in argv:
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return real_run(argv, *args, **kwargs)
+
+        with (
+            mock.patch("tools.protected_workspace.subprocess.run", ignore_everything),
+            self.assertRaisesRegex(ProtectedWorkspaceError, "holds a tracked path"),
+        ):
+            self.workspace._dependency_overlays(["vendor"])
+        schema = DYNAMIC_TOOLS[0]["inputSchema"]["properties"]
+        self.assertEqual(
+            schema["dependency_overlays"],
+            {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
+        )
+
+    @unittest.skipUnless(sys.platform == "darwin", "native boundary is macOS-only")
+    def test_real_managed_probe_receives_an_ignored_dependency_directory(
+        self,
+    ) -> None:
+        self.commit_dependency_fixture()
+        self.workspace.mark_admitted()
+        arguments = {**self.probe(), "specs": ["probe-deps.json"]}
+        without = self.workspace.handle(TOOL_NAME, arguments)
+        self.assertNotEqual(without["exit_code"], 0, without)
+        result = self.workspace.handle(
+            TOOL_NAME, {**arguments, "dependency_overlays": ["deps"]}
+        )
+        self.assertEqual(result["exit_code"], 0, result)
+        self.assertEqual((self.root / "deps" / "flag.txt").read_text(), "present")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertTrue(scratch.audit_workspace(self.root).is_ok(assert_clean=True))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,7 @@ import math
 import os
 from pathlib import Path
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,11 @@ DYNAMIC_TOOLS: list[dict[str, Any]] = [
                     "maximum": 67108864,
                 },
                 "specs": {"type": "array", "items": {"type": "string"}},
+                "dependency_overlays": {
+                    "type": "array",
+                    "uniqueItems": True,
+                    "items": {"type": "string"},
+                },
                 "spec_documents": {
                     "type": "object",
                     "additionalProperties": {"type": "string"},
@@ -107,6 +113,8 @@ Author independent new probes with spec_documents, a mapping from new source-rel
 spec paths to their complete JSON text. Those bytes are validated and materialized only
 inside the managed checkout; existing source paths cannot be replaced. The result retains
 the exact generated spec bytes and their digests alongside native probe evidence.
+A Git-ignored dependency directory the probes need (for example lib/vendor) goes in
+dependency_overlays; it is copied into the managed checkout, never into the source.
 Do not invoke the nested scratch shell route or reconstruct admission receipts.
 Use action audit for the canonical managed-worktree audit. Use action save-report
 with the complete report text to create an exclusive draft outside the source;
@@ -342,6 +350,7 @@ class ProtectedWorkspace:
                 "action",
                 "specs",
                 "spec_documents",
+                "dependency_overlays",
                 "max_live_owners",
                 "max_managed_bytes",
                 "min_free_bytes",
@@ -415,12 +424,15 @@ class ProtectedWorkspace:
             or timeout <= 0
         ):
             raise ProtectedWorkspaceError("probe timeout must be finite and positive")
+        dependencies = self._dependency_overlays(
+            arguments.get("dependency_overlays", [])
+        )
         status, evidence = scratch._run_probes(
             repository=self.root,
             ref=self.expected_base,
             owner=self.owner,
             specs=specs,
-            overlays=(),
+            overlays=dependencies,
             limits=limits,
             child_timeout=timeout,
             generated_specs={
@@ -434,6 +446,81 @@ class ProtectedWorkspace:
             json.dumps(evidence, indent=2) + "\n",
         )
         return {"exit_code": status, "evidence": evidence, **saved}
+
+    def _dependency_overlays(self, values: Any) -> tuple[Path, ...]:
+        """Admit only Git-ignored, untracked directories as dependency overlays.
+
+        Verification reads exact committed source, so a dependency overlay may
+        carry nothing the pinned base tracks: each entry is a source-relative
+        directory reached without a symlink, Git ignores it, and the base tracks
+        no path under it. The managed helper copies it into the managed checkout
+        as a directory tree; nothing is written to the source.
+        """
+        if not isinstance(values, list) or not all(
+            isinstance(value, str) for value in values
+        ):
+            raise ProtectedWorkspaceError("dependency_overlays must be a path list")
+        if len(set(values)) != len(values):
+            raise ProtectedWorkspaceError("dependency_overlays repeats a path")
+        admitted: list[Path] = []
+        for value in values:
+            relative = scratch._safe_relative_path(value)
+            current = self.root
+            info: os.stat_result | None = None
+            for part in relative.parts:
+                current = current / part
+                try:
+                    info = current.lstat()
+                except OSError as error:
+                    raise ProtectedWorkspaceError(
+                        f"dependency overlay is missing: {value}"
+                    ) from error
+                if stat.S_ISLNK(info.st_mode):
+                    raise ProtectedWorkspaceError(
+                        f"dependency overlay crosses a symlink: {value}"
+                    )
+            if info is None or not stat.S_ISDIR(info.st_mode):
+                raise ProtectedWorkspaceError(
+                    f"dependency overlay is not a directory: {value}"
+                )
+            # check-ignore takes literal paths after `--`; it rejects
+            # --literal-pathspecs, which only the ls-tree pathspec below needs.
+            ignored = subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-C",
+                    str(self.root),
+                    "check-ignore",
+                    "-q",
+                    "--",
+                    relative.as_posix(),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=scratch.GIT_PLUMBING_TIMEOUT_SECONDS,
+                env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+            )
+            if ignored.returncode != 0:
+                raise ProtectedWorkspaceError(
+                    f"dependency overlay is not ignored by Git: {value}"
+                )
+            if _git(
+                self.root,
+                "--literal-pathspecs",
+                "ls-tree",
+                "-r",
+                "--name-only",
+                self.expected_base,
+                "--",
+                relative.as_posix(),
+            ):
+                raise ProtectedWorkspaceError(
+                    f"dependency overlay holds a tracked path: {value}"
+                )
+            admitted.append(relative)
+        return tuple(admitted)
 
     def _measure(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         from tools import host_gate_lock
