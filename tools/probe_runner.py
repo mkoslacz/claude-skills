@@ -85,6 +85,10 @@ payload inert in the bytes on disk rather than in the decoded text
 before the mutation (`baseline-uncollected:`) or under it
 (`probed-uncollected:`).
 
+A child ended by a signal is refused (`command-signalled:`). PHPUnit collection
+that contradicts its child exit status is refused
+(`phpunit-status-contradiction:`).
+
 One more shape cannot be told from a wrong prediction and so is refused rather
 than scored: an **empty** reddened set produced while the effective temporary
 root (`TMPDIR`, else `TMP`/`TEMP`, else `tempfile.gettempdir()`) resolves inside
@@ -360,6 +364,18 @@ mismatch.
 """
 
 RAN_TESTS = re.compile(r"^Ran (\d+) tests?", re.MULTILINE)
+PHPUNIT_OK_SUMMARY = re.compile(r"^OK \((\d+) tests?, \d+ assertions?\)$", re.MULTILINE)
+PHPUNIT_TESTS_SUMMARY = re.compile(
+    r"^Tests:\s*(\d+),\s*Assertions:\s*\d+(?:,\s*[^\r\n]+)?$", re.MULTILINE
+)
+PHPUNIT_FAILURE = re.compile(
+    r"^\s*\d+\)\s+"
+    r"([A-Za-z_]\w*(?:\\[A-Za-z_]\w*)*::[A-Za-z_]\w*"
+    r"(?: with data set .+)?)\s*$",
+    re.MULTILINE,
+)
+PHPUNIT_FAILURE_COUNT = re.compile(r"(?:Failures|Errors):\s*(\d+)")
+PHP_INI_SETTING = re.compile(r"^[A-Za-z0-9_.-]+=\S+$")
 # The loader's stand-in for a module it could not import. Anchored to the report
 # line rather than searched loose, so a test whose own output mentions the class
 # does not read as a collapse of the run that printed it — and counted rather
@@ -567,6 +583,8 @@ class Result:
     baseline: tuple[str, ...] = ()
     ran: str = ""
     baseline_ran: str = ""
+    baseline_steps: tuple[_RunStep, ...] = ()
+    mutation_steps: tuple[_RunStep, ...] = ()
     # "measured" or "inherited" once this probe reached a baseline at all —
     # set on every outcome that used one, including a refusal, so a reader
     # of the printed table can always tell where the number came from
@@ -601,6 +619,15 @@ class Result:
 
 
 @dataclass(frozen=True)
+class _RunStep:
+    argv: tuple[str, ...]
+    output: str
+    returncode: int | None
+    stdout_bytes: bytes | None = None
+    stderr_bytes: bytes | None = None
+
+
+@dataclass(frozen=True)
 class Run:
     """One execution of a probe's command.
 
@@ -613,6 +640,15 @@ class Run:
     output: str
     error: str = ""
     duration_seconds: float = 0.0
+    steps: tuple[_RunStep, ...] = ()
+
+    @property
+    def returncode(self) -> int | None:
+        return self.steps[-1].returncode if self.steps else None
+
+    @property
+    def returncodes(self) -> tuple[int | None, ...]:
+        return tuple(step.returncode for step in self.steps)
 
 
 @dataclass
@@ -1166,7 +1202,7 @@ def method_name(test: str) -> str:
     comparison for compatibility; grouped plans use ``failing_test_identities``
     and compare the complete canonical IDs instead.
     """
-    return test.rsplit(".", 1)[-1].strip()
+    return test.rsplit("::", 1)[-1].rsplit(".", 1)[-1].strip()
 
 
 def _python_test_names(text: str) -> set[str]:
@@ -1572,6 +1608,7 @@ def failing_test_identities(output: str) -> set[str]:
         match = FAILING_TEST.match(line.strip())
         if match:
             found.add((match.group(2) or match.group(1)).strip())
+    found.update(match.group(1).strip() for match in PHPUNIT_FAILURE.finditer(output))
     node = _node_tap_reading(output)
     if not node.error:
         found.update(node.failures)
@@ -1606,7 +1643,38 @@ def _probe_failures(probe: Probe, output: str) -> set[str]:
     return failing_tests(output)
 
 
-def reported_test_count(output: str) -> int | None:
+def _phpunit_summary_count(output: str) -> int | None:
+    counts = [
+        *(int(count) for count in PHPUNIT_OK_SUMMARY.findall(output)),
+        *(int(count) for count in PHPUNIT_TESTS_SUMMARY.findall(output)),
+    ]
+    if not counts or len(set(counts)) > 1:
+        return None
+    return counts[0]
+
+
+def _reported_test_count_text(output: str) -> int | None:
+    counts = [int(count) for count in RAN_TESTS.findall(output)]
+    node = _node_tap_reading(output)
+    if node.error:
+        return None
+    if node.recognized:
+        assert node.count is not None
+        counts.append(node.count)
+    has_phpunit = bool(
+        PHPUNIT_OK_SUMMARY.search(output) or PHPUNIT_TESTS_SUMMARY.search(output)
+    )
+    phpunit = _phpunit_summary_count(output)
+    if has_phpunit:
+        if phpunit is None or counts:
+            return None
+        return phpunit
+    if not counts:
+        return None
+    return sum(counts)
+
+
+def reported_test_count(output: str | Run) -> int | None:
     """How many tests the run reported executing, or `None` if it never said.
 
     `None` is not zero, and the distinction is the whole of `IV-04`: zero is a
@@ -1616,19 +1684,35 @@ def reported_test_count(output: str) -> int | None:
     than read off the first line, and `ran_count` reads the same number this
     function does, because "how many tests ran" must have one answer.
     """
-    counts = [int(count) for count in RAN_TESTS.findall(output)]
-    node = _node_tap_reading(output)
-    if node.error:
-        return None
-    if node.recognized:
-        assert node.count is not None
-        counts.append(node.count)
-    if not counts:
-        return None
-    return sum(counts)
+    if isinstance(output, Run) and any(
+        _is_phpunit_argv(step.argv) for step in output.steps
+    ):
+        counts: list[int] = []
+        for step in output.steps:
+            if not _is_phpunit_argv(step.argv):
+                continue
+            count = _phpunit_summary_count(step.output)
+            if count is None:
+                return None
+            if count == 0:
+                return 0
+            counts.append(count)
+        # A step that is not PHPUnit (a migration, a seed) reports no suite; the
+        # runners among them are read exactly as an unchained command is.
+        other = _reported_test_count_text(
+            "".join(
+                step.output for step in output.steps if not _is_phpunit_argv(step.argv)
+            )
+        )
+        if other is not None:
+            counts.append(other)
+        return sum(counts)
+    return _reported_test_count_text(
+        output.output if isinstance(output, Run) else output
+    )
 
 
-def uncollected_reason(output: str) -> str:
+def uncollected_reason(output: str | Run) -> str:
     """Empty when the run demonstrably executed the suite, the reason when not.
 
     A set difference is evidence only when both runs actually executed the
@@ -1659,7 +1743,8 @@ def uncollected_reason(output: str) -> str:
     failure, a file-level exit, or duplicate bare titles is ambiguous probe
     evidence and therefore remains uncollected.
     """
-    node = _node_tap_reading(output)
+    output_text = output.output if isinstance(output, Run) else output
+    node = _node_tap_reading(output_text)
     if node.error:
         return f"the Node TAP output is incomplete or inconsistent: {node.error}"
     ran = reported_test_count(output)
@@ -1671,7 +1756,7 @@ def uncollected_reason(output: str) -> str:
         )
     if ran == 0:
         return "the command selected no tests at all"
-    collapsed = len(COLLECTION_FAILURE.findall(output))
+    collapsed = len(COLLECTION_FAILURE.findall(output_text))
     if collapsed >= ran:
         return (
             f"the suite failed to import rather than running — all {ran} of the "
@@ -1680,7 +1765,7 @@ def uncollected_reason(output: str) -> str:
     return ""
 
 
-def ran_count(output: str) -> str:
+def ran_count(output: str | Run) -> str:
     count = reported_test_count(output)
     return "?" if count is None else str(count)
 
@@ -1761,6 +1846,113 @@ def _runner_name(word: str) -> str:
     return _VERSION_SUFFIX.sub("", name) or name
 
 
+def _lex_command(command: str) -> tuple[str, tuple[tuple[str, ...], ...]]:
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=COMMAND_PUNCTUATION)
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError as error:
+        return (
+            f"command-refused: {command!r} cannot be read as an argument list "
+            f"({error}); the runner starts a command without a shell",
+            (),
+        )
+    segments: list[list[str]] = [[]]
+    for token in tokens:
+        if token == COMMAND_SEPARATOR:
+            segments.append([])
+            continue
+        if _SHELL_OPERATOR.match(token):
+            return (
+                f"command-refused: {command!r} carries the shell operator {token!r}; "
+                f"only {COMMAND_SEPARATOR!r} is sequenced",
+                (),
+            )
+        segments[-1].append(token)
+    if any(not segment for segment in segments):
+        return (
+            f"command-refused: {command!r} has an empty command; every "
+            f"{COMMAND_SEPARATOR!r} segment must name a program to run",
+            (),
+        )
+    return "", tuple(tuple(segment) for segment in segments)
+
+
+def _checkout_relative_script_path(value: str) -> bool:
+    path = Path(value)
+    return (
+        bool(value)
+        and not path.is_absolute()
+        and not any(part in {"..", ".git"} for part in path.parts)
+    )
+
+
+def _phpunit_script_index(argv: tuple[str, ...]) -> int | None:
+    if not argv:
+        return None
+    if (
+        Path(argv[0]).name == "phpunit"
+        and "/" in argv[0]
+        and _checkout_relative_script_path(argv[0])
+    ):
+        return 0
+    if _runner_name(argv[0]) != "php":
+        return None
+    index = 1
+    while index < len(argv) and argv[index] == "-d":
+        if index + 1 >= len(argv) or not PHP_INI_SETTING.fullmatch(argv[index + 1]):
+            return None
+        index += 2
+    if (
+        index < len(argv)
+        and Path(argv[index]).name == "phpunit"
+        and "/" in argv[index]
+        and _checkout_relative_script_path(argv[index])
+    ):
+        return index
+    return None
+
+
+def _is_phpunit_argv(argv: tuple[str, ...]) -> bool:
+    return _phpunit_script_index(argv) is not None
+
+
+def _checkout_script_refusal(argv: tuple[str, ...], root: Path, index: int) -> str:
+    """Prove a runner-owned script path is a regular file inside the checkout."""
+    raw = Path(argv[index])
+    candidate = root / raw
+    current = root
+    try:
+        for part in raw.parts:
+            current /= part
+            info = current.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                return (
+                    f"command-refused: script path is symlinked inside checkout: {raw}"
+                )
+        resolved_root = root.resolve()
+        resolved = candidate.resolve(strict=True)
+    except OSError as error:
+        return (
+            f"command-refused: script path is not readable in checkout: {raw} ({error})"
+        )
+    if not resolved.is_relative_to(resolved_root) or not resolved.is_file():
+        return f"command-refused: script path is not a regular checkout file: {raw}"
+    return ""
+
+
+def _runtime_command_refusal(argv: tuple[str, ...], root: Path) -> str:
+    if _is_phpunit_argv(argv):
+        phpunit_index = _phpunit_script_index(argv)
+        assert phpunit_index is not None
+        refusal = _checkout_script_refusal(argv, root, phpunit_index)
+        if refusal:
+            return refusal
+        if phpunit_index == 0 and not os.access(root / argv[0], os.X_OK):
+            return f"command-refused: PHPUnit program is not executable: {argv[0]}"
+    return ""
+
+
 def command_argv(command: str) -> tuple[str, tuple[tuple[str, ...], ...]]:
     """The argument lists `command` names, or the refusal that stops it running.
 
@@ -1772,39 +1964,12 @@ def command_argv(command: str) -> tuple[str, tuple[tuple[str, ...], ...]]:
     the docstring declared was checked in one place and the command was started
     in another, with nothing in between.
     """
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=COMMAND_PUNCTUATION)
-    lexer.whitespace_split = True
-    try:
-        tokens = list(lexer)
-    except ValueError as error:
-        return (
-            f"command-refused: {command!r} cannot be read as an argument list "
-            f"({error}); the runner starts a command without a shell, so a command "
-            "it cannot lex is one it cannot run",
-            (),
-        )
-    segments: list[list[str]] = [[]]
-    for token in tokens:
-        if token == COMMAND_SEPARATOR:
-            segments.append([])
-            continue
-        if _SHELL_OPERATOR.match(token):
-            return (
-                f"command-refused: {command!r} carries the shell operator {token!r}, "
-                "and the runner starts a command without a shell — a redirection, a "
-                "pipeline or a second statement would become a literal argument "
-                f"rather than doing what it reads like. Only {COMMAND_SEPARATOR!r} "
-                "is sequenced; quote an operator that is meant as text",
-                (),
-            )
-        segments[-1].append(token)
+    refusal, segments = _lex_command(command)
+    if refusal:
+        return refusal, ()
     for segment in segments:
-        if not segment:
-            return (
-                f"command-refused: {command!r} has an empty command; every "
-                f"{COMMAND_SEPARATOR!r} segment must name a program to run",
-                (),
-            )
+        if _is_phpunit_argv(segment):
+            continue
         if _runner_name(segment[0]) not in ALLOWED_COMMAND_NAMES:
             return (
                 f"command-refused: {segment[0]!r} is not one of the test runners a "
@@ -1813,7 +1978,7 @@ def command_argv(command: str) -> tuple[str, tuple[tuple[str, ...], ...]]:
                 "would run here with the integrator's own privileges",
                 (),
             )
-    return "", tuple(tuple(segment) for segment in segments)
+    return "", segments
 
 
 def command_refusal(command: str) -> str:
@@ -2118,7 +2283,7 @@ class _MutationWindow:
                     signal.signal(number, original)
             self._previous.clear()
 
-    def track(self, process: subprocess.Popen[str]) -> None:
+    def track(self, process: subprocess.Popen[bytes]) -> None:
         """Adopt the running command, so a signal can stop it before restoring."""
         self._process_group = process.pid
 
@@ -2240,6 +2405,8 @@ def _left_mutated(
     mutation_actions: int = 0,
     baseline_duration_seconds: float = 0.0,
     mutation_duration_seconds: float = 0.0,
+    baseline_steps: tuple[_RunStep, ...] = (),
+    mutation_steps: tuple[_RunStep, ...] = (),
 ) -> Result:
     """The verdict for a tree the runner could not put back the way it found it.
 
@@ -2267,6 +2434,8 @@ def _left_mutated(
         mutation_actions=mutation_actions,
         baseline_duration_seconds=baseline_duration_seconds,
         mutation_duration_seconds=mutation_duration_seconds,
+        baseline_steps=baseline_steps,
+        mutation_steps=mutation_steps,
     )
 
 
@@ -2315,6 +2484,7 @@ class _Windowed:
     run: Run | None = None
     baseline: frozenset[str] = frozenset()
     baseline_count: int = 0
+    baseline_steps: tuple[_RunStep, ...] = ()
     baseline_source: str = ""
     baseline_actions: int = 0
     mutation_actions: int = 0
@@ -2340,6 +2510,7 @@ class _CarriedBaseline:
     target_path: str
     count: int
     failing: frozenset[str]
+    steps: tuple[_RunStep, ...] = ()
 
 
 def _reuse_eligible(probe: Probe, carried: _CarriedBaseline | None) -> bool:
@@ -2383,6 +2554,7 @@ def _carry_forward(probe: Probe, result: Result) -> _CarriedBaseline | None:
         target_path=probe.target_path,
         count=int(result.baseline_ran),
         failing=frozenset(result.baseline),
+        steps=result.baseline_steps,
     )
 
 
@@ -2436,6 +2608,8 @@ def measure(
             mutation_actions=windowed.mutation_actions,
             baseline_duration_seconds=windowed.baseline_duration_seconds,
             mutation_duration_seconds=windowed.mutation_duration_seconds,
+            baseline_steps=windowed.baseline_steps,
+            mutation_steps=windowed.run.steps if windowed.run is not None else (),
         )
     assert windowed is not None
     # ONE read-back, on every path out of the window — the refusals included.
@@ -2453,6 +2627,8 @@ def measure(
             mutation_actions=windowed.mutation_actions,
             baseline_duration_seconds=windowed.baseline_duration_seconds,
             mutation_duration_seconds=windowed.mutation_duration_seconds,
+            baseline_steps=windowed.baseline_steps,
+            mutation_steps=windowed.run.steps if windowed.run is not None else (),
         )
     if windowed.refusal:
         # Only now may the reason say what it says about the tree. And
@@ -2469,13 +2645,15 @@ def measure(
             mutation_actions=windowed.mutation_actions,
             baseline_duration_seconds=windowed.baseline_duration_seconds,
             mutation_duration_seconds=windowed.mutation_duration_seconds,
+            baseline_steps=windowed.baseline_steps,
+            mutation_steps=windowed.run.steps if windowed.run is not None else (),
         )
     run = windowed.run
     assert run is not None  # no refusal means the mutated run happened
     baseline_count = windowed.baseline_count
     baseline = windowed.baseline
     baseline_source = windowed.baseline_source
-    return _measured(
+    measured = _measured(
         probe,
         root,
         run,
@@ -2486,6 +2664,11 @@ def measure(
         windowed.mutation_actions,
         windowed.baseline_duration_seconds,
         windowed.mutation_duration_seconds,
+    )
+    return replace(
+        measured,
+        baseline_steps=windowed.baseline_steps,
+        mutation_steps=run.steps,
     )
 
 
@@ -2517,10 +2700,12 @@ def _inside_the_window(
         baseline_count = carried.count
         baseline = set(carried.failing)
         baseline_source = "inherited"
+        baseline_steps = carried.steps
         baseline_actions = 0
         baseline_duration_seconds = 0.0
     else:
         baseline_run = _run(probe.command, root, timeout, window)
+        baseline_steps = baseline_run.steps
         baseline_actions = 1
         baseline_duration_seconds = baseline_run.duration_seconds
         if baseline_run.error:
@@ -2529,8 +2714,9 @@ def _inside_the_window(
                 clean_tail=f", so {probe.target_path} carries no probe mutation",
                 baseline_actions=baseline_actions,
                 baseline_duration_seconds=baseline_duration_seconds,
+                baseline_steps=baseline_steps,
             )
-        uncollected = uncollected_reason(baseline_run.output)
+        uncollected = uncollected_reason(baseline_run)
         if uncollected:
             return _Windowed(
                 refusal=(
@@ -2540,12 +2726,9 @@ def _inside_the_window(
                 clean_tail=f"; {probe.target_path} carries no probe mutation",
                 baseline_actions=baseline_actions,
                 baseline_duration_seconds=baseline_duration_seconds,
+                baseline_steps=baseline_steps,
             )
-        measured_count = reported_test_count(baseline_run.output)
-        # `uncollected_reason` above already returned "" for this output, which
-        # only happens once `reported_test_count` came back neither `None` nor
-        # zero — carried forward so the probed run below has something to be
-        # measured against, per `LCR-12`.
+        measured_count = reported_test_count(baseline_run)
         assert measured_count is not None
         baseline_count = measured_count
         baseline = _probe_failures(probe, baseline_run.output)
@@ -2576,6 +2759,7 @@ def _inside_the_window(
             baseline_source=baseline_source,
             baseline_actions=baseline_actions,
             baseline_duration_seconds=baseline_duration_seconds,
+            baseline_steps=baseline_steps,
         )
     try:
         _atomic_write(target, mutated, mode, window)
@@ -2590,12 +2774,14 @@ def _inside_the_window(
             baseline_source=baseline_source,
             baseline_actions=baseline_actions,
             baseline_duration_seconds=baseline_duration_seconds,
+            baseline_steps=baseline_steps,
         )
     run = _run(probe.command, root, timeout, window)
     return _Windowed(
         run=run,
         baseline=frozenset(baseline),
         baseline_count=baseline_count,
+        baseline_steps=baseline_steps,
         baseline_source=baseline_source,
         baseline_actions=baseline_actions,
         mutation_actions=1,
@@ -2642,7 +2828,7 @@ def _measured(
             baseline_duration_seconds=baseline_duration_seconds,
             mutation_duration_seconds=mutation_duration_seconds,
         )
-    uncollected = uncollected_reason(run.output)
+    uncollected = uncollected_reason(run)
     if uncollected:
         return Result(
             probe.probe_id,
@@ -2661,8 +2847,7 @@ def _measured(
             baseline_duration_seconds=baseline_duration_seconds,
             mutation_duration_seconds=mutation_duration_seconds,
         )
-    probed_count = reported_test_count(run.output)
-    # Same proof as the baseline's `assert` above, taken on this output instead.
+    probed_count = reported_test_count(run)
     assert probed_count is not None
     if probed_count < baseline_count:
         return Result(
@@ -2676,7 +2861,7 @@ def _measured(
                 "failure the probe exists to surface; "
                 f"{probe.target_path} was restored byte-for-byte",
             ),
-            ran=ran_count(run.output),
+            ran=ran_count(run),
             baseline_ran=baseline_ran_str,
             baseline=baseline_tuple,
             baseline_source=baseline_source,
@@ -2741,7 +2926,7 @@ def _measured(
         reddened=reddened,
         healed=healed,
         baseline=baseline_tuple,
-        ran=ran_count(run.output),
+        ran=ran_count(run),
         baseline_ran=baseline_ran_str,
         baseline_source=baseline_source,
         restore_verified=True,
@@ -2784,13 +2969,17 @@ def _run(
     if refusal:
         return Run("", refusal)
     started = time.monotonic()
+    steps: list[_RunStep] = []
 
     def finished(output: str, error: str = "") -> Run:
-        return Run(output, error, time.monotonic() - started)
+        return Run(output, error, time.monotonic() - started, tuple(steps))
 
     deadline = time.monotonic() + timeout
     outputs: list[str] = []
     for argv in segments:
+        refusal = _runtime_command_refusal(argv, root)
+        if refusal:
+            return finished("\n".join(outputs), refusal)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return finished(
@@ -2804,7 +2993,6 @@ def _run(
                 cwd=str(root),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
                 start_new_session=True,
             )
         except OSError as error:
@@ -2818,7 +3006,20 @@ def _run(
             stdout, stderr = process.communicate(timeout=remaining)
         except subprocess.TimeoutExpired:
             stdout, stderr = _terminate(process)
-            outputs.append(f"{stdout}\n{stderr}")
+            stdout_text = stdout.decode("utf-8", errors="replace")
+            stderr_text = stderr.decode("utf-8", errors="replace")
+            step_output = f"{stdout_text}\n{stderr_text}"
+            outputs.append(step_output)
+            retain_streams = _is_phpunit_argv(argv)
+            steps.append(
+                _RunStep(
+                    argv,
+                    step_output,
+                    process.returncode,
+                    stdout if retain_streams else None,
+                    stderr if retain_streams else None,
+                )
+            )
             return finished(
                 "\n".join(outputs),
                 f"command-timeout: {command!r} did not finish within the "
@@ -2827,16 +3028,51 @@ def _run(
         finally:
             if window is not None:
                 window.release()
-        outputs.append(f"{stdout}\n{stderr}")
+        returncode = process.returncode
+        assert returncode is not None
+        stdout_text = stdout.decode("utf-8", errors="replace")
+        stderr_text = stderr.decode("utf-8", errors="replace")
+        step_output = f"{stdout_text}\n{stderr_text}"
+        outputs.append(step_output)
+        retain_streams = _is_phpunit_argv(argv)
+        steps.append(
+            _RunStep(
+                argv,
+                step_output,
+                returncode,
+                stdout if retain_streams else None,
+                stderr if retain_streams else None,
+            )
+        )
+        if returncode < 0:
+            return finished(
+                "\n".join(outputs),
+                f"command-signalled: {argv[0]!r} ended from signal "
+                f"{-returncode}; no measurement was taken",
+            )
+        if _is_phpunit_argv(argv):
+            has_ok = bool(PHPUNIT_OK_SUMMARY.search(step_output))
+            has_failure_count = any(
+                int(value) > 0 for value in PHPUNIT_FAILURE_COUNT.findall(step_output)
+            )
+            has_failure_entries = bool(PHPUNIT_FAILURE.search(step_output))
+            if (returncode != 0 and has_ok) or (
+                returncode == 0 and (has_failure_count or has_failure_entries)
+            ):
+                return finished(
+                    "\n".join(outputs),
+                    "phpunit-status-contradiction: PHPUnit summary and child "
+                    f"exit status disagree for {argv[0]!r}",
+                )
         # `&&`, and the only place a segment's exit status is read at all: a
         # chain whose first half failed never ran its second, so the output the
         # caller classifies must not contain the second half's completion line.
-        if process.returncode != 0:
+        if returncode != 0:
             break
     return finished("\n".join(outputs))
 
 
-def _terminate(process: subprocess.Popen[str]) -> tuple[str, str]:
+def _terminate(process: subprocess.Popen[bytes]) -> tuple[bytes, bytes]:
     """Kill a command's whole process group and collect whatever it printed."""
     for number in (signal.SIGTERM, signal.SIGKILL):
         try:
@@ -2854,7 +3090,7 @@ def _terminate(process: subprocess.Popen[str]) -> tuple[str, str]:
             if stream is not None:
                 with contextlib.suppress(OSError):
                     stream.close()
-        return "", ""
+        return b"", b""
 
 
 def _escaped(
@@ -3080,6 +3316,34 @@ def _legacy_planned_groups(probes: list[Probe]) -> list[EvidenceGroup]:
 
 
 def _result_payload(result: Result) -> dict[str, Any]:
+    def stream_payload(data: bytes) -> dict[str, Any]:
+        details: dict[str, Any] = {
+            "byte_count": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+        if len(data) <= 65_536:
+            details["text"] = data.decode("utf-8", errors="replace")
+        else:
+            details["first_32768"] = data[:32_768].decode("utf-8", errors="replace")
+            details["last_32768"] = data[-32_768:].decode("utf-8", errors="replace")
+        return details
+
+    def command_steps_payload(steps: tuple[_RunStep, ...]) -> list[dict[str, Any]]:
+        payload: list[dict[str, Any]] = []
+        for step in steps:
+            stdout, stderr = step.stdout_bytes, step.stderr_bytes
+            if stdout is None or stderr is None:
+                continue
+            payload.append(
+                {
+                    "argv": list(step.argv),
+                    "exit_status": step.returncode,
+                    "stdout": stream_payload(stdout),
+                    "stderr": stream_payload(stderr),
+                }
+            )
+        return payload
+
     return {
         "probe_id": result.probe_id,
         "verdict": result.verdict,
@@ -3090,6 +3354,8 @@ def _result_payload(result: Result) -> dict[str, Any]:
         "baseline": list(result.baseline),
         "ran": result.ran,
         "baseline_ran": result.baseline_ran,
+        "baseline_steps": command_steps_payload(result.baseline_steps),
+        "mutation_steps": command_steps_payload(result.mutation_steps),
         "baseline_source": result.baseline_source,
         "restore_verified": result.restore_verified,
         "caveat": result.caveat,

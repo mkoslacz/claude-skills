@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -867,6 +868,294 @@ class CommandAdmissionTests(unittest.TestCase):
             self.assertIn("command-refused", stdout)
             self.assertFalse(escaped.exists())
             self.assertEqual(target.read_bytes(), before)
+
+
+class PhpUnitProbeTests(unittest.TestCase):
+    def phpunit(
+        self, root: Path, body: str, relative: str = "vendor/bin/phpunit"
+    ) -> Path:
+        executable = root / relative
+        executable.parent.mkdir(parents=True, exist_ok=True)
+        executable.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+        executable.chmod(0o755)
+        return executable
+
+    def test_phpunit_command_forms_are_admitted_and_other_php_programs_refused(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "./lib/vendor/bin/phpunit -c phpunit-mobile.xml --no-coverage",
+                (
+                    (
+                        "./lib/vendor/bin/phpunit",
+                        "-c",
+                        "phpunit-mobile.xml",
+                        "--no-coverage",
+                    ),
+                ),
+            ),
+            (
+                "php -d display_errors=stderr ./lib/vendor/bin/phpunit -c phpunit-mobile.xml --no-coverage",
+                (
+                    (
+                        "php",
+                        "-d",
+                        "display_errors=stderr",
+                        "./lib/vendor/bin/phpunit",
+                        "-c",
+                        "phpunit-mobile.xml",
+                        "--no-coverage",
+                    ),
+                ),
+            ),
+            (
+                "/usr/local/opt/php@8.2/bin/php -d display_errors=stderr ./lib/vendor/bin/phpunit -c phpunit-mobile.xml --no-coverage",
+                (
+                    (
+                        "/usr/local/opt/php@8.2/bin/php",
+                        "-d",
+                        "display_errors=stderr",
+                        "./lib/vendor/bin/phpunit",
+                        "-c",
+                        "phpunit-mobile.xml",
+                        "--no-coverage",
+                    ),
+                ),
+            ),
+            (
+                "php8.5 -d display_errors=stderr ./lib/vendor/bin/phpunit -c phpunit-mobile.xml --no-coverage",
+                (
+                    (
+                        "php8.5",
+                        "-d",
+                        "display_errors=stderr",
+                        "./lib/vendor/bin/phpunit",
+                        "-c",
+                        "phpunit-mobile.xml",
+                        "--no-coverage",
+                    ),
+                ),
+            ),
+        )
+        for command, expected in cases:
+            with self.subTest(command=command):
+                refusal, segments = probe_runner.command_argv(command)
+                self.assertEqual(refusal, "")
+                self.assertEqual(segments, expected)
+
+        exact = probe_runner.command_argv(
+            "/usr/local/opt/php@8.2/bin/php -d display_errors=stderr ./lib/vendor/bin/phpunit -c phpunit-mobile.xml --no-coverage"
+        )[1][0]
+        self.assertEqual(probe_runner._phpunit_script_index(exact), 3)
+
+        for command in (
+            "php -r 'echo 1;'",
+            "php -f ./lib/vendor/bin/phpunit",
+            "notphp ./lib/vendor/bin/phpunit",
+            "php composer install",
+            "php ./scripts/generic.php",
+            "php -c php.ini ./lib/vendor/bin/phpunit",
+            "php /tmp/lib/vendor/bin/phpunit",
+            "php -d missing-value ./lib/vendor/bin/phpunit",
+            "php ./lib/vendor/bin/phpunit && echo done",
+            "phpunit --version",
+        ):
+            with self.subTest(refused=command):
+                self.assertIn("command-refused", probe_runner.command_refusal(command))
+
+    def test_a_step_without_a_summary_does_not_hide_the_suite_that_ran(self) -> None:
+        setup = probe_runner._RunStep(("python3", "-c", "pass"), "", 0)
+        unit = probe_runner._RunStep(
+            ("python3", "-m", "unittest"), "Ran 3 tests in 0.1s\n\nOK\n", 0
+        )
+        phpunit = probe_runner._RunStep(
+            ("vendor/bin/phpunit",), "OK (5 tests, 9 assertions)\n", 0
+        )
+        for steps, expected in (
+            ((setup, unit), 3),
+            ((setup, phpunit), 5),
+            ((setup, phpunit, unit), 8),
+            ((setup,), None),
+        ):
+            with self.subTest(steps=[step.argv for step in steps]):
+                run = probe_runner.Run(
+                    "".join(step.output for step in steps), steps=steps
+                )
+                self.assertEqual(probe_runner.reported_test_count(run), expected)
+
+    def test_phpunit_summary_forms_and_uncollected_cases(self) -> None:
+        self.assertEqual(
+            probe_runner.reported_test_count("OK (7 tests, 19 assertions)"), 7
+        )
+        self.assertEqual(
+            probe_runner.reported_test_count("Tests: 4, Assertions: 9, Failures: 1"),
+            4,
+        )
+        for output, expected in (
+            ("PHPUnit output without a summary", None),
+            ("OK (0 tests, 0 assertions)", 0),
+            (
+                "OK (7 tests, 19 assertions)\nTests: 4, Assertions: 9, Failures: 1",
+                None,
+            ),
+        ):
+            with self.subTest(output=output):
+                self.assertEqual(probe_runner.reported_test_count(output), expected)
+                if expected in {None, 0}:
+                    self.assertTrue(probe_runner.uncollected_reason(output))
+
+    def test_phpunit_failures_keep_class_method_and_data_set_identity(self) -> None:
+        output = (
+            "1) App\\Tests\\CartTest::testTotal\n"
+            '2) App\\Tests\\CartTest::testDiscount with data set "empty cart"\n'
+        )
+        self.assertEqual(
+            probe_runner.failing_test_identities(output),
+            {
+                "App\\Tests\\CartTest::testTotal",
+                'App\\Tests\\CartTest::testDiscount with data set "empty cart"',
+            },
+        )
+
+    def test_phpunit_and_chains_retain_each_summary_and_exit_status(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.phpunit(
+                root,
+                "import sys\n"
+                "count = int(sys.argv[1])\n"
+                "print(f'OK ({count} tests, {count * 2} assertions)')\n",
+                "one/vendor/bin/phpunit",
+            )
+            self.phpunit(
+                root,
+                "import sys\n"
+                "count = int(sys.argv[1])\n"
+                "print(f'OK ({count} tests, {count * 2} assertions)')\n",
+                "two/vendor/bin/phpunit",
+            )
+            command = "one/vendor/bin/phpunit 2 && two/vendor/bin/phpunit 3"
+
+            run = probe_runner._run(command, root)
+
+            self.assertEqual(run.error, "")
+            self.assertEqual(run.returncodes, (0, 0))
+            self.assertEqual(probe_runner.reported_test_count(run), 5)
+
+    def test_phpunit_chain_refuses_a_step_without_its_own_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.phpunit(
+                root,
+                "print('OK (2 tests, 4 assertions)')\n",
+                "one/vendor/bin/phpunit",
+            )
+            self.phpunit(root, "print('no summary')\n", "two/vendor/bin/phpunit")
+
+            run = probe_runner._run(
+                "one/vendor/bin/phpunit && two/vendor/bin/phpunit", root
+            )
+
+            self.assertIsNone(probe_runner.reported_test_count(run))
+            self.assertTrue(probe_runner.uncollected_reason(run))
+
+    def test_phpunit_exit_status_disagreement_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.phpunit(
+                root,
+                "import sys\nprint('OK (1 test, 1 assertion)')\nsys.exit(1)\n",
+            )
+
+            run = probe_runner._run("vendor/bin/phpunit", root)
+
+            self.assertEqual(run.returncode, 1)
+            self.assertIn("phpunit-status-contradiction", run.error)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.phpunit(
+                root,
+                "print('Tests: 1, Assertions: 0, Failures: 1')\n"
+                "print('1) App\\\\Tests\\\\CartTest::testTotal')\n",
+            )
+
+            run = probe_runner._run("vendor/bin/phpunit", root)
+
+            self.assertEqual(run.returncode, 0)
+            self.assertIn("phpunit-status-contradiction", run.error)
+
+    def test_phpunit_result_keeps_each_step_status_and_streams(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target.txt"
+            target.write_text("VALUE = 1\n", encoding="utf-8")
+            self.phpunit(
+                root,
+                "import pathlib\n"
+                "import sys\n"
+                "value = pathlib.Path('target.txt').read_text()\n"
+                "if 'VALUE = 1' in value:\n"
+                "    print('OK (1 test, 1 assertion)')\n"
+                "    print('baseline diagnostic', file=sys.stderr)\n"
+                "else:\n"
+                "    print('Tests: 1, Assertions: 0, Failures: 1')\n"
+                "    print('1) App\\\\Tests\\\\CartTest::testTotal')\n"
+                "    print('mutation diagnostic', file=sys.stderr)\n"
+                "    sys.exit(1)\n",
+            )
+            probe = probe_runner.Probe(
+                probe_id="P-PHPUNIT-DETAILS",
+                target_path="target.txt",
+                payload_old="VALUE = 1\n",
+                payload_new="VALUE = 2\n",
+                command="vendor/bin/phpunit",
+                predicted=("testTotal",),
+            )
+
+            result = probe_runner.measure(probe, root)
+            payload = probe_runner._result_payload(result)
+
+            self.assertEqual(result.verdict, "match", result.reasons)
+            self.assertEqual(len(payload["baseline_steps"]), 1)
+            self.assertEqual(len(payload["mutation_steps"]), 1)
+            baseline, mutation = (
+                payload["baseline_steps"][0],
+                payload["mutation_steps"][0],
+            )
+            self.assertEqual(baseline["argv"], ["vendor/bin/phpunit"])
+            self.assertEqual(baseline["exit_status"], 0)
+            self.assertIn("OK (1 test", baseline["stdout"]["text"])
+            self.assertEqual(baseline["stderr"]["text"], "baseline diagnostic\n")
+            self.assertEqual(mutation["exit_status"], 1)
+            self.assertIn("Tests: 1", mutation["stdout"]["text"])
+            self.assertEqual(mutation["stderr"]["text"], "mutation diagnostic\n")
+
+    def test_phpunit_step_streams_are_complete_at_limit_and_hashed_when_truncated(
+        self,
+    ) -> None:
+        complete = b"x" * 65_536
+        large = b"a" * 32_768 + b"middle" + b"z" * 32_768
+        result = probe_runner.Result(
+            "P-STREAMS",
+            "match",
+            mutation_steps=(
+                probe_runner._RunStep(("vendor/bin/phpunit",), "", 0, complete, b""),
+                probe_runner._RunStep(("vendor/bin/phpunit",), "", 1, large, b""),
+            ),
+        )
+
+        steps = probe_runner._result_payload(result)["mutation_steps"]
+
+        self.assertEqual(steps[0]["stdout"]["text"], complete.decode())
+        self.assertEqual(steps[0]["stdout"]["byte_count"], len(complete))
+        self.assertEqual(steps[1]["stdout"]["first_32768"], "a" * 32_768)
+        self.assertEqual(steps[1]["stdout"]["last_32768"], "z" * 32_768)
+        self.assertEqual(steps[1]["stdout"]["byte_count"], len(large))
+        self.assertEqual(
+            steps[1]["stdout"]["sha256"], hashlib.sha256(large).hexdigest()
+        )
 
 
 class ExecutionTests(unittest.TestCase):

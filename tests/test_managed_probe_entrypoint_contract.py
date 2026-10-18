@@ -488,6 +488,56 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self.assertEqual(self._foreign_state((target, test, spec, unknown)), before)
         self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
+    def test_managed_phpunit_fixture_collects_its_summary(self) -> None:
+        executable = self.repository / "vendor/bin/phpunit"
+        executable.parent.mkdir(parents=True)
+        executable.write_text(
+            f"#!{sys.executable}\nprint('OK (1 test, 1 assertion)')\n",
+            encoding="utf-8",
+        )
+        executable.chmod(0o755)
+        spec = self.repository / "phpunit-probe.json"
+        spec.write_text(
+            json.dumps(
+                {
+                    "probes": [
+                        {
+                            "probe_id": "PROBE-PHPUNIT",
+                            "target_path": "target.py",
+                            "payload_old": "VALUE = 1\n",
+                            "payload_new": "VALUE = 2\n",
+                            "command": "vendor/bin/phpunit",
+                            "predicted_reddened_tests": [],
+                            "green_control": "the fixture PHPUnit command is collected",
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        self._commit_fixture_change("fixture PHPUnit probe")
+        before = self._foreign_state((executable, spec, self.repository / "target.py"))
+
+        completed = self._run_cli(owner="worker:fixture-phpunit", specs=(spec.name,))
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        evidence = json.loads(completed.stdout)
+        result = evidence["results"][0]["evidence"]["results"][0]
+        self.assertEqual(result["verdict"], "green-control", result)
+        self.assertEqual(result["baseline_ran"], "1")
+        self.assertEqual(result["ran"], "1")
+        for step in (*result["baseline_steps"], *result["mutation_steps"]):
+            self.assertEqual(step["argv"], ["vendor/bin/phpunit"])
+            self.assertEqual(step["exit_status"], 0)
+            self.assertIn("OK (1 test", step["stdout"]["text"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertEqual(
+            self._foreign_state((executable, spec, self.repository / "target.py")),
+            before,
+        )
+        self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
     @unittest.skipUnless(shutil.which("node"), "Node is required for the foreign probe")
     @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_interrupted_foreign_node_probe_restores_source_and_git_state(self) -> None:
