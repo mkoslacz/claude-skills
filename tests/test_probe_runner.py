@@ -1722,6 +1722,69 @@ class ReuseEligibilityTests(unittest.TestCase):
         different = self.carried(target_path="other.txt")
         self.assertFalse(probe_runner._reuse_eligible(self.probe(), different))
 
+    def test_baseline_inheritance_requires_two_test_probes_with_the_same_key(
+        self,
+    ) -> None:
+        cases = (
+            ("scenario after scenario", "scenario-two", "scenario-one", False),
+            ("test after scenario", None, "scenario-one", False),
+            ("scenario after test", "scenario-one", None, False),
+            ("same test key", None, None, True),
+        )
+        for name, current_scenario, previous_scenario, expected in cases:
+            with self.subTest(case=name):
+                self.assertEqual(
+                    probe_runner.baseline_inheritance_allowed(
+                        "python3 fake_suite.py",
+                        "target.txt",
+                        current_scenario,
+                        "python3 fake_suite.py",
+                        "target.txt",
+                        previous_scenario,
+                    ),
+                    expected,
+                )
+        self.assertFalse(
+            probe_runner.baseline_inheritance_allowed(
+                "python3 fake_suite.py",
+                "other.txt",
+                None,
+                "python3 fake_suite.py",
+                "target.txt",
+                None,
+            )
+        )
+
+    def test_singleton_plan_restarts_groups_after_each_scenario(self) -> None:
+        probes = [
+            self.probe(
+                probe_id="SCENARIO-1",
+                scenario_identity="scenario-one",
+                scenario_count=6,
+            ),
+            self.probe(
+                probe_id="SCENARIO-2",
+                scenario_identity="scenario-two",
+                scenario_count=6,
+            ),
+            self.probe(probe_id="TEST-1"),
+            self.probe(probe_id="TEST-2"),
+        ]
+
+        groups = probe_runner._legacy_planned_groups(probes)
+
+        self.assertEqual(
+            [group.planned_baseline_source for group in groups],
+            ["measured", "measured", "measured", "inherited"],
+        )
+        self.assertEqual(
+            [group.command_group_id for group in groups],
+            ["C1", "C2", "C3", "C3"],
+        )
+        self.assertEqual(
+            [group.planned_total_actions for group in groups], [2, 2, 2, 1]
+        )
+
     def test_carry_forward_is_none_without_a_verified_restore(self) -> None:
         """A refusal that never reached the restore check hands nothing on —
         `restore_verified` defaults to `False` on exactly these Results."""
@@ -4210,6 +4273,61 @@ class GroupedProbePlanExecutionTests(_GroupedProbeFixture, unittest.TestCase):
         errors = "\n".join(rejected.plan_errors)
         self.assertIn("across evidence_plan", errors)
         self.assertIn("batch-wide disjoint", errors)
+
+    def test_grouped_plan_measures_each_scenario_baseline(self) -> None:
+        probes = [
+            {
+                **self.probe(
+                    "P1", "ALPHA\n", ["test_alpha"], command="bash ci/scenario.sh"
+                ),
+                "scenario_identity": "scenario-one",
+                "scenario_count": 6,
+            },
+            {
+                **self.probe(
+                    "P2", "BETA\n", ["test_beta"], command="bash ci/scenario.sh"
+                ),
+                "scenario_identity": "scenario-two",
+                "scenario_count": 6,
+            },
+        ]
+        groups = [
+            self.group("G1", "P1", [("assert-one", ["test_alpha"])], pilot=True),
+            self.group("G2", "P2", [("assert-two", ["test_beta"])]),
+        ]
+        plan = self.plan(groups)
+        plan["raw_assertion_count"] = 4
+        plan["planned_total_actions"] = 4
+        for index, group in enumerate(plan["groups"]):
+            group["command_group_id"] = f"C{index + 1}"
+            group["planned_baseline_source"] = "measured"
+            group["planned_total_actions"] = 2
+
+        accepted = self.load(Path("."), probes, plan)
+
+        self.assertEqual(accepted.errors, [])
+        self.assertEqual(accepted.plan_errors, [])
+        assert accepted.evidence_plan is not None
+        self.assertEqual(
+            [group.planned_baseline_source for group in accepted.evidence_plan.groups],
+            ["measured", "measured"],
+        )
+        self.assertEqual(
+            [group.command_group_id for group in accepted.evidence_plan.groups],
+            ["C1", "C2"],
+        )
+
+        unsafe_plan = json.loads(json.dumps(plan))
+        unsafe_plan["groups"][1]["command_group_id"] = "C1"
+        unsafe_plan["groups"][1]["planned_baseline_source"] = "inherited"
+        unsafe_plan["groups"][1]["planned_total_actions"] = 1
+        unsafe_plan["planned_total_actions"] = 3
+        rejected = self.load(Path("."), probes, unsafe_plan)
+        self.assertIn(
+            "planned_baseline_source must be measured for this exact consecutive "
+            "command+target sequence",
+            "\n".join(rejected.plan_errors),
+        )
 
     def test_an_invalid_plan_refuses_before_execution_rather_than_degrading(
         self,

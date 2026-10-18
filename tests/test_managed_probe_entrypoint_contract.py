@@ -319,6 +319,51 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             env=(None if environment is None else {**os.environ, **environment}),
         )
 
+    def _scenario_runner_evidence(
+        self,
+    ) -> tuple[probe_runner.Spec, dict[str, Any]]:
+        with tempfile.TemporaryDirectory(
+            prefix="scenario-runner-evidence-"
+        ) as directory:
+            root = Path(directory)
+            target = root / "target.txt"
+            target.write_text("VALUE = 1\n", encoding="utf-8")
+            executable = root / "vendor/bin/phpstan"
+            executable.parent.mkdir(parents=True)
+            executable.write_text(
+                f"#!{sys.executable}\n"
+                "from pathlib import Path\n"
+                "import sys\n"
+                "value = Path('target.txt').read_text(encoding='utf-8')\n"
+                "if 'VALUE = 1' in value:\n"
+                "    print('analysis passed')\n"
+                "else:\n"
+                "    print('analysis failed')\n"
+                "    sys.exit(1)\n",
+                encoding="utf-8",
+            )
+            executable.chmod(0o755)
+            rows = [
+                {
+                    "probe_id": f"P-{identity.upper()}",
+                    "target_path": "target.txt",
+                    "payload_old": "VALUE = 1\n",
+                    "payload_new": "VALUE = 2\n",
+                    "command": "vendor/bin/phpstan analyse",
+                    "predicted_reddened_tests": [identity],
+                    "scenario_identity": identity,
+                    "scenario_count": 6,
+                }
+                for identity in ("scenario-one", "scenario-two")
+            ]
+            spec = probe_runner.parse_spec_bytes(
+                json.dumps({"probes": rows}).encode(), "scenario-pair.json"
+            )
+            self.assertEqual(spec.errors, [])
+            batch = probe_runner.execute_with_evidence(spec, root)
+            self.assertTrue(batch.ok, batch.as_dict())
+            return spec, batch.as_dict()
+
     def _run_main_in_process(self, *args: str) -> tuple[int, str, str]:
         """Drive `scratch_workspace.main()` in this process and return (code, stdout, stderr).
 
@@ -488,6 +533,186 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self.assertTrue(evidence["owner_closeout"]["clean"])
         self.assertEqual(self._foreign_state((target, test, spec, unknown)), before)
         self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
+    def test_managed_consumer_accepts_adjacent_scenario_runner_json(self) -> None:
+        spec, evidence = self._scenario_runner_evidence()
+
+        accepted = scratch_workspace._validated_probe_evidence(
+            json.dumps(evidence),
+            0,
+            expected_mode="singleton",
+            expected_selection=spec.selection,
+        )
+
+        self.assertEqual(
+            [group["scenario_identity"] for group in accepted["groups"]],
+            ["scenario-one", "scenario-two"],
+        )
+        self.assertEqual(
+            [
+                group["planned_actions"]["baseline_source"]
+                for group in accepted["groups"]
+            ],
+            ["measured", "measured"],
+        )
+
+        removed = json.loads(json.dumps(evidence))
+        for group in removed["groups"]:
+            group.pop("scenario_identity")
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "baseline inheritance plan is unsafe"
+        ):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(removed),
+                0,
+                expected_mode="singleton",
+                expected_selection=spec.selection,
+            )
+
+        missing_one = json.loads(json.dumps(evidence))
+        missing_one["groups"][0].pop("scenario_identity")
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "group/result evidence disagrees"
+        ):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(missing_one),
+                0,
+                expected_mode="singleton",
+                expected_selection=spec.selection,
+            )
+
+        wrong_identity = json.loads(json.dumps(evidence))
+        wrong_identity["groups"][0]["scenario_identity"] = "scenario-mismatch"
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "group/result evidence disagrees"
+        ):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(wrong_identity),
+                0,
+                expected_mode="singleton",
+                expected_selection=spec.selection,
+            )
+
+    def test_managed_consumer_treats_missing_marker_as_test_and_rejects_bad_markers(
+        self,
+    ) -> None:
+        spec = probe_runner.load_spec(self.repository / "probe.json")
+        evidence = probe_runner.BatchEvidence(
+            spec,
+            (
+                probe_runner.Result(
+                    "PROBE-1",
+                    "match",
+                    reddened=("test_value",),
+                    ran="1",
+                    baseline_ran="1",
+                    baseline_source="measured",
+                    restore_verified=True,
+                    baseline_actions=1,
+                    mutation_actions=1,
+                ),
+            ),
+            0.0,
+            0.0,
+        ).as_dict()
+        self.assertTrue(evidence["success"], evidence)
+        self.assertIsNone(evidence["groups"][0]["scenario_identity"])
+        missing = json.loads(json.dumps(evidence))
+        for group in missing["groups"]:
+            group.pop("scenario_identity", None)
+        accepted = scratch_workspace._validated_probe_evidence(
+            json.dumps(missing),
+            0,
+            expected_mode="singleton",
+            expected_selection=spec.selection,
+        )
+        self.assertEqual(accepted, missing)
+
+        marked_test = json.loads(json.dumps(evidence))
+        marked_test["groups"][0]["scenario_identity"] = "misdeclared-scenario"
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "group/result evidence disagrees"
+        ):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(marked_test),
+                0,
+                expected_mode="singleton",
+                expected_selection=spec.selection,
+            )
+
+        malformed = json.loads(json.dumps(evidence))
+        malformed["groups"][0]["scenario_identity"] = "  "
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "group action/identity evidence is invalid"
+        ):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(malformed),
+                0,
+                expected_mode="singleton",
+                expected_selection=spec.selection,
+            )
+
+    def test_managed_consumer_refuses_inheritance_after_unrestored_predecessor(
+        self,
+    ) -> None:
+        probe = {
+            "target_path": "target.py",
+            "payload_old": "VALUE = 1\n",
+            "payload_new": "VALUE = 2\n",
+            "command": "python3 -m unittest -v test_target",
+            "predicted_reddened_tests": ["test_value"],
+        }
+        spec = probe_runner.parse_spec_bytes(
+            json.dumps(
+                {
+                    "probes": [
+                        {**probe, "probe_id": "P1"},
+                        {**probe, "probe_id": "P2"},
+                    ]
+                }
+            ).encode(),
+            "same-key-tests.json",
+        )
+        evidence = probe_runner.BatchEvidence(
+            spec,
+            (
+                probe_runner.Result(
+                    "P1",
+                    "match",
+                    reddened=("test_value",),
+                    ran="1",
+                    baseline_ran="1",
+                    baseline_source="measured",
+                    restore_verified=False,
+                    baseline_actions=1,
+                    mutation_actions=1,
+                ),
+                probe_runner.Result(
+                    "P2",
+                    "match",
+                    reddened=("test_value",),
+                    ran="1",
+                    baseline_ran="1",
+                    baseline_source="inherited",
+                    restore_verified=True,
+                    baseline_actions=0,
+                    mutation_actions=1,
+                ),
+            ),
+            0.0,
+            0.0,
+        ).as_dict()
+
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError,
+            "inherited baseline lacks an exact restored predecessor",
+        ):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(evidence),
+                0,
+                expected_mode="singleton",
+                expected_selection=spec.selection,
+            )
 
     @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_managed_phpunit_fixture_collects_its_summary(self) -> None:
@@ -687,6 +912,62 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             ),
             before,
         )
+        self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
+    def test_adjacent_declared_scenarios_measure_both_baselines_managed(self) -> None:
+        script = self.repository / "ci/adjacent-scenarios.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text(
+            "#!/bin/bash\n"
+            "value=$(<target.py)\n"
+            'case "$value" in *"VALUE = 1"*) echo "PASS baseline"; exit 0 ;; esac\n'
+            'echo "FAIL mutation" >&2\n'
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+        spec = self.repository / "adjacent-scenarios.json"
+        spec.write_text(
+            json.dumps(
+                {
+                    "probes": [
+                        {
+                            "probe_id": f"PROBE-{identity.upper()}",
+                            "target_path": "target.py",
+                            "payload_old": "VALUE = 1\n",
+                            "payload_new": "VALUE = 2\n",
+                            "command": "bash ci/adjacent-scenarios.sh",
+                            "predicted_reddened_tests": [identity],
+                            "scenario_identity": identity,
+                            "scenario_count": 6,
+                        }
+                        for identity in ("scenario-one", "scenario-two")
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        self._commit_fixture_change("adjacent declared scenario fixture")
+        paths = (script, spec, self.repository / "target.py")
+        before = self._foreign_state(paths)
+
+        completed = self._run_cli(owner="worker:adjacent-scenarios", specs=(spec.name,))
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        evidence = json.loads(completed.stdout)
+        batch = evidence["results"][0]["evidence"]
+        self.assertTrue(batch["success"], batch)
+        self.assertEqual(
+            [result["baseline_source"] for result in batch["results"]],
+            ["measured", "measured"],
+        )
+        self.assertTrue(all(result["restore_verified"] for result in batch["results"]))
+        self.assertEqual(batch["counters"]["baselines_measured"], 2)
+        self.assertEqual(batch["counters"]["baselines_inherited"], 0)
+        self.assertEqual(batch["pre_run_action_plan"]["planned_total_actions"], 4)
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertEqual(self._foreign_state(paths), before)
         self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
 
     @unittest.skipUnless(shutil.which("node"), "Node is required for the foreign probe")

@@ -510,6 +510,23 @@ class Probe:
     scenario_count: int | None = None
 
 
+def baseline_inheritance_allowed(
+    command: str,
+    target_path: str,
+    scenario_identity: str | None,
+    previous_command: str | None,
+    previous_target_path: str | None,
+    previous_scenario_identity: str | None,
+) -> bool:
+    """Return whether a probe can reuse the immediately preceding test baseline."""
+    return (
+        scenario_identity is None
+        and previous_scenario_identity is None
+        and command == previous_command
+        and target_path == previous_target_path
+    )
+
+
 @dataclass(frozen=True)
 class EvidenceMember:
     """One selected assertion and the red tests that directly discriminate it."""
@@ -898,18 +915,29 @@ def _parse_evidence_plan(
         for group in groups
         if group.group_id in pilot_ids and not group.pilot_compile_safety.strip()
     )
-    previous_key: tuple[str, str] | None = None
+    previous_probe: Probe | None = None
     previous_command_group = ""
     command_groups_seen: set[str] = set()
     computed_total_actions = 0
     for group in groups:
         probe = probe_by_id.get(group.probe_id)
         if probe is None:
-            previous_key = None
+            previous_probe = None
             previous_command_group = ""
             continue
-        key = (probe.command, probe.target_path)
-        expected_source = "inherited" if key == previous_key else "measured"
+        expected_source = (
+            "inherited"
+            if previous_probe is not None
+            and baseline_inheritance_allowed(
+                probe.command,
+                probe.target_path,
+                probe.scenario_identity,
+                previous_probe.command,
+                previous_probe.target_path,
+                previous_probe.scenario_identity,
+            )
+            else "measured"
+        )
         if group.planned_baseline_source != expected_source:
             errors.append(
                 f"{group.group_id}: planned_baseline_source must be {expected_source} "
@@ -934,7 +962,7 @@ def _parse_evidence_plan(
                 "baseline action plus planned_mutation_actions"
             )
         computed_total_actions += expected_group_total
-        previous_key = key
+        previous_probe = probe
         previous_command_group = group.command_group_id
     if planned_total_raw != computed_total_actions:
         errors.append(
@@ -2666,11 +2694,16 @@ def _reuse_eligible(probe: Probe, carried: _CarriedBaseline | None) -> bool:
     verify (`_carry_forward` below) — either failing re-measures.
     """
     return (
-        probe.scenario_identity is None
-        and probe.scenario_count is None
+        probe.scenario_count is None
         and carried is not None
-        and carried.command == probe.command
-        and carried.target_path == probe.target_path
+        and baseline_inheritance_allowed(
+            probe.command,
+            probe.target_path,
+            probe.scenario_identity,
+            carried.command,
+            carried.target_path,
+            None,
+        )
     )
 
 
@@ -2689,7 +2722,11 @@ def _carry_forward(probe: Probe, result: Result) -> _CarriedBaseline | None:
     write, `restore-failed` itself — hands nothing on, and the probe after it
     re-measures from scratch.
     """
-    if not result.restore_verified or probe.scenario_identity is not None:
+    if (
+        not result.restore_verified
+        or probe.scenario_identity is not None
+        or probe.scenario_count is not None
+    ):
         return None
     return _CarriedBaseline(
         command=probe.command,
@@ -3495,20 +3532,26 @@ def execute(
 
 def _legacy_planned_groups(probes: list[Probe]) -> list[EvidenceGroup]:
     """Build the singleton pre-run action plan before any command executes."""
-    previous: tuple[str, str] | None = None
+    previous_probe: Probe | None = None
     command_group_number = 0
     command_group_id = ""
     groups: list[EvidenceGroup] = []
     for probe in probes:
-        current = (probe.command, probe.target_path)
         baseline_source = (
             "inherited"
-            if current == previous
-            and probe.scenario_identity is None
+            if previous_probe is not None
             and probe.scenario_count is None
+            and baseline_inheritance_allowed(
+                probe.command,
+                probe.target_path,
+                probe.scenario_identity,
+                previous_probe.command,
+                previous_probe.target_path,
+                previous_probe.scenario_identity,
+            )
             else "measured"
         )
-        if current != previous:
+        if baseline_source == "measured":
             command_group_number += 1
             command_group_id = f"C{command_group_number}"
         baseline_actions = baseline_source == "measured"
@@ -3523,7 +3566,7 @@ def _legacy_planned_groups(probes: list[Probe]) -> list[EvidenceGroup]:
                 planned_total_actions=1 + baseline_actions,
             )
         )
-        previous = current
+        previous_probe = probe
     return groups
 
 
@@ -3670,6 +3713,7 @@ def _batch_evidence_payload(batch: BatchEvidence) -> dict[str, Any]:
                 "members": member_rows,
                 "target_path": probe.target_path,
                 "command": probe.command,
+                "scenario_identity": probe.scenario_identity,
                 "command_group_id": group.command_group_id,
                 "planned_actions": {
                     "baseline_source": group.planned_baseline_source,

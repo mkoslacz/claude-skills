@@ -26,6 +26,7 @@ import contextlib
 import ctypes
 import dataclasses
 import datetime as dt
+import functools
 import hashlib
 import importlib.util
 import json
@@ -854,6 +855,9 @@ ProbeSpecValidator = Callable[
 ]
 ProbeGroupingSelector = Callable[[bytes, str], dict[str, Any]]
 NodeTestPathPredicate = Callable[[Path], bool]
+ProbeBaselineInheritance = Callable[
+    [str, str, str | None, str | None, str | None, str | None], bool
+]
 
 
 def _host_git_invocation(
@@ -5100,8 +5104,9 @@ def _probe_spec_tools(
     ProbeSpecValidator,
     ProbeGroupingSelector,
     NodeTestPathPredicate,
+    ProbeBaselineInheritance,
 ]:
-    """Load the installed runner's pure preflight functions, never its CLI route."""
+    """Load the installed runner's pure validators and plan rule, never its CLI route."""
     module_name = "_codex_managed_probe_runner_schema"
     module_spec = importlib.util.spec_from_file_location(module_name, runner)
     if module_spec is None or module_spec.loader is None:
@@ -5126,11 +5131,15 @@ def _probe_spec_tools(
     validator_candidate = getattr(module, "validate_preflight_spec_bytes", None)
     selector_candidate = getattr(module, "read_grouping_selection", None)
     node_test_path_candidate = getattr(module, "is_node_test_path", None)
+    baseline_inheritance_candidate = getattr(
+        module, "baseline_inheritance_allowed", None
+    )
     if (
         not callable(requirements_candidate)
         or not callable(validator_candidate)
         or not callable(selector_candidate)
         or not callable(node_test_path_candidate)
+        or not callable(baseline_inheritance_candidate)
     ):
         raise ScratchWorkspaceSafetyError(
             "installed toolkit probe runner lacks the pure preflight selection validators"
@@ -5235,7 +5244,34 @@ def _probe_spec_tools(
             )
         return result
 
-    return requirements, validate, select, node_test_path
+    def baseline_inheritance(
+        command: str,
+        target_path: str,
+        scenario_identity: str | None,
+        previous_command: str | None,
+        previous_target_path: str | None,
+        previous_scenario_identity: str | None,
+    ) -> bool:
+        result = baseline_inheritance_candidate(
+            command,
+            target_path,
+            scenario_identity,
+            previous_command,
+            previous_target_path,
+            previous_scenario_identity,
+        )
+        if not isinstance(result, bool):
+            raise ScratchWorkspaceSafetyError(
+                "installed toolkit probe runner baseline rule returned invalid evidence"
+            )
+        return result
+
+    return requirements, validate, select, node_test_path, baseline_inheritance
+
+
+@functools.lru_cache(maxsize=1)
+def _probe_baseline_inheritance_rule() -> ProbeBaselineInheritance:
+    return _probe_spec_tools(_resolved_probe_runner())[4]
 
 
 def _validated_probe_evidence(
@@ -5244,8 +5280,11 @@ def _validated_probe_evidence(
     *,
     expected_mode: str | None = None,
     expected_selection: Mapping[str, Any] | None = None,
+    baseline_inheritance_rule: ProbeBaselineInheritance | None = None,
 ) -> dict[str, Any]:
     """Accept exactly one runner JSON object with internally consistent status."""
+    if baseline_inheritance_rule is None:
+        baseline_inheritance_rule = _probe_baseline_inheritance_rule()
     try:
         raw = json.loads(stdout)
     except (ValueError, RecursionError) as error:
@@ -5661,7 +5700,7 @@ def _validated_probe_evidence(
             "probe runner JSON group rows do not match the planned group count/schema"
         )
     group_by_probe: dict[str, dict[str, Any]] = {}
-    previous_key: tuple[str, str] | None = None
+    previous_group: dict[str, Any] | None = None
     previous_command_group = ""
     command_groups_seen: set[str] = set()
     for index, group in enumerate(raw["groups"]):
@@ -5706,6 +5745,17 @@ def _validated_probe_evidence(
                     "mutation": planned_actions["mutation"],
                     "total": planned_actions["total"],
                 }
+            )
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "probe runner JSON group action/identity evidence is invalid"
+            )
+        scenario_identity = group.get("scenario_identity")
+        if (
+            "scenario_identity" in group
+            and scenario_identity is not None
+            and (
+                not isinstance(scenario_identity, str) or not scenario_identity.strip()
             )
         ):
             raise ScratchWorkspaceSafetyError(
@@ -5760,8 +5810,19 @@ def _validated_probe_evidence(
             raise ScratchWorkspaceSafetyError(
                 "probe runner JSON group predictions/planned actions are inconsistent"
             )
-        key = (group["command"], group["target_path"])
-        expected_source = "inherited" if key == previous_key else "measured"
+        expected_source = (
+            "inherited"
+            if previous_group is not None
+            and baseline_inheritance_rule(
+                group["command"],
+                group["target_path"],
+                scenario_identity,
+                previous_group["command"],
+                previous_group["target_path"],
+                previous_group.get("scenario_identity"),
+            )
+            else "measured"
+        )
         if (
             planned_actions["baseline_source"] != expected_source
             or expected_source == "inherited"
@@ -5786,7 +5847,7 @@ def _validated_probe_evidence(
             )
         group_by_probe[group["probe_id"]] = group
         command_groups_seen.add(group["command_group_id"])
-        previous_key = key
+        previous_group = group
         previous_command_group = group["command_group_id"]
 
     group_ids = [group["group_id"] for group in raw["groups"]]
@@ -5957,18 +6018,58 @@ def _validated_probe_evidence(
             and all(isinstance(name, str) and name for name in value["reddened"])
         )
 
+    for result in result_rows:
+        group = group_by_probe.get(result["probe_id"])
+        if group is None:
+            continue
+        scenario_identity = group.get("scenario_identity")
+        scenario = result.get("scenario_result")
+        baseline = result.get("baseline_scenario_result")
+        has_scenario_reading = scenario is not None or baseline is not None
+        if has_scenario_reading and not (
+            isinstance(scenario_identity, str) and scenario_identity.strip()
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "probe runner JSON group/result evidence disagrees"
+            )
+        if scenario_identity is not None and (result["ran"] or result["baseline_ran"]):
+            raise ScratchWorkspaceSafetyError(
+                "probe runner JSON group/result evidence disagrees"
+            )
+        if has_scenario_reading and not (
+            scenario_reading(scenario)
+            and scenario_reading(baseline)
+            and scenario["reddened"]
+            == ([] if scenario["status"] == 0 else [scenario_identity])
+            and baseline["reddened"]
+            == ([] if baseline["status"] == 0 else [scenario_identity])
+            and scenario["declared_scope_count"] == baseline["declared_scope_count"]
+            and result["ran"] == ""
+            and result["baseline_ran"] == ""
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "probe runner JSON group/result evidence disagrees"
+            )
+
     def collection_evidence(result: dict[str, Any]) -> bool:
         # A declared script reports one scenario reading beside an empty test count;
         # every other probe must have collected at least one test in both runs.
         scenario = result.get("scenario_result")
         baseline = result.get("baseline_scenario_result")
+        group = group_by_probe.get(result["probe_id"])
+        scenario_identity = (
+            group.get("scenario_identity") if group is not None else None
+        )
         if scenario is None and baseline is None:
             return (
-                re.fullmatch(r"[1-9][0-9]*", result["ran"]) is not None
+                scenario_identity is None
+                and re.fullmatch(r"[1-9][0-9]*", result["ran"]) is not None
                 and re.fullmatch(r"[1-9][0-9]*", result["baseline_ran"]) is not None
             )
         return (
-            scenario_reading(scenario)
+            isinstance(scenario_identity, str)
+            and scenario_identity.strip()
+            and scenario_reading(scenario)
             and scenario_reading(baseline)
             and result["ran"] == ""
             and result["baseline_ran"] == ""
@@ -6378,6 +6479,7 @@ def _run_probes(
             spec_validator,
             grouping_selector,
             node_test_path,
+            baseline_inheritance_rule,
         ) = _probe_spec_tools(runner)
         spec_paths = tuple(_safe_relative_path(path) for path in specs)
         overlay_paths = tuple(_safe_relative_path(path) for path in overlays)
@@ -6604,6 +6706,7 @@ def _run_probes(
                         completed.returncode,
                         expected_mode=expected_mode,
                         expected_selection=expected_selection,
+                        baseline_inheritance_rule=baseline_inheritance_rule,
                     )
                 except ScratchWorkspaceSafetyError as error:
                     evidence = None

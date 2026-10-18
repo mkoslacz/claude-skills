@@ -2971,7 +2971,7 @@ print("nested-config-stable", config_path.read_bytes() == before)
         identity = resolve_repository(repository)
         entries, directories = scratch_workspace._pinned_tree_entries(identity, base)
         runner = scratch_workspace._resolved_probe_runner()
-        _requirements, _validator, _selector, node_test_path = (
+        _requirements, _validator, _selector, node_test_path, _baseline_rule = (
             scratch_workspace._probe_spec_tools(runner)
         )
 
