@@ -68,6 +68,7 @@ from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -3736,6 +3737,21 @@ def guide_subject_text(root: Path, path: str) -> str:
     if committed.returncode:
         raise RuntimeError(f"cannot read staged or committed guide `{path}`")
     return committed.stdout.decode("utf-8")
+
+
+def cut_reading_cards(guide_text: str) -> list[str]:
+    from tools.wave_driver import guide_readings
+
+    cards = []
+    for card, reading in guide_readings(guide_text):
+        if reading.startswith("manual — "):
+            continue
+        try:
+            shlex.split(reading)
+        except ValueError:
+            if card not in cards:
+                cards.append(card)
+    return cards
 
 
 class IndexedLifecycleSnapshot(NamedTuple):
@@ -12902,6 +12918,137 @@ class ReadingAtGuideTimeScopeTests(unittest.TestCase):
                 "round_25_in_scope": True,
                 "recorded": live,
             },
+        )
+
+
+class CutGuideReadingTests(unittest.TestCase):
+    @staticmethod
+    def guide_card(identifier: str, reading: str | None = None) -> str:
+        card = f"### {identifier}: card"
+        if reading is None:
+            return card
+        return f"{card}\n\n#### Reading at guide time\n\n{reading}"
+
+    @staticmethod
+    def command_reading(finding: str, command: str, fence: str = "`") -> str:
+        return (
+            f"`docs/audits/a.md#{finding}` — From the repository root: "
+            f"{fence}{command}{fence}"
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_cut_reading_cards_names_only_shell_split_failures_in_guide_order(
+        self,
+    ) -> None:
+        complete = self.guide_card(
+            "IMPL-1", self.command_reading("OP-01", "python3 -c 'print(1)'")
+        )
+        cut = self.guide_card(
+            "IMPL-2",
+            self.command_reading("OP-02", "python3 -c 'print(`x`)'"),
+        )
+        self.assertEqual(cut_reading_cards(f"{complete}\n\n{cut}"), ["IMPL-2"])
+        self.assertEqual(cut_reading_cards(complete), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_cut_reading_cards_accepts_longer_fences_and_escaped_quotes(self) -> None:
+        nested = self.guide_card(
+            "IMPL-1",
+            self.command_reading("OP-01", "python3 -c 'print(`x`)'", "``"),
+        )
+        escaped = self.guide_card(
+            "IMPL-2",
+            self.command_reading("OP-02", 'python3 -c "print(\\"x\\")"'),
+        )
+        self.assertEqual(cut_reading_cards(f"{nested}\n\n{escaped}"), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_cut_reading_cards_ignores_manual_and_missing_readings(self) -> None:
+        manual = self.guide_card(
+            "IMPL-1", "`docs/audits/a.md#OP-01` — Read how: compare manually."
+        )
+        empty = self.guide_card("IMPL-2")
+        self.assertEqual(cut_reading_cards(f"{manual}\n\n{empty}"), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_staged_new_guides_refuse_cut_readings(self) -> None:
+        target = artifact_target_root()
+        staged = staged_subject_paths()
+        if staged is None:
+            self.skipTest("committed guides are not swept")
+        additions = tracked_guide_additions(target)
+        if additions is None:
+            self.skipTest("no Git work tree; cannot enumerate staged guides")
+        guides = narrowed_records(
+            sorted(path for path, commit in additions.items() if commit is None)
+        )
+        if not guides:
+            self.skipTest(empty_staged_subject_reason("staged guide"))
+
+        defects = []
+        for path in guides:
+            defects.extend(
+                f"{path}: card {card} has a cut guide-time command; fence the command "
+                "with a backtick run longer than any run inside it"
+                for card in cut_reading_cards(guide_subject_text(target, path))
+            )
+        self.assertEqual(defects, [], "\n".join(defects))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_staged_guide_gate_names_the_cut_card_and_remedy(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+
+            def git(*arguments: str) -> None:
+                subprocess.run(
+                    [
+                        "git",
+                        "-C",
+                        str(target),
+                        "-c",
+                        "user.name=Test",
+                        "-c",
+                        "user.email=test@example.com",
+                        *arguments,
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+
+            git("init", "-q")
+            (target / "README.md").write_text("base\n", encoding="utf-8")
+            git("add", "README.md")
+            git("commit", "-qm", "base")
+
+            path = "docs/impl-guides/new-impl-guide-20261018-0000.md"
+            staged_guide = target / path
+            staged_guide.parent.mkdir(parents=True)
+            staged_guide.write_text(
+                self.guide_card(
+                    "IMPL-2",
+                    self.command_reading("OP-02", "python3 -c 'print(`x`)'"),
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            git("add", path)
+
+            with (
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        ARTIFACT_TARGET_ROOT_ENVIRONMENT: str(target),
+                        STAGED_SUBJECT_ENVIRONMENT: json.dumps([path]),
+                    },
+                ),
+                self.assertRaises(AssertionError) as raised,
+            ):
+                self.test_staged_new_guides_refuse_cut_readings()
+
+        self.assertIn(f"{path}: card IMPL-2", str(raised.exception))
+        self.assertIn(
+            "backtick run longer than any run inside it", str(raised.exception)
         )
 
 
