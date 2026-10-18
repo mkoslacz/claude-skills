@@ -278,6 +278,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         overlays: tuple[str, ...] = (),
         repository: Path | None = None,
         ref: str | None = None,
+        managed_limit: int = 1 << 30,
         environment: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         script = Path(scratch_workspace.__file__).resolve()
@@ -301,7 +302,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
                 "--max-live-owners",
                 "2",
                 "--max-managed-bytes",
-                str(1 << 30),
+                str(managed_limit),
                 "--min-free-bytes",
                 "1",
                 "--json",
@@ -539,7 +540,9 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
 
     @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
-    def test_declared_script_uses_the_managed_route(self) -> None:
+    def test_declared_script_and_dependency_directory_use_the_managed_route(
+        self,
+    ) -> None:
         script = self.repository / "ci/test-mobile-mysql-smoke.sh"
         script.parent.mkdir(parents=True)
         script.write_text(
@@ -571,9 +574,39 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        self._commit_fixture_change("declared script fixture")
+        library = self.repository / "lib"
+        library.mkdir()
+        (library / ".gitignore").write_text("vendor/\n", encoding="utf-8")
+        vendor_file = library / "vendor/composer/autoload_real.php"
+        vendor_file.parent.mkdir(parents=True)
+        vendor_file.write_bytes(b"fixture autoload bytes\n")
+        vendor_asset = library / "vendor/large.bin"
+        vendor_asset.write_bytes(b"x" * (2 << 20))
+        target_test = self.repository / "test_target.py"
+        target_test.write_text(
+            "import pathlib\n"
+            "import unittest\n"
+            "import target\n\n"
+            "class TargetTests(unittest.TestCase):\n"
+            "    def test_value(self):\n"
+            "        self.assertEqual(target.VALUE, 1)\n"
+            "    def test_vendor_copy(self):\n"
+            "        self.assertEqual(\n"
+            "            pathlib.Path('lib/vendor/composer/autoload_real.php').read_bytes(),\n"
+            "            b'fixture autoload bytes\\n',\n"
+            "        )\n",
+            encoding="utf-8",
+        )
+        self._commit_fixture_change("declared script and vendor fixture")
         before = self._foreign_state(
-            (script, scenario_spec, self.repository / "target.py")
+            (
+                script,
+                scenario_spec,
+                vendor_file,
+                vendor_asset,
+                target_test,
+                self.repository / "target.py",
+            )
         )
 
         scenario_run = self._run_cli(
@@ -613,8 +646,45 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         )
         self.assertTrue(scenario_evidence["owner_closeout"]["clean"])
 
+        overlay_run = self._run_cli(
+            owner="worker:fixture-directory-overlay",
+            specs=("probe.json",),
+            overlays=("lib/vendor",),
+        )
+        self.assertEqual(overlay_run.returncode, 0, overlay_run.stderr)
+        overlay_evidence = json.loads(overlay_run.stdout)
+        overlay_result = overlay_evidence["results"][0]["evidence"]["results"][0]
+        self.assertEqual(overlay_result["verdict"], "match", overlay_result)
+        self.assertEqual(overlay_result["baseline_ran"], "2")
+        self.assertEqual(overlay_result["ran"], "2")
+        self.assertTrue(overlay_evidence["owner_closeout"]["clean"])
+
+        refused = self._run_cli(
+            owner="worker:fixture-directory-capacity",
+            specs=("probe.json",),
+            overlays=("lib/vendor",),
+            managed_limit=1 << 20,
+        )
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        refusal_evidence = json.loads(refused.stdout)
+        self.assertIn(
+            "max-managed-bytes-exceeded",
+            refusal_evidence["admission"]["refusal_reason"],
+        )
+        self.assertFalse(refusal_evidence["allocation_attempted"])
+        self.assertFalse(refusal_evidence["allocation_created"])
+        self.assertTrue(refusal_evidence["owner_closeout"]["clean"])
         self.assertEqual(
-            self._foreign_state((script, scenario_spec, self.repository / "target.py")),
+            self._foreign_state(
+                (
+                    script,
+                    scenario_spec,
+                    vendor_file,
+                    vendor_asset,
+                    target_test,
+                    self.repository / "target.py",
+                )
+            ),
             before,
         )
         self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
@@ -1788,6 +1858,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
     def test_unsafe_or_duplicate_live_inputs_refuse_before_allocation(self) -> None:
         directory_overlay = self.repository / "directory-overlay"
         directory_overlay.mkdir()
+        (directory_overlay / "unsafe-link").symlink_to(self.root)
         status, evidence = _run_probes(
             repository=self.repository,
             ref=self.base_sha,
@@ -1800,7 +1871,8 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             disk_usage_reader=self._disk_usage,
         )
         self.assertEqual(status, 1)
-        self.assertIn("estimate-unavailable", evidence["admission"]["refusal_reason"])
+        self.assertIn("absolute symlink", evidence["admission"]["refusal_reason"])
+        self.assertFalse(evidence["allocation_attempted"])
         self.assertTrue(evidence["owner_closeout"]["clean"])
         root = managed_root_for(resolve_repository(self.repository), self.platform_temp)
         self.assertFalse(root.exists())

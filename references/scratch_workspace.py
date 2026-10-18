@@ -740,8 +740,16 @@ class CheckoutEstimate:
 
 
 @dataclasses.dataclass(frozen=True)
+class _OverlayTreeEntry:
+    relative: Path
+    kind: str
+    data: bytes
+    mode: int
+
+
+@dataclasses.dataclass(frozen=True)
 class _OverlaySnapshot:
-    """One immutable live source leaf measured before checkout allocation."""
+    """One immutable live source input measured before checkout allocation."""
 
     relative: Path
     kind: str
@@ -749,6 +757,7 @@ class _OverlaySnapshot:
     mode: int | None
     atime_ns: int | None
     mtime_ns: int | None
+    entries: tuple[_OverlayTreeEntry, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2364,10 +2373,62 @@ def _remove_overlay_leaf(target: Path) -> None:
     target.unlink()
 
 
+def _remove_overlay_tree(target: Path) -> None:
+    info = _lstat(target)
+    if info is None:
+        return
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        target.unlink()
+        return
+    try:
+        os.chmod(target, stat.S_IMODE(info.st_mode) | 0o700)
+        with os.scandir(target) as entries:
+            children = tuple(Path(entry.path) for entry in entries)
+        for child in children:
+            _remove_overlay_tree(child)
+        target.rmdir()
+    except OSError as error:
+        raise ScratchWorkspaceSafetyError(
+            f"could not remove the declared overlay tree {target}: {error}"
+        ) from error
+
+
+def _remove_overlay_snapshot(target: Path, snapshot: _OverlaySnapshot) -> None:
+    if snapshot.kind == "directory-tree":
+        _remove_overlay_tree(target)
+    else:
+        _remove_overlay_leaf(target)
+
+
 def _copy_overlay_snapshot(snapshot: _OverlaySnapshot, target: Path) -> None:
-    """Materialize exactly the live leaf admitted before checkout allocation."""
+    """Materialize exactly the live overlay input admitted before allocation."""
     if snapshot.kind == "missing":
         _remove_overlay_leaf(target)
+        return
+    if snapshot.kind == "directory-tree":
+        _remove_overlay_tree(target)
+        try:
+            directories = [
+                entry for entry in snapshot.entries if entry.kind == "directory"
+            ]
+            for entry in directories:
+                destination = target / entry.relative
+                destination.mkdir(mode=0o700)
+            for entry in snapshot.entries:
+                destination = target / entry.relative
+                if entry.kind == "regular":
+                    with destination.open("xb") as stream:
+                        stream.write(entry.data)
+                        stream.flush()
+                    destination.chmod(entry.mode, follow_symlinks=False)
+                elif entry.kind == "symlink":
+                    os.symlink(os.fsdecode(entry.data), destination)
+            for entry in reversed(directories):
+                (target / entry.relative).chmod(entry.mode, follow_symlinks=False)
+        except OSError as error:
+            raise ScratchWorkspaceSafetyError(
+                f"cannot materialize admitted directory overlay: {snapshot.relative}: {error}"
+            ) from error
         return
     if snapshot.kind == "symlink":
         _remove_overlay_leaf(target)
@@ -2755,6 +2816,145 @@ def _missing_path_is_skip_worktree(source_root: Path, relative: Path) -> bool:
     return rows[0][:1].upper() == b"S"
 
 
+def _snapshot_overlay_tree(
+    source: Path, relative: Path
+) -> tuple[tuple[_OverlayTreeEntry, ...], int]:
+    entries: list[_OverlayTreeEntry] = []
+    fingerprints: dict[Path, tuple[int, int, int, int, int, int]] = {}
+    directory_names: dict[Path, tuple[str, ...]] = {}
+    source_root = source.resolve(strict=True)
+
+    def walk(directory: Path, inside: Path) -> None:
+        before = _lstat(directory)
+        if (
+            before is None
+            or stat.S_ISLNK(before.st_mode)
+            or not stat.S_ISDIR(before.st_mode)
+        ):
+            raise ScratchWorkspaceSafetyError(
+                f"directory overlay changed during snapshot: {relative / inside}"
+            )
+        try:
+            with os.scandir(directory) as stream:
+                names = tuple(sorted(entry.name for entry in stream))
+        except OSError as error:
+            raise ScratchWorkspaceSafetyError(
+                f"cannot read directory overlay entries: {relative / inside}: {error}"
+            ) from error
+        fingerprints[directory] = _stat_fingerprint(before)
+        directory_names[directory] = names
+        entries.append(
+            _OverlayTreeEntry(inside, "directory", b"", stat.S_IMODE(before.st_mode))
+        )
+        for name in names:
+            child = directory / name
+            child_inside = inside / name
+            info = _lstat(child)
+            if info is None:
+                raise ScratchWorkspaceSafetyError(
+                    f"directory overlay changed during snapshot: {relative / child_inside}"
+                )
+            if stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode):
+                walk(child, child_inside)
+                continue
+            if stat.S_ISLNK(info.st_mode):
+                try:
+                    target_text = os.readlink(child)
+                    final = os.lstat(child)
+                except OSError as error:
+                    raise ScratchWorkspaceSafetyError(
+                        f"cannot read directory overlay symlink: {relative / child_inside}: {error}"
+                    ) from error
+                if _stat_fingerprint(info) != _stat_fingerprint(final):
+                    raise ScratchWorkspaceSafetyError(
+                        f"directory overlay changed during snapshot: {relative / child_inside}"
+                    )
+                target_path = Path(target_text)
+                if target_path.is_absolute():
+                    raise ScratchWorkspaceSafetyError(
+                        f"directory overlay contains an absolute symlink: {relative / child_inside}"
+                    )
+                try:
+                    resolved_target = Path(os.path.realpath(child, strict=True))
+                except FileNotFoundError:
+                    resolved_target = Path(os.path.realpath(child))
+                except (OSError, RuntimeError) as error:
+                    raise ScratchWorkspaceSafetyError(
+                        f"cannot resolve directory overlay symlink: {relative / child_inside}: {error}"
+                    ) from error
+                if not resolved_target.is_relative_to(source_root):
+                    raise ScratchWorkspaceSafetyError(
+                        f"directory overlay contains an escaping symlink: {relative / child_inside}"
+                    )
+                fingerprints[child] = _stat_fingerprint(final)
+                entries.append(
+                    _OverlayTreeEntry(
+                        child_inside,
+                        "symlink",
+                        os.fsencode(target_text),
+                        stat.S_IMODE(info.st_mode),
+                    )
+                )
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                raise ScratchWorkspaceSafetyError(
+                    f"directory overlay contains a special file: {relative / child_inside}"
+                )
+            try:
+                descriptor = os.open(child, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            except OSError as error:
+                raise ScratchWorkspaceSafetyError(
+                    f"cannot read directory overlay file: {relative / child_inside}: {error}"
+                ) from error
+            try:
+                opened = os.fstat(descriptor)
+                with os.fdopen(descriptor, "rb", closefd=True) as stream:
+                    data = stream.read()
+                    final = os.fstat(stream.fileno())
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.close(descriptor)
+                raise
+            if (
+                _stat_fingerprint(info) != _stat_fingerprint(opened)
+                or _stat_fingerprint(opened) != _stat_fingerprint(final)
+                or len(data) != final.st_size
+            ):
+                raise ScratchWorkspaceSafetyError(
+                    f"directory overlay file changed during snapshot: {relative / child_inside}"
+                )
+            fingerprints[child] = _stat_fingerprint(final)
+            entries.append(
+                _OverlayTreeEntry(
+                    child_inside,
+                    "regular",
+                    data,
+                    stat.S_IMODE(final.st_mode),
+                )
+            )
+
+    walk(source, Path("."))
+    for path, expected in fingerprints.items():
+        current = _lstat(path)
+        if current is None or _stat_fingerprint(current) != expected:
+            raise ScratchWorkspaceSafetyError(
+                f"directory overlay changed during snapshot: {path}"
+            )
+        if path in directory_names:
+            try:
+                with os.scandir(path) as stream:
+                    names = tuple(sorted(entry.name for entry in stream))
+            except OSError as error:
+                raise ScratchWorkspaceSafetyError(
+                    f"cannot recheck directory overlay entries: {path}: {error}"
+                ) from error
+            if names != directory_names[path]:
+                raise ScratchWorkspaceSafetyError(
+                    f"directory overlay changed during snapshot: {path}"
+                )
+    return tuple(entries), entries[0].mode
+
+
 def _snapshot_declared_overlays(
     source_root: Path,
     paths: Sequence[Path],
@@ -2820,6 +3020,34 @@ def _snapshot_declared_overlays(
                 _OverlaySnapshot(relative, "missing", b"", None, None, None)
             )
             continue
+        if stat.S_ISDIR(before.st_mode) and not stat.S_ISLNK(before.st_mode):
+            if relative in required_regular_paths:
+                raise ScratchWorkspaceSafetyError(
+                    f"probe spec must be a regular source file: {relative}"
+                )
+            entries, root_mode = _snapshot_overlay_tree(source, relative)
+            for entry in entries:
+                if entry.kind == "regular":
+                    logical_bytes += len(entry.data)
+                    allocated_bytes += _round_allocation(len(entry.data), unit)
+                elif entry.kind == "symlink":
+                    logical_bytes += len(entry.data) + 1
+                    allocated_bytes += _round_allocation(len(entry.data), unit) + unit
+                else:
+                    logical_bytes += 1
+                    allocated_bytes += unit
+            snapshots.append(
+                _OverlaySnapshot(
+                    relative=relative,
+                    kind="directory-tree",
+                    data=b"",
+                    mode=root_mode,
+                    atime_ns=None,
+                    mtime_ns=None,
+                    entries=entries,
+                )
+            )
+            continue
         if stat.S_ISLNK(before.st_mode):
             if relative in required_regular_paths:
                 raise ScratchWorkspaceSafetyError(
@@ -2845,7 +3073,7 @@ def _snapshot_declared_overlays(
             continue
         if not stat.S_ISREG(before.st_mode):
             raise ScratchWorkspaceSafetyError(
-                f"overlay accepts explicit regular files, symlinks, or missing leaves: {source}"
+                f"overlay accepts regular files, symlinks, directories, or missing leaves: {source}"
             )
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         try:
@@ -2898,8 +3126,9 @@ def _snapshot_declared_overlays(
         logical_bytes=logical_bytes,
         lfs_bytes=0,
         method=(
-            "live declared spec/overlay bytes, symlink targets, and parent directories "
-            f"rounded to filesystem allocation unit {unit}"
+            "live declared spec/overlay bytes, tree directories, symlink entries and "
+            "targets, and parent directories rounded to filesystem allocation unit "
+            f"{unit}"
         ),
     )
 
@@ -3031,7 +3260,7 @@ def _validate_virtual_input_topology(
     entries: Mapping[Path, _PinnedTreeEntry],
     directories: frozenset[Path],
 ) -> tuple[Path, ...]:
-    """Reject structure that cannot be reproduced by leaf-only overlays."""
+    """Reject path structure that an admitted overlay cannot safely reproduce."""
     if _has_prefix_collision(declared_paths):
         raise ScratchWorkspaceSafetyError(
             "declared spec/overlay paths must not have prefix collisions"
@@ -3108,7 +3337,8 @@ def _virtual_probe_files(
         else:
             files[relative.as_posix()] = ("missing", b"")
     for snapshot in snapshots:
-        files[snapshot.relative.as_posix()] = (snapshot.kind, snapshot.data)
+        kind = "directory" if snapshot.kind == "directory-tree" else snapshot.kind
+        files[snapshot.relative.as_posix()] = (kind, snapshot.data)
     return files
 
 
@@ -4243,7 +4473,7 @@ class ScratchWorkspace:
             # repository-configured filter before immutable snapshots return.
             for relative in sorted(self._overlay_snapshots, key=os.fspath):
                 target = _ensure_non_symlink_parents(path, relative)
-                _remove_overlay_leaf(target)
+                _remove_overlay_snapshot(target, self._overlay_snapshots[relative])
             _sanitize_worktree_attributes(
                 path,
                 self._pinned_directories,
@@ -6613,7 +6843,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--overlay",
         action="append",
         default=[],
-        help="target-repository-relative overlay leaf (repeatable)",
+        help=(
+            "target-repository-relative file, symlink, or dependency directory "
+            "overlay copied and counted in full (repeatable)"
+        ),
     )
     run_probes.add_argument(
         "--generated-specs",

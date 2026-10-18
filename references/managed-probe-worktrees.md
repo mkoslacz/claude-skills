@@ -18,7 +18,9 @@ the target repository and current working directory. `--repo` names that target;
 are validated target-repository-relative paths. Callers never construct the workspace, open its
 low-level context, execute the child runner directly, or own a probe subprocess.
 
-Services required by a declared script probe are started and stopped by the orchestrator
+A declared dependency-directory overlay is copied in full into the managed checkout and counted in
+full before allocation. Its relative symlinks are copied only when their targets stay inside that
+directory. Services required by a declared script probe are started and stopped by the orchestrator
 outside the managed child; a detached service started by the script is outside the cleanup contract.
 
 For a protected Codex verifier, the generated dispatch supplies the closed

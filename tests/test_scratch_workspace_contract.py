@@ -304,6 +304,7 @@ class ScratchWorkspaceContractTests(unittest.TestCase):
         *,
         add_host_metadata: bool = False,
         external_temp_storage: bool = False,
+        overlay: str = "",
     ) -> subprocess.CompletedProcess[str]:
         script = """
 from pathlib import Path
@@ -319,8 +320,9 @@ with ScratchWorkspace(
     capacity_limits=CapacityLimits(32, 1 << 40, 1),
     temporary_root=Path(sys.argv[4]),
     capabilities=(['external-temporary-storage'] if sys.argv[6] == 'external' else []),
+    owned_paths=([sys.argv[7]] if sys.argv[7] else []),
 ) as workspace:
-    path = workspace.prepare()
+    path = workspace.prepare(([sys.argv[7]] if sys.argv[7] else []))
     if sys.argv[6] == "external":
         temp_path = workspace.external_temp_path
         assert temp_path is not None
@@ -340,6 +342,7 @@ with ScratchWorkspace(
                 os.fspath(self.platform_temp),
                 "metadata" if add_host_metadata else "none",
                 "external" if external_temp_storage else "default",
+                overlay,
             ],
             check=False,
             capture_output=True,
@@ -655,6 +658,36 @@ with ScratchWorkspace(
                     before[name],
                     f"the next owner's allocation disturbed the {name} fixture",
                 )
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "stale managed-worktree recovery is macOS-only"
+    )
+    def test_stale_recovery_removes_a_copied_directory_overlay(self) -> None:
+        overlay = self.repository / "vendor-tree"
+        (overlay / "composer").mkdir(parents=True)
+        (overlay / "composer" / "autoload.php").write_bytes(b"copied vendor bytes\n")
+        os.symlink("composer/autoload.php", overlay / "autoload.php")
+        owner = "worker:stale-directory-overlay"
+        crashed = self._crash_owner(owner, overlay="vendor-tree")
+        self.assertLess(crashed.returncode, 0, crashed.stderr)
+        identity = resolve_repository(self.repository)
+        root = managed_root_for(identity, self.platform_temp)
+        stale_path = root / scratch_workspace._owner_path_name(owner)
+        self.assertEqual(
+            (stale_path / "vendor-tree/composer/autoload.php").read_bytes(),
+            b"copied vendor bytes\n",
+        )
+        self.assertEqual(
+            os.readlink(stale_path / "vendor-tree/autoload.php"),
+            "composer/autoload.php",
+        )
+
+        report = recover_stale_workspaces(
+            self.repository, temporary_root=self.platform_temp
+        )
+
+        self.assertEqual(report.reclaimed, (stale_path,), report)
+        self.assertFalse(stale_path.exists())
 
     def test_worktree_preserves_functional_probe_contract(self) -> None:
         """Exact SHA, explicit overlay, serial reset, symlinks, and source stability."""
@@ -6144,6 +6177,218 @@ class ScratchWorkspaceHelperOutcomeTests(unittest.TestCase):
                 (Path("link.txt"),),
                 self.temp_root,
                 required_regular_paths=frozenset({Path("link.txt")}),
+            )
+
+    def test_directory_overlay_snapshot_copies_and_resets_only_its_tree(self) -> None:
+        library = self.repository / "lib"
+        library.mkdir()
+        (library / "pinned.txt").write_bytes(b"keep this pinned sibling\n")
+        self._git("-C", self.repository, "add", "lib/pinned.txt")
+        self._git("-C", self.repository, "commit", "-qm", "pinned sibling")
+        self.base_sha = self._git(
+            "-C", self.repository, "rev-parse", "HEAD"
+        ).stdout.strip()
+        vendor = library / "vendor"
+        (vendor / "bin").mkdir(parents=True)
+        tool = vendor / "bin" / "tool"
+        tool.write_bytes(b"vendor tool bytes\n")
+        tool.chmod(0o755)
+        (vendor / "bin").chmod(0o750)
+        os.symlink("bin/tool", vendor / "current")
+        source_bytes = tool.read_bytes()
+
+        snapshots, estimate = scratch_workspace._snapshot_declared_overlays(
+            self.identity.source_root,
+            (Path("lib/vendor"),),
+            self.temp_root,
+        )
+        snapshot = snapshots[0]
+        entries = {entry.relative.as_posix(): entry for entry in snapshot.entries}
+        unit = scratch_workspace._allocation_unit(self.temp_root)
+        entry_count = sum(
+            entry.kind in {"directory", "symlink"} for entry in snapshot.entries
+        )
+        expected_logical = len(source_bytes) + len(b"bin/tool") + entry_count + 1
+        expected_allocated = (
+            scratch_workspace._round_allocation(len(source_bytes), unit)
+            + scratch_workspace._round_allocation(len(b"bin/tool"), unit)
+            + entry_count * unit
+            + unit
+        )
+        self.assertEqual(snapshot.kind, "directory-tree")
+        self.assertEqual(entries["bin"].kind, "directory")
+        self.assertEqual(entries["bin/tool"].data, source_bytes)
+        self.assertEqual(entries["bin/tool"].mode, 0o755)
+        self.assertEqual(entries["bin"].mode, 0o750)
+        self.assertEqual(entries["current"].kind, "symlink")
+        self.assertEqual(entries["current"].data, b"bin/tool")
+        self.assertEqual(estimate.logical_bytes, expected_logical)
+        self.assertEqual(estimate.allocated_bytes, expected_allocated)
+
+        destination = self.temp_root / "copied vendor"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        scratch_workspace._copy_overlay_snapshot(snapshot, destination)
+        copied_tool = destination / "bin/tool"
+        self.assertEqual(copied_tool.read_bytes(), source_bytes)
+        self.assertEqual(stat.S_IMODE(copied_tool.stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((destination / "bin").stat().st_mode), 0o750)
+        self.assertEqual(os.readlink(destination / "current"), "bin/tool")
+        self.assertFalse(os.path.samefile(tool, copied_tool))
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:directory-overlay-reset",
+            ref=self.base_sha,
+            temporary_root=self.temp_root,
+            owned_paths=("lib/vendor",),
+        ) as workspace:
+            checkout = workspace.prepare(("lib/vendor",))
+            copied = checkout / "lib/vendor"
+            self.assertEqual((copied / "bin/tool").read_bytes(), source_bytes)
+            self.assertEqual(
+                (checkout / "lib/pinned.txt").read_bytes(),
+                b"keep this pinned sibling\n",
+            )
+            (copied / "extra.txt").write_bytes(b"remove on reset\n")
+            (copied / "bin/tool").write_bytes(b"mutated copy\n")
+            workspace.prepare(("lib/vendor",))
+            self.assertEqual((copied / "bin/tool").read_bytes(), source_bytes)
+            self.assertFalse((copied / "extra.txt").exists())
+            self.assertEqual(
+                (checkout / "lib/pinned.txt").read_bytes(),
+                b"keep this pinned sibling\n",
+            )
+        self.assertEqual(tool.read_bytes(), source_bytes)
+
+    def test_directory_overlay_snapshot_refuses_unsafe_or_unmeasurable_trees(
+        self,
+    ) -> None:
+        tree = self.repository / "unsafe-tree"
+        tree.mkdir()
+        (tree / "file.txt").write_bytes(b"safe\n")
+        outside = self.temp_root / "outside.txt"
+        outside.write_bytes(b"outside\n")
+        cases = (
+            (
+                "absolute-link",
+                lambda: os.symlink(outside, tree / "link"),
+                "absolute symlink",
+            ),
+            (
+                "escaping-link",
+                lambda: os.symlink("../../outside.txt", tree / "link"),
+                "escaping symlink",
+            ),
+        )
+        for name, prepare, expected in cases:
+            with self.subTest(case=name):
+                (tree / "link").unlink(missing_ok=True)
+                prepare()
+                with self.assertRaisesRegex(ScratchWorkspaceSafetyError, expected):
+                    scratch_workspace._snapshot_declared_overlays(
+                        self.identity.source_root,
+                        (Path("unsafe-tree"),),
+                        self.temp_root,
+                    )
+        (tree / "link").unlink(missing_ok=True)
+        os.symlink(".", tree / "a")
+        os.symlink("a/../outside.txt", tree / "link")
+        with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "escaping symlink"):
+            scratch_workspace._snapshot_declared_overlays(
+                self.identity.source_root,
+                (Path("unsafe-tree"),),
+                self.temp_root,
+            )
+        (tree / "a").unlink()
+        (tree / "link").unlink()
+        (tree / "inside").mkdir()
+        (tree / "inside" / "target.txt").write_bytes(b"inside\n")
+        os.symlink("inside", tree / "a")
+        os.symlink("a/target.txt", tree / "link")
+        snapshots, _ = scratch_workspace._snapshot_declared_overlays(
+            self.identity.source_root,
+            (Path("unsafe-tree"),),
+            self.temp_root,
+        )
+        links = {
+            entry.relative.as_posix()
+            for entry in snapshots[0].entries
+            if entry.kind == "symlink"
+        }
+        self.assertEqual(links, {"a", "link"})
+        (tree / "a").unlink()
+        (tree / "link").unlink()
+        shutil.rmtree(tree / "inside")
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(tree / "pipe")
+            with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "special file"):
+                scratch_workspace._snapshot_declared_overlays(
+                    self.identity.source_root,
+                    (Path("unsafe-tree"),),
+                    self.temp_root,
+                )
+            (tree / "pipe").unlink()
+
+        original_scandir = os.scandir
+
+        def changed_after_scan(path: str | os.PathLike[str]) -> object:
+            iterator = original_scandir(path)
+            if Path(path).resolve() == tree.resolve():
+                (tree / "late.txt").write_bytes(b"changed during snapshot\n")
+            return iterator
+
+        with (
+            mock.patch.object(
+                scratch_workspace.os, "scandir", side_effect=changed_after_scan
+            ),
+            self.assertRaisesRegex(
+                ScratchWorkspaceSafetyError, "changed during snapshot"
+            ),
+        ):
+            scratch_workspace._snapshot_declared_overlays(
+                self.identity.source_root,
+                (Path("unsafe-tree"),),
+                self.temp_root,
+            )
+
+        (tree / "late.txt").unlink(missing_ok=True)
+        with (
+            mock.patch.object(
+                scratch_workspace.os,
+                "scandir",
+                side_effect=PermissionError("fixture unreadable directory"),
+            ),
+            self.assertRaisesRegex(
+                ScratchWorkspaceSafetyError, "cannot read directory overlay entries"
+            ),
+        ):
+            scratch_workspace._snapshot_declared_overlays(
+                self.identity.source_root,
+                (Path("unsafe-tree"),),
+                self.temp_root,
+            )
+
+        original_open = os.open
+
+        def unreadable_file(
+            path: str | os.PathLike[str], flags: int, *args: object, **kwargs: object
+        ) -> int:
+            if Path(path).resolve() == (tree / "file.txt").resolve():
+                raise PermissionError("fixture unreadable file")
+            return original_open(path, flags, *args, **kwargs)
+
+        with (
+            mock.patch.object(
+                scratch_workspace.os, "open", side_effect=unreadable_file
+            ),
+            self.assertRaisesRegex(
+                ScratchWorkspaceSafetyError, "cannot read directory overlay file"
+            ),
+        ):
+            scratch_workspace._snapshot_declared_overlays(
+                self.identity.source_root,
+                (Path("unsafe-tree"),),
+                self.temp_root,
             )
 
     def test_owner_closeout_evidence_states_what_it_could_not_prove(self) -> None:
