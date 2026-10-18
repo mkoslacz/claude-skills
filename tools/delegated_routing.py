@@ -922,7 +922,7 @@ def terminal_card_statuses(
             message = codex_native.final_message(Path(child))
             if message is None:
                 return None
-            statuses, terminal_state = workflow_codex._executor_report(
+            statuses, terminal_state = workflow_codex._executor_report_lines(
                 message, cards, require_complete=False
             )
             return statuses if terminal_state is not None else None

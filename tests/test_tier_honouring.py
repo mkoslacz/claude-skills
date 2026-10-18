@@ -1459,8 +1459,9 @@ class NativeBoundRecordTests(unittest.TestCase):
             failed_child = fixture.fake_spawn(
                 predecessor,
                 final_message=(
-                    "CODEX-FINAL-BEGIN\nIMPL-1: FAILED\nIMPL-2: OK\n"
-                    "Terminal state: complete\nCODEX-FINAL-END\n"
+                    "- **IMPL-1: FAILED** — retry this card\n"
+                    "- **IMPL-2: OK** — keep the successful card\n"
+                    "Terminal state: complete\n"
                 ),
             )
             fixture.bind(predecessor, failed_child)
@@ -1485,8 +1486,8 @@ class NativeBoundRecordTests(unittest.TestCase):
             retry_child = fixture.fake_spawn(
                 retried,
                 final_message=(
-                    "CODEX-FINAL-BEGIN\nIMPL-1: OK\nTerminal state: complete\n"
-                    "CODEX-FINAL-END\n"
+                    "- **IMPL-1: OK** — targeted retry passed\n"
+                    "Terminal state: complete\n"
                 ),
             )
             fixture.bind(retried, retry_child)

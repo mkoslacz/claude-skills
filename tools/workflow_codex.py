@@ -478,6 +478,16 @@ def _executor_report(
     ):
         raise ValueError("DELEGATED_RETURN_INCOMPLETE: final message is absent")
     final = text.split(start_marker, 1)[1][: -len(end_marker)]
+    return _executor_report_lines(final, cards, require_complete=require_complete)
+
+
+def _executor_report_lines(
+    text: str,
+    cards: Sequence[str],
+    *,
+    require_complete: bool = True,
+) -> tuple[dict[str, str], str | None]:
+    """Read statuses and terminal state from an already selected report body."""
     expected = list(cards)
     if any(
         not isinstance(card, str) or re.fullmatch(r"IMPL-\d+", card) is None
@@ -487,7 +497,7 @@ def _executor_report(
     statuses: dict[str, str] = {}
     terminal_states: list[str] = []
     header_states: list[str] = []
-    for raw in _JS_LINE_TERMINATOR.split(final):
+    for raw in _JS_LINE_TERMINATOR.split(text):
         # Executors decorate the brief's lines in practice: a list marker, bold
         # markers and trailing padding, and a card line may carry a one-line summary.
         line = re.sub(r"^[-*+][ \t]+", "", raw.strip(" \t")).replace("**", "")

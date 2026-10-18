@@ -450,6 +450,7 @@ class NativeFlowTests(unittest.TestCase):
 
     def test_native_retry_prepares_declares_and_binds_the_calibrated_pair(self) -> None:
         from tools import tier_honouring
+        from tools.delegated_routing import RoutingRefusal, codex_retry
 
         self.setup_guide(["standard", "standard"], grouped=True)
         self.prepare()
@@ -457,8 +458,9 @@ class NativeFlowTests(unittest.TestCase):
         failed_child = self.fake_spawn(
             predecessor,
             final_message=(
-                "CODEX-FINAL-BEGIN\nIMPL-1: FAILED\nIMPL-2: OK\n"
-                "Terminal state: complete\nCODEX-FINAL-END\n"
+                "- **IMPL-1: FAILED** — retry this card\n"
+                "- **IMPL-2: OK** — keep the successful card\n"
+                "Terminal state: complete\n"
             ),
         )
         self.bind(predecessor, failed_child)
@@ -466,6 +468,18 @@ class NativeFlowTests(unittest.TestCase):
             "record": predecessor["record"],
             "reason": "targeted native failure",
         }
+        previous = tier_honouring.read_record(Path(predecessor["record"]), "codex")
+        self.assertEqual({"IMPL-1": "FAILED", "IMPL-2": "OK"}, previous.card_statuses)
+        with self.assertRaisesRegex(
+            RoutingRefusal, "reported OK cards cannot be retried: IMPL-2"
+        ):
+            codex_retry(
+                tier="standard",
+                profile="default",
+                cards=("IMPL-2",),
+                retry=retry,
+                catalogue=json.loads(self.capabilities.read_text(encoding="utf-8")),
+            )
         retry_path = self.directory / "routing-retries.json"
         retry_path.write_text(json.dumps({"Agent 1": retry}), encoding="utf-8")
 
@@ -497,8 +511,7 @@ class NativeFlowTests(unittest.TestCase):
         retry_child = self.fake_spawn(
             retry_call,
             final_message=(
-                "CODEX-FINAL-BEGIN\nIMPL-1: OK\nTerminal state: complete\n"
-                "CODEX-FINAL-END\n"
+                "- **IMPL-1: OK** — targeted retry passed\nTerminal state: complete\n"
             ),
         )
         self.bind(retry_call, retry_child)
@@ -506,6 +519,19 @@ class NativeFlowTests(unittest.TestCase):
         self.assertEqual(("IMPL-1",), launch.cards)
         self.assertEqual({"IMPL-1": "OK"}, launch.card_statuses)
         self.assertEqual(prepared["tier_resolution"], str(self.declaration))
+
+    def test_native_report_without_status_or_terminal_state_is_unreadable(self) -> None:
+        from tools import tier_honouring
+
+        self.setup_guide(["standard"])
+        self.prepare()
+        call = self.calls[0]
+        child = self.fake_spawn(call, final_message="The work is complete.")
+        self.bind(call, child)
+
+        launch = tier_honouring.read_record(Path(call["record"]), "codex")
+
+        self.assertIsNone(launch.card_statuses)
 
     def test_bind_does_not_leave_the_binding_when_sidecar_creation_refuses(
         self,

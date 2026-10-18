@@ -135,6 +135,11 @@ class ExecutorOutcomeTests(unittest.TestCase):
             ),
             ("IMPL-9: FAILED\nTerminal state: complete", "unknown card status IMPL-9"),
             ("IMPL-8: MAYBE\nTerminal state: complete", "malformed card status"),
+            ("IMPL-8: OK\nTerminal state: unknown", "malformed terminal state"),
+            (
+                "IMPL-8: OK\nTerminal state: complete\nTerminal state: blocked",
+                "duplicate terminal state",
+            ),
             ("IMPL-8: OK", "missing terminal state"),
         )
         for final, expected in cases:
@@ -142,6 +147,39 @@ class ExecutorOutcomeTests(unittest.TestCase):
                 spec = _completed_spec(Path(directory), final)
                 with self.assertRaisesRegex(ValueError, expected):
                     workflow_codex.completed(spec)
+
+    def test_completed_refuses_malformed_declared_cards(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spec = _completed_spec(
+                Path(directory), "IMPL-8: OK\nTerminal state: complete"
+            )
+            spec["cards"] = ["IMPL-eight"]
+
+            with self.assertRaisesRegex(
+                ValueError, "DELEGATED_EXECUTOR_STATUS: declared cards are malformed"
+            ):
+                workflow_codex.completed(spec)
+
+    def test_completed_refuses_wrapper_output_without_final_framing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spec = _completed_spec(
+                Path(directory), "IMPL-8: OK\nTerminal state: complete"
+            )
+            output = Path(str(spec["prefix"]) + ".out")
+            data = (
+                output.read_bytes()
+                .replace(b"CODEX-FINAL-BEGIN\n", b"")
+                .replace(b"\nCODEX-FINAL-END\n", b"\n")
+            )
+            output.write_bytes(data)
+            Path(str(spec["prefix"]) + ".done").write_text(
+                hashlib.sha256(data).hexdigest() + "\n"
+            )
+
+            with self.assertRaisesRegex(
+                ValueError, "DELEGATED_RETURN_INCOMPLETE: final message is absent"
+            ):
+                workflow_codex.completed(spec)
 
     def test_retry_reads_card_statuses_from_the_bound_executor_report(self) -> None:
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
