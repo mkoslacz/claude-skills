@@ -3162,6 +3162,13 @@ NODE_TEST_COMMAND = re.compile(r"\bnode\b[^\n]{0,120}?--test\b")
 # not decorative — one real title (`a class the pages toggle through `hidden` actually
 # hides`) itself contains backticks and can only be quoted that way.
 CODE_SPAN = re.compile(r"(`+)([^\n]+?)\1")
+PHPUNIT_REDDENED_MEMBER = re.compile(
+    r"(?:[A-Za-z_][A-Za-z0-9_]*\\)+[A-Za-z_][A-Za-z0-9_]*"
+    r"::[A-Za-z_][A-Za-z0-9_]*(?: with data set .+)?"
+)
+SCENARIO_REDDENED_MEMBER = re.compile(
+    r"[a-z0-9]+(?:-[a-z0-9]+)+(?::[a-z0-9]+(?:-[a-z0-9]+)*)?"
+)
 ALPHABETIC_WORD = re.compile(r"[A-Za-z]{2,}")
 # `design-prototype/`'s own Node corpus — the live anchor this vocabulary was calibrated
 # against — left this repository in round 13
@@ -3404,6 +3411,9 @@ MANAGED_RUN_PROBES_ROUTE = re.compile(
     r"python3\s+<resolved-toolkit>/references/scratch_workspace\.py\s+"
     r"run-probes\b.*?--json"
 )
+MANAGED_PROBE_ROW_COMMAND = re.compile(
+    r"python3\s+\S*references/scratch_workspace\.py\s+run-probes\b.*\s--json"
+)
 REPORT_PROBE_FIELDS = (
     "**Managed-probe capacity evidence:**",
     "**Managed-probe owner closeout:**",
@@ -3503,12 +3513,13 @@ def rows_recording_a_count(header: list[str], rows: list[list[str]]) -> list[lis
     *none* of them ("14 reddened, 9 predicted"), and a stricter rule would start
     refusing legitimate rows on their formatting.
 
-    Two admitted vocabularies, not one. `NAMED_MEMBER` is the Python direction and is
-    unchanged. `IV-04` of `…-verify-report-20260819-0202.md` measured that it leaves a
+    Three admitted row vocabularies, not one. `NAMED_MEMBER` is the Python direction and
+    is unchanged. `IV-04` of `…-verify-report-20260819-0202.md` measured that it leaves a
     hand-measured Node probe with nothing legal to say, so a row whose **own `Command`
     cell** names `node --test` may instead quote the titles that reddened. The key is
     the row's, never the reader's: a Python row keeps the strict vocabulary even when
-    its reddened cell would satisfy the looser one.
+    its reddened cell would satisfy the looser one. PHPUnit rows use the runner's argv
+    reader; canonical managed-probe rows may also name declared scenario identities.
     """
     index = next(
         (i for i, cell in enumerate(header) if cell.lower().startswith("reddened")),
@@ -3534,6 +3545,26 @@ def rows_recording_a_count(header: list[str], rows: list[list[str]]) -> list[lis
             and node_title_members(residue)
         ):
             continue
+        if command is not None and command < len(row):
+            command_text = row[command].strip()
+            code_span = CODE_SPAN.fullmatch(command_text)
+            if code_span is not None:
+                command_text = code_span[2].strip()
+            refusal, segments = probe_runner.command_argv(command_text)
+            is_phpunit_command = (
+                not refusal
+                and len(segments) == 1
+                and probe_runner._is_phpunit_argv(segments[0])
+            )
+            is_managed_probe_command = (
+                MANAGED_PROBE_ROW_COMMAND.fullmatch(command_text) is not None
+            )
+            if (is_phpunit_command or is_managed_probe_command) and any(
+                PHPUNIT_REDDENED_MEMBER.fullmatch(span[2].strip())
+                or SCENARIO_REDDENED_MEMBER.fullmatch(span[2].strip())
+                for span in CODE_SPAN.finditer(residue)
+            ):
+                continue
         if residue.strip("* _").lower() in EMPTY_SET_MARKERS:
             continue
         offenders.append(row)
@@ -13968,6 +13999,79 @@ class ProbeResultsReportTests(unittest.TestCase):
         ):
             with self.subTest(row=label):
                 self.assertEqual(rows_recording_a_count(header, [row]), expected)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_phpunit_row_may_name_tests_with_or_without_data_sets(self) -> None:
+        header = ["Probe", "Command", "Reddened"]
+        command = "php ./lib/vendor/bin/phpunit -c phpunit-mobile.xml"
+        base = "Tests\\Unit\\AccountTest::testRejectsExpiredToken"
+        rows = [
+            ["P1", command, f"`{base}`"],
+            ["P2", command, f"`{base} with data set #0`"],
+        ]
+        self.assertEqual(rows_recording_a_count(header, rows), [])
+
+        count = ["P3", command, "1 test failed, 0 predicted"]
+        self.assertEqual(rows_recording_a_count(header, [count]), [count])
+        prose = ["P4", command, base]
+        self.assertEqual(rows_recording_a_count(header, [prose]), [prose])
+        for marker in EMPTY_SET_MARKERS:
+            with self.subTest(marker=marker or "(blank)"):
+                row = ["P5", command, marker]
+                self.assertEqual(rows_recording_a_count(header, [row]), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_managed_probe_rows_may_name_phpunit_and_scenario_members(self) -> None:
+        header = ["Probe", "Command", "Reddened"]
+        command = (
+            "python3 <toolkit>/references/scratch_workspace.py run-probes "
+            "--spec probes/c26.json --overlay lib/vendor --json"
+        )
+        rows = [
+            [
+                "P1",
+                command,
+                "`Tests\\Mobile\\Production\\ReservationCommitBoundaryTest::"
+                "testPostEffectFailureKeepsLegacyRowsWrittenThroughTheSharedConnection`",
+            ],
+            ["P2", command, "`mobile-mysql-concurrency:payment`"],
+            ["P3", command, "`mobile-phpstan`"],
+        ]
+        self.assertEqual(rows_recording_a_count(header, rows), [])
+
+        python_rows = [
+            [row[0], "python3 -m unittest tests.test_x", row[2]] for row in rows
+        ]
+        self.assertEqual(rows_recording_a_count(header, python_rows), python_rows)
+        count = ["P4", command, "1 scenario failed, 0 predicted"]
+        self.assertEqual(rows_recording_a_count(header, [count]), [count])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_phpunit_command_uses_the_runner_reader_and_one_complete_cell(self) -> None:
+        header = ["Probe", "Command", "Reddened"]
+        member = "`Tests\\Unit\\AccountTest::testRejectsExpiredToken`"
+        commands = (
+            "php ./lib/vendor/bin/phpunit -c phpunit-mobile.xml",
+            "/usr/local/opt/php@8.2/bin/php -d display_errors=stderr "
+            "./lib/vendor/bin/phpunit -c phpunit-mobile.xml",
+            "`php ./lib/vendor/bin/phpunit -c phpunit-mobile.xml`",
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(
+                    rows_recording_a_count(header, [["P1", command, member]]), []
+                )
+
+        python = [
+            "P2",
+            "`python3 -m unittest tests.test_x`",
+            member,
+        ]
+        self.assertEqual(rows_recording_a_count(header, [python]), [python])
+        prose_command = ["P3", "Run php ./lib/vendor/bin/phpunit here", member]
+        self.assertEqual(
+            rows_recording_a_count(header, [prose_command]), [prose_command]
+        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_node_vocabulary_reaches_only_a_node_test_row(self) -> None:
