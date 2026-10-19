@@ -5490,6 +5490,7 @@ def build_protected_launch_bundle(
             "root": str(inventory_root),
             "expected_base": expected_base,
             "source_paths": list(source_paths),
+            "instruction": instruction,
             "envelope": dict(inventory_envelope),
         }
     )

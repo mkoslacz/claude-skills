@@ -9482,3 +9482,94 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
                 self.assertIn(expected, err)
                 self.assertEqual([], self.calls())
                 self.assertFalse((self.run_dir / "close-round" / "steps.json").exists())
+
+
+class VerifyInventoryInstructionRoutingTests(GitFixture):
+    """The verify inventory keeps its instruction through the real hunt reader."""
+
+    def test_formal_verify_is_not_sent_to_the_budgeted_hunt_route(self) -> None:
+        from tools import inner_redispatch, launch_preconditions
+
+        guide_path = "docs/impl-guides/parent-guide.md"
+        report_path = "docs/impl-guides/parent-guide-impl-report-20261015-1200.md"
+        parent_path = "docs/impl-guides/parent-cycle.md"
+        report_text = (
+            f"# Implementation report\n**Source:** `{guide_path}`, `none`\n\n"
+            "## Summary\n"
+            f"- **Source guide:** `{guide_path}`\n"
+            "- **Previous verification-chain head:** `none`\n\n"
+            "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{guide_path}#IMPL-1` | implemented | recorded |\n\n"
+            "## Handoff\n"
+            f"- Source: `{guide_path}`\n- Scope: `{guide_path}#IMPL-1`\n"
+            "- State: reviewed\n- Evidence: uncommitted\n- Next: `none`\n"
+        )
+        guide_text = (
+            f"# Parent guide\n**Parent cycle:** {parent_path}\n\n"
+            "## Execution plan\n\n"
+            "### Guide execution wave 1 (parallel)\n"
+            f"- **Agent 1 — Workstream A: verification** — IMPL-1 — files: `{report_path}` — complexity: S — reasoning: standard\n\n"
+            "### IMPL-1: Verify the delegated pipeline\n\n#### Scope\n"
+            f"- Files: `{report_path}`\n"
+        )
+        for path, text in (
+            (guide_path, guide_text),
+            (report_path, report_text),
+            (parent_path, "# Parent cycle\n"),
+        ):
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        git(self.root, "add", "--", guide_path, report_path, parent_path)
+        git(
+            self.root,
+            "commit",
+            "--quiet",
+            "--message",
+            "formal verification fixture",
+        )
+        head = git(self.root, "rev-parse", "HEAD")
+        ready = self.directory / "before-verifier.json"
+        ready.write_text(json.dumps({"admitted_head": head}), encoding="utf-8")
+
+        bundle = subject.build_protected_launch_bundle(
+            role="verify",
+            root=self.root,
+            inventory_root=self.root,
+            toolkit=ROOT,
+            expected_base=head,
+            source_paths=[guide_path, report_path],
+            instruction=f"/impl-verify {guide_path} {report_path}",
+            inventory_context={"before_verifier": str(ready)},
+            inventory_envelope={},
+            launch_envelope={},
+            launch_calls=[],
+            arguments={"model": "opus", "effort": "max"},
+            resolved_model="claude-opus-5-5",
+            efforts=["max"],
+            binding_path=self.directory / "binding.json",
+            runtime="claude-code",
+        )
+        metadata = bundle["inventory"]["execution_context"]
+        self.assertEqual(
+            f"/impl-verify {guide_path} {report_path}",
+            metadata["protected_dispatch"]["instruction"],
+        )
+        # This isolates dispatch-class routing; filesystem and Git readers,
+        # including `protected_hunt`, run against the fixture repository.
+        with patch(
+            "tools.report_preflight.verifier_readiness_errors", return_value=[]
+        ):
+            launch_preconditions.assert_verifier_readiness(metadata)
+            hunt = {
+                **metadata,
+                "protected_dispatch": {
+                    **metadata["protected_dispatch"],
+                    "instruction": f"/review-code {guide_path}",
+                },
+            }
+            with self.assertRaisesRegex(
+                inner_redispatch.InnerRedispatchError,
+                "launch needs exact execution_budget",
+            ):
+                launch_preconditions.assert_verifier_readiness(hunt)

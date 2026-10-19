@@ -1469,6 +1469,83 @@ class InnerRedispatchTests(RedispatchFixture):
             budget.protected_hunt(metadata, reserve=True)
         self.assertEqual(len(budget._rows(self.ledger.read_text())), 1)
 
+    def test_scoped_outcome_command_is_not_a_hunt_and_validates_its_refs(self) -> None:
+        import importlib.util
+        import sys
+
+        phase_path = (
+            Path(__file__).resolve().parents[1]
+            / "references"
+            / "review-cycle-phase-contract.py"
+        )
+        spec = importlib.util.spec_from_file_location(
+            "inner_redispatch_scoped_outcome_phase_contract", phase_path
+        )
+        assert spec is not None and spec.loader is not None
+        phase = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = phase
+        spec.loader.exec_module(phase)
+
+        source = "docs/audits/source-report-20261019-1200.md"
+        verification = "docs/impl-guides/fixture-verify-report-20261019-1200.md"
+        outcome = "docs/audits/scoped-outcome-report-20261019-1200.md"
+        (self.root / "docs/audits").mkdir(parents=True, exist_ok=True)
+        (self.root / "docs/impl-guides").mkdir(parents=True, exist_ok=True)
+        (self.root / source).write_text(
+            "# Source findings\n\n## Findings\n\n"
+            "| ID | Sev. | Finding |\n|---|---|---|\n| OP-01 | critical | A scoped finding. |\n",
+            encoding="utf-8",
+        )
+        (self.root / verification).write_text(
+            "# Verification report\n\n## Card verification\n\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            "| `docs/impl-guides/guide.md#IMPL-1` | verified | measured |\n",
+            encoding="utf-8",
+        )
+        self.commit()
+        ref = f"{source}#OP-01"
+        admission = phase.ScopedOutcomeAdmission(
+            source_report=source,
+            verification_report=verification,
+            measurement_commit=self.git("rev-parse", "HEAD"),
+            outcome_report=outcome,
+            finding_refs=frozenset({ref}),
+            card_sources=(("docs/impl-guides/guide.md#IMPL-1", frozenset({ref})),),
+            verification_rows=(
+                ("docs/impl-guides/guide.md#IMPL-1", phase.CardOutcome.VERIFIED),
+            ),
+        )
+        metadata: dict[str, object] = {
+            "protected_dispatch": {
+                "root": str(self.root),
+                "instruction": admission.command,
+                "source_paths": ["guide.md", source, verification],
+                "envelope": {},
+            }
+        }
+        budget.protected_hunt(metadata, reserve=False)
+
+        dispatch = metadata["protected_dispatch"]
+        assert isinstance(dispatch, dict)
+        for instruction in (
+            f"/outcome-review {source} {verification} --scoped {source}#OP-99",
+            f"/outcome-review {source} {verification} --scoped "
+            f"{ref},docs/plumbrule/audits/{Path(source).name}#OP-01",
+        ):
+            dispatch["instruction"] = instruction
+            with self.subTest(instruction=instruction), self.assertRaisesRegex(
+                budget.InnerRedispatchError,
+                "protected outcome invocation is neither the closing form nor the scoped form",
+            ):
+                budget.protected_hunt(metadata, reserve=False)
+
+        hunt = self.hunt("/redo-code-review guide.md")
+        hunt.pop("execution_budget")
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "launch needs exact execution_budget"
+        ):
+            budget.protected_hunt(hunt, reserve=False)
+
     def test_uncommitted_reservation_is_indexed_and_cannot_be_restored_away(
         self,
     ) -> None:
