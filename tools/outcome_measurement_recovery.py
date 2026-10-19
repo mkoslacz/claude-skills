@@ -72,9 +72,14 @@ def _read(path: Path) -> str:
     _require(
         path.is_absolute() and not path.is_symlink(), "canonical evidence path required"
     )
-    before = path.stat()
-    data = path.read_text()
-    after = path.stat()
+    source = codex_native.rollout_source(path)
+    _require(
+        source.is_absolute() and not source.is_symlink(),
+        "canonical evidence path required",
+    )
+    before = source.stat()
+    data = codex_native.read_rollout_bytes(path, source=source).decode()
+    after = source.stat()
     _require(
         (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
         == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns),
@@ -1660,6 +1665,7 @@ def _validate_report(
     authorization = _authorization(
         spec["authorization"], until=proof["authorization_event"]["timestamp"]
     )
+    _unused_permission(spec, failure, spec["authorized_capture"])
     _unused_permission(spec, failure, authorization)
     _same_operator_input(spec["authorized_capture"], authorization)
     _require(

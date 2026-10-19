@@ -429,9 +429,14 @@ def _operator_gate(
         raise ValueError(
             "terminal owner: operator authorization needs an absolute native record"
         )
-    native_digest = hashlib.sha256(native_path.read_bytes()).hexdigest()
+    native_digest = hashlib.sha256(
+        codex_native.read_rollout_bytes(native_path)
+    ).hexdigest()
     records = codex_native.rows(native_path)
-    if hashlib.sha256(native_path.read_bytes()).hexdigest() != native_digest:
+    if (
+        hashlib.sha256(codex_native.read_rollout_bytes(native_path)).hexdigest()
+        != native_digest
+    ):
         raise ValueError(
             "terminal owner: native authorization changed while being read"
         )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import io
+import importlib
 from contextlib import redirect_stderr
 from pathlib import Path
 import tempfile
@@ -18,6 +19,11 @@ from tools import (
     context_packet,
     round_close,
 )
+
+try:
+    ZSTD = importlib.import_module("compression.zstd")
+except ImportError:
+    ZSTD = None
 
 
 class PlumbruleRecoveryFixture(RecoveryFixture):
@@ -217,6 +223,46 @@ class OutcomeMeasurementRecoveryTests(unittest.TestCase):
         path.write_text("".join(json.dumps(row) + "\n" for row in rows))
         with self.assertRaisesRegex(ValueError, "actual native consent"):
             fixture.prepare()
+
+    @unittest.skipUnless(ZSTD is not None, "compression.zstd is unavailable")
+    def test_published_recovery_reads_zst_only_consent_and_detects_activity_change(
+        self,
+    ) -> None:
+        assert ZSTD is not None
+        fixture = self.fixture
+        path = Path(fixture.authorization["native"])
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        rows.append(
+            {
+                "type": "response_item",
+                "timestamp": "2098-02-01T00:00:03Z",
+                "payload": {
+                    "type": "function_call",
+                    "name": "fixture_tool",
+                    "arguments": {"value": "original"},
+                },
+            }
+        )
+        content = "".join(json.dumps(row) + "\n" for row in rows).encode()
+        sibling = path.with_name(path.name + ".zst")
+        sibling.write_bytes(ZSTD.compress(content))
+        path.unlink()
+
+        fixture.publish_recovery()
+        report = (fixture.root / fixture.recovered_report).read_text()
+        proof = recovery.validate_report(fixture.root, fixture.recovered_report, report)
+        self.assertEqual(proof.achieved_refs, {fixture.effect})
+
+        changed = [
+            json.loads(line)
+            for line in ZSTD.decompress(sibling.read_bytes()).decode().splitlines()
+        ]
+        changed[-1]["payload"]["arguments"]["value"] = "altered"
+        sibling.write_bytes(
+            ZSTD.compress("".join(json.dumps(row) + "\n" for row in changed).encode())
+        )
+        with self.assertRaisesRegex(ValueError, "native activity changed"):
+            recovery.validate_report(fixture.root, fixture.recovered_report, report)
 
     def test_cancellation_between_admission_and_measurement_blocks_child(self) -> None:
         fixture = self.fixture
