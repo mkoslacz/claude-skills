@@ -16,7 +16,9 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -777,6 +779,16 @@ class RecordValidationTests(FixtureCase):
         record["measurement"]["changed_source"][0]["head"]["bytes"] += 1
         self.refusal(record, "differs from the Git-backed")
 
+    def test_validate_against_refuses_metrics_that_differ_from_its_measurement(
+        self,
+    ) -> None:
+        measurement = copy.deepcopy(self.record["measurement"])
+        measurement["changed_source"][0]["head"]["bytes"] += 1
+        with self.assertRaisesRegex(
+            rev.ReviewEvidenceError, "differs from the Git-backed"
+        ):
+            rev._validate_against(self.record, measurement)
+
     def test_a_record_for_another_diff_refuses(self) -> None:
         record = copy.deepcopy(self.record)
         record["measurement"]["base"] = self.head
@@ -889,6 +901,12 @@ class ReportExtractionTests(FixtureCase):
         accepted = rev.validate_report(self._report(record), self.root)
         self.assertEqual(rev.canonical_json(record), rev.canonical_json(accepted))
 
+    def test_validate_report_measures_the_diff_once(self) -> None:
+        record = valid_record(self.root, self.base, self.head)
+        with mock.patch.object(rev, "measure", wraps=rev.measure) as measure:
+            rev.validate_report(self._report(record), self.root)
+        self.assertEqual(1, measure.call_count)
+
     def test_missing_duplicate_malformed_or_non_object_sections_refuse(self) -> None:
         record = valid_record(self.root, self.base, self.head)
         with self.assertRaises(rev.ReviewEvidenceError):
@@ -948,6 +966,111 @@ class CommandLineTests(FixtureCase):
         )
         self.assertEqual((0, ""), (status, err))
         self.assertEqual(rev.canonical_json(record), out)
+
+        edited = json.loads(out)
+        edited["judgments"][0]["decision"] = "unknown"
+        record_path = self.root.parent / "edited.json"
+        record_path.write_text(json.dumps(edited), encoding="utf-8")
+        status, out, err = run_main(
+            ["validate", "--root", str(self.root), "--record", str(record_path)]
+        )
+        self.assertEqual((1, ""), (status, out))
+        self.assertIn("unknown decision", err)
+
+    def test_build_script_subprocess_populates_source_once_without_repo_pythonpath(
+        self,
+    ) -> None:
+        repo_root = Path(rev.__file__).resolve().parents[1]
+        script = Path(rev.__file__).resolve()
+        real_git = shutil.which("git")
+        self.assertIsNotNone(real_git)
+
+        decisions = self.root.parent / "decisions.json"
+        decisions.write_text(
+            json.dumps(
+                {
+                    "judgments": [
+                        {
+                            "rule": rule,
+                            "subject": "empty diff HEAD..HEAD",
+                            "decision": "not-applicable",
+                            "evidence": "the reviewed range changes no path at all",
+                        }
+                        for rule in rev.RULES
+                    ],
+                    "comment_decisions": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            temp_root = Path(directory)
+            git_bin = temp_root / "bin"
+            git_bin.mkdir()
+            calls = temp_root / "git-calls.txt"
+            git_wrapper = git_bin / "git"
+            git_wrapper.write_text(
+                "#!/bin/sh\n"
+                'if [ "$3" = "cat-file" ] && [ "$4" = "--batch" ]; then\n'
+                '  printf "cat-file --batch\\n" >> "$GIT_CALLS"\n'
+                "fi\n"
+                'exec "$REAL_GIT" "$@"\n',
+                encoding="utf-8",
+            )
+            git_wrapper.chmod(0o755)
+
+            environment = os.environ.copy()
+            pythonpath = [
+                entry
+                for entry in environment.get("PYTHONPATH", "").split(os.pathsep)
+                if entry and Path(entry).resolve() != repo_root
+            ]
+            if pythonpath:
+                environment["PYTHONPATH"] = os.pathsep.join(pythonpath)
+            else:
+                environment.pop("PYTHONPATH", None)
+            self.assertNotIn(
+                repo_root,
+                {Path(entry).resolve() for entry in pythonpath},
+            )
+            environment["PATH"] = os.pathsep.join(
+                [str(git_bin), environment.get("PATH", "")]
+            )
+            environment["GIT_CALLS"] = str(calls)
+            environment["REAL_GIT"] = str(real_git)
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    os.fspath(script),
+                    "build",
+                    "--root",
+                    str(self.root),
+                    "--base",
+                    self.head,
+                    "--head",
+                    self.head,
+                    "--decisions",
+                    str(decisions),
+                ],
+                cwd=repo_root,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            source_population_reads = len(
+                calls.read_text(encoding="utf-8").splitlines()
+            )
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("", result.stderr)
+        self.assertEqual(1, source_population_reads)
+        self.assertEqual(
+            {"schema", "measurement", "judgments", "comment_decisions"},
+            set(json.loads(result.stdout)),
+        )
 
     def test_build_refuses_a_decisions_file_with_the_wrong_shape(self) -> None:
         decisions = self.root.parent / "bad-decisions.json"

@@ -512,9 +512,7 @@ def _changed_path_names(measurement: Mapping[str, Any]) -> set[str]:
     return names
 
 
-def validate_record(record: Mapping[str, Any], root: Path) -> dict[str, Any]:
-    """Recompute the diff and validate the evidence record's completeness."""
-
+def _validate_shape(record: Mapping[str, Any]) -> tuple[str, str]:
     _exact_keys(
         record,
         {"schema", "measurement", "judgments", "comment_decisions"},
@@ -527,12 +525,18 @@ def validate_record(record: Mapping[str, Any], root: Path) -> dict[str, Any]:
         raise ReviewEvidenceError("review measurement must be an object")
     base = str(supplied_measurement.get("base", ""))
     head = str(supplied_measurement.get("head", ""))
-    recomputed = measure(root, base, head)
-    if canonical_json(supplied_measurement) != canonical_json(recomputed):
+    return base, head
+
+
+def _validate_against(
+    record: Mapping[str, Any], measurement: Mapping[str, Any]
+) -> dict[str, Any]:
+    supplied_measurement = record["measurement"]
+    if canonical_json(supplied_measurement) != canonical_json(measurement):
         raise ReviewEvidenceError(
             "review measurement differs from the Git-backed base/head recomputation"
         )
-    changed_names = _changed_path_names(recomputed)
+    changed_names = _changed_path_names(measurement)
     judgments = record["judgments"]
     if not isinstance(judgments, list) or len(judgments) != len(RULES):
         raise ReviewEvidenceError("review record needs exactly four ordered judgments")
@@ -571,7 +575,7 @@ def validate_record(record: Mapping[str, Any], root: Path) -> dict[str, Any]:
         raise ReviewEvidenceError("comment_decisions must be an array")
     changed_sources = {
         str(dict(item)["path"]): dict(dict(item)["metrics"])
-        for item in recomputed["changed_source"]
+        for item in measurement["changed_source"]
     }
     seen: set[tuple[str, int]] = set()
     for item in decisions:
@@ -604,6 +608,13 @@ def validate_record(record: Mapping[str, Any], root: Path) -> dict[str, Any]:
         if len(str(item["decision"]).split()) < 4:
             raise ReviewEvidenceError(f"comment decision for {path} is not concrete")
     return dict(record)
+
+
+def validate_record(record: Mapping[str, Any], root: Path) -> dict[str, Any]:
+    """Recompute the diff and validate the evidence record's completeness."""
+
+    base, head = _validate_shape(record)
+    return _validate_against(record, measure(root, base, head))
 
 
 def extract_record(report_text: str) -> dict[str, Any]:
@@ -670,12 +681,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 {"judgments", "comment_decisions"},
                 "decisions",
             )
+            measurement = measure(args.root, args.base, args.head)
             value = {
                 "schema": RECORD_SCHEMA,
-                "measurement": measure(args.root, args.base, args.head),
+                "measurement": measurement,
                 **decisions,
             }
-            validate_record(value, args.root)
+            _validate_shape(value)
+            _validate_against(value, measurement)
         elif args.command == "validate":
             value = validate_record(
                 _load_object(args.record, label="record"), args.root
