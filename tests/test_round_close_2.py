@@ -11,6 +11,7 @@ imported by name would be collected, and run, a second time in this module.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import shutil
 import subprocess
@@ -1984,6 +1985,18 @@ class InitialContinuationTests(base.GitFixture):
 
 
 class ReportMetadataRegionTests(unittest.TestCase):
+    def test_resume_and_readiness_share_the_measurement_supplement_reader(self) -> None:
+        from tools import report_preflight
+
+        self.assertIn(
+            "attempt_measurement_corrections(",
+            inspect.getsource(subject.resume_machine),
+        )
+        self.assertIn(
+            "attempt_measurement_corrections(",
+            inspect.getsource(report_preflight.implementation_readiness_errors),
+        )
+
     def test_superseded_report_strict_mode_requires_one_sentence(self) -> None:
         canonical = (
             "# Implementation\n\n## Superseded report\n\n"

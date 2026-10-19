@@ -2785,6 +2785,63 @@ def _resume_package_tuple(text: str) -> dict[str, str]:
     return {key: canonical_ref(str(value).strip("`")) for key, value in values.items()}
 
 
+def attempt_measurement_corrections(
+    root: Path, guide: str, head: str, text: str
+) -> tuple[Any, ...]:
+    """Read the repair supplement exactly as resume does for one implementation."""
+    supplement = _unquoted(_field(text, "Measurement repair supplement"))
+    if supplement is None or supplement == "none":
+        return ()
+    if head == "none":
+        raise RoundCloseError(
+            "resume: measurement repair supplement needs a previous verification"
+        )
+    from tools.round_evidence import repair_measurement_corrections
+
+    contract = _phase_contract()
+    try:
+        rows = repair_measurement_corrections(
+            root, guide, head, supplement, recheck_readers=False
+        )
+    except (OSError, ValueError) as error:
+        raise RoundCloseError(f"resume: measurement repair supplement: {error}") from error
+    return tuple(contract.RepairMeasurementCorrection(**row) for row in rows)
+
+
+def _metadata_region(text: str) -> str:
+    """Reader-visible package metadata in the header, Summary and Verification moment."""
+    lines = report_preflight._visible(text)
+    first_section = next(
+        (index for index, line in enumerate(lines) if line.startswith("## ")),
+        len(lines),
+    )
+    selected = list(lines[:first_section])
+    for heading in ("## Summary", "## Verification moment"):
+        starts = [index for index, line in enumerate(lines) if line == heading]
+        if len(starts) > 1:
+            raise RoundCloseError(f"package: repeated {heading[3:]} metadata section")
+        if not starts:
+            continue
+        start = starts[0] + 1
+        end = next(
+            (index for index in range(start, len(lines)) if lines[index].startswith("## ")),
+            len(lines),
+        )
+        selected.extend(lines[start:end])
+    return "\n".join(selected)
+
+
+def _metadata_field(region: str, label: str) -> str | None:
+    values = [
+        match.group("value").strip()
+        for match in FIELD_VALUE.finditer(region)
+        if match.group("label").strip() == label
+    ]
+    if len(values) > 1:
+        raise RoundCloseError(f"package: duplicate {label} metadata")
+    return values[0] if values else None
+
+
 def _ledger_refs(cell: str) -> frozenset[str]:
     # Legacy retained rows sometimes put a comma-separated set in one code span.
     return frozenset(re.findall(r"docs/[^,`\s|]+?\.md#[A-Z]+-\d+", cell))
@@ -5856,21 +5913,12 @@ def resume_machine(
             # and its attempted set is its Card results, whatever shape its
             # attempted-card field was committed in.
             selection = guard.effective_attempted_cards(impl, committed=True)
-            supplement = _unquoted(_field(impl_text, "Measurement repair supplement"))
-            corrections: tuple[Any, ...] = ()
-            if supplement is not None:
-                from tools.round_evidence import repair_measurement_corrections
-
-                corrections = tuple(
-                    contract.RepairMeasurementCorrection(**row)
-                    for row in repair_measurement_corrections(
-                        root,
-                        segment.physical,
-                        machine.pointers.verification_chain_head,
-                        supplement,
-                        recheck_readers=False,
-                    )
-                )
+            corrections = attempt_measurement_corrections(
+                root,
+                segment.physical,
+                machine.pointers.verification_chain_head or "none",
+                impl_text,
+            )
             # `repair-preflight --parked` admits an attempt omitting exactly the
             # dirty cards committed decision-register entries park (R6, OP-27) and
             # records none of them, so they are read back as committed when this

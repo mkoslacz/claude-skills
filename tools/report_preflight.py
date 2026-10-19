@@ -1018,6 +1018,7 @@ def wave_gate_status_errors(
             skill_path = Path(__file__).resolve().parents[1] / "start-impl/SKILL.md"
         field = published_wave_gate_field(skill_path.read_text(encoding="utf-8"))
         plan = wave_driver.plan_section(guide)
+        all_cards = set(wave_driver.card_headings(guide))
     except (OSError, ValueError, WaveGateFieldError) as error:
         return [f"wave gate status: {error}"]
     waves = sorted(
@@ -1037,6 +1038,18 @@ def wave_gate_status_errors(
                 tier_honouring.normalise_card(card.strip())
                 for card in card_list.group(1).split(",")
             )
+    guard = _guard()
+    artifact, _ = guard._artifact_from_text(artifact_path, text)
+    history = guard._committed_history(root, artifact_path)
+    attempted = guard.effective_attempted_cards(
+        artifact, committed=history is True
+    )
+    attempted_ids = {
+        _card_key(guard._canonical_artifact_path(ref)).rsplit("#", 1)[-1]
+        for ref in attempted
+    }
+    selective = bool(attempted_ids) and attempted_ids < all_cards
+
     prefix = f"- **{field}:**"
     lines = [
         line.strip()[len(prefix) :]
@@ -1064,6 +1077,22 @@ def wave_gate_status_errors(
             errors.append(f"wave {wave}: wave gate exit status is repeated")
             continue
         status = statuses[0]
+        if status == "not attempted":
+            cards = by_wave[wave]
+            if not selective:
+                errors.append(
+                    f"wave {wave}: `not attempted` is allowed only for a selective repair"
+                )
+            elif not cards:
+                errors.append(
+                    f"wave {wave}: a cardless integration wave cannot be `not attempted`"
+                )
+            elif cards & attempted_ids:
+                errors.append(
+                    f"wave {wave}: `not attempted` includes attempted cards "
+                    + ", ".join(sorted(cards & attempted_ids))
+                )
+            continue
         if GATE_EXIT_WITH_MARKER_LOG.fullmatch(status):
             continue
         if GATE_EXIT_CODE.fullmatch(status):
@@ -1118,6 +1147,42 @@ def implementation_readiness_errors(
                 guide=guide_text,
             )
         )
+    try:
+        round_close.attempt_measurement_corrections(
+            root, sources[0], sources[1], text
+        )
+    except (round_close.RoundCloseError, OSError, ValueError) as error:
+        errors.append(str(error))
+    if (
+        _field(_visible(text), "Measurement repair supplement") is None
+        and sources[1] != "none"
+    ):
+        try:
+            previous_path, previous_text = round_close._committed_text(root, sources[1])
+            from tools.reader_adjudications import read_reader_adjudications
+
+            adjudications = read_reader_adjudications(
+                previous_text, artifact_path=previous_path
+            )
+            guard = _guard()
+            artifact, _ = guard._artifact_from_text(artifact_path, text)
+            committed = guard._committed_history(root, artifact_path) is True
+            attempted = {
+                _card_key(guard._canonical_artifact_path(ref))
+                for ref in guard.effective_attempted_cards(
+                    artifact, committed=committed
+                )
+            }
+            for finding, binding in adjudications.items():
+                card = guard._canonical_artifact_path(binding["card"])
+                if _card_key(card) in attempted:
+                    errors.append(
+                        f"{previous_path}#{finding} adjudicates a reader defect for "
+                        f"attempted {card}; record - **Measurement repair supplement:** "
+                        "<path> or none"
+                    )
+        except (round_close.RoundCloseError, OSError, ValueError) as error:
+            errors.append(f"resume reader adjudications: {error}")
     return list(dict.fromkeys(errors))
 
 

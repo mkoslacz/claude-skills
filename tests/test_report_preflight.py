@@ -101,6 +101,29 @@ class WaveGateStatusTests(unittest.TestCase):
             guide=self.guide(integration=integration),
         )
 
+    def test_selective_repair_may_mark_an_unattempted_card_wave(self) -> None:
+        self.assertEqual(
+            [],
+            self.errors(
+                "wave 1: 0 (marker present, log 12B); wave 2: not attempted",
+                ("IMPL-1",),
+            ),
+        )
+
+    def test_attempted_and_cardless_waves_cannot_be_marked_not_attempted(self) -> None:
+        attempted = self.errors(
+            "wave 1: 0 (marker present, log 12B); wave 2: not attempted",
+            ("IMPL-2",),
+        )
+        self.assertIn("wave 2: `not attempted` includes attempted cards IMPL-2", attempted)
+        cardless = self.errors(
+            "wave 1: 0 (marker present, log 12B); wave 2: 0 (marker present, log 12B); "
+            "wave 3: not attempted",
+            ("IMPL-1",),
+            integration=True,
+        )
+        self.assertIn("wave 3: a cardless integration wave", "; ".join(cardless))
+
     def test_each_declared_wave_has_one_completion_record(self) -> None:
         report = self.errors(
             "wave 1: 0; wave 1: 0; wave 2: 0 (marker present, log 12B); wave 9: 0",
@@ -231,6 +254,34 @@ class ImplementationReadinessReaderParityTests(unittest.TestCase):
                 self.assertIn(reader, calls(readiness))
         readiness_calls = calls(readiness)
         self.assertTrue({"chain_head_errors", "wave_gate_status_errors"} <= readiness_calls)
+
+    def test_reader_adjudication_for_an_attempted_card_requires_explicit_supplement(self) -> None:
+        from tests.test_measurement_corrections import DirtyRepairMeasurementTests
+
+        fixture = DirtyRepairMeasurementTests(
+            "test_adjudication_admits_dirty_reader_without_a_verified_correction_card"
+        )
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        report_path = "docs/impl-guides/repair-impl-report-20260921-0700.md"
+        text = (
+            "# Implementation report\n"
+            f"**Source:** `{fixture.ORIGINAL}`, `{fixture.ADJUDICATION}`\n\n"
+            "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{fixture.ORIGINAL}#IMPL-78` | implemented | repaired reader |\n"
+        )
+        errors = subject.implementation_readiness_errors(
+            text, root=fixture.root, artifact_path=report_path
+        )
+        self.assertTrue(
+            any(
+                "IV-04 adjudicates a reader defect for attempted" in error
+                and "Measurement repair supplement" in error
+                for error in errors
+            ),
+            errors,
+        )
+
 
 class DirectAdmissionEnvelopePreflightTests(unittest.TestCase):
     """A real authored shape passed preflight but failed the staged binding reader."""

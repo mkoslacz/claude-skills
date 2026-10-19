@@ -493,7 +493,7 @@ never once per wave.
 - **Worker terminal receipts:** {one canonical worker-terminal-receipt-v1 per card-carrying worker, or the exact blocked reason}
 - **Integration writer:** {the exact `round_evidence.py capture --integration-owner …` command and the base it will be taken from; the capture necessarily follows this commit | `not applicable`}
 - **Ownership result:** {validated per-worker owned paths, global changed-path union, and workspace attribution result}
-- **Wave gate exit status:** {`wave {N}: {exit code} (marker present, log {N}B)` for every guide execution wave, carrying its own completion evidence beside the code, or `wave {N}: blocked — {exact reason}`}
+- **Wave gate exit status:** {`wave {N}: {exit code} (marker present, log {N}B)` or `wave {N}: blocked — {exact reason}`; selective repair: `wave {N}: not attempted` only for card waves with none attempted.}
 - **Installation:** {`tracked N; agent N` per agent, or that agent's skip reason | `not applicable`}
 - **Result commit:** `{SHA}`, or `uncommitted` with reason
 - **Toolkit version:** {version from version.txt}

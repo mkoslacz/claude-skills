@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from tests import test_protected_runtime_record as protected_fixtures
 from tools import round_evidence as evidence
+from tools import round_close
 from tools.protected_runtime_record import produce_record
 
 
@@ -346,6 +347,7 @@ class DirtyRepairMeasurementTests(unittest.TestCase):
                 with self.assertRaisesRegex(evidence.RoundEvidenceError, diagnostic):
                     self.repairs()
 
+
     def test_unadmitted_or_self_declared_probe_defect_is_refused(self) -> None:
         original = (self.root / self.ADJUDICATION).read_text()
         for number, altered in enumerate(
@@ -421,6 +423,43 @@ class DirtyRepairMeasurementTests(unittest.TestCase):
             evidence.RoundEvidenceError, "immutable artifact was rewritten"
         ):
             self.repairs()
+
+
+class AttemptMeasurementCorrectionReaderTests(unittest.TestCase):
+    def test_resume_reader_admits_named_supplement_and_empty_forms(self) -> None:
+        fixture = DirtyRepairMeasurementTests(
+            "test_adjudication_admits_dirty_reader_without_a_verified_correction_card"
+        )
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.assertEqual(
+            (),
+            round_close.attempt_measurement_corrections(
+                fixture.root,
+                fixture.ORIGINAL,
+                fixture.ADJUDICATION,
+                "# Attempt\n",
+            ),
+        )
+        self.assertEqual(
+            (),
+            round_close.attempt_measurement_corrections(
+                fixture.root,
+                fixture.ORIGINAL,
+                fixture.ADJUDICATION,
+                "- **Measurement repair supplement:** none\n",
+            ),
+        )
+        corrections = round_close.attempt_measurement_corrections(
+            fixture.root,
+            fixture.ORIGINAL,
+            fixture.ADJUDICATION,
+            f"- **Measurement repair supplement:** `{fixture.SUPPLEMENT}`\n",
+        )
+        self.assertEqual(1, len(corrections))
+        self.assertEqual(
+            f"{fixture.ADJUDICATION}#IV-04", corrections[0].adjudication
+        )
 
 
 if __name__ == "__main__":
