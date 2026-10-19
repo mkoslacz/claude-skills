@@ -279,17 +279,20 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         )
 
     def test_report_author_requires_both_mechanical_gates_before_signing(self):
+        # Readiness reads the report's guide from committed history, as resume does.
+        (self.root / "docs/impl-guides").mkdir(parents=True)
+        (self.root / "docs/impl-guides/guide.md").write_text("### IMPL-1: first\n")
         for args in (
             ["init", "-q"],
             ["config", "user.name", "Fixture"],
             ["config", "user.email", "fixture@example.test"],
-            ["commit", "--allow-empty", "-qm", "base"],
+            ["add", "docs/impl-guides/guide.md"],
+            ["commit", "-qm", "base"],
         ):
             subprocess.run(
                 ["git", *args], cwd=self.root, check=True, capture_output=True
             )
         target = "docs/impl-guides/report.md"
-        (self.root / target).parent.mkdir(parents=True)
         draft = subject.embed(
             REPORT, {"schema": subject.SCHEMA, "drafter": self.record["drafter"]}
         )
@@ -884,7 +887,9 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         contract = self._history_repository(history)
         (history / report_path).parent.mkdir(parents=True)
         (history / report_path).write_text(signed)
-        self._history_commit(history, report_path, "signed report")
+        # Readiness reads the report's guide from committed history, as resume does.
+        (history / "docs/impl-guides/guide.md").write_text("### IMPL-1: first\n")
+        self._history_commit(history, "docs/impl-guides", "signed report")
         contract.write_text(changed)
         self._history_commit(
             history, "references/runtime-execution.md", "calibration change"

@@ -7768,7 +7768,7 @@ RUNTIME_ACTION_CONSUMERS: dict[str, dict[str, str]] = {
     # Coordination declares its authority; the shared policy resolves all routes.
     "review-cycle": {"coordination": "advisory"},
     # Source-report authoring and promotion are judgment work; draft editing is not.
-    "operator-brief": {"planning": "final"},
+    "operator-brief": {"planning": "final", "research and drafting": "advisory"},
 }
 JUDGMENT_ROUTING_SECTION = "## Independent judgment routing"
 

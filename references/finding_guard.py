@@ -2601,6 +2601,12 @@ def effective_attempted_cards(artifact: Artifact, *, committed: bool) -> frozens
       reuses, and that one is history; an edit at that path is refused by
       `check`'s immutability guard instead. Without a root it is strict, and a
       git that never answered is an error, never an answer.
+    - `tools/report_preflight.py::implementation_readiness_errors` — history
+      when `root` places `artifact_path` active at HEAD, otherwise strict new:
+      the reader adjudication supplement is owed only for an attempted card.
+    - `tools/report_preflight.py::wave_gate_status_errors` — history when
+      `root` places `artifact_path` active at HEAD, otherwise strict new: a
+      `not attempted` wave is legal only beside a selective attempted set.
     - `tools/round_close.py::resume_machine` — committed history: resume reads
       committed blobs only, and re-measured cards are derived against this set.
     - `tools/wave_driver.py::launch_verify` — committed history: the protected

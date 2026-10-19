@@ -19,7 +19,8 @@ description: >
 rows, severity, Expected effects). Resolve its route and capability only through
 `references/runtime-execution.md` → `## Task-class routing policy` and
 `## Independent judgment routing`; editing and discussing the specification draft stay ordinary
-coordination.
+coordination. An intake research, mapping or drafting helper is `research and drafting` /
+`advisory`.
 
 **Version display:** follow `references/version-display.md`; display target: the `**Toolkit
 version:**` line of the specification document this skill writes.
