@@ -3232,6 +3232,8 @@ class LauncherEndRetentionTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     [
+                        "executor.launcher.attempt-2.jsonl",
+                        "executor.launcher.attempt-2.meta.json",
                         "executor.launcher.jsonl",
                         "executor.launcher.meta.json",
                         "writer.jsonl",
@@ -3278,13 +3280,25 @@ class LauncherEndRetentionTests(unittest.TestCase):
                     ),
                     (result["not_run"], result.get("owed")),
                 )
-                self.assertEqual(
+                # A reattaching launcher transcript is kept beside the starting one.
+                reattached = (
                     [
-                        "executor.launcher.jsonl",
-                        "executor.launcher.meta.json",
-                        "writer.jsonl",
-                        "writer.meta.json",
-                    ],
+                        "executor.launcher.attempt-2.jsonl",
+                        "executor.launcher.attempt-2.meta.json",
+                    ]
+                    if len(returned) == 2
+                    else []
+                )
+                self.assertEqual(
+                    sorted(
+                        [
+                            *reattached,
+                            "executor.launcher.jsonl",
+                            "executor.launcher.meta.json",
+                            "writer.jsonl",
+                            "writer.meta.json",
+                        ]
+                    ),
                     self.written(run),
                 )
                 self.assert_stage_due_reads_alike(run, result)
