@@ -121,6 +121,46 @@ class ExecutorOutcomeTests(unittest.TestCase):
                     (failed, state),
                 )
 
+    def test_completed_reads_heading_period_and_repeated_status_forms(self):
+        # The three forms the 16.4.0 wave-1 executors wrote (runs dlg-w1, dlg-w1b).
+        for final, failed, state in (
+            ("### IMPL-8: OK\nTerminal state: complete", [], "complete"),
+            ("**Agent 1 — Workstream A: complete.**\nIMPL-8: OK", [], "complete"),
+            (
+                "IMPL-8: FAILED. the suite still fails\n\nIMPL-8: FAILED\n"
+                "Terminal state: complete",
+                ["IMPL-8"],
+                "complete",
+            ),
+        ):
+            with self.subTest(final=final), tempfile.TemporaryDirectory() as directory:
+                receipt = workflow_codex.completed(
+                    _completed_spec(Path(directory), final)
+                )
+                self.assertEqual(
+                    (receipt["failed_cards"], receipt["terminal_state"]),
+                    (failed, state),
+                )
+
+    def test_completed_still_refuses_decorated_forms_that_are_ambiguous(self):
+        for final, expected in (
+            ("### IMPL-8: MAYBE\nTerminal state: complete", "malformed card status"),
+            ("### Notes\nTerminal state: complete", "missing card status IMPL-8"),
+            (
+                "IMPL-8: OK\n### IMPL-8: FAILED\nTerminal state: complete",
+                "duplicate card status IMPL-8",
+            ),
+            (
+                "Agent 1 — Workstream A: complete.\n"
+                "Agent 1 — Workstream A: blocked.\nIMPL-8: OK",
+                "missing terminal state",
+            ),
+        ):
+            with self.subTest(final=final), tempfile.TemporaryDirectory() as directory:
+                spec = _completed_spec(Path(directory), final)
+                with self.assertRaisesRegex(ValueError, expected):
+                    workflow_codex.completed(spec)
+
     def test_completed_refuses_missing_duplicate_and_unknown_statuses(self):
         cases = (
             ("Terminal state: complete", "missing card status IMPL-8"),

@@ -52,7 +52,7 @@ _CARD_STATUS = re.compile("(IMPL-\\d+)\\s*(?::|\u2014|\u2013|\\s-)\\s*(OK|FAILED
 # The brief's own report header, `Agent N \u2014 Workstream X: \u2026 \u2014 complete | blocked`,
 # names the terminal state when the `Terminal state:` line is absent.
 _WORKSTREAM_STATE = re.compile(
-    "^#*\\s*Agent \\d+ \u2014 Workstream\\b.*?(?:\u2014|\u2013|:)\\s*(complete|blocked)$"
+    "^#*\\s*Agent \\d+ \u2014 Workstream\\b.*?(?:\u2014|\u2013|:)\\s*(complete|blocked)[.!]?$"
 )
 
 
@@ -498,9 +498,11 @@ def _executor_report_lines(
     terminal_states: list[str] = []
     header_states: list[str] = []
     for raw in _JS_LINE_TERMINATOR.split(text):
-        # Executors decorate the brief's lines in practice: a list marker, bold
-        # markers and trailing padding, and a card line may carry a one-line summary.
-        line = re.sub(r"^[-*+][ \t]+", "", raw.strip(" \t")).replace("**", "")
+        # Executors decorate the brief's lines in practice: a heading or list
+        # marker, bold markers and trailing padding, and a card line may carry a
+        # one-line summary.
+        line = re.sub(r"^#{1,6}[ \t]+", "", raw.strip(" \t"))
+        line = re.sub(r"^[-*+][ \t]+", "", line).replace("**", "")
         if _CARD_STATUS_LEAD.match(line):
             match = _CARD_STATUS.match(line)
             if match is None:
@@ -513,6 +515,10 @@ def _executor_report_lines(
                     f"DELEGATED_EXECUTOR_STATUS: unknown card status {card}"
                 )
             if card in statuses:
+                # A summary block that repeats a status verbatim is one report;
+                # two different statuses for one card are not.
+                if statuses[card] == status:
+                    continue
                 raise ValueError(
                     f"DELEGATED_EXECUTOR_STATUS: duplicate card status {card}"
                 )
