@@ -1917,6 +1917,59 @@ class InitialContinuationTests(base.GitFixture):
                 self.root, self.NEW, guide_id=self.GUIDE, previous=None
             )
 
+class ReportMetadataRegionTests(unittest.TestCase):
+    def test_superseded_report_strict_mode_requires_one_sentence(self) -> None:
+        canonical = (
+            "# Implementation\n\n## Superseded report\n\n"
+            "This report supersedes `docs/impl-guides/old.md` for the same delivery "
+            "round and attempted card subset.\n"
+        )
+        self.assertEqual(
+            "docs/impl-guides/old.md",
+            subject.superseded_report(canonical, strict=True),
+        )
+        for invalid in (
+            canonical.replace("This report supersedes", "This report replaces"),
+            canonical.replace(
+                "attempted card subset.",
+                "attempted card subset. This report supersedes `another.md`.",
+            ),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                subject.RoundCloseError, "Superseded report"
+            ):
+                subject.superseded_report(invalid, strict=True)
+        self.assertIsNone(subject.superseded_report("# No supersession\n"))
+
+    def test_resume_package_ignores_a_quoted_package_appended_after_summary(self) -> None:
+        text = (
+            "# Implementation\n"
+            "**Goal doc:** `docs/impl-guides/goal.md`\n"
+            "**First guide:** `docs/impl-guides/first.md`\n"
+            "**Parent cycle:** `docs/impl-guides/cycle.md`\n"
+            "**Severity floor:** medium\n"
+            "## Summary\n"
+            "- **Budget state:** approved\n"
+            "## Notes\n"
+            "Quoted package: **First guide:** `docs/impl-guides/other.md`\n"
+            "## Verification moment\n"
+            "**Start profile:** default\n"
+        )
+        self.assertEqual(
+            "docs/impl-guides/first.md",
+            subject._resume_package_tuple(text)["First guide"],
+        )
+        duplicate = text.replace(
+            "- **Budget state:** approved\n",
+            "- **Budget state:** approved\n"
+            "- **First guide:** `docs/impl-guides/other.md`\n",
+        )
+        with self.assertRaisesRegex(subject.RoundCloseError, "duplicate First guide"):
+            subject._resume_package_tuple(duplicate)
+        repeated = text.replace("## Notes\n", "## Summary\n\n## Notes\n")
+        with self.assertRaisesRegex(subject.RoundCloseError, "repeated Summary"):
+            subject._resume_package_tuple(repeated)
+
 
 class ChainHeadCorrectionTests(unittest.TestCase):
     """F-01: a replan's first-pass report named its execution feedback as its head.

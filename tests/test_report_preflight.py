@@ -751,6 +751,16 @@ class AttemptedCardSubsetDraftTests(unittest.TestCase):
                 with self.subTest(mode=mode, shape=name):
                     self.assertEqual([], self.errors(self.draft(mode, subset, cards)))
 
+    def test_preflight_names_an_unrecognised_superseded_section_once(self) -> None:
+        text = self.draft("initial/full", self.ref("IMPL-1"))
+        text += (
+            "\n## Superseded report\n\n"
+            "This report replaces `docs/impl-guides/previous.md`.\n"
+        )
+        errors = self.errors(text)
+        superseded = [error for error in errors if "Superseded report" in error]
+        self.assertEqual(1, len(superseded), errors)
+
     def test_every_malformed_shape_and_set_mismatch_is_refused(self) -> None:
         equality = "implementation card-set equality failed"
         both = f"{self.ref('IMPL-1')}, {self.ref('IMPL-2')}"

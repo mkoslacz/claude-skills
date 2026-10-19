@@ -163,6 +163,8 @@ the attempt is newer than it: an attempt no verification names, at or before the
 chain moved past and refuses. A `## Superseded report` claim counts only once proven: a committed
 report of the same guide and attempt that no other report, committed, written or staged, already
 replaces, and a head correction only to the head this rule reads.
+Every non-empty visible `## Superseded report` section contains exactly one sentence of the form
+``This report supersedes `{path}` for the same delivery round and attempted card subset.``
 It runs in `preflight --root` (draft, publication, `--before-verifier`), in the readiness check a
 `codex_thread` verifier repeats, and in `context_packet.py protected-payload` for every
 `/impl-verify <guide> <report>` payload, which each protected verifier route builds. Any other value

@@ -1057,6 +1057,14 @@ def draft_errors(
         errors.extend(source_errors(text, role, source_reports))
     if role == "implementation" and root is not None:
         errors.extend(chain_head_errors(text, root=root, artifact_path=artifact_path))
+    if role == "implementation":
+        from tools import round_close
+
+        try:
+            round_close.superseded_report(text, strict=True)
+        except round_close.RoundCloseError as error:
+            if str(error) not in errors:
+                errors.append(str(error))
     if artifact.findings and headings.count("## Expected effects") != 1:
         errors.append("new emitting draft needs exactly one Expected effects section")
     if artifact.effect_row_cells:

@@ -2766,6 +2766,7 @@ def _measurement_corrections_checked(text: str) -> frozenset[str]:
 
 
 def _resume_package_tuple(text: str) -> dict[str, str]:
+    region = _metadata_region(text)
     fields = (
         "Goal doc",
         "First guide",
@@ -2773,12 +2774,12 @@ def _resume_package_tuple(text: str) -> dict[str, str]:
         "Severity floor",
         "Start profile",
     )
-    budget = _package_field(text, "Budget state")
+    budget = _metadata_field(region, "Budget state")
     if budget is not None and budget != "approved":
         raise RoundCloseError(f"resume: budget is not approved: {budget}")
-    values = {key: _package_field(text, key) for key in fields}
+    values = {key: _metadata_field(region, key) for key in fields}
     if values["Severity floor"] is None:
-        values["Severity floor"] = _package_field(text, "Severity filter")
+        values["Severity floor"] = _metadata_field(region, "Severity filter")
     if any(value is None for value in values.values()):
         raise RoundCloseError("resume: incomplete Goal package tuple")
     return {key: canonical_ref(str(value).strip("`")) for key, value in values.items()}
@@ -3790,13 +3791,33 @@ _HEAD_FIELD_LINE = re.compile(
 )
 
 
-def superseded_report(text: str) -> str | None:
+def superseded_report(text: str, *, strict: bool = False) -> str | None:
     """The earlier report of the same attempt this one explicitly replaces."""
     section = report_preflight._section(
         report_preflight._visible(text), SUPERSEDED_HEADING
     )
-    declaration = SUPERSEDES.search("\n".join(section))
-    return declaration[1] if declaration is not None else None
+    paragraphs: list[str] = []
+    paragraph: list[str] = []
+    for line in section:
+        if not line.strip():
+            if paragraph:
+                paragraphs.append(" ".join(paragraph))
+                paragraph = []
+            continue
+        paragraph.append(line.strip())
+    if paragraph:
+        paragraphs.append(" ".join(paragraph))
+    matches = list(SUPERSEDES.finditer("\n".join(paragraphs)))
+    if strict and paragraphs and (
+        len(paragraphs) != 1
+        or re.fullmatch(r"This report supersedes `([^`]+)`.*\.", paragraphs[0])
+        is None
+        or len(matches) != 1
+    ):
+        raise RoundCloseError(
+            "Superseded report section needs exactly one This report supersedes <path> sentence"
+        )
+    return matches[0][1] if matches else None
 
 
 def head_correction(old: str, new: str) -> bool:
@@ -3912,7 +3933,7 @@ def _attempt_report(
     path, text = _committed_text(root, named)
     # Changed-result continuations need the new grant proof. Historical
     # same-result reports keep the established terminal-order validation.
-    predecessor = superseded_report(text)
+    predecessor = superseded_report(text, strict=True)
     if predecessor is not None:
         _, predecessor_text = _committed_text(root, predecessor)
         if _field(text, RESULT_COMMIT_LABEL) != _field(
@@ -3976,7 +3997,8 @@ def _declared_successors(
         path
         for path, text in texts.items()
         if canonical_ref(path) != skip
-        and canonical_ref(superseded_report(text) or "") == canonical_ref(old)
+        and canonical_ref(superseded_report(text, strict=True) or "")
+        == canonical_ref(old)
     )
 
 
@@ -3989,7 +4011,7 @@ def attempt_lineage(root: Path, text: str, report: str) -> list[str]:
     already replaces. Anything else refuses; each step back is earlier, so the
     walk ends.
     """
-    declared = superseded_report(text)
+    declared = superseded_report(text, strict=True)
     if declared is None:
         return []
     reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
@@ -4017,7 +4039,7 @@ def attempt_lineage(root: Path, text: str, report: str) -> list[str]:
             )
         lineage.append(old)
         current, current_text = old, reports[old]
-        declared = superseded_report(current_text)
+        declared = superseded_report(current_text, strict=True)
     return lineage
 
 
@@ -4129,7 +4151,7 @@ def correct_head(*, root: Path, report: str, output: Path) -> dict[str, Any]:
     root = root.resolve()
     old, text = _committed_text(root, report)
     sources = BACKTICKED.findall(_field(text, "Source") or "")
-    if len(sources) != 2 or superseded_report(text) is not None:
+    if len(sources) != 2 or superseded_report(text, strict=True) is not None:
         raise RoundCloseError(
             "correct-head: needs one implementation report that supersedes none"
         )
@@ -5978,7 +6000,7 @@ def _attempt_successors(
     by_identity = {canonical_ref(path): path for path in paths}
     successors: dict[str, str] = {}
     for path in paths:
-        declared = superseded_report(texts[path])
+        declared = superseded_report(texts[path], strict=True)
         if declared is None:
             continue
         old = by_identity.get(canonical_ref(declared))
