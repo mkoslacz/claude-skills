@@ -77,6 +77,10 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
             code = codex_thread.main(self.args)
         return code, stdout.getvalue(), stderr.getvalue()
 
+    def launch_without_fixture_preflight(self):
+        with patch.object(protected_codex, "assert_verifier_readiness"):
+            return self.launch()
+
     def configure_verify_request(self, fields):
         request = self.metadata["protected_dispatch"]
         request["instruction"] = (
@@ -113,6 +117,30 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
         ):
             outcome = self.launch()
         return outcome, guide_reads, derive
+
+    def test_oversized_protected_payload_starts_no_app_server(self):
+        from tools.codex_runtime import TURN_INPUT_MAX_CHARS
+
+        with patch.object(
+            protected_codex.context_packet,
+            "protected_payload",
+            return_value=(b"x" * (TURN_INPUT_MAX_CHARS + 1), {}),
+        ):
+            code, _, stderr = self.launch()
+        self.assertEqual(1, code)
+        self.assertIn("CODEX_INPUT_TOO_LARGE", stderr)
+        self.assertFalse((self.binary.parent / "fresh-messages.jsonl").exists())
+        self.assertFalse(Path(self.metadata["calls"]).exists())
+        self.assertFalse(Path(self.args[self.args.index("--log") + 1]).exists())
+
+    def test_existing_launch_message_names_collection_and_fresh_retry_routes(self):
+        Path(self.args[self.args.index("--log") + 1]).write_text("retained launch\n")
+        code, _, stderr = self.launch_without_fixture_preflight()
+        self.assertEqual(1, code)
+        self.assertIn("--collect-native", stderr)
+        self.assertIn("aborted, failed or unknown evidence", stderr)
+        self.assertIn("same implementation report with a new launch context", stderr)
+        self.assertFalse((self.binary.parent / "fresh-messages.jsonl").exists())
 
     def assert_missing_verify_fields_refused(self, fields):
         guide = (

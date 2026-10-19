@@ -108,7 +108,9 @@ def _rows(path: Path) -> list[dict[str, Any]]:
 
 
 def native_status(
-    context: Path, metadata: dict[str, Any] | None = None
+    context: Path,
+    metadata: dict[str, Any] | None = None,
+    log_path: Path | None = None,
 ) -> dict[str, Any]:
     """Read transport facts without HEAD checks or writing a result wrapper."""
     try:
@@ -116,7 +118,9 @@ def native_status(
         if metadata["execution_runtime"] != "codex":
             raise ValueError("status requires a retained Codex terminal owner")
         threads: dict[str, str] = {}
-        log = _rows(context.with_suffix(".log.jsonl"))
+        log = _rows(
+            log_path if log_path is not None else context.with_suffix(".log.jsonl")
+        )
         for row in log:
             thread = row.get("result", {}).get("thread")
             if row.get("method") == "thread/started":

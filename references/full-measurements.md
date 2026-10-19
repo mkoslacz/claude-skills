@@ -73,6 +73,11 @@ family (`references/runtime-execution.md` → `### Delegated capability floor`),
 both routes keep the same direct admission record, writer barrier, gate-reuse rules
 and report fields.
 
+A protected verification that publishes no report has a zero verdict: retry it fresh
+against the same implementation report with a new launch context, keeping its cost only
+in retained evidence. SPA's interrupted protected Astra/ultra verifier had a measured
+need of 10,134 s.
+
 **Protected Codex verifier** — a fresh app-server launched by
 `tools/codex_thread.py --task-class verification`, whose shell is read-only. After
 protected admission, use the generated `plumbrule_workspace` tool's

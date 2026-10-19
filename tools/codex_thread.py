@@ -514,6 +514,9 @@ def run_thread(
     dynamic_tools: list[dict[str, Any]] | None = None,
     on_started: Callable[[str, str], None] | None = None,
 ) -> tuple[dict[str, Any], int]:
+    from tools.codex_runtime import require_turn_input
+
+    require_turn_input(prompt)
     start: dict[str, Any] = {
         "cwd": str(cwd.resolve()),
         "model": model,
@@ -762,6 +765,28 @@ def collect_verifier_native(
         raise ValueError("protected native collection requires a verification context")
     require_external_outputs(metadata, context, log)
     expected_pair = _retained_verification_call(metadata, context, log)
+    from tools import terminal_recovery
+
+    terminal = terminal_recovery.native_status(context, metadata, log)
+    state = terminal.get("status")
+    if state == "aborted":
+        raise ValueError(
+            "PROTECTED_VERIFIER_ABORTED: "
+            f"{terminal['owner']} {terminal['turn_id']} aborted {terminal['aborted_at']} "
+            f"({terminal['reason']}); no report was saved; start a fresh protected "
+            "verification with a new launch context"
+        )
+    if state == "pending":
+        raise ValueError(
+            f"PROTECTED_VERIFIER_PENDING: {terminal.get('owner', 'unknown')} pending; "
+            "no report was saved; start a fresh protected verification with a new launch context"
+        )
+    if state != "completed":
+        raise ValueError(
+            f"PROTECTED_VERIFIER_UNKNOWN: {terminal.get('owner', 'unknown')} "
+            f"({terminal.get('reason', 'native terminal state is unknown')}); "
+            "no report was saved; start a fresh protected verification with a new launch context"
+        )
     rows = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
     requests = {
         row["id"] for row in rows if row.get("method") == "thread/start" and "id" in row

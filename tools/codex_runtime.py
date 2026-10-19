@@ -23,6 +23,7 @@ from typing import Any, TextIO
 from tools.launch_preconditions import installed_codex_version, resolved_codex_path
 
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+TURN_INPUT_MAX_CHARS = 1_048_576
 RUNTIME_SCHEMA = "plumbrule-codex-process-v1"
 CLIENT_INFO = {"name": "plumbrule", "version": "1.0.0"}
 # The server names its own version after an originator: the host's
@@ -34,6 +35,13 @@ CLIENT_INFO = {"name": "plumbrule", "version": "1.0.0"}
 SERVER_VERSION = re.compile(
     rf"(?:codex[^/]*|{re.escape(CLIENT_INFO['name'])})/(\d+\.\d+\.\d+)", re.IGNORECASE
 )
+
+
+def require_turn_input(text: str) -> None:
+    if len(text) > TURN_INPUT_MAX_CHARS:
+        raise ValueError(
+            f"CODEX_INPUT_TOO_LARGE: {len(text)} characters exceed the app-server turn input limit {TURN_INPUT_MAX_CHARS}; no thread was started"
+        )
 
 
 def _file_identity(path: Path) -> list[int]:
@@ -72,6 +80,7 @@ class FreshAppServer:
         binary = resolved_codex_path() if path is None else path.resolve()
         before = _file_identity(binary)
         version = installed_codex_version(binary)
+        self.timeout = timeout
         self.deadline = time.monotonic() + timeout
         self.log = log
         self.on_request: (
@@ -189,6 +198,8 @@ class FreshAppServer:
         self.serial += 1
         request_id = self.serial
         self.send({"id": request_id, "method": method, "params": params})
+        if method == "turn/start":
+            self.deadline = time.monotonic() + self.timeout
         while True:
             reply = self.receive()
             if "method" in reply or reply.get("id") != request_id:

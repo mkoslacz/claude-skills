@@ -104,6 +104,27 @@ class FreshRuntimeTests(unittest.TestCase):
         self.root = Path(directory.name)
         self.binary = codex_runtime_fixture(self.root)
 
+    def test_turn_input_limit_accepts_the_limit_and_refuses_the_next_character(
+        self,
+    ) -> None:
+        self.assertIsNone(codex_runtime.require_turn_input("x" * 1_048_576))
+        with self.assertRaisesRegex(
+            ValueError,
+            r"^CODEX_INPUT_TOO_LARGE: 1048577 characters exceed the app-server turn input limit 1048576; no thread was started$",
+        ):
+            codex_runtime.require_turn_input("x" * 1_048_577)
+
+    def test_turn_start_rearms_the_owner_deadline_after_preparation(self) -> None:
+        client = object.__new__(codex_runtime.FreshAppServer)
+        client.serial = 0
+        client.timeout = 7200.0
+        client.deadline = 1.0
+        client.send = lambda message: None
+        client.receive = lambda: {"id": 1, "result": {"turn": {"id": "turn"}}}
+        with patch("tools.codex_runtime.time.monotonic", return_value=699.0):
+            client.request("turn/start", {"threadId": "thread"})
+            self.assertEqual(7200, client.deadline - time.monotonic())
+
     def test_catalogue_is_complete_and_bound_to_same_owned_process(self) -> None:
         pages = self.root / "pages.json"
         pages.write_text(

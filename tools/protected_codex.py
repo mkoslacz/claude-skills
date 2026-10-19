@@ -331,6 +331,7 @@ def launch(args: argparse.Namespace, argv: list[str]) -> int:
         PROMPT_BRIDGE,
         ProtectedWorkspace,
     )
+    from tools.codex_runtime import require_turn_input
 
     if args.socket is not None:
         raise ValueError(
@@ -355,6 +356,8 @@ def launch(args: argparse.Namespace, argv: list[str]) -> int:
         raise ValueError(
             "PROTECTED_CHILDREN_REFUSED: operator child/config overrides are outside generated protected dispatch"
         )
+    payload, binding = context_packet.protected_payload(request)
+    require_turn_input(payload.decode("utf-8"))
     # A supplied payload is still checked in full, before allocating runtime or evidence.
     if (
         args.prompt is not None
@@ -363,19 +366,21 @@ def launch(args: argparse.Namespace, argv: list[str]) -> int:
     ):
         from tools.codex_thread import protected_dispatch_prompt
 
-        protected_dispatch_prompt(
+        static_prompt, _ = protected_dispatch_prompt(
             launch_context=context,
             prompt=args.prompt,
             prompt_file=args.prompt_file,
             binding_file=args.payload_binding,
             reserve_hunt=False,
         )
+        require_turn_input(static_prompt)
     else:
-        context_packet.protected_payload(request)
         assert_verifier_readiness(metadata)
     if args.log.exists() or Path(metadata["calls"]).exists():
         raise ValueError(
-            "PROTECTED_LAUNCH_EXISTS: recover the existing launch; do not redispatch"
+            "PROTECTED_LAUNCH_EXISTS: collect a completed launch with --collect-native; "
+            "keep aborted, failed or unknown evidence and start a fresh protected "
+            "verification on the same implementation report with a new launch context"
         )
     workspace = ProtectedWorkspace(root, request["expected_base"])
     broker = AdmissionBroker(metadata, workspace)
@@ -402,7 +407,6 @@ def launch(args: argparse.Namespace, argv: list[str]) -> int:
             "instructions": "First call plumbrule_admission with no arguments. Use its native record and state in the report. "
             + PROMPT_BRIDGE,
         }
-        payload, binding = context_packet.protected_payload(request)
         _write(workspace.evidence_dir / "binding.json", binding)
         (workspace.evidence_dir / "prompt.txt").write_bytes(payload)
         context.write_text(json.dumps(metadata, indent=2) + "\n")

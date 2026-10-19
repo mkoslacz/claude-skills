@@ -607,6 +607,20 @@ class TerminalAbortRecoveryTests(unittest.TestCase):
         self.assertFalse((self.records / "forbidden-third-owner-calls.json").exists())
         self.assert_bound_preserved()
 
+    def test_native_status_reads_the_verifier_log_supplied_by_collection(self):
+        self.abort()
+        metadata = json.loads(self.context.read_text())
+        call = json.loads(Path(metadata["calls"]).read_text())[0]
+        log = Path(call["argv"][call["argv"].index("--log") + 1])
+        original = terminal_recovery.native_status(self.context, metadata)
+        supplied_log = self.records / "supplied-verifier.log.jsonl"
+        supplied_log.write_bytes(log.read_bytes())
+        self.assertEqual(
+            original,
+            terminal_recovery.native_status(self.context, metadata, supplied_log),
+        )
+        self.assertEqual("aborted", original["status"])
+
     def test_changed_product_cannot_hide_behind_unchanged_terminal_report_inventory(
         self,
     ):

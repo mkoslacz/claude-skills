@@ -311,6 +311,27 @@ class CodexThreadTests(unittest.TestCase):
             )
         return result, code, log
 
+    def test_oversized_input_is_refused_before_thread_start(self):
+        class Client:
+            def __init__(self):
+                self.methods = []
+
+            def request(self, method, params):
+                self.methods.append(method)
+                raise AssertionError("oversized input reached the app-server")
+
+        client = Client()
+        with self.assertRaisesRegex(ValueError, "CODEX_INPUT_TOO_LARGE"):
+            subject.run_thread(
+                client,
+                cwd=self.directory,
+                model="model-a",
+                sandbox="read-only",
+                effort="high",
+                prompt="x" * 1_048_577,
+            )
+        self.assertEqual([], client.methods)
+
     def test_ordered_websocket_sequence_pins_coordinates_and_locates_native_rollout(
         self,
     ):
@@ -1610,6 +1631,46 @@ class BufferedWireTests(unittest.TestCase):
             )
             client.child_rollouts.assert_called_once_with(owner, ())
             before = record.read_bytes()
+            aborted_records = [
+                {**row, "payload": dict(row.get("payload", {}))}
+                for row in native_records
+            ]
+            aborted_event = next(
+                row
+                for row in aborted_records
+                if row.get("payload", {}).get("type") == "task_complete"
+            )
+            aborted_event["payload"] = {
+                "type": "turn_aborted",
+                "turn_id": fixture.CODEX_TURN_ID,
+                "reason": "operator stopped",
+            }
+            fixture.write(area, "rollout", aborted_records)
+            error_output = io.StringIO()
+            with (
+                patch.object(protected_codex, "FreshThreadServer") as fresh_server,
+                redirect_stderr(error_output),
+            ):
+                code = subject.main(
+                    [
+                        "--collect-native",
+                        "--launch-context",
+                        str(context),
+                        "--log",
+                        str(log),
+                    ]
+                )
+            self.assertEqual(1, code)
+            self.assertIn(
+                "PROTECTED_VERIFIER_ABORTED: "
+                f"{owner} {fixture.CODEX_TURN_ID} aborted {aborted_event['timestamp']} "
+                "(operator stopped); no report was saved; start a fresh protected "
+                "verification with a new launch context",
+                error_output.getvalue(),
+            )
+            fresh_server.assert_not_called()
+            self.assertEqual(before, record.read_bytes())
+            fixture.write(area, "rollout", native_records)
             client.read_thread.return_value = {"id": "wrong", "path": str(native)}
             with (
                 patch.object(protected_codex, "FreshThreadServer", return_value=client),
@@ -1633,7 +1694,7 @@ class BufferedWireTests(unittest.TestCase):
                 )
             with (
                 patch.object(protected_codex, "FreshThreadServer", return_value=client),
-                self.assertRaisesRegex(ValueError, "continued beyond"),
+                self.assertRaisesRegex(ValueError, "PROTECTED_VERIFIER_UNKNOWN"),
             ):
                 subject.collect_verifier_native(context, log)
             self.assertEqual(record.read_bytes(), before)
@@ -1665,7 +1726,7 @@ class BufferedWireTests(unittest.TestCase):
                 )
             with (
                 patch.object(protected_codex, "FreshThreadServer", return_value=client),
-                self.assertRaisesRegex(ValueError, "continued beyond"),
+                self.assertRaisesRegex(ValueError, "PROTECTED_VERIFIER_UNKNOWN"),
             ):
                 subject.collect_verifier_native(context, log)
             self.assertEqual(record.read_bytes(), before)
