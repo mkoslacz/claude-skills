@@ -4521,6 +4521,100 @@ class EvidenceAndTransitionTests(unittest.TestCase):
         )
         self.assertEqual(clean.pointers.current_guide, iv_guide)
 
+    def test_direct_iv_replan_keeps_a_scoped_effect_queued_and_open(self) -> None:
+        verify_report = "docs/impl-guides/scoped-eff-verify-report-20260808-1422.md"
+        subject, target_iv = self._dirty_replan_subject(
+            verify_report=verify_report,
+            outcomes={CARD_A: "verified", CARD_B: "verified"},
+        )
+        outcome_report = "docs/audits/scoped-eff-outcome.md"
+        admission = subject.begin_scoped_outcome(
+            source_report=SOURCE,
+            verification_report=verify_report,
+            measurement_commit="a" * 40,
+            outcome_report=outcome_report,
+            finding_refs=frozenset({SOURCE_OP_01}),
+            card_sources={
+                CARD_A: frozenset({SOURCE_OP_01}),
+                CARD_B: frozenset({SOURCE_OP_01}),
+            },
+        )
+        effect_ref = f"{outcome_report}#EFF-01"
+        subject.finish_scoped_outcome(
+            admission=admission,
+            measured_refs=frozenset({SOURCE_OP_01}),
+            achieved_refs=frozenset(),
+            emitted_effect_refs=(effect_ref,),
+            entering_ref_accounting=entering_accounting(effect_ref),
+        )
+        iv_guide = "docs/impl-guides/scoped-eff-iv-guide.md"
+        iv_card = f"{iv_guide}#IMPL-01"
+        self.assertIsNone(
+            subject.accept_target_iv_guide(
+                evidence=target_iv_replan_evidence(
+                    CONTRACT,
+                    guide=iv_guide,
+                    source_reports=frozenset({verify_report}),
+                    card_sources={iv_card: frozenset({target_iv})},
+                ),
+                target_cards=frozenset({iv_card}),
+                invocation_interface_cards=frozenset(),
+            )
+        )
+        self.assertEqual(subject.outcomes.effect_pending[0].refs, (effect_ref,))
+        self.assertEqual(subject.pointers.current_guide, iv_guide)
+        self.assertEqual(
+            subject.pointers.target_open_refs, frozenset({target_iv, effect_ref})
+        )
+
+        still_open, open_iv = self._dirty_replan_subject(
+            verify_report="docs/impl-guides/scoped-eff-open-op-verify-report-20260808-1423.md",
+            outcomes={CARD_A: "verified", CARD_B: "verified"},
+        )
+        open_iv_admission = still_open.begin_scoped_outcome(
+            source_report=SOURCE,
+            verification_report=open_iv.rpartition("#")[0],
+            measurement_commit="a" * 40,
+            outcome_report="docs/audits/scoped-eff-open-op-outcome.md",
+            finding_refs=frozenset({SOURCE_OP_01}),
+            card_sources={
+                CARD_A: frozenset({SOURCE_OP_01}),
+                CARD_B: frozenset({SOURCE_OP_01}),
+            },
+        )
+        open_effect = "docs/audits/scoped-eff-open-op-outcome.md#EFF-01"
+        still_open.finish_scoped_outcome(
+            admission=open_iv_admission,
+            measured_refs=frozenset({SOURCE_OP_01}),
+            achieved_refs=frozenset(),
+            emitted_effect_refs=(open_effect,),
+            entering_ref_accounting=entering_accounting(open_effect),
+        )
+        still_open._pointers = replace(
+            still_open.pointers,
+            target_open_refs=still_open.pointers.target_open_refs
+            | frozenset({SOURCE_OP_01}),
+            global_open_set=still_open.pointers.global_open_set
+            | frozenset({SOURCE_OP_01}),
+            target_subset=still_open.pointers.target_subset | frozenset({SOURCE_OP_01}),
+        )
+        open_guide = "docs/impl-guides/scoped-eff-open-op-iv-guide.md"
+        open_card = f"{open_guide}#IMPL-01"
+        with self.assertRaisesRegex(
+            CONTRACT.ScopeViolation,
+            "a direct-only target-IV replan requires its IVs to be the only remaining target-open refs",
+        ):
+            still_open.accept_target_iv_guide(
+                evidence=target_iv_replan_evidence(
+                    CONTRACT,
+                    guide=open_guide,
+                    source_reports=frozenset({open_iv.rpartition("#")[0]}),
+                    card_sources={open_card: frozenset({open_iv})},
+                ),
+                target_cards=frozenset({open_card}),
+                invocation_interface_cards=frozenset(),
+            )
+
     def test_a_downgraded_but_cumulatively_verified_card_does_not_refuse_a_replan(
         self,
     ) -> None:

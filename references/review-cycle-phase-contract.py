@@ -5556,12 +5556,19 @@ class DeliveryPhaseMachine:
                 raise EvidenceViolation(
                     "target IV carry projection must equal the accepted original open IV refs"
                 )
-            if self.pointers.target_open_refs != retained:
+            pending_effect_refs = frozenset(
+                ref for batch in self.outcomes.effect_pending for ref in batch.refs
+            )
+            direct_open_refs = self.pointers.target_open_refs - pending_effect_refs
+            if direct_open_refs != retained:
                 raise ScopeViolation(
                     "a direct-only target-IV replan requires its IVs to be the "
                     "only remaining target-open refs; retain prior refs through "
                     "typed direct-origin or carried provenance"
                 )
+            next_target_open_refs = retained | (
+                self.pointers.target_open_refs & pending_effect_refs
+            )
             if any(sources - retained for sources in card_sources.values()):
                 raise EvidenceViolation(
                     "target IV replan card sources may name only current emitted target IV refs"
