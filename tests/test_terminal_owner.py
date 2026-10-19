@@ -950,6 +950,26 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
                 model, effort = subject._resolved_pair(metadata, machine)
                 self.assertEqual(expected, (model, effort))
 
+    def test_judged_high_promoted_codex_route_keeps_astra(self):
+        from tests.test_launch_preconditions import model_catalogue_fixture
+        from tools import protected_codex
+
+        metadata = {
+            "protected_dispatch": {
+                "envelope": {
+                    "task_class": "independent verification",
+                    "reasoning_tier": "high",
+                    "required_reasoning_tier": "high",
+                    "start_profile": "promoted",
+                }
+            }
+        }
+        catalogue = model_catalogue_fixture()
+        self.assertEqual(
+            ("gpt-6-astra", "ultra"),
+            protected_codex.protected_pair(metadata, catalogue, None, None),
+        )
+
     def test_historical_sol_terminal_remains_collectable_without_rewriting_evidence(
         self,
     ):
