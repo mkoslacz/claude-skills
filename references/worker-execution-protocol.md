@@ -133,17 +133,18 @@ required evidence in the implementation report; prose cannot substitute for
 them.
 
 The round record carries the gate's own exit status, one entry per guide execution wave,
-under the report field `**Wave gate exit status:**` in the form `wave {N}: {exit code}`. A
+under the report field `**Wave gate exit status:**` in one of the forms `wave {N}: {exit code} (marker present, log {N}B)` or `wave {N}: blocked — {exact reason}`. A
 wave with no entry there is **missing** in exactly the sense a missing worker record is
 missing, and blocks the same way: a record describing four waves and carrying three entries
-is a refusal naming the fourth, never a partially complete round. The only legal absence is
-`wave {N}: blocked — {exact reason}`, so a gate that could not run on this host and a gate
-nobody ran are different records; a `blocked` carrying no reason is refused as malformed. An
-entry that is neither a bare exit code nor that blocked form is refused as malformed too —
-which is what rejects a chained invocation's status recorded as the wave's, because a
-compound command's exit status is not the gate's, and neither is a backgrounded launch's own
-return or a harness completion notification for the launching process — only the gate's own
-captured exit status, with its completion evidence, may be recorded as a wave's status.
+is a refusal naming the fourth, never a partially complete round. `blocked` with an exact
+reason is the only legal absence, distinguishing a gate that could not run on this host from
+a gate nobody ran; one with no reason is malformed. Any entry that is neither the gate's
+exit code with completion evidence nor that `blocked` form is malformed. This rejects a
+chained invocation's status: a compound command's exit status is not the gate's, and neither
+is a backgrounded launch's return or a harness completion notification. Only the gate's own
+captured exit status, with its completion evidence, may be recorded as its status.
+
+A bare code is malformed.
 
 ## Behavioural rules for every card
 

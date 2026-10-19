@@ -1058,11 +1058,43 @@ class LosslessContextPacketTests(unittest.TestCase):
             f"{guide.removesuffix('.md')}-impl-report-20260101-{stamp}.md"
             for stamp in ("1100", "1210")
         )
-        self.write(guide, "# Guide\n")
-        self.write(first, f"# Report\n**Source:** `{guide}`, `none`\n")
-        self.write(second, f"# Report\n**Source:** `{guide}`, `{first}`\n")
-        self.git("add", "--", guide, first, second)
+        package = (
+            "**Goal doc:** `docs/impl-guides/goal.md`\n"
+            "**First guide:** `docs/impl-guides/first.md`\n"
+            "**Parent cycle:** `none — standalone goal`\n"
+            "**Severity floor:** medium\n"
+            "**Start profile:** default\n"
+        )
+        self.write(
+            guide,
+            f"# Guide\n{package}\n## Execution plan\n\n"
+            "### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream A: check** — IMPL-1 — files: `src/a.py` — complexity: S — reasoning: standard\n\n"
+            "### IMPL-1: Check\n\n#### Scope\n- Files: `src/a.py`\n",
+        )
+        (self.root / "start-impl").mkdir()
+        (self.root / "start-impl/SKILL.md").write_bytes(
+            (toolkit / "start-impl/SKILL.md").read_bytes()
+        )
+
+        def report_text(previous: str, *, complete: bool = True) -> str:
+            fields = package if complete else package.removesuffix(
+                "**Start profile:** default\n"
+            )
+            return (
+                f"# Report\n**Source:** `{guide}`, `{previous}`\n{fields}\n"
+                "- **Wave gate exit status:** wave 1: 0 (marker present, log 12B)\n"
+            )
+
+        self.write(first, report_text("none"))
+        self.git("add", "--", "start-impl/SKILL.md", guide, first)
         self.git("commit", "-qm", "chain")
+        base = self.git("rev-parse", "HEAD").stdout.strip()
+        self.write(second, report_text(first))
+        incomplete = "docs/impl-guides/third-impl-report-20260101-1320.md"
+        self.write(incomplete, report_text("none", complete=False))
+        self.git("add", "--", second, incomplete)
+        self.git("commit", "-qm", "chain successors")
         base = self.git("rev-parse", "HEAD").stdout.strip()
         external = tempfile.TemporaryDirectory()
         self.addCleanup(external.cleanup)
@@ -1113,10 +1145,18 @@ class LosslessContextPacketTests(unittest.TestCase):
             )
 
         admitted = run(first)
-        self.assertEqual(admitted.returncode, 0, admitted.stderr)
+        self.assertEqual(admitted.returncode, 0, admitted.stderr + admitted.stdout)
         self.assertEqual(
             prompt.read_bytes().splitlines()[-1],
             f"/impl-verify {guide} {first}".encode(),
+        )
+        not_ready = run(incomplete)
+        self.assertEqual(not_ready.returncode, 2, not_ready.stderr)
+        report = json.loads(not_ready.stdout)
+        self.assertEqual(report["decision"], "blocked")
+        self.assertTrue(
+            report["reasons"][0].startswith("PROTECTED_REPORT_NOT_READY:"),
+            report["reasons"],
         )
         refused = run(second)
         self.assertEqual(refused.returncode, 2, refused.stderr)

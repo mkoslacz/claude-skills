@@ -1227,20 +1227,33 @@ def protected_payload(
     _require_clean(root)
     tokens = str(exact["instruction"]).split()
     if tokens[:1] == ["/impl-verify"] and len(tokens) == 3:
-        # Every route to a verifier builds this payload: none starts on a report
-        # whose previous head is not its own guide's (a replan source there is
-        # execution feedback), which resume would refuse after the paid run.
+        # Every route to a verifier builds this payload. Apply the same consumer
+        # readers as resume before any thread or model turn can begin.
         from tools import report_preflight
 
         report = tokens[2]
-        errors = report_preflight.chain_head_errors(
-            _blob_at(root, str(exact["expected_base"]), report).decode("utf-8"),
+        report_text = _blob_at(
+            root, str(exact["expected_base"]), report
+        ).decode("utf-8")
+        errors = report_preflight.implementation_readiness_errors(
+            report_text,
             root=root,
             artifact_path=report,
         )
         if errors:
+            chain_errors = report_preflight.chain_head_errors(
+                report_text,
+                root=root,
+                artifact_path=report,
+            )
+            if chain_errors:
+                reason = "PROTECTED_CHAIN_HEAD_INVALID: " + "; ".join(
+                    chain_errors
+                )
+            else:
+                reason = "PROTECTED_REPORT_NOT_READY: " + "; ".join(errors)
             _refuse(
-                "PROTECTED_CHAIN_HEAD_INVALID: " + "; ".join(errors),
+                reason,
                 (report,),
                 blocking=True,
             )

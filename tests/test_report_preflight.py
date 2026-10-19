@@ -1,6 +1,8 @@
 """Report-only repairs retain authorship before an independent verifier launches."""
 
 import copy
+import ast
+import inspect
 import json
 import os
 import subprocess
@@ -38,6 +40,197 @@ class SourceIdentityTests(unittest.TestCase):
             ),
         )
 
+
+class WaveGateStatusTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name).resolve()
+        self.git("init", "-q")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "user.name", "fixture")
+        (self.root / "start-impl").mkdir()
+        template = Path(__file__).resolve().parents[1] / "start-impl/SKILL.md"
+        (self.root / "start-impl/SKILL.md").write_bytes(template.read_bytes())
+        self.git("add", "--", "start-impl/SKILL.md")
+        self.git("commit", "-qm", "template")
+
+    def git(self, *args: str) -> str:
+        result = subprocess.run(
+            ["git", "-C", str(self.root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip()
+
+    def guide(self, *, integration: bool = False) -> str:
+        integration_wave = (
+            "\n### Guide execution wave 3 — Integration\n" if integration else ""
+        )
+        return (
+            "# Guide\n\n## Execution plan\n\n"
+            "### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream A: first** — IMPL-1 — files: `a.py` — complexity: S — reasoning: standard\n\n"
+            "### Guide execution wave 2 (after wave 1)\n"
+            "- **Agent 2 — Workstream B: second** — IMPL-2 — files: `b.py` — complexity: S — reasoning: standard\n"
+            + integration_wave
+            + "\n### IMPL-1: First\n\n#### Scope\n- Files: `a.py`\n\n"
+            "### IMPL-2: Second\n\n#### Scope\n- Files: `b.py`\n"
+        )
+
+    def report(self, statuses: str, cards: tuple[str, ...]) -> str:
+        rows = "".join(
+            f"| `docs/impl-guides/guide.md#{card}` | implemented | recorded |\n"
+            for card in cards
+        )
+        return (
+            "# Implementation report\n\n"
+            f"- **Wave gate exit status:** {statuses}\n\n"
+            "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            + rows
+        )
+
+    def errors(
+        self, statuses: str, cards: tuple[str, ...], *, integration: bool = False
+    ) -> list[str]:
+        return subject.wave_gate_status_errors(
+            self.report(statuses, cards),
+            root=self.root,
+            artifact_path="docs/impl-guides/impl-report.md",
+            guide=self.guide(integration=integration),
+        )
+
+    def test_each_declared_wave_has_one_completion_record(self) -> None:
+        report = self.errors(
+            "wave 1: 0; wave 1: 0; wave 2: 0 (marker present, log 12B); wave 9: 0",
+            ("IMPL-1",),
+        )
+        joined = "; ".join(report)
+        self.assertIn("wave 1: wave gate exit status is repeated", joined)
+        self.assertIn("guide declares no execution wave 9", joined)
+        bare = self.errors(
+            "wave 1: 0; wave 2: 0 (marker present, log 12B)", ("IMPL-1",)
+        )
+        self.assertIn("wave 1: '0' is a bare exit code", "; ".join(bare))
+
+    def test_draft_and_signer_hooks_use_the_same_wave_reader(self) -> None:
+        from tools import launch_preconditions
+
+        guide_path = "docs/impl-guides/guide.md"
+        report_path = "docs/impl-guides/guide-impl-report-20260101-1100.md"
+        package = (
+            "**Goal doc:** `docs/impl-guides/goal.md`\n"
+            "**First guide:** `docs/impl-guides/first.md`\n"
+            "**Parent cycle:** `none — standalone goal`\n"
+            "**Severity floor:** medium\n"
+            "**Start profile:** default\n"
+        )
+        guide = (
+            f"# Guide\n{package}\n## Execution plan\n\n"
+            "### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream A: first** — IMPL-1 — files: `a.py` — complexity: S — reasoning: standard\n\n"
+            "### IMPL-1: First\n\n#### Scope\n- Files: `a.py`\n"
+        )
+        report = (
+            f"# Implementation report\n**Source:** `{guide_path}`, `none`\n{package}\n"
+            f"- **Wave gate exit status:** wave 1: 0\n\n"
+            "## Summary\n"
+            f"- **Source guide:** `{guide_path}`\n"
+            "- **Previous verification-chain head:** `none`\n\n"
+            "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{guide_path}#IMPL-1` | implemented | recorded |\n\n"
+            "## Handoff\n"
+            f"- Source: `{guide_path}`\n- Scope: `{guide_path}#IMPL-1`\n"
+            "- State: reviewed\n- Evidence: uncommitted\n- Next: `none`\n"
+        )
+        for path, value in ((guide_path, guide), (report_path, report)):
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(value, encoding="utf-8")
+        self.git("add", "--", guide_path, report_path)
+        self.git("commit", "-qm", "readiness fixture")
+        head = self.git("rev-parse", "HEAD")
+        messages = "; ".join(
+            subject.implementation_readiness_errors(
+                report, root=self.root, artifact_path=report_path
+            )
+        )
+        self.assertIn("wave 1: '0' is a bare exit code", messages)
+        draft_errors = subject.draft_errors(
+            report,
+            artifact_path=report_path,
+            role="implementation",
+            root=self.root,
+        )
+        self.assertIn(
+            "wave 1: '0' is a bare exit code", "; ".join(draft_errors)
+        )
+
+        readiness = {
+            "admitted_head": head,
+            "collection": {
+                "writers": [],
+                "receipts": [],
+                "manifest": {"workers": []},
+                "terminal_records": [],
+            },
+            "required_readings": [],
+        }
+        signer_errors = subject.verifier_readiness_errors(
+            report, root=self.root, artifact_path=report_path, readiness=readiness
+        )
+        self.assertIn(
+            "wave 1: '0' is a bare exit code", "; ".join(signer_errors)
+        )
+        ready_path = self.root / "before-verifier.json"
+        ready_path.write_text(json.dumps(readiness), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "wave 1: '0' is a bare exit code"):
+            launch_preconditions.assert_verifier_readiness(
+                {
+                    "protected_dispatch": {
+                        "root": str(self.root),
+                        "expected_base": head,
+                        "source_paths": [guide_path, report_path],
+                        "instruction": f"/impl-verify {guide_path} {report_path}",
+                    },
+                    "before_verifier": str(ready_path),
+                }
+            )
+
+
+class ImplementationReadinessReaderParityTests(unittest.TestCase):
+    def test_preflight_names_the_resume_report_readers(self) -> None:
+        from tools import round_close
+
+        resume = "\n".join(
+            (
+                inspect.getsource(round_close.resume_machine),
+                inspect.getsource(round_close._guide_links),
+            )
+        )
+        readiness = inspect.getsource(subject.implementation_readiness_errors)
+        resume_readers = {
+            "_resume_package_tuple",
+            "attempt_measurement_corrections",
+            "effective_attempted_cards",
+        }
+
+        def calls(source: str) -> set[str]:
+            tree = ast.parse(source)
+            return {
+                node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Call)
+                and isinstance(node.func, (ast.Attribute, ast.Name))
+            }
+
+        for reader in resume_readers:
+            with self.subTest(reader=reader):
+                self.assertIn(reader, calls(resume))
+                self.assertIn(reader, calls(readiness))
+        readiness_calls = calls(readiness)
+        self.assertTrue({"chain_head_errors", "wave_gate_status_errors"} <= readiness_calls)
 
 class DirectAdmissionEnvelopePreflightTests(unittest.TestCase):
     """A real authored shape passed preflight but failed the staged binding reader."""

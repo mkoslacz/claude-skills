@@ -14,6 +14,11 @@ from tests.test_runtime_execution_contract import (
     guide_plan_baseline_failures,
     load_fixture,
 )
+from tools.report_preflight import (
+    WaveGateFieldError,
+    published_wave_gate_field,
+    wave_gate_record_defects,
+)
 from tools.worker_terminal_record import (
     SCHEMA,
     CommittedReport,
@@ -1108,98 +1113,6 @@ class WaveGateIsDocumentedTests(unittest.TestCase):
         self.assertIn("its own command, never chained", self.collapsed())
 
 
-# --- IV-08: a wave with no recorded gate exit status is refused ----------------------
-#
-# `…-20260904-0305.md#IV-08`: the round that shipped the wave gate produced zero canonical
-# receipts, and no wave section of its round record carried the gate's exit status. A
-# missing worker *record* was refused by the CLI by name; a missing *status* in the round
-# record was refused by nothing, so the enforcement stayed prose. The reader below is that
-# refusal.
-#
-# It reads the field label out of the published `start-impl/SKILL.md` template rather than
-# from a literal here, so renaming the field in the skill moves this reader's subject with
-# it — `test_renaming_the_published_field_moves_the_readers_subject` is the executed
-# demonstration, not a claim.
-SUMMARY_FIELD = re.compile(r"^- \*\*([^*]+):\*\*", re.MULTILINE)
-# Entries are separated by `;`, so a `blocked` reason carries no semicolon of its own.
-WAVE_GATE_ENTRY = re.compile(r"wave\s+(\d+)\s*:\s*([^;]*)")
-GATE_EXIT_CODE = re.compile(r"\d+")
-# F-69: a bare exit code is byte-for-byte what round 15's launcher notification produced
-# with a 0-byte log and no marker on disk \u2014 the same text a real gate-measured `wave 1: 0`
-# would also carry. The two are indistinguishable from the recorded string alone, so the
-# recorded string must carry the completion evidence itself: the exit code plus a
-# parenthetical naming the marker/log (or job wait-status) check that observed it.
-GATE_EXIT_WITH_EVIDENCE = re.compile(r"\d+\s*\([^)]*(?:marker|log|wait status)[^)]*\)")
-GATE_BLOCKED = re.compile(r"blocked\s*(?:\u2014|--)?\s*(.*)", re.DOTALL)
-
-
-class WaveGateFieldError(Exception):
-    """`start-impl/SKILL.md` does not publish exactly one wave-gate report field."""
-
-
-def published_wave_gate_field(skill_text: str) -> str:
-    """The `## Summary` label the skill publishes for the wave gate's per-wave status."""
-    labels = [
-        match.group(1)
-        for match in SUMMARY_FIELD.finditer(skill_text)
-        if "wave gate" in match.group(1).lower()
-    ]
-    if len(labels) != 1:
-        raise WaveGateFieldError(
-            f"start-impl/SKILL.md publishes {len(labels)} wave-gate report fields; "
-            "the reader's subject is the one field the template names"
-        )
-    return labels[0]
-
-
-def wave_gate_record_defects(report: str, waves: int, field: str) -> list[str]:
-    """One refusal per guide execution wave the round record does not admissibly cover.
-
-    Missing and malformed are the protocol's own classes: an absent entry is missing the
-    way a missing worker record is, a `blocked` with no reason is malformed, and anything
-    that is neither the gate's own exit code with completion evidence nor that blocked
-    form is malformed too — which is what rejects a chained invocation's status recorded
-    as the wave's own. A *bare* exit code is its own malformed class (F-69): it is
-    byte-for-byte what a backgrounded launch's own return or a harness completion
-    notification would also read, so the recorded string must carry the completion
-    evidence itself before a status may be admitted.
-    """
-    prefix = f"- **{field}:**"
-    line = ""
-    for candidate in report.splitlines():
-        stripped = candidate.strip()
-        if stripped.startswith(prefix):
-            line = stripped[len(prefix) :]
-            break
-    recorded = {
-        int(number): status.strip() for number, status in WAVE_GATE_ENTRY.findall(line)
-    }
-    defects: list[str] = []
-    for wave in range(1, waves + 1):
-        status = recorded.get(wave)
-        if status is None:
-            defects.append(
-                f"wave {wave}: the round record carries no wave gate exit status"
-            )
-        elif GATE_EXIT_WITH_EVIDENCE.fullmatch(status):
-            continue
-        elif GATE_EXIT_CODE.fullmatch(status):
-            defects.append(
-                f"wave {wave}: {status!r} is a bare exit code with no completion "
-                "evidence — indistinguishable from a backgrounded launch's own return "
-                "or a harness completion notification nobody observed"
-            )
-        elif (blocked := GATE_BLOCKED.fullmatch(status)) is not None:
-            if not blocked.group(1).strip():
-                defects.append(f"wave {wave}: `blocked` carries no exact reason")
-        else:
-            defects.append(
-                f"wave {wave}: {status!r} is neither the gate's own exit code with "
-                "completion evidence nor a `blocked` absence carrying an exact reason"
-            )
-    return defects
-
-
 class WaveGateRecordTests(unittest.TestCase):
     """A wave with no recorded gate exit status is refused, as a missing record is."""
 
@@ -1356,7 +1269,7 @@ class WaveGateRecordTests(unittest.TestCase):
             "is **missing** in exactly the sense a missing worker record is", protocol
         )
         self.assertIn("blocked \u2014 {exact reason}", protocol)
-        self.assertIn("carrying no reason is refused as malformed", protocol)
+        self.assertIn("one with no reason is malformed", protocol)
 
     def test_a_template_publishing_no_wave_gate_field_is_a_reader_defect(self) -> None:
         skill = START_IMPL.read_text(encoding="utf-8")
