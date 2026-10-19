@@ -3042,6 +3042,7 @@ class _ClosingOutcomeReplay:
         )
         self.used_owners: set[str] = set()
         self.consumed: set[str] = set()
+        self.scoped_emitted: set[str] = set()
         self.done: list[str] = []
         self.recoveries: list[dict[str, Any]] = []
         self.previous_commit: str | None = None
@@ -3069,6 +3070,19 @@ class _ClosingOutcomeReplay:
                 raise RoundCloseError(
                     f"resume/outcome: committed recovery omitted from explicit replay: {path}"
                 )
+        current_head = machine.pointers.verification_chain_head
+        if current_head is not None:
+            target_sources = {
+                ref.rpartition("#")[0] for ref in machine.terminal_target_lineage
+            }
+            for path, text in _committed_scoped_outcomes(
+                self.root, current_head
+            ).items():
+                source = canonical_ref(_unquoted(_field(text, "Source report")) or "")
+                if source in target_sources and canonical_ref(path) not in self.named:
+                    raise RoundCloseError(
+                        f"resume/outcome: committed scoped report omitted from explicit replay: {path}"
+                    )
 
         def flush() -> None:
             if group:
@@ -3084,8 +3098,13 @@ class _ClosingOutcomeReplay:
 
         while self.pending:
             physical, text = _committed_text(self.root, self.pending[0])
-            closing = _unquoted(_package_field(text, "Closing report"))
-            if canonical_ref(closing or "") != machine.pointers.verification_chain_head:
+            mode = _unquoted(_package_field(text, "Mode"))
+            head_field = (
+                _package_field(text, "Verification report")
+                if mode == "scoped"
+                else _package_field(text, "Closing report")
+            )
+            if canonical_ref(_unquoted(head_field) or "") != machine.pointers.verification_chain_head:
                 break
             if before_commit is not None:
                 added = _adding_commit(
@@ -3112,6 +3131,16 @@ class _ClosingOutcomeReplay:
                     root=self.root,
                     machine=machine,
                     path=path,
+                    observation_commit=observation_commit,
+                    history=self,
+                )
+            elif mode == "scoped":
+                flush()
+                _replay_scoped_outcome(
+                    root=self.root,
+                    machine=machine,
+                    path=path,
+                    current_cycle_cost=current_cycle_cost,
                     observation_commit=observation_commit,
                     history=self,
                 )
@@ -3215,6 +3244,255 @@ def _replay_not_read_recovery(
     )
 
 
+def _replay_scoped_outcome(
+    *,
+    root: Path,
+    machine: Any,
+    path: str,
+    current_cycle_cost: int,
+    observation_commit: str | None,
+    history: _ClosingOutcomeReplay,
+) -> None:
+    """Replay one scoped measurement at its accepted verification boundary."""
+    contract = _phase_contract()
+    guard = report_preflight._guard()
+    physical, text = _committed_text(root, path)
+    head = git(root, "resume/head", "rev-parse", "HEAD")
+    added = _adding_commit(root, head, physical)
+    if history.previous_commit is not None:
+        _require_history_order(
+            root,
+            history.previous_commit,
+            added,
+            where="scoped outcome publication",
+            strict=True,
+        )
+    verification_report = machine.pointers.verification_chain_head
+    if verification_report is None:
+        raise RoundCloseError("resume/outcome: scoped report has no accepted verification")
+    verification_commit = _adding_commit(root, head, verification_report)
+    fields = {
+        key: _unquoted(_package_field(text, key))
+        for key in ("Source report", "Mode", "Verification report", "Guide")
+    }
+    closing_field = _package_field(text, "Closing report")
+    commit_value = _package_field(text, "Commit") or ""
+    commits = re.findall(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])", commit_value)
+    if (
+        fields["Mode"] != "scoped"
+        or not fields["Source report"]
+        or canonical_ref(fields["Verification report"] or "")
+        != canonical_ref(verification_report)
+        or closing_field is None
+        or _unquoted(closing_field) != "none — scoped"
+        or canonical_ref(fields["Guide"] or "")
+        != canonical_ref(machine.pointers.current_guide)
+        or len(commits) != 1
+    ):
+        raise RoundCloseError("resume/outcome: scoped source, head, mode or commit differ")
+    measurement_commit = commits[0]
+    if git(root, "resume/scoped-measurement", "rev-parse", "--verify", f"{measurement_commit}^{{commit}}") != measurement_commit:
+        raise RoundCloseError("resume/outcome: scoped measurement commit is unavailable")
+    _require_history_order(
+        root,
+        verification_commit,
+        measurement_commit,
+        where="scoped verification/measurement",
+    )
+    _require_history_order(
+        root, measurement_commit, added, where="scoped measurement/publication", strict=True
+    )
+    source_report = canonical_ref(fields["Source report"])
+    _, source_text = _committed_text(root, source_report)
+    source_artifact, _ = guard._artifact_from_text(source_report, source_text)
+    source_ids = {
+        cells[0]
+        for line in guard._finding_sections(report_preflight._visible(source_text))
+        if (cells := guard._cells(line))
+    }
+    raw_refs = BACKTICKED.findall(_package_field(text, "Scoped findings") or "")
+    finding_refs = frozenset(canonical_ref(ref) for ref in raw_refs)
+    if (
+        not finding_refs
+        or len(finding_refs) != len(raw_refs)
+        or any(
+            ref.rpartition("#")[0] != source_report
+            or ref.rpartition("#")[2] not in source_ids
+            for ref in finding_refs
+        )
+        or source_artifact.errors
+    ):
+        raise RoundCloseError("resume/outcome: scoped findings differ from their source report")
+    guide_path, guide_text = _committed_text(root, machine.pointers.current_guide)
+    guide_artifact, _ = guard._artifact_from_text(guide_path, guide_text)
+    verification_path, verification_text = _committed_text(root, verification_report)
+    verification_artifact, _ = guard._artifact_from_text(
+        verification_path, verification_text
+    )
+    card_sources = {
+        card.key: frozenset(map(canonical_ref, card.sources))
+        for card in guide_artifact.cards
+    }
+    verification_rows = {
+        card: contract.CardOutcome(outcome)
+        for card, outcome in verification_artifact.verifications.items()
+    }
+    if (
+        guide_artifact.errors
+        or verification_artifact.errors
+        or not card_sources
+        or set(card_sources) != set(machine.target_cards)
+        or set(verification_rows) != set(machine.target_cards)
+    ):
+        raise RoundCloseError("resume/outcome: scoped card evidence is incomplete")
+    card_evidence = _package_field(text, "Scoped card evidence") or ""
+    if not card_evidence:
+        raise RoundCloseError("resume/outcome: scoped card evidence is missing")
+    from tools import round_evidence
+
+    card_sections = round_evidence.card_sections(guide_text)
+    for ref in finding_refs:
+        covering = [card for card, refs in card_sources.items() if ref in refs]
+        if not covering:
+            raise RoundCloseError(f"resume/outcome: scoped finding has no covering card: {ref}")
+        if ref not in card_evidence:
+            raise RoundCloseError(f"resume/outcome: scoped card evidence omits {ref}")
+        for card in covering:
+            position = card_evidence.find(card)
+            next_positions = [
+                card_evidence.find(other, position + len(card))
+                for other in covering
+                if other != card and card_evidence.find(other, position + len(card)) >= 0
+            ]
+            evidence_end = min(next_positions, default=len(card_evidence))
+            card_claim = card_evidence[position:evidence_end]
+            declared_paths = round_evidence.card_scope_paths(
+                card_sections.get(card.rpartition("#")[2], "")
+            )
+            if (
+                verification_rows.get(card) is not contract.CardOutcome.VERIFIED
+                or "verified" not in card_claim.casefold()
+                or any(declared not in card_evidence for declared in declared_paths)
+            ):
+                raise RoundCloseError(
+                    f"resume/outcome: scoped card evidence does not prove {card} verified in declared scope"
+                )
+    _, _, measurement_rows = _register_rows(
+        report_preflight._section(report_preflight._visible(text), "## Measurements"),
+        "| Finding |",
+        step="resume/scoped-measurements",
+    )
+    measured: dict[str, str] = {}
+    for _, row in measurement_rows:
+        if (
+            len(row) < 6
+            or not all(row[:6])
+            or row[1].strip("* `") not in {"achieved", "A", "B", "C", "not read"}
+        ):
+            raise RoundCloseError("resume/outcome: incomplete or unsupported scoped measurement")
+        ref = canonical_ref(row[0].strip("`"))
+        if ref in measured:
+            raise RoundCloseError("resume/outcome: duplicate scoped measurement")
+        measured[ref] = row[1].strip("* `")
+    if set(measured) != set(finding_refs):
+        raise RoundCloseError("resume/outcome: scoped measurements must cover exactly scoped findings")
+    artifact, _ = guard._artifact_from_text(physical, text)
+    if artifact.errors or any(not re.fullmatch(r"EFF-\d+", finding) for finding in artifact.findings):
+        raise RoundCloseError("resume/outcome: scoped findings section is invalid")
+    outstanding = {ref for ref, result in measured.items() if result != "achieved"}
+    emitted = tuple(f"{physical}#{finding}" for finding in artifact.findings)
+    if emitted and observation_commit is not None:
+        _require_history_order(
+            root,
+            added,
+            observation_commit,
+            where="scoped outcome observation",
+            strict=True,
+        )
+    carried: set[str] = set()
+    if emitted:
+        _, _, effect_rows = _register_rows(
+            report_preflight._section(report_preflight._visible(text), "## Findings"),
+            "| ID |",
+            step="resume/scoped-effects",
+        )
+        found: set[str] = set()
+        for _, row in effect_rows:
+            refs = (
+                {canonical_ref(ref) for ref in BACKTICKED.findall(row[3])}
+                if len(row) >= 7
+                else set()
+            )
+            if (
+                len(row) < 7
+                or not all(row[:7])
+                or row[0] not in artifact.findings
+                or row[0] in found
+                or not refs
+                or not refs <= outstanding
+                or refs & carried
+                or any(measured[ref] != row[1].strip("* `") for ref in refs)
+            ):
+                raise RoundCloseError("resume/outcome: scoped EFF mapping differs from measurements")
+            found.add(row[0])
+            carried.update(refs)
+        if found != set(artifact.findings):
+            raise RoundCloseError("resume/outcome: scoped EFF mapping is incomplete")
+    if carried != outstanding or not set(emitted) <= history.typed.keys():
+        raise RoundCloseError("resume/outcome: scoped EFF accounting is missing")
+    if any(history.typed[ref].current_cycle_cost != current_cycle_cost for ref in emitted):
+        raise RoundCloseError("resume/outcome: scoped EFF cycle cost differs")
+    payload, errors = report_preflight.admission_payload(text)
+    if (
+        payload is None
+        or errors
+        or validate_record_bytes(
+            payload,
+            root=root,
+            committed=CommittedReport(path=physical, data=text.encode()),
+        )
+    ):
+        raise RoundCloseError("resume/outcome: protected independent admission is missing or invalid")
+    _, verification = _committed_text(root, verification_report)
+    verification_payload, verification_errors = report_preflight.admission_payload(
+        verification
+    )
+    if verification_payload is None or verification_errors:
+        raise RoundCloseError("resume/outcome: scoped verification admission is missing")
+    used_owners = history.used_owners | set(
+        report_preflight.launch_identities(verification_payload).values()
+    )
+    identities = report_preflight.launch_identities(payload)
+    if report_preflight.unfresh_launch_identities(identities, used_owners):
+        raise RoundCloseError("resume/outcome: outcome needs a fresh independent owner")
+    try:
+        admission = machine.begin_scoped_outcome(
+            source_report=source_report,
+            verification_report=canonical_ref(verification_report),
+            measurement_commit=measurement_commit,
+            outcome_report=canonical_ref(physical),
+            finding_refs=finding_refs,
+            card_sources=card_sources,
+        )
+        machine.finish_scoped_outcome(
+            admission=admission,
+            measured_refs=frozenset(measured),
+            achieved_refs=frozenset(
+                ref for ref, result in measured.items() if result == "achieved"
+            ),
+            emitted_effect_refs=emitted,
+            entering_ref_accounting=tuple(history.typed[ref] for ref in emitted),
+        )
+    except contract.ContractViolation as error:
+        raise RoundCloseError(f"resume/scoped outcome: {error}") from error
+    history.used_owners.update(identities.values())
+    history.previous_commit = added
+    history.done.append(physical)
+    history.consumed.update(emitted)
+    history.scoped_emitted.update(emitted)
+    history.evidence_paths = sorted(set(history.evidence_paths) | {physical})
+
+
 def replay_closing_outcomes(
     *,
     root: Path,
@@ -3295,7 +3573,29 @@ def _replay_outcome_group(
             )
         previous_commit = added
         history.previous_commit = added
-        source = machine.begin_next_outcome(machine.pointers.verification_chain_head)
+        next_source = (
+            machine.outcomes.root_pending[0]
+            if machine.outcomes.root_pending
+            else machine.outcomes.effect_pending[0].source_report
+        )
+        scoped_results = [
+            result
+            for result in machine.scoped_outcomes
+            if any(
+                ref.rpartition("#")[0] == next_source
+                for ref in result.measured_refs & result.achieved_refs
+            )
+        ]
+        scope_changes = scoped_scope_changes(
+            root,
+            machine.pointers.current_guide,
+            [result.admission for result in scoped_results],
+            machine.pointers.verification_chain_head,
+        )
+        source = machine.begin_next_outcome(
+            machine.pointers.verification_chain_head,
+            scope_changes=scope_changes,
+        )
         artifact, _ = guard._artifact_from_text(physical, text)
         fields = {
             key: _unquoted(_package_field(text, key))
@@ -3335,15 +3635,89 @@ def _replay_outcome_group(
             if ref in measured:
                 raise RoundCloseError("resume/outcome: duplicate measured finding")
             measured[ref] = row[1].strip("* `")
-        required = {
-            ref
-            for ref in machine.terminal_target_lineage
-            if ref.rpartition("#")[0] == source
-        }
+        scope = machine.current_closing_scope
+        required = (
+            set(scope.fresh_refs)
+            if scope is not None
+            else {
+                ref
+                for ref in machine.terminal_target_lineage
+                if ref.rpartition("#")[0] == source
+            }
+        )
         if set(measured) != required:
             raise RoundCloseError(
                 "resume/outcome: measurements must cover exactly the source findings"
+                if scope is None
+                else "resume/outcome: closing outcome must measure exactly the scope's fresh refs"
             )
+        if scope is not None:
+            reused_header = (
+                "| Finding | Scoped report | Named measured commit | "
+                "Covering cards and declared scope | Scope-change evidence |"
+            )
+            visible = report_preflight._visible(text)
+            reused_heading = "## Reused scoped achievements (closing only)"
+            if scope.reused:
+                _, _, reused_rows = _register_rows(
+                    report_preflight._section(visible, reused_heading),
+                    reused_header,
+                    step="resume/outcome-reused-scoped",
+                )
+            else:
+                section = report_preflight._section(visible, reused_heading)
+                if any(line.startswith(reused_header) for line in section):
+                    _, _, reused_rows = _register_rows(
+                        section,
+                        reused_header,
+                        step="resume/outcome-reused-scoped",
+                    )
+                else:
+                    reused_rows = []
+            seen_reused: set[str] = set()
+            expected_reused = {row.finding_ref: row for row in scope.reused}
+            _, guide_text = _committed_text(root, machine.pointers.current_guide)
+            from tools import round_evidence
+
+            scope_sections = round_evidence.card_sections(guide_text)
+            for _, row in reused_rows:
+                if len(row) != 5 or not all(row):
+                    raise RoundCloseError(
+                        "resume/outcome: incomplete reused scoped achievement"
+                    )
+                ref = canonical_ref(row[0].strip("`"))
+                expected_reuse = expected_reused.get(ref)
+                if expected_reuse is None or ref in seen_reused:
+                    raise RoundCloseError(
+                        "resume/outcome: reused scoped achievements differ from the scope's reused refs"
+                    )
+                report_refs = BACKTICKED.findall(row[1])
+                commit_refs = BACKTICKED.findall(row[2])
+                evidence_refs = set(BACKTICKED.findall(row[3]))
+                card_refs = {
+                    value for value in evidence_refs if re.search(r"#IMPL-\d+", value)
+                }
+                if (
+                    report_refs != [expected_reuse.outcome_report]
+                    or commit_refs != [expected_reuse.measurement_commit]
+                    or card_refs != set(expected_reuse.cards)
+                    or any(
+                        declared
+                        not in row[3]
+                        for card in expected_reuse.cards
+                        for declared in round_evidence.card_scope_paths(
+                            scope_sections.get(card.rpartition("#")[2], "")
+                        )
+                    )
+                ):
+                    raise RoundCloseError(
+                        "resume/outcome: reused scoped evidence differs from its admitted report"
+                    )
+                seen_reused.add(ref)
+            if seen_reused != set(expected_reused):
+                raise RoundCloseError(
+                    "resume/outcome: reused scoped achievements must equal the scope's reused refs"
+                )
         outstanding = {
             ref
             for ref, classification in measured.items()
@@ -3435,6 +3809,88 @@ def _committed_closing_outcomes(root: Path, closing_head: str) -> dict[str, str]
         and canonical_ref(_unquoted(_field(text, "Closing report")) or "")
         == closing_head
     }
+
+
+def _committed_scoped_outcomes(root: Path, verification: str) -> dict[str, str]:
+    """Scoped outcomes admitted by one exact verification report."""
+    return {
+        path: text
+        for path, text in _head_texts(root, OUTCOME_REPORT_PATTERNS).items()
+        if _unquoted(_field(text, "Mode")) == "scoped"
+        and canonical_ref(_unquoted(_field(text, "Verification report")) or "")
+        == canonical_ref(verification)
+    }
+
+
+def scoped_scope_changes(
+    root: Path, guide: str, admissions: Sequence[Any], closing_head: str
+) -> tuple[Any, ...]:
+    """Derive scoped-card changes from each measurement to the closing verification."""
+    root = root.resolve()
+    contract = _phase_contract()
+    guide_path, guide_text = _committed_text(root, guide)
+    closing_path, _ = _committed_text(root, closing_head)
+    head = git(root, "resume/scoped-scope-head", "rev-parse", "HEAD")
+    closing_commit = _adding_commit(root, head, closing_path)
+    from tools import round_evidence
+
+    sections = round_evidence.card_sections(guide_text)
+    rows: list[Any] = []
+    for admission in admissions:
+        measured_commit = admission.measurement_commit
+        _require_history_order(
+            root,
+            measured_commit,
+            closing_commit,
+            where="scoped measurement/closing verification",
+        )
+        changed = set(
+            run_step(
+                "resume/scoped-scope-diff",
+                [
+                    "git",
+                    "-C",
+                    str(root),
+                    "diff",
+                    "--name-only",
+                    "-z",
+                    "--no-renames",
+                    measured_commit,
+                    closing_commit,
+                ],
+            ).split("\0")
+        ) - {""}
+        covered_cards = {
+            card
+            for card, refs in admission.card_sources
+            if refs & admission.finding_refs
+        }
+        if not covered_cards:
+            raise RoundCloseError(
+                f"resume/outcome: scoped report has no covering cards: {admission.outcome_report}"
+            )
+        changed_cards = set()
+        for card in covered_cards:
+            card_id = card.rpartition("#")[2]
+            declared_paths = round_evidence.card_scope_paths(
+                sections.get(card_id, "")
+            )
+            if any(
+                path == declared
+                or (declared.endswith("/") and path.startswith(declared))
+                for path in changed
+                for declared in declared_paths
+            ):
+                changed_cards.add(card)
+        rows.append(
+            contract.ScopedScopeChange(
+                outcome_report=admission.outcome_report,
+                measurement_commit=measured_commit,
+                closing_verification_report=closing_path,
+                changed_declared_scope=frozenset(changed_cards),
+            )
+        )
+    return tuple(rows)
 
 
 def closing_outcome_owner_errors(
@@ -3735,9 +4191,15 @@ def _decision_closures(
 
 
 def _entering_accounting(
-    contract: Any, root: Path, refs: frozenset[str], number: int
+    contract: Any,
+    root: Path,
+    refs: frozenset[str],
+    number: int,
+    *,
+    scoped_emitted: frozenset[str] = frozenset(),
+    scoped_accounting: Mapping[str, Any] | None = None,
 ) -> tuple[Any, ...]:
-    """New IV subjects and cycle-local cost come from their immutable finding rows."""
+    """New IV/EFF subjects and cycle-local cost come from immutable finding rows."""
     guard = report_preflight._guard()
     result = []
     for ref in sorted(refs):
@@ -3749,6 +4211,27 @@ def _entering_accounting(
             if (cells := guard._cells(line)) and cells[0] == identifier
         ]
         if len(matches) != 1 or not identifier.startswith("IV-"):
+            if identifier.startswith("EFF-") and ref in scoped_emitted:
+                if _unquoted(_package_field(text, "Mode")) != "scoped":
+                    raise RoundCloseError(
+                        f"resume: entering subject needs scoped EFF evidence: {ref}"
+                    )
+                entry = (scoped_accounting or {}).get(ref)
+                if entry is None or entry.current_cycle_cost != number:
+                    raise RoundCloseError(
+                        f"resume: entering subject needs scoped EFF accounting: {ref}"
+                    )
+                effect_rows = [
+                    cells
+                    for line in guard._finding_sections(report_preflight._visible(text))
+                    if (cells := guard._cells(line)) and cells[0] == identifier
+                ]
+                if len(effect_rows) != 1 or " | ".join(effect_rows[0][1:]) != entry.subject:
+                    raise RoundCloseError(
+                        f"resume: scoped EFF subject differs from accounting: {ref}"
+                    )
+                result.append(entry)
+                continue
             raise RoundCloseError(
                 f"resume: entering subject needs explicit IV finding evidence: {ref}"
             )
@@ -4986,7 +5469,16 @@ def resume_machine(
     decided = _decisions_by_identity(analysis)
     historical_opened = opened
     snapshot_history = None
-    if outcomes or any(segment.source_outcome is not None for segment in segments):
+    has_scoped_history = any(
+        _committed_scoped_outcomes(root, report)
+        for segment in segments
+        for report, _, _, _, _ in segment.links
+    )
+    if (
+        outcomes
+        or has_scoped_history
+        or any(segment.source_outcome is not None for segment in segments)
+    ):
         _require_committed_lifecycle_corpus(root, boundary="resume: closing history")
         committed_rows = rows if _prospective_observation is None else rows[:-1]
         snapshot_history = _historical_outcome_snapshots(root, ledger, committed_rows)
@@ -5144,6 +5636,7 @@ def resume_machine(
             ):
                 continue
             refuse_after_stop(f"O({observation['iteration']})")
+            next_observation_commit = None
             if snapshot_history is not None:
                 next_observation_commit = snapshot_history[
                     observation.get("original_iteration", observation["iteration"])
@@ -5155,7 +5648,7 @@ def resume_machine(
                 } and not (
                     machine.phase is contract.Phase.VERIFY_CLEAN
                     and machine.pointers.target_open_refs & machine.target_findings
-                ):
+                ) and not any("#EFF-" in ref for ref in observation["entered"]):
                     outcome_history.replay(
                         machine,
                         current_cycle_cost=number - baseline,
@@ -5163,6 +5656,34 @@ def resume_machine(
                         before_commit=next_observation_commit,
                     )
                 observation_commit = next_observation_commit
+            verification_head = machine.pointers.verification_chain_head
+            target_sources = {
+                ref.rpartition("#")[0] for ref in machine.terminal_target_lineage
+            }
+            scoped_paths = (
+                {
+                    canonical_ref(path)
+                    for path, text in _committed_scoped_outcomes(
+                        root, verification_head
+                    ).items()
+                    if canonical_ref(
+                        _unquoted(_field(text, "Source report")) or ""
+                    )
+                    in target_sources
+                }
+                if verification_head is not None
+                else set()
+            )
+            if next_observation_commit is not None and any(
+                "#EFF-" in ref and canonical_ref(ref.rpartition("#")[0]) in scoped_paths
+                for ref in observation["entered"]
+            ):
+                outcome_history.replay(
+                    machine,
+                    current_cycle_cost=number - baseline,
+                    observation_commit=next_observation_commit,
+                    before_commit=next_observation_commit,
+                )
             snapshot = contract.IterationSnapshot.derive(
                 iteration=observation["iteration"],
                 previous_open=machine.pointers.global_open_set,
@@ -5200,7 +5721,12 @@ def resume_machine(
             handover = machine.record_iteration(
                 snapshot,
                 entering_ref_accounting=_entering_accounting(
-                    contract, root, snapshot.entered, number
+                    contract,
+                    root,
+                    snapshot.entered,
+                    number,
+                    scoped_emitted=frozenset(outcome_history.scoped_emitted),
+                    scoped_accounting=outcome_history.typed,
                 ),
                 repair_cards=_admitted_repair_selection(machine),
                 decision_closures=_decision_closures(
