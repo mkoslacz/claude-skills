@@ -24,6 +24,7 @@ Steps 1–2 resolve each class's route, authority, and capability. `evidence-onl
 | planning | `standard/promoted`, `final`; `high` for architecture/security/lifecycle redesign. |
 | implementation | card route, `advisory`; economy only for bounded mechanics; verification closes. |
 | mechanical evidence gathering | `economy`, `evidence-only`; preserve exact input/command/output/exit; [report drafting](#implementation-report-authorship). |
+| research and drafting | `standard/default`, `advisory`; read-only research, code mapping and drafts whose every claim the orchestrator or a judgment owner re-verifies; it never signs, verifies, measures an outcome, plans a guide or owns a gate. |
 | semantic review | `standard/promoted`, `final`, domain-capable; seeded-defect miss requires fresh stronger review, or at the runtime's top rung an operator gate carrying the miss. |
 | independent verification | `max(standard/promoted, strongest judged rung)`, `final`, never economy. |
 | outcome measurement | `max(standard/promoted, strongest measured verification rung)`, `final`, never economy. |
@@ -853,7 +854,8 @@ Rules:
   performs **before launch** via `tools/launch_preconditions.py rung`. Read the agent's class off
   `## Task-class routing policy` and resolve that row: a read-only enumeration or
   evidence-gathering agent is `mechanical evidence gathering`, so it resolves to `economy`,
-  `evidence-only`. The rule keys on the task class and never on whether the agent mutates
+  `evidence-only`; a read-only research, mapping or drafting helper is `research and drafting`,
+  so it resolves to `standard/default`, `advisory` with every claim re-verified. The rule keys on the task class and never on whether the agent mutates
   anything — a cardless agent whose class is `independent verification` or `outcome measurement`
   resolves above `economy` under those rows' standing "never economy" even though it writes
   nothing, and a cardless agent of any other class resolves from its own row rather than falling

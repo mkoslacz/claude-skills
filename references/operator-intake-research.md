@@ -30,6 +30,8 @@ sidecar, draft ledger, receipt, registry, or other lifecycle state. If the gate 
 later cleared in the same intake, persist the cleared decision with the rest of the
 research in the one ordinary operator-findings report.
 
+A research, mapping or drafting helper resolves `tools/launch_preconditions.py rung --task-class "research and drafting"` before launch; this names its task class and no model.
+
 ## Preserve the operator brief
 
 1. Preserve each top-level bullet or independently stated requirement losslessly in

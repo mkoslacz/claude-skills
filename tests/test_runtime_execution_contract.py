@@ -74,6 +74,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from unittest.mock import patch
 from typing import Any, NamedTuple, cast
 
 from markdown_it import MarkdownIt
@@ -4353,6 +4354,7 @@ TASK_CLASSES = (
     "planning",
     "implementation",
     "mechanical evidence gathering",
+    "research and drafting",
     "semantic review",
     "independent verification",
     "outcome measurement",
@@ -4409,6 +4411,15 @@ def task_class_policy_defects(text: str) -> list[str]:
         "planning": ("`standard/promoted`", "`final`", "`high`"),
         "implementation": ("card route", "`advisory`", "verification closes"),
         "mechanical evidence gathering": ("`economy`", "`evidence-only`"),
+        "research and drafting": (
+            "`standard/default`",
+            "`advisory`",
+            "every claim the orchestrator or a judgment owner re-verifies",
+            "never signs",
+            "measures an outcome",
+            "plans a guide",
+            "owns a gate",
+        ),
         "semantic review": (
             "`standard/promoted`",
             "`final`",
@@ -4919,6 +4930,113 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_policy_names_each_task_class_exactly_once(self) -> None:
         self.assertEqual(task_class_policy_defects(self.reference()), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_research_and_drafting_resolves_advisory_on_both_runtimes(self) -> None:
+        from tests.claude_model_fixture import write_cache
+        from tests.test_launch_preconditions import model_catalogue_fixture
+        from tools import launch_preconditions
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            claude_cache = write_cache(
+                root / ".claude/cache/model-catalog/fixture.json"
+            )
+            codex_cache = root / "codex-catalogue.json"
+            codex_cache.write_text(
+                json.dumps(
+                    {
+                        "status": "ready",
+                        "version": "codex-cli 0.157.1",
+                        "catalogue": model_catalogue_fixture(),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch("tools.claude_models.Path.home", return_value=root):
+                for runtime, catalogue, expected in (
+                    (
+                        "claude-code",
+                        claude_cache,
+                        ("claude-sonnet-5-5", "high"),
+                    ),
+                    ("codex", codex_cache, ("gpt-6-luna", "max")),
+                ):
+                    def resolve(task_class: str) -> dict[str, Any]:
+                        out, err = io.StringIO(), io.StringIO()
+                        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(
+                            err
+                        ):
+                            status = launch_preconditions.main(
+                                [
+                                    "rung",
+                                    "--task-class",
+                                    task_class,
+                                    "--runtime",
+                                    runtime,
+                                    "--selectors",
+                                    "model,effort",
+                                    "--catalogue",
+                                    str(catalogue),
+                                ]
+                                )
+                        self.assertEqual((status, err.getvalue()), (0, ""))
+                        return json.loads(out.getvalue())
+
+                    with self.subTest(runtime=runtime):
+                        route = resolve("research and drafting")
+                        self.assertEqual(
+                            (
+                                route["task_class"],
+                                route["tier"],
+                                route["profile"],
+                                route["authority"],
+                                route["resolved"]["model"],
+                                route["resolved"]["effort"],
+                            ),
+                            (
+                                "research and drafting",
+                                "standard",
+                                "default",
+                                "advisory",
+                                *expected,
+                            ),
+                        )
+                        semantic = resolve("semantic review")
+                        semantic_pair = (
+                            ("claude-opus-5-5", "xhigh")
+                            if runtime == "claude-code"
+                            else ("gpt-6.1-sol", "ultra")
+                        )
+                        semantic_route = (
+                            ("standard", "promoted")
+                            if runtime == "claude-code"
+                            else ("high", "default")
+                        )
+                        self.assertEqual(
+                            (
+                                semantic["tier"],
+                                semantic["profile"],
+                                semantic["authority"],
+                                semantic["resolved"]["model"],
+                                semantic["resolved"]["effort"],
+                            ),
+                            (*semantic_route, "final", *semantic_pair),
+                        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_task_class_census_rejects_an_omitted_research_row(self) -> None:
+        reference = self.reference()
+        row = next(
+            line
+            for line in reference.splitlines()
+            if line.startswith("| research and drafting |")
+        )
+        self.assertEqual(task_class_policy_defects(reference), [])
+        self.assertIn(
+            "task-class rows are not the exact ordered class set",
+            task_class_policy_defects(reference.replace(row + "\n", "", 1)),
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_protected_work_starts_promoted_and_preserves_stronger_rungs(self) -> None:
