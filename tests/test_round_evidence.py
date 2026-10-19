@@ -3717,6 +3717,143 @@ class RoundEvidenceTests(unittest.TestCase):
             "--runtime, --orchestrator-runtime, --native", captured.getvalue()
         )
 
+    def _count_git_processes(
+        self, action: Callable[[], Any]
+    ) -> tuple[list[list[str]], Any]:
+        commands: list[list[str]] = []
+        original = subprocess.Popen
+
+        class CountingPopen(original):  # type: ignore[misc, valid-type]
+            def __init__(self, args: Any, *values: Any, **options: Any) -> None:
+                if isinstance(args, (list, tuple)) and args and args[0] == "git":
+                    commands.append(list(args))
+                super().__init__(args, *values, **options)
+
+        with patch("subprocess.Popen", CountingPopen):
+            result = action()
+        return commands, result
+
+    def _op26_collection(self, *, delivered: bool = True) -> dict[str, Any]:
+        self.git("checkout", "-b", "op26-source", self.base)
+        writer_heads = []
+        paths = [f"f{index}.txt" for index in range(1, 5)]
+        for index, path in enumerate(paths, start=1):
+            (self.root / path).write_text(f"{index}\n")
+            writer_heads.append(self.commit(f"writer {index}"))
+        writer_head = writer_heads[-1]
+        self.git("checkout", "-b", "op26-landing", self.base)
+        (self.root / "unrelated.txt").write_text("landing\n")
+        self.commit("unrelated landing")
+        if delivered:
+            for commit in writer_heads:
+                self.git("cherry-pick", commit)
+        later_base = self.git("rev-parse", "HEAD")
+        (self.root / "f1.txt").write_text("later writer\n")
+        later_head = self.commit("later writer")
+        return {
+            "manifest": {
+                "workers": [
+                    {
+                        "owner": "writer-a",
+                        "cards": ["IMPL-1"],
+                        "owned_paths": paths,
+                    },
+                    {
+                        "owner": "writer-b",
+                        "cards": ["IMPL-1"],
+                        "owned_paths": ["f1.txt"],
+                    },
+                ]
+            },
+            "receipts": [
+                {
+                    "owner": "writer-a",
+                    "cards": ["IMPL-1"],
+                    "actual_changed_paths": paths,
+                    "expected_base": self.base,
+                    "final_head": writer_head,
+                },
+                {
+                    "owner": "writer-b",
+                    "cards": ["IMPL-1"],
+                    "actual_changed_paths": ["f1.txt"],
+                    "expected_base": later_base,
+                    "final_head": later_head,
+                },
+            ],
+        }
+
+    def test_writer_precedes_uses_at_most_ten_tree_reads_for_op26(self) -> None:
+        collection = self._op26_collection()
+        evidence.clear_derivation_cache()
+
+        def coverage() -> None:
+            evidence.collection_card_coverage(collection, ["IMPL-1"], root=self.root)
+
+        commands, _ = self._count_git_processes(coverage)
+        tree_reads = sum(
+            bool({"ls-tree", "diff-tree", "cat-file"} & set(command))
+            for command in commands
+        )
+        self.assertLessEqual(tree_reads, 10)
+        evidence.clear_derivation_cache()
+        first, _ = self._count_git_processes(
+            lambda: evidence._writer_precedes(
+                self.root,
+                collection["receipts"][0],
+                collection["receipts"][1],
+            )
+        )
+        second, _ = self._count_git_processes(
+            lambda: evidence._writer_precedes(
+                self.root,
+                collection["receipts"][0],
+                collection["receipts"][1],
+            )
+        )
+        self.assertGreater(sum("diff-tree" in command for command in first), 0)
+        self.assertEqual(sum("diff-tree" in command for command in second), 0)
+
+    def test_writer_precedes_refuses_a_second_writer_without_sequential_delivery(
+        self,
+    ) -> None:
+        collection = self._op26_collection(delivered=False)
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "sequential delivery.*unproven"
+        ):
+            evidence.collection_card_coverage(collection, ["IMPL-1"], root=self.root)
+
+    def test_commit_delta_preserves_gitlink_and_deletion_shapes(self) -> None:
+        (self.root / "gone.txt").write_text("remove me\n")
+        before = self.commit("add deletion target")
+        self.assertEqual(
+            evidence._commit_delta(str(self.root.resolve()), before, before), ()
+        )
+        with self.assertRaisesRegex(evidence.RoundEvidenceError, "full lowercase SHA"):
+            evidence._commit_delta(str(self.root.resolve()), "not-a-sha", before)
+        self.git(
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"160000,{self.base},submodule",
+        )
+        self.git("commit", "-qm", "add gitlink")
+        with_gitlink = self.git("rev-parse", "HEAD")
+        gitlink_delta = dict(
+            evidence._commit_delta(str(self.root.resolve()), before, with_gitlink)
+        )
+        self.assertEqual(
+            gitlink_delta["submodule"],
+            (None, f"160000 commit {self.base}"),
+        )
+        self.git("rm", "-q", "gone.txt")
+        after_delete = self.commit("delete tracked path")
+        deletion_delta = dict(
+            evidence._commit_delta(str(self.root.resolve()), before, after_delete)
+        )
+        self.assertEqual(deletion_delta["gone.txt"][1], None)
+        self.assertTrue(deletion_delta["gone.txt"][0].startswith("100644 blob "))
+
 
 BOUNDARY = ".plumbrule/full-gate-boundary.json"
 STALE_GATE = "grep -qx bound=18 docs/cycle-state/budget.md\n"

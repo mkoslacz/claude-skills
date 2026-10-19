@@ -4416,6 +4416,44 @@ def required_card_ids(cards: Sequence[str]) -> set[str]:
     return result
 
 
+@lru_cache(maxsize=4096)
+def _commit_delta(
+    root_path: str, before: str, after: str
+) -> tuple[tuple[str, tuple[str | None, str | None]], ...]:
+    if not FULL_SHA.fullmatch(before) or not FULL_SHA.fullmatch(after):
+        raise RoundEvidenceError("commit must be a full lowercase SHA")
+    changes: dict[str, tuple[str | None, str | None]] = {}
+    records = git(
+        Path(root_path), "diff-tree", "-r", "-z", "--no-renames", before, after
+    ).split(b"\0")
+    for offset in range(0, len(records) - 1, 2):
+        metadata, raw_path = records[offset : offset + 2]
+        if not metadata:
+            continue
+        old_mode, new_mode, old_oid, new_oid, _status = metadata.decode("ascii").split()
+
+        def value(mode: str, oid: str) -> str | None:
+            if oid == "0" * len(oid):
+                return None
+            kind = "commit" if mode == "160000" else "blob"
+            return f"{mode} {kind} {oid}"
+
+        changes[raw_path.decode()] = (
+            value(old_mode[1:] if old_mode.startswith(":") else old_mode, old_oid),
+            value(new_mode, new_oid),
+        )
+    return tuple(sorted(changes.items()))
+
+
+@lru_cache(maxsize=4096)
+def _commit_parents(root_path: str, commit: str) -> tuple[str, ...]:
+    return tuple(
+        git(Path(root_path), "rev-list", "--parents", "-n", "1", commit)
+        .decode()
+        .split()
+    )
+
+
 def _writer_precedes(
     root: Path, earlier: Mapping[str, Any], later: Mapping[str, Any]
 ) -> bool:
@@ -4436,18 +4474,14 @@ def _writer_precedes(
         earlier["final_head"],
         later["expected_base"],
     )
+    root_path = str(root.resolve())
     if base == next_base or not ancestor(base, next_base):
         return False
     if ancestor(head, next_base):
         return True
 
     def delta(before: str, after: str) -> dict[str, tuple[str | None, str | None]]:
-        left, right = tree(root, before), tree(root, after)
-        return {
-            path: (left.get(path), right.get(path))
-            for path in left.keys() | right.keys()
-            if left.get(path) != right.get(path)
-        }
+        return dict(_commit_delta(root_path, before, after))
 
     produced = delta(base, head)
     if not produced:
@@ -4459,7 +4493,7 @@ def _writer_precedes(
         .splitlines()
     )
     for commit in landing_commits:
-        parents = git(root, "rev-list", "--parents", "-n", "1", commit).decode().split()
+        parents = _commit_parents(root_path, commit)
         if len(parents) == 2 and delta(parents[1], commit) == produced:
             matches += 1
     if matches == 1:
@@ -4472,7 +4506,7 @@ def _writer_precedes(
         return False
     changed_deltas: list[dict[str, tuple[str | None, str | None]]] = []
     for commit in writer_commits:
-        parents = git(root, "rev-list", "--parents", "-n", "1", commit).decode().split()
+        parents = _commit_parents(root_path, commit)
         if len(parents) != 2:
             return False
         commit_delta = delta(parents[1], commit)
@@ -4485,9 +4519,7 @@ def _writer_precedes(
     for writer_delta in changed_deltas:
         exact = []
         for index, commit in enumerate(landing_commits):
-            parents = (
-                git(root, "rev-list", "--parents", "-n", "1", commit).decode().split()
-            )
+            parents = _commit_parents(root_path, commit)
             if len(parents) == 2 and delta(parents[1], commit) == writer_delta:
                 exact.append(index)
         if len(exact) != 1:
