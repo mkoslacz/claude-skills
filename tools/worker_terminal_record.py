@@ -15,6 +15,7 @@ import json
 import re
 import subprocess
 import sys
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -43,6 +44,12 @@ TERMINAL_STATES = frozenset({"complete", "blocked"})
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 FULL_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]*$")
+_PROVENANCE_SUCCESS_MAXSIZE = 128
+_provenance_successes: OrderedDict[tuple[object, ...], None] = OrderedDict()
+
+
+def clear_writer_provenance_cache() -> None:
+    _provenance_successes.clear()
 
 
 class WorkerReceiptError(ValueError):
@@ -714,6 +721,9 @@ def validate_writer_provenance(
     root: Path,
     receipts: Sequence[Mapping[str, object]],
     admitted_head: str | None = None,
+    *,
+    manifest: object | None = None,
+    required_cards: Sequence[str] | None = None,
 ) -> None:
     """Bind terminal commits to exact path changes, then account for integration.
 
@@ -721,7 +731,14 @@ def validate_writer_provenance(
     commit identity, never the bytes attributed to its writer. Report commits
     need their own terminal writer receipt; documentation is no exception.
     """
-    _writer_provenance(root, receipts, admitted_head, recorded_from=None)
+    _writer_provenance(
+        root,
+        receipts,
+        admitted_head,
+        recorded_from=None,
+        manifest=manifest,
+        required_cards=required_cards,
+    )
 
 
 def _writer_provenance(
@@ -730,6 +747,8 @@ def _writer_provenance(
     admitted_head: str | None,
     *,
     recorded_from: str | None,
+    manifest: object | None = None,
+    required_cards: Sequence[str] | None = None,
 ) -> None:
     """The writer provenance check, optionally read in a committed-report context.
 
@@ -746,6 +765,54 @@ def _writer_provenance(
     not re-read: its paths join the union with an unknown blob, and blob
     attribution is checked only for paths whose every producer was re-read.
     """
+    cache_key = None
+    try:
+        receipt_rows = list(receipts)
+        receipt_digest = hashlib.sha256(
+            canonical_json(receipt_rows).encode()
+        ).hexdigest()
+        commit_pairs = tuple(
+            (
+                row.get("expected_base")
+                if isinstance(row.get("expected_base"), str)
+                else "",
+                row.get("final_head") if isinstance(row.get("final_head"), str) else "",
+            )
+            for row in receipt_rows
+            if isinstance(row, Mapping)
+        )
+        manifest_digest = hashlib.sha256(
+            canonical_json(manifest if manifest is not None else {}).encode()
+        ).hexdigest()
+        if required_cards is None:
+            cards = tuple(
+                sorted(
+                    {
+                        card
+                        for row in receipt_rows
+                        if isinstance(row, Mapping)
+                        and isinstance(row.get("cards"), list)
+                        for card in row["cards"]
+                        if isinstance(card, str)
+                    }
+                )
+            )
+        else:
+            cards = tuple(sorted(required_cards))
+        cache_key = (
+            str(root.resolve()),
+            commit_pairs,
+            receipt_digest,
+            manifest_digest,
+            cards,
+            admitted_head if isinstance(admitted_head, str) else None,
+            recorded_from if isinstance(recorded_from, str) else None,
+        )
+    except (TypeError, ValueError):
+        pass
+    if cache_key is not None and cache_key in _provenance_successes:
+        _provenance_successes.move_to_end(cache_key)
+        return
     produced: dict[str, set[bytes | None]] = {}
     unread: set[str] = set()
     bases: list[str] = []
@@ -805,6 +872,11 @@ def _writer_provenance(
         if admitted_head is not None:
             _ancestor(root, base, admitted_head, owner)
     if admitted_head is None:
+        if cache_key is not None:
+            _provenance_successes[cache_key] = None
+            _provenance_successes.move_to_end(cache_key)
+            if len(_provenance_successes) > _PROVENANCE_SUCCESS_MAXSIZE:
+                _provenance_successes.popitem(last=False)
         return
     if not bases:
         raise WorkerReceiptError(["writer provenance has no terminal receipts"])
@@ -837,6 +909,11 @@ def _writer_provenance(
             raise WorkerReceiptError(
                 [f"admitted tree at {path!r} was not produced by any admitted writer"]
             )
+    if cache_key is not None:
+        _provenance_successes[cache_key] = None
+        _provenance_successes.move_to_end(cache_key)
+        if len(_provenance_successes) > _PROVENANCE_SUCCESS_MAXSIZE:
+            _provenance_successes.popitem(last=False)
 
 
 def collect_receipts(
@@ -977,7 +1054,7 @@ def collect_receipts(
             }
         )
     if root is not None:
-        validate_writer_provenance(root, receipts)
+        validate_writer_provenance(root, receipts, manifest=manifest)
     return tuple(receipts)
 
 

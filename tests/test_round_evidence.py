@@ -41,6 +41,7 @@ from tools.worker_terminal_record import (
     collect_receipts,
     validate_writer_provenance,
 )
+from tools import worker_terminal_record as worker_record
 from tests.test_launch_preconditions import model_catalogue_fixture
 
 
@@ -3853,6 +3854,132 @@ class RoundEvidenceTests(unittest.TestCase):
         )
         self.assertEqual(deletion_delta["gone.txt"][1], None)
         self.assertTrue(deletion_delta["gone.txt"][0].startswith("100644 blob "))
+
+    def test_collection_derivations_are_memoized_and_clearable(self) -> None:
+        plan, snapshots, _, admitted = self.two_commit_fixture()
+        collected = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        evidence.clear_derivation_cache()
+
+        def reaches(value: Mapping[str, Any] = collected) -> Any:
+            return evidence.collection_reaches(
+                self.root, value, admitted, required_cards=["IMPL-1"]
+            )
+
+        first, _ = self._count_git_processes(reaches)
+        second, _ = self._count_git_processes(reaches)
+        self.assertGreater(len(first), 0)
+        self.assertEqual(len(second), 0)
+        evidence.clear_derivation_cache()
+        after_clear, _ = self._count_git_processes(reaches)
+        self.assertEqual(len(after_clear), len(first))
+
+        changed_manifest = copy.deepcopy(collected)
+        changed_manifest["manifest"]["memo-key"] = "x"
+        evidence.clear_derivation_cache()
+        digest_miss, _ = self._count_git_processes(
+            lambda: evidence.collection_reaches(
+                self.root,
+                changed_manifest,
+                admitted,
+                required_cards=["IMPL-1"],
+            )
+        )
+        self.assertGreater(len(digest_miss), 0)
+
+        changed_receipt = copy.deepcopy(collected)
+        changed_receipt["receipts"][0]["extra"] = "x"
+        matching_writer = next(
+            writer
+            for writer in changed_receipt["writers"]
+            if writer["owner"] == changed_receipt["receipts"][0]["owner"]
+        )
+        matching_writer["terminal_receipt"] = copy.deepcopy(
+            changed_receipt["receipts"][0]
+        )
+        evidence.clear_derivation_cache()
+        receipt_digest_seed, _ = self._count_git_processes(
+            lambda: evidence.collection_reaches(
+                self.root,
+                changed_receipt,
+                admitted,
+                required_cards=["IMPL-1"],
+            )
+        )
+        self.assertGreater(len(receipt_digest_seed), 0)
+        one_byte_changed = copy.deepcopy(changed_receipt)
+        one_byte_changed["receipts"][0]["extra"] = "y"
+        matching_writer = next(
+            writer
+            for writer in one_byte_changed["writers"]
+            if writer["owner"] == one_byte_changed["receipts"][0]["owner"]
+        )
+        matching_writer["terminal_receipt"] = copy.deepcopy(
+            one_byte_changed["receipts"][0]
+        )
+        receipt_digest_miss, _ = self._count_git_processes(
+            lambda: evidence.collection_reaches(
+                self.root,
+                one_byte_changed,
+                admitted,
+                required_cards=["IMPL-1"],
+            )
+        )
+        self.assertGreater(len(receipt_digest_miss), 0)
+
+        invalid_receipts = copy.deepcopy(collected["receipts"])
+        invalid_receipts[0]["expected_base"] = "0" * 40
+
+        def refused_provenance() -> WorkerReceiptError:
+            try:
+                validate_writer_provenance(
+                    self.root, invalid_receipts, manifest=collected["manifest"]
+                )
+            except WorkerReceiptError as error:
+                return error
+            raise AssertionError("invalid provenance unexpectedly passed")
+
+        evidence.clear_derivation_cache()
+        first_refusal, _ = self._count_git_processes(refused_provenance)
+        second_refusal, _ = self._count_git_processes(refused_provenance)
+        self.assertGreater(len(first_refusal), 0)
+        self.assertGreater(len(second_refusal), 0)
+
+    def test_admitted_state_derives_provenance_once_per_launch(self) -> None:
+        plan, snapshots, _, admitted = self.two_commit_fixture()
+        collected = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        guide_path = Path(self.directory.name) / "guide.md"
+        guide_path.write_text(plan)
+        collection_path = Path(self.directory.name) / "collected.json"
+        collection_path.write_text(json.dumps(collected))
+        output_path = Path(self.directory.name) / "admitted.json"
+        evidence.clear_derivation_cache()
+        with (
+            patch.object(
+                worker_record,
+                "_writer_provenance",
+                wraps=worker_record._writer_provenance,
+            ) as provenance,
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            status = evidence.main(
+                [
+                    "admitted-state",
+                    "--probe",
+                    "--root",
+                    str(self.root),
+                    "--guide",
+                    str(guide_path),
+                    "--collected",
+                    str(collection_path),
+                    "--head",
+                    admitted,
+                    "--output",
+                    str(output_path),
+                ]
+            )
+        self.assertEqual(status, 0)
+        self.assertEqual(provenance.call_count, 1)
 
 
 BOUNDARY = ".plumbrule/full-gate-boundary.json"

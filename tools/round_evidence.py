@@ -25,6 +25,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -60,6 +61,7 @@ from tools.worker_terminal_record import (
     WorkerReceiptError,
     canonical_json,
     collect_receipts,
+    clear_writer_provenance_cache,
     git_changed_paths,
     normalize_ownership,
     validate_writer_provenance,
@@ -4337,7 +4339,12 @@ def generate_round(
                         f"ownership overlap: {path!r} is claimed by more than one worker: "
                         + ", ".join(sorted(manifests[i]["owner"] for i in claimants))
                     )
-    validate_writer_provenance(root, receipts, admitted_head=admitted_head)
+    validate_writer_provenance(
+        root,
+        receipts,
+        admitted_head=admitted_head,
+        manifest={"workers": manifests},
+    )
     result = {
         "manifest": {"workers": manifests},
         "terminal_records": records,
@@ -4528,6 +4535,12 @@ def _writer_precedes(
     return landing_indexes == sorted(set(landing_indexes))
 
 
+_COLLECTION_COVERAGE_SUCCESS_MAXSIZE = 256
+_collection_coverage_successes: OrderedDict[
+    tuple[str, str, str, tuple[str, ...]], None
+] = OrderedDict()
+
+
 def collection_card_coverage(
     collected: Mapping[str, Any],
     required_cards: Sequence[str],
@@ -4543,6 +4556,26 @@ def collection_card_coverage(
     their original attribution; Git still validates their delivered bytes.
     """
     required = required_card_ids(required_cards)
+    cache_key = None
+    try:
+        manifest_digest = hashlib.sha256(
+            canonical_json(collected.get("manifest", {})).encode()
+        ).hexdigest()
+        receipt_rows = collected.get("receipts")
+        receipts_digest = hashlib.sha256(
+            canonical_json(receipt_rows).encode()
+        ).hexdigest()
+        cache_key = (
+            str(root.resolve()) if root is not None else "",
+            receipts_digest,
+            manifest_digest,
+            tuple(sorted(required)),
+        )
+    except (TypeError, ValueError):
+        pass
+    if cache_key is not None and cache_key in _collection_coverage_successes:
+        _collection_coverage_successes.move_to_end(cache_key)
+        return
     manifest = collected.get("manifest", {})
     entries = manifest.get("workers") if isinstance(manifest, Mapping) else None
     if not isinstance(entries, list) or not entries:
@@ -4597,6 +4630,18 @@ def collection_card_coverage(
     missing = required - covered.keys()
     if missing:
         raise RoundEvidenceError("missing card receipts: " + ", ".join(sorted(missing)))
+    if cache_key is not None:
+        _collection_coverage_successes[cache_key] = None
+        _collection_coverage_successes.move_to_end(cache_key)
+        if len(_collection_coverage_successes) > _COLLECTION_COVERAGE_SUCCESS_MAXSIZE:
+            _collection_coverage_successes.popitem(last=False)
+
+
+def clear_derivation_cache() -> None:
+    _collection_coverage_successes.clear()
+    clear_writer_provenance_cache()
+    _commit_delta.cache_clear()
+    _commit_parents.cache_clear()
 
 
 def collection_reaches(
@@ -4620,7 +4665,13 @@ def collection_reaches(
         raise RoundEvidenceError(
             "collected writer projection differs from terminal receipts"
         )
-    validate_writer_provenance(root, collected["receipts"], admitted_head=head)
+    validate_writer_provenance(
+        root,
+        collected["receipts"],
+        admitted_head=head,
+        manifest=collected.get("manifest"),
+        required_cards=required_cards,
+    )
     if required_cards is not None:
         collection_card_coverage(collected, required_cards, root=root)
     return list(writers)
