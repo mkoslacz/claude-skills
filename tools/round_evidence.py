@@ -4286,6 +4286,8 @@ def generate_round(
         manifest = {"owner": owner, "cards": cards, "owned_paths": paths}
         if snapshot.get("agent") is None:
             manifest["role"] = "integration"
+        else:
+            manifest["agent"] = name
         receipt = collect_receipts(
             [manifest],
             produced_base,

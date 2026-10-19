@@ -3981,6 +3981,247 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(provenance.call_count, 1)
 
+    def test_collect_and_wave_gate_admit_proven_sequential_same_agent_delivery(
+        self,
+    ) -> None:
+        _, final = self.same_card_repair("cherry-pick")
+        plan_path = Path(self.directory.name) / "sequential-guide.md"
+        plan_path.write_text(guide(("Agent 1", "IMPL-1", "a.py")))
+        argv = [
+            "collect",
+            "--root",
+            str(self.root),
+            "--guide",
+            str(plan_path),
+            "--wave",
+            "1",
+            "--admitted-head",
+            final,
+        ]
+        for index, snapshot in enumerate(self.repair_snapshots):
+            capture_path = Path(self.directory.name) / f"sequential-{index}.json"
+            capture_path.write_text(json.dumps(snapshot))
+            argv.extend(["--capture", str(capture_path)])
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            status = evidence.main(argv)
+        self.assertEqual((status, stderr.getvalue()), (0, ""))
+        collected = json.loads(stdout.getvalue())
+        self.assertEqual(
+            [row["agent"] for row in collected["manifest"]["workers"]],
+            ["Agent 1", "Agent 1"],
+        )
+        gated = collect_receipts(
+            collected["manifest"],
+            self.base,
+            "isolated",
+            collected["terminal_records"],
+            sorted(
+                {
+                    path
+                    for receipt in collected["receipts"]
+                    for path in receipt["actual_changed_paths"]
+                }
+            ),
+            root=self.root,
+        )
+        self.assertEqual(tuple(collected["receipts"]), gated)
+
+    def test_collect_and_wave_gate_refuse_unproven_same_agent_redelivery(self) -> None:
+        collections, final = self.same_card_repair("missing")
+        with self.assertRaisesRegex(evidence.RoundEvidenceError, "ownership overlap"):
+            evidence.generate_round(
+                self.root,
+                guide(("Agent 1", "IMPL-1", "a.py")),
+                1,
+                self.repair_snapshots,
+                final,
+            )
+        merged = evidence.merge_collections(collections)
+        terminal_records = [
+            record
+            for collected in collections
+            for record in collected["terminal_records"]
+        ]
+        with self.assertRaisesRegex(WorkerReceiptError, "ownership overlap"):
+            collect_receipts(
+                merged["manifest"],
+                self.base,
+                "isolated",
+                terminal_records,
+                ["a.py"],
+                root=self.root,
+            )
+
+    def test_wave_gate_accepts_three_sequential_writers_and_legacy_agent_rows(
+        self,
+    ) -> None:
+        manifest_entries = []
+        terminal_records = []
+        changed = []
+        writer_base = self.base
+        for index in range(1, 4):
+            (self.root / "a.py").write_text(f"writer {index}\n")
+            writer_head = self.commit(f"writer {index}")
+            owner = f"worker:{index}"
+            manifest_entries.append(
+                {
+                    "owner": owner,
+                    "agent": "Agent 1",
+                    "cards": ["IMPL-1"],
+                    "owned_paths": ["a.py"],
+                }
+            )
+            terminal_records.append(
+                {
+                    "owner": owner,
+                    "expected_base": writer_base,
+                    "final_head": writer_head,
+                    "actual_changed_paths": ["a.py"],
+                    "terminal_state": "complete",
+                    "workspace_closeout": "clean",
+                    "collector_status": "normal",
+                }
+            )
+            writer_base = writer_head
+            changed.append("a.py")
+        manifest = {"workers": manifest_entries}
+        accepted = collect_receipts(
+            manifest,
+            self.base,
+            "isolated",
+            terminal_records,
+            changed,
+            root=self.root,
+        )
+        self.assertEqual(len(accepted), 3)
+        legacy = copy.deepcopy(manifest)
+        for row in legacy["workers"]:
+            row.pop("agent")
+        self.assertEqual(
+            collect_receipts(
+                legacy,
+                self.base,
+                "isolated",
+                terminal_records,
+                changed,
+                root=self.root,
+            ),
+            accepted,
+        )
+        distinct = copy.deepcopy(manifest)
+        distinct["workers"][2]["agent"] = "Agent 2"
+        with self.assertRaisesRegex(WorkerReceiptError, "ownership overlap"):
+            collect_receipts(
+                distinct,
+                self.base,
+                "isolated",
+                terminal_records,
+                changed,
+                root=self.root,
+            )
+
+    def test_normalize_ownership_requires_proof_for_same_agent_overlap(self) -> None:
+        manifest = {
+            "workers": [
+                {
+                    "owner": f"worker:{index}",
+                    "agent": "Agent 1",
+                    "cards": ["IMPL-1"],
+                    "owned_paths": ["a.py"],
+                }
+                for index in range(1, 4)
+            ]
+        }
+        records = []
+        writer_base = self.base
+        for index in range(1, 4):
+            (self.root / "a.py").write_text(f"writer {index}\n")
+            writer_head = self.commit(f"writer {index}")
+            records.append(
+                {
+                    "owner": f"worker:{index}",
+                    "expected_base": writer_base,
+                    "final_head": writer_head,
+                }
+            )
+            writer_base = writer_head
+
+        ownership, errors = worker_record.normalize_ownership(
+            manifest, root=self.root, terminal_records=records
+        )
+        self.assertEqual((len(ownership), errors), (3, []))
+
+        unproven = copy.deepcopy(records)
+        unproven[1]["expected_base"] = self.base
+        _, errors = worker_record.normalize_ownership(
+            manifest, root=self.root, terminal_records=unproven
+        )
+        self.assertEqual(
+            errors,
+            [
+                "ownership overlap: 'a.py' is claimed by more than one worker: "
+                "worker:1, worker:2, worker:3"
+            ],
+        )
+
+    def test_wave_gate_keeps_the_single_integration_amendment_allowance(self) -> None:
+        (self.root / "a.py").write_text("writer bytes\n")
+        writer_head = self.commit("writer output")
+        (self.root / "a.py").write_text("integration bytes\n")
+        integration_head = self.commit("integration amendment")
+        manifest = {
+            "workers": [
+                {
+                    "owner": "worker:A",
+                    "agent": "Agent 1",
+                    "cards": ["IMPL-1"],
+                    "owned_paths": ["a.py"],
+                },
+                {
+                    "owner": "orchestrator:integration",
+                    "role": "integration",
+                    "cards": [],
+                    "owned_paths": ["a.py"],
+                },
+            ]
+        }
+        records = [
+            {
+                "owner": "worker:A",
+                "expected_base": self.base,
+                "final_head": writer_head,
+                "actual_changed_paths": ["a.py"],
+                "terminal_state": "complete",
+                "workspace_closeout": "clean",
+                "collector_status": "normal",
+            },
+            {
+                "owner": "orchestrator:integration",
+                "expected_base": writer_head,
+                "final_head": integration_head,
+                "actual_changed_paths": ["a.py"],
+                "terminal_state": "complete",
+                "workspace_closeout": "clean",
+                "collector_status": "normal",
+            },
+        ]
+        receipts = collect_receipts(
+            manifest,
+            self.base,
+            "isolated",
+            records,
+            ["a.py"],
+            root=self.root,
+        )
+        self.assertEqual(
+            [row["owner"] for row in receipts],
+            [
+                "orchestrator:integration",
+                "worker:A",
+            ],
+        )
+
 
 BOUNDARY = ".plumbrule/full-gate-boundary.json"
 STALE_GATE = "grep -qx bound=18 docs/cycle-state/budget.md\n"
