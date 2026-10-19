@@ -3970,6 +3970,7 @@ def guide_readings(guide: str) -> list[tuple[str, str]]:
     from tools.round_evidence import card_sections
 
     readings: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
     for card, body in card_sections(guide).items():
         block = READING_BLOCK.search(body)
         if block is None:
@@ -3981,7 +3982,10 @@ def guide_readings(guide: str) -> list[tuple[str, str]]:
             text = lead[1].strip()
             delimiter = re.match(r"(`+)", text)
             if delimiter is None:
-                readings.append((card, f"manual — {text}"))
+                reading = (card, f"manual — {text}")
+                if reading not in seen:
+                    readings.append(reading)
+                    seen.add(reading)
                 continue
             marker = delimiter[1]
             command_start = delimiter.end()
@@ -3990,7 +3994,10 @@ def guide_readings(guide: str) -> list[tuple[str, str]]:
                 continue
             command = text[command_start : command_start + close.start()]
             if command:
-                readings.append((card, command))
+                reading = (card, command)
+                if reading not in seen:
+                    readings.append(reading)
+                    seen.add(reading)
     return readings
 
 

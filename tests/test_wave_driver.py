@@ -3354,6 +3354,26 @@ class ReadingAndArtifactTests(unittest.TestCase):
             subject.guide_readings(guide),
         )
 
+    def test_guide_readings_deduplicate_per_card_and_preserve_order(self) -> None:
+        guide = (
+            "### IMPL-1: first\n\n"
+            "#### Reading at guide time\n\n"
+            "`docs/a.md#OP-01` — Read how: `echo one`\n"
+            "`docs/b.md#OP-02` — Read how: `echo one`\n"
+            "`docs/a.md#OP-03` — Read how: `echo two`\n\n"
+            "### IMPL-2: second\n\n"
+            "#### Reading at guide time\n\n"
+            "`docs/c.md#OP-04` — Read how: `echo one`\n"
+        )
+        self.assertEqual(
+            [
+                ("IMPL-1", "echo one"),
+                ("IMPL-1", "echo two"),
+                ("IMPL-2", "echo one"),
+            ],
+            subject.guide_readings(guide),
+        )
+
     def test_step_artifact_is_absent_after_nonzero_or_invalid_json(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -4192,6 +4212,13 @@ class CloseRoundTests(StubToolkitFixture):
         guide = self.root / GUIDE_PATH
         text = guide.read_text(encoding="utf-8")
         reading = self.READING
+        if self._testMethodName == "test_close_round_deduplicates_readings_before_preflight":
+            reading = (
+                "\n#### Reading at guide time\n\n"
+                "`docs/fixture.md#OP-01` — Read how: `echo shared`\n"
+                "`docs/fixture.md#OP-02` — From the repository root: `echo shared`\n\n"
+                "Value at emission: shared\n"
+            )
         if self._testMethodName == "test_close_round_readings_accept_the_read_how_lead":
             reading = reading.replace("From the repository root:", "Read how:").replace(
                 "\n\nValue at emission: nothing",
@@ -5076,6 +5103,17 @@ class CloseRoundTests(StubToolkitFixture):
             [row["command"] for row in readings],
         )
         self.assertEqual("inspect the result manually", readings[1]["result"])
+
+    def test_close_round_deduplicates_readings_before_preflight(self) -> None:
+        code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        readings = json.loads(
+            (self.run_dir / "close-round" / "required-readings.json").read_text()
+        )
+        self.assertEqual(
+            [(f"IMPL-{number}", "echo shared") for number in (1, 2, 3)],
+            [(row["card"].split("#")[-1], row["command"]) for row in readings],
+        )
 
     def test_close_round_final_runs_shell_readings_from_the_final_clone(self) -> None:
         code, result, err = self.close_round("--final")
