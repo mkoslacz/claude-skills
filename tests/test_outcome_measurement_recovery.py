@@ -13,11 +13,14 @@ from unittest.mock import patch
 
 from tests.outcome_recovery_fixture import RecoveryFixture
 from tests.test_round_close import git
+from references import finding_guard
 from tools import (
+    codex_native,
     outcome_measurement_recovery as recovery,
     report_preflight,
     context_packet,
     round_close,
+    round_evidence,
 )
 
 try:
@@ -263,6 +266,95 @@ class OutcomeMeasurementRecoveryTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "native activity changed"):
             recovery.validate_report(fixture.root, fixture.recovered_report, report)
+
+    @unittest.skipUnless(ZSTD is not None, "compression.zstd is unavailable")
+    def test_recovery_scope_cascade_requires_both_rollout_and_retained_toolkit_fixes(
+        self,
+    ) -> None:
+        assert ZSTD is not None
+        fixture = self.fixture
+        fixture.publish_recovery()
+        rollout = Path(fixture.original_native)
+        sibling = rollout.with_name(rollout.name + ".zst")
+        sibling.write_bytes(ZSTD.compress(rollout.read_bytes()))
+        rollout.unlink()
+        alternate = Path(self.directory.name) / "other-checkout" / "round_evidence.py"
+        alternate.parent.mkdir()
+
+        with patch.object(round_evidence, "__file__", str(alternate)):
+            analysis = finding_guard.analyze(fixture.root)
+        self.assertEqual(analysis.errors, [])
+        self.assertIn(fixture.effect, analysis.accepted_recovery_closures)
+        opened = {ref for _, ref, _ in finding_guard.open_findings(analysis)}
+        self.assertNotIn(fixture.effect, opened)
+
+        def assert_cascade(errors: list[str]) -> None:
+            recovery_errors = [
+                error for error in errors if "not-read recovery:" in error
+            ]
+            self.assertTrue(recovery_errors)
+            self.assertTrue(
+                all(fixture.recovered_report in error for error in recovery_errors)
+            )
+            scope_errors = [
+                error for error in errors if "Handoff Scope exact refs differ" in error
+            ]
+            self.assertTrue(scope_errors)
+            self.assertTrue(
+                all(
+                    fixture.recovered_report in error and fixture.effect in error
+                    for error in scope_errors
+                )
+            )
+            opened = {
+                ref
+                for _, ref, _ in finding_guard.open_findings(
+                    finding_guard.analyze(fixture.root)
+                )
+            }
+            self.assertIn(fixture.effect, opened)
+
+        def plain_only_reader(path: Path, **kwargs) -> bytes:
+            return Path(path).read_bytes()
+
+        with patch.object(
+            codex_native,
+            "read_rollout_bytes",
+            side_effect=plain_only_reader,
+            create=True,
+        ):
+            assert_cascade(finding_guard.analyze(fixture.root).errors)
+
+        rollout.write_bytes(ZSTD.decompress(sibling.read_bytes()))
+        sibling.unlink()
+        read_calls = round_evidence.read_calls
+
+        def running_checkout_only(path: Path, **kwargs):
+            return read_calls(path)
+
+        with (
+            patch.object(round_evidence, "__file__", str(alternate)),
+            patch.object(
+                round_evidence, "read_calls", side_effect=running_checkout_only
+            ),
+        ):
+            assert_cascade(finding_guard.analyze(fixture.root).errors)
+
+        sibling.write_bytes(ZSTD.compress(rollout.read_bytes()))
+        rollout.unlink()
+        with (
+            patch.object(
+                codex_native,
+                "read_rollout_bytes",
+                side_effect=plain_only_reader,
+                create=True,
+            ),
+            patch.object(round_evidence, "__file__", str(alternate)),
+            patch.object(
+                round_evidence, "read_calls", side_effect=running_checkout_only
+            ),
+        ):
+            assert_cascade(finding_guard.analyze(fixture.root).errors)
 
     def test_cancellation_between_admission_and_measurement_blocks_child(self) -> None:
         fixture = self.fixture
