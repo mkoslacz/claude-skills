@@ -1132,10 +1132,18 @@ def implementation_readiness_errors(
     guide_text: str | None = None
     try:
         _guide_path, guide_text = round_close._committed_text(root, sources[0])
-        report_package = round_close._resume_package_tuple(text)
-        guide_package = round_close._resume_package_tuple(guide_text)
-        if report_package != guide_package:
-            errors.append("resume: implementation belongs to another Goal package")
+        guide_region = round_close._metadata_region(guide_text)
+        # A standalone guide declares no Goal package, and resume never reads
+        # one (`_guide_links` runs only under `resume_machine`'s package); a
+        # guide declaring any identity field is held to the whole tuple.
+        if any(
+            round_close._metadata_field(guide_region, field) is not None
+            for field in round_close.PACKAGE_IDENTITY
+        ):
+            report_package = round_close._resume_package_tuple(text)
+            guide_package = round_close._resume_package_tuple(guide_text)
+            if report_package != guide_package:
+                errors.append("resume: implementation belongs to another Goal package")
     except round_close.RoundCloseError as error:
         errors.append(str(error))
     if guide_text is not None:

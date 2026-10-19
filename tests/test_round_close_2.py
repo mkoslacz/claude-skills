@@ -1992,6 +1992,42 @@ class InitialContinuationTests(base.GitFixture):
                 output=self.root / self.OLD.replace("0900.md", "0940.md"),
             )
 
+    def test_a_plain_same_attempt_successor_leaves_the_named_attempt(self) -> None:
+        # A successor of a matching report that adds no supplement is judged by
+        # supersession, as before the supplement correction existed; one that
+        # adds a supplement and changes anything else still refuses.
+        old_text = (self.root / self.OLD).read_text(encoding="utf-8")
+        section = (
+            "\n## Superseded report\n\nThis report supersedes "
+            f"`{self.OLD}` for the same delivery round and attempted card subset.\n"
+        )
+        successor = self.OLD.replace("0900.md", "0930.md")
+        (self.root / successor).write_text(old_text + section, encoding="utf-8")
+        self.commit("publish plain same-attempt successor")
+        self.assertEqual(
+            subject._attempt_report(
+                self.root, self.OLD, guide_id=self.GUIDE, previous=None
+            )[0],
+            self.OLD,
+        )
+        supplemented = old_text.replace(
+            "failed | actual result", "failed | altered result"
+        ).replace(
+            "## Card results",
+            "- **Measurement repair supplement:** `docs/impl-guides/s.md`\n\n"
+            "## Card results",
+            1,
+        )
+        self.assertNotEqual(supplemented, old_text)
+        (self.root / successor).write_text(supplemented + section, encoding="utf-8")
+        self.commit("rewrite successor to add a supplement and alter a result")
+        with self.assertRaisesRegex(
+            subject.RoundCloseError, "than its permitted same-attempt correction"
+        ):
+            subject._attempt_report(
+                self.root, self.OLD, guide_id=self.GUIDE, previous=None
+            )
+
 
 class ReportMetadataRegionTests(unittest.TestCase):
     def test_resume_and_readiness_share_the_measurement_supplement_reader(self) -> None:

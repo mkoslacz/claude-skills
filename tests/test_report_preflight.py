@@ -219,6 +219,74 @@ class WaveGateStatusTests(unittest.TestCase):
             )
 
 
+class ImplementationReadinessPackageTests(unittest.TestCase):
+    """Readiness reads a Goal package only where the guide declares one."""
+
+    setUp = WaveGateStatusTests.setUp
+    git = WaveGateStatusTests.git
+
+    GUIDE = "docs/impl-guides/guide.md"
+    REPORT = "docs/impl-guides/guide-impl-report-20260101-1100.md"
+
+    def readiness(self, guide_metadata: str, report_metadata: str) -> list[str]:
+        guide = f"# Guide\n{guide_metadata}\n### IMPL-1: First\n\n#### Scope\n- Files: `a.py`\n"
+        report = (
+            f"# Implementation report\n**Source:** `{self.GUIDE}`, `none`\n"
+            f"{report_metadata}\n## Summary\n"
+            f"- **Source guide:** `{self.GUIDE}`\n"
+            "- **Previous verification-chain head:** `none`\n\n"
+            "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{self.GUIDE}#IMPL-1` | implemented | recorded |\n"
+        )
+        for path, value in ((self.GUIDE, guide), (self.REPORT, report)):
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(value, encoding="utf-8")
+        self.git("add", "--", self.GUIDE, self.REPORT)
+        self.git("commit", "-qm", "readiness fixture")
+        return subject.implementation_readiness_errors(
+            report, root=self.root, artifact_path=self.REPORT
+        )
+
+    def package_errors(self, errors: list[str]) -> list[str]:
+        return [error for error in errors if "Goal package" in error]
+
+    def test_a_standalone_guide_without_a_package_is_admitted(self) -> None:
+        # The SPA delivery's shape: the guide carries no identity field and
+        # its report records `none` for each one.
+        guide = "**Severity filter:** low\n**Start profile:** default\n"
+        report = (
+            "- **Goal doc:** `none`\n- **First guide:** `none`\n"
+            "- **Parent cycle:** `none`\n- **Severity floor:** `low`\n"
+            "- **Start profile:** `default`\n"
+        )
+        self.assertEqual([], self.package_errors(self.readiness(guide, report)))
+
+    def test_a_bare_standalone_guide_and_report_are_admitted(self) -> None:
+        self.assertEqual([], self.package_errors(self.readiness("", "")))
+
+    def test_a_standalone_goal_package_is_admitted(self) -> None:
+        self.assertEqual([], self.package_errors(self.readiness(PACKAGE, PACKAGE)))
+
+    def test_an_incomplete_declared_package_is_refused(self) -> None:
+        incomplete = "".join(
+            line + "\n"
+            for line in PACKAGE.splitlines()
+            if not line.startswith("**First guide:**")
+        )
+        self.assertEqual(
+            ["resume: incomplete Goal package tuple"],
+            self.package_errors(self.readiness(incomplete, PACKAGE)),
+        )
+
+    def test_a_report_of_another_package_is_refused(self) -> None:
+        other = PACKAGE.replace("goal.md", "other-goal.md")
+        self.assertEqual(
+            ["resume: implementation belongs to another Goal package"],
+            self.package_errors(self.readiness(PACKAGE, other)),
+        )
+
+
 class ImplementationReadinessReaderParityTests(unittest.TestCase):
     def test_preflight_names_the_resume_report_readers(self) -> None:
         from tools import round_close

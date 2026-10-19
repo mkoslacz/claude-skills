@@ -4554,7 +4554,9 @@ def _attempt_report(
     The named report itself when its Source is `[guide, previous head]`. A
     committed successor may correct its previous head or add its measurement
     supplement, each under its exact byte comparison. No successor, several,
-    a cycle, or one changing anything else still refuses.
+    a cycle, or one changing anything else still refuses. A same-attempt
+    successor of a matching report that keeps its Source and adds no
+    supplement is not followed here.
     """
     expected = [guide_id, canonical_ref(previous or "none")]
     path, text = _committed_text(root, named)
@@ -4596,6 +4598,17 @@ def _attempt_report(
         if canonical_ref(successor) in seen:
             raise RoundCloseError("resume: cyclic implementation report supersession")
         candidate_text = reports[successor]
+        adds_supplement = bool(
+            _visible_fields(candidate_text, "Measurement repair supplement")
+        ) and not _visible_fields(text, "Measurement repair supplement")
+        keeps_source = BACKTICKED.findall(
+            _field(candidate_text, "Source") or ""
+        ) == BACKTICKED.findall(_field(text, "Source") or "")
+        if not corrects_head and not adds_supplement and keeps_source:
+            # An explicit same-attempt successor that keeps a right Source and
+            # adds no supplement is not this reader's correction: the named
+            # report stands, and supersession is judged where it always was.
+            break
         valid = (
             head_correction(text, candidate_text)
             if corrects_head

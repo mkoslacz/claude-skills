@@ -125,6 +125,14 @@ def guide(*agents: tuple[str, str, str]) -> str:
     )
 
 
+def _agent_files_cell(guide: str) -> str:
+    """The exact files cell of a guide's single Agent 1 line."""
+    (line,) = [
+        row for row in guide.splitlines() if "Agent 1" in row and "files: " in row
+    ]
+    return line.split("files: ", 1)[1].split(" — ", 1)[0]
+
+
 class RoundEvidenceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
@@ -4345,7 +4353,7 @@ class RoundEvidenceTests(unittest.TestCase):
                 }
             ],
         )
-        self.assertIn("files: `docs/audits/source.md`", with_reader)
+        self.assertEqual(_agent_files_cell(with_reader), "`docs/audits/source.md`")
         with_appended_reader = evidence.effective_repair_guide(
             synthetic,
             [
@@ -4356,8 +4364,9 @@ class RoundEvidenceTests(unittest.TestCase):
                 }
             ],
         )
-        self.assertIn(
-            "files: `src/a.py`, `docs/audits/source.md`", with_appended_reader
+        self.assertEqual(
+            _agent_files_cell(with_appended_reader),
+            "`src/a.py`, `docs/audits/source.md`",
         )
 
     def test_record_only_writer_is_noop_and_cannot_change_bytes(self) -> None:
