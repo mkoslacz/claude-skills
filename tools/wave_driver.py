@@ -3777,7 +3777,9 @@ def _collection_reached_head(root: Path, collections: Sequence[Path]) -> str | N
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --collection {path} is missing writer receipts"
             )
-        writer_receipts = [by_owner[owner] for owner in sorted(owners)]
+        writer_receipts = [
+            by_owner[owner] for owner in sorted(o for o in owners if isinstance(o, str))
+        ]
         for receipt in writer_receipts:
             head = receipt.get("final_head")
             if not isinstance(head, str) or FULL_SHA.fullmatch(head) is None:
@@ -4457,23 +4459,38 @@ def run_integration_lane(
         *(argument for module in modules for argument in ("--module", module)),
     ]
 
-    def run() -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
+    finished: list[subprocess.CompletedProcess[str]] = []
+
+    def run() -> int:
+        completed = subprocess.run(
             argv,
             cwd=root,
             capture_output=True,
             text=True,
             check=False,
         )
+        finished.append(completed)
+        return completed.returncode
 
     try:
-        completed = host_gate_lock.call(f"close-round integration lane in {root}", run)
+        gate_status = host_gate_lock.call(
+            f"close-round integration lane in {root}", run
+        )
     except OSError as error:
         return (
             StepResult("integration-lane", "failed", 127, str(error), tuple(argv)),
             "",
             str(error),
         )
+    if not finished:
+        # The host gate lock refused: the child never ran, so it has no output.
+        reason = f"the host gate lock did not admit the integration lane (exit {gate_status})"
+        return (
+            StepResult("integration-lane", "failed", gate_status, reason, tuple(argv)),
+            "",
+            reason,
+        )
+    completed = finished[0]
     lines = (completed.stderr or completed.stdout).strip().splitlines()
     detail = lines[-1] if lines else ""
     step = StepResult(

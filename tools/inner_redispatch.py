@@ -887,9 +887,9 @@ def eff_replan_feedback(root: Path, guide: str, guide_text: str, feedback: str) 
 def ledger_parent(text: str) -> str | None:
     """Return one live ledger's parent from its reader-visible header only."""
 
-    from references import finding_guard
+    from tools.report_preflight import _guard
 
-    _source, visible, quoted = finding_guard._reader_visible(text)
+    _source, visible, quoted = _guard()._reader_visible(text)
     header: list[str] = []
     for index, line in enumerate(visible):
         if index in quoted:
