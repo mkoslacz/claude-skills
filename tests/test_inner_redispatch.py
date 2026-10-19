@@ -1077,23 +1077,86 @@ class InnerRedispatchTests(RedispatchFixture):
         head_history = self.root / "historical-head-ledger.md"
         head_history.write_text(claiming)
         self.commit()
-        with self.assertRaisesRegex(budget.InnerRedispatchError, "repeated Cycle plan"):
-            budget.cycle_ledgers(self.root, "cycle.md", tree="HEAD")
+        self.assertEqual(
+            ("ledger.md",), budget.cycle_ledgers(self.root, "cycle.md", tree="HEAD")
+        )
 
         head_history.write_text(unrelated)
         self.commit()
         index_history = self.root / "historical-index-ledger.md"
         index_history.write_text(claiming)
         self.git("add", "--", index_history.name)
-        with self.assertRaisesRegex(budget.InnerRedispatchError, "repeated Cycle plan"):
-            budget.cycle_ledgers(self.root, "cycle.md", tree="index")
+        self.assertEqual(
+            ("ledger.md",), budget.cycle_ledgers(self.root, "cycle.md", tree="index")
+        )
 
         index_history.write_text(unrelated)
         self.git("add", "--", index_history.name)
         worktree_history = self.root / "historical-worktree-ledger.md"
         worktree_history.write_text(claiming)
-        with self.assertRaisesRegex(budget.InnerRedispatchError, "repeated Cycle plan"):
-            budget.cycle_ledgers(self.root, "cycle.md", tree="worktree")
+        self.assertEqual(
+            ("ledger.md",),
+            budget.cycle_ledgers(self.root, "cycle.md", tree="worktree"),
+        )
+
+    def test_ledger_parent_uses_only_one_reader_visible_header_plan(self) -> None:
+        cases = (
+            (
+                "live",
+                "# Execution ledger\n\n**Cycle plan:** `cycle.md`\n",
+                "cycle.md",
+            ),
+            (
+                "fenced",
+                "# Ledger\n\n```text\n**Cycle plan:** `cycle.md`\n```\n",
+                None,
+            ),
+            (
+                "closing",
+                "# Closing ledger\n\n**Cycle plan:** `cycle.md`\n"
+                "**Live register:** `ledger.md`\n",
+                None,
+            ),
+            (
+                "terminal",
+                "# Terminal ledger\n\n**Live register:** `ledger.md`\n"
+                "Guide: `guide.md`\n",
+                None,
+            ),
+            (
+                "duplicate",
+                "# Ledger\n**Cycle plan:** `cycle.md`\n"
+                "**Cycle plan:** `cycle.md`\n",
+                None,
+            ),
+            (
+                "below-header",
+                "# Ledger\n\n## Rows\n\n**Cycle plan:** `cycle.md`\n",
+                None,
+            ),
+        )
+        for name, text, expected in cases:
+            with self.subTest(name=name):
+                self.assertEqual(expected, budget.ledger_parent(text))
+
+    def test_cycle_ledger_scan_ignores_examples_and_closing_copies(self) -> None:
+        (self.root / "fenced-ledger.md").write_text(
+            "# Ledger example\n\n```text\n**Cycle plan:** `cycle.md`\n```\n"
+        )
+        (self.root / "closing-ledger.md").write_text(
+            "# Closing ledger\n\n**Cycle plan:** `cycle.md`\n"
+            "**Live register:** `ledger.md`\n"
+        )
+        self.commit()
+        self.assertEqual(("ledger.md",), budget.cycle_ledgers(self.root, "cycle.md"))
+
+        (self.root / "second-ledger.md").write_text(
+            "# Second execution ledger\n\n**Cycle plan:** `cycle.md`\n"
+        )
+        self.commit()
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "another execution ledger"):
+            self.admit(self.request())
+
 
     def test_declare_reserves_and_refuses_before_output_for_extra_launch(self) -> None:
         # OP-25: declare reserves a planned run before it launches; a run that

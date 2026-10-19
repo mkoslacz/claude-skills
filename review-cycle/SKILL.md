@@ -622,6 +622,7 @@ and outcome sessions = `{total}`.
 ```
 
 Rows go into the committed live ledger (`package-intake.md`); evidence stays in reports, not chat.
+The accumulated terminal ledger's header names its live ledger with `**Live register:**` and carries no `**Cycle plan:**`.
 It is never appended to this plan file: the immutability guard forbids rewriting one.
 At a terminator (floor met, stall, bound, or gate), write rows
 once to `{implementation-guide-directory}/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md`:

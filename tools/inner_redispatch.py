@@ -615,7 +615,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     committed = _git(root, "show", f"HEAD:{record}")
     if (
         not _is_ledger(committed)
-        or _field(committed, "Cycle plan") != _parent_cycle(guide_text)
+        or ledger_parent(committed) != _parent_cycle(guide_text)
         or cycle_ledgers(root, str(_parent_cycle(guide_text))) != (record,)
         or not _pending_implementation(committed, guide_path)
     ):
@@ -823,12 +823,30 @@ def eff_replan_feedback(root: Path, guide: str, guide_text: str, feedback: str) 
     return not report.errors and bool(planned) and planned <= emitted
 
 
+def ledger_parent(text: str) -> str | None:
+    """Return one live ledger's parent from its reader-visible header only."""
+
+    from references import finding_guard
+
+    _source, visible, quoted = finding_guard._reader_visible(text)
+    header: list[str] = []
+    for index, line in enumerate(visible):
+        if index in quoted:
+            continue
+        if line.startswith("## "):
+            break
+        header.append(line)
+    content = "\n".join(header)
+    if re.search(r"^# [^\n]*\bledger\b", content, re.MULTILINE | re.IGNORECASE) is None:
+        return None
+    if _field_values(content, "Live register"):
+        return None
+    plans = _field_values(content, "Cycle plan")
+    return plans[0] if len(plans) == 1 else None
+
+
 def _is_ledger(text: str) -> bool:
-    return (
-        re.search(r"^# [^\n]*\bledger\b", text, re.MULTILINE | re.IGNORECASE)
-        is not None
-        and re.search(r"^\*\*Live register:\*\*\s*`[^`]+`", text, re.MULTILINE) is None
-    )
+    return ledger_parent(text) is not None
 
 
 def cycle_ledgers(root: Path, parent: str, *, tree: str = "HEAD") -> tuple[str, ...]:
@@ -863,12 +881,9 @@ def cycle_ledgers(root: Path, parent: str, *, tree: str = "HEAD") -> tuple[str, 
         else:
             path = entry
             text = (root / entry).read_text(encoding="utf-8", errors="replace")
-        if _is_ledger(text):
-            parents = _field_values(text, "Cycle plan")
-            if parent in parents:
-                if len(parents) > 1:
-                    raise InnerRedispatchError("INNER_REDISPATCH: repeated Cycle plan")
-                found.append(path)
+        ledger = ledger_parent(text)
+        if ledger == parent:
+            found.append(path)
     return tuple(found)
 
 
@@ -1055,7 +1070,7 @@ def admit(
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: another guide cannot restart this cycle; require the admitted verification replan"
                 )
-        if not _is_ledger(committed) or _field(committed, "Cycle plan") != parent:
+        if ledger_parent(committed) != parent:
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: ledger belongs to another cycle"
             )
@@ -1416,7 +1431,7 @@ def _pending_row_owner(
         return False
     parent = _parent_cycle(source)
     if parent is not None:
-        if not _is_ledger(original) or _field(original, "Cycle plan") != parent:
+        if ledger_parent(original) != parent:
             return False
         if any(candidate != record for candidate in cycle_ledgers(root, parent)):
             return False
