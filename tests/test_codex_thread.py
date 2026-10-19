@@ -527,6 +527,75 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(set(call).intersection({"agent"}), set())
         self.assertFalse((self.directory / "tier-resolution.json").exists())
 
+    def test_retained_verification_call_uses_its_foreign_toolkit(self):
+        from tools import round_evidence
+
+        toolkit = self.directory / "retained-toolkit"
+        (toolkit / "tools").mkdir(parents=True)
+        client = toolkit / "tools/codex_thread.py"
+        client.write_text("")
+        calls_path = self.directory / "retained-calls.json"
+        log = self.directory / "retained-events.jsonl"
+        argv = [
+            str(self.directory / "codex"),
+            str(client),
+            "--model",
+            "gpt-6-astra",
+            "--effort",
+            "ultra",
+        ]
+        calls_path.write_text(
+            json.dumps(
+                [
+                    {
+                        "runtime": "codex",
+                        "transport": "app-server",
+                        "provenance": "verification",
+                        "argv": argv,
+                        "launcher": {
+                            "argv": argv,
+                            "binary": str(self.directory / "codex"),
+                            "version": "codex-cli fixture",
+                            "route": "app-server",
+                        },
+                        "record": str(self.directory / "native.jsonl"),
+                        "dispatch_payload_binding": {
+                            "toolkit_root": str(toolkit.resolve())
+                        },
+                    }
+                ]
+            )
+        )
+        metadata = {
+            "calls": str(calls_path),
+            "protected_dispatch": {"toolkit_root": str(toolkit.resolve())},
+        }
+        read_calls = round_evidence.read_calls
+
+        class RouteChecked(Exception):
+            pass
+
+        def read_and_stop(path, *, retained_toolkit=None):
+            self.assertEqual(retained_toolkit, toolkit.resolve())
+            self.assertEqual(
+                len(read_calls(path, retained_toolkit=retained_toolkit)), 1
+            )
+            raise RouteChecked
+
+        with (
+            patch.object(round_evidence, "read_calls", side_effect=read_and_stop),
+            self.assertRaises(RouteChecked),
+        ):
+            subject._retained_verification_call(
+                metadata, self.directory / "context.json", log
+            )
+
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError,
+            "recorded argv differs from the resolved launch route",
+        ):
+            read_calls(calls_path)
+
     def protected_main_case(
         self,
         name: str,

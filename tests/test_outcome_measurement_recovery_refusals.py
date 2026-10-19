@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tests.outcome_recovery_fixture import PartialSourceFixture, RecoveryFixture
 from tests.test_round_close import git
@@ -411,6 +412,108 @@ class OutcomeRecoveryRefusalTests(unittest.TestCase):
         proof = self.validate()
         self.assertEqual(proof.publication_commit, published)
         self.assertEqual(proof.achieved_refs, frozenset({fixture.effect}))
+
+
+class RetainedRecoveryToolkitTests(unittest.TestCase):
+    class RetainedCallReached(Exception):
+        pass
+
+    def fixture(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        toolkit = root / "retained-toolkit"
+        (toolkit / "tools").mkdir(parents=True)
+        (toolkit / "tools/codex_thread.py").write_text("")
+        other_toolkit = root / "other-toolkit"
+        (other_toolkit / "tools").mkdir(parents=True)
+        (other_toolkit / "tools/codex_thread.py").write_text("")
+        log = root / "events.jsonl"
+        log.write_text("")
+        record = root / "native.jsonl"
+        argv = [
+            str(root / "codex"),
+            str(toolkit / "tools/codex_thread.py"),
+            "--log",
+            str(log),
+            "--cd",
+            str(root),
+            "--task-class",
+            "verification",
+            "--orchestrator-runtime",
+            "codex",
+            "--sandbox",
+            "read-only",
+            "--model",
+            "gpt-6-astra",
+            "--effort",
+            "ultra",
+        ]
+        call = {
+            "runtime": "codex",
+            "transport": "app-server",
+            "provenance": "verification",
+            "argv": argv,
+            "launcher": {
+                "argv": argv,
+                "binary": str(root / "codex"),
+                "version": "codex-cli fixture",
+                "route": "app-server",
+            },
+            "record": str(record),
+            "dispatch_payload_binding": {"toolkit_root": str(toolkit.resolve())},
+        }
+        calls = root / "calls.json"
+        calls.write_text(json.dumps([call]))
+        metadata = {
+            "calls": str(calls),
+            "record": str(record),
+            "protected_dispatch": {
+                "toolkit_root": str(toolkit.resolve()),
+                "root": str(root),
+                "expected_base": "a" * 40,
+            },
+        }
+        return root, toolkit, other_toolkit, log, calls, metadata, call
+
+    def test_retained_admission_uses_context_toolkit_for_launch_route(self) -> None:
+        from tools import codex_thread
+
+        _, _, _, log, _, metadata, _ = self.fixture()
+        context = Path(metadata["calls"]).with_name("context.json")
+        with (
+            patch.object(
+                codex_thread,
+                "_retained_verification_call",
+                side_effect=self.RetainedCallReached,
+            ) as retained,
+            self.assertRaises(self.RetainedCallReached),
+        ):
+            recovery._retained_admission(metadata, context, {})
+        retained.assert_called_once_with(metadata, context, log)
+
+    def test_retained_admission_refuses_mismatched_binding_or_provenance(self) -> None:
+        from tools import round_evidence
+
+        _, _, other_toolkit, _, _, metadata, call = self.fixture()
+        call["dispatch_payload_binding"]["toolkit_root"] = str(other_toolkit.resolve())
+        Path(metadata["calls"]).write_text(json.dumps([call]))
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError,
+            "retained launch is not bound to its original toolkit",
+        ):
+            recovery._retained_admission(metadata, Path("context.json"), {})
+
+        call["dispatch_payload_binding"]["toolkit_root"] = metadata[
+            "protected_dispatch"
+        ]["toolkit_root"]
+        call["provenance"] = "implementation"
+        Path(metadata["calls"]).write_text(json.dumps([call]))
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError,
+            "retained launch is not bound to its original toolkit",
+        ):
+            recovery._retained_admission(metadata, Path("context.json"), {})
 
 
 class OutcomeRecoveryInitialCompletenessTests(unittest.TestCase):

@@ -645,7 +645,10 @@ def _retained_verification_call(
     from tools.round_evidence import launch_pair, read_calls
     from tools.protected_runtime_record import _dispatch_binding_errors
 
-    calls = read_calls(Path(metadata["calls"]))
+    calls = read_calls(
+        Path(metadata["calls"]),
+        retained_toolkit=Path(metadata["protected_dispatch"]["toolkit_root"]),
+    )
     if len(calls) != 1 or calls[0].get("provenance") != "verification":
         raise ValueError(
             "protected native collection requires one original verification call"

@@ -862,7 +862,10 @@ def _retained_admission(
 ) -> None:
     from tools import codex_thread
 
-    calls = round_evidence.read_calls(Path(metadata["calls"]))
+    calls = round_evidence.read_calls(
+        Path(metadata["calls"]),
+        retained_toolkit=Path(metadata["protected_dispatch"]["toolkit_root"]),
+    )
     _require(len(calls) == 1, "one original retained invocation required")
     argv = calls[0].get("argv", [])
     _require(
@@ -918,6 +921,7 @@ def _retained_admission(
             Path(metadata["record"]),
             state,
             dispatch_calls_path=Path(metadata["calls"]),
+            retained_toolkit=Path(metadata["protected_dispatch"]["toolkit_root"]),
         )
     )
     directory = Path(request["envelope"]["protected_execution"]["evidence_directory"])
@@ -1393,6 +1397,7 @@ def collect(context: Path) -> dict[str, Any]:
             Path(metadata["record"]),
             state,
             dispatch_calls_path=Path(metadata["calls"]),
+            retained_toolkit=Path(request["toolkit_root"]),
         )
     )
     evidence_dir = Path(

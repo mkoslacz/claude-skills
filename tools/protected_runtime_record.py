@@ -2282,6 +2282,7 @@ def produce_record(
     writer_native_path: Path | Sequence[Path] | None = None,
     dispatch_calls_path: Path | None = None,
     judgment_context: Mapping[str, Any] | None = None,
+    retained_toolkit: Path | None = None,
 ) -> str:
     """Produce canonical record bytes from native evidence and repo state.
 
@@ -2418,7 +2419,7 @@ def produce_record(
     if dispatch_calls_path is not None:
         from tools.round_evidence import read_calls
 
-        calls = read_calls(dispatch_calls_path)
+        calls = read_calls(dispatch_calls_path, retained_toolkit=retained_toolkit)
         protected_calls = [
             call for call in calls if call.get("provenance") == "verification"
         ]
