@@ -429,9 +429,14 @@ def _operator_gate(
         raise ValueError(
             "terminal owner: operator authorization needs an absolute native record"
         )
-    native_digest = hashlib.sha256(native_path.read_bytes()).hexdigest()
+    native_digest = hashlib.sha256(
+        codex_native.read_rollout_bytes(native_path)
+    ).hexdigest()
     records = codex_native.rows(native_path)
-    if hashlib.sha256(native_path.read_bytes()).hexdigest() != native_digest:
+    if (
+        hashlib.sha256(codex_native.read_rollout_bytes(native_path)).hexdigest()
+        != native_digest
+    ):
         raise ValueError(
             "terminal owner: native authorization changed while being read"
         )
@@ -720,6 +725,8 @@ def _native_result(
     record: Path,
 ) -> tuple[dict[str, Any], dict[str, Any], object]:
     """The native return, its result and the instant its task completed."""
+    from tools import codex_native
+
     native = dict(ADAPTERS["codex"].read_verifier(record))
     wrapper = json.loads(record.read_text())
     if (
@@ -730,11 +737,8 @@ def _native_result(
         raise ValueError(
             "terminal owner: requires one completed fresh owner without delegated verdicts"
         )
-    rows = [
-        json.loads(line)
-        for line in Path(wrapper["path"]).read_text().splitlines()
-        if line.strip()
-    ]
+    rollout = codex_native.read_rollout_bytes(Path(wrapper["path"])).decode()
+    rows = [json.loads(line) for line in rollout.splitlines() if line.strip()]
     terminal_rows = [
         row
         for row in rows

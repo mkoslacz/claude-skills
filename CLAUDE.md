@@ -509,7 +509,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.3.1`.
+- Version: `16.3.2`.
 - **Effort calibration** (operator-approved 2026-10-14;
   `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
   The `standard` tier's default rung and a multi-card report signer's effort were lowered;
@@ -560,6 +560,10 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   may be a dependency directory (`dependency_overlays` on the protected bridge). The Codex judgment floor is
   `high/default` (`references/runtime-execution.md`). A retry may name a strict subset of its predecessor's failed cards, native runs included.
   `review_evidence.py` reads Git once per measurement and ignores comment markers in strings.
+- **Codex rollout compression and recovery** (16.3.2;
+  `docs/audits/operator-findings-20261019-1404-codex-rollout-compression-recovery.md` and its guide). Native
+  Codex rollout readers fall back to the `.jsonl.zst` sibling, and a committed not-read recovery re-validates its
+  launch against its retained toolkit.
 - **Delivery overhead cuts** (operator-approved 2026-10-13;
   `docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md` and its guide). A Review
   Cycle ends at a clean verification chain plus achieved closing outcomes: `resume_machine`

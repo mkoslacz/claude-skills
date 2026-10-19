@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import io
 import json
 import tempfile
@@ -15,6 +16,11 @@ from tests import test_terminal_owner as native_tests
 from tests.test_launch_preconditions import launch_fixture
 from tests.test_round_close_outcome_resume import OutcomeResumeFixture
 from tools import round_close, terminal_owner as subject
+
+try:
+    ZSTD = importlib.import_module("compression.zstd")
+except ImportError:
+    ZSTD = None
 
 
 def sha(path: Path) -> str:
@@ -176,6 +182,17 @@ class TerminalEffectGateTests(unittest.TestCase):
             "reason": "Fixture native question names exactly one command/source, followed by its affirmative reply; no extending input.",
         }
 
+    def compress_native_rollout(self) -> Path:
+        assert ZSTD is not None
+        original = self.fixture.native
+        native = original.with_name("operator-native.jsonl")
+        compressed = native.with_name(native.name + ".zst")
+        compressed.write_bytes(ZSTD.compress(original.read_bytes()))
+        original.unlink()
+        self.fixture.native = native
+        self.configure()
+        return compressed
+
     def public(self) -> tuple[int, str, str]:
         native = self.native.codex_fixture()
 
@@ -236,6 +253,44 @@ class TerminalEffectGateTests(unittest.TestCase):
         self.fixture.native.write_text(self.fixture.native.read_text() + " ")
         with self.assertRaisesRegex(ValueError, "instruction differs|dispatch differs"):
             subject.collect(self.context)
+
+    @unittest.skipUnless(ZSTD is not None, "compression.zstd is unavailable")
+    def test_operator_gate_admits_zst_only_native_authorization(self) -> None:
+        self.compress_native_rollout()
+        status, output, error = self.public()
+        self.assertEqual((status, error), (0, ""))
+        result = next(
+            json.loads(line)
+            for line in output.splitlines()
+            if line.startswith("{") and "product_success" in json.loads(line)
+        )
+        self.assertFalse(result["product_success"])
+
+    def test_operator_gate_names_unavailable_zstd_module(self) -> None:
+        from tools import codex_native
+
+        original = self.fixture.native
+        native = original.with_name("operator-native.jsonl")
+        sibling = native.with_name(native.name + ".zst")
+        sibling.write_bytes(b"module import is checked before decompression")
+        original.unlink()
+        self.fixture.native = native
+        metadata = json.loads(self.context.read_text())
+        metadata["terminal_owner"]["operator_gate"] = self.fixture.gate()
+        self.context.write_text(json.dumps(metadata))
+
+        def unavailable(name: str):
+            self.assertEqual(name, "compression.zstd")
+            raise ModuleNotFoundError(f"No module named {name}", name=name)
+
+        with (
+            patch.object(
+                codex_native.importlib, "import_module", side_effect=unavailable
+            ),
+            self.assertRaisesRegex(ValueError, "compression.zstd") as error,
+        ):
+            subject._subject(metadata)
+        self.assertIn(str(sibling), str(error.exception))
 
     def test_roots_drain_to_effect_plan_then_public_gate_never_success(self):
         self.fixture.add_outcome(second=True)

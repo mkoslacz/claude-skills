@@ -28,7 +28,7 @@ from typing import Any, TextIO
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import context_packet
+from tools import codex_native, context_packet
 from tools.launch_preconditions import (
     PROBE_TASK_CLASS,
     VERIFICATION_TASK_CLASS,
@@ -470,8 +470,11 @@ class AppServer:
                     f"DELEGATED_CHILDREN_UNREADABLE: child {child_id} has no rollout path"
                 )
             try:
-                with Path(path).open("rb") as stream:
-                    stream.read(1)
+                codex_native.read_rollout_bytes(Path(path))
+            except codex_native.RolloutReadError as error:
+                raise DaemonError(
+                    f"DELEGATED_CHILDREN_UNREADABLE: child {child_id} rollout is unreadable: {error}"
+                ) from error
             except OSError as error:
                 raise DaemonError(
                     f"DELEGATED_CHILDREN_UNREADABLE: child {child_id} rollout is unreadable"
@@ -648,7 +651,10 @@ def _retained_verification_call(
     from tools.round_evidence import launch_pair, read_calls
     from tools.protected_runtime_record import _dispatch_binding_errors
 
-    calls = read_calls(Path(metadata["calls"]))
+    calls = read_calls(
+        Path(metadata["calls"]),
+        retained_toolkit=Path(metadata["protected_dispatch"]["toolkit_root"]),
+    )
     if len(calls) != 1 or calls[0].get("provenance") != "verification":
         raise ValueError(
             "protected native collection requires one original verification call"

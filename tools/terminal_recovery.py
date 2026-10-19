@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from tools import context_packet, round_close, round_evidence
+from tools import codex_native, context_packet, round_close, round_evidence
 from tools.protected_runtime_record import ADAPTERS, _instant, produce_record
 
 SCHEMA = "terminal-abort-recovery-v1"
@@ -86,9 +86,12 @@ def _pending_process(
 
 
 def _hash(path: Path) -> str:
-    if path.is_symlink() or not path.is_file():
+    source = codex_native.rollout_source(path)
+    if source.is_symlink() or not source.is_file():
         raise ValueError(f"terminal recovery: missing or redirected evidence: {path}")
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashlib.sha256(
+        codex_native.read_rollout_bytes(path, source=source)
+    ).hexdigest()
 
 
 def _json(path: Path) -> dict[str, Any]:
@@ -101,7 +104,8 @@ def _json(path: Path) -> dict[str, Any]:
 
 def _rows(path: Path) -> list[dict[str, Any]]:
     _hash(path)
-    rows = [_decode(line) for line in path.read_text().splitlines() if line.strip()]
+    text = codex_native.read_rollout_bytes(path).decode()
+    rows = [_decode(line) for line in text.splitlines() if line.strip()]
     if not rows or any(not isinstance(row, dict) for row in rows):
         raise ValueError("terminal recovery: malformed native evidence")
     return rows

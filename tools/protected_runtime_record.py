@@ -1211,10 +1211,16 @@ class NativeAdapter(Protocol):
 def _records(path: Path) -> list[Mapping[str, Any]]:
     if not isinstance(path, Path):
         raise ProtectedAdmissionError("native evidence must be read from a Path")
+    from tools import codex_native
+
     try:
         # A JSONL record ends only at "\n": JSON keeps U+2028 and U+2029 raw inside
         # strings, and str.splitlines() would split a transcript line on them.
-        lines = path.read_text(encoding="utf-8").split("\n")
+        lines = codex_native.read_rollout_bytes(path).decode("utf-8").split("\n")
+    except codex_native.RolloutReadError as error:
+        raise ProtectedAdmissionError(
+            f"cannot read native evidence: {error}"
+        ) from error
     except OSError as error:
         raise ProtectedAdmissionError(f"cannot read native evidence: {path}") from error
     result: list[Mapping[str, Any]] = []
@@ -1721,7 +1727,7 @@ def _codex_bound_rollouts(
         root_records = _records(Path(str(root_path)))
     except ProtectedAdmissionError as error:
         raise _delegated_children_unreadable(
-            "root rollout file is unreadable"
+            f"root rollout file is unreadable: {error}"
         ) from error
     actual_root, _ = _codex_session(root_records)
     if actual_root != root_id:
@@ -1750,7 +1756,7 @@ def _codex_bound_rollouts(
             child_records = _records(Path(str(path)))
         except ProtectedAdmissionError as error:
             raise _delegated_children_unreadable(
-                f"child {child_id} rollout file is unreadable"
+                f"child {child_id} rollout file is unreadable: {error}"
             ) from error
         actual_child, _ = _codex_session(child_records)
         actual_parent, actual_source = _codex_child_lineage(child_records)
@@ -2276,6 +2282,7 @@ def produce_record(
     writer_native_path: Path | Sequence[Path] | None = None,
     dispatch_calls_path: Path | None = None,
     judgment_context: Mapping[str, Any] | None = None,
+    retained_toolkit: Path | None = None,
 ) -> str:
     """Produce canonical record bytes from native evidence and repo state.
 
@@ -2412,7 +2419,7 @@ def produce_record(
     if dispatch_calls_path is not None:
         from tools.round_evidence import read_calls
 
-        calls = read_calls(dispatch_calls_path)
+        calls = read_calls(dispatch_calls_path, retained_toolkit=retained_toolkit)
         protected_calls = [
             call for call in calls if call.get("provenance") == "verification"
         ]

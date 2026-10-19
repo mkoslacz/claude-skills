@@ -72,9 +72,14 @@ def _read(path: Path) -> str:
     _require(
         path.is_absolute() and not path.is_symlink(), "canonical evidence path required"
     )
-    before = path.stat()
-    data = path.read_text()
-    after = path.stat()
+    source = codex_native.rollout_source(path)
+    _require(
+        source.is_absolute() and not source.is_symlink(),
+        "canonical evidence path required",
+    )
+    before = source.stat()
+    data = codex_native.read_rollout_bytes(path, source=source).decode()
+    after = source.stat()
     _require(
         (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
         == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns),
@@ -857,7 +862,10 @@ def _retained_admission(
 ) -> None:
     from tools import codex_thread
 
-    calls = round_evidence.read_calls(Path(metadata["calls"]))
+    calls = round_evidence.read_calls(
+        Path(metadata["calls"]),
+        retained_toolkit=Path(metadata["protected_dispatch"]["toolkit_root"]),
+    )
     _require(len(calls) == 1, "one original retained invocation required")
     argv = calls[0].get("argv", [])
     _require(
@@ -913,6 +921,7 @@ def _retained_admission(
             Path(metadata["record"]),
             state,
             dispatch_calls_path=Path(metadata["calls"]),
+            retained_toolkit=Path(metadata["protected_dispatch"]["toolkit_root"]),
         )
     )
     directory = Path(request["envelope"]["protected_execution"]["evidence_directory"])
@@ -1388,6 +1397,7 @@ def collect(context: Path) -> dict[str, Any]:
             Path(metadata["record"]),
             state,
             dispatch_calls_path=Path(metadata["calls"]),
+            retained_toolkit=Path(request["toolkit_root"]),
         )
     )
     evidence_dir = Path(
@@ -1660,6 +1670,7 @@ def _validate_report(
     authorization = _authorization(
         spec["authorization"], until=proof["authorization_event"]["timestamp"]
     )
+    _unused_permission(spec, failure, spec["authorized_capture"])
     _unused_permission(spec, failure, authorization)
     _same_operator_input(spec["authorized_capture"], authorization)
     _require(

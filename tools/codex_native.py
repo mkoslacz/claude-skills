@@ -8,11 +8,12 @@ every use. It is not lifecycle state or an agent-authored execution receipt.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 SCHEMA = "codex-native-capabilities-v1"
 BINDING = "codex-native-binding-v1"
@@ -23,14 +24,50 @@ def refuse(reason: str) -> ValueError:
     return ValueError(f"CODEX_NATIVE_EVIDENCE: {reason}")
 
 
+class RolloutReadError(ValueError):
+    pass
+
+
+def rollout_source(path: Path) -> Path:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        if path.name.endswith(".jsonl"):
+            sibling = path.with_name(path.name + ".zst")
+            if sibling.is_file() and not sibling.is_symlink():
+                return sibling
+    return path
+
+
+def read_rollout_bytes(path: Path, *, source: Path | None = None) -> bytes:
+    source = rollout_source(path) if source is None else source
+    data = source.read_bytes()
+    if source == path:
+        return data
+    try:
+        zstd = importlib.import_module("compression.zstd")
+    except ImportError as error:
+        raise RolloutReadError(
+            f"compression.zstd is unavailable for compressed rollout sibling {source}"
+        ) from error
+    try:
+        return cast(bytes, zstd.decompress(data))
+    except Exception as error:
+        raise RolloutReadError(
+            f"corrupt compressed rollout sibling: {source}"
+        ) from error
+
+
 def rows(path: Path) -> list[dict[str, Any]]:
     try:
-        text = path.read_text()
+        text = read_rollout_bytes(path).decode()
         try:
             value = json.loads(text)
             data = value if isinstance(value, list) else [value]
         except json.JSONDecodeError:
             data = [json.loads(line) for line in text.splitlines() if line.strip()]
+    except RolloutReadError as error:
+        raise refuse(str(error)) from error
     except (OSError, ValueError) as error:
         raise refuse(f"cannot read runtime record {path}") from error
     if not data or any(not isinstance(row, dict) for row in data):
