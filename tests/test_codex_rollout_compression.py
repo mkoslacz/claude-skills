@@ -1,13 +1,21 @@
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from tools import codex_native, outcome_measurement_recovery, protected_runtime_record
+from tools import (
+    codex_native,
+    codex_thread,
+    outcome_measurement_recovery,
+    protected_runtime_record,
+    terminal_owner,
+    terminal_recovery,
+)
 
 try:
     ZSTD = importlib.import_module("compression.zstd")
@@ -32,6 +40,58 @@ class CodexRolloutCompressionTests(unittest.TestCase):
         sibling.write_bytes(ZSTD.compress(content or self.content.encode()))
         return sibling
 
+    def _native_result(
+        self, path: Path, *, compressed: bool = False
+    ) -> tuple[dict, dict, object]:
+        row = {
+            "type": "event_msg",
+            "timestamp": "2026-10-19T00:00:00Z",
+            "payload": {"type": "task_complete", "last_agent_message": "{}"},
+        }
+        content = (json.dumps(row) + "\n").encode()
+        if compressed:
+            assert ZSTD is not None
+            path.with_name(path.name + ".zst").write_bytes(ZSTD.compress(content))
+        else:
+            path.write_bytes(content)
+        record = Path(self.temporary.name) / "operator-native.json"
+        record.write_text(
+            json.dumps(
+                {
+                    "status": "completed",
+                    "threadId": "owner",
+                    "children": [],
+                    "path": str(path),
+                }
+            )
+        )
+        with (
+            patch.object(
+                terminal_owner.ADAPTERS["codex"],
+                "read_verifier",
+                return_value={"no_history_run_id": "owner"},
+            ),
+            patch.object(terminal_owner, "_returned_result", return_value={"ok": True}),
+        ):
+            return terminal_owner._native_result(record)
+
+    def _child_rollouts(self, path: Path) -> list[dict[str, str]]:
+        client = object.__new__(codex_thread.AppServer)
+        client.request = Mock(
+            side_effect=[
+                {"data": [{"id": "child"}], "nextCursor": None},
+                {
+                    "thread": {
+                        "id": "child",
+                        "parentThreadId": "root",
+                        "sourceKind": "subAgent",
+                        "path": str(path),
+                    }
+                },
+            ]
+        )
+        return client.child_rollouts("root")
+
     @unittest.skipUnless(ZSTD is not None, "compression.zstd is unavailable")
     def test_reader_and_native_readers_use_zst_only_rollout(self) -> None:
         sibling = self.compressed_sibling()
@@ -47,7 +107,8 @@ class CodexRolloutCompressionTests(unittest.TestCase):
     def test_plain_file_wins_without_opening_sibling(self) -> None:
         plain = self.content.encode()
         self.path.write_bytes(plain)
-        sibling = self.compressed_sibling(b"corrupt")
+        sibling = self.path.with_name(self.path.name + ".zst")
+        sibling.write_bytes(b"unused sibling")
         read_bytes = Path.read_bytes
 
         def reject_sibling(candidate: Path) -> bytes:
@@ -79,6 +140,7 @@ class CodexRolloutCompressionTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             outcome_measurement_recovery._read(self.path)
 
+    @unittest.skipUnless(ZSTD is not None, "compression.zstd is unavailable")
     def test_corrupt_sibling_has_a_distinct_refusal(self) -> None:
         sibling = self.path.with_name(self.path.name + ".zst")
         sibling.write_bytes(b"not zstandard")
@@ -88,6 +150,7 @@ class CodexRolloutCompressionTests(unittest.TestCase):
             codex_native.rows(self.path)
         self.assertIn(str(sibling), str(error.exception))
 
+    @unittest.skipUnless(ZSTD is not None, "compression.zstd is unavailable")
     def test_bound_root_and_child_errors_keep_compression_reason(self) -> None:
         root_path = Path(self.temporary.name) / "root.jsonl"
         child_path = Path(self.temporary.name) / "child.jsonl"
@@ -160,6 +223,39 @@ class CodexRolloutCompressionTests(unittest.TestCase):
             ) as recovery_error:
                 outcome_measurement_recovery._read(self.path)
             self.assertIn(str(sibling), str(recovery_error.exception))
+            with self.assertRaisesRegex(
+                codex_native.RolloutReadError, "compression.zstd"
+            ) as terminal_recovery_error:
+                terminal_recovery._rows(self.path)
+            self.assertIn(str(sibling), str(terminal_recovery_error.exception))
+            record = Path(self.temporary.name) / "operator-native.json"
+            record.write_text(
+                json.dumps(
+                    {
+                        "status": "completed",
+                        "threadId": "owner",
+                        "children": [],
+                        "path": str(self.path),
+                    }
+                )
+            )
+            with (
+                patch.object(
+                    terminal_owner.ADAPTERS["codex"],
+                    "read_verifier",
+                    return_value={"no_history_run_id": "owner"},
+                ),
+                self.assertRaisesRegex(
+                    codex_native.RolloutReadError, "compression.zstd"
+                ) as terminal_owner_error,
+            ):
+                terminal_owner._native_result(record)
+            self.assertIn(str(sibling), str(terminal_owner_error.exception))
+            with self.assertRaisesRegex(
+                codex_thread.DaemonError, "compression.zstd"
+            ) as child_rollout_error:
+                self._child_rollouts(self.path)
+            self.assertIn(str(sibling), str(child_rollout_error.exception))
 
     def test_recovery_reader_refuses_symlink_sibling(self) -> None:
         target = Path(self.temporary.name) / "target.zst"
@@ -171,6 +267,45 @@ class CodexRolloutCompressionTests(unittest.TestCase):
             self.skipTest(f"symlinks unavailable: {error}")
         with self.assertRaises(OSError):
             outcome_measurement_recovery._read(self.path)
+
+    def test_terminal_recovery_rows_read_plain_rollout(self) -> None:
+        self.path.write_text(self.content)
+        self.assertEqual(terminal_recovery._rows(self.path), self.rows)
+        self.assertEqual(
+            terminal_recovery._hash(self.path),
+            hashlib.sha256(self.content.encode()).hexdigest(),
+        )
+
+    @unittest.skipUnless(ZSTD is not None, "compression.zstd is unavailable")
+    def test_terminal_recovery_rows_read_zst_only_rollout(self) -> None:
+        self.compressed_sibling()
+        self.assertEqual(terminal_recovery._rows(self.path), self.rows)
+        self.assertEqual(
+            terminal_recovery._hash(self.path),
+            hashlib.sha256(self.content.encode()).hexdigest(),
+        )
+
+    def test_terminal_owner_native_result_reads_plain_rollout(self) -> None:
+        native, result, timestamp = self._native_result(self.path)
+        self.assertEqual(native, {"no_history_run_id": "owner"})
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(timestamp, "2026-10-19T00:00:00Z")
+
+    @unittest.skipUnless(ZSTD is not None, "compression.zstd is unavailable")
+    def test_terminal_owner_native_result_reads_zst_only_rollout(self) -> None:
+        native, result, timestamp = self._native_result(self.path, compressed=True)
+        self.assertEqual(native, {"no_history_run_id": "owner"})
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(timestamp, "2026-10-19T00:00:00Z")
+
+    def test_child_rollouts_read_plain_rollout(self) -> None:
+        self.path.write_text(self.content)
+        self.assertEqual(self._child_rollouts(self.path)[0]["path"], str(self.path))
+
+    @unittest.skipUnless(ZSTD is not None, "compression.zstd is unavailable")
+    def test_child_rollouts_read_zst_only_rollout(self) -> None:
+        self.compressed_sibling()
+        self.assertEqual(self._child_rollouts(self.path)[0]["path"], str(self.path))
 
 
 if __name__ == "__main__":

@@ -725,6 +725,8 @@ def _native_result(
     record: Path,
 ) -> tuple[dict[str, Any], dict[str, Any], object]:
     """The native return, its result and the instant its task completed."""
+    from tools import codex_native
+
     native = dict(ADAPTERS["codex"].read_verifier(record))
     wrapper = json.loads(record.read_text())
     if (
@@ -735,11 +737,8 @@ def _native_result(
         raise ValueError(
             "terminal owner: requires one completed fresh owner without delegated verdicts"
         )
-    rows = [
-        json.loads(line)
-        for line in Path(wrapper["path"]).read_text().splitlines()
-        if line.strip()
-    ]
+    rollout = codex_native.read_rollout_bytes(Path(wrapper["path"])).decode()
+    rows = [json.loads(line) for line in rollout.splitlines() if line.strip()]
     terminal_rows = [
         row
         for row in rows
