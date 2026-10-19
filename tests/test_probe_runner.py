@@ -1008,12 +1008,15 @@ class PhpUnitProbeTests(unittest.TestCase):
     def test_phpunit_failures_keep_class_method_and_data_set_identity(self) -> None:
         output = (
             "1) App\\Tests\\CartTest::testTotal\n"
-            '2) App\\Tests\\CartTest::testDiscount with data set "empty cart"\n'
+            "2) App\\Tests\\CartTest::testPrice with data set #0 (1.5)\n"
+            '3) App\\Tests\\CartTest::testDiscount with data set "empty cart" '
+            "('during')\n"
         )
         self.assertEqual(
             probe_runner.failing_test_identities(output),
             {
                 "App\\Tests\\CartTest::testTotal",
+                "App\\Tests\\CartTest::testPrice with data set #0",
                 'App\\Tests\\CartTest::testDiscount with data set "empty cart"',
             },
         )
@@ -1021,25 +1024,38 @@ class PhpUnitProbeTests(unittest.TestCase):
     def test_legacy_method_name_keeps_phpunit_data_set_identity(self) -> None:
         price = "Tests\\Unit\\PriceTest::testRounds with data set #0 (1.5)"
         tax = "Tests\\Unit\\TaxTest::testApplies with data set #3 (2.5)"
-        dotted_argument = "Tests\\Unit\\PriceTest::testRounds with data set #0 (a.b::c)"
+        dotted_key = 'Tests\\Unit\\PriceTest::testRounds with data set "v1.2" (1.5)'
 
         self.assertNotEqual(
             probe_runner.method_name(price), probe_runner.method_name(tax)
         )
-        self.assertEqual(
-            probe_runner.method_name(price), "testRounds with data set #0 (1.5)"
-        )
+        self.assertEqual(probe_runner.method_name(price), "testRounds with data set #0")
         self.assertEqual(
             probe_runner.method_name("testRounds"),
             probe_runner.method_name("Tests\\Unit\\PriceTest::testRounds"),
         )
         self.assertEqual(
-            probe_runner.method_name("testRounds with data set #0 (1.5)"),
+            probe_runner.method_name("testRounds with data set #0 (2.5)"),
             probe_runner.method_name(price),
         )
+        self.assertNotEqual(
+            probe_runner.method_name("testRounds"), probe_runner.method_name(price)
+        )
+        self.assertNotEqual(
+            probe_runner.method_name(dotted_key),
+            probe_runner.method_name(
+                'Tests\\Unit\\PriceTest::testRounds with data set "v1.3" (1.5)'
+            ),
+        )
         self.assertEqual(
-            probe_runner.method_name(dotted_argument),
-            "testRounds with data set #0 (a.b::c)",
+            probe_runner.method_name(dotted_key),
+            'testRounds with data set "v1.2"',
+        )
+        self.assertEqual(
+            probe_runner.method_name(
+                "Tests\\Unit\\PriceTest::testRounds with data set unsupported"
+            ),
+            "testRounds with data set unsupported",
         )
         self.assertEqual(probe_runner.method_name("tests.test_x.Case.test_y"), "test_y")
 
@@ -1647,9 +1663,49 @@ class ExecutionTests(unittest.TestCase):
 
             self.assertEqual(spec.errors, [])
             self.assertEqual(results[0].verdict, "mismatch")
-            self.assertEqual(
-                results[0].reddened, ("testApplies with data set #3 (2.5)",)
+            self.assertEqual(results[0].reddened, ("testApplies with data set #3",))
+
+    def test_singleton_phpunit_prediction_matches_its_data_set_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "target.txt").write_text("GUARD\n", encoding="utf-8")
+            phpunit = root / "vendor/bin/phpunit"
+            phpunit.parent.mkdir(parents=True)
+            failure = (
+                "1) Tests\\Mobile\\Account\\PasswordChangeRevocationTest::"
+                "testPasswordChangeTimingControls with data set "
+                "\"during authentication and insertion\" ('during')"
             )
+            phpunit.write_text(
+                f"#!{sys.executable}\n"
+                "from pathlib import Path\n"
+                "if Path('target.txt').read_text(encoding='utf-8') == 'GUARD\\n':\n"
+                "    print('OK (2 tests, 4 assertions)')\n"
+                "else:\n"
+                "    print('Tests: 2, Assertions: 4, Failures: 1')\n"
+                f"    print({failure!r})\n"
+                "    raise SystemExit(1)\n",
+                encoding="utf-8",
+            )
+            phpunit.chmod(0o755)
+            identity = (
+                "Tests\\Mobile\\Account\\PasswordChangeRevocationTest::"
+                "testPasswordChangeTimingControls with data set "
+                '"during authentication and insertion"'
+            )
+            spec = probe_runner.load_spec(
+                self.spec(
+                    root,
+                    command="vendor/bin/phpunit",
+                    predicted_reddened_tests=[identity],
+                )
+            )
+
+            results = probe_runner.execute(spec, root)
+
+            self.assertEqual(spec.errors, [])
+            self.assertEqual(results[0].verdict, "match")
+            self.assertEqual(results[0].reddened, (probe_runner.method_name(identity),))
 
     def test_a_probe_run_leaves_the_working_tree_byte_identical(self) -> None:
         """Restore is from the pre-run snapshot of the working tree, and verified."""
@@ -5477,6 +5533,15 @@ class TempRootContainmentTests(unittest.TestCase):
 
             self.assertEqual(result.verdict, "refused", result.reasons)
             self.assertIn("temp-root-contained", result.reasons[0])
+            self.assertEqual(
+                result.reasons[0],
+                "temp-root-contained: no test reddened while the effective temporary root "
+                f"{inside.resolve()} resolves inside the probe root {root.resolve()}, "
+                "so this empty difference cannot be told from a suppressed one; possible "
+                "causes: a subject that must live outside a Git work tree "
+                "(run-probes --capability external-temporary-storage), or a predicted "
+                "failure that did not occur; target.txt was restored byte-for-byte",
+            )
             self.assertIn(os.fspath(inside.resolve()), result.reasons[0])
             self.assertIn("restored byte-for-byte", result.reasons[0])
             self.assertEqual(result.reddened, ())

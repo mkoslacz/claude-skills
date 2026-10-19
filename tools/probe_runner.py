@@ -91,20 +91,15 @@ that contradicts its child exit status is refused
 status is refused as a scenario (`scenario-uncollected:`), and one that emits
 neither stdout nor stderr is refused as `scenario-output-empty:`.
 
-One more shape cannot be told from a wrong prediction and so is refused rather
-than scored: an **empty** reddened set produced while the effective temporary
-root (`TMPDIR`, else `TMP`/`TEMP`, else `tempfile.gettempdir()`) resolves inside
-the probe root (`temp-root-contained:`). `references/scratch_workspace.py`'s
-child environment points all three of those variables at
-`<worktree>/.scratch-child-tmp` by default, because the checkout is the only
-root the sandbox profile makes writable, so an assertion about behaviour at a
-filesystem root *outside* a work tree cannot observe its own subject in there.
-A probe whose own subject builds Git repositories under the temporary root may
-instead request `run-probes --capability external-temporary-storage`, which
-points those same variables at the lease-owned external root instead; that
-root sits outside the probe root by construction, so this containment check
-does not fire for it. It then reddens nothing, and an empty difference read as `mismatch` is indistinguishable
-from a mispredicted one. A prediction-free green control keeps its
+One shape is conservatively refused: an **empty** reddened set while the
+effective temporary root (`TMPDIR`, else `TMP`/`TEMP`, else
+`tempfile.gettempdir()`) resolves inside the probe root
+(`temp-root-contained:`). The runner knows only that containment and the empty
+difference; it cannot establish whether a subject needed temporary storage
+outside a Git work tree or a predicted failure did not occur. A probe whose
+subject needs temporary storage outside a Git work tree may request
+`run-probes --capability external-temporary-storage`, which points those same
+variables at the lease-owned external root. A prediction-free green control keeps its
 `green-control` verdict and carries the same sentence in its own `caveat` field
 instead — never in the `Reddened` cell, which the report contract requires to be
 exactly `—`. A run that reddens anything, and any run whose temporary root is
@@ -240,6 +235,10 @@ reused baseline is never invisible in the evidence it helps produce
 
 Spec format — JSON, one object with a `probes` list:
 
+PHPUnit predictions may use `Class::method with data set #N` or
+`Class::method with data set "name"`; PHPUnit's parenthesized argument export
+is discarded when comparing identities.
+
     {"probes": [{
         "probe_id": "PROBE-1",
         "card": "IMPL-3",
@@ -373,7 +372,8 @@ PHPUNIT_TESTS_SUMMARY = re.compile(
 PHPUNIT_FAILURE = re.compile(
     r"^\s*\d+\)\s+"
     r"([A-Za-z_]\w*(?:\\[A-Za-z_]\w*)*::[A-Za-z_]\w*"
-    r"(?: with data set .+)?)\s*$",
+    r"""(?: with data set (?:#\d+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'))?)"""
+    r"(?: \([^\r\n]*\))?\s*$",
     re.MULTILINE,
 )
 PHPUNIT_FAILURE_COUNT = re.compile(r"(?:Failures|Errors):\s*(\d+)")
@@ -1280,15 +1280,23 @@ def method_name(test: str) -> str:
     """The legacy comparison name of a test id, however the id was written.
 
     `unittest` prints `FAIL: test_x (module.Class.test_x)` and a ledger may
-    record either form. PHPUnit separates class and method at the first `::`;
-    retain any data-set suffix as part of the method identity because its value
-    may contain dots or another `::`. Other dotted IDs keep their last segment.
+    record either form. PHPUnit separates class and method at the first `::`; keep
+    its data-set key attached to the method because the key may contain dots or
+    another `::`, and ignore PHPUnit's displayed argument export. Other dotted IDs
+    keep their last segment.
     """
     identity, dataset_separator, dataset = test.strip().partition(" with data set ")
     if "::" in identity:
         method = identity.split("::", 1)[1]
     else:
         method = identity.rsplit(".", 1)[-1]
+    if dataset_separator:
+        key = re.match(
+            r"""(#\d+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')""",
+            dataset,
+        )
+        if key:
+            dataset = key.group(1)
     return f"{method}{dataset_separator}{dataset}".strip()
 
 
@@ -1862,15 +1870,12 @@ def temp_root_containment(root: Path) -> str:
 
     Read from the environment this process will hand the probe command, in the
     same order Python itself reads it: `TMPDIR`, then `TMP`/`TEMP`, then
-    `tempfile.gettempdir()`. `references/scratch_workspace.py`'s
-    `_child_environment` sets all three to `<worktree>/.scratch-child-tmp` by
-    default, because the checkout is the only root the macOS sandbox profile
-    makes writable — so inside the managed child every `TemporaryDirectory()` a
-    probed test creates lands *within* a Git work tree, and an assertion about
-    behaviour outside one cannot observe its own subject. A probe launched with
-    `run-probes --capability external-temporary-storage` instead receives the
-    lease-owned external root there, genuinely outside the checkout, so this
-    function reports no containment for it.
+    `tempfile.gettempdir()`. This function establishes only whether that root
+    resolves inside the probe root; the caller separately observes whether any
+    test reddened. It cannot tell whether an empty result means the subject
+    needed temporary storage outside a Git work tree or the predicted failure
+    did not occur. A probe with the former requirement may request
+    `run-probes --capability external-temporary-storage`.
 
     Both sides are resolved before they are compared, for the same reason
     `containment_refusal` resolves them: a temporary root that is a symlink into
@@ -1887,10 +1892,12 @@ def temp_root_containment(root: Path) -> str:
     if temp_root != probe_root and probe_root not in temp_root.parents:
         return ""
     return (
-        f"temp-root-contained: the effective temporary root {os.fspath(temp_root)} "
-        f"resolves inside the probe root {os.fspath(probe_root)}, so a test "
-        "asserting behaviour outside a Git work tree cannot observe its own "
-        "subject and an empty difference cannot be told from a suppressed one"
+        "temp-root-contained: no test reddened while the effective temporary root "
+        f"{os.fspath(temp_root)} resolves inside the probe root "
+        f"{os.fspath(probe_root)}, so this empty difference cannot be told from a "
+        "suppressed one; possible causes: a subject that must live outside a Git "
+        "work tree (run-probes --capability external-temporary-storage), or a "
+        "predicted failure that did not occur"
     )
 
 
