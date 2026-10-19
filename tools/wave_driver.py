@@ -35,6 +35,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -5311,6 +5312,7 @@ class OutcomeLaunchInputs:
     claude_catalogue: Path | None = None
     claude_probes: Path | None = None
     codex_catalogue: Path | None = None
+    timeout: float | None = None
 
 
 def outcome_launch_plan() -> tuple[str, ...]:
@@ -6238,6 +6240,12 @@ def launch_outcome(
         raise refuse(f"--model must be the family alias, not {inputs.model!r}")
     if inputs.runtime == "codex" and not inputs.model.strip():
         raise refuse("--model must be an explicit Codex model ID")
+    if inputs.runtime == "codex" and (
+        inputs.timeout is None
+        or not math.isfinite(inputs.timeout)
+        or inputs.timeout <= 0
+    ):
+        raise refuse("--runtime codex requires a finite positive --timeout")
     if not inputs.effort.strip():
         raise refuse("--effort must be explicit")
 
@@ -6635,6 +6643,8 @@ def launch_outcome(
                     canonical,
                     "--effort",
                     inputs.effort,
+                    "--timeout",
+                    format(inputs.timeout, "g"),
                 ]
                 call_fields = {
                     "transport": "app-server",
@@ -7033,6 +7043,7 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--model", required=True)
     outcome.add_argument("--effort", required=True)
     outcome.add_argument("--run-nonce", required=True)
+    outcome.add_argument("--timeout", type=float)
     outcome.add_argument("--target", type=Path, required=True)
     outcome.add_argument("--out", type=Path, required=True)
     outcome.add_argument("--claude-catalogue", type=Path)
@@ -7320,6 +7331,7 @@ def main(
                     claude_catalogue=args.claude_catalogue,
                     claude_probes=args.claude_probes,
                     codex_catalogue=args.codex_catalogue,
+                    timeout=args.timeout,
                 ),
                 toolkit=args.toolkit,
             )

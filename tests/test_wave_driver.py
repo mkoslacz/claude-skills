@@ -6821,12 +6821,21 @@ class LaunchOutcomeTests(StubToolkitFixture):
         model: str = "opus",
         effort: str = "max",
         include_default_capture: bool = True,
+        timeout: float | None = 7200,
     ) -> tuple[int, dict[str, Any], str]:
         capture_args = (
             ("--capture", str(self.default_capture))
             if include_default_capture and "--capture" not in extra
             else ()
         )
+        runtime_args = extra
+        if (
+            "--runtime" in extra
+            and extra[extra.index("--runtime") + 1] == "codex"
+            and "--timeout" not in extra
+            and timeout is not None
+        ):
+            runtime_args = (*extra, "--timeout", str(timeout))
         code, out, err = drive(
             "launch-outcome",
             "--root",
@@ -6854,7 +6863,7 @@ class LaunchOutcomeTests(StubToolkitFixture):
             "--claude-catalogue",
             str(self.claude_catalogue),
             *capture_args,
-            *extra,
+            *runtime_args,
         )
         return code, json.loads(out) if out else {}, err
 
@@ -6994,6 +7003,7 @@ class LaunchOutcomeTests(StubToolkitFixture):
         )
         argv = call["argv"]
         self.assertTrue(any(path.endswith("tools/codex_thread.py") for path in argv))
+        self.assertEqual("7200", argv[argv.index("--timeout") + 1])
         for flag, value in (
             ("--task-class", "verification"),
             ("--cd", str(self.target.resolve())),
@@ -7003,6 +7013,17 @@ class LaunchOutcomeTests(StubToolkitFixture):
             ("--payload-binding", str((self.out / "binding.json").resolve())),
         ):
             self.assertEqual(value, argv[argv.index(flag) + 1])
+
+    def test_launch_outcome_codex_requires_a_finite_positive_timeout(self) -> None:
+        for timeout in (None, 0, -1, float("nan")):
+            with self.subTest(timeout=timeout):
+                code, _result, err = self.launch_outcome(
+                    "--runtime",
+                    "codex",
+                    timeout=timeout,
+                )
+                self.assertNotEqual(0, code)
+                self.assertIn("--timeout", err)
 
     def test_launch_outcome_codex_passes_the_real_protected_preflight(self) -> None:
         runtime_record = self.toolkit / "tools" / "protected_runtime_record.py"
