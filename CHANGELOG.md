@@ -5,6 +5,53 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.3.1] - 2026-10-19
+
+Evidence: the [SPA consumer cycle's delivery gaps](docs/audits/operator-findings-20261016-0502-spa-consumer-delivery-gaps.md)
+report, its guide, [implementation report](docs/impl-guides/operator-findings-20261016-0502-spa-consumer-delivery-gaps-impl-guide-20261016-0504-impl-report-20261019-0013.md)
+and [verification](docs/impl-guides/operator-findings-20261016-0502-spa-consumer-delivery-gaps-impl-guide-20261016-0504-verify-report-20261019-0203.md)
+(16 of 16 cards verified).
+
+### Added
+- The managed probe runner admits PHPUnit (`phpunit` inside the checkout, or `php` — any interpreter path whose runner
+  name is `php` — with `-d key=value` options before it), counts both PHPUnit summary forms, reads numbered failures as
+  `Namespace\Class::method` identities that keep their ` with data set …` suffix, and refuses a summary that contradicts
+  the exit status (`OP-03`).
+- A probe may declare `scenario_identity` and `scenario_count` for one project command (`bash <script>`, `php <script>`
+  with its arguments, or an executable inside the checkout); its result is the script's own exit status with per-step
+  argv, exit status and bounded stdout/stderr, never a test count, and adjacent declared scenarios that share a command
+  and a target each measure their own baseline (`OP-05`).
+- A declared overlay may be a dependency directory (for example a Git-ignored `lib/vendor`): it is snapshotted with its
+  bytes, modes and contained symlinks, counted in full before allocation and copied, never linked, into the scratch
+  checkout; the protected bridge's `run-probes` takes it as `dependency_overlays` (`OP-06`, SPA GATE-12 item D).
+- A PHPUnit `Probe results` row, or a canonical managed `run-probes` row, may name PHPUnit or declared-scenario
+  identities in `Reddened` (`OP-04`); a staged guide whose guide-time reading is cut by its own backticks is refused
+  (`OP-12`).
+- A native Codex workstream takes its calibrated retry, and a retry may name a strict subset of its predecessor's cards
+  — the failed or unreported ones of a readable report, a native child's unframed final message included (`OP-07`,
+  `OP-08`); native bind writes the card metadata a retry reads (`OP-09`).
+- `close-round` captures operator commits between waves as an act collection and hands the cumulative collection on
+  (`OP-10`); a card re-delivered by a later writer is admitted when the earlier writer's commits landed verbatim, commit
+  by commit, before the later writer's base (`OP-15`).
+
+### Changed
+- The Codex judgment floor is `high/default`: synthesis, verification, closing outcome and the report signer run on
+  Sol 6.1 at its strongest effort, Astra only as the promoted rung (`OP-01`, operator decision D11-A).
+- `close` and `close-round` forward `--shared-serial` and `--authoritative-attribution` to the shared-mode gate (`OP-02`).
+- `review_evidence.py` reads Git once per measurement instead of once per tracked file (`OP-11`), and its comment
+  detector ignores comment markers inside string literals (`OP-13`).
+- The integration lane keeps both sides of a rename (`OP-16`); the owned-files rule sentence of the integrator and fix
+  briefs is pinned exactly (`OP-14`).
+
+### Migration
+- A consumer report whose review evidence was measured before 16.3.1 and is staged after it must re-run
+  `review_evidence.py build`: the comment detector's counts changed.
+- A Codex-orchestrated cycle's judgment owners now resolve to Sol 6.1 (`high/default`); Astra needs the promoted rung.
+- PHP probes: write a direct PHPUnit `Command` as the runner argv, and predict PHPUnit identities in the form the runner
+  prints (`Namespace\Class::method`, with the data set as printed).
+- Pass a Git-ignored dependency directory as `--overlay <dir>` (managed route) or `dependency_overlays` (protected
+  bridge); the base must track no path under it.
+
 ## [16.3.0] - 2026-10-15
 
 Evidence: the [delivery speed and quality](docs/audits/operator-findings-20261015-0015-delivery-speed-and-quality.md)
