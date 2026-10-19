@@ -847,6 +847,26 @@ class _CapacitySnapshot:
     allocated_bytes: int
 
 
+def capacity_refusal(
+    owner: str,
+    limits: CapacityLimits,
+    live_owners: Sequence[str],
+    managed_allocated_bytes: int,
+    estimate_bytes: int,
+    free_bytes: int,
+) -> str | None:
+    """Return the first explicit allocation limit this checkout would exceed."""
+    if owner in live_owners:
+        return "duplicate-owner"
+    if len(live_owners) + 1 > limits.max_live_owners:
+        return "max-live-owners-exceeded"
+    if managed_allocated_bytes + estimate_bytes > limits.max_managed_bytes:
+        return "max-managed-bytes-exceeded"
+    if free_bytes - estimate_bytes < limits.min_free_bytes:
+        return "min-free-bytes-reserve"
+    return None
+
+
 CapacityEstimator = Callable[[RepositoryIdentity, str, Path], CheckoutEstimate]
 DiskUsageReader = Callable[[Path], tuple[int, int, int]]
 ProbeSpecRequirements = Callable[[bytes, str], tuple[tuple[str, ...], tuple[str, ...]]]
@@ -4237,18 +4257,14 @@ class ScratchWorkspace:
                 self._admission_evidence = evidence
                 raise CapacityAdmissionError(evidence) from error
 
-            refusal_reason: str | None = None
-            if self.owner in before.live_owners:
-                refusal_reason = "duplicate-owner"
-            elif len(before.live_owners) + 1 > limits.max_live_owners:
-                refusal_reason = "max-live-owners-exceeded"
-            elif (
-                before.allocated_bytes + estimate.allocated_bytes
-                > limits.max_managed_bytes
-            ):
-                refusal_reason = "max-managed-bytes-exceeded"
-            elif free_before - estimate.allocated_bytes < limits.min_free_bytes:
-                refusal_reason = "min-free-bytes-reserve"
+            refusal_reason = capacity_refusal(
+                self.owner,
+                limits,
+                before.live_owners,
+                before.allocated_bytes,
+                estimate.allocated_bytes,
+                free_before,
+            )
             if refusal_reason is not None:
                 evidence = AdmissionEvidence(
                     admitted=False,

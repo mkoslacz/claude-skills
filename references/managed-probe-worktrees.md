@@ -18,6 +18,15 @@ the target repository and current working directory. `--repo` names that target;
 are validated target-repository-relative paths. Callers never construct the workspace, open its
 low-level context, execute the child runner directly, or own a probe subprocess.
 
+Before a protected owner turn, the host calls `ProtectedWorkspace.capacity_readiness(limits,
+dependency_overlays=())`. It measures the pinned checkout estimate, includes declared dependency
+overlay bytes, and checks free space for `max_live_owners × estimate + min_free_bytes`. An
+insufficient reserve refuses with `PROTECTED_CAPACITY_UNAVAILABLE`, naming the shortfall and the
+additional free bytes required. An admitted result returns `estimate_bytes` and `free_bytes`.
+The workspace pins capacity limits to `max_live_owners=1`, `max_managed_bytes=1,000,000,000`, and
+`min_free_bytes=100,000,000` by default. The host may pin another set when it creates the
+workspace; each model `run-probes` and `run-measurement` call must use that exact set.
+
 A declared dependency-directory overlay is copied in full into the managed checkout and counted in
 full before allocation. Its relative symlinks are copied only when their targets stay inside that
 directory. Services required by a declared script probe are started and stopped by the orchestrator

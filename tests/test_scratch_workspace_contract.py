@@ -38,6 +38,7 @@ from references.scratch_workspace import (
     ScratchWorkspaceError,
     ScratchWorkspaceSafetyError,
     audit_workspace,
+    capacity_refusal,
     main,
     managed_root_for,
     recover_stale_workspaces,
@@ -125,6 +126,26 @@ class ScratchWorkspace(_ScratchWorkspace):
     def __init__(self, *args: object, **kwargs: object) -> None:
         kwargs.setdefault("capacity_limits", _TEST_CAPACITY)
         super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+
+
+class CapacityRefusalTests(unittest.TestCase):
+    def test_each_allocator_limit_refuses_at_its_boundary(self) -> None:
+        limits = CapacityLimits(1, 100, 10)
+        cases = (
+            (("worker:one",), 0, 1, 100, "duplicate-owner"),
+            (("worker:other",), 0, 1, 100, "max-live-owners-exceeded"),
+            ((), 51, 50, 100, "max-managed-bytes-exceeded"),
+            ((), 0, 50, 59, "min-free-bytes-reserve"),
+        )
+        for live_owners, managed, estimate, free, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(
+                    capacity_refusal(
+                        "worker:one", limits, live_owners, managed, estimate, free
+                    ),
+                    expected,
+                )
+        self.assertIsNone(capacity_refusal("worker:one", limits, (), 50, 50, 60))
 
 
 @test_level(E2E_LEVEL)

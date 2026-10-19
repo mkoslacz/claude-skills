@@ -15,6 +15,7 @@ from unittest import mock
 from references import scratch_workspace as scratch
 from tests.gate_scope import E2E_LEVEL, test_level
 from tools.protected_workspace import (
+    DEFAULT_CAPACITY_LIMITS,
     DYNAMIC_TOOLS,
     PROMPT_BRIDGE,
     ProtectedWorkspace,
@@ -85,9 +86,7 @@ class ProtectedWorkspaceTests(unittest.TestCase):
         return {
             "action": "run-probes",
             "specs": ["probe.json"],
-            "max_live_owners": 4,
-            "max_managed_bytes": 1 << 30,
-            "min_free_bytes": 1 << 20,
+            **self.workspace.capacity_limits.as_dict(),
             "timeout": 60,
         }
 
@@ -113,6 +112,9 @@ class ProtectedWorkspaceTests(unittest.TestCase):
         self.assertIn("external-temporary-storage", PROMPT_BRIDGE)
         self.assertIn("process-inspection", PROMPT_BRIDGE)
         self.assertIn("only the exact `/bin/ps` child", PROMPT_BRIDGE)
+        self.assertIn("max_live_owners=1", PROMPT_BRIDGE)
+        self.assertIn("max_managed_bytes=1,000,000,000", PROMPT_BRIDGE)
+        self.assertIn("min_free_bytes=100,000,000", PROMPT_BRIDGE)
 
     def test_invalid_measurement_capabilities_refuse_before_allocation(self) -> None:
         """Unknown, malformed and duplicate capabilities are rejected before a lease."""
@@ -122,9 +124,7 @@ class ProtectedWorkspaceTests(unittest.TestCase):
             "action": "run-measurement",
             "kind": "reading",
             "command": command,
-            "max_live_owners": 1,
-            "max_managed_bytes": 1 << 30,
-            "min_free_bytes": 1,
+            **self.workspace.capacity_limits.as_dict(),
             "timeout": 1,
             "max_output_bytes": 1024,
         }
@@ -232,6 +232,107 @@ class ProtectedWorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(ProtectedWorkspaceError, "capacity"):
             self.workspace.handle(TOOL_NAME, missing)
         self.assertTrue(scratch.audit_workspace(self.root).is_ok(assert_clean=True))
+
+    def test_run_actions_refuse_capacity_limits_outside_the_host_pin(self) -> None:
+        self.workspace.mark_admitted()
+        probe = self.probe()
+        probe["min_free_bytes"] = int(probe["min_free_bytes"]) + 1
+        with (
+            mock.patch.object(scratch, "_run_probes") as run_probes,
+            self.assertRaisesRegex(ProtectedWorkspaceError, "pinned workspace limits"),
+        ):
+            self.workspace.handle(TOOL_NAME, probe)
+        run_probes.assert_not_called()
+
+        measurement = {
+            "action": "run-measurement",
+            "kind": "reading",
+            "command": [sys.executable, "-c", "raise SystemExit(0)"],
+            **self.workspace.capacity_limits.as_dict(),
+            "timeout": 1,
+            "max_output_bytes": 1024,
+        }
+        measurement["max_managed_bytes"] = int(measurement["max_managed_bytes"]) + 1
+        with (
+            mock.patch.object(scratch.ScratchWorkspace, "_validate_child_command"),
+            self.assertRaisesRegex(ProtectedWorkspaceError, "pinned workspace limits"),
+        ):
+            self.workspace.handle(TOOL_NAME, measurement)
+
+    def test_capacity_readiness_measures_checkout_and_free_reserve(self) -> None:
+        limits = scratch.CapacityLimits(1, 10**12, 1)
+        admitted = self.workspace.capacity_readiness(limits)
+        self.assertGreater(admitted["estimate_bytes"], 0)
+        self.assertGreaterEqual(
+            admitted["free_bytes"], admitted["estimate_bytes"] + limits.min_free_bytes
+        )
+        self.assertEqual(self.workspace.capacity_limits, DEFAULT_CAPACITY_LIMITS)
+
+        required = (
+            limits.max_live_owners * admitted["estimate_bytes"] + limits.min_free_bytes
+        )
+        with mock.patch.object(scratch, "_free_bytes", return_value=required):
+            at_boundary = self.workspace.capacity_readiness(limits)
+        self.assertEqual(at_boundary["free_bytes"], required)
+
+        full_reserve = scratch.CapacityLimits(
+            limits.max_live_owners, limits.max_managed_bytes, admitted["free_bytes"]
+        )
+        with (
+            mock.patch.object(
+                scratch, "_free_bytes", return_value=admitted["free_bytes"]
+            ),
+            self.assertRaisesRegex(
+                ProtectedWorkspaceError, "PROTECTED_CAPACITY_UNAVAILABLE"
+            ),
+        ):
+            self.workspace.capacity_readiness(full_reserve)
+
+    def test_workspace_accepts_host_pinned_capacity_limits(self) -> None:
+        limits = scratch.CapacityLimits(2, 2_000_000_000, 250_000_000)
+        workspace = ProtectedWorkspace(
+            self.root,
+            self.head,
+            self.base / "evidence-custom-limits",
+            capacity_limits=limits,
+        )
+        self.assertEqual(workspace.capacity_limits, limits)
+        workspace.mark_admitted()
+        evidence = {"path": "mock evidence", "sha256": "0" * 64}
+        probe = self.probe()
+        probe.update(limits.as_dict())
+        measurement = {
+            "action": "run-measurement",
+            "kind": "reading",
+            "command": [sys.executable, "-c", "pass"],
+            **limits.as_dict(),
+            "timeout": 1,
+            "max_output_bytes": 1024,
+        }
+        with (
+            mock.patch.object(
+                scratch, "_run_probes", return_value=(0, {})
+            ) as run_probes,
+            mock.patch(
+                "tools.managed_measurement.run_measurement",
+                return_value={
+                    "measurement_result": {
+                        "stdout": "",
+                        "stderr": "",
+                        "returncode": 0,
+                    },
+                    "measurement_valid": True,
+                },
+            ) as run_measurement,
+            mock.patch.object(scratch.ScratchWorkspace, "_validate_child_command"),
+            mock.patch.object(workspace, "_save", return_value=evidence),
+        ):
+            probe_result = workspace.handle(TOOL_NAME, probe)
+            measurement_result = workspace.handle(TOOL_NAME, measurement)
+        self.assertEqual(probe_result["exit_code"], 0)
+        self.assertEqual(measurement_result["exit_code"], 0)
+        run_probes.assert_called_once()
+        run_measurement.assert_called_once()
 
     @unittest.skipUnless(sys.platform == "darwin", "native boundary is macOS-only")
     def test_real_managed_probe_allocates_sandboxes_and_cleans(self) -> None:
@@ -476,6 +577,38 @@ class ProtectedWorkspaceTests(unittest.TestCase):
             schema["dependency_overlays"],
             {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
         )
+
+    def test_capacity_readiness_counts_dependency_overlay_bytes(self) -> None:
+        self.commit_dependency_fixture()
+        limits = scratch.CapacityLimits(1, 10**12, 1)
+        without_overlay = self.workspace.capacity_readiness(limits)
+        with_overlay = self.workspace.capacity_readiness(
+            limits, dependency_overlays=("deps",)
+        )
+        self.assertGreater(
+            with_overlay["estimate_bytes"], without_overlay["estimate_bytes"]
+        )
+
+    def test_capacity_readiness_rejects_invalid_limits_and_overlay_paths(self) -> None:
+        with self.assertRaisesRegex(
+            ProtectedWorkspaceError, "invalid protected workspace capacity limits"
+        ):
+            ProtectedWorkspace(
+                self.root,
+                self.head,
+                self.base / "evidence-invalid-limits",
+                capacity_limits="invalid",
+            )
+        with self.assertRaisesRegex(
+            ProtectedWorkspaceError, "explicit managed capacity limits required"
+        ):
+            self.workspace.capacity_readiness("invalid")
+        with self.assertRaisesRegex(
+            ProtectedWorkspaceError, "dependency_overlays must be a path list"
+        ):
+            self.workspace.capacity_readiness(
+                scratch.CapacityLimits(1, 10**12, 1), dependency_overlays="deps"
+            )
 
     @unittest.skipUnless(sys.platform == "darwin", "native boundary is macOS-only")
     def test_real_managed_probe_receives_an_ignored_dependency_directory(

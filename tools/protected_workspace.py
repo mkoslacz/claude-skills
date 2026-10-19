@@ -20,10 +20,15 @@ import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 scratch = importlib.import_module("references.scratch_workspace")
+DEFAULT_CAPACITY_LIMITS = scratch.CapacityLimits(
+    max_live_owners=1,
+    max_managed_bytes=1_000_000_000,
+    min_free_bytes=100_000_000,
+)
 
 TOOL_NAME = "plumbrule_workspace"
 DYNAMIC_TOOLS: list[dict[str, Any]] = [
@@ -101,6 +106,9 @@ capabilities are lease-bound; the external temp resource is counted and removed 
 the checkout, while only the exact `/bin/ps` child receives its narrow no-sandbox
 execution rule and its caller stays sandboxed. The command protects source and shared
 Git, records raw output/native exit and proves cleanup.
+The host pins the capacity limits in the protected-admission envelope (defaults:
+max_live_owners=1, max_managed_bytes=1,000,000,000, min_free_bytes=100,000,000);
+copy that exact set into every run-probes and run-measurement call.
 Keep child processes in the foreground/process group; do not launch detached daemons.
 Follow full-measurements.md for measurement ownership and existing gate-reuse decisions.
 A valid measurement can report a negative product result; it is not a mutation probe,
@@ -160,7 +168,12 @@ class ProtectedWorkspace:
     """One launch's pinned, host-owned scratch/evidence scope; never a store."""
 
     def __init__(
-        self, root: Path, expected_base: str, evidence_dir: Path | None = None
+        self,
+        root: Path,
+        expected_base: str,
+        evidence_dir: Path | None = None,
+        *,
+        capacity_limits: scratch.CapacityLimits = DEFAULT_CAPACITY_LIMITS,
     ) -> None:
         self.root = root.resolve(strict=True)
         self.identity = scratch.resolve_repository(self.root)
@@ -180,6 +193,9 @@ class ProtectedWorkspace:
         if self.evidence_dir.is_relative_to(self.root):
             raise ProtectedWorkspaceError("protected evidence must be outside source")
         self._directory_identity = self.evidence_dir.stat()
+        if not isinstance(capacity_limits, scratch.CapacityLimits):
+            raise ProtectedWorkspaceError("invalid protected workspace capacity limits")
+        self.capacity_limits = capacity_limits
         self._admitted = False
         self.measurement_owner = self.owner
         self._sequence = 0
@@ -198,6 +214,47 @@ class ProtectedWorkspace:
                 raise ProtectedWorkspaceError("protected measurement owner is missing")
             self.measurement_owner = execution_owner
         self._admitted = True
+
+    def capacity_readiness(
+        self,
+        limits: scratch.CapacityLimits,
+        dependency_overlays: Sequence[str] = (),
+    ) -> dict[str, int]:
+        """Prove free space for the pinned checkout and declared dependency overlays."""
+        self._assert_source()
+        if not isinstance(limits, scratch.CapacityLimits):
+            raise ProtectedWorkspaceError("explicit managed capacity limits required")
+        if isinstance(dependency_overlays, (str, bytes)) or not isinstance(
+            dependency_overlays, Sequence
+        ):
+            raise ProtectedWorkspaceError("dependency_overlays must be a path list")
+        dependencies = self._dependency_overlays(list(dependency_overlays))
+        allocation_root = scratch._nearest_existing_directory(
+            scratch.managed_root_for(self.identity)
+        )
+        pinned = scratch._estimate_checkout_capacity(
+            self.identity, self.expected_base, allocation_root
+        )
+        _, live = scratch._snapshot_declared_overlays(
+            self.root, dependencies, allocation_root
+        )
+        estimate = scratch._combined_checkout_estimate(pinned, live)
+        free_bytes = scratch._free_bytes(allocation_root, scratch.shutil.disk_usage)
+        required = (
+            limits.max_live_owners * estimate.allocated_bytes + limits.min_free_bytes
+        )
+        if free_bytes < required:
+            shortfall = required - free_bytes
+            raise ProtectedWorkspaceError(
+                "PROTECTED_CAPACITY_UNAVAILABLE: "
+                f"free {free_bytes} < {limits.max_live_owners}×estimate "
+                f"{estimate.allocated_bytes} + reserve {limits.min_free_bytes} "
+                f"(shortfall {shortfall}); free at least {shortfall} bytes"
+            )
+        return {
+            "estimate_bytes": estimate.allocated_bytes,
+            "free_bytes": free_bytes,
+        }
 
     def _save(self, name: str, content: str) -> dict[str, Any]:
         current = self.evidence_dir.lstat()
@@ -416,6 +473,10 @@ class ProtectedWorkspace:
             raise ProtectedWorkspaceError(
                 "explicit managed capacity limits required"
             ) from error
+        if limits != self.capacity_limits:
+            raise ProtectedWorkspaceError(
+                "run-probes capacity limits differ from the pinned workspace limits"
+            )
         timeout = arguments.get("timeout", scratch.CHILD_PROBE_TIMEOUT_SECONDS)
         if (
             isinstance(timeout, bool)
@@ -564,6 +625,10 @@ class ProtectedWorkspace:
             raise ProtectedWorkspaceError(
                 f"measurement command/explicit capacity limits: {error}"
             ) from error
+        if limits != self.capacity_limits:
+            raise ProtectedWorkspaceError(
+                "run-measurement capacity limits differ from the pinned workspace limits"
+            )
         timeout = arguments.get("timeout")
         if (
             isinstance(timeout, bool)
