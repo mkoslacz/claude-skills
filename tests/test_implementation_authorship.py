@@ -876,6 +876,64 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                     )[0],
                 )
 
+    def test_preflight_admits_a_supplement_successor_of_a_signed_report(self):
+        # A correct-supplement successor copies its predecessor's signed
+        # authorship byte for byte, so preflight reads that predecessor's
+        # subject; any other edit to the successor still reads as stale.
+        guide = "docs/impl-guides/x-impl-guide-20260101-1000.md"
+        old = "docs/impl-guides/x-impl-guide-20260101-1000-impl-report-20260101-1100.md"
+        new = "docs/impl-guides/x-impl-guide-20260101-1000-impl-report-20260101-1200.md"
+        head = (
+            "docs/impl-guides/x-impl-guide-20260101-1000-verify-report-20260101-1050.md"
+        )
+        report = (
+            REPORT.replace("docs/impl-guides/guide.md", guide)
+            .replace(", `none`", f", `{head}`")
+            .replace("chain head:** `none`", f"chain head:** `{head}`")
+            .replace("**Source:**", "**Delivery round:** 2 of 5\n**Source:**", 1)
+        )
+        root = self.root / "supplement"
+        self._history_repository(root, with_contract=True)
+        (root / "docs/impl-guides").mkdir(parents=True)
+        (root / guide).write_text("### IMPL-1: first\n\ntext\n")
+        (root / head).write_text(
+            f"**Source:** `{guide}`, "
+            "`docs/impl-guides/x-impl-guide-20260101-1000-impl-report-20260101-1000.md`"
+            ", `none`\n"
+        )
+        natives = self.root / "supplement-natives"
+        natives.mkdir()
+        (root / old).write_text(
+            subject.embed(report, signed_authorship(report, natives))
+        )
+        self._history_commit(root, "docs", "first attempt")
+        round_close.correct_supplement(
+            root=root,
+            report=old,
+            supplement="docs/audits/measurement-repair.md",
+            output=root / new,
+        )
+        successor = (root / new).read_text()
+
+        def signature_errors(text):
+            # Only the authorship binding is this test's subject; the supplement's
+            # own content is checked by the measurement-correction readers.
+            return [
+                error
+                for error in report_preflight.draft_errors(
+                    text, artifact_path=new, role="implementation", root=root
+                )
+                if error.startswith("REPORT_SIGNATURE")
+            ]
+
+        self.assertEqual([], signature_errors(successor))
+        self.assertEqual(
+            ["REPORT_SIGNATURE_STALE: report differs from signed decisions"],
+            signature_errors(
+                successor.replace("named test exit 0", "changed evidence")
+            ),
+        )
+
     def test_preflight_keeps_a_committed_signed_report_after_a_contract_edit(self):
         report_path = "docs/impl-guides/committed.md"
         signed = subject.embed(REPORT, self.record)

@@ -345,7 +345,12 @@ def _authorship_subject(
         if not prior.is_absolute() and ".." not in prior.parts:
             prior_path = prior.as_posix()
             old = _git_text(root, "show", f"HEAD:{prior_path}")
-            if old is not None and round_close.head_correction(old, text):
+            if old is not None and (
+                round_close.head_correction(old, text)
+                or round_close.measurement_supplement_correction(
+                    old, text, old_path=prior_path
+                )
+            ):
                 if not _sections(old, HEADING):
                     return old, live_contract, True, True
                 contract = _report_contract(
