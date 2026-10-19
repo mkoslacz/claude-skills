@@ -4107,9 +4107,13 @@ class IntegrationLaneTests(unittest.TestCase):
             patch.object(
                 concurrent_test_run, "integration_modules", return_value=modules
             ) as selector,
-            patch.object(concurrent_test_run, "default_jobs", return_value=3),
-            patch.object(concurrent_test_run, "run_modules") as run_modules,
-            patch.object(concurrent_test_run, "report") as report,
+            patch.object(
+                subject.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    [], 0, "selected report\n", ""
+                ),
+            ) as child,
             patch.object(
                 concurrent_test_run.host_gate_lock,
                 "call",
@@ -4117,19 +4121,29 @@ class IntegrationLaneTests(unittest.TestCase):
             ) as gate_lock,
         ):
             for successful, expected in ((True, 0), (False, 1)):
-                results = [SimpleNamespace(ok=successful)]
-                run_modules.return_value = results
-                self.assertEqual(
-                    expected, subject.run_integration_lane(root, changed_paths)
+                child.return_value = subprocess.CompletedProcess(
+                    [], expected, "selected report\n", "child tail\n"
                 )
+                step, stdout, stderr = subject.run_integration_lane(
+                    root, changed_paths
+                )
+                self.assertEqual(expected, step.exit_code)
+                self.assertEqual("ok" if successful else "failed", step.status)
+                self.assertEqual("child tail", step.detail)
+                self.assertEqual("selected report\n", stdout)
+                self.assertEqual("child tail\n", stderr)
                 selector.assert_called_with(root, changed_paths)
-                run_modules.assert_called_with(
-                    root,
-                    modules,
-                    jobs=3,
-                    timeout=concurrent_test_run.MODULE_TIMEOUT_SECONDS,
+                self.assertEqual(
+                    [
+                        sys.executable,
+                        str(root / "tools" / "concurrent_test_run.py"),
+                        "--root",
+                        str(root),
+                        "--module",
+                        "tests.test_wave_driver",
+                    ],
+                    child.call_args.args[0],
                 )
-                report.assert_called_with(results, unittest.mock.ANY)
                 self.assertEqual(
                     f"close-round integration lane in {root}",
                     gate_lock.call_args.args[0],
@@ -4280,7 +4294,11 @@ class CloseRoundTests(StubToolkitFixture):
     def setUp(self) -> None:
         super().setUp()
         self.real_run_integration_lane = subject.run_integration_lane
-        integration_lane = patch.object(subject, "run_integration_lane", return_value=0)
+        integration_lane = patch.object(
+            subject,
+            "run_integration_lane",
+            return_value=(subject.StepResult("integration-lane", "ok", 0), "", ""),
+        )
         self.run_integration_lane = integration_lane.start()
         self.addCleanup(integration_lane.stop)
         os.environ["WAVE_DRIVER_STUB_COMMIT_INDEX"] = "1"
@@ -4335,6 +4353,32 @@ class CloseRoundTests(StubToolkitFixture):
         )
         return code, dict(json.loads(out)) if out else {}, err
 
+    def intercept_integration_child(self) -> tuple[list[tuple[Path, list[str]]], Any]:
+        selected: list[tuple[Path, list[str]]] = []
+        real_run = subprocess.run
+
+        def run(argv: Any, *args: Any, **kwargs: Any) -> Any:
+            cwd = Path(kwargs.get("cwd", self.root))
+            if (
+                isinstance(argv, (list, tuple))
+                and len(argv) > 1
+                and Path(str(argv[1])).is_absolute()
+                and Path(str(argv[1])).resolve()
+                == (cwd / "tools" / "concurrent_test_run.py").resolve()
+            ):
+                modules = [
+                    str(argv[index + 1])
+                    for index, argument in enumerate(argv[:-1])
+                    if argument == "--module"
+                ]
+                selected.append((cwd, modules))
+                return subprocess.CompletedProcess(
+                    argv, 0, "selected integration report\n", ""
+                )
+            return real_run(argv, *args, **kwargs)
+
+        return selected, patch.object(subject.subprocess, "run", side_effect=run)
+
     def test_close_round_forwards_both_shared_attribution_flags(self) -> None:
         code, result, err = self.close_round(
             "--workspace-mode",
@@ -4350,6 +4394,7 @@ class CloseRoundTests(StubToolkitFixture):
         )
         self.assertIn("--shared-serial", gate)
         self.assertIn("--authoritative-attribution", gate)
+        self.assertEqual(0, self.called("worker_terminal_record.py"))
 
     def test_close_round_refuses_shared_attribution_flags_without_shared_mode(
         self,
@@ -5036,7 +5081,11 @@ class CloseRoundTests(StubToolkitFixture):
         self.assertIn("TimeoutExpired", result["steps"][-1]["detail"])
 
     def test_close_round_integration_lane_stops_before_the_full_gate(self) -> None:
-        self.run_integration_lane.return_value = 7
+        self.run_integration_lane.return_value = (
+            subject.StepResult("integration-lane", "failed", 7),
+            "",
+            "",
+        )
         code, result, _ = self.close_round("--final")
         self.assertEqual((1, "integration-lane"), (code, result["failed_step"]))
         self.assertEqual("integration-lane", self.names(result)[-1])
@@ -5046,21 +5095,13 @@ class CloseRoundTests(StubToolkitFixture):
     def test_close_round_runs_the_lane_and_full_gate_for_a_deleted_python_module(
         self,
     ) -> None:
-        from tools import concurrent_test_run
-
         os.environ["WAVE_DRIVER_STUB_DELETED_PATH"] = "src/deleted.py"
-        selected: list[tuple[Path, list[str]]] = []
-
-        def run_modules(root: Path, modules: list[str], **_kwargs: Any) -> list[Any]:
-            selected.append((root, modules))
-            return [SimpleNamespace(module=module, ok=True) for module in modules]
-
+        selected, intercept = self.intercept_integration_child()
         self.run_integration_lane.side_effect = self.real_run_integration_lane
         with (
-            patch.object(concurrent_test_run, "run_modules", side_effect=run_modules),
-            patch.object(concurrent_test_run, "report"),
+            intercept,
             patch.object(
-                concurrent_test_run.host_gate_lock,
+                subject.host_gate_lock,
                 "call",
                 side_effect=lambda _name, run: run(),
             ),
@@ -5085,21 +5126,13 @@ class CloseRoundTests(StubToolkitFixture):
     def test_close_round_runs_the_lane_for_both_sides_of_a_renamed_python_module(
         self,
     ) -> None:
-        from tools import concurrent_test_run
-
         os.environ["WAVE_DRIVER_STUB_RENAME_PATH"] = "src/deleted.py=src/renamed.py"
-        selected: list[tuple[Path, list[str]]] = []
-
-        def run_modules(root: Path, modules: list[str], **_kwargs: Any) -> list[Any]:
-            selected.append((root, modules))
-            return [SimpleNamespace(module=module, ok=True) for module in modules]
-
+        selected, intercept = self.intercept_integration_child()
         self.run_integration_lane.side_effect = self.real_run_integration_lane
         with (
-            patch.object(concurrent_test_run, "run_modules", side_effect=run_modules),
-            patch.object(concurrent_test_run, "report"),
+            intercept,
             patch.object(
-                concurrent_test_run.host_gate_lock,
+                subject.host_gate_lock,
                 "call",
                 side_effect=lambda _name, run: run(),
             ),
@@ -5213,8 +5246,6 @@ class CloseRoundTests(StubToolkitFixture):
     def test_close_round_runs_the_lane_and_full_gate_for_a_directory_symlink(
         self,
     ) -> None:
-        from tools import concurrent_test_run
-
         (self.root / "references").mkdir()
         link = self.root / "newskill" / "references"
         link.parent.mkdir()
@@ -5226,18 +5257,12 @@ class CloseRoundTests(StubToolkitFixture):
             git(self.root, "ls-files", "-s", "--", "newskill/references").split()[0],
         )
 
-        selected: list[tuple[Path, list[str]]] = []
-
-        def run_modules(root: Path, modules: list[str], **_kwargs: Any) -> list[Any]:
-            selected.append((root, modules))
-            return [SimpleNamespace(module=module, ok=True) for module in modules]
-
+        selected, intercept = self.intercept_integration_child()
         self.run_integration_lane.side_effect = self.real_run_integration_lane
         with (
-            patch.object(concurrent_test_run, "run_modules", side_effect=run_modules),
-            patch.object(concurrent_test_run, "report"),
+            intercept,
             patch.object(
-                concurrent_test_run.host_gate_lock,
+                subject.host_gate_lock,
                 "call",
                 side_effect=lambda _name, run: run(),
             ),

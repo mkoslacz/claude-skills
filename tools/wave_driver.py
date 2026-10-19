@@ -4330,28 +4330,47 @@ def close_round_plan(
     return [*names, *final_steps]
 
 
-def run_integration_lane(root: Path, changed_paths: Sequence[str]) -> int:
-    """Run the selected integration readers once under the host gate lock."""
+def run_integration_lane(
+    root: Path, changed_paths: Sequence[str]
+) -> tuple[StepResult, str, str]:
+    """Run selected integration readers in a child under the host gate lock."""
 
     from tools import concurrent_test_run
 
     modules = concurrent_test_run.integration_modules(root, changed_paths)
-    results: list[concurrent_test_run.ModuleResult] = []
+    argv = [
+        sys.executable,
+        str(root / "tools" / "concurrent_test_run.py"),
+        "--root",
+        str(root),
+        *(argument for module in modules for argument in ("--module", module)),
+    ]
 
-    def run() -> int:
-        started = time.monotonic()
-        results.extend(
-            concurrent_test_run.run_modules(
-                root,
-                modules,
-                jobs=concurrent_test_run.default_jobs(),
-                timeout=concurrent_test_run.MODULE_TIMEOUT_SECONDS,
-            )
+    def run() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            argv,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
         )
-        concurrent_test_run.report(results, time.monotonic() - started)
-        return 1 if any(not result.ok for result in results) else 0
 
-    return host_gate_lock.call(f"close-round integration lane in {root}", run)
+    try:
+        completed = host_gate_lock.call(
+            f"close-round integration lane in {root}", run
+        )
+    except OSError as error:
+        return StepResult("integration-lane", "failed", 127, str(error), tuple(argv)), "", str(error)
+    lines = (completed.stderr or completed.stdout).strip().splitlines()
+    detail = lines[-1] if lines else ""
+    step = StepResult(
+        "integration-lane",
+        "ok" if completed.returncode == 0 else "failed",
+        completed.returncode,
+        detail,
+        tuple(argv),
+    )
+    return step, completed.stdout, completed.stderr
 
 
 def lane_inventory(root: Path, base: str, head: str) -> list[str]:
@@ -4613,16 +4632,15 @@ def close_round(
                 )
         elif name == "integration-lane":
             changed_paths = lane_inventory(root, base, final_head)
-            code = run_integration_lane(clone, changed_paths)
+            step, stdout, stderr = run_integration_lane(clone, changed_paths)
+            step.detail = (
+                f"integration readers selected from {len(changed_paths)} changed path(s)"
+                + (f"; {step.detail}" if step.detail else "")
+            )
             log.keep(
-                StepResult(
-                    name,
-                    "ok" if code == 0 else "failed",
-                    code,
-                    f"integration readers selected from {len(changed_paths)} changed path(s)",
-                    tuple(changed_paths),
-                ),
-                "\n".join(changed_paths) + "\n",
+                step,
+                "Changed paths:\n" + "\n".join(changed_paths) + "\n\n" + stdout,
+                stderr,
             )
         elif name in {"full-gate", "quality-gate"}:
             full = name == "full-gate"

@@ -601,7 +601,14 @@ def _gate_scope_module() -> Any:
     """`tests/gate_scope.py`, imported dynamically — see `_GATE_SCOPE_MODULE_NAME`."""
 
     if _GATE_SCOPE_MODULE_NAME not in sys.modules:
-        importlib.import_module(_GATE_SCOPE_MODULE_NAME)
+        path = os.environ.get("PATH")
+        try:
+            importlib.import_module(_GATE_SCOPE_MODULE_NAME)
+        finally:
+            if path is None:
+                os.environ.pop("PATH", None)
+            else:
+                os.environ["PATH"] = path
     return sys.modules[_GATE_SCOPE_MODULE_NAME]
 
 
@@ -677,6 +684,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=MODULE_TIMEOUT_SECONDS)
     parser.add_argument("--depth", default="full")
     parser.add_argument(
+        "--module",
+        action="append",
+        dest="selected_modules",
+        help="Run this exact discovered test module; may be repeated.",
+    )
+    parser.add_argument(
         "--timing-log",
         type=str,
         default=str(DEFAULT_TIMING_LOG),
@@ -712,6 +725,21 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+
+    if args.selected_modules is not None:
+        discovered = set(discover_modules(root))
+        unknown = [name for name in args.selected_modules if name not in discovered]
+        if unknown:
+            print(
+                "ERROR: not a discovered test module: " + ", ".join(unknown),
+                file=sys.stderr,
+            )
+            return 2
+        modules = args.selected_modules
+        started = time.monotonic()
+        results = run_modules(root, modules, jobs=args.jobs, timeout=args.timeout)
+        report(results, time.monotonic() - started)
+        return 1 if any(not result.ok for result in results) else 0
 
     # The whole block is one host-gate holder: another full gate block on this
     # host waits for it, and a gate it starts inherits the hold instead.

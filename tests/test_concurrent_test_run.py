@@ -8,14 +8,12 @@ concurrent run reports a *green* result from an incomplete dataset — a lost
 shard, a stale shard standing in for a lost one, a combine that failed — rather
 than towards the ways it visibly falls over.
 
-Every subprocess is faked in-process. A CLI exercised only through a real
-subprocess scores as dead code while being fully tested (`CLAUDE.md`), and
-`tools/*` carries a coverage floor, so the runner is driven through `main()`
-here with the module-launch seam (`_run_child`) and `subprocess.run` (erase and
-combine) both patched, exactly the shape `run_guard_in_process` has for the
-guard. `ChildRusageTests` below is the one place that spawns a real child on
-purpose: `_run_child`'s whole reason to exist is what `os.wait4` actually
-returns for one, and a fake cannot stand in for the fix being verified.
+Most subprocesses are faked in-process. The exact-module CLI has one real
+subprocess test (IMPL-12), while `tools/*` coverage stays on `main()` and the
+module-launch seam (`_run_child`), exactly the shape `run_guard_in_process` has
+for the guard. `ChildRusageTests` also spawns a real child on purpose:
+`_run_child`'s whole reason to exist is what `os.wait4` actually returns for
+one, and a fake cannot stand in for the fix being verified.
 """
 
 from __future__ import annotations
@@ -195,6 +193,86 @@ class DiscoveryTests(unittest.TestCase):
 
 
 class IntegrationSelectionTests(unittest.TestCase):
+    def test_main_refuses_a_module_that_was_not_discovered(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            (root / "tests" / "test_a.py").write_text("# test\n", encoding="utf-8")
+            err = io.StringIO()
+            with (
+                mock.patch.object(runner, "modules_for_depth", return_value=["tests.test_a"]),
+                mock.patch.object(runner, "run_modules") as run_modules,
+                redirect_stderr(err),
+                redirect_stdout(io.StringIO()),
+            ):
+                code = runner.main(
+                    ["--root", str(root), "--module", "tests.not_discovered"]
+                )
+        self.assertEqual(2, code)
+        self.assertIn("tests.not_discovered", err.getvalue())
+        self.assertIn("not a discovered test module", err.getvalue())
+        run_modules.assert_not_called()
+
+    def test_main_runs_only_named_modules_in_a_real_subprocess(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / "tests"
+            tests.mkdir()
+            (tests / "__init__.py").write_text("", encoding="utf-8")
+            (tests / "test_selected.py").write_text(
+                "import unittest\n"
+                "class Selected(unittest.TestCase):\n"
+                "    def test_selected(self): self.assertTrue(True)\n",
+                encoding="utf-8",
+            )
+            (tests / "test_unselected.py").write_text(
+                "import unittest\n"
+                "class Unselected(unittest.TestCase):\n"
+                "    def test_unselected(self): self.fail('must not run')\n",
+                encoding="utf-8",
+            )
+            repository_root = Path(__file__).resolve().parents[1]
+            environment = dict(os.environ)
+            entries = environment.get("PYTHONPATH", "").split(os.pathsep)
+            retained = []
+            for entry in entries:
+                if not entry:
+                    continue
+                try:
+                    same_repository = Path(entry).resolve() == repository_root
+                except OSError:
+                    same_repository = False
+                if not same_repository:
+                    retained.append(entry)
+            if retained:
+                environment["PYTHONPATH"] = os.pathsep.join(retained)
+            else:
+                environment.pop("PYTHONPATH", None)
+            environment["COVERAGE_FILE"] = str(root / ".coverage")
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(runner.__file__).resolve()),
+                    "--root",
+                    str(root),
+                    "--module",
+                    "tests.test_selected",
+                    "--jobs",
+                    "1",
+                    "--timing-log",
+                    "",
+                ],
+                cwd=root,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assertIn("tests.test_selected", completed.stdout)
+        self.assertIn("Ran 1 tests", completed.stdout)
+        self.assertNotIn("tests.test_unselected", completed.stdout + completed.stderr)
+
     def test_integration_selection_unions_wave_forced_and_nested_readers(self) -> None:
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -782,6 +860,30 @@ class RunTests(ConcurrentRunnerHarness):
 
 class LevelCensusReportingTests(ConcurrentRunnerHarness):
     """`CR-02`'s runner-side half: the per-module level census `report()` prints."""
+
+    def test_scope_census_import_restores_the_callers_path(self) -> None:
+        name = "tests.test_census_path_fixture"
+        sentinel = runner
+        prior = sys.modules.pop(name, None)
+        try:
+            with (
+                mock.patch.object(runner, "_GATE_SCOPE_MODULE_NAME", name),
+                mock.patch.dict(os.environ, {"PATH": "ambient-path"}),
+            ):
+                def import_scope(_name: str) -> object:
+                    os.environ["PATH"] = "temporary-git-shim:ambient-path"
+                    sys.modules[name] = sentinel
+                    return sentinel
+
+                with mock.patch.object(
+                    runner.importlib, "import_module", side_effect=import_scope
+                ):
+                    self.assertIs(sentinel, runner._gate_scope_module())
+                self.assertEqual("ambient-path", os.environ["PATH"])
+        finally:
+            sys.modules.pop(name, None)
+            if prior is not None:
+                sys.modules[name] = prior
 
     def test_the_formatted_census_names_every_level_even_at_zero(self) -> None:
         self.assertEqual(
