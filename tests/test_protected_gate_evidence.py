@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -29,6 +30,16 @@ class SameHeadGateEvidenceTests(unittest.TestCase):
         self.git("init", "-q")
         self.git("config", "user.name", "Gate evidence fixture")
         self.git("config", "user.email", "gate@example.invalid")
+        (self.root / ".plumbrule").mkdir()
+        (self.root / ".plumbrule/full-gate-boundary.json").write_text(
+            json.dumps(
+                {
+                    "schema": round_evidence.FULL_GATE_BOUNDARY_SCHEMA,
+                    "unread": ["docs/impl-guides/"],
+                    "reason": "test report records a completed gate run",
+                }
+            )
+        )
         (self.root / "input.md").write_bytes(b"original\n")
         self.git("add", ".")
         self.git("commit", "-qm", "fixture")
@@ -154,6 +165,126 @@ class SameHeadGateEvidenceTests(unittest.TestCase):
         self.assertFalse(result["reusable_verdict"])
         self.assertNotEqual(result["execution_owner"], result["verdict_owner"])
 
+    def test_v2_descriptor_stays_compact_for_ten_and_ten_thousand_inputs(self) -> None:
+        for count in (10, 10_000):
+            with self.subTest(count=count):
+                state = copy.deepcopy(self.before["state"])
+                state["tracked_inputs"] = {
+                    f"synthetic-{index:05d}.md": {
+                        "mode": "100644",
+                        "sha256": "a" * 64,
+                        "git_blob": "b" * 40,
+                    }
+                    for index in range(count)
+                }
+                before = copy.deepcopy(self.before)
+                before["state"] = state
+                with mock.patch.object(subject, "_state", return_value=state):
+                    descriptor = subject.bind(
+                        self.root, before, self.record_path, self.log
+                    )
+                compact = json.dumps(
+                    descriptor["before"], separators=(",", ":"), ensure_ascii=False
+                )
+                self.assertLessEqual(len(compact), 1000)
+                self.assertEqual(
+                    count, descriptor["before"]["state"]["tracked_input_count"]
+                )
+
+    def test_v1_descriptor_remains_readable(self) -> None:
+        self.descriptor["schema"] = subject.LEGACY_SCHEMA
+        self.descriptor["before"] = copy.deepcopy(self.before)
+        self.descriptor.pop("environment", None)
+        self.rebind()
+        self.assertEqual(self.head, self.read()["measured"])
+
+    def test_v2_without_environment_sidecar_uses_the_current_environment(self) -> None:
+        environment_path = self.log.with_name(self.log.name + ".environment.json")
+        original = environment_path.read_bytes()
+        environment_path.unlink()
+        self.descriptor.pop("environment", None)
+        self.rebind()
+        try:
+            self.assertEqual(self.head, self.read()["measured"])
+        finally:
+            environment_path.write_bytes(original)
+
+    def test_recorded_environment_drives_protected_identity_and_gate_reuse(
+        self,
+    ) -> None:
+        from tests.test_round_evidence import full_gate_section
+
+        environment_path = self.log.with_name(self.log.name + ".environment.json")
+        values, refused = round_evidence.recorded_environment(
+            environment_path, self.record
+        )
+        self.assertEqual([], refused)
+        self.assertNotIn("PATH", subject.recorded_environ({"PATH": None}))
+        recorded = subject.recorded_environ(values)
+        with mock.patch.dict(
+            os.environ, {"PATH": "/fixture-prefix:" + os.environ["PATH"]}
+        ):
+            reading = self.read()
+            self.assertEqual(self.head, reading["measured"])
+            identity = subject._identity(
+                self.root,
+                [self.command[0]],
+                [sys.executable],
+                [],
+                self.before["identity_directory"],
+                environ=recorded,
+            )
+            self.assertEqual(
+                {
+                    key: self.record[key]
+                    for key in ("executables", "pythons", "environment")
+                },
+                identity,
+            )
+            report = self.root / "docs/impl-guides/evidence-report.md"
+            report.parent.mkdir(parents=True)
+            report.write_text(full_gate_section(self.record))
+            self.git("add", "docs/impl-guides/evidence-report.md")
+            self.git("commit", "-qm", "bind fixture gate report")
+            report_head = self.git("rev-parse", "HEAD")
+            admitted = round_evidence.full_gate_reuse(
+                self.root,
+                self.head,
+                report_head,
+                implementation_report="docs/impl-guides/evidence-report.md",
+                gate="full regression",
+                command=shlex.join(self.command),
+                environment=environment_path,
+            )
+        self.assertTrue(admitted["reusable"], admitted["reasons"])
+        self.assertEqual([], admitted["identity"]["mismatches"])
+        sidecar = json.loads(environment_path.read_text())
+        sidecar["environment"]["PATH"] = "/forged:" + str(
+            sidecar["environment"].get("PATH")
+        )
+        environment_path.write_text(json.dumps(sidecar))
+        _, changed_refused = round_evidence.recorded_environment(
+            environment_path, self.record
+        )
+        self.assertTrue(changed_refused)
+        rejected = round_evidence.full_gate_reuse(
+            self.root,
+            self.head,
+            report_head,
+            implementation_report="docs/impl-guides/evidence-report.md",
+            gate="full regression",
+            command=shlex.join(self.command),
+            environment=environment_path,
+        )
+        self.assertFalse(rejected["reusable"])
+        self.assertTrue(
+            any(
+                "does not re-derive the recorded digest" in reason
+                for reason in rejected["reasons"]
+            ),
+            rejected["reasons"],
+        )
+
     def test_native_second_precision_allows_equal_start_and_end(self) -> None:
         self.record["ended_at"] = self.record["started_at"]
         self.write_record()
@@ -198,12 +329,21 @@ class SameHeadGateEvidenceTests(unittest.TestCase):
             with self.subTest(override=override), self.assertRaises(ValueError):
                 self.read(**override)
 
-    def test_changed_environment_value_is_refused(self) -> None:
-        with (
-            mock.patch.dict("os.environ", {"PYTHONHASHSEED": "999"}),
-            self.assertRaisesRegex(ValueError, "identity differs"),
-        ):
-            self.read()
+    def test_changed_environment_sidecar_is_refused(self) -> None:
+        environment_path = self.log.with_name(self.log.name + ".environment.json")
+        original = environment_path.read_bytes()
+        changed = json.loads(original)
+        changed["environment"]["PATH"] = "/forged:" + str(
+            changed["environment"].get("PATH")
+        )
+        environment_path.write_text(json.dumps(changed))
+        try:
+            with self.assertRaisesRegex(
+                ValueError, "environment evidence bytes changed"
+            ):
+                self.read()
+        finally:
+            environment_path.write_bytes(original)
 
     def test_document_commit_cannot_reuse_same_head_reading(self) -> None:
         (self.root / "report.md").write_bytes(b"new report\n")

@@ -27,7 +27,8 @@ if __package__ in {None, ""}:
 
 from tools import context_packet, protected_runtime_record, round_evidence  # noqa: E402
 
-SCHEMA = "same-head-gate-evidence-v1"
+SCHEMA = "same-head-gate-evidence-v2"
+LEGACY_SCHEMA = "same-head-gate-evidence-v1"
 SNAPSHOT_SCHEMA = "same-head-gate-snapshot-v1"
 ENVELOPE_KEY = "same_head_gate_evidence"
 JSON_LIMIT = 8 * 1024 * 1024
@@ -101,7 +102,7 @@ def _read(path: Path, limit: int = JSON_LIMIT) -> bytes:
     return data
 
 
-def _external(root: Path, path: Path) -> bytes:
+def _external(root: Path, path: Path, limit: int = LOG_LIMIT) -> bytes:
     common = Path(
         round_evidence.git(
             root, "rev-parse", "--path-format=absolute", "--git-common-dir"
@@ -113,7 +114,7 @@ def _external(root: Path, path: Path) -> bytes:
         not any(path.is_relative_to(p) for p in (root, common)),
         "evidence must be outside source and shared Git",
     )
-    return _read(path, LOG_LIMIT)
+    return _read(path, limit)
 
 
 def _state(root: Path) -> dict[str, Any]:
@@ -212,6 +213,35 @@ def _empty_directory(path: Path) -> dict[str, Any]:
     return {"path": str(path), "device": info.st_dev, "inode": info.st_ino}
 
 
+def _compact_state(state: Mapping[str, Any]) -> dict[str, Any]:
+    inputs = state["tracked_inputs"]
+    if not isinstance(inputs, Mapping):
+        raise GateEvidenceError("tracked input inventory is unreadable")
+    return {
+        "head": state["head"],
+        "physical_checkout_sha256": _digest(
+            round_evidence.canonical_json(
+                {
+                    "cwd": state["canonical_cwd"],
+                    "git_dir": state["worktree_git_dir"],
+                }
+            ).encode("utf-8")
+        ),
+        "tracked_input_count": len(inputs),
+        "tracked_inputs_sha256": _digest(
+            round_evidence.canonical_json(inputs).encode("utf-8")
+        ),
+    }
+
+
+def recorded_environ(values: Mapping[str, str | None]) -> dict[str, str]:
+    """Use recorded selectors and retain unrelated values from this process."""
+    return {
+        **{name: value for name, value in os.environ.items() if name not in values},
+        **{name: value for name, value in values.items() if value is not None},
+    }
+
+
 def snapshot(
     root: Path,
     collections: Sequence[Mapping[str, Any]],
@@ -269,13 +299,32 @@ def bind(
     )
     _require(record["exit"] == 0, f"native gate failed with exit {record['exit']}")
     _check_log(record, log)
-    return {
+    before_bound = dict(before)
+    before_bound["state"] = _compact_state(before["state"])
+    descriptor = {
         "schema": SCHEMA,
-        "before": dict(before),
+        "before": before_bound,
         "bound_at": now,
         "record": {"path": str(record_path), "sha256": _digest(record_bytes)},
         "log": {"path": str(log_path), "sha256": _digest(log)},
     }
+    environment_path = log_path.with_name(log_path.name + ".environment.json")
+    if environment_path.exists() or environment_path.is_symlink():
+        environment = _external(root, environment_path, JSON_LIMIT)
+        _values, refused = round_evidence.recorded_environment(environment_path, record)
+        _require(
+            not refused, "invalid recorded gate environment: " + "; ".join(refused)
+        )
+        _require(
+            _digest(_external(root, environment_path, JSON_LIMIT))
+            == _digest(environment),
+            "gate environment changed while binding",
+        )
+        descriptor["environment"] = {
+            "path": str(environment_path),
+            "sha256": _digest(environment),
+        }
+    return descriptor
 
 
 def _check_log(record: Mapping[str, Any], log: bytes) -> None:
@@ -299,17 +348,23 @@ def _identity(
     pythons: Sequence[str],
     environment: Sequence[str],
     directory: Mapping[str, Any],
+    environ: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Re-probe existing identity without creating a temp directory in read-only shell."""
     empty = Path(directory["path"])
     _require(_empty_directory(empty) == directory, "identity directory changed")
-    identity = round_evidence.full_gate_identity(root, executables, [], environment)
+    process_environment = os.environ if environ is None else environ
+    identity = round_evidence.full_gate_identity(
+        root, executables, [], environment, environ=process_environment
+    )
     for name in pythons:
-        interpreter = round_evidence._resolve_gate_name(root, name, "python")
+        interpreter = round_evidence._resolve_gate_name(
+            root, name, "python", process_environment
+        )
         answer = subprocess.run(
             [str(interpreter), "-B", "-c", round_evidence.FULL_GATE_PYTHON_SNIPPET],
             cwd=empty,
-            env=os.environ,
+            env=process_environment,
             timeout=round_evidence.FULL_GATE_PYTHON_TIMEOUT,
             capture_output=True,
             check=False,
@@ -370,13 +425,18 @@ def read(
     _require(not errors, "invalid protected admission: " + "; ".join(errors))
     descriptor = request["envelope"].get(ENVELOPE_KEY)
     _require(
-        isinstance(descriptor, dict) and descriptor.get("schema") == SCHEMA,
+        isinstance(descriptor, dict)
+        and descriptor.get("schema") in {SCHEMA, LEGACY_SCHEMA},
         "same-HEAD gate descriptor is not in the dispatch envelope",
     )
     before = descriptor["before"]
     current = _state(root)
+    expected_state = (
+        current if descriptor["schema"] == LEGACY_SCHEMA else _compact_state(current)
+    )
     _require(
-        before.get("state") == current and current["head"] == request["expected_base"],
+        before.get("state") == expected_state
+        and current["head"] == request["expected_base"],
         "same-HEAD gate source or physical checkout changed",
     )
     _require(
@@ -437,6 +497,33 @@ def read(
         "writer was live when gate started",
     )
     _check_log(record, log)
+    process_environment = None
+    environment_digest = None
+    environment_path: Path | None = None
+    environment_descriptor = descriptor.get("environment")
+    if environment_descriptor is not None:
+        _require(
+            isinstance(environment_descriptor, dict)
+            and set(environment_descriptor) == {"path", "sha256"},
+            "gate environment descriptor is malformed",
+        )
+        environment_path = Path(environment_descriptor["path"])
+        environment_bytes = _external(root, environment_path, JSON_LIMIT)
+        _require(
+            _digest(environment_bytes) == environment_descriptor["sha256"],
+            "environment evidence bytes changed",
+        )
+        values, refused = round_evidence.recorded_environment(environment_path, record)
+        _require(
+            not refused, "invalid recorded gate environment: " + "; ".join(refused)
+        )
+        _require(
+            _digest(_external(root, environment_path, JSON_LIMIT))
+            == environment_descriptor["sha256"],
+            "environment evidence changed while reading",
+        )
+        environment_digest = environment_descriptor["sha256"]
+        process_environment = recorded_environ(values)
     # Names come from the independent caller, never the untrusted record. Only
     # existing code-owned interpreter identity snippets may run, not gate argv.
     identity = _identity(
@@ -445,11 +532,19 @@ def read(
         list(dict.fromkeys(pythons)),
         environment,
         before["identity_directory"],
+        environ=process_environment,
     )
     _require(
         all(record[key] == value for key, value in identity.items()),
         "gate executable, runtime or environment identity differs",
     )
+    if environment_digest is not None:
+        assert environment_path is not None
+        _require(
+            _digest(_external(root, environment_path, JSON_LIMIT))
+            == environment_digest,
+            "environment evidence changed during identity reading",
+        )
     _require(_state(root) == current, "source changed during evidence reading")
     return {
         "schema": "same-head-gate-reading-v1",
