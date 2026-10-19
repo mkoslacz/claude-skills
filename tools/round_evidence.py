@@ -1494,28 +1494,58 @@ def full_gate_reuse(
 def plan_ownership(guide: str, wave: int) -> dict[str, list[str]]:
     """Read the files cell in the same original agent bullets the tier reader uses.
 
-    A boundary admits exactly two forms: an exact path, or a directory boundary
-    ending in a trailing slash that admits every path it prefixes. A card that
-    creates a minute-stamped artifact must declare the trailing slash form
-    (e.g. ``docs/audits/``), never a ``YYYYMMDD-HHMM`` placeholder no writer can
-    produce before the stamp exists.
+    A boundary admits an exact path, a directory ending in a slash, or the
+    ``none`` cell for no owned paths. Minute-stamped artifacts use a directory
+    boundary rather than a placeholder no writer can produce before stamping.
     """
+    plan = tier.plan_section(guide)
+    declared_waves = {
+        int(match.group(1))
+        for match in re.finditer(
+            r"^### Guide execution wave (\d+)\b[^\n]*$", plan, re.M
+        )
+    }
+    integration_waves = {
+        int(match.group(1))
+        for match in re.finditer(
+            r"^### Guide execution wave (\d+)\b[^\n]*— Integration\s*$",
+            plan,
+            re.M,
+        )
+    }
+    if wave not in declared_waves:
+        raise RoundEvidenceError(f"guide has no declared wave {wave}")
     result: dict[str, list[str]] = {}
-    for number, entry in tier._agent_entries_by_wave(tier.plan_section(guide)):
+    for number, entry in tier._agent_entries_by_wave(plan):
         if number != wave:
             continue
         name = tier.AGENT_NAME.match(entry)
         files = re.search(r" — files: (.*?) — complexity:", entry)
         if name is None or files is None:
             raise RoundEvidenceError("agent has no mechanical files cell")
-        paths = re.findall(r"`([^`]+)`", files.group(1))
-        if not paths or re.sub(r"`[^`]+`|[,\s]", "", files.group(1)):
+        none = _is_none_field(files.group(1))
+        paths = [] if none else re.findall(r"`([^`]+)`", files.group(1))
+        if not none and (not paths or re.sub(r"`[^`]+`|[,\s]", "", files.group(1))):
             raise RoundEvidenceError("files cell must contain exact backticked paths")
         if any(Path(p).is_absolute() or ".." in Path(p).parts for p in paths):
             raise RoundEvidenceError("ownership escapes the target repository")
         result[name.group(1)] = paths
     if not result:
-        raise RoundEvidenceError(f"guide has no agents in wave {wave}")
+        if wave in integration_waves:
+            return {}
+        raise RoundEvidenceError(f"guide execution wave {wave} declares no agent line")
+    return result
+
+
+def _is_none_field(segment: str) -> bool:
+    return segment.strip().strip("`").strip().casefold() == "none"
+
+
+def _all_plan_ownership(guide: str) -> dict[str, list[str]]:
+    result: dict[str, list[str]] = {}
+    for wave, _entry in tier._agent_entries_by_wave(tier.plan_section(guide)):
+        for agent, paths in plan_ownership(guide, wave).items():
+            result[f"{wave}:{agent}"] = paths
     return result
 
 
@@ -2290,6 +2320,8 @@ def effective_repair_guide(guide: str, corrections: Sequence[Mapping[str, str]])
             raise RoundEvidenceError("measurement repair owner has no agent entry")
 
         def append_reader(found: re.Match[str], reader_path: str = path) -> str:
+            if _is_none_field(found[1].partition(":")[2]):
+                return found[1].partition(":")[0] + f": `{reader_path}`" + found[2]
             return found[1] + f", `{reader_path}`" + found[2]
 
         amended, count = re.subn(
@@ -4126,6 +4158,16 @@ def generate_round(
     integration_only: bool = False,
 ) -> dict[str, Any]:
     ownership = {} if integration_only else plan_ownership(guide, wave)
+    integration_wave = not integration_only and not ownership
+    if integration_wave and (
+        cards is not None or any(snapshot.get("agent") for snapshot in snapshots)
+    ):
+        raise RoundEvidenceError(
+            f"integration wave {wave} does not admit named writer captures or --cards"
+        )
+    integration_ownership = (
+        _all_plan_ownership(guide) if integration_wave else ownership
+    )
     integration_repair = parse_integration_repairs(integration_repairs or {})
     declared_paths = [str(path) for path in declared]
     agents = (
@@ -4201,7 +4243,9 @@ def generate_round(
             # it never widens a named writer, whose declared path is adopted below.
             unrecorded = [
                 path
-                for path in outside_ownership(integration_boundary(ownership), paths)
+                for path in outside_ownership(
+                    integration_boundary(integration_ownership), paths
+                )
                 if path not in declared_paths or path not in integration_repair
             ]
             if unrecorded:
@@ -4209,7 +4253,7 @@ def generate_round(
                     f"writer {owner!r} changed outside guide ownership: {unrecorded}",
                     ownership_diagnosis(guide, wave, owner, name, unrecorded),
                 )
-            boundaries = integration_boundary(ownership, declared)
+            boundaries = integration_boundary(integration_ownership, declared)
         outside = outside_ownership(boundaries, paths)
         if name:
             # A named writer's boundary is never widened, by a declaration or by

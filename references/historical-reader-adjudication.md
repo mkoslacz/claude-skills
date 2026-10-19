@@ -81,7 +81,8 @@ existing owner, an admitted ordinary attempt within the bound, and fresh correct
    cards it in its own card whose Source is only that IV, with
    `TargetIVReplanEvidence.historical_target_ivs` binding IV, original source, original card and
    closure. The card is record-only when an independent verification already checked the correction
-   and the reader bytes are unchanged; its verifier then needs a fresh positive reading at target
+   and the reader bytes are unchanged; declare no owned paths with the exact execution-plan files
+   cell `none` and Scope `Files: none`. Its verifier then needs a fresh positive reading at target
    plus a negative control off target. Otherwise it is executable, scoped to the IV Location, with
    the IV's whole Recommendation as its DoD. That replan's independent verification closes the IV.
    A typed direct-origin, carried or re-carried replan admitted meanwhile carries the IV forward

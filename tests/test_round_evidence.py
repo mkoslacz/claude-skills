@@ -4222,6 +4222,172 @@ class RoundEvidenceTests(unittest.TestCase):
             ],
         )
 
+    def test_template_integration_wave_and_record_only_files_cell(self) -> None:
+        template = (ROOT / "impl-guide/SKILL.md").read_text()
+        match = re.search(r"```markdown\n(## Execution plan\n.*?)\n```", template, re.S)
+        self.assertIsNotNone(match)
+        plan = "**Start profile:** default\n\n" + match.group(1)
+        self.assertEqual(evidence.plan_ownership(plan, 4), {})
+        with self.assertRaisesRegex(evidence.RoundEvidenceError, "no declared wave 9"):
+            evidence.plan_ownership(plan, 9)
+        empty_wave = (
+            "**Start profile:** default\n\n## Execution plan\n\n"
+            "### Guide execution wave 1 (parallel)\n"
+        )
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "wave 1 declares no agent line"
+        ):
+            evidence.plan_ownership(empty_wave, 1)
+
+        (self.root / "docs/impl-guides").mkdir(parents=True)
+        (self.root / "docs/impl-guides/integration.md").write_text("integration\n")
+        integration_head = self.commit("integration wave output")
+        integration = evidence.capture(
+            self.root, self.base, integration_owner="orchestrator:integration"
+        )
+        plan_path = Path(self.directory.name) / "integration-guide.md"
+        plan_path.write_text(plan)
+        capture_path = Path(self.directory.name) / "integration-capture.json"
+        capture_path.write_text(json.dumps(integration))
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            status = evidence.main(
+                [
+                    "collect",
+                    "--root",
+                    str(self.root),
+                    "--guide",
+                    str(plan_path),
+                    "--wave",
+                    "4",
+                    "--capture",
+                    str(capture_path),
+                    "--admitted-head",
+                    integration_head,
+                ]
+            )
+        self.assertEqual((status, stderr.getvalue()), (0, ""))
+        result = json.loads(stdout.getvalue())
+        self.assertEqual(
+            [row["role"] for row in result["manifest"]["workers"]], ["integration"]
+        )
+        with self.assertRaisesRegex(evidence.RoundEvidenceError, "integration wave 4"):
+            evidence.generate_round(
+                self.root,
+                plan,
+                4,
+                [{**integration, "agent": "Agent 1"}],
+                integration_head,
+            )
+        with self.assertRaisesRegex(evidence.RoundEvidenceError, "integration wave 4"):
+            evidence.generate_round(
+                self.root, plan, 4, [integration], integration_head, ["IMPL-1"]
+            )
+
+        agent_and_integration = (
+            "**Start profile:** default\n\n## Execution plan\n\n"
+            "### Guide execution wave 1\n"
+            "- **Agent 1 — Workstream A: fixture** — IMPL-1 — files: `src/a.py` — complexity: S — reasoning: standard\n\n"
+            "### Guide execution wave 2 (sequential) — Integration\n"
+        )
+        (self.root / "src").mkdir()
+        (self.root / "src/a.py").write_text("agent-owned path\n")
+        within_agent_boundary = self.commit("integration adopts agent path")
+        covered = evidence.capture(
+            self.root,
+            self.base,
+            integration_owner="orchestrator:integration",
+        )
+        evidence.generate_round(
+            self.root,
+            agent_and_integration,
+            2,
+            [covered],
+            within_agent_boundary,
+        )
+        (self.root / "outside.txt").write_text("outside all boundaries\n")
+        outside_head = self.commit("integration outside boundary")
+        outside = evidence.capture(
+            self.root,
+            self.base,
+            integration_owner="orchestrator:integration",
+        )
+        with self.assertRaisesRegex(evidence.OwnershipRefusal, "outside.txt"):
+            evidence.generate_round(
+                self.root,
+                agent_and_integration,
+                2,
+                [outside],
+                outside_head,
+            )
+        for cell, scope, refusals in (
+            ("none", "none", 0),
+            ("none", "`src/a.py`", 1),
+            ("`src/a.py`", "`src/a.py`", 0),
+        ):
+            synthetic = (
+                "**Start profile:** default\n\n## Execution plan\n\n"
+                "### Guide execution wave 1\n"
+                f"- **Agent 1 — Workstream A: record** — IMPL-1 — files: {cell} — complexity: S — reasoning: standard\n\n"
+                "### IMPL-1: Record-only card\n\n#### Context\nRecord-only.\n\n"
+                "#### Scope\n- Files: " + scope + "\n- New files: none\n"
+            )
+            admission = evidence.plan_admission(synthetic, 1)
+            self.assertEqual(len(admission["refusals"]), refusals)
+
+        with_reader = evidence.effective_repair_guide(
+            synthetic.replace("files: `src/a.py`", "files: none"),
+            [
+                {
+                    "card": "IMPL-1",
+                    "execution_owner": "Agent 1",
+                    "reader_scope": "`docs/audits/source.md::Read how`",
+                }
+            ],
+        )
+        self.assertIn("files: `docs/audits/source.md`", with_reader)
+        with_appended_reader = evidence.effective_repair_guide(
+            synthetic,
+            [
+                {
+                    "card": "IMPL-1",
+                    "execution_owner": "Agent 1",
+                    "reader_scope": "`docs/audits/source.md::Read how`",
+                }
+            ],
+        )
+        self.assertIn(
+            "files: `src/a.py`, `docs/audits/source.md`", with_appended_reader
+        )
+
+    def test_record_only_writer_is_noop_and_cannot_change_bytes(self) -> None:
+        plan = (
+            "**Start profile:** default\n\n## Execution plan\n\n"
+            "### Guide execution wave 1\n"
+            "- **Agent 1 — Workstream A: record** — IMPL-1 — files: none — complexity: S — reasoning: standard\n\n"
+            "### IMPL-1: Record-only card\n\n#### Context\nRecord-only.\n\n"
+            "#### Scope\n- Files: none\n- New files: none\n"
+        )
+        no_op = evidence.capture(
+            self.root, self.base, agent="Agent 1", runtime="codex", record=self.native()
+        )
+        result = evidence.generate_round(self.root, plan, 1, [no_op], self.base)
+        self.assertEqual(result["receipts"][0]["collector_status"], "no-op")
+
+        (self.root / "rogue.py").write_text("unexpected\n")
+        changed_head = self.commit("record-only violation")
+        changed = evidence.capture(
+            self.root,
+            self.base,
+            agent="Agent 1",
+            runtime="codex",
+            record=self.native("worker:changed"),
+        )
+        with self.assertRaisesRegex(
+            evidence.OwnershipRefusal, "outside guide ownership"
+        ):
+            evidence.generate_round(self.root, plan, 1, [changed], changed_head)
+
 
 BOUNDARY = ".plumbrule/full-gate-boundary.json"
 STALE_GATE = "grep -qx bound=18 docs/cycle-state/budget.md\n"
