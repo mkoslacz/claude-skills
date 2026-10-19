@@ -1917,6 +1917,72 @@ class InitialContinuationTests(base.GitFixture):
                 self.root, self.NEW, guide_id=self.GUIDE, previous=None
             )
 
+    def test_correct_supplement_successor_is_exact_and_resume_reads_it(self) -> None:
+        supplement = "docs/impl-guides/repair-measurements-20261001-0920.md"
+        supplement_file = self.root / supplement
+        supplement_file.write_text("# Repair measurement supplement\n")
+        old_text = (self.root / self.OLD).read_text(encoding="utf-8")
+        old_text += f"\nThe measurement repair supplement is `{supplement}`.\n"
+        (self.root / self.OLD).write_text(old_text, encoding="utf-8")
+        self.commit("record prose-only supplement")
+        successor = self.OLD.replace("0900.md", "0930.md")
+        code, out, err = drive(
+            "correct-supplement",
+            "--root",
+            str(self.root),
+            "--report",
+            self.OLD,
+            "--supplement",
+            supplement,
+            "--output",
+            str(self.root / successor),
+        )
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(json.loads(out)["report"], successor)
+        corrected = (self.root / successor).read_text(encoding="utf-8")
+        self.assertTrue(
+            subject.measurement_supplement_correction(
+                old_text, corrected, old_path=self.OLD
+            )
+        )
+        changed_elsewhere = corrected.replace("failed | actual result", "failed | altered result")
+        self.assertFalse(
+            subject.measurement_supplement_correction(
+                old_text, changed_elsewhere, old_path=self.OLD
+            )
+        )
+        self.commit("publish supplement correction")
+        selected_path, selected_text = subject._attempt_report(
+            self.root, self.OLD, guide_id=self.GUIDE, previous=None
+        )
+        self.assertEqual(selected_path, successor)
+        self.assertEqual(
+            subject._unquoted(
+                subject._field(selected_text, "Measurement repair supplement")
+            ),
+            supplement,
+        )
+        progress = subject.render_progress(self.root, self.GUIDE)
+        self.assertEqual(progress["spent_rounds"], 1)
+        self.assertEqual(progress["attempted"], 1)
+        self.assertEqual(progress["completed_current_rounds"], 0)
+        self.assertEqual(
+            subject._attempt_successors(
+                [self.OLD, successor],
+                {self.OLD: old_text, successor: corrected},
+                root=self.root,
+            ),
+            {self.OLD: successor},
+        )
+        with self.assertRaisesRegex(subject.RoundCloseError, "already supersedes"):
+            subject.correct_supplement(
+                root=self.root,
+                report=self.OLD,
+                supplement=supplement,
+                output=self.root / self.OLD.replace("0900.md", "0940.md"),
+            )
+
+
 class ReportMetadataRegionTests(unittest.TestCase):
     def test_superseded_report_strict_mode_requires_one_sentence(self) -> None:
         canonical = (

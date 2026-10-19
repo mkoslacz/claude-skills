@@ -56,6 +56,70 @@ LIMITATION = (
     "must execute the exact Read how and demonstrate discrimination; independent "
     "review, ordinary EFF findings and closure rules remain unchanged."
 )
+SUMMARY_FIELD = re.compile(r"^- \*\*([^*]+):\*\*", re.MULTILINE)
+WAVE_GATE_ENTRY = re.compile(r"wave\s+(\d+)\s*:\s*([^;]*)")
+GATE_EXIT_CODE = re.compile(r"\d+")
+GATE_EXIT_WITH_EVIDENCE = re.compile(r"\d+\s*\([^)]*(?:marker|log|wait status)[^)]*\)")
+GATE_EXIT_WITH_MARKER_LOG = re.compile(r"\d+\s+\(marker present, log \d+B\)")
+GATE_BLOCKED = re.compile(r"blocked\s*(?:—|--)?\s*(.*)", re.DOTALL)
+WAVE_BLOCKED_STATUS = re.compile(r"blocked —\s*(.*)", re.DOTALL)
+
+
+class WaveGateFieldError(Exception):
+    """`start-impl/SKILL.md` does not publish exactly one wave-gate report field."""
+
+
+def published_wave_gate_field(skill_text: str) -> str:
+    """The `## Summary` label the skill publishes for per-wave gate status."""
+    labels = [
+        match.group(1)
+        for match in SUMMARY_FIELD.finditer(skill_text)
+        if "wave gate" in match.group(1).lower()
+    ]
+    if len(labels) != 1:
+        raise WaveGateFieldError(
+            f"start-impl/SKILL.md publishes {len(labels)} wave-gate report fields; "
+            "the reader's subject is the one field the template names"
+        )
+    return labels[0]
+
+
+def wave_gate_record_defects(report: str, waves: int, field: str) -> list[str]:
+    """One refusal per guide execution wave not covered by an admissible record."""
+    prefix = f"- **{field}:**"
+    line = ""
+    for candidate in report.splitlines():
+        stripped = candidate.strip()
+        if stripped.startswith(prefix):
+            line = stripped[len(prefix) :]
+            break
+    recorded = {
+        int(number): status.strip() for number, status in WAVE_GATE_ENTRY.findall(line)
+    }
+    defects: list[str] = []
+    for wave in range(1, waves + 1):
+        status = recorded.get(wave)
+        if status is None:
+            defects.append(
+                f"wave {wave}: the round record carries no wave gate exit status"
+            )
+        elif GATE_EXIT_WITH_EVIDENCE.fullmatch(status):
+            continue
+        elif GATE_EXIT_CODE.fullmatch(status):
+            defects.append(
+                f"wave {wave}: {status!r} is a bare exit code with no completion "
+                "evidence — indistinguishable from a backgrounded launch's own return "
+                "or a harness completion notification nobody observed"
+            )
+        elif (blocked := GATE_BLOCKED.fullmatch(status)) is not None:
+            if not blocked.group(1).strip():
+                defects.append(f"wave {wave}: `blocked` carries no exact reason")
+        else:
+            defects.append(
+                f"wave {wave}: {status!r} is neither the gate's own exit code with "
+                "completion evidence nor a `blocked` absence carrying an exact reason"
+            )
+    return defects
 
 
 class DraftError(ValueError):
@@ -938,6 +1002,125 @@ def chain_head_errors(text: str, *, root: Path, artifact_path: str) -> list[str]
     return errors
 
 
+def wave_gate_status_errors(
+    text: str,
+    *,
+    root: Path,
+    artifact_path: str,
+    guide: str,
+) -> list[str]:
+    """Read one admissible gate status for every execution wave in the guide."""
+    from tools import tier_honouring, wave_driver
+
+    try:
+        skill_path = root / "start-impl/SKILL.md"
+        if not skill_path.is_file():
+            skill_path = Path(__file__).resolve().parents[1] / "start-impl/SKILL.md"
+        field = published_wave_gate_field(skill_path.read_text(encoding="utf-8"))
+        plan = wave_driver.plan_section(guide)
+    except (OSError, ValueError, WaveGateFieldError) as error:
+        return [f"wave gate status: {error}"]
+    waves = sorted(
+        {
+            int(match.group(1))
+            for line in plan.splitlines()
+            if (match := tier_honouring.WAVE_HEADING.match(line)) is not None
+        }
+    )
+    if not waves:
+        return []
+    by_wave: dict[int, set[str]] = {wave: set() for wave in waves}
+    for wave, entry in tier_honouring._agent_entries_by_wave(plan):
+        card_list = tier_honouring.AGENT_CARD_LIST.search(entry)
+        if card_list is not None:
+            by_wave.setdefault(wave, set()).update(
+                tier_honouring.normalise_card(card.strip())
+                for card in card_list.group(1).split(",")
+            )
+    prefix = f"- **{field}:**"
+    lines = [
+        line.strip()[len(prefix) :]
+        for line in _visible(text)
+        if line.strip().startswith(prefix)
+    ]
+    errors: list[str] = []
+    if len(lines) > 1:
+        errors.append("wave gate status field is repeated")
+    entries = list(WAVE_GATE_ENTRY.finditer(lines[0] if lines else ""))
+    recorded: dict[int, list[str]] = {}
+    for match in entries:
+        number, status = int(match.group(1)), match.group(2).strip()
+        recorded.setdefault(number, []).append(status)
+        if number not in by_wave:
+            errors.append(f"wave {number}: guide declares no execution wave {number}")
+    for wave in waves:
+        statuses = recorded.get(wave, [])
+        if not statuses:
+            errors.append(
+                f"wave {wave}: the round record carries no wave gate exit status"
+            )
+            continue
+        if len(statuses) != 1:
+            errors.append(f"wave {wave}: wave gate exit status is repeated")
+            continue
+        status = statuses[0]
+        if GATE_EXIT_WITH_MARKER_LOG.fullmatch(status):
+            continue
+        if GATE_EXIT_CODE.fullmatch(status):
+            errors.append(
+                f"wave {wave}: {status!r} is a bare exit code with no completion "
+                "evidence — indistinguishable from a backgrounded launch's own return "
+                "or a harness completion notification nobody observed"
+            )
+            continue
+        blocked = WAVE_BLOCKED_STATUS.fullmatch(status)
+        if blocked is not None:
+            if not blocked.group(1).strip():
+                errors.append(f"wave {wave}: `blocked` carries no exact reason")
+            continue
+        errors.append(
+            f"wave {wave}: {status!r} is neither the gate's own exit code with "
+            "completion evidence nor a `blocked` absence carrying an exact reason"
+        )
+    return errors
+
+
+def implementation_readiness_errors(
+    text: str, *, root: Path, artifact_path: str
+) -> list[str]:
+    """Run the consumer readers resume will apply to this implementation report."""
+    root = root.resolve()
+    standalone = standalone_sources(text)
+    try:
+        sources = _tuple(standalone[0]) if len(standalone) == 1 else []
+    except DraftError:
+        return []  # source_errors owns malformed source tuples
+    if len(sources) != 2:
+        return []
+    from tools import round_close
+
+    errors = chain_head_errors(text, root=root, artifact_path=artifact_path)
+    guide_text: str | None = None
+    try:
+        _guide_path, guide_text = round_close._committed_text(root, sources[0])
+        report_package = round_close._resume_package_tuple(text)
+        guide_package = round_close._resume_package_tuple(guide_text)
+        if report_package != guide_package:
+            errors.append("resume: implementation belongs to another Goal package")
+    except round_close.RoundCloseError as error:
+        errors.append(str(error))
+    if guide_text is not None:
+        errors.extend(
+            wave_gate_status_errors(
+                text,
+                root=root,
+                artifact_path=artifact_path,
+                guide=guide_text,
+            )
+        )
+    return list(dict.fromkeys(errors))
+
+
 def draft_errors(
     text: str,
     *,
@@ -1056,7 +1239,11 @@ def draft_errors(
     if role in {"implementation", "verification", "outcome"} and not pre_admission:
         errors.extend(source_errors(text, role, source_reports))
     if role == "implementation" and root is not None:
-        errors.extend(chain_head_errors(text, root=root, artifact_path=artifact_path))
+        errors.extend(
+            implementation_readiness_errors(
+                text, root=root, artifact_path=artifact_path
+            )
+        )
     if role == "implementation":
         from tools import round_close
 
@@ -1228,12 +1415,13 @@ def verifier_readiness_errors(
                     "Card results name a different source guide: "
                     + ", ".join(sorted(foreign))
                 )
-            # A paid verifier never starts on a report whose chain resume refuses.
-            errors.extend(
-                chain_head_errors(text, root=root, artifact_path=artifact_path)
-            )
         except DraftError as error:
             errors.append(str(error))
+    errors.extend(
+        implementation_readiness_errors(
+            text, root=root, artifact_path=artifact_path
+        )
+    )
     head = readiness["admitted_head"]
     if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
         errors.append("before-verifier admitted_head must be a full commit SHA")

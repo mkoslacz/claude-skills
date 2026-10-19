@@ -3849,6 +3849,41 @@ def head_correction(old: str, new: str) -> bool:
     return bool(before) and before == after and SUPERSEDED_HEADING not in old
 
 
+def measurement_supplement_correction(old: str, new: str, *, old_path: str) -> bool:
+    """Prove a same-attempt successor adds only its supplement and supersession."""
+    if _visible_fields(old, "Measurement repair supplement"):
+        return False
+    visible = _visible_fields(new, "Measurement repair supplement")
+    try:
+        predecessor = superseded_report(new, strict=True)
+    except RoundCloseError:
+        return False
+    if len(visible) != 1 or predecessor != old_path:
+        return False
+    line = re.compile(
+        r"(?m)^- \*\*Measurement repair supplement:\*\* `([^`\n]+)`\r?\n"
+    )
+    found = line.findall(new)
+    if len(found) != 1 or found[0] != visible[0].strip("`"):
+        return False
+    without_section = new
+    if old.endswith("\n"):
+        section = (
+            f"\n{SUPERSEDED_HEADING}\n\nThis report supersedes `{old_path}` "
+            "for the same delivery round and attempted card subset.\n"
+        )
+    else:
+        section = (
+            f"\n\n{SUPERSEDED_HEADING}\n\nThis report supersedes `{old_path}` "
+            "for the same delivery round and attempted card subset.\n"
+        )
+    if not without_section.endswith(section):
+        return False
+    without_section = without_section[: -len(section)]
+    without_field, count = line.subn("", without_section)
+    return count == 1 and without_field == old
+
+
 def _head_texts(
     root: Path, patterns: Sequence[str], *, at: str = "HEAD"
 ) -> dict[str, str]:
@@ -3924,10 +3959,10 @@ def _attempt_report(
 ) -> tuple[str, str]:
     """The implementation report that stands for the attempt a verification names.
 
-    The named report itself when its Source is `[guide, previous head]`. When it
-    named a wrong previous head, its committed same-attempt successor that
-    corrects only that head to the verification's own (`head_correction`). No
-    successor, several, a cycle, or one changing anything else still refuses.
+    The named report itself when its Source is `[guide, previous head]`. A
+    committed successor may correct its previous head or add its measurement
+    supplement, each under its exact byte comparison. No successor, several,
+    a cycle, or one changing anything else still refuses.
     """
     expected = [guide_id, canonical_ref(previous or "none")]
     path, text = _committed_text(root, named)
@@ -3942,10 +3977,11 @@ def _attempt_report(
             attempt_lineage(root, text, path)
     reports: dict[str, str] | None = None
     seen = {canonical_ref(path)}
-    while [
-        canonical_ref(entry)
-        for entry in BACKTICKED.findall(_field(text, "Source") or "")
-    ] != expected:
+    while True:
+        corrects_head = [
+            canonical_ref(entry)
+            for entry in BACKTICKED.findall(_field(text, "Source") or "")
+        ] != expected
         if reports is None:
             reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
         successors = [
@@ -3955,6 +3991,8 @@ def _attempt_report(
             == canonical_ref(path)
         ]
         if not successors:
+            if not corrects_head:
+                break
             raise RoundCloseError(
                 "resume: implementation guide or feedback differs from verification"
             )
@@ -3965,15 +4003,21 @@ def _attempt_report(
         successor = successors[0]
         if canonical_ref(successor) in seen:
             raise RoundCloseError("resume: cyclic implementation report supersession")
-        if _stamp(successor) <= _stamp(path) or not head_correction(
-            text, reports[successor]
-        ):
+        candidate_text = reports[successor]
+        valid = (
+            head_correction(text, candidate_text)
+            if corrects_head
+            else measurement_supplement_correction(
+                text, candidate_text, old_path=path
+            )
+        )
+        if _stamp(successor) <= _stamp(path) or not valid:
             raise RoundCloseError(
-                f"resume: {successor} changes more of {path} than its previous "
-                "verification-chain head"
+                f"resume: {successor} changes more of {path} than its permitted "
+                "same-attempt correction"
             )
         seen.add(canonical_ref(successor))
-        path, text = successor, reports[successor]
+        path, text = successor, candidate_text
     return path, text
 
 
@@ -4194,6 +4238,88 @@ def correct_head(*, root: Path, report: str, output: Path) -> dict[str, Any]:
         "supersedes": old,
         "report": new,
         "previous_head": head,
+        "committed": False,
+    }
+
+
+def correct_supplement(
+    *, root: Path, report: str, supplement: str, output: Path
+) -> dict[str, Any]:
+    """Write a same-attempt successor adding only the repair supplement field."""
+
+    root = root.resolve()
+    old, text = _committed_text(root, report)
+    source_fields = _visible_fields(text, "Source")
+    source_refs = BACKTICKED.findall(source_fields[0]) if len(source_fields) == 1 else []
+    guide = source_refs[0] if len(source_refs) == 2 else ""
+    guide_prefix = Path(old).name.rpartition("-impl-report-")[0] + "-impl-report-"
+    if (
+        _role(old) != "impl-report"
+        or _role(guide) != "impl-guide"
+        or Path(old).parent != Path(guide).parent
+        or not Path(old).name.startswith(guide_prefix)
+        or _unquoted(_field(text, "Source guide")) != guide
+    ):
+        raise RoundCloseError("correct-supplement: report belongs to another guide")
+    if _visible_fields(text, "Measurement repair supplement"):
+        raise RoundCloseError(
+            "correct-supplement: report already names its measurement repair supplement"
+        )
+    try:
+        if superseded_report(text, strict=True) is not None:
+            raise RoundCloseError("correct-supplement: report already supersedes another report")
+    except RoundCloseError as error:
+        if str(error).startswith("correct-supplement:"):
+            raise
+        raise RoundCloseError(f"correct-supplement: {error}") from error
+    replacing = _declared_successors(root, old)
+    if replacing:
+        raise RoundCloseError(f"correct-supplement: {replacing[0]} already supersedes {old}")
+    new = output.resolve().relative_to(root).as_posix()
+    if (
+        Path(new).parent != Path(old).parent
+        or _role(new) != "impl-report"
+        or _stamp(new) <= _stamp(old)
+        or not Path(new).name.startswith(guide_prefix)
+    ):
+        raise RoundCloseError(
+            "correct-supplement: the successor is the same guide's report with a later stamp"
+        )
+    if supplement != "none" and (
+        not supplement.endswith(".md")
+        or Path(supplement).is_absolute()
+        or ".." in Path(supplement).parts
+        or "`" in supplement
+        or "\n" in supplement
+        or "\r" in supplement
+    ):
+        raise RoundCloseError("correct-supplement: supplement must be a repository-relative path or none")
+    summary_indices = [
+        index
+        for index, line in enumerate(report_preflight._visible(text))
+        if line.strip() == "## Summary"
+    ]
+    raw_lines = text.splitlines(keepends=True)
+    if len(summary_indices) != 1 or summary_indices[0] >= len(raw_lines):
+        raise RoundCloseError("correct-supplement: report needs one visible Summary section")
+    insertion = sum(len(line) for line in raw_lines[: summary_indices[0] + 1])
+    newline = "\r\n" if raw_lines[summary_indices[0]].endswith("\r\n") else "\n"
+    field = f"- **Measurement repair supplement:** `{supplement}`{newline}"
+    corrected = text[:insertion] + field + text[insertion:]
+    separator = "\n" if corrected.endswith("\n") else "\n\n"
+    corrected += (
+        separator
+        + f"{SUPERSEDED_HEADING}\n\nThis report supersedes `{old}` for the same "
+        "delivery round and attempted card subset.\n"
+    )
+    if not measurement_supplement_correction(text, corrected, old_path=old):
+        raise RoundCloseError("correct-supplement: report is not an exact supplement correction")
+    _write_exclusive(root / new, corrected, step="correct-supplement")
+    return {
+        "schema": "round-close-supplement-correction-v1",
+        "supersedes": old,
+        "report": new,
+        "supplement": supplement,
         "committed": False,
     }
 
@@ -5969,6 +6095,13 @@ def _same_attempt(
             source(old) != source(path) and not head_correction(texts[old], texts[path])
         )
         or (
+            _visible_fields(texts[old], "Measurement repair supplement")
+            != _visible_fields(texts[path], "Measurement repair supplement")
+            and not measurement_supplement_correction(
+                texts[old], texts[path], old_path=old
+            )
+        )
+        or (
             rounds[0] is not None
             and rounds[1] is not None
             and rounds[0].groups() != rounds[1].groups()
@@ -7228,6 +7361,15 @@ def _parser() -> argparse.ArgumentParser:
     correction.add_argument("--report", required=True)
     correction.add_argument("--output", type=Path, required=True)
 
+    supplement_correction = commands.add_parser(
+        "correct-supplement",
+        help="write the same-attempt successor adding a measurement supplement",
+    )
+    supplement_correction.add_argument("--root", type=Path, default=Path("."))
+    supplement_correction.add_argument("--report", required=True)
+    supplement_correction.add_argument("--supplement", required=True)
+    supplement_correction.add_argument("--output", type=Path, required=True)
+
     terminal = commands.add_parser(
         "terminal", help="launch/receive the independent protected terminal owner"
     )
@@ -7496,6 +7638,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "correct-head":
             result = correct_head(
                 root=args.root, report=args.report, output=args.output
+            )
+        elif args.command == "correct-supplement":
+            result = correct_supplement(
+                root=args.root,
+                report=args.report,
+                supplement=args.supplement,
+                output=args.output,
             )
         elif args.command == "terminal":
             from tools import terminal_owner, terminal_recovery
