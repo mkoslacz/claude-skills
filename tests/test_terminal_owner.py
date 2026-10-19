@@ -1291,6 +1291,8 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             check=False,
         )
         self.assertNotEqual(0, missing.returncode)
+        # The provenance memo is per process; a fresh process after the gc starts empty.
+        round_evidence.clear_derivation_cache()
         payload, _ = round_close.report_preflight.admission_payload(
             self.output.read_bytes().decode("utf-8")
         )

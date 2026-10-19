@@ -201,23 +201,6 @@ def _card_list(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
-def _cached_commits_present(root: Path, cache_key: tuple[object, ...]) -> bool:
-    """Whether every commit a cached provenance success named still exists."""
-    pairs = cache_key[1] if isinstance(cache_key[1], tuple) else ()
-    shas = {sha for pair in pairs for sha in pair if isinstance(sha, str) and sha}
-    if isinstance(cache_key[5], str):
-        shas.add(cache_key[5])
-    if not shas:
-        return True
-    probe = subprocess.run(
-        ["git", "-C", str(root), "cat-file", "--batch-check"],
-        input="".join(f"{sha}^{{commit}}\n" for sha in sorted(shas)).encode(),
-        capture_output=True,
-        check=False,
-    )
-    return probe.returncode == 0 and b" missing" not in probe.stdout
-
-
 def _git_bytes(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         ["git", "-C", str(root), *arguments],
@@ -926,16 +909,9 @@ def _writer_provenance(
         )
     except (TypeError, ValueError):
         pass
-    if (
-        cache_key is not None
-        and cache_key in _provenance_successes
-        and _cached_commits_present(root, cache_key)
-    ):
+    if cache_key is not None and cache_key in _provenance_successes:
         _provenance_successes.move_to_end(cache_key)
         return
-    if cache_key is not None:
-        # A success over commits Git has since pruned is no longer a success.
-        _provenance_successes.pop(cache_key, None)
     produced: dict[str, set[bytes | None]] = {}
     unread: set[str] = set()
     bases: list[str] = []
