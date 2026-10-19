@@ -494,14 +494,21 @@ def _amendments(text: str) -> list[tuple[str, ...]]:
     return result
 
 
-def _effective_limit(text: str, guide: str, feedback: str, bound: int) -> int:
-    """Read extensions of one attempt without changing any original cost row."""
-    rows = _rows(text)
+def _effective_limit_as_of(
+    rows: Sequence[tuple[str, ...]],
+    amendments: Sequence[tuple[str, ...]],
+    guide: str,
+    feedback: str,
+    bound: int,
+    row_count: int,
+) -> int:
     effective = bound
-    for amendment in _amendments(text):
+    for amendment in amendments:
         if amendment[:2] != (guide, feedback):
             continue
         previous, extra, resulting, count = map(int, amendment[2:6])
+        if count > row_count:
+            continue
         spent = [row for row in rows[:count] if row[:2] == (guide, feedback)]
         if (
             previous != effective
@@ -519,6 +526,58 @@ def _effective_limit(text: str, guide: str, feedback: str, bound: int) -> int:
             )
         effective = resulting
     return effective
+
+
+def _effective_limit(text: str, guide: str, feedback: str, bound: int) -> int:
+    """Read extensions of one attempt without changing any original cost row."""
+    rows = _rows(text)
+    return _effective_limit_as_of(
+        rows, _amendments(text), guide, feedback, bound, len(rows)
+    )
+
+
+def cycle_identity_error(
+    kind: str, cycle: int, used: int, effective: int
+) -> str | None:
+    """The per-row cycle identity rules shared by admission and replay."""
+    if kind == "planned" and cycle != 0:
+        return "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle"
+    if kind == "integration" and cycle != used:
+        return "INNER_REDISPATCH: integration must retain the current cycle"
+    if kind in {"hunt", "repair"}:
+        if cycle < 1 or cycle not in {used, used + 1}:
+            return "INNER_REDISPATCH: extra passes must retain consecutive cycle identities"
+        if cycle > effective:
+            return (
+                "INNER_REDISPATCH BLOCKED: extra cycle "
+                f"{cycle} exceeds {used}/{effective} spent; extra launch denied. "
+                "Formal-verifier readiness is not established by this launch input. "
+                "Next: existing draft report preflight and before-verifier readiness; "
+                "only a passing result admits formal impl-verify"
+            )
+    return None
+
+
+def replay_cycle_identities(
+    text: str, guide: str, feedback: str, bound: int
+) -> str | None:
+    """Check one attempt's reservations in ledger order at each row's grant limit."""
+    rows = _rows(text)
+    amendments = _amendments(text)
+    used = 0
+    for index, row in enumerate(rows):
+        if row[:2] != (guide, feedback):
+            continue
+        if int(row[2]) != bound:
+            return "INNER_REDISPATCH: attempt limit changed; budget cannot be raised mid-attempt"
+        effective = _effective_limit_as_of(
+            rows, amendments, guide, feedback, bound, index
+        )
+        error = cycle_identity_error(row[4], int(row[3]), used, effective)
+        if error is not None:
+            return error
+        used = max(used, int(row[3]))
+    return None
 
 
 def _pending_implementation(text: str, guide: str) -> bool:
@@ -852,30 +911,40 @@ def _is_ledger(text: str) -> bool:
 def cycle_ledgers(root: Path, parent: str, *, tree: str = "HEAD") -> tuple[str, ...]:
     """Paths whose bytes in one tree are an execution ledger for ``parent``.
 
-    ``tree`` is ``HEAD``, ``index`` or ``worktree`` (tracked and untracked
-    working files). Admission reads HEAD; `round_close.py ledger-init` reads all
-    three, so an interrupted, uncommitted creation is found rather than repeated.
+    ``tree`` is ``HEAD``, ``index``, ``worktree`` (tracked and untracked working
+    files), or one exact full commit SHA. Admission reads HEAD; continuation
+    replay can pin the scan to the successor's first write.
     """
+    commit_tree: str | None = None
     if tree not in LEDGER_TREES:
-        raise InnerRedispatchError(f"INNER_REDISPATCH: unknown ledger tree {tree}")
+        if re.fullmatch(r"[0-9a-f]{40}", tree) is None:
+            raise InnerRedispatchError(f"INNER_REDISPATCH: unknown ledger tree {tree}")
+        resolved = _git(root, "rev-parse", f"{tree}^{{commit}}", optional=True).strip()
+        if resolved != tree:
+            raise InnerRedispatchError(f"INNER_REDISPATCH: unknown ledger tree {tree}")
+        commit_tree = tree
     options = {"HEAD": (), "index": ("--cached",), "worktree": ("--untracked",)}
+    if tree in LEDGER_TREES:
+        grep_tree = ("HEAD",) if tree == "HEAD" else ()
+    else:
+        grep_tree = (commit_tree or tree,)
     listed = _git(
         root,
         "grep",
-        *options[tree],
+        *options.get(tree, ()),
         "-l",
         "-F",
         "**Cycle plan:**",
-        *(("HEAD",) if tree == "HEAD" else ()),
+        *grep_tree,
         "--",
         "*.md",
         optional=True,
     ).splitlines()
     found = []
     for entry in listed:
-        if tree == "HEAD":
+        if tree in {"HEAD"} or commit_tree is not None:
             path = entry.partition(":")[2]
-            text = _git(root, "show", f"HEAD:{path}", optional=True)
+            text = _git(root, "show", f"{commit_tree or 'HEAD'}:{path}", optional=True)
         elif tree == "index":
             path, text = entry, _git(root, "show", f":{entry}", optional=True)
         else:
@@ -1135,10 +1204,14 @@ def admit(
             )
         effective = _effective_limit(committed, guide_path, str(feedback), bound)
         continued = effective > bound and _pending_implementation(committed, guide_path)
-        if effective > bound and (not continued or kind == "planned"):
+        if effective > bound and not continued:
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: operator recovery continues the pending attempt; it cannot restart planned work"
             )
+        planned_after_repair = kind == "planned" and any(
+            row[0] == guide_path and row[1] == feedback and row[4] == "repair"
+            for row in rows
+        )
         if continued:
             amendment = next(
                 row
@@ -1226,6 +1299,7 @@ def admit(
                                 and round_close.canonical_ref(current)
                                 == round_close.canonical_ref(guide_path)
                                 and not continued
+                                and not planned_after_repair
                             ):
                                 raise InnerRedispatchError(
                                     "INNER_REDISPATCH: ledger already spent this guide's initial attempt; supply its exact verification"
@@ -1240,6 +1314,9 @@ def admit(
                 "INNER_REDISPATCH: dispatch already reserved; use its existing execution, do not relaunch"
             )
         used = max((int(row[3]) for row in same), default=0)
+        identity_error = cycle_identity_error(str(kind), cycle, used, effective)
+        if identity_error is not None:
+            raise InnerRedispatchError(identity_error)
         abandonment_values: list[tuple[str, ...]] = []
         if kind == "planned":
             abandoned = {row[0] for row in abandonments}
@@ -1251,7 +1328,7 @@ def admit(
                 and set(row[6].split(",")) & set(agents)
                 and row[7] not in abandoned
             ]
-            if cycle != 0 or conflicts and claim is None:
+            if conflicts and claim is None:
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle"
                 )
@@ -1279,19 +1356,7 @@ def admit(
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: repeated integration needs a new admitted repair cycle"
                 )
-            if cycle != used:
-                raise InnerRedispatchError(
-                    "INNER_REDISPATCH: integration must retain the current cycle"
-                )
         else:
-            if cycle < 1 or cycle not in {used, used + 1}:
-                raise InnerRedispatchError(
-                    "INNER_REDISPATCH: extra passes must retain consecutive cycle identities"
-                )
-            if cycle > effective:
-                raise InnerRedispatchError(
-                    f"INNER_REDISPATCH BLOCKED: extra cycle {cycle} exceeds {used}/{effective} spent; extra launch denied. Formal-verifier readiness is not established by this launch input. Next: existing draft report preflight and before-verifier readiness; only a passing result admits formal impl-verify"
-                )
             if any(
                 int(row[3]) == cycle
                 and row[4] == kind

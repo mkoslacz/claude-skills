@@ -5688,26 +5688,55 @@ def _continued_initial_attempt(
     try:
         package = _resume_package_tuple(texts[old])
         if package != _resume_package_tuple(texts[path]):
-            return False
-    except RoundCloseError:
-        return False
+            raise RoundCloseError("continuation report changes its package identity")
+    except RoundCloseError as error:
+        raise RoundCloseError(
+            f"progress/supersession: {path} continuation refused: {error}"
+        ) from error
     try:
-        ledgers = budget.cycle_ledgers(root, package["Parent cycle"])
-        if len(ledgers) != 1:
-            return False
-        ledger = ledgers[0]
         head = git(root, "supersession/head", "rev-parse", "HEAD")
-        current = git(root, "supersession/ledger", "show", f"{head}:{ledger}")
+        committed = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS, at=head)
+        cutoff = head
+        if path in committed:
+            if committed[path] != texts[path]:
+                raise RoundCloseError(
+                    "continuation successor changed after publication"
+                )
+            cutoff = _adding_commit(root, head, path)
+            if (
+                _committed_blob(root, cutoff, path, label="supersession/first-write")
+                != texts[path].encode()
+            ):
+                raise RoundCloseError(
+                    "continuation successor was rewritten after its first write"
+                )
+        ledgers = budget.cycle_ledgers(
+            root, package["Parent cycle"], tree=cutoff
+        )
+        if len(ledgers) != 1:
+            raise RoundCloseError(
+                f"continuation cutoff {cutoff} needs one live ledger; found {len(ledgers)}"
+            )
+        ledger = ledgers[0]
+        cutoff_text = git(
+            root, "supersession/cutoff-ledger", "show", f"{cutoff}:{ledger}"
+        )
         grants = [
             row
-            for row in budget._amendments(current)
+            for row in budget._amendments(cutoff_text)
             if row[:2] == (guide, "initial") and row[7].rpartition("@")[0] == old
         ]
-        if len(grants) != 1:
-            return False
-        grant = grants[0]
+        if not grants:
+            raise RoundCloseError(
+                "continuation has no operator grant for the failed initial report at its cutoff"
+            )
+        original_refs = {grant[7] for grant in grants}
+        if len(original_refs) != 1:
+            raise RoundCloseError(
+                "continuation grants do not name one immutable failed report revision"
+            )
         original_head = _require_sha(
-            grant[7].rpartition("@")[2], label="continuation original report commit"
+            grants[0][7].rpartition("@")[2], label="continuation original report commit"
         )
         if (
             _committed_blob(root, original_head, old, label="supersession/original")
@@ -5724,21 +5753,6 @@ def _continued_initial_attempt(
         if package != _resume_package_tuple(guide_text):
             raise RoundCloseError("continuation report differs from its guide package")
         bound = budget.limit_from_plan(guide_text)
-        committed = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
-        cutoff = head
-        if path in committed:
-            if committed[path] != texts[path]:
-                raise RoundCloseError(
-                    "continuation successor changed after publication"
-                )
-            cutoff = _adding_commit(root, head, path)
-            if (
-                _committed_blob(root, cutoff, path, label="supersession/first-write")
-                != texts[path].encode()
-            ):
-                raise RoundCloseError(
-                    "continuation successor was rewritten after its first write"
-                )
         # A committed report is checked where it was first published, not against
         # future verifications. Drafts use HEAD, before any verifier can launch.
         for check in _head_texts(
@@ -5752,7 +5766,7 @@ def _continued_initial_attempt(
                     "continuation follows an existing guide verification"
                 )
         history = _first_write(root, cutoff, ledger)
-        grant_head: str | None = None
+        grant_heads: dict[tuple[str, ...], str] = {}
         previous_rows: list[tuple[str, ...]] = []
         previous_grants: list[tuple[str, ...]] = []
         for commit, physical in history:
@@ -5766,33 +5780,31 @@ def _continued_initial_attempt(
             ):
                 raise RoundCloseError("continuation changes retained dispatch history")
             budget._effective_limit(snapshot, guide, "initial", bound)
-            if grant in amendments and grant_head is None:
-                grant_head = commit
-                if not budget._pending_implementation(snapshot, guide):
-                    raise RoundCloseError(
-                        "continuation grant is not for pending implementation"
-                    )
+            for grant in grants:
+                if grant in amendments and grant not in grant_heads:
+                    grant_heads[grant] = commit
+                    if not budget._pending_implementation(snapshot, guide):
+                        raise RoundCloseError(
+                            "continuation grant is not for pending implementation"
+                        )
             previous_rows, previous_grants = rows, amendments
-        if grant_head is None:
+        if set(grant_heads) != set(grants):
+            missing = [grant[10] for grant in grants if grant not in grant_heads]
             raise RoundCloseError(
-                "continuation grant was not committed before publication"
+                "continuation grant was not committed before publication: "
+                + ", ".join(missing)
             )
-        for check in _head_texts(
-            root, VERIFICATION_REPORT_PATTERNS, at=grant_head
-        ).values():
-            if any(
-                canonical_ref(link) == canonical_ref(guide)
-                for link in _report_guide_links(check)
-            ):
-                raise RoundCloseError(
-                    "continuation grant follows an existing guide verification"
-                )
-        current_rows = budget._rows(current)
-        if (
-            current_rows[: len(previous_rows)] != previous_rows
-            or budget._amendments(current)[: len(previous_grants)] != previous_grants
-        ):
-            raise RoundCloseError("continuation history was removed after publication")
+        for grant_head in grant_heads.values():
+            for check in _head_texts(
+                root, VERIFICATION_REPORT_PATTERNS, at=grant_head
+            ).values():
+                if any(
+                    canonical_ref(link) == canonical_ref(guide)
+                    for link in _report_guide_links(check)
+                ):
+                    raise RoundCloseError(
+                        "continuation grant follows an existing guide verification"
+                    )
         results = [
             _require_sha(
                 (_unquoted(_field(texts[item], RESULT_COMMIT_LABEL)) or ""),
@@ -5802,12 +5814,24 @@ def _continued_initial_attempt(
         ]
         if results[0] == results[1]:
             raise RoundCloseError("continuation requires a distinct result commit")
-        for ancestor, descendant in (
-            (results[0], results[1]),
-            (original_head, grant_head),
-            (grant_head, results[1]),
-            (results[1], cutoff),
-        ):
+        for grant, grant_head in grant_heads.items():
+            if grant_head in {original_head, results[1]}:
+                raise RoundCloseError(
+                    "continuation grants must be committed after the original report and before its result"
+                )
+            for ancestor, descendant in (
+                (original_head, grant_head),
+                (grant_head, results[1]),
+            ):
+                git(
+                    root,
+                    "supersession/continuation-ancestry",
+                    "merge-base",
+                    "--is-ancestor",
+                    ancestor,
+                    descendant,
+                )
+        for ancestor, descendant in ((results[0], results[1]), (results[1], cutoff)):
             git(
                 root,
                 "supersession/continuation-ancestry",
@@ -5816,24 +5840,51 @@ def _continued_initial_attempt(
                 ancestor,
                 descendant,
             )
+        result_ledgers = budget.cycle_ledgers(
+            root, package["Parent cycle"], tree=results[1]
+        )
+        if len(result_ledgers) != 1:
+            raise RoundCloseError(
+                f"continuation result {results[1]} needs one live ledger; found {len(result_ledgers)}"
+            )
         result_ledger = git(
-            root, "supersession/result-ledger", "show", f"{results[1]}:{ledger}"
+            root,
+            "supersession/result-ledger",
+            "show",
+            f"{results[1]}:{result_ledgers[0]}",
         )
         result_rows = budget._rows(result_ledger)
         effective = budget._effective_limit(result_ledger, guide, "initial", bound)
         same = [row for row in result_rows if row[:2] == (guide, "initial")]
         cycles = [int(row[3]) for row in same]
+        cycle_error = budget.replay_cycle_identities(
+            result_ledger, guide, "initial", bound
+        )
+        cutoff_rows = budget._rows(cutoff_text)
+        cutoff_grants = budget._amendments(cutoff_text)
+        head_text = git(
+            root,
+            "supersession/head-ledger",
+            "show",
+            f"{head}:{ledger}",
+        )
+        head_rows, head_grants = budget._rows(head_text), budget._amendments(head_text)
         if (
-            grant not in budget._amendments(result_ledger)
+            head_rows[: len(cutoff_rows)] != cutoff_rows
+            or head_grants[: len(cutoff_grants)] != cutoff_grants
+        ):
+            raise RoundCloseError("continuation HEAD removes or changes cutoff ledger history")
+        if (
+            any(grant not in budget._amendments(result_ledger) for grant in grants)
             or previous_rows[: len(result_rows)] != result_rows
             or not cycles
-            or any(int(row[2]) != bound for row in same)
-            or cycles != sorted(cycles)
-            or set(cycles) != set(range(max(cycles) + 1))
-            or not int(grant[2]) < max(cycles) <= effective
+            or cycle_error is not None
+            or int(grants[-1][2]) >= max(cycles)
+            or max(cycles) > effective
         ):
             raise RoundCloseError(
-                "continuation result lacks its bounded dispatch reservation"
+                "continuation result lacks its bounded dispatch reservation: "
+                + (cycle_error or "every committed grant must be used before the result")
             )
         return True
     except budget.InnerRedispatchError as error:

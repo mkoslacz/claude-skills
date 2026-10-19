@@ -1157,6 +1157,124 @@ class InnerRedispatchTests(RedispatchFixture):
         with self.assertRaisesRegex(budget.InnerRedispatchError, "another execution ledger"):
             self.admit(self.request())
 
+    def test_cycle_ledger_scan_reads_one_exact_committed_tree(self) -> None:
+        cutoff = self.git("rev-parse", "HEAD")
+        (self.root / "later-ledger.md").write_text(
+            "# Later ledger\n\n**Cycle plan:** `cycle.md`\n"
+        )
+        self.commit()
+        self.assertEqual(
+            ("ledger.md",),
+            budget.cycle_ledgers(self.root, "cycle.md", tree=cutoff),
+        )
+        self.assertEqual(
+            ("later-ledger.md", "ledger.md"),
+            budget.cycle_ledgers(self.root, "cycle.md"),
+        )
+
+    def test_cycle_identity_error_and_replay_measure_each_row(self) -> None:
+        cases = (
+            ("planned", 0, 0, 1, None),
+            (
+                "planned",
+                1,
+                0,
+                1,
+                "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle",
+            ),
+            ("integration", 1, 1, 1, None),
+            (
+                "integration",
+                0,
+                1,
+                1,
+                "INNER_REDISPATCH: integration must retain the current cycle",
+            ),
+            ("repair", 1, 0, 1, None),
+            (
+                "repair",
+                0,
+                0,
+                1,
+                "INNER_REDISPATCH: extra passes must retain consecutive cycle identities",
+            ),
+            (
+                "hunt",
+                2,
+                1,
+                1,
+                "INNER_REDISPATCH BLOCKED: extra cycle 2 exceeds 1/1 spent; extra launch denied. Formal-verifier readiness is not established by this launch input. Next: existing draft report preflight and before-verifier readiness; only a passing result admits formal impl-verify",
+            ),
+        )
+        for kind, cycle, used, effective, expected in cases:
+            with self.subTest(kind=kind, cycle=cycle):
+                self.assertEqual(
+                    expected,
+                    budget.cycle_identity_error(kind, cycle, used, effective),
+                )
+
+        def row(kind: str, cycle: int, dispatch: str) -> tuple[str, ...]:
+            values = (
+                "guide.md",
+                "initial",
+                "1",
+                str(cycle),
+                kind,
+                "1",
+                "Agent 1",
+                dispatch,
+            )
+            event = "launch:" + hashlib.sha256(
+                json.dumps(values, separators=(",", ":")).encode()
+            ).hexdigest()
+            return (*values, event)
+
+        def make_ledger(cycles: list[int], grant_counts: tuple[int, ...]) -> str:
+            rows = [
+                row("planned" if cycle == 0 else "repair", cycle, f"d{index}")
+                for index, cycle in enumerate(cycles)
+            ]
+            cost_rows = ["| " + " | ".join(values) + " |" for values in rows]
+            lines = [
+                budget.HEADING,
+                budget.HEADER,
+                "| " + " | ".join("---" for _ in budget.COLUMNS) + " |",
+                *cost_rows,
+                "",
+                budget.AMENDMENT_HEADING,
+                "| " + " | ".join(budget.AMENDMENT_COLUMNS) + " |",
+                "| " + " | ".join("---" for _ in budget.AMENDMENT_COLUMNS) + " |",
+            ]
+            for index, count in enumerate(grant_counts):
+                previous = index + 1
+                values = (
+                    "guide.md",
+                    "initial",
+                    str(previous),
+                    "1",
+                    str(previous + 1),
+                    str(count),
+                    budget._digest(rows[:count]),
+                    "failed.md@" + "a" * 40,
+                    "records/agent.jsonl",
+                    f"message-{index}",
+                    f"{index:064x}",
+                    "operator quote",
+                )
+                event = "operator:" + budget._digest(values)
+                lines.append("| " + " | ".join((*values, event)) + " |")
+            return "\n".join(lines) + "\n"
+
+        spa_cycles = [0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 3, 3, 3, 3]
+        self.assertIsNone(
+            budget.replay_cycle_identities(make_ledger(spa_cycles, (4, 15)), "guide.md", "initial", 1)
+        )
+        self.assertEqual(
+            "INNER_REDISPATCH: extra passes must retain consecutive cycle identities",
+            budget.replay_cycle_identities(
+                make_ledger([0, 1, 2, 1], (2,)), "guide.md", "initial", 1
+            ),
+        )
 
     def test_declare_reserves_and_refuses_before_output_for_extra_launch(self) -> None:
         # OP-25: declare reserves a planned run before it launches; a run that

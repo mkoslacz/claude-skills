@@ -1653,22 +1653,30 @@ class InitialContinuationTests(base.GitFixture):
             text += f"\n## Superseded report\n\nThis report supersedes `{self.OLD}` for the same delivery round and attempted card subset.\n"
         return text
 
-    def grant(self, *, commit: bool = True, reserve: bool = True) -> str:
+    def grant(
+        self,
+        *,
+        commit: bool = True,
+        reserve: bool = True,
+        additional: int = 2,
+        reserve_cycle: int = 2,
+        dispatch: str = "user-grant",
+    ) -> str:
         native = self.directory / "native.jsonl"
         native.write_text(
-            json.dumps({"type": "session_meta", "payload": {"id": "fixture-parent"}})
+            json.dumps({"type": "session_meta", "payload": {"id": dispatch}})
             + "\n"
             + json.dumps(
                 {
                     "type": "response_item",
                     "payload": {
-                        "id": "user-grant",
+                        "id": dispatch,
                         "type": "message",
                         "role": "user",
                         "content": [
                             {
                                 "type": "input_text",
-                                "text": "Add two internal repair cycles and continue.",
+                        "text": f"Add {additional} internal repair cycles and continue.",
                             }
                         ],
                     },
@@ -1682,16 +1690,16 @@ class InitialContinuationTests(base.GitFixture):
             request={
                 "record": "ledger.md",
                 "feedback": "initial",
-                "additional": 2,
+                "additional": additional,
                 "report": f"{self.OLD}@{self.old_commit}",
                 "native": str(native),
-                "message": "user-grant",
+                "message": dispatch,
             },
         )
         if commit:
             self.commit("operator amendment")
             if reserve:
-                self.reserve(2)
+                self.reserve(reserve_cycle)
                 self.commit("reserve continuation before writing")
         return git(self.root, "rev-parse", "HEAD")
 
@@ -1832,6 +1840,63 @@ class InitialContinuationTests(base.GitFixture):
         self.assertIn(
             "bounded dispatch reservation", self.errors(self.report(result))[0]
         )
+
+    def test_planned_cycle_zero_after_repair_is_a_valid_continuation_row(self) -> None:
+        plan = (self.root / self.GUIDE).read_text(encoding="utf-8").replace(
+            "### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream A: repair** — IMPL-1 — files: `src/a.py` — complexity: M — reasoning: high\n",
+            "### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream A: repair** — IMPL-1 — files: `src/a.py` — complexity: M — reasoning: high\n"
+            "- **Agent 2 — Workstream B: repair** — IMPL-2 — files: `src/b.py` — complexity: M — reasoning: high\n",
+        )
+        (self.root / self.GUIDE).write_text(plan, encoding="utf-8")
+        self.commit("add a second planned owner")
+        self.budget.admit(
+            root=self.root,
+            guide=self.root / self.GUIDE,
+            wave=1,
+            agents=("Agent 2",),
+            reserve=True,
+            request={
+                "record": "ledger.md",
+                "feedback": "initial",
+                "kind": "planned",
+                "cycle": 0,
+                "dispatch": "planned-after-repair",
+            },
+        )
+        self.commit("planned row follows repair")
+        text = self.continued()
+        self.assertEqual([], self.errors(text))
+
+    def test_chained_grants_are_admitted_when_each_one_is_used(self) -> None:
+        self.grant(additional=1, reserve_cycle=2, dispatch="grant-one")
+        self.grant(additional=1, reserve_cycle=3, dispatch="grant-two")
+        (self.root / "src/a.py").write_text("repaired twice\n")
+        result = self.commit("continued implementation under chained grants")
+        self.assertEqual([], self.errors(self.report(result)))
+
+    def test_a_committed_grant_without_a_later_cycle_is_named_as_unused(self) -> None:
+        self.grant(additional=1, reserve_cycle=2, dispatch="grant-one")
+        self.grant(
+            additional=1,
+            reserve=False,
+            dispatch="unused-grant",
+        )
+        (self.root / "src/a.py").write_text("result after the unused grant\n")
+        result = self.commit("continued implementation without using final grant")
+        errors = self.errors(self.report(result))
+        self.assertTrue(errors)
+        self.assertIn("every committed grant must be used", errors[0])
+
+    def test_later_terminal_ledger_copy_does_not_change_the_cutoff_proof(self) -> None:
+        text = self.continued()
+        (self.root / "terminal-ledger.md").write_text(
+            "# Terminal ledger\n\n**Cycle plan:** `docs/impl-guides/cycle.md`\n"
+            "**Live register:** `ledger.md`\n"
+        )
+        self.commit("write a terminal ledger copy after the result")
+        self.assertEqual([], self.errors(text))
 
     def test_second_successor_and_unproven_resume_lineage_refuse(self) -> None:
         text = self.continued()
