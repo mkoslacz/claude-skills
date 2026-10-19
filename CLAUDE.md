@@ -557,8 +557,8 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 - **SPA consumer delivery gaps** (16.3.1;
   `docs/audits/operator-findings-20261016-0502-spa-consumer-delivery-gaps.md` and its guide). The managed probe
   runner admits PHPUnit and declared project scripts (`scenario_identity`/`scenario_count`), and a declared overlay
-  may be a dependency directory (`dependency_overlays` on the protected bridge). The Codex judgment floor is Sol 6.1
-  `high/default`. A retry may name a strict subset of its predecessor's failed cards, native runs included.
+  may be a dependency directory (`dependency_overlays` on the protected bridge). The Codex judgment floor is
+  `high/default` (`references/runtime-execution.md`). A retry may name a strict subset of its predecessor's failed cards, native runs included.
   `review_evidence.py` reads Git once per measurement and ignores comment markers in strings.
 - **Delivery overhead cuts** (operator-approved 2026-10-13;
   `docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md` and its guide). A Review
