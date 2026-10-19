@@ -789,9 +789,9 @@ def stages(
             "A record-only card takes no commit: each of its Commit cells is `none — record-only`, "
             "and its table adds one row of Kind `measure-only` whose Observed cell gives the reason. "
         )
-        check_ledger = wave_driver.writer_test_scope(
-            agent, Path(spec["brief_source"])
-        )["checks_ledger"]
+        check_ledger = wave_driver.writer_test_scope(agent, Path(spec["brief_source"]))[
+            "checks_ledger"
+        ]
         pending_command = shlex.join(
             [
                 "python3",
@@ -801,9 +801,7 @@ def stages(
                 "pending",
             ]
         )
-        control_row = (
-            "A `control` row records a negative control as `| Card | control | <exact command> | <integer exit> | <observation> | <card commit or none> | <base or full commit inside base..HEAD> |`; it never counts as a card's `test` or `reading` row and never fails remeasurement. "
-        )
+        control_row = "A `control` row records a negative control as `| Card | control | <exact command> | <integer exit> | <observation> | <card commit or none> | <base or full commit inside base..HEAD> |`; it never counts as a card's `test` or `reading` row and never fails remeasurement. "
         setup = workspace_setup(str(spec.get("install_command", "none")))
         memory = (
             "## Session memory boundary\n"
@@ -1226,9 +1224,8 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
         for row in own:
             measured_at = row[6]
             if row[1] == "control":
-                if (
-                    not re.fullmatch(r"[0-9a-f]{40}", measured_at)
-                    or (measured_at != spec["base"] and measured_at not in integrated)
+                if not re.fullmatch(r"[0-9a-f]{40}", measured_at) or (
+                    measured_at != spec["base"] and measured_at not in integrated
                 ):
                     raise ValueError(
                         f"DELEGATED_MEASURED_AT: {card} measured at {measured_at!r} outside base..HEAD"

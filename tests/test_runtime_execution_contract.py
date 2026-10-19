@@ -4962,10 +4962,16 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                     ),
                     ("codex", codex_cache, ("gpt-6-luna", "max")),
                 ):
-                    def resolve(task_class: str) -> dict[str, Any]:
+
+                    def resolve(
+                        task_class: str,
+                        runtime: str = runtime,
+                        catalogue: Path = catalogue,
+                    ) -> dict[str, Any]:
                         out, err = io.StringIO(), io.StringIO()
-                        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(
-                            err
+                        with (
+                            contextlib.redirect_stdout(out),
+                            contextlib.redirect_stderr(err),
                         ):
                             status = launch_preconditions.main(
                                 [
@@ -4979,7 +4985,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                                     "--catalogue",
                                     str(catalogue),
                                 ]
-                                )
+                            )
                         self.assertEqual((status, err.getvalue()), (0, ""))
                         return json.loads(out.getvalue())
 
@@ -5025,6 +5031,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_task_class_census_rejects_an_omitted_research_row(self) -> None:
         reference = self.reference()
         row = next(

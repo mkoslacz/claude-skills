@@ -1504,9 +1504,11 @@ class WorkflowCodexTests(DelegatedRunFixture):
                 None,
             )
             if launcher_stage is not None:
-                for line in Path(launcher_stage["brief"]).read_text(
-                    encoding="utf-8"
-                ).splitlines():
+                for line in (
+                    Path(launcher_stage["brief"])
+                    .read_text(encoding="utf-8")
+                    .splitlines()
+                ):
                     try:
                         argv = shlex.split(line.strip())
                     except ValueError:

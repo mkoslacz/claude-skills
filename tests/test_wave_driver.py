@@ -34,6 +34,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from itertools import pairwise
 from pathlib import Path
@@ -2018,14 +2019,14 @@ class NativeRecordRetentionTests(GitFixture):
             )
         rows.extend(
             [
-            {
-                "type": "assistant",
-                "message": {
-                    "content": [{"type": "text", "text": "completed"}],
-                    "stop_reason": "end_turn",
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [{"type": "text", "text": "completed"}],
+                        "stop_reason": "end_turn",
+                    },
                 },
-            },
-            *trailing,
+                *trailing,
             ]
         )
         raw = "".join(json.dumps(row) + "\n" for row in rows).encode()
@@ -2604,9 +2605,7 @@ class NativeRecordRetentionTests(GitFixture):
             self.result_event("integrator-resume") + "\n"
         )
 
-        result = subject.retain_workflow_records(
-            self.run_dir, [self.workflow, resumed]
-        )
+        result = subject.retain_workflow_records(self.run_dir, [self.workflow, resumed])
 
         history = Path(call["record"]).with_name(
             f"{Path(call['record']).stem}.integrator.attempt-1.jsonl"
@@ -2617,7 +2616,11 @@ class NativeRecordRetentionTests(GitFixture):
         self.assertEqual(integrator_before, history.read_bytes())
         self.assertEqual(
             {"Agent 1/launcher", "Agent 1/integrator", "Agent 2/writer"},
-            {row["owner"] for row in result["retained"] if "attempt" not in row["owner"]},
+            {
+                row["owner"]
+                for row in result["retained"]
+                if "attempt" not in row["owner"]
+            },
         )
 
     def test_a_launcher_resume_reads_both_workflow_dirs_and_keeps_its_starting_record(
@@ -2643,18 +2646,15 @@ class NativeRecordRetentionTests(GitFixture):
             self.result_event("launcher-resume") + "\n"
         )
 
-        result = subject.retain_workflow_records(
-            self.run_dir, [self.workflow, resumed]
-        )
+        result = subject.retain_workflow_records(self.run_dir, [self.workflow, resumed])
 
         attempt_two = Path(call["record"]).with_name(
             f"{Path(call['record']).stem}.launcher.attempt-2.jsonl"
         )
         self.assertEqual(launcher_before, launcher.read_bytes())
         self.assertEqual(resumed_bytes, attempt_two.read_bytes())
-        self.assertIn("Agent 1/launcher", {row["owner"] for row in result["retained"]})
-        self.assertIn(
-            "Agent 1/launcher attempt 2",
+        self.assertLessEqual(
+            {"Agent 1/launcher", "Agent 1/launcher attempt 2"},
             {row["owner"] for row in result["retained"]},
         )
 
@@ -2671,9 +2671,7 @@ class NativeRecordRetentionTests(GitFixture):
         ):
             with self.subTest(command=command):
                 parsed = subject._parser().parse_args([command, *arguments])
-                self.assertEqual(
-                    [Path("first"), Path("second")], parsed.workflow_dir
-                )
+                self.assertEqual([Path("first"), Path("second")], parsed.workflow_dir)
 
     def test_retain_records_a_fix_stage_a_passing_integrator_never_started(
         self,
@@ -4125,7 +4123,9 @@ class IntegrationLaneTests(unittest.TestCase):
                             ]
                         ),
                     )
-                self.assertEqual(records, closing.call_args.kwargs["inputs"].after_close)
+                self.assertEqual(
+                    records, closing.call_args.kwargs["inputs"].after_close
+                )
 
     def test_lane_inventory_keeps_both_paths_of_a_rename(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -4173,9 +4173,7 @@ class IntegrationLaneTests(unittest.TestCase):
                 child.return_value = subprocess.CompletedProcess(
                     [], expected, "selected report\n", "child tail\n"
                 )
-                step, stdout, stderr = subject.run_integration_lane(
-                    root, changed_paths
-                )
+                step, stdout, stderr = subject.run_integration_lane(root, changed_paths)
                 self.assertEqual(expected, step.exit_code)
                 self.assertEqual("ok" if successful else "failed", step.status)
                 self.assertEqual("child tail", step.detail)
@@ -4241,7 +4239,10 @@ class CloseRoundTests(StubToolkitFixture):
         guide = self.root / GUIDE_PATH
         text = guide.read_text(encoding="utf-8")
         reading = self.READING
-        if self._testMethodName == "test_close_round_deduplicates_readings_before_preflight":
+        if (
+            self._testMethodName
+            == "test_close_round_deduplicates_readings_before_preflight"
+        ):
             reading = (
                 "\n#### Reading at guide time\n\n"
                 "`docs/fixture.md#OP-01` — Read how: `echo shared`\n"
@@ -4303,7 +4304,10 @@ class CloseRoundTests(StubToolkitFixture):
         guide.write_text(text, encoding="utf-8")
         git(self.root, "commit", "--quiet", "--all", "--message", "readings")
         self.base = git(self.root, "rev-parse", "HEAD")
-        if self._testMethodName == "test_operator_acts_start_after_writer_only_collection":
+        if (
+            self._testMethodName
+            == "test_operator_acts_start_after_writer_only_collection"
+        ):
             integration_head = self.base
             writer_heads = []
             for name in ("redelivery-1", "redelivery-2"):
@@ -4320,9 +4324,17 @@ class CloseRoundTests(StubToolkitFixture):
             integration_collection.write_text(
                 json.dumps(
                     {
-                        "writers": [{"owner": integration_owner, "final_head": integration_head}],
-                        "receipts": [{"owner": integration_owner, "final_head": integration_head}],
-                        "manifest": {"workers": [{"owner": integration_owner, "role": "integration"}]},
+                        "writers": [
+                            {"owner": integration_owner, "final_head": integration_head}
+                        ],
+                        "receipts": [
+                            {"owner": integration_owner, "final_head": integration_head}
+                        ],
+                        "manifest": {
+                            "workers": [
+                                {"owner": integration_owner, "role": "integration"}
+                            ]
+                        },
                     }
                 ),
                 encoding="utf-8",
@@ -4330,9 +4342,19 @@ class CloseRoundTests(StubToolkitFixture):
             writer_collection.write_text(
                 json.dumps(
                     {
-                        "writers": [{"owner": writer_owner, "final_head": writer_heads[-1]}],
-                        "receipts": [{"owner": writer_owner, "expected_base": integration_head, "final_head": writer_heads[-1]}],
-                        "manifest": {"workers": [{"owner": writer_owner, "role": "writer"}]},
+                        "writers": [
+                            {"owner": writer_owner, "final_head": writer_heads[-1]}
+                        ],
+                        "receipts": [
+                            {
+                                "owner": writer_owner,
+                                "expected_base": integration_head,
+                                "final_head": writer_heads[-1],
+                            }
+                        ],
+                        "manifest": {
+                            "workers": [{"owner": writer_owner, "role": "writer"}]
+                        },
                     }
                 ),
                 encoding="utf-8",
@@ -6544,7 +6566,9 @@ class LaunchVerifyTests(StubToolkitFixture):
         writer_collection.write_text(
             json.dumps(
                 {
-                    "writers": [{"owner": writer_owner, "final_head": writer_heads[-1]}],
+                    "writers": [
+                        {"owner": writer_owner, "final_head": writer_heads[-1]}
+                    ],
                     "receipts": [
                         {
                             "owner": writer_owner,
@@ -6552,7 +6576,9 @@ class LaunchVerifyTests(StubToolkitFixture):
                             "final_head": writer_heads[-1],
                         }
                     ],
-                    "manifest": {"workers": [{"owner": writer_owner, "role": "writer"}]},
+                    "manifest": {
+                        "workers": [{"owner": writer_owner, "role": "writer"}]
+                    },
                 }
             ),
             encoding="utf-8",
@@ -6575,7 +6601,9 @@ class LaunchVerifyTests(StubToolkitFixture):
             ),
         )
 
-    def test_collection_reached_head_refuses_a_forked_writer_only_collection(self) -> None:
+    def test_collection_reached_head_refuses_a_forked_writer_only_collection(
+        self,
+    ) -> None:
         integration_head = self.head
         owner = "orchestrator:integration-w1"
         self.earlier.write_text(
@@ -6591,7 +6619,15 @@ class LaunchVerifyTests(StubToolkitFixture):
         heads = []
         for name in ("left", "right"):
             checkout = self.directory / name
-            git(self.root, "worktree", "add", "--quiet", "--detach", str(checkout), integration_head)
+            git(
+                self.root,
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                str(checkout),
+                integration_head,
+            )
             target = checkout / "src" / f"{name}.py"
             target.write_text(name, encoding="utf-8")
             git(checkout, "add", "--", str(target.relative_to(checkout)))
@@ -6616,7 +6652,9 @@ class LaunchVerifyTests(StubToolkitFixture):
             encoding="utf-8",
         )
         with self.assertRaisesRegex(subject.WaveDriverError, "one sequential reach"):
-            subject._collection_reached_head(self.root, [self.earlier, writer_collection])
+            subject._collection_reached_head(
+                self.root, [self.earlier, writer_collection]
+            )
 
     def test_launch_verify_uses_the_writer_only_collection_head(self) -> None:
         integration_head = self.head
@@ -6643,7 +6681,9 @@ class LaunchVerifyTests(StubToolkitFixture):
                 {
                     "writers": [{"owner": writer_owner, "final_head": writer_head}],
                     "receipts": [{"owner": writer_owner, "final_head": writer_head}],
-                    "manifest": {"workers": [{"owner": writer_owner, "role": "writer"}]},
+                    "manifest": {
+                        "workers": [{"owner": writer_owner, "role": "writer"}]
+                    },
                 }
             ),
             encoding="utf-8",
@@ -6655,7 +6695,9 @@ class LaunchVerifyTests(StubToolkitFixture):
             integration_base=integration_head, collections=collections
         )
         self.assertEqual(2, code)
-        self.assertIn(f"is not {writer_head}, the head the last --collection reaches", err)
+        self.assertIn(
+            f"is not {writer_head}, the head the last --collection reaches", err
+        )
         self.assertEqual([], self.calls())
 
         code, result, err = self.launch_verify(
@@ -9557,9 +9599,7 @@ class VerifyInventoryInstructionRoutingTests(GitFixture):
         )
         # This isolates dispatch-class routing; filesystem and Git readers,
         # including `protected_hunt`, run against the fixture repository.
-        with patch(
-            "tools.report_preflight.verifier_readiness_errors", return_value=[]
-        ):
+        with patch("tools.report_preflight.verifier_readiness_errors", return_value=[]):
             launch_preconditions.assert_verifier_readiness(metadata)
             hunt = {
                 **metadata,

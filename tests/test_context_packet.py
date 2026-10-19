@@ -1078,8 +1078,10 @@ class LosslessContextPacketTests(unittest.TestCase):
         )
 
         def report_text(previous: str, *, complete: bool = True) -> str:
-            fields = package if complete else package.removesuffix(
-                "**Start profile:** default\n"
+            fields = (
+                package
+                if complete
+                else package.removesuffix("**Start profile:** default\n")
             )
             return (
                 f"# Report\n**Source:** `{guide}`, `{previous}`\n{fields}\n"

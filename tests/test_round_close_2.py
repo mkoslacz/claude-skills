@@ -1677,7 +1677,7 @@ class InitialContinuationTests(base.GitFixture):
                         "content": [
                             {
                                 "type": "input_text",
-                        "text": f"Add {additional} internal repair cycles and continue.",
+                                "text": f"Add {additional} internal repair cycles and continue.",
                             }
                         ],
                     },
@@ -1843,12 +1843,16 @@ class InitialContinuationTests(base.GitFixture):
         )
 
     def test_planned_cycle_zero_after_repair_is_a_valid_continuation_row(self) -> None:
-        plan = (self.root / self.GUIDE).read_text(encoding="utf-8").replace(
-            "### Guide execution wave 1 (parallel)\n"
-            "- **Agent 1 — Workstream A: repair** — IMPL-1 — files: `src/a.py` — complexity: M — reasoning: high\n",
-            "### Guide execution wave 1 (parallel)\n"
-            "- **Agent 1 — Workstream A: repair** — IMPL-1 — files: `src/a.py` — complexity: M — reasoning: high\n"
-            "- **Agent 2 — Workstream B: repair** — IMPL-2 — files: `src/b.py` — complexity: M — reasoning: high\n",
+        plan = (
+            (self.root / self.GUIDE)
+            .read_text(encoding="utf-8")
+            .replace(
+                "### Guide execution wave 1 (parallel)\n"
+                "- **Agent 1 — Workstream A: repair** — IMPL-1 — files: `src/a.py` — complexity: M — reasoning: high\n",
+                "### Guide execution wave 1 (parallel)\n"
+                "- **Agent 1 — Workstream A: repair** — IMPL-1 — files: `src/a.py` — complexity: M — reasoning: high\n"
+                "- **Agent 2 — Workstream B: repair** — IMPL-2 — files: `src/b.py` — complexity: M — reasoning: high\n",
+            )
         )
         (self.root / self.GUIDE).write_text(plan, encoding="utf-8")
         self.commit("add a second planned owner")
@@ -1946,7 +1950,9 @@ class InitialContinuationTests(base.GitFixture):
                 old_text, corrected, old_path=self.OLD
             )
         )
-        changed_elsewhere = corrected.replace("failed | actual result", "failed | altered result")
+        changed_elsewhere = corrected.replace(
+            "failed | actual result", "failed | altered result"
+        )
         self.assertFalse(
             subject.measurement_supplement_correction(
                 old_text, changed_elsewhere, old_path=self.OLD
@@ -2014,13 +2020,16 @@ class ReportMetadataRegionTests(unittest.TestCase):
                 "attempted card subset. This report supersedes `another.md`.",
             ),
         ):
-            with self.subTest(invalid=invalid), self.assertRaisesRegex(
-                subject.RoundCloseError, "Superseded report"
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaisesRegex(subject.RoundCloseError, "Superseded report"),
             ):
                 subject.superseded_report(invalid, strict=True)
         self.assertIsNone(subject.superseded_report("# No supersession\n"))
 
-    def test_resume_package_ignores_a_quoted_package_appended_after_summary(self) -> None:
+    def test_resume_package_ignores_a_quoted_package_appended_after_summary(
+        self,
+    ) -> None:
         text = (
             "# Implementation\n"
             "**Goal doc:** `docs/impl-guides/goal.md`\n"

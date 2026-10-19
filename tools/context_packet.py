@@ -1232,9 +1232,9 @@ def protected_payload(
         from tools import report_preflight
 
         report = tokens[2]
-        report_text = _blob_at(
-            root, str(exact["expected_base"]), report
-        ).decode("utf-8")
+        report_text = _blob_at(root, str(exact["expected_base"]), report).decode(
+            "utf-8"
+        )
         errors = report_preflight.implementation_readiness_errors(
             report_text,
             root=root,
@@ -1247,9 +1247,7 @@ def protected_payload(
                 artifact_path=report,
             )
             if chain_errors:
-                reason = "PROTECTED_CHAIN_HEAD_INVALID: " + "; ".join(
-                    chain_errors
-                )
+                reason = "PROTECTED_CHAIN_HEAD_INVALID: " + "; ".join(chain_errors)
             else:
                 reason = "PROTECTED_REPORT_NOT_READY: " + "; ".join(errors)
             _refuse(

@@ -1041,9 +1041,7 @@ def wave_gate_status_errors(
     guard = _guard()
     artifact, _ = guard._artifact_from_text(artifact_path, text)
     history = guard._committed_history(root, artifact_path)
-    attempted = guard.effective_attempted_cards(
-        artifact, committed=history is True
-    )
+    attempted = guard.effective_attempted_cards(artifact, committed=history is True)
     attempted_ids = {
         _card_key(guard._canonical_artifact_path(ref)).rsplit("#", 1)[-1]
         for ref in attempted
@@ -1148,9 +1146,7 @@ def implementation_readiness_errors(
             )
         )
     try:
-        round_close.attempt_measurement_corrections(
-            root, sources[0], sources[1], text
-        )
+        round_close.attempt_measurement_corrections(root, sources[0], sources[1], text)
     except (round_close.RoundCloseError, OSError, ValueError) as error:
         errors.append(str(error))
     if (
@@ -1483,9 +1479,7 @@ def verifier_readiness_errors(
         except DraftError as error:
             errors.append(str(error))
     errors.extend(
-        implementation_readiness_errors(
-            text, root=root, artifact_path=artifact_path
-        )
+        implementation_readiness_errors(text, root=root, artifact_path=artifact_path)
     )
     head = readiness["admitted_head"]
     if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):

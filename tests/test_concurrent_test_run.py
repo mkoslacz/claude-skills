@@ -200,7 +200,9 @@ class IntegrationSelectionTests(unittest.TestCase):
             (root / "tests" / "test_a.py").write_text("# test\n", encoding="utf-8")
             err = io.StringIO()
             with (
-                mock.patch.object(runner, "modules_for_depth", return_value=["tests.test_a"]),
+                mock.patch.object(
+                    runner, "modules_for_depth", return_value=["tests.test_a"]
+                ),
                 mock.patch.object(runner, "run_modules") as run_modules,
                 redirect_stderr(err),
                 redirect_stdout(io.StringIO()),
@@ -870,6 +872,7 @@ class LevelCensusReportingTests(ConcurrentRunnerHarness):
                 mock.patch.object(runner, "_GATE_SCOPE_MODULE_NAME", name),
                 mock.patch.dict(os.environ, {"PATH": "ambient-path"}),
             ):
+
                 def import_scope(_name: str) -> object:
                     os.environ["PATH"] = "temporary-git-shim:ambient-path"
                     sys.modules[name] = sentinel

@@ -347,7 +347,6 @@ class DirtyRepairMeasurementTests(unittest.TestCase):
                 with self.assertRaisesRegex(evidence.RoundEvidenceError, diagnostic):
                     self.repairs()
 
-
     def test_unadmitted_or_self_declared_probe_defect_is_refused(self) -> None:
         original = (self.root / self.ADJUDICATION).read_text()
         for number, altered in enumerate(
@@ -457,9 +456,7 @@ class AttemptMeasurementCorrectionReaderTests(unittest.TestCase):
             f"- **Measurement repair supplement:** `{fixture.SUPPLEMENT}`\n",
         )
         self.assertEqual(1, len(corrections))
-        self.assertEqual(
-            f"{fixture.ADJUDICATION}#IV-04", corrections[0].adjudication
-        )
+        self.assertEqual(f"{fixture.ADJUDICATION}#IV-04", corrections[0].adjudication)
 
 
 if __name__ == "__main__":

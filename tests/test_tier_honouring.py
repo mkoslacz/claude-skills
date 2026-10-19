@@ -1874,7 +1874,12 @@ class DelegatedPreflightTests(unittest.TestCase):
             write_launcher(records, DELEGATED_SESSION, started=False)
             status, rows = check()
             self.assertEqual(status, TIER.EXIT_REFUSED)
-            self.assertIn("EXECUTOR_SESSION_UNPROVEN", rows[0][1][0])
+            self.assertTrue(
+                rows[0][1][0].startswith(
+                    "EXECUTOR_CHOICE_INVALID: EXECUTOR_SESSION_UNPROVEN:"
+                ),
+                rows[0][1][0],
+            )
             write_launcher(records, DELEGATED_SESSION)
             self.assertEqual(check(), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
             other = "99999999-8888-4777-8666-555555555555"

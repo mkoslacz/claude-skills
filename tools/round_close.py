@@ -389,7 +389,10 @@ def _after_close_head(root: Path, base: str, records: Sequence[Path]) -> str | N
             value = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
             raise RoundCloseError(f"integrate/after-close: {path}: {error}") from error
-        if not isinstance(value, Mapping) or value.get("schema") != "round-close-integrate-v1":
+        if (
+            not isinstance(value, Mapping)
+            or value.get("schema") != "round-close-integrate-v1"
+        ):
             raise RoundCloseError(
                 f"integrate/after-close: {path} is not a round-close-integrate-v1 result"
             )
@@ -2804,7 +2807,9 @@ def attempt_measurement_corrections(
             root, guide, head, supplement, recheck_readers=False
         )
     except (OSError, ValueError) as error:
-        raise RoundCloseError(f"resume: measurement repair supplement: {error}") from error
+        raise RoundCloseError(
+            f"resume: measurement repair supplement: {error}"
+        ) from error
     return tuple(contract.RepairMeasurementCorrection(**row) for row in rows)
 
 
@@ -2824,7 +2829,11 @@ def _metadata_region(text: str) -> str:
             continue
         start = starts[0] + 1
         end = next(
-            (index for index in range(start, len(lines)) if lines[index].startswith("## ")),
+            (
+                index
+                for index in range(start, len(lines))
+                if lines[index].startswith("## ")
+            ),
             len(lines),
         )
         selected.extend(lines[start:end])
@@ -3161,7 +3170,10 @@ class _ClosingOutcomeReplay:
                 if mode == "scoped"
                 else _package_field(text, "Closing report")
             )
-            if canonical_ref(_unquoted(head_field) or "") != machine.pointers.verification_chain_head:
+            if (
+                canonical_ref(_unquoted(head_field) or "")
+                != machine.pointers.verification_chain_head
+            ):
                 break
             if before_commit is not None:
                 added = _adding_commit(
@@ -3326,7 +3338,9 @@ def _replay_scoped_outcome(
         )
     verification_report = machine.pointers.verification_chain_head
     if verification_report is None:
-        raise RoundCloseError("resume/outcome: scoped report has no accepted verification")
+        raise RoundCloseError(
+            "resume/outcome: scoped report has no accepted verification"
+        )
     verification_commit = _adding_commit(root, head, verification_report)
     fields = {
         key: _unquoted(_package_field(text, key))
@@ -3346,10 +3360,23 @@ def _replay_scoped_outcome(
         != canonical_ref(machine.pointers.current_guide)
         or len(commits) != 1
     ):
-        raise RoundCloseError("resume/outcome: scoped source, head, mode or commit differ")
+        raise RoundCloseError(
+            "resume/outcome: scoped source, head, mode or commit differ"
+        )
     measurement_commit = commits[0]
-    if git(root, "resume/scoped-measurement", "rev-parse", "--verify", f"{measurement_commit}^{{commit}}") != measurement_commit:
-        raise RoundCloseError("resume/outcome: scoped measurement commit is unavailable")
+    if (
+        git(
+            root,
+            "resume/scoped-measurement",
+            "rev-parse",
+            "--verify",
+            f"{measurement_commit}^{{commit}}",
+        )
+        != measurement_commit
+    ):
+        raise RoundCloseError(
+            "resume/outcome: scoped measurement commit is unavailable"
+        )
     _require_history_order(
         root,
         verification_commit,
@@ -3357,7 +3384,11 @@ def _replay_scoped_outcome(
         where="scoped verification/measurement",
     )
     _require_history_order(
-        root, measurement_commit, added, where="scoped measurement/publication", strict=True
+        root,
+        measurement_commit,
+        added,
+        where="scoped measurement/publication",
+        strict=True,
     )
     source_report = canonical_ref(fields["Source report"])
     _, source_text = _committed_text(root, source_report)
@@ -3379,7 +3410,9 @@ def _replay_scoped_outcome(
         )
         or source_artifact.errors
     ):
-        raise RoundCloseError("resume/outcome: scoped findings differ from their source report")
+        raise RoundCloseError(
+            "resume/outcome: scoped findings differ from their source report"
+        )
     guide_path, guide_text = _committed_text(root, machine.pointers.current_guide)
     guide_artifact, _ = guard._artifact_from_text(guide_path, guide_text)
     verification_path, verification_text = _committed_text(root, verification_report)
@@ -3411,7 +3444,9 @@ def _replay_scoped_outcome(
     for ref in finding_refs:
         covering = [card for card, refs in card_sources.items() if ref in refs]
         if not covering:
-            raise RoundCloseError(f"resume/outcome: scoped finding has no covering card: {ref}")
+            raise RoundCloseError(
+                f"resume/outcome: scoped finding has no covering card: {ref}"
+            )
         if ref not in card_evidence:
             raise RoundCloseError(f"resume/outcome: scoped card evidence omits {ref}")
         for card in covering:
@@ -3419,7 +3454,8 @@ def _replay_scoped_outcome(
             next_positions = [
                 card_evidence.find(other, position + len(card))
                 for other in covering
-                if other != card and card_evidence.find(other, position + len(card)) >= 0
+                if other != card
+                and card_evidence.find(other, position + len(card)) >= 0
             ]
             evidence_end = min(next_positions, default=len(card_evidence))
             card_claim = card_evidence[position:evidence_end]
@@ -3446,15 +3482,21 @@ def _replay_scoped_outcome(
             or not all(row[:6])
             or row[1].strip("* `") not in {"achieved", "A", "B", "C", "not read"}
         ):
-            raise RoundCloseError("resume/outcome: incomplete or unsupported scoped measurement")
+            raise RoundCloseError(
+                "resume/outcome: incomplete or unsupported scoped measurement"
+            )
         ref = canonical_ref(row[0].strip("`"))
         if ref in measured:
             raise RoundCloseError("resume/outcome: duplicate scoped measurement")
         measured[ref] = row[1].strip("* `")
     if set(measured) != set(finding_refs):
-        raise RoundCloseError("resume/outcome: scoped measurements must cover exactly scoped findings")
+        raise RoundCloseError(
+            "resume/outcome: scoped measurements must cover exactly scoped findings"
+        )
     artifact, _ = guard._artifact_from_text(physical, text)
-    if artifact.errors or any(not re.fullmatch(r"EFF-\d+", finding) for finding in artifact.findings):
+    if artifact.errors or any(
+        not re.fullmatch(r"EFF-\d+", finding) for finding in artifact.findings
+    ):
         raise RoundCloseError("resume/outcome: scoped findings section is invalid")
     outstanding = {ref for ref, result in measured.items() if result != "achieved"}
     emitted = tuple(f"{physical}#{finding}" for finding in artifact.findings)
@@ -3490,14 +3532,18 @@ def _replay_scoped_outcome(
                 or refs & carried
                 or any(measured[ref] != row[1].strip("* `") for ref in refs)
             ):
-                raise RoundCloseError("resume/outcome: scoped EFF mapping differs from measurements")
+                raise RoundCloseError(
+                    "resume/outcome: scoped EFF mapping differs from measurements"
+                )
             found.add(row[0])
             carried.update(refs)
         if found != set(artifact.findings):
             raise RoundCloseError("resume/outcome: scoped EFF mapping is incomplete")
     if carried != outstanding or not set(emitted) <= history.typed.keys():
         raise RoundCloseError("resume/outcome: scoped EFF accounting is missing")
-    if any(history.typed[ref].current_cycle_cost != current_cycle_cost for ref in emitted):
+    if any(
+        history.typed[ref].current_cycle_cost != current_cycle_cost for ref in emitted
+    ):
         raise RoundCloseError("resume/outcome: scoped EFF cycle cost differs")
     payload, errors = report_preflight.admission_payload(text)
     if (
@@ -3509,13 +3555,17 @@ def _replay_scoped_outcome(
             committed=CommittedReport(path=physical, data=text.encode()),
         )
     ):
-        raise RoundCloseError("resume/outcome: protected independent admission is missing or invalid")
+        raise RoundCloseError(
+            "resume/outcome: protected independent admission is missing or invalid"
+        )
     _, verification = _committed_text(root, verification_report)
     verification_payload, verification_errors = report_preflight.admission_payload(
         verification
     )
     if verification_payload is None or verification_errors:
-        raise RoundCloseError("resume/outcome: scoped verification admission is missing")
+        raise RoundCloseError(
+            "resume/outcome: scoped verification admission is missing"
+        )
     used_owners = history.used_owners | set(
         report_preflight.launch_identities(verification_payload).values()
     )
@@ -3759,8 +3809,7 @@ def _replay_outcome_group(
                     or commit_refs != [expected_reuse.measurement_commit]
                     or card_refs != set(expected_reuse.cards)
                     or any(
-                        declared
-                        not in row[3]
+                        declared not in row[3]
                         for card in expected_reuse.cards
                         for declared in round_evidence.card_scope_paths(
                             scope_sections.get(card.rpartition("#")[2], "")
@@ -3929,9 +3978,7 @@ def scoped_scope_changes(
         changed_cards = set()
         for card in covered_cards:
             card_id = card.rpartition("#")[2]
-            declared_paths = round_evidence.card_scope_paths(
-                sections.get(card_id, "")
-            )
+            declared_paths = round_evidence.card_scope_paths(sections.get(card_id, ""))
             if any(
                 path == declared
                 or (declared.endswith("/") and path.startswith(declared))
@@ -4283,7 +4330,10 @@ def _entering_accounting(
                     for line in guard._finding_sections(report_preflight._visible(text))
                     if (cells := guard._cells(line)) and cells[0] == identifier
                 ]
-                if len(effect_rows) != 1 or " | ".join(effect_rows[0][1:]) != entry.subject:
+                if (
+                    len(effect_rows) != 1
+                    or " | ".join(effect_rows[0][1:]) != entry.subject
+                ):
                     raise RoundCloseError(
                         f"resume: scoped EFF subject differs from accounting: {ref}"
                     )
@@ -4348,11 +4398,15 @@ def superseded_report(text: str, *, strict: bool = False) -> str | None:
     if paragraph:
         paragraphs.append(" ".join(paragraph))
     matches = list(SUPERSEDES.finditer("\n".join(paragraphs)))
-    if strict and paragraphs and (
-        len(paragraphs) != 1
-        or re.fullmatch(r"This report supersedes `([^`]+)`.*\.", paragraphs[0])
-        is None
-        or len(matches) != 1
+    if (
+        strict
+        and paragraphs
+        and (
+            len(paragraphs) != 1
+            or re.fullmatch(r"This report supersedes `([^`]+)`.*\.", paragraphs[0])
+            is None
+            or len(matches) != 1
+        )
     ):
         raise RoundCloseError(
             "Superseded report section needs exactly one This report supersedes <path> sentence"
@@ -4400,9 +4454,7 @@ def measurement_supplement_correction(old: str, new: str, *, old_path: str) -> b
         return False
     if len(visible) != 1 or predecessor != old_path:
         return False
-    line = re.compile(
-        r"(?m)^- \*\*Measurement repair supplement:\*\* `([^`\n]+)`\r?\n"
-    )
+    line = re.compile(r"(?m)^- \*\*Measurement repair supplement:\*\* `([^`\n]+)`\r?\n")
     found = line.findall(new)
     if len(found) != 1 or found[0] != visible[0].strip("`"):
         return False
@@ -4547,9 +4599,7 @@ def _attempt_report(
         valid = (
             head_correction(text, candidate_text)
             if corrects_head
-            else measurement_supplement_correction(
-                text, candidate_text, old_path=path
-            )
+            else measurement_supplement_correction(text, candidate_text, old_path=path)
         )
         if _stamp(successor) <= _stamp(path) or not valid:
             raise RoundCloseError(
@@ -4790,7 +4840,9 @@ def correct_supplement(
     root = root.resolve()
     old, text = _committed_text(root, report)
     source_fields = _visible_fields(text, "Source")
-    source_refs = BACKTICKED.findall(source_fields[0]) if len(source_fields) == 1 else []
+    source_refs = (
+        BACKTICKED.findall(source_fields[0]) if len(source_fields) == 1 else []
+    )
     guide = source_refs[0] if len(source_refs) == 2 else ""
     guide_prefix = Path(old).name.rpartition("-impl-report-")[0] + "-impl-report-"
     if (
@@ -4807,14 +4859,18 @@ def correct_supplement(
         )
     try:
         if superseded_report(text, strict=True) is not None:
-            raise RoundCloseError("correct-supplement: report already supersedes another report")
+            raise RoundCloseError(
+                "correct-supplement: report already supersedes another report"
+            )
     except RoundCloseError as error:
         if str(error).startswith("correct-supplement:"):
             raise
         raise RoundCloseError(f"correct-supplement: {error}") from error
     replacing = _declared_successors(root, old)
     if replacing:
-        raise RoundCloseError(f"correct-supplement: {replacing[0]} already supersedes {old}")
+        raise RoundCloseError(
+            f"correct-supplement: {replacing[0]} already supersedes {old}"
+        )
     new = output.resolve().relative_to(root).as_posix()
     if (
         Path(new).parent != Path(old).parent
@@ -4833,7 +4889,9 @@ def correct_supplement(
         or "\n" in supplement
         or "\r" in supplement
     ):
-        raise RoundCloseError("correct-supplement: supplement must be a repository-relative path or none")
+        raise RoundCloseError(
+            "correct-supplement: supplement must be a repository-relative path or none"
+        )
     summary_indices = [
         index
         for index, line in enumerate(report_preflight._visible(text))
@@ -4841,7 +4899,9 @@ def correct_supplement(
     ]
     raw_lines = text.splitlines(keepends=True)
     if len(summary_indices) != 1 or summary_indices[0] >= len(raw_lines):
-        raise RoundCloseError("correct-supplement: report needs one visible Summary section")
+        raise RoundCloseError(
+            "correct-supplement: report needs one visible Summary section"
+        )
     insertion = sum(len(line) for line in raw_lines[: summary_indices[0] + 1])
     newline = "\r\n" if raw_lines[summary_indices[0]].endswith("\r\n") else "\n"
     field = f"- **Measurement repair supplement:** `{supplement}`{newline}"
@@ -4853,7 +4913,9 @@ def correct_supplement(
         "delivery round and attempted card subset.\n"
     )
     if not measurement_supplement_correction(text, corrected, old_path=old):
-        raise RoundCloseError("correct-supplement: report is not an exact supplement correction")
+        raise RoundCloseError(
+            "correct-supplement: report is not an exact supplement correction"
+        )
     _write_exclusive(root / new, corrected, step="correct-supplement")
     return {
         "schema": "round-close-supplement-correction-v1",
@@ -5698,14 +5760,19 @@ def resume_machine(
                 next_observation_commit = snapshot_history[
                     observation.get("original_iteration", observation["iteration"])
                 ][1]
-                if machine.phase in {
-                    contract.Phase.VERIFY_CLEAN,
-                    contract.Phase.OUTCOME,
-                    contract.Phase.EFFECT_PLAN,
-                } and not (
-                    machine.phase is contract.Phase.VERIFY_CLEAN
-                    and machine.pointers.target_open_refs & machine.target_findings
-                ) and not any("#EFF-" in ref for ref in observation["entered"]):
+                if (
+                    machine.phase
+                    in {
+                        contract.Phase.VERIFY_CLEAN,
+                        contract.Phase.OUTCOME,
+                        contract.Phase.EFFECT_PLAN,
+                    }
+                    and not (
+                        machine.phase is contract.Phase.VERIFY_CLEAN
+                        and machine.pointers.target_open_refs & machine.target_findings
+                    )
+                    and not any("#EFF-" in ref for ref in observation["entered"])
+                ):
                     outcome_history.replay(
                         machine,
                         current_cycle_cost=number - baseline,
@@ -5723,9 +5790,7 @@ def resume_machine(
                     for path, text in _committed_scoped_outcomes(
                         root, verification_head
                     ).items()
-                    if canonical_ref(
-                        _unquoted(_field(text, "Source report")) or ""
-                    )
+                    if canonical_ref(_unquoted(_field(text, "Source report")) or "")
                     in target_sources
                 }
                 if verification_head is not None
@@ -6432,9 +6497,7 @@ def _continued_initial_attempt(
                 raise RoundCloseError(
                     "continuation successor was rewritten after its first write"
                 )
-        ledgers = budget.cycle_ledgers(
-            root, package["Parent cycle"], tree=cutoff
-        )
+        ledgers = budget.cycle_ledgers(root, package["Parent cycle"], tree=cutoff)
         if len(ledgers) != 1:
             raise RoundCloseError(
                 f"continuation cutoff {cutoff} needs one live ledger; found {len(ledgers)}"
@@ -6536,7 +6599,7 @@ def _continued_initial_attempt(
         ]
         if results[0] == results[1]:
             raise RoundCloseError("continuation requires a distinct result commit")
-        for grant, grant_head in grant_heads.items():
+        for grant_head in grant_heads.values():
             if grant_head in {original_head, results[1]}:
                 raise RoundCloseError(
                     "continuation grants must be committed after the original report and before its result"
@@ -6595,7 +6658,9 @@ def _continued_initial_attempt(
             head_rows[: len(cutoff_rows)] != cutoff_rows
             or head_grants[: len(cutoff_grants)] != cutoff_grants
         ):
-            raise RoundCloseError("continuation HEAD removes or changes cutoff ledger history")
+            raise RoundCloseError(
+                "continuation HEAD removes or changes cutoff ledger history"
+            )
         if (
             any(grant not in budget._amendments(result_ledger) for grant in grants)
             or previous_rows[: len(result_rows)] != result_rows
@@ -6606,7 +6671,10 @@ def _continued_initial_attempt(
         ):
             raise RoundCloseError(
                 "continuation result lacks its bounded dispatch reservation: "
-                + (cycle_error or "every committed grant must be used before the result")
+                + (
+                    cycle_error
+                    or "every committed grant must be used before the result"
+                )
             )
         return True
     except budget.InnerRedispatchError as error:

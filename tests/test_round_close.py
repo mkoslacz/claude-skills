@@ -372,7 +372,9 @@ class RoundCloseIntegrateTests(GitFixture):
         self.assertEqual("picked", second["steps"][0]["state"])
         self.assertEqual(second["head"], git(self.root, "rev-parse", "HEAD"))
 
-    def test_after_close_refuses_an_unrecorded_commit_after_the_named_head(self) -> None:
+    def test_after_close_refuses_an_unrecorded_commit_after_the_named_head(
+        self,
+    ) -> None:
         first = succeeds(
             self,
             "integrate",

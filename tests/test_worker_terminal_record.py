@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tests.test_report_content_contract import tracked_report_corpus
 from tests.test_runtime_execution_contract import (
     guide_plan_baseline_failures,
@@ -1256,6 +1257,7 @@ class WaveGateRecordTests(unittest.TestCase):
             text,
         )
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_protocol_states_the_refusal_for_the_published_field(self) -> None:
         """Step 6 cites the protocol for this refusal; bind the two textually.
 

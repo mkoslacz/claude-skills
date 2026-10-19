@@ -141,11 +141,10 @@ For a delegated pipeline, the starting launcher's transcript is the launcher rec
 launcher transcript is kept beside it. A resumed stage transcript replaces that stage's kept record,
 preserving the earlier record as `<stem>.<role>.attempt-<n>.jsonl`; stages before the resumed stage
 keep their existing record without needing a transcript in the new Workflow directory. Different
-transcripts for one stage attempt still refuse. The end verdict comes from the launcher's starting
-attempt transcript, read with the generated pipeline's own launcher checks, which `stage_due` reads too. When
-The launcher's starting attempt proves which session started the wrapper; pipeline-end decisions
-still use its last attempt, with `stage_due` reading the kept starting launcher record. When that
-attempt shows no delivery, each later stage without a transcript is listed in the returned
+transcripts for one stage attempt still refuse. The starting launcher's transcript proves which
+session started the wrapper. For a delegated pipeline, the end verdict comes from the launcher's
+last attempt transcript, including a reattach, read with the generated pipeline's own launcher
+checks, which `stage_due` reads too. When that attempt shows no delivery, each later stage without a transcript is listed in the returned
 `not_run` field with reason `DELEGATED_NO_DELIVERY`, and a later stage that has one refuses
 retention; an attempt that ends the pipeline with `DELEGATED_EXECUTOR_FAILED` lists them with that
 reason the same way. Each such stage is judged by `stage_due` itself over the launcher record retain

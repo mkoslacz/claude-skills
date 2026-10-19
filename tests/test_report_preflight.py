@@ -87,8 +87,7 @@ class WaveGateStatusTests(unittest.TestCase):
         return (
             "# Implementation report\n\n"
             f"- **Wave gate exit status:** {statuses}\n\n"
-            "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
-            + rows
+            "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n" + rows
         )
 
     def errors(
@@ -115,7 +114,9 @@ class WaveGateStatusTests(unittest.TestCase):
             "wave 1: 0 (marker present, log 12B); wave 2: not attempted",
             ("IMPL-2",),
         )
-        self.assertIn("wave 2: `not attempted` includes attempted cards IMPL-2", attempted)
+        self.assertIn(
+            "wave 2: `not attempted` includes attempted cards IMPL-2", attempted
+        )
         cardless = self.errors(
             "wave 1: 0 (marker present, log 12B); wave 2: 0 (marker present, log 12B); "
             "wave 3: not attempted",
@@ -186,9 +187,7 @@ class WaveGateStatusTests(unittest.TestCase):
             role="implementation",
             root=self.root,
         )
-        self.assertIn(
-            "wave 1: '0' is a bare exit code", "; ".join(draft_errors)
-        )
+        self.assertIn("wave 1: '0' is a bare exit code", "; ".join(draft_errors))
 
         readiness = {
             "admitted_head": head,
@@ -203,9 +202,7 @@ class WaveGateStatusTests(unittest.TestCase):
         signer_errors = subject.verifier_readiness_errors(
             report, root=self.root, artifact_path=report_path, readiness=readiness
         )
-        self.assertIn(
-            "wave 1: '0' is a bare exit code", "; ".join(signer_errors)
-        )
+        self.assertIn("wave 1: '0' is a bare exit code", "; ".join(signer_errors))
         ready_path = self.root / "before-verifier.json"
         ready_path.write_text(json.dumps(readiness), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "wave 1: '0' is a bare exit code"):
@@ -253,9 +250,13 @@ class ImplementationReadinessReaderParityTests(unittest.TestCase):
                 self.assertIn(reader, calls(resume))
                 self.assertIn(reader, calls(readiness))
         readiness_calls = calls(readiness)
-        self.assertTrue({"chain_head_errors", "wave_gate_status_errors"} <= readiness_calls)
+        self.assertTrue(
+            {"chain_head_errors", "wave_gate_status_errors"} <= readiness_calls
+        )
 
-    def test_reader_adjudication_for_an_attempted_card_requires_explicit_supplement(self) -> None:
+    def test_reader_adjudication_for_an_attempted_card_requires_explicit_supplement(
+        self,
+    ) -> None:
         from tests.test_measurement_corrections import DirtyRepairMeasurementTests
 
         fixture = DirtyRepairMeasurementTests(

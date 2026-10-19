@@ -225,10 +225,7 @@ class DelegatedRoutingTests(unittest.TestCase):
         command = shlex.join(
             [
                 sys.executable,
-                str(
-                    Path(__file__).resolve().parents[1]
-                    / "tools/workflow_codex.py"
-                ),
+                str(Path(__file__).resolve().parents[1] / "tools/workflow_codex.py"),
                 "launch",
                 "--spec",
                 str(spec),
@@ -250,9 +247,7 @@ class DelegatedRoutingTests(unittest.TestCase):
             ],
         }
 
-    def launch_record(
-        self, name: str, session: str, *, started: bool = False
-    ) -> Path:
+    def launch_record(self, name: str, session: str, *, started: bool = False) -> Path:
         """A Claude Workflow launch record, optionally carrying its wrapper start."""
         from tests.test_tier_honouring import native_records
 
@@ -497,7 +492,7 @@ class DelegatedRoutingTests(unittest.TestCase):
         ):
             for row in rows:
                 row.pop("sessionId", None)
-            for row, session in zip(rows, sessions):
+            for row, session in zip(rows, sessions, strict=True):
                 row["sessionId"] = session
             launcher.write_text("\n".join(json.dumps(row) for row in rows))
             with (

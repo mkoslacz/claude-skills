@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests.claude_model_fixture import evidence as model_evidence
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import delegated_routing, tier_honouring, workflow_codex
 
 
@@ -319,6 +320,7 @@ class FinalBlockTests(unittest.TestCase):
                 )
                 self.assertEqual(None if result is None else result[0], expected)
 
+
 def _pipeline_script() -> str:
     evidence = model_evidence()
     stages = [
@@ -560,7 +562,10 @@ class RetainedRouteTests(unittest.TestCase):
                 + "CODEX-FINAL-BEGIN\nIMPL-8: OK\nTerminal state: complete\nCODEX-FINAL-END\nWAIT-RC=0",
                 False,
             ),
-            (prefix + "CODEX-FINAL-BEGIN\nIMPL-8: FAILED\nTerminal state: complete", True),
+            (
+                prefix + "CODEX-FINAL-BEGIN\nIMPL-8: FAILED\nTerminal state: complete",
+                True,
+            ),
             (
                 prefix
                 + "CODEX-FINAL-BEGIN\nIMPL-8: OK\nCODEX-FINAL-BEGIN\nTerminal state: complete\nCODEX-FINAL-END",
@@ -730,6 +735,7 @@ class IntegrationTableAndCloseTests(unittest.TestCase):
             closed = workflow_codex.close_receipts({"agents": [agent]})
         self.assertEqual(closed.refusals, [])
         self.assertEqual(len(closed), 1)
+
     def test_fixed_by_cards_credits_shared_and_single_commits_only_for_failed_cards(
         self,
     ):
@@ -842,6 +848,7 @@ class IntegrationTableAndCloseTests(unittest.TestCase):
 
 
 class StageBriefTests(unittest.TestCase):
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_integrator_and_fix_briefs_bind_every_command_to_worktree(self):
         with tempfile.TemporaryDirectory() as directory:
             run_dir = Path(directory)
@@ -897,8 +904,12 @@ class StageBriefTests(unittest.TestCase):
                     if stage["role"] == "integrator":
                         self.assertIn("writer_checks.py", text)
                         self.assertIn("pending`", text)
-                        self.assertIn("Re-run each listed check at its card's commit", text)
-                        self.assertIn("executor-declared `FAILED` card or `blocked` state", text)
+                        self.assertIn(
+                            "Re-run each listed check at its card's commit", text
+                        )
+                        self.assertIn(
+                            "executor-declared `FAILED` card or `blocked` state", text
+                        )
                     else:
                         self.assertIn("You run when the executor declared", text)
                 else:

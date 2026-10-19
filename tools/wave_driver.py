@@ -43,7 +43,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -2084,7 +2083,9 @@ def retain_workflow_records(
         else tuple(path.resolve() for path in workflow_dir)
     )
     if not workflow_dirs:
-        raise WaveDriverError("WAVE_DRIVER_RETAIN: at least one --workflow-dir is required")
+        raise WaveDriverError(
+            "WAVE_DRIVER_RETAIN: at least one --workflow-dir is required"
+        )
     try:
         launch = json.loads((run_dir / LAUNCH_INPUT_NAME).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -2167,9 +2168,7 @@ def retain_workflow_records(
     # Each transcript carries its source directory and that directory's own result count.
     launches: list[tuple[int, dict[str, int]]] = []
     for directory_index, workflow_dir in enumerate(workflow_dirs):
-        transcript_paths = sorted(
-            workflow_dir.rglob("agent-*.jsonl"), key=str
-        )
+        transcript_paths = sorted(workflow_dir.rglob("agent-*.jsonl"), key=str)
         for path in transcript_paths:
             identity_match = re.fullmatch(r"agent-(.+)\.jsonl", path.name)
             if identity_match is None:
@@ -2410,7 +2409,9 @@ def retain_workflow_records(
             if resumed_start is not None:
                 attempt_number = current_attempt(record, role, target) + 1
                 transcript = resumed_start[1]
-                source, raw, meta_bytes, _rows, _launched, _directory, _results = transcript
+                source, raw, meta_bytes, _rows, _launched, _directory, _results = (
+                    transcript
+                )
                 add_selected(
                     (
                         source,
@@ -2421,10 +2422,14 @@ def retain_workflow_records(
                     )
                 )
             for attempt, transcript in attempts:
-                if attempt == 1 or (resumed_start is not None and transcript is resumed_start[1]):
+                if attempt == 1 or (
+                    resumed_start is not None and transcript is resumed_start[1]
+                ):
                     continue
                 history = history_target(record, role, attempt)
-                source, raw, meta_bytes, _rows, _launched, _directory, _results = transcript
+                source, raw, meta_bytes, _rows, _launched, _directory, _results = (
+                    transcript
+                )
                 add_selected(
                     (source, raw, meta_bytes, history, f"{owner} attempt {attempt}")
                 )
@@ -2471,7 +2476,9 @@ def retain_workflow_records(
                 )
             )
         chosen = (source, raw, meta_bytes, target, owner)
-        add_selected(chosen, replace=kept is not None and kept[1:3] != (raw, meta_bytes))
+        add_selected(
+            chosen, replace=kept is not None and kept[1:3] != (raw, meta_bytes)
+        )
         return chosen
 
     for agent, record, executor, stages in expected_by_call:
@@ -2610,13 +2617,17 @@ def retain_workflow_records(
     ):
         target.parent.mkdir(parents=True, exist_ok=True)
         sidecar = target.with_suffix(".meta.json")
-        if target not in overwrite_targets and not target.exists():
+        if (
+            target not in overwrite_targets
+            and not target.exists()
+            or target in overwrite_targets
+        ):
             target.write_bytes(raw)
-        elif target in overwrite_targets:
-            target.write_bytes(raw)
-        if target not in overwrite_targets and not sidecar.exists():
-            sidecar.write_bytes(meta_bytes)
-        elif target in overwrite_targets:
+        if (
+            target not in overwrite_targets
+            and not sidecar.exists()
+            or target in overwrite_targets
+        ):
             sidecar.write_bytes(meta_bytes)
     workflow_value: str | list[str] = (
         str(workflow_dirs[0])
@@ -3735,8 +3746,12 @@ def _collection_reached_head(root: Path, collections: Sequence[Path]) -> str | N
         try:
             collection = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
-            raise WaveDriverError(f"WAVE_DRIVER_VERIFY: --collection {path}: {error}") from error
-        manifest = collection.get("manifest") if isinstance(collection, Mapping) else None
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: --collection {path}: {error}"
+            ) from error
+        manifest = (
+            collection.get("manifest") if isinstance(collection, Mapping) else None
+        )
         workers = manifest.get("workers") if isinstance(manifest, Mapping) else None
         if not isinstance(workers, list) or any(
             isinstance(worker, Mapping) and worker.get("role") == "integration"
@@ -4452,11 +4467,13 @@ def run_integration_lane(
         )
 
     try:
-        completed = host_gate_lock.call(
-            f"close-round integration lane in {root}", run
-        )
+        completed = host_gate_lock.call(f"close-round integration lane in {root}", run)
     except OSError as error:
-        return StepResult("integration-lane", "failed", 127, str(error), tuple(argv)), "", str(error)
+        return (
+            StepResult("integration-lane", "failed", 127, str(error), tuple(argv)),
+            "",
+            str(error),
+        )
     lines = (completed.stderr or completed.stdout).strip().splitlines()
     detail = lines[-1] if lines else ""
     step = StepResult(
@@ -4583,9 +4600,7 @@ def close_round(
                 raise WaveDriverError(
                     "WAVE_DRIVER_OPERATOR_ACT: earlier collections need an integration receipt"
                 )
-            collection_path = collect_operator_acts(
-                root, run_dir, reached_head, base
-            )
+            collection_path = collect_operator_acts(root, run_dir, reached_head, base)
             if collection_path is None:
                 log.keep(
                     StepResult(
@@ -6948,9 +6963,7 @@ def _parser() -> argparse.ArgumentParser:
         help="retain, commit every writer, close the wave and, with --final, run the official gates",
     )
     _add_close_options(closing_round)
-    closing_round.add_argument(
-        "--workflow-dir", action="append", type=Path, default=[]
-    )
+    closing_round.add_argument("--workflow-dir", action="append", type=Path, default=[])
     closing_round.add_argument(
         "--collection",
         action="append",
@@ -7053,9 +7066,7 @@ def _parser() -> argparse.ArgumentParser:
     retention = commands.add_parser("retain")
     retention.add_argument("run_id")
     retention.add_argument("--records-root", type=Path, default=_default_records_root())
-    retention.add_argument(
-        "--workflow-dir", action="append", type=Path, required=True
-    )
+    retention.add_argument("--workflow-dir", action="append", type=Path, required=True)
     return parser
 
 

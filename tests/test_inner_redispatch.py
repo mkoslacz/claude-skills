@@ -1125,8 +1125,7 @@ class InnerRedispatchTests(RedispatchFixture):
             ),
             (
                 "duplicate",
-                "# Ledger\n**Cycle plan:** `cycle.md`\n"
-                "**Cycle plan:** `cycle.md`\n",
+                "# Ledger\n**Cycle plan:** `cycle.md`\n**Cycle plan:** `cycle.md`\n",
                 None,
             ),
             (
@@ -1154,7 +1153,9 @@ class InnerRedispatchTests(RedispatchFixture):
             "# Second execution ledger\n\n**Cycle plan:** `cycle.md`\n"
         )
         self.commit()
-        with self.assertRaisesRegex(budget.InnerRedispatchError, "another execution ledger"):
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "another execution ledger"
+        ):
             self.admit(self.request())
 
     def test_cycle_ledger_scan_reads_one_exact_committed_tree(self) -> None:
@@ -1224,9 +1225,12 @@ class InnerRedispatchTests(RedispatchFixture):
                 "Agent 1",
                 dispatch,
             )
-            event = "launch:" + hashlib.sha256(
-                json.dumps(values, separators=(",", ":")).encode()
-            ).hexdigest()
+            event = (
+                "launch:"
+                + hashlib.sha256(
+                    json.dumps(values, separators=(",", ":")).encode()
+                ).hexdigest()
+            )
             return (*values, event)
 
         def make_ledger(cycles: list[int], grant_counts: tuple[int, ...]) -> str:
@@ -1267,7 +1271,9 @@ class InnerRedispatchTests(RedispatchFixture):
 
         spa_cycles = [0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 3, 3, 3, 3]
         self.assertIsNone(
-            budget.replay_cycle_identities(make_ledger(spa_cycles, (4, 15)), "guide.md", "initial", 1)
+            budget.replay_cycle_identities(
+                make_ledger(spa_cycles, (4, 15)), "guide.md", "initial", 1
+            )
         )
         self.assertEqual(
             "INNER_REDISPATCH: extra passes must retain consecutive cycle identities",
@@ -1651,9 +1657,12 @@ class InnerRedispatchTests(RedispatchFixture):
             f"{ref},docs/plumbrule/audits/{Path(source).name}#OP-01",
         ):
             dispatch["instruction"] = instruction
-            with self.subTest(instruction=instruction), self.assertRaisesRegex(
-                budget.InnerRedispatchError,
-                "protected outcome invocation is neither the closing form nor the scoped form",
+            with (
+                self.subTest(instruction=instruction),
+                self.assertRaisesRegex(
+                    budget.InnerRedispatchError,
+                    "protected outcome invocation is neither the closing form nor the scoped form",
+                ),
             ):
                 budget.protected_hunt(metadata, reserve=False)
 

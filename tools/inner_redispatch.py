@@ -541,7 +541,9 @@ def cycle_identity_error(
 ) -> str | None:
     """The per-row cycle identity rules shared by admission and replay."""
     if kind == "planned" and cycle != 0:
-        return "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle"
+        return (
+            "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle"
+        )
     if kind == "integration" and cycle != used:
         return "INNER_REDISPATCH: integration must retain the current cycle"
     if kind in {"hunt", "repair"}:
@@ -1917,11 +1919,7 @@ def protected_hunt(metadata: Mapping[str, Any], *, reserve: bool) -> None:
     ):
         return not_a_hunt()
     if tokens and tokens[0] == "/outcome-review":
-        if (
-            len(tokens) == 5
-            and tokens[3] == "--scoped"
-            and tokens[2] in verifications
-        ):
+        if len(tokens) == 5 and tokens[3] == "--scoped" and tokens[2] in verifications:
             from tools import round_close
 
             source = round_close.canonical_ref(tokens[1])

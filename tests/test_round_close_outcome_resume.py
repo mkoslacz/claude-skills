@@ -163,9 +163,7 @@ class OutcomeResumeFixture:
             self.verification_commit = self.commit("clean implementation verification")
             self.add_scoped_outcome(achieved=self.scoped_achieved)
             opened = (
-                set()
-                if self.scoped_achieved
-                else {f"{self.scoped_outcome}#EFF-01"}
+                set() if self.scoped_achieved else {f"{self.scoped_outcome}#EFF-01"}
             )
             self.observation(1, 1, opened, set(self.refs))
         else:
@@ -638,7 +636,9 @@ class ScopedOutcomeReplayTests(unittest.TestCase):
         ):
             self.replay(fixture, [])
 
-    def test_closing_reuses_an_achieved_scoped_finding_and_fresh_rows_still_refuse(self):
+    def test_closing_reuses_an_achieved_scoped_finding_and_fresh_rows_still_refuse(
+        self,
+    ):
         fixture = self.fixture(scoped="achieved", with_closing=True)
         machine, result = fixture.resume()
         self.assertEqual(machine.phase, subject._phase_contract().Phase.OUTCOME)
